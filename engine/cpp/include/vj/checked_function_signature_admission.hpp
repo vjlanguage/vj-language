@@ -3,6 +3,7 @@
 
 #include "vj/checked_type_graph.hpp"
 #include "vj/checked_function_tables.hpp"
+#include <memory_resource>
 
 namespace vj::engine::cpp {
 
@@ -49,14 +50,15 @@ namespace vj::engine::cpp {
 [[nodiscard]] inline bool validate_function_signatures(const CheckedTypeGraph& graph,
     std::span<const CheckedFunctionTables> functions,
     std::span<const std::uint32_t> signatures,
-    std::span<const std::uint32_t> completions, std::string& error) {
+    std::span<const std::uint32_t> completions, std::string& error,
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource()) {
     error.clear();
     const auto reject = [&](const char* message) { error = message; return false; };
     if (functions.size() != signatures.size() || functions.size() != completions.size())
         return reject("checked callable catalogue metadata count mismatch");
     const auto nodes = graph.nodes();
     constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
-    std::vector<std::uint32_t> identity_nodes(nodes.size(), absent);
+    std::pmr::vector<std::uint32_t> identity_nodes(nodes.size(), absent, scratch);
     for (std::size_t index = 0; index < nodes.size(); ++index) {
         const auto identity = graph.identity(static_cast<std::uint32_t>(index));
         if (!identity || !*identity || *identity > nodes.size())

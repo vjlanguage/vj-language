@@ -5727,8 +5727,13 @@ static void finalize_checked_body_execution_metadata(CheckedBodySummary& summary
         const ASTCheckedFormal* formals = nullptr, size_t formal_count = 0) {
     std::unordered_set<const ASTExpr*> static_callees;
     for (const auto& structure : summary.expression_structures) {
+        const bool statically_bound_function = structure.call_target &&
+            structure.call_target->kind == SYMBOL_FUNCTION;
+        const bool statically_bound_enum_constructor = structure.call_target &&
+            structure.call_target->kind == SYMBOL_ENUM_MEMBER &&
+            structure.call_target->enum_variant;
         if (structure.kind == ASTExprType::EXPR_CALL && structure.expression &&
-            structure.call_target && structure.call_target->kind == SYMBOL_FUNCTION &&
+            (statically_bound_function || statically_bound_enum_constructor) &&
             !structure.call_has_callee_operand) {
             const auto* callee = structure.expression->as.call.callee;
             if (callee) static_callees.emplace(callee);
@@ -5765,7 +5770,11 @@ static void finalize_checked_body_execution_metadata(CheckedBodySummary& summary
                 : expression->type == EXPR_SCOPE_ACCESS ? expression->as.scope.checked_binding
                 : expression->type == EXPR_CALL ? expression->as.call.checked_target : nullptr;
             const bool checked_call = expression->type == EXPR_CALL && expression->as.call.checked_signature;
-            if (!checked_call && binding) add_root(binding->type);
+            // A unit enum value is checked in its expected applied type. The
+            // enum-member symbol still points at the generic declaration
+            // template, which is not an execution root for that value.
+            if (!checked_call && binding && binding->kind != SYMBOL_ENUM_MEMBER)
+                add_root(binding->type);
             if (!checked_call) add_root(expression->inferred_type);
             if (binding && binding->kind == SYMBOL_FUNCTION && binding->compiler_host_identity)
                 summary.host_signatures.emplace(binding->compiler_host_identity, binding->type);
@@ -6504,7 +6513,7 @@ static GenericCallCompletion complete_generic_call(TypeChecker* checker,
             if (!prefix) return {Status::AllocationFailure};
             TypeSubstitutionGraph graph(*checker->types, *prefix);
             auto* value = graph.resolve(parameter.default_type);
-            std::unordered_map<const Type*, const Type*> closure;
+            std::pmr::unordered_map<const Type*, const Type*> closure;
             if (!value || graph.failed() || !graph.capture_resolutions(closure))
                 return {Status::AllocationFailure};
             for (const auto& [source, resolved] : closure) {
@@ -7493,6 +7502,35 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
             for (size_t index = 0; index < selected_generic_argument_count; ++index) {
                 const auto& parameter = resolved_function->type_params[index];
                 bindings[binding_count++] = {parameter.name, parameter.name_length, selected_generic_arguments[index], true};
+            }
+        }
+        // Enum constructors inherit their generic parameters from the owning
+        // enum. When the call has an expected applied enum type, seed those
+        // owner bindings before completing the synthesized constructor
+        // signature. Payload inference alone cannot complete unused variant
+        // parameters (for example Result::Err(value) leaves T unresolved).
+        if (enum_constructor_context_args && !selected_generic_argument_count) {
+            for (size_t enum_index = 0;
+                 enum_index < enum_constructor_context_arg_count &&
+                 enum_index < enum_constructor_context_params.size();
+                 ++enum_index) {
+                TypeParam const& enum_parameter = enum_constructor_context_params[enum_index];
+                for (size_t parameter_index = 0;
+                     parameter_index < resolved_function->type_param_count;
+                     ++parameter_index) {
+                    if (parameter_index < expr->as.call.type_arg_count) continue;
+                    TypeParam const& function_parameter =
+                        resolved_function->type_params[parameter_index];
+                    if (enum_parameter.name_length != function_parameter.name_length ||
+                        strncmp(enum_parameter.name, function_parameter.name,
+                                enum_parameter.name_length) != 0) {
+                        continue;
+                    }
+                    bindings[binding_count++] = {
+                        function_parameter.name, function_parameter.name_length,
+                        enum_constructor_context_args[enum_index], true};
+                    break;
+                }
             }
         }
         if (expr->as.call.type_arg_count > resolved_function->type_param_count) {
@@ -12191,6 +12229,15 @@ bool type_check_if_stmt(TypeChecker* checker, const ASTStmt* stmt) {
             symbol_set_type(binding_sym, binding_type);
         }
         const_cast<ASTStmt*>(stmt)->as.if_stmt.checked_binding = binding_sym;
+        if (checker->checked_body_summaries && checker->current_function_decl) {
+            auto& summary = (*checker->checked_body_summaries)[checker->current_function_decl];
+            for (auto& structure : summary.statement_structures) {
+                if (structure.statement == stmt) {
+                    structure.conditional_binding = binding_sym;
+                    break;
+                }
+            }
+        }
 
         // Check then branch (binding is in scope)
         bool result = type_check_stmt(checker, stmt->as.if_stmt.then_branch);

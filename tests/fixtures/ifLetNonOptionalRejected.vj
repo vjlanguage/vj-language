@@ -1,0 +1,6 @@
+func main() {
+    assert(false, "unexpected effect")
+    if (let value = 1) {
+        assert(value == 1, "unreachable binding")
+    }
+}

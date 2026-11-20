@@ -2,6 +2,8 @@
 #include "vj/component_job_frames.hpp"
 #include "vj/component_inline_host.hpp"
 #include "vj/component_owned_value.hpp"
+#include <chrono>
+#include <cstdio>
 #include <deque>
 namespace vj::engine::cpp {
 // Thread-owned execution slots. Reservation precedes preparation; commit contains
@@ -78,6 +80,13 @@ private:
         std::shared_ptr<ComponentReadyQueue::Token> wait;
         std::size_t older=SIZE_MAX,newer=SIZE_MAX;
         bool queued=false;
+        std::chrono::steady_clock::time_point ready_queued_at{};
+        std::size_t ready_queue_depth_at_enqueue=0;
+        std::uint64_t pending_ready_queue_wait_ns=0;
+        std::uint64_t pending_ready_queue_wait_count=0;
+        bool ready_queued_at_valid=false;
+        std::chrono::steady_clock::time_point await_suspended_at{};
+        bool await_suspended_at_valid=false;
         bool deferred_effect=false;
         std::optional<ComponentTaskStore::FailureKind> pending_cleanup_failure;
         std::string pending_cleanup_diagnostic;
@@ -130,19 +139,61 @@ private:
         void enqueue(std::size_t index)noexcept{
             auto& slot=slots[index];
             if(slot.phase!=Phase::Ready || slot.queued || count>=slots.size())std::terminate();
+            if(slot.await_suspended_at_valid){
+                if(cost_profile && cost_profile->enabled() && slot.request_identity){
+                    const auto elapsed=std::chrono::steady_clock::now()-slot.await_suspended_at;
+                    const auto wait_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+                    cost_profile->request_tier_ledger().record_scheduler_await_suspension(
+                        *slot.request_identity,wait_ns>0?static_cast<std::uint64_t>(wait_ns):0);
+                }
+                slot.await_suspended_at_valid=false;
+            }
+            if(cost_profile && cost_profile->enabled()){
+                slot.ready_queued_at=std::chrono::steady_clock::now();
+                slot.ready_queue_depth_at_enqueue=count+1;
+                slot.ready_queued_at_valid=true;
+            }
             slot.older=last;slot.newer=SIZE_MAX;
             if(last==SIZE_MAX)first=index;else slots[last].newer=index;
             last=index;slot.queued=true;++count;
         }
-        void unlink(std::size_t index)noexcept{
+        void unlink(std::size_t index,bool dequeued)noexcept{
             auto& slot=slots[index];if(!slot.queued || slot.phase!=Phase::Ready || !count)std::terminate();
+            if(slot.ready_queued_at_valid){
+                const auto unlinked_at=std::chrono::steady_clock::now();
+                const auto elapsed=unlinked_at-slot.ready_queued_at;
+                const auto wait_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+                if(cost_profile && cost_profile->enabled() && slot.request_identity){
+                    const auto enqueued_at_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        slot.ready_queued_at.time_since_epoch()).count();
+                    const auto unlinked_at_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        unlinked_at.time_since_epoch()).count();
+                    cost_profile->request_tier_ledger().record_scheduler_ready_queue_interval(
+                        *slot.request_identity,index,slot.generation,
+                        enqueued_at_ns>0?static_cast<std::uint64_t>(enqueued_at_ns):0,
+                        unlinked_at_ns>0?static_cast<std::uint64_t>(unlinked_at_ns):0,
+                        slot.ready_queue_depth_at_enqueue,count,dequeued);
+                }
+                if(wait_ns>0)slot.pending_ready_queue_wait_ns+=static_cast<std::uint64_t>(wait_ns);
+                ++slot.pending_ready_queue_wait_count;
+                slot.ready_queued_at_valid=false;
+                slot.ready_queue_depth_at_enqueue=0;
+            }
             if(slot.older==SIZE_MAX)first=slot.newer;else slots[slot.older].newer=slot.newer;
             if(slot.newer==SIZE_MAX)last=slot.older;else slots[slot.newer].older=slot.older;
             slot.older=slot.newer=SIZE_MAX;slot.queued=false;--count;
         }
+        bool has_request_jobs(const ComponentCostProfile::RequestTierLedger::Identity& request) const noexcept {
+            return std::any_of(slots.begin(), slots.end(), [&](const auto& slot) {
+                return slot.request_identity == request;
+            });
+        }
         void release(std::size_t index)noexcept{
-            auto& slot=slots[index];if(slot.queued)unlink(index);
+            auto& slot=slots[index];if(slot.queued)unlink(index,false);
+            const auto request=slot.request_identity;
             slot.wait.reset();slot.preparation.reset();slot.deferred_effect=false;
+            slot.ready_queued_at_valid=false;slot.ready_queue_depth_at_enqueue=0;slot.await_suspended_at_valid=false;
+            slot.pending_ready_queue_wait_ns=0;slot.pending_ready_queue_wait_count=0;
             slot.pending_cleanup_failure.reset();slot.pending_cleanup_diagnostic.clear();slot.pending_cleanup_owner.reset();slot.pending_cancellation=false;
             if(slot.job && slot.job_generation && slot.job->reusable() &&
                 slot.job->program_owner_.get()==slot.job_generation->program.get() &&
@@ -155,6 +206,11 @@ private:
             else slot.job.reset();
             slot.job_generation.reset();
             slot.root.reset();slot.scope.reset();slot.request_identity.reset();
+            if(request && cost_profile){
+                auto& ledger=cost_profile->request_tier_ledger();
+                if(ledger.retirement_pending(*request) && !has_request_jobs(*request))
+                    ledger.retire(*request);
+            }
             slot.synchronous_result.reset();slot.synchronous_shape=UINT32_MAX;
             if(slot.generation==UINT64_MAX){slot.phase=Phase::Retired;return;}
             ++slot.generation;slot.phase=Phase::Free;free.push_back(index);
@@ -167,7 +223,7 @@ private:
     struct Busy {bool& flag;explicit Busy(bool& value):flag(value){flag=true;}~Busy(){flag=false;}};
     std::shared_ptr<GenerationJobs> current_generation(){
         auto generation=state_->job_generation;
-        if(generation->candidate_map && !generation->candidate_map->current()){
+        if(generation->candidate_map && !generation->candidate_map->unchanged()){
             generation=state_->original_generation;
             state_->job_generation=generation;
         }
@@ -238,12 +294,18 @@ private:
             }
         }
         if(slot.synchronous_result){
-            // A failed synchronous result may still own a live frame (for
-            // example when checked cleanup could not be retired).  Preserve
-            // that frame for the caller's retry/retirement turn; State::release
-            // resets the job and would make ComponentJobFrames terminate.
+            // Pump::terminal treats this result as retired, so reclaim a plain
+            // root frame in this turn when its cleanup state is settled. A
+            // nested or unsettled frame remains owned because resetting it
+            // would discard live continuation state.
             if(!slot.job || slot.job->reusable())state_->release(index);
-            else if(error.empty())error="failed synchronous job frame remains owned for retirement";
+            else if(slot.job && slot.root && slot.job->frames_.size()==1){
+                std::string retirement_error;
+                if(slot.job->cleanup_retirement_ready(*slot.root,retirement_error) &&
+                   slot.job->pop(*slot.root,retirement_error) && slot.job->reusable())
+                    state_->release(index);
+                else if(error.empty())error="failed synchronous job frame remains owned for retirement";
+            }else if(error.empty())error="failed synchronous job frame remains owned for retirement";
             return kind;
         }
         std::string settlement_error;
@@ -303,7 +365,7 @@ private:
         return settle_failure(index,ComponentTaskStore::FailureKind::Execution,error);
     }
     bool run_inline_child(Id child,std::uint64_t& remaining,std::uint64_t& consumed,std::string& error,EffectHandler* effects,
-        bool* completed=nullptr){
+        bool* completed=nullptr,const std::atomic<bool>* yield_requested=nullptr){
         if(completed)*completed=false;
         // commit_slot publishes a child as Ready so the ordinary pump can
         // schedule it. Inline execution consumes that publication in the
@@ -315,9 +377,9 @@ private:
         // transition. This preserves the positive-quantum invariant and
         // avoids converting a resumable task into an unqueued stranded frame.
         if(remaining==0)return true;
-        state_->unlink(child.slot_);
+        state_->unlink(child.slot_,true);
         state_->slots[child.slot_].phase=Phase::Running;
-        auto step=advance_impl(child,remaining,error,effects,true);
+        auto step=advance_impl(child,remaining,error,effects,true,yield_requested);
         if(!step)return false;
         if(step->failure!=ComponentTaskStore::FailureKind::None)return true;
         if(completed)*completed=step->finished;
@@ -379,9 +441,11 @@ private:
         auto generation=admitted_generation ? std::move(admitted_generation) : state_->job_generation;
         std::optional<ComponentJobFrames::CandidateRootAdmission> candidate_admission;
         if(generation->candidate_map){
-            std::unique_ptr<CheckedOptimizedGeneration::PlanPublicationLease> lease;
-            try{lease=CheckedOptimizedGeneration::acquire_plan_publication_lease(generation->candidate_map,error);}
-            catch(...){lease.reset();}
+            auto lease=[&]{
+                try{return CheckedOptimizedGeneration::acquire_plan_publication_lease(
+                    generation->candidate_map,error,true);}
+                catch(...){return std::optional<CheckedOptimizedGeneration::PlanPublicationLease>{};}
+            }();
             if(!lease){
                 // No frame or Task has been published. New roots fall back;
                 // existing slots keep their own generation and pinned plans.
@@ -527,10 +591,10 @@ private:
         if(!cursor.plan){error="prepared async call lost its pinned caller plan";return {};}
         const auto& function=*cursor.plan;
         if(prepared->indirect_){
-            if(cursor.instruction>=function.indirect_indices.size() || function.indirect_indices[cursor.instruction]==SIZE_MAX){
+            if(cursor.instruction>=function.site_indices.size() || function.site_indices[cursor.instruction]==UINT32_MAX){
                 error="prepared indirect async call lost its frozen site";return {};
             }
-            const auto& admitted=cursor.program->indirect_sites()[function.indirect_indices[cursor.instruction]];
+            const auto& admitted=cursor.program->indirect_sites()[function.site_indices[cursor.instruction]];
             if(admitted.site.get()!=prepared->site_.get()){error="prepared indirect async site differs";return {};}
             const auto* at=parent.range(*record.layout,admitted.function_value,error);if(!at)return {};
             bool same=false;parent.storage_.with_words(prepared->caller_.memory_,[&](auto words){
@@ -540,8 +604,8 @@ private:
             });
             if(!same){error="prepared indirect async callable changed";return {};}
         }else{
-            if(cursor.instruction>=function.direct_indices.size() || function.direct_indices[cursor.instruction]==SIZE_MAX ||
-                cursor.program->direct_sites()[function.direct_indices[cursor.instruction]].site.get()!=prepared->site_.get()){
+            if(cursor.instruction>=function.site_indices.size() || function.site_indices[cursor.instruction]==UINT32_MAX ||
+                cursor.program->direct_sites()[function.site_indices[cursor.instruction]].site.get()!=prepared->site_.get()){
                 error="prepared async call lost its exact frozen site";return {};
             }
         }
@@ -614,12 +678,27 @@ public:
             state_->slots[id.slot_].phase!=Phase::Ready) {
             ledger.mark_incomplete();return;
         }
-        state_->slots[id.slot_].request_identity=ComponentCostProfile::RequestTierLedger::Identity{
+        const ComponentCostProfile::RequestTierLedger::Identity identity{
             request,id.owner_,id.slot_,id.generation_};
+        if (!ledger.register_transfer_request(identity)) return;
+        state_->slots[id.slot_].request_identity=identity;
     }
     void capture_http_abort_diagnostic(Id id, std::uint64_t request) noexcept {
         if (!state_->cost_profile) return;
         state_->cost_profile->request_tier_ledger().capture_abort({request,id.owner_,id.slot_,id.generation_});
+    }
+    void retire_http_request_diagnostic(Id id, std::uint64_t request) noexcept {
+        if (!state_->cost_profile) return;
+        const ComponentCostProfile::RequestTierLedger::Identity identity{
+            request,id.owner_,id.slot_,id.generation_};
+        auto& ledger=state_->cost_profile->request_tier_ledger();
+        // Transport cancellation can finish before joined scheduler cleanup.
+        if (state_->has_request_jobs(identity)) ledger.defer_retirement(identity);
+        else ledger.retire(identity);
+    }
+    void abandon_http_request_diagnostic(Id id, std::uint64_t request) noexcept {
+        if (!state_->cost_profile) return;
+        state_->cost_profile->request_tier_ledger().abandon({request,id.owner_,id.slot_,id.generation_});
     }
     bool belongs_to(const CheckedComponentProgram& program,const ComponentReferenceOwner& references) const noexcept {
         return state_ && state_->thread==std::this_thread::get_id() && !state_->busy &&
@@ -815,7 +894,11 @@ public:
     std::optional<Id> pop(std::string& error){
         error.clear();if(!state_->enter(error))return {};Busy guard(state_->busy);if(!state_->count)return {};
         const auto index=state_->first;const auto id=Id(state_->identity.id(),index,state_->slots[index].generation);
-        state_->unlink(index);state_->slots[index].phase=Phase::Running;return id;
+        state_->unlink(index,true);state_->slots[index].phase=Phase::Running;return id;
+    }
+    bool yield_to_host(Id id,std::string& error){
+        error.clear();if(!state_->enter(error) || !valid(id,Phase::Running,error))return false;
+        Busy guard(state_->busy);auto& slot=state_->slots[id.slot_];slot.phase=Phase::Ready;state_->enqueue(id.slot_);return true;
     }
     std::optional<std::size_t> pump_notifications(std::string& error){
         error.clear();if(!state_->enter(error))return {};Busy guard(state_->busy);std::size_t admitted=0;
@@ -839,12 +922,14 @@ public:
         return state_->external_notifications.pop(error);
     }
 private:
-    std::optional<Step> advance_impl(Id id,std::uint64_t quantum,std::string& error,EffectHandler* effects,bool allow_busy=false){
+    std::optional<Step> advance_impl(Id id,std::uint64_t quantum,std::string& error,EffectHandler* effects,
+        bool allow_busy=false,const std::atomic<bool>* yield_requested=nullptr){
         error.clear();if(!state_->enter(error,allow_busy)||!valid(id,Phase::Running,error))return {};
         if(!quantum){error="scheduler execution requires a positive quantum";return {};}
         std::optional<Busy> guard;if(!allow_busy)guard.emplace(state_->busy);
-        // Diagnostic-only inclusive envelope for one scheduler advance. This
-        // does not alter admission, ownership, cancellation, or fallback.
+        // Diagnostic-only current-thread CPU envelope for one scheduler
+        // advance. This does not alter admission, ownership, cancellation, or
+        // fallback.
         ComponentCostProfile::Scope scheduler_scope(state_->cost_profile,ComponentCostProfile::Phase::Scheduler);
         auto& slot=state_->slots[id.slot_];
         struct RequestTurn final {
@@ -856,13 +941,42 @@ private:
                 :state(owner),previous(owner.active_request) {
                 state.active_request=identity;
                 if(state.cost_profile){
+                    if(state.inline_host)
+                        state.inline_host->set_request_diagnostic_id(identity ? identity->request : 0);
                     auto& ledger=state.cost_profile->request_tier_ledger();
                     if(identity)scope.emplace(ledger,*identity);else suspend.emplace(ledger);
                 }
             }
-            ~RequestTurn(){state.active_request=previous;}
+            ~RequestTurn(){
+                if(state.cost_profile && state.inline_host)
+                    state.inline_host->set_request_diagnostic_id(previous ? previous->request : 0);
+                state.active_request=previous;
+            }
         } request_turn(*state_,slot.request_identity);
+        if(slot.request_identity && slot.pending_ready_queue_wait_count && state_->cost_profile){
+            state_->cost_profile->request_tier_ledger().record_scheduler_ready_queue_wait(
+                slot.pending_ready_queue_wait_ns,slot.pending_ready_queue_wait_count);
+            slot.pending_ready_queue_wait_ns=0;
+            slot.pending_ready_queue_wait_count=0;
+        }
         ComponentTaskStore::ScopeLease scope(*state_->tasks,slot.scope);
+        // Nested child advances execute inside the outer scheduler turn. The
+        // parent interval includes that work, so recording both would double
+        // count the same wall span for a single HTTP request.
+        const bool owns_request_advance_span = slot.request_identity.has_value() &&
+            request_turn.previous != slot.request_identity;
+        struct RequestAdvanceTiming final {
+            ComponentCostProfile* profile;
+            std::uint64_t started;
+            RequestAdvanceTiming(ComponentCostProfile* value, bool owns_span) noexcept
+                :profile(value),started(profile && owns_span ? profile->diagnostic_clock() : 0){}
+            ~RequestAdvanceTiming(){
+                if(!profile || !started)return;
+                const auto finished=profile->diagnostic_clock();
+                profile->request_tier_ledger().record_scheduler_advance_cpu(
+                    finished>=started?finished-started:0);
+            }
+        } request_advance_timing(state_->cost_profile,owns_request_advance_span);
         try{
             if(slot.deferred_effect){
                 const auto& execution=slot.job->frames_.back().execution;
@@ -994,7 +1108,7 @@ private:
                 std::optional<ComponentJobFrames::Boundary> boundary;
                 {
                     ComponentCostProfile::Scope frame_execution_scope(state_->cost_profile,ComponentCostProfile::Phase::FrameExecution,frame_function);
-                    boundary=slot.job->advance(current,remaining,error);
+                    boundary=slot.job->advance(current,remaining,error,yield_requested);
                 }
                 if(!boundary){
                     if(!failed(slot))return {};
@@ -1051,7 +1165,7 @@ private:
                                         if(prepare_slot(*child,*slot.job,current,error,&*selected,slot.job_generation) && commit_slot(*child,*slot.job,error)){
                                             rollback.armed=false;admitted=true;
                                             if(state_->cost_profile){state_->cost_profile->record_async_scheduler_child();state_->cost_profile->record_async_scheduler_target(selected->function);}
-                                            if(coalesce_async_children_ && !run_inline_child(*child,remaining,consumed,error,effects))return {};
+                                            if(coalesce_async_children_ && !run_inline_child(*child,remaining,consumed,error,effects,nullptr,yield_requested))return {};
                                         }
                                     }
                                 }
@@ -1105,9 +1219,9 @@ private:
                                 *admitted_site->target_identity == *request.target_identity &&
                                 cursor.program->function_matches_owner(
                                     request.target_function, *request.target_identity));
-                        if(boundary->instruction>=function.direct_indices.size() ||
+                        if(boundary->instruction>=function.site_indices.size() ||
                             request.direct_site==UINT32_MAX || !resolved_target ||
-                            function.direct_indices[boundary->instruction]!=request.direct_site ||
+                            function.site_indices[boundary->instruction]!=request.direct_site ||
                             *resolved_target!=request.target_function ||
                             !package_identity_matches){
                             error="typed managed-call request differs from its admitted direct site";
@@ -1129,12 +1243,12 @@ private:
                             auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);if(!kind)return {};return Step{{},*kind};
                         }
                     }else{
-                        if(boundary->instruction>=function.direct_indices.size() || function.direct_indices[boundary->instruction]==SIZE_MAX){
+                        if(boundary->instruction>=function.site_indices.size() || function.site_indices[boundary->instruction]==UINT32_MAX){
                             error="managed-call boundary has no admitted direct site";
                             slot.job->frames_[current.slot_].phase=ComponentJobFrames::Phase::Failed;
                             auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);if(!kind)return {};return Step{{},*kind};
                         }
-                        const auto direct_site=function.direct_indices[boundary->instruction];
+                        const auto direct_site=function.site_indices[boundary->instruction];
                         if(direct_site>=cursor.program->direct_sites().size() ||
                             cursor.program->direct_sites()[direct_site].resolved_target==UINT32_MAX){
                             if(error.empty())error="managed-call boundary has no published target";
@@ -1232,9 +1346,9 @@ private:
                         // call-site catalog is published. The catalog owns
                         // the one-time relocation; use it instead of treating
                         // the encoded symbol as a component-local index.
-                        if (cursor.instruction < function.direct_indices.size() &&
-                            function.direct_indices[cursor.instruction] != SIZE_MAX) {
-                            const auto direct_slot = function.direct_indices[cursor.instruction];
+                        if (cursor.instruction < function.site_indices.size() &&
+                            function.site_indices[cursor.instruction] != UINT32_MAX) {
+                            const auto direct_slot = function.site_indices[cursor.instruction];
                             if (direct_slot < cursor.program->direct_sites().size()) {
                                 const auto resolved = cursor.program->direct_sites()[direct_slot].resolved_target;
                                 if (resolved != UINT32_MAX) target_function = resolved;
@@ -1260,9 +1374,9 @@ private:
                         bool admitted=false;
                         bool fusion_candidate=false;
                         try{
-                            if(cursor.instruction<function.direct_indices.size() &&
-                                function.direct_indices[cursor.instruction]!=SIZE_MAX){
-                                const auto& direct=cursor.program->direct_sites()[function.direct_indices[cursor.instruction]];
+                            if(cursor.instruction<function.site_indices.size() &&
+                                function.site_indices[cursor.instruction]!=UINT32_MAX){
+                                const auto& direct=cursor.program->direct_sites()[function.site_indices[cursor.instruction]];
                                 fusion_candidate=direct.continuation_fusion_candidate;
                                 if(!fusion_candidate && direct.site->receiver_){
                                     const auto& candidate_body=*body_owner;
@@ -1286,7 +1400,7 @@ private:
                                     admitted = false;
                                 } else {
                                     auto child=slot.job->enter_admitted_fused_async_call(current,
-                                        cursor.program->direct_sites()[function.direct_indices[cursor.instruction]].site,
+                                        cursor.program->direct_sites()[function.site_indices[cursor.instruction]].site,
                                         target_plan->target,
                                         state_->roots,error);
                                     if(child){admitted=true;if(state_->cost_profile){state_->cost_profile->record_async_fused_entry();state_->cost_profile->record_async_fused_target(target_function);}}
@@ -1298,7 +1412,7 @@ private:
                                     if(prepare_slot(*child,*slot.job,current,error,nullptr,slot.job_generation) && commit_slot(*child,*slot.job,error)){
                                         rollback.armed=false;admitted=true;
                                         if(state_->cost_profile){state_->cost_profile->record_async_scheduler_child();state_->cost_profile->record_async_scheduler_target(target_function);}
-                                        if(coalesce_async_children_ && !run_inline_child(*child,remaining,consumed,error,effects))return {};
+                                        if(coalesce_async_children_ && !run_inline_child(*child,remaining,consumed,error,effects,nullptr,yield_requested))return {};
                                     }
                                 }
                             }
@@ -1344,6 +1458,9 @@ private:
                         auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);if(!kind)return {};return Step{{},*kind};
                     }
                     slot.wait=std::move(token);slot.phase=Phase::Waiting;
+                    slot.await_suspended_at_valid=state_->cost_profile && state_->cost_profile->enabled() &&
+                        slot.request_identity.has_value();
+                    if(slot.await_suspended_at_valid)slot.await_suspended_at=std::chrono::steady_clock::now();
                     const auto& awaiting_execution=*slot.job->frames_[current.slot_].execution;
                     if(slot.pending_cancellation &&
                        !(awaiting_execution.cleanup_cursor && awaiting_execution.cleanup_cursor->active)){
@@ -1361,13 +1478,34 @@ private:
             }
             slot.phase=Phase::Ready;state_->enqueue(id.slot_);
             return Step{ComponentJobFrames::Boundary{ComponentJobFrames::Action::Yield,slot.job->frames_.back().execution->instruction,{},consumed,slot.job->frames_.back().execution->function},ComponentTaskStore::FailureKind::None};
-        }catch(const std::bad_alloc&){
+        }catch(const ComponentCandidateMemory::LimitExceeded& failure){
+            const auto* request=slot.request_identity ? &*slot.request_identity : nullptr;
+            std::fprintf(stderr,
+                "[component-job-scheduler] candidate allocation budget exceeded request=%llu owner=%u slot=%zu generation=%llu requested=%zu reserved=%zu limit=%zu function=%u frames=%zu\n",
+                static_cast<unsigned long long>(request ? request->request : 0),
+                request ? request->owner : 0,
+                id.slot_,
+                static_cast<unsigned long long>(id.generation_),
+                failure.requested_bytes(),failure.reserved_bytes(),failure.limit_bytes(),
+                failure.function_index(),slot.job ? slot.job->frames_.size() : 0);
+            if(slot.job){for(auto& frame:slot.job->frames_)frame.phase=ComponentJobFrames::Phase::Failed;}
+            auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::OutOfMemory,error);if(!kind)return {};return Step{{},*kind};
+        }catch(const std::bad_alloc& failure){
             // Allocation failure can occur in scheduler-owned admission
             // (slot reservation, plan publication, or frame growth) before
             // the frame executor has a chance to mark its own phase Failed.
             // It is still a producer OOM and must settle through the same
             // typed task failure path; rethrowing here loses the failure kind
             // and leaves callers observing a generic execution failure.
+            const auto* request=slot.request_identity ? &*slot.request_identity : nullptr;
+            std::fprintf(stderr,
+                "[component-job-scheduler] allocation failed: %s request=%llu owner=%u slot=%zu generation=%llu frames=%zu\n",
+                failure.what(),
+                static_cast<unsigned long long>(request ? request->request : 0),
+                request ? request->owner : 0,
+                id.slot_,
+                static_cast<unsigned long long>(id.generation_),
+                slot.job ? slot.job->frames_.size() : 0);
             if(slot.job){for(auto& frame:slot.job->frames_)frame.phase=ComponentJobFrames::Phase::Failed;}
             auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::OutOfMemory,error);if(!kind)return {};return Step{{},*kind};
         }catch(const std::exception& exception){
@@ -1380,13 +1518,14 @@ public:
     std::optional<Step> advance(Id id,std::uint64_t quantum,std::string& error){
         return advance_impl(id,quantum,error,nullptr);
     }
-    std::optional<Step> advance_with_effect(Id id,std::uint64_t quantum,EffectHandler& effects,std::string& error){
+    std::optional<Step> advance_with_effect(Id id,std::uint64_t quantum,EffectHandler& effects,std::string& error,
+        const std::atomic<bool>* yield_requested=nullptr){
         // The pump owns one effect handler for its whole run loop. Passing it
         // by reference keeps the scheduler boundary allocation-free across
         // every ready/await continuation; constructing a new std::function
         // for each continuation made the dispatch path pay an avoidable
         // callable wrapper cost.
-        return advance_impl(id,quantum,error,&effects);
+        return advance_impl(id,quantum,error,&effects,false,yield_requested);
     }
     // Diagnostic ownership boundary for one pump turn. The caller may inspect
     // the admitted function while the slot is ready or running, but it must

@@ -86,6 +86,11 @@ class ComponentCandidateFunction<Result(Args...)> final {
 public:
     ComponentCandidateFunction() = default;
     template<class Callable>
+        requires (!std::is_same_v<std::remove_cvref_t<Callable>, ComponentCandidateFunction>)
+    ComponentCandidateFunction(Callable&& callable)
+        : ComponentCandidateFunction(std::shared_ptr<ComponentCandidateMemory>{},
+            std::forward<Callable>(callable)) {}
+    template<class Callable>
     ComponentCandidateFunction(std::shared_ptr<ComponentCandidateMemory> memory,
         Callable&& callable) {
         using Stored = std::decay_t<Callable>;

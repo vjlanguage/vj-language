@@ -23,23 +23,37 @@ class AcquisitionInterrupted(BaseException):
 def runtime_identities(events: list[dict]) -> set[LogicalIdentity]:
     """Require a complete runtime owner table, independent of physical placement."""
     owners: dict[int, LogicalIdentity] = {}
-    counts = []
+    count: int | None = None
+    active: set[LogicalIdentity] | None = None
+    def finish_table() -> set[LogicalIdentity]:
+        identities = set(owners.values())
+        if (count is None or not owners or count != len(owners)
+                or set(owners) != set(range(len(owners))) or len(identities) != len(owners)):
+            raise AssertionError('runtime identities lack complete unique physical coverage')
+        return identities
     for event in events:
         phase = event.get('phase', '')
         if phase.startswith('cpp.runtime-function.count.'):
-            counts.append(int(phase.removeprefix('cpp.runtime-function.count.')))
+            if count is not None:
+                finish_table()
+            count = int(phase.removeprefix('cpp.runtime-function.count.'))
+            owners = {}
         if phase.startswith('cpp.runtime-function.owner.'):
+            if count is None:
+                raise AssertionError('runtime owner precedes its table')
             slot_text, package, symbol_text = phase.removeprefix('cpp.runtime-function.owner.').split('.')
             slot, symbol = int(slot_text), int(symbol_text)
             if (slot in owners or len(package) != 64 or bytes.fromhex(package).hex() != package
                     or not 0 <= symbol < (1 << 64)):
                 raise AssertionError('duplicate or malformed runtime identity')
             owners[slot] = (package, symbol)
-    identities = set(owners.values())
-    if (not owners or counts != [len(owners)] or set(owners) != set(range(len(owners)))
-            or len(identities) != len(owners)):
-        raise AssertionError('runtime identities lack complete unique physical coverage')
-    return identities
+        if phase == 'vm.execute.begin':
+            active = finish_table()
+    if count is not None:
+        finish_table()
+    if active is None:
+        raise AssertionError('runtime table lacks an execution boundary')
+    return active
 
 
 def verify_runtime_instances(events: list[dict], expected: set[LogicalIdentity]) -> None:

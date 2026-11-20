@@ -3,6 +3,7 @@
 
 #include "vj/aggregate_admission.hpp"
 #include "vj/value_store.hpp"
+#include <memory_resource>
 #include <span>
 
 namespace vj::engine::cpp {
@@ -29,9 +30,10 @@ namespace vj::engine::cpp {
 // runtime checks. Exact nominal receiver/member flow and host primitives are
 // separate admission requirements; scalar storage does not prove nominal equality.
 [[nodiscard]] inline bool validate_cfg_aggregate_layouts(const Function& function,
-    std::span<const AggregateLayout> layouts, std::string& error) {
+    std::span<const AggregateLayout> layouts, std::string& error,
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource()) {
     error.clear();
-    std::vector<std::optional<std::int64_t>> constants(function.value_count);
+    std::pmr::vector<std::optional<std::int64_t>> constants(function.value_count, std::nullopt, scratch);
     for (const auto& block : function.blocks)
         for (const auto& op : block.instructions)
             if (op.opcode == Opcode::IntConstant) constants[op.result] = op.immediate;

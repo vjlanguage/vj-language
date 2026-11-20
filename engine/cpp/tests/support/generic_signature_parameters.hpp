@@ -355,10 +355,38 @@ inline void generic_signature_parameters_survive_semantic_transport() {
         VJ_TEST_REQUIRE(!vj::engine::cpp::CheckedCallableDeclaration::admit(alias, &source->graph(), error));
         VJ_TEST_REQUIRE(error.find("source binder") != std::string::npos);
     }
+    struct Restored {
+        Arena* arena = arena_create(65536);
+        TypeContext types{};
+        VJModuleLoader* loader = nullptr;
+        explicit Restored(const char* root) {
+            VJ_TEST_REQUIRE(arena && type_context_init(&types, arena));
+            VJModuleResolverConfig config{}; config.project_root = root;
+            config.allow_relative = true; config.allow_absolute = true;
+            loader = module_loader_create(arena, &config); VJ_TEST_REQUIRE(loader);
+        }
+        ~Restored() { module_loader_free(loader); type_context_destroy(&types); arena_destroy(arena); }
+    };
     const auto pack = fixture.root / "interface.vjsi";
     const std::string producer(64, 'a'), fingerprint(64, 'b');
     VJ_TEST_REQUIRE(module_semantic_pack_write(source_loader, pack.c_str(), producer.c_str(),
         fingerprint.c_str(), VJSemanticPackKind::APPLICATION));
+    {
+        Restored restored(root.c_str());
+        auto* original_block = restored.arena->current;
+        const auto original_used = original_block->used;
+        const auto original_types = restored.types.type_count;
+        const auto expected_kind = VJSemanticPackKind::INSTALLED_DEPENDENCIES;
+        VJSemanticPackLoadOutcome outcome = VJSemanticPackLoadOutcome::LOADED;
+        VJ_TEST_REQUIRE(!module_semantic_pack_load_for_entry(
+            restored.loader, &restored.types, pack.c_str(), fingerprint.c_str(),
+            nullptr, nullptr, nullptr, nullptr, &outcome, &expected_kind));
+        VJ_TEST_REQUIRE(outcome == VJSemanticPackLoadOutcome::INVALID_ARTIFACT);
+        VJ_TEST_REQUIRE(restored.arena->current == original_block && original_block->used == original_used &&
+                        restored.types.type_count == original_types &&
+                        restored.loader->cache->module_count == 0 &&
+                        restored.loader->semantic_pack_owners == nullptr);
+    }
     // A compiler host ID attached to an ordinary source declaration cannot
     // turn its template into an intrinsic or bypass declaration admission.
     auto* forged_host = const_cast<Symbol*>(source_choose);
@@ -395,18 +423,6 @@ inline void generic_signature_parameters_survive_semantic_transport() {
     std::ifstream file(pack, std::ios::binary);
     const std::vector<unsigned char> original{std::istreambuf_iterator<char>(file), {}};
     VJ_TEST_REQUIRE(!file.bad() && original.size() > 28);
-    struct Restored {
-        Arena* arena = arena_create(65536);
-        TypeContext types{};
-        VJModuleLoader* loader = nullptr;
-        explicit Restored(const char* root) {
-            VJ_TEST_REQUIRE(arena && type_context_init(&types, arena));
-            VJModuleResolverConfig config{}; config.project_root = root;
-            config.allow_relative = true; config.allow_absolute = true;
-            loader = module_loader_create(arena, &config); VJ_TEST_REQUIRE(loader);
-        }
-        ~Restored() { module_loader_free(loader); type_context_destroy(&types); arena_destroy(arena); }
-    };
     const auto admit_package_callables = [&](const VJModule& module) {
         auto* table = static_cast<SymbolTable*>(module.semantic_symbol_table);
         for (std::size_t i = 0; i < callable_names.size(); ++i) {
@@ -721,7 +737,13 @@ inline void generic_signature_parameters_survive_semantic_transport() {
         auto* original_block = restored.arena->current;
         const auto original_used = original_block->used;
         const auto original_types = restored.types.type_count;
-        VJ_TEST_REQUIRE(!module_semantic_pack_load(restored.loader, &restored.types, path.c_str(), fingerprint.c_str()));
+        VJSemanticPackLoadOutcome load_outcome = VJSemanticPackLoadOutcome::LOADED;
+        VJ_TEST_REQUIRE(!module_semantic_pack_load_for_entry(
+            restored.loader, &restored.types, path.c_str(), fingerprint.c_str(),
+            nullptr, nullptr, nullptr, nullptr, &load_outcome));
+        VJ_TEST_REQUIRE(load_outcome == (mutation == 7
+            ? VJSemanticPackLoadOutcome::INVALID_ARTIFACT
+            : VJSemanticPackLoadOutcome::REJECTED));
         VJ_TEST_REQUIRE(restored.arena->current == original_block && original_block->used == original_used &&
                         restored.types.type_count == original_types);
         VJ_TEST_REQUIRE(restored.loader->cache->module_count == 0);

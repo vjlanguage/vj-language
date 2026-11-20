@@ -13,7 +13,7 @@ const CheckedComponentProgram::FunctionPlan* ComponentBaselineCode::version_plan
 ComponentBaselineCode::ComponentBaselineCode(
     std::shared_ptr<const CheckedComponentProgram> program)
     : program_(std::move(program)), identity_(std::make_shared<const std::uint8_t>(0)),
-      storage_(std::make_unique<Storage>()) {}
+      storage_(std::make_shared<Storage>()) {}
 
 ComponentBaselineCode::~ComponentBaselineCode() = default;
 
@@ -37,7 +37,10 @@ ComponentBaselineCode::prepare_version(std::uint32_t, std::string& error,
 }
 
 bool ComponentBaselineCode::publish_version(std::uint32_t,
-    std::shared_ptr<const Version>) const noexcept { return false; }
+    std::shared_ptr<const Version>, bool* retryable) const noexcept {
+    if (retryable) *retryable = false;
+    return false;
+}
 
 std::uint64_t ComponentBaselineCode::removed_scalar_loads(std::uint32_t) const noexcept {
     return 0;

@@ -5,6 +5,7 @@
 #include "vj/scope.hpp"
 #include "vj/symbol_table.hpp"
 #include "vj/type.hpp"
+#include "support/isolated_module_runner.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -19,7 +20,7 @@ static constexpr const char* retired_functions[]{
     "vec_capacity", "vec_free",
 };
 
-int main() {
+static void product_prelude_declares_one_typed_core_capability() {
     auto* arena = arena_create(16 * 1024 * 1024);
     VJ_TEST_REQUIRE(arena);
     TypeContext types{};
@@ -73,4 +74,13 @@ int main() {
     type_context_destroy(&types);
     arena_destroy(arena);
     std::puts("Product prelude: one typed core capability; 39 retired declarations absent");
+}
+
+int main(int argc, char** argv) {
+    vj::test::IsolatedModuleRunner modules;
+    const int configured = modules.configure(argc, argv, "component prelude");
+    if (configured != 0) return configured;
+    modules.run("product_prelude_declares_one_typed_core_capability",
+        product_prelude_declares_one_typed_core_capability);
+    return modules.finish();
 }

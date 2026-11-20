@@ -1,9 +1,11 @@
 #include "direct_code_memory.hpp"
+#include "support/isolated_module_runner.hpp"
 #include <asmjit/a64.h>
 #include <asmjit/x86.h>
 #include <atomic>
 #include <cassert>
 #include <cstdio>
+#include <limits>
 #include <thread>
 #include <unwind.h>
 #if defined(__APPLE__) || defined(__linux__)
@@ -52,6 +54,109 @@ __attribute__((noinline)) std::uint64_t callback() {
     return 73;
 }
 void check(Error status) { assert(status == Error::kOk); }
+
+struct MappingBudgetProbe {
+    std::size_t requests = 0;
+    std::size_t rejected_bytes = 0;
+    std::size_t releases = 0;
+    bool reject_reservation = true;
+    static bool reject(void* context, std::size_t bytes) noexcept {
+        auto& probe = *static_cast<MappingBudgetProbe*>(context);
+        ++probe.requests;
+        probe.rejected_bytes = bytes;
+        return !probe.reject_reservation;
+    }
+    static void release(void* context, std::size_t) noexcept {
+        ++static_cast<MappingBudgetProbe*>(context)->releases;
+    }
+};
+
+struct AuxiliaryBudgetProbe {
+    std::size_t requests = 0;
+    std::size_t releases = 0;
+    std::size_t charged_bytes = 0;
+    std::size_t reject_request = 0;
+    static bool reserve(void* context, std::size_t bytes) noexcept {
+        auto& probe = *static_cast<AuxiliaryBudgetProbe*>(context);
+        ++probe.requests;
+        if (probe.requests == probe.reject_request) return false;
+        probe.charged_bytes += bytes;
+        return true;
+    }
+    static void release(void* context, std::size_t bytes) noexcept {
+        auto& probe = *static_cast<AuxiliaryBudgetProbe*>(context);
+        assert(bytes <= probe.charged_bytes);
+        probe.charged_bytes -= bytes;
+        ++probe.releases;
+    }
+};
+
+void allocator_rejects_mapping_before_os_allocation() {
+    MappingBudgetProbe probe;
+    asmjit::JitAllocator::CreateParams params{};
+    params.options = asmjit::JitAllocatorOptions::kImmediateRelease;
+    params.mapping_context = &probe;
+    params.reserve_mapping = &MappingBudgetProbe::reject;
+    params.release_mapping = &MappingBudgetProbe::release;
+    asmjit::JitAllocator allocator(&params);
+    asmjit::JitAllocator::Span span;
+    const auto status = allocator.alloc(asmjit::Out<asmjit::JitAllocator::Span>(span), 64);
+    assert(status == Error::kOutOfMemory);
+    assert(probe.requests == 1 && probe.rejected_bytes > 0 && probe.releases == 0);
+    assert(allocator.statistics().reserved_size() == 0);
+}
+
+void allocator_bookkeeping_reservations_follow_ownership() {
+    AuxiliaryBudgetProbe auxiliary;
+    MappingBudgetProbe mapping;
+    mapping.reject_reservation = false;
+    asmjit::JitAllocator::CreateParams params{};
+    params.options = asmjit::JitAllocatorOptions::kImmediateRelease;
+    params.mapping_context = &mapping;
+    params.reserve_mapping = &MappingBudgetProbe::reject;
+    params.release_mapping = &MappingBudgetProbe::release;
+    params.auxiliary_context = &auxiliary;
+    params.reserve_auxiliary = &AuxiliaryBudgetProbe::reserve;
+    params.release_auxiliary = &AuxiliaryBudgetProbe::release;
+    {
+        asmjit::JitAllocator allocator(&params);
+        const auto implementation_bytes = auxiliary.charged_bytes;
+        assert(auxiliary.requests == 1 && implementation_bytes > 0);
+        asmjit::JitAllocator::Span span;
+        assert(allocator.alloc(asmjit::Out<asmjit::JitAllocator::Span>(span), 64) == Error::kOk);
+        assert(auxiliary.requests == 2 && auxiliary.charged_bytes > implementation_bytes);
+        assert(allocator.release(span.rx()) == Error::kOk);
+        assert(auxiliary.charged_bytes == implementation_bytes);
+        assert(auxiliary.releases == 1);
+    }
+    assert(auxiliary.charged_bytes == 0 && auxiliary.releases == 2);
+    assert(mapping.requests == 1 && mapping.releases == 1);
+}
+
+void allocator_bookkeeping_limit_releases_mapping() {
+    AuxiliaryBudgetProbe auxiliary;
+    auxiliary.reject_request = 2;
+    MappingBudgetProbe mapping;
+    mapping.reject_reservation = false;
+    asmjit::JitAllocator::CreateParams params{};
+    params.options = asmjit::JitAllocatorOptions::kImmediateRelease;
+    params.mapping_context = &mapping;
+    params.reserve_mapping = &MappingBudgetProbe::reject;
+    params.release_mapping = &MappingBudgetProbe::release;
+    params.auxiliary_context = &auxiliary;
+    params.reserve_auxiliary = &AuxiliaryBudgetProbe::reserve;
+    params.release_auxiliary = &AuxiliaryBudgetProbe::release;
+    {
+        asmjit::JitAllocator allocator(&params);
+        const auto implementation_bytes = auxiliary.charged_bytes;
+        asmjit::JitAllocator::Span span;
+        assert(allocator.alloc(asmjit::Out<asmjit::JitAllocator::Span>(span), 64) == Error::kOutOfMemory);
+        assert(auxiliary.requests == 2 && auxiliary.charged_bytes == implementation_bytes);
+        assert(mapping.requests == 1 && mapping.releases == 1);
+        assert(allocator.statistics().reserved_size() == 0);
+    }
+    assert(auxiliary.charged_bytes == 0 && auxiliary.releases == 1);
+}
 
 DirectFunctionRange emit_leaf(asmjit::CodeHolder& code, std::uint64_t value) {
     const auto begin = code.text_section()->buffer_size();
@@ -207,6 +312,101 @@ void allocation_lifetime_and_concurrent_publication() {
 #endif
 }
 
+void candidate_code_allocation_is_charged_until_release() {
+    std::string error;
+    constexpr std::size_t candidate_budget = 1024 * 1024;
+    auto candidate_memory = std::make_shared<ComponentCandidateMemory>(candidate_budget);
+    auto memory = DirectCodeMemory::create(error, candidate_memory);
+    assert(memory && error.empty());
+    const auto manager_bytes = candidate_memory->reserved_bytes();
+    asmjit::CodeHolder code;
+    check(code.init(memory->environment()));
+    const auto function = emit_leaf(code, 53);
+    auto allocation = memory->admit(code, std::span(&function, 1), error);
+    assert(allocation && error.empty());
+    const auto charged_bytes = candidate_memory->reserved_bytes();
+    assert(charged_bytes >= allocation->size());
+    assert(candidate_memory->peak_reserved_bytes() >= charged_bytes);
+    assert(candidate_memory->peak_reserved_bytes() <= candidate_budget);
+    allocation.reset();
+    assert(candidate_memory->reserved_bytes() == manager_bytes);
+    memory.reset();
+    assert(candidate_memory->reserved_bytes() == 0);
+
+#if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
+    const auto block_granularity = static_cast<std::size_t>(asmjit::VirtMem::info().page_granularity);
+    assert(block_granularity > 0 && block_granularity <= std::numeric_limits<std::size_t>::max() / 2);
+    const auto first_pool_mapping = block_granularity * 2;
+    const auto tight_limit = manager_bytes + sizeof(DirectCodeAllocation) + sizeof(std::uintptr_t) +
+        first_pool_mapping - 1;
+    auto tight_memory = std::make_shared<ComponentCandidateMemory>(tight_limit);
+    memory = DirectCodeMemory::create(error, tight_memory);
+    assert(memory && error.empty());
+    const auto tight_manager_bytes = tight_memory->reserved_bytes();
+    assert(tight_manager_bytes == manager_bytes);
+    asmjit::CodeHolder tight_code;
+    check(tight_code.init(memory->environment()));
+    const auto tight_function = emit_leaf(tight_code, 57);
+    bool denied_by_budget = false;
+    try {
+        (void)memory->admit(tight_code, std::span(&tight_function, 1), error);
+    } catch (const std::bad_alloc&) {
+        denied_by_budget = true;
+    }
+    assert(denied_by_budget && error.empty());
+    assert(tight_memory->reserved_bytes() == tight_manager_bytes);
+    assert(tight_memory->peak_reserved_bytes() ==
+        tight_manager_bytes + sizeof(DirectCodeAllocation) + sizeof(std::uintptr_t));
+    memory.reset();
+    assert(tight_memory->reserved_bytes() == 0);
+#endif
+
+    const auto page = static_cast<std::size_t>(asmjit::VirtMem::info().page_size);
+    assert(page > 0);
+    const auto limit = page * 4;
+    auto exhausted_memory = std::make_shared<ComponentCandidateMemory>(limit);
+    memory = DirectCodeMemory::create(error, exhausted_memory);
+    assert(memory && error.empty());
+    const auto exhausted_manager_bytes = exhausted_memory->reserved_bytes();
+    assert(limit > exhausted_manager_bytes + sizeof(DirectCodeAllocation));
+    auto held_budget = exhausted_memory->reserve_external(
+        limit - exhausted_manager_bytes - sizeof(DirectCodeAllocation));
+    asmjit::CodeHolder exhausted_code;
+    check(exhausted_code.init(memory->environment()));
+    const auto exhausted_function = emit_leaf(exhausted_code, 59);
+    bool rejected = false;
+    try {
+        (void)memory->admit(exhausted_code, std::span(&exhausted_function, 1), error);
+    } catch (const ComponentCandidateMemory::LimitExceeded&) {
+        rejected = true;
+    }
+    assert(rejected);
+    assert(exhausted_memory->reserved_bytes() == limit - sizeof(DirectCodeAllocation));
+    assert(exhausted_memory->peak_reserved_bytes() <= limit);
+    held_budget.reset();
+    assert(exhausted_memory->reserved_bytes() == exhausted_manager_bytes);
+    memory.reset();
+    assert(exhausted_memory->reserved_bytes() == 0);
+
+#if (!defined(__linux__) || !defined(__x86_64__)) && \
+    !(defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__)))
+    auto undersized_pool_memory = std::make_shared<ComponentCandidateMemory>(4096);
+    memory = DirectCodeMemory::create(error, undersized_pool_memory);
+    assert(memory && error.empty());
+    asmjit::CodeHolder pool_code;
+    check(pool_code.init(memory->environment()));
+    const auto pool_function = emit_leaf(pool_code, 61);
+    rejected = false;
+    try {
+        (void)memory->admit(pool_code, std::span(&pool_function, 1), error);
+    } catch (const ComponentCandidateMemory::LimitExceeded&) {
+        rejected = true;
+    }
+    assert(rejected);
+    assert(undersized_pool_memory->reserved_bytes() == 0);
+#endif
+}
+
 #if defined(__linux__) && defined(__x86_64__)
 void serialized_allocations_execute_current_bytes() {
     std::string error;
@@ -309,14 +509,41 @@ void reject_incomplete_catalog() {
     auto good = leaf(*memory, 99);
     assert(reinterpret_cast<GeneratedEntry>(good->entries().front())() == 99);
 }
+
+void direct_function_cfi_uses_candidate_budget() {
+    auto memory = std::make_shared<ComponentCandidateMemory>(sizeof(DirectCfiStep));
+    {
+        DirectFunctionRange range{0, 1, memory};
+        range.cfi.push_back({0, DirectCfiKind::DefineCfa, 7, 8});
+        assert(memory->reserved_bytes() >= sizeof(DirectCfiStep));
+    }
+    assert(memory->reserved_bytes() == 0);
+
+    auto limited = std::make_shared<ComponentCandidateMemory>(sizeof(DirectCfiStep) - 1);
+    DirectFunctionRange range{0, 1, limited};
+    bool rejected = false;
+    try {
+        range.cfi.push_back({0, DirectCfiKind::DefineCfa, 7, 8});
+    } catch (const ComponentCandidateMemory::LimitExceeded&) {
+        rejected = true;
+    }
+    assert(rejected && limited->reserved_bytes() == 0);
+}
 } // namespace
 
-int main() {
-    allocation_lifetime_and_concurrent_publication();
+int main(int argc, char** argv) {
+    const vj::test::IsolatedModule modules[] = {
+        {"allocator_rejects_mapping_before_os_allocation", allocator_rejects_mapping_before_os_allocation},
+        {"allocator_bookkeeping_reservations_follow_ownership", allocator_bookkeeping_reservations_follow_ownership},
+        {"allocator_bookkeeping_limit_releases_mapping", allocator_bookkeeping_limit_releases_mapping},
+        {"candidate_code_allocation_is_charged_until_release", candidate_code_allocation_is_charged_until_release},
+        {"allocation_lifetime_and_concurrent_publication", allocation_lifetime_and_concurrent_publication},
 #if defined(__linux__) && defined(__x86_64__)
-    serialized_allocations_execute_current_bytes();
+        {"serialized_allocations_execute_current_bytes", serialized_allocations_execute_current_bytes},
 #endif
-    ordered_catalog_and_real_unwind();
-    reject_incomplete_catalog();
-    std::puts("Direct code execution, protected mappings, owner lifetime, catalog validation and native unwind passed.");
+        {"ordered_catalog_and_real_unwind", ordered_catalog_and_real_unwind},
+        {"reject_incomplete_catalog", reject_incomplete_catalog},
+        {"direct_function_cfi_uses_candidate_budget", direct_function_cfi_uses_candidate_budget},
+    };
+    return vj::test::run_isolated_modules(argc, argv, modules);
 }

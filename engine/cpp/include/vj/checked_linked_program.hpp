@@ -279,7 +279,8 @@ public:
         return true;
     }
 
-    bool add_body(const CheckedFunctionId& id, std::string& error) {
+    bool add_body(const CheckedFunctionId& id, std::string& error,
+        std::string_view duplicate_error = "linked function body identity is duplicated") {
         error.clear();
         if (!packages_.contains(id.package)) {
             error = "linked function body has no authenticated package owner";
@@ -287,7 +288,7 @@ public:
         }
         const auto inserted = bodies_.insert(id);
         if (!inserted.second) {
-            error = "linked function body identity is duplicated";
+            error = duplicate_error;
             return false;
         }
         try { body_order_.push_back(id); }

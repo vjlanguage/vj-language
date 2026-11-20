@@ -18,6 +18,7 @@
 #include <string>
 #include <unordered_map>
 #include <algorithm>
+#include <array>
 #include <deque>
 #include <map>
 #include <tuple>
@@ -94,6 +95,8 @@ class CheckedTypeGraph final {
     }
 
 public:
+    using OwnedNodeVector = CandidateVector<CheckedTypeNode>;
+    using OwnedRootVector = CandidateVector<std::uint32_t>;
     CheckedTypeGraph() = default;
     explicit CheckedTypeGraph(std::shared_ptr<ComponentCandidateMemory> memory)
         : memory_(std::move(memory)),
@@ -416,7 +419,25 @@ public:
                     break;
                 case TYPE_FUNCTION:
                     node.kind = IR_TYPE_FUNCTION;
-                    if (source->as.function.type_param_count) { error = "source function type is not instantiated"; return std::nullopt; }
+                    if (source->as.function.type_param_count) {
+                        char signature[512]{};
+                        type_to_string(const_cast<Type*>(source), signature, sizeof(signature));
+                        error = "source function type is not instantiated: ";
+                        error += signature;
+                        const Type* return_type = source->as.function.return_type;
+                        if (return_type && return_type->kind == TYPE_STRUCT &&
+                            return_type->as.structure.enum_declaration) {
+                            const auto& owner = return_type->as.structure;
+                            error += " (enum owner arguments=";
+                            error += std::to_string(owner.applied_arg_count);
+                            error += "/";
+                            error += std::to_string(owner.type_param_count);
+                            error += ", constructor metadata=";
+                            error += std::to_string(owner.checked_enum_constructor_count);
+                            error += ")";
+                        }
+                        return std::nullopt;
+                    }
                     node.variadic = source->as.function.is_variadic;
                     if (!edge(source->as.function.return_type, node.children) ||
                         !edges(source->as.function.param_types, source->as.function.param_count)) return std::nullopt;
@@ -438,7 +459,19 @@ public:
                         (record.type_param_count && record.applied_arg_count != record.type_param_count) ||
                         record.field_count > UINT32_MAX || (record.field_count && !record.fields) ||
                         record.applied_arg_count > UINT32_MAX || (record.applied_arg_count && !record.applied_args)) {
-                        error = "source record lacks a complete nominal declaration"; return std::nullopt;
+                        error = "source record lacks a complete nominal declaration: ";
+                        if (record.name) error.append(record.name, record.name_length);
+                        error += " type_params=";
+                        error += std::to_string(record.type_param_count);
+                        error += " applied_args=";
+                        error += std::to_string(record.applied_arg_count);
+                        error += " module=";
+                        error += record.defining_module_path ? "present" : "missing";
+                        error += " declaration_offset=";
+                        error += record.has_declaration_offset ? "present" : "missing";
+                        error += " fields=";
+                        error += std::to_string(record.field_count);
+                        return std::nullopt;
                     }
                     node.name.assign(record.name, record.name_length);
                     node.defining_module = record.defining_module_path;
@@ -446,10 +479,44 @@ public:
                     node.has_declaration_offset = true;
                     if (record.enum_declaration) {
                         const auto& enumeration = *record.enum_declaration;
+                        const bool generic_owner = enumeration.type_param_count != 0;
+                        bool applied_arguments_complete =
+                            generic_owner && enumeration.type_param_count == record.type_param_count &&
+                            record.type_param_count == record.applied_arg_count && record.applied_args;
+                        for (size_t argument = 0;
+                             applied_arguments_complete && argument < record.applied_arg_count;
+                             ++argument) {
+                            applied_arguments_complete = record.applied_args[argument] &&
+                                !type_has_unresolved_vars(record.applied_args[argument]);
+                        }
                         if (!enumeration.variant_count || enumeration.variant_count > UINT32_MAX ||
-                            !enumeration.variants || enumeration.type_param_count ||
-                            record.applied_arg_count || record.type_param_count) {
+                            !enumeration.variants ||
+                            (generic_owner ? !applied_arguments_complete
+                                           : (record.applied_arg_count || record.type_param_count))) {
                             error = "source enum has incomplete alternative metadata";
+                            error += ": ";
+                            error.append(record.name, record.name_length);
+                            error += " declaration_params=";
+                            error += std::to_string(enumeration.type_param_count);
+                            error += " record_params=";
+                            error += std::to_string(record.type_param_count);
+                            error += " applied_args=";
+                            error += std::to_string(record.applied_arg_count);
+                            error += " variants=";
+                            error += std::to_string(enumeration.variant_count);
+                            error += " variants_present=";
+                            error += enumeration.variants ? "true" : "false";
+                            if (generic_owner && record.applied_args) {
+                                for (size_t argument = 0;
+                                     argument < record.applied_arg_count; ++argument) {
+                                    if (!record.applied_args[argument] ||
+                                        type_has_unresolved_vars(record.applied_args[argument])) {
+                                        error += " unresolved_argument=";
+                                        error += std::to_string(argument);
+                                        break;
+                                    }
+                                }
+                            }
                             return std::nullopt;
                         }
                         node.is_variant = true;
@@ -613,6 +680,25 @@ public:
         return graph;
     }
 
+    // Candidate program linking transfers already-accounted owned rows into
+    // the graph. Keep the allocator owner attached to every nested PMR field.
+    [[nodiscard]] static std::optional<CheckedTypeGraph> admit_owned(
+        OwnedNodeVector nodes, OwnedRootVector roots,
+        const std::shared_ptr<ComponentCandidateMemory>& memory,
+        std::string& error) {
+        error.clear();
+        CheckedTypeGraph graph{memory};
+        if (nodes.get_allocator().memory().get() != memory.get() ||
+            roots.get_allocator().memory().get() != memory.get()) {
+            error = "candidate type graph rows use a different allocation owner";
+            return std::nullopt;
+        }
+        graph.nodes_ = std::move(nodes);
+        graph.roots_ = std::move(roots);
+        if (!graph.finish_admission(error)) return std::nullopt;
+        return graph;
+    }
+
     [[nodiscard]] CheckedTypeGraph clone_into(
         const std::shared_ptr<ComponentCandidateMemory>& memory) const {
         CheckedTypeGraph result{memory};
@@ -660,15 +746,36 @@ public:
             representatives_[left] == representatives_[right];
     }
 
+private:
+    class ComparedTypePairs {
+    public:
+        explicit ComparedTypePairs(std::pmr::memory_resource* memory) : overflow_(memory) {}
+
+        bool insert(std::uint64_t pair) {
+            const auto end = local_.begin() + size_;
+            if (std::find(local_.begin(), end, pair) != end) return false;
+            if (size_ == local_.size()) return overflow_.insert(pair).second;
+            local_[size_++] = pair;
+            return true;
+        }
+
+    private:
+        std::array<std::uint64_t, 8> local_;
+        std::size_t size_ = 0;
+        std::pmr::unordered_set<std::uint64_t> overflow_;
+    };
+
+public:
     [[nodiscard]] bool structurally_equivalent(std::uint32_t left,
-                                                std::uint32_t right) const noexcept {
-        std::unordered_set<std::uint64_t> seen;
+                                                std::uint32_t right) const {
+        if (equivalent(left, right)) return true;
+        ComparedTypePairs seen{resource()};
         const auto compare = [&](auto&& self, std::uint32_t a, std::uint32_t b) -> bool {
             if (a >= nodes_.size() || b >= nodes_.size()) return false;
             a = representatives_[a]; b = representatives_[b];
             if (a == b) return true;
             const auto key = (static_cast<std::uint64_t>(a) << 32) | b;
-            if (!seen.insert(key).second) return true;
+            if (!seen.insert(key)) return true;
             const auto& left_node = nodes_[a];
             const auto& right_node = nodes_[b];
             if (left_node.kind != right_node.kind ||
@@ -699,8 +806,9 @@ public:
     // to the admitted physical owner; this boundary is used after provider
     // generation authentication when a package root has moved.
     [[nodiscard]] bool relocatable_equivalent(std::uint32_t left,
-                                              std::uint32_t right) const noexcept {
-        std::unordered_set<std::uint64_t> seen;
+                                              std::uint32_t right) const {
+        if (equivalent(left, right)) return true;
+        ComparedTypePairs seen{resource()};
         const auto path_equal=[](std::string_view a,std::string_view b) {
             if (a==b) return true;
             const auto suffix=[](std::string_view path,std::string_view marker) {
@@ -717,7 +825,7 @@ public:
             if (a>=nodes_.size()||b>=nodes_.size()) return false;
             a=representatives_[a];b=representatives_[b];
             if (a==b) return true;
-            if (!seen.insert((static_cast<std::uint64_t>(a)<<32)|b).second) return true;
+            if (!seen.insert((static_cast<std::uint64_t>(a)<<32)|b)) return true;
             const auto& x=nodes_[a];const auto& y=nodes_[b];
             if (x.kind!=y.kind||x.name!=y.name||!path_equal(x.defining_module,y.defining_module)||
                 x.declaration_offset!=y.declaration_offset||x.has_declaration_offset!=y.has_declaration_offset||
@@ -756,7 +864,7 @@ private:
         for (const auto root : roots_)
             if (root >= nodes_.size()) return reject("owned type root is out of range");
         using NominalKey = std::pair<std::uint32_t, std::uint32_t>;
-        std::map<NominalKey, std::uint32_t> declarations;
+        std::pmr::map<NominalKey, std::uint32_t> declarations{resource()};
         for (std::size_t index = 0; index < nodes_.size(); ++index) {
             const auto& node = nodes_[index];
             if (node.kind < IR_TYPE_VOID || node.kind > IR_TYPE_BYTES || node.kind == IR_TYPE_ANY)
@@ -790,10 +898,10 @@ private:
                                          : !node.variant_tags.empty()))
                         return reject("owned record or enum schema is incomplete");
                     {
-                        std::unordered_set<std::string> names;
-                        std::unordered_set<std::int64_t> tags;
+                        std::pmr::unordered_set<std::pmr::string> names{resource()};
+                        std::pmr::unordered_set<std::int64_t> tags{resource()};
                         for (const auto& name : node.field_names)
-                            if (name.empty() || !names.emplace(name.data(), name.size()).second)
+                            if (name.empty() || !names.emplace(name).second)
                                 return reject("owned field or alternative name is empty or duplicated");
                         for (const auto tag : node.variant_tags)
                             if (!tags.insert(tag).second) return reject("owned enum tag is duplicated");
@@ -818,13 +926,60 @@ private:
             const auto [found, inserted] = declarations.emplace(key, static_cast<std::uint32_t>(index));
             if (!inserted) {
                 const auto& previous = nodes_[found->second];
-                if (node.name != previous.name || node.defining_module != previous.defining_module ||
-                    node.declaration_offset != previous.declaration_offset ||
-                    node.metadata_kind != previous.metadata_kind || node.visibility != previous.visibility ||
-                    node.is_variant != previous.is_variant || node.field_names != previous.field_names ||
-                    node.variant_tags != previous.variant_tags ||
-                    node.nominal_arguments.size() != previous.nominal_arguments.size())
-                    return reject("owned declaration identity has conflicting schemas");
+                std::string differences;
+                if (node.name != previous.name) differences += " name";
+                if (node.defining_module != previous.defining_module) differences += " module";
+                if (node.declaration_offset != previous.declaration_offset) differences += " offset";
+                if (node.metadata_kind != previous.metadata_kind) differences += " metadata-kind";
+                if (node.visibility != previous.visibility) differences += " visibility";
+                if (node.is_variant != previous.is_variant) {
+                    differences += " enum-kind=";
+                    differences += previous.is_variant ? "1/0" : "0/1";
+                }
+                if (node.field_names != previous.field_names) {
+                    differences += " fields=";
+                    differences += std::to_string(previous.field_names.size());
+                    differences += "/";
+                    differences += std::to_string(node.field_names.size());
+                }
+                if (node.variant_tags != previous.variant_tags) {
+                    differences += " tags=";
+                    differences += std::to_string(previous.variant_tags.size());
+                    differences += "/";
+                    differences += std::to_string(node.variant_tags.size());
+                }
+                if (node.nominal_arguments.size() != previous.nominal_arguments.size()) {
+                    differences += " nominal-arguments=";
+                    differences += std::to_string(previous.nominal_arguments.size());
+                    differences += "/";
+                    differences += std::to_string(node.nominal_arguments.size());
+                }
+                if (!differences.empty()) {
+                    error = "owned declaration identity has conflicting schemas:" + differences;
+                    error += " nodes=";
+                    error += std::to_string(found->second);
+                    error += "/";
+                    error += std::to_string(index);
+                    error += " args=";
+                    error += std::to_string(previous.nominal_arguments.size());
+                    error += "/";
+                    error += std::to_string(node.nominal_arguments.size());
+                    error += " identity=";
+                    error += std::to_string(node.nominal_declaration_id);
+                    error += " alternatives=";
+                    error += std::to_string(previous.nominal_alternative);
+                    error += "/";
+                    error += std::to_string(node.nominal_alternative);
+                    error += " names=";
+                    error += previous.name;
+                    error += "/";
+                    error += node.name;
+                    error += " owner=";
+                    error += previous.defining_module;
+                    error += ":";
+                    error += std::to_string(previous.declaration_offset);
+                    return false;
+                }
             }
         }
         for (std::size_t index = 0; index < nodes_.size(); ++index) {
@@ -841,11 +996,11 @@ private:
         }
         // Nullable/union wrappers do not provide an indirection boundary.
         // Reject unguarded cycles before layout consumers inspect these edges.
-        std::vector<std::uint8_t> colors(nodes_.size());
+        std::pmr::vector<std::uint8_t> colors(nodes_.size(), std::uint8_t{}, resource());
         const auto transparent = [&](std::uint32_t index) {
             return nodes_[index].kind == IR_TYPE_NULLABLE || nodes_[index].kind == IR_TYPE_UNION;
         };
-        std::vector<std::pair<std::uint32_t, std::size_t>> pending;
+        std::pmr::vector<std::pair<std::uint32_t, std::size_t>> pending{resource()};
         for (std::size_t index = 0; index < nodes_.size(); ++index) {
             if (colors[index] || !transparent(static_cast<std::uint32_t>(index))) continue;
             pending.clear();
@@ -867,12 +1022,13 @@ private:
             }
         }
         canonicalize();
-        using AppliedKey = std::tuple<std::uint32_t, std::uint32_t, std::vector<std::uint32_t>>;
-        std::map<AppliedKey, std::uint32_t> applications;
+        using AppliedArguments = std::pmr::vector<std::uint32_t>;
+        using AppliedKey = std::tuple<std::uint32_t, std::uint32_t, AppliedArguments>;
+        std::pmr::map<AppliedKey, std::uint32_t> applications{resource()};
         for (std::size_t index = 0; index < nodes_.size(); ++index) {
             const auto& node = nodes_[index];
             if (!node.nominal_declaration_id) continue;
-            std::vector<std::uint32_t> arguments;
+            AppliedArguments arguments{resource()};
             for (const auto argument : node.nominal_arguments) arguments.push_back(representatives_[argument]);
             const auto [found, inserted] = applications.emplace(
                 AppliedKey{node.nominal_declaration_id, node.nominal_alternative, std::move(arguments)},
@@ -885,7 +1041,7 @@ private:
         for (std::size_t index = 0; index < nodes_.size(); ++index) {
             const auto& node = nodes_[index];
             if (!node.nominal_declaration_id || node.nominal_alternative == UINT32_MAX) continue;
-            std::vector<std::uint32_t> arguments;
+            AppliedArguments arguments{resource()};
             for (const auto argument : node.nominal_arguments) arguments.push_back(representatives_[argument]);
             const auto found = applications.find(
                 AppliedKey{node.nominal_declaration_id, UINT32_MAX, std::move(arguments)});
@@ -907,10 +1063,12 @@ private:
             std::size_t, std::size_t, bool, std::uint32_t, std::uint32_t,
             CheckedTypeNode::String, CheckedTypeNode::String, std::size_t, bool,
             CheckedTypeNode::Vector<CheckedTypeNode::String>, CheckedTypeNode::Vector<std::int64_t>>;
-        std::map<Label, std::uint32_t> initial;
-        std::vector<std::vector<std::uint32_t>> groups;
-        std::vector<std::vector<std::pair<std::size_t, std::uint32_t>>> predecessors(nodes_.size());
-        std::vector<std::uint32_t> group_of(nodes_.size()), position(nodes_.size());
+        std::pmr::map<Label, std::uint32_t> initial{resource()};
+        std::pmr::vector<std::pmr::vector<std::uint32_t>> groups{resource()};
+        std::pmr::vector<std::pmr::vector<std::pair<std::size_t, std::uint32_t>>> predecessors{resource()};
+        predecessors.resize(nodes_.size());
+        std::pmr::vector<std::uint32_t> group_of(nodes_.size(), std::uint32_t{}, resource());
+        std::pmr::vector<std::uint32_t> position(nodes_.size(), std::uint32_t{}, resource());
         for (std::size_t offset = 0; offset < nodes_.size(); ++offset) {
             const auto index = static_cast<std::uint32_t>(offset);
             const auto& node = nodes_[index];
@@ -923,11 +1081,13 @@ private:
                 nominal && !source_nominal ? 0 : node.children.size(),
                 nominal && !source_nominal ? 0 : node.nominal_arguments.size(),
                 source_nominal, declaration, source_nominal ? node.nominal_alternative : UINT32_MAX,
-                nominal ? node.name : CheckedTypeNode::String{},
-                nominal ? node.defining_module : CheckedTypeNode::String{},
+                nominal ? CheckedTypeNode::String{node.name, resource()} : CheckedTypeNode::String{resource()},
+                nominal ? CheckedTypeNode::String{node.defining_module, resource()} : CheckedTypeNode::String{resource()},
                 nominal ? node.declaration_offset : 0, node.is_variant,
-                nominal ? node.field_names : CheckedTypeNode::Vector<CheckedTypeNode::String>{},
-                nominal ? node.variant_tags : CheckedTypeNode::Vector<std::int64_t>{}};
+                nominal ? CheckedTypeNode::Vector<CheckedTypeNode::String>{node.field_names.begin(), node.field_names.end(), resource()}
+                        : CheckedTypeNode::Vector<CheckedTypeNode::String>{resource()},
+                nominal ? CheckedTypeNode::Vector<std::int64_t>{node.variant_tags.begin(), node.variant_tags.end(), resource()}
+                        : CheckedTypeNode::Vector<std::int64_t>{resource()}};
             const auto [entry, inserted] = initial.emplace(label, static_cast<std::uint32_t>(groups.size()));
             if (inserted) groups.emplace_back();
             const auto group = entry->second;
@@ -940,8 +1100,8 @@ private:
             for (std::size_t edge = 0; edge < node.nominal_arguments.size(); ++edge)
                 predecessors[node.nominal_arguments[edge]].emplace_back(node.children.size() + edge, index);
         }
-        std::deque<std::uint32_t> work;
-        std::vector<bool> queued(groups.size(), true);
+        std::pmr::deque<std::uint32_t> work{resource()};
+        std::pmr::vector<std::uint8_t> queued(groups.size(), std::uint8_t{1}, resource());
         for (std::size_t group = 0; group < groups.size(); ++group)
             work.push_back(static_cast<std::uint32_t>(group));
         const auto enqueue = [&](std::uint32_t group) {
@@ -952,13 +1112,13 @@ private:
             work.pop_front();
             queued[splitter] = false;
             // Snapshot reverse transitions before splits mutate any group.
-            std::map<std::size_t, std::vector<std::uint32_t>> sources_by_edge;
+            std::pmr::map<std::size_t, std::pmr::vector<std::uint32_t>> sources_by_edge{resource()};
             for (const auto state : groups[splitter])
                 for (const auto& [edge, source] : predecessors[state])
                     sources_by_edge[edge].push_back(source);
             for (const auto& [edge, sources] : sources_by_edge) {
                 (void)edge;
-                std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> affected;
+                std::pmr::unordered_map<std::uint32_t, std::pmr::vector<std::uint32_t>> affected{resource()};
                 for (const auto source : sources) affected[group_of[source]].push_back(source);
                 for (const auto& [old, members] : affected) {
                     if (members.size() == groups[old].size()) continue;

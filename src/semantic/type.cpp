@@ -1193,7 +1193,7 @@ Type* TypeSubstitutionGraph::replacement(Type* variable) const {
     return value;
 }
 
-bool TypeSubstitutionGraph::edges(Type* type, std::vector<Type*>& children, bool& changed,
+bool TypeSubstitutionGraph::edges(Type* type, std::pmr::vector<Type*>& children, bool& changed,
                                  std::size_t edge_budget) const {
     const auto valid_pointer = [](const Type* value) {
         const auto address = reinterpret_cast<std::uintptr_t>(value);
@@ -1296,7 +1296,7 @@ bool TypeSubstitutionGraph::prepare(Type* root) {
     }
     std::vector<Type*> pending{root};
     std::vector<const Type*> changed;
-    std::vector<Type*> children;
+    std::pmr::vector<Type*> children;
     for (size_t position = 0; position < pending.size(); ++position) {
         auto* type = pending[position];
         if (affected_.contains(type)) continue;
@@ -1338,11 +1338,12 @@ Type* TypeSubstitutionGraph::resolve(Type* type) {
 }
 
 bool TypeSubstitutionGraph::capture_resolutions(
-    std::unordered_map<const Type*, const Type*>& output) const {
+    std::pmr::unordered_map<const Type*, const Type*>& output) const {
     if (failed_) return false;
-    auto captured=output;
-    std::vector<Type*> pending;
-    std::unordered_set<const Type*> seen;
+    auto* resource = output.get_allocator().resource();
+    std::pmr::unordered_map<const Type*, const Type*> captured(output, resource);
+    std::pmr::vector<Type*> pending(resource);
+    std::pmr::unordered_set<const Type*> seen(resource);
     constexpr std::size_t limit=1u<<20;
     const auto bind=[&](const Type* source,const Type* result) {
         if (!source || !result) return false;
@@ -1362,7 +1363,7 @@ bool TypeSubstitutionGraph::capture_resolutions(
         if (!enqueue(result)) return false;
     }
     std::size_t edge_count=0;
-    std::vector<Type*> children;
+    std::pmr::vector<Type*> children(resource);
     for (std::size_t index=0;index<pending.size();++index) {
         auto* type=pending[index];
         if (!bind(type,type)) return false;
@@ -1920,7 +1921,34 @@ Type* type_instantiate(TypeContext* ctx, Type* generic_type, Type** type_args, s
     // Do not reuse a partially substituted generic shell. Older resolution
     // paths can populate the cache before the complete field graph is
     // available; returning that shell leaks `$T` into concrete callers.
-    if (!is_alias && cached && !type_has_unresolved_vars(cached)) {
+    bool cached_enum_metadata_matches = true;
+    if (!is_alias && is_struct && generic_type->as.structure.enum_declaration) {
+        cached_enum_metadata_matches = cached && cached->kind == TYPE_STRUCT &&
+            cached->as.structure.checked_enum_constructor_count ==
+                generic_type->as.structure.checked_enum_constructor_count &&
+            (generic_type->as.structure.checked_enum_constructor_count == 0 ||
+             (generic_type->as.structure.checked_enum_constructors &&
+              cached->as.structure.checked_enum_constructors));
+        for (size_t index = 0;
+             cached_enum_metadata_matches &&
+             index < generic_type->as.structure.checked_enum_constructor_count;
+             ++index) {
+            Type* const source_constructor =
+                generic_type->as.structure.checked_enum_constructors[index];
+            Type* const cached_constructor = cached->as.structure.checked_enum_constructors[index];
+            if (source_constructor == generic_type) {
+                cached_enum_metadata_matches = cached_constructor == cached;
+            } else {
+                cached_enum_metadata_matches = source_constructor &&
+                    source_constructor->kind == TYPE_FUNCTION && cached_constructor &&
+                    cached_constructor->kind == TYPE_FUNCTION &&
+                    cached_constructor->as.function.type_param_count == 0 &&
+                    cached_constructor->as.function.return_type == cached;
+            }
+        }
+    }
+    if (!is_alias && cached && !type_has_unresolved_vars(cached) &&
+        cached_enum_metadata_matches) {
         return cached;
     }
 
@@ -2010,6 +2038,47 @@ Type* type_instantiate(TypeContext* ctx, Type* generic_type, Type** type_args, s
                    effective_count * sizeof(Type*));
             result->as.structure.applied_args = applied_args;
             result->as.structure.applied_arg_count = effective_count;
+
+            if (generic_type->as.structure.enum_declaration &&
+                generic_type->as.structure.checked_enum_constructor_count) {
+                const auto constructor_count =
+                    generic_type->as.structure.checked_enum_constructor_count;
+                if (constructor_count != generic_type->as.structure.enum_declaration->variant_count ||
+                    !generic_type->as.structure.checked_enum_constructors ||
+                    constructor_count > SIZE_MAX / sizeof(Type*)) return ctx->type_error;
+                auto** constructors = static_cast<Type**>(
+                    arena_alloc(ctx->arena, constructor_count * sizeof(Type*)));
+                if (!constructors) return ctx->type_error;
+                for (size_t index = 0; index < constructor_count; ++index) {
+                    Type* const source_constructor =
+                        generic_type->as.structure.checked_enum_constructors[index];
+                    if (!source_constructor) return ctx->type_error;
+                    if (source_constructor == generic_type) {
+                        constructors[index] = result;
+                        continue;
+                    }
+                    if (source_constructor->kind != TYPE_FUNCTION ||
+                        source_constructor->as.function.type_param_count != param_count) {
+                        return ctx->type_error;
+                    }
+                    std::vector<Type*> parameters(source_constructor->as.function.param_count);
+                    for (size_t parameter = 0; parameter < parameters.size(); ++parameter) {
+                        parameters[parameter] = type_substitute(
+                            ctx, source_constructor->as.function.param_types[parameter], subst);
+                        if (!parameters[parameter] || parameters[parameter] == ctx->type_error)
+                            return ctx->type_error;
+                    }
+                    Type* specialized = type_function(
+                        ctx, parameters.data(), parameters.size(), result,
+                        source_constructor->as.function.is_variadic);
+                    if (!specialized) return ctx->type_error;
+                    type_function_set_min_arity(
+                        specialized, source_constructor->as.function.min_arity);
+                    constructors[index] = specialized;
+                }
+                result->as.structure.checked_enum_constructors = constructors;
+                result->as.structure.checked_enum_constructor_count = constructor_count;
+            }
 
             // Generic struct instantiation must retain the interface ownership
             // registered on the generic declaration. Without substituting and

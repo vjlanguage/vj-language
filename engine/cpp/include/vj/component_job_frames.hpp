@@ -115,10 +115,13 @@ private:
         ComponentNativeCursor native_position() const noexcept {
             return {block,instruction,predecessor,entered ? 1u : 0u};
         }
-        // Trace admission is checked once per publication/feedback epoch.
-        // Feedback threshold crossings schedule the asynchronous compiler;
-        // repeated scheduler quanta must not re-run the same atomic probes.
+        // Trace admission is checked when the owner epoch or native cursor
+        // changes. This keeps region selection cursor-specific without
+        // repeating threshold probes on an unchanged scheduler quantum.
         bool trace_promotion_checked=false;
+        bool trace_promotion_native=false;
+        std::uint32_t trace_cursor_block=UINT32_MAX;
+        std::uint32_t trace_cursor_instruction=UINT32_MAX;
         std::uint64_t tier_epoch=0;
         std::uint64_t feedback_epoch=0;
         std::optional<Boundary> pending;
@@ -632,6 +635,7 @@ private:
     // preserving indexed handles and deepest-frame pop semantics.
     std::deque<Record> frames_;
     std::vector<std::uint64_t> traversal_;
+    const std::atomic<bool>* native_yield_signal_ = nullptr;
     bool busy_=false,collecting_=false,enumerating_=false;
     struct Busy { bool& flag;explicit Busy(bool& value):flag(value){flag=true;}~Busy(){flag=false;} };
     bool enter(std::string& error,bool allow_busy=false)const{
@@ -1377,13 +1381,6 @@ private:
             admitted_plan->caller_plan &&
             frames_[source.slot_].layout.get() == admitted_plan->caller_plan->frame.get() &&
             target.frame_.get() == admitted_plan->target_plan->frame.get();
-        const auto& source_record=frames_[source.slot_];
-        const bool source_has_borrowed_argument=std::any_of(target.parameters_.begin(),target.parameters_.end(),
-            [&](const auto& parameter){
-                return parameter.argument<site.arguments_.size() &&
-                    site.arguments_[parameter.argument]<source_record.borrowed_values.size() &&
-                    source_record.borrowed_values[site.arguments_[parameter.argument]]!=nullptr;
-            });
         if (authenticated && allow_borrow && plan_frame_matches && admitted_plan->site.get() == &site &&
             admitted_plan->borrowed_parameter_candidate &&
             admitted_plan->parameter_moves.size() == target.parameters_.size() &&
@@ -1492,6 +1489,13 @@ private:
             borrowed_value_workspace_.release(destination.slot_);
             destination_record.borrowed_values = {};
         }
+        const auto& source_record=frames_[source.slot_];
+        const bool source_has_borrowed_argument=std::any_of(target.parameters_.begin(),target.parameters_.end(),
+            [&](const auto& parameter){
+                return parameter.argument<site.arguments_.size() &&
+                    site.arguments_[parameter.argument]<source_record.borrowed_values.size() &&
+                    source_record.borrowed_values[site.arguments_[parameter.argument]]!=nullptr;
+            });
         const bool direct_scalar_plan = authenticated && !source_has_borrowed_argument && plan_frame_matches &&
             admitted_plan->parameter_moves.size() == target.parameters_.size() &&
             admitted_plan->direct_scalar_transfer_candidate;
@@ -2092,8 +2096,8 @@ private:
         const auto& cursor=*record.execution;
         if(!cursor.plan){error="indirect selection has no pinned caller plan";return {};}
         const auto& function=*cursor.plan;
-        if(cursor.instruction>=function.indirect_indices.size() || function.indirect_indices[cursor.instruction]==SIZE_MAX){error="indirect entry has no frozen site";return {};}
-        const auto& admitted=cursor.program->indirect_sites()[function.indirect_indices[cursor.instruction]];site=admitted.site;
+        if(cursor.instruction>=function.site_indices.size() || function.site_indices[cursor.instruction]==UINT32_MAX){error="indirect entry has no frozen site";return {};}
+        const auto& admitted=cursor.program->indirect_sites()[function.site_indices[cursor.instruction]];site=admitted.site;
         const auto* at=range(*record.layout,admitted.function_value,error);if(!at)return {};
         std::optional<std::uint64_t> payload;caller.storage_->with_words(caller.memory_,[&](auto words){
             const auto* flags=reinterpret_cast<const unsigned char*>(words.data()+2*record.layout->storage().component_words);
@@ -2189,9 +2193,9 @@ private:
                     ? environment_candidate_map_->function_plan(*cursor->program,*indirect_target)
                     : cursor->program->function_plan(*indirect_target,error);
                 if(cursor->returned || !cursor->pending || cursor->pending->action!=Action::IndirectCall ||
-                    cursor->instruction>=function.indirect_indices.size() || function.indirect_indices[cursor->instruction]==SIZE_MAX ||
+                    cursor->instruction>=function.site_indices.size() || function.site_indices[cursor->instruction]==UINT32_MAX ||
                     *indirect_target>=cursor->program->functions().size() ||
-                    cursor->program->indirect_sites()[function.indirect_indices[cursor->instruction]].site.get()!=site.get() ||
+                    cursor->program->indirect_sites()[function.site_indices[cursor->instruction]].site.get()!=site.get() ||
                     !target_plan || target_plan->target.get()!=target.get()){
                     error="indirect call differs from its pending admitted target";return {};
                 }
@@ -2202,8 +2206,8 @@ private:
             }else{
             if(cursor->returned || !cursor->pending ||
                 cursor->pending->action!=Action::ManagedCall ||
-                cursor->instruction>=function.direct_indices.size() || function.direct_indices[cursor->instruction]==SIZE_MAX ||
-                function.direct_indices[cursor->instruction]>=cursor->program->direct_sites().size()){error="call is not the cursor's pending admitted direct call";return {};}
+                cursor->instruction>=function.site_indices.size() || function.site_indices[cursor->instruction]==UINT32_MAX ||
+                function.site_indices[cursor->instruction]>=cursor->program->direct_sites().size()){error="call is not the cursor's pending admitted direct call";return {};}
             // The native caller already carries the immutable direct-site,
             // caller-plan, caller-body, and target-body proof.  Reuse that
             // exact generation-bound target when every identity matches;
@@ -2237,7 +2241,7 @@ private:
                 execution.emplace(Execution{cursor->program,native_call_plan->target,
                     native_call_plan->target_body->descriptor.entry_block});
             } else {
-            const auto direct_index=function.direct_indices[cursor->instruction];
+            const auto direct_index=function.site_indices[cursor->instruction];
             const auto& admitted=cursor->program->direct_sites()[direct_index];
             const auto resolved_target=admitted.resolved_target;
             const auto target_plan=environment_candidate_map_
@@ -2500,10 +2504,10 @@ public:
             }
             selected_function=resolved_invocation->function;closure=resolved_invocation->closure;
         }else{
-            if(cursor.instruction>=function.direct_indices.size() || function.direct_indices[cursor.instruction]==SIZE_MAX){
+            if(cursor.instruction>=function.site_indices.size() || function.site_indices[cursor.instruction]==UINT32_MAX){
                 error="fused async entry has no admitted direct site";return {};
             }
-            const auto direct_index=function.direct_indices[cursor.instruction];
+            const auto direct_index=function.site_indices[cursor.instruction];
             if(direct_index>=cursor.program->direct_sites().size()){
                 error="fused async entry direct site is outside its published table";return {};
             }
@@ -3053,7 +3057,11 @@ public:
             // The wait descriptor was authenticated against this checked
             // frame before the result was published. Count the continuation
             // only after successful completion; trace proof remains separate.
-            if (tiers_owner_) tiers_owner_->observe_async_continuation(cursor.function);
+            if (cost_profile_) cost_profile_->record_trace_async_resume_observation(cursor.function,
+                tiers_owner_ ? tiers_owner_->diagnostic_owner_id() : 0);
+            if (tiers_owner_) tiers_owner_->observe_async_continuation(cursor.function,
+                waiting.resume_block, waiting.resume_instruction, body_owner->instructions.size(),
+                &ComponentCostProfile::record_tier_promotion_event_callback, cost_profile_);
             // An async loop's back edge is represented by the suspend
             // terminator's authenticated resume block, not by a synchronous
             // branch. Feed that edge into the same advisory CFG feedback
@@ -3067,7 +3075,8 @@ public:
                     target_index < body_owner->blocks.size() &&
                     function.cfg_feedback.observes_resume(body_owner->blocks[current_index], current_index,
                                                           waiting.resume_block))
-                    tiers_owner_->observe_backedge(cursor.function);
+                    tiers_owner_->observe_backedge(cursor.function,
+                            &ComponentCostProfile::record_tier_promotion_event_callback,cost_profile_);
             }
             cursor.predecessor=cursor.block;cursor.block=waiting.resume_block;cursor.instruction=waiting.resume_instruction+1;cursor.entered=true;cursor.pending.reset();ready=ReadyAwait::Completed;
         });}catch(...){record.phase=Phase::Failed;throw;}
@@ -3131,17 +3140,26 @@ public:
                 },error);
             });
             if(!completed){fail_await();return false;}
+            const auto body_owner = cursor.body_owner ? cursor.body_owner :
+                cursor.program->executable_body(cursor.function);
+            if (!body_owner) {
+                error = "Await completion has no retained executable body";
+                fail_await();
+                return false;
+            }
             const auto resume_block=waiting.resume_block;
             const auto resume_instruction=waiting.resume_instruction;
-            if (tiers_owner_) tiers_owner_->observe_async_continuation(cursor.function);
+            if (cost_profile_) cost_profile_->record_trace_async_resume_observation(cursor.function,
+                tiers_owner_ ? tiers_owner_->diagnostic_owner_id() : 0);
+            if (tiers_owner_) tiers_owner_->observe_async_continuation(cursor.function,
+                resume_block, resume_instruction, body_owner->instructions.size(),
+                &ComponentCostProfile::record_tier_promotion_event_callback, cost_profile_);
             // Count an authenticated async resume as a CFG back edge when the
             // immutable checked plan marks it as such. This is optimization
             // feedback only; the continuation and result publication have
             // already passed their ordinary checked validation.
             if (tiers_owner_) {
                 const auto& function = *cursor.plan;
-                const auto body_owner = cursor.body_owner ? cursor.body_owner :
-                    cursor.program->executable_body(cursor.function);
                 if (body_owner && cursor.block < function.block_indices.size() &&
                     resume_block < function.block_indices.size()) {
                     const auto current_index = function.block_indices[cursor.block];
@@ -3149,7 +3167,8 @@ public:
                     if (current_index < body_owner->blocks.size() && target_index < body_owner->blocks.size() &&
                         function.cfg_feedback.observes_resume(body_owner->blocks[current_index], current_index,
                                                               resume_block))
-                        tiers_owner_->observe_backedge(cursor.function);
+                        tiers_owner_->observe_backedge(cursor.function,
+                            &ComponentCostProfile::record_tier_promotion_event_callback,cost_profile_);
                 }
             }
             cursor.waiting.reset();cursor.predecessor=cursor.block;cursor.block=resume_block;cursor.instruction=resume_instruction+1;cursor.entered=true;cursor.pending.reset();return true;
@@ -3238,7 +3257,7 @@ public:
             instructions[cursor.instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE){
             error="pending Effect is not an admitted closure creation";return false;
         }
-        const auto site=function.closure_indices[cursor.instruction];
+        const auto site=function.site_indices[cursor.instruction];
         if(site>=cursor.program->closure_sites().size()){error="closure creation has no frozen capture plan";return false;}
         const auto& plan=cursor.program->closure_sites()[site];const auto& op=instructions[cursor.instruction];bool completed=false;
         std::size_t storage_site=site;
@@ -3623,9 +3642,9 @@ public:
                     // checked Effect path.  It is safe to admit only after
                     // that owner is bound; invocation of the resulting
                     // closure still remains a separate managed call edge.
-                    if(!environment_owner_ || instruction_index>=layout.closure_indices.size() ||
-                        layout.closure_indices[instruction_index]==SIZE_MAX ||
-                        layout.closure_indices[instruction_index]>=program_owner_->closure_sites().size()){
+                    if(!environment_owner_ || instruction_index>=layout.site_indices.size() ||
+                        layout.site_indices[instruction_index]==UINT32_MAX ||
+                        layout.site_indices[instruction_index]>=program_owner_->closure_sites().size()){
                         if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                         state[index]=0; return reject_eligibility(11,index);
                     }
@@ -3659,13 +3678,13 @@ public:
                         if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                         state[index]=0; return reject_eligibility(11,index);
                     }
-                    if (instruction_index >= layout.direct_indices.size() ||
-                        layout.direct_indices[instruction_index] == SIZE_MAX ||
-                        layout.direct_indices[instruction_index] >= program_owner_->direct_sites().size()) {
+                    if (instruction_index >= layout.site_indices.size() ||
+                        layout.site_indices[instruction_index] == UINT32_MAX ||
+                        layout.site_indices[instruction_index] >= program_owner_->direct_sites().size()) {
                         if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                         state[index]=0; return reject_eligibility(11,index);
                     }
-                    if (program_owner_->direct_sites()[layout.direct_indices[instruction_index]].resolved_target == UINT32_MAX) {
+                    if (program_owner_->direct_sites()[layout.site_indices[instruction_index]].resolved_target == UINT32_MAX) {
                         if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                         state[index]=0; return reject_eligibility(11,index);
                     }
@@ -3784,9 +3803,9 @@ public:
             authenticated_site = authenticated_plan->site;
         } else {
             const auto& caller_layout = *caller_execution.plan;
-            if (instruction >= caller_layout.direct_indices.size()) return unsupported(2);
-            const auto site_index = caller_layout.direct_indices[instruction];
-            if (site_index == SIZE_MAX || site_index >= program_owner_->direct_sites().size()) return unsupported(2);
+            if (instruction >= caller_layout.site_indices.size()) return unsupported(2);
+            const auto site_index = caller_layout.site_indices[instruction];
+            if (site_index == UINT32_MAX || site_index >= program_owner_->direct_sites().size()) return unsupported(2);
             site_record = &program_owner_->direct_sites()[site_index];
         }
         const auto native_plan = plan_authenticated ? std::move(authenticated_plan) :
@@ -3857,7 +3876,13 @@ public:
         // already available after initialization.
         if (!tiers_owner_->native_for_progress(target,true)) return unsupported(6);
         if (tiers_owner_->jit_candidate(target)) (void)tiers_owner_->schedule_jit(target);
-        const bool use_trace=tiers_owner_->promote_trace_for_invocation(target);
+        const auto entry_block=body.descriptor.entry_block;
+        const auto entry_block_index=entry_block < target_layout.block_indices.size()
+            ? target_layout.block_indices[entry_block] : UINT32_MAX;
+        const auto entry_instruction=entry_block_index < target_layout.blocks.size()
+            ? target_layout.blocks[entry_block_index].first_non_phi : UINT32_MAX;
+        const bool use_trace=entry_instruction != UINT32_MAX &&
+            tiers_owner_->promote_trace_for_cursor(target,entry_block,entry_instruction);
         const bool use_optimized=tiers_owner_->promote_optimized_for_invocation(target);
         const bool use_jit=!use_optimized && tiers_owner_->promote_jit_for_invocation(target);
         const auto* native_code=use_optimized ? tiers_owner_->native_optimized_dispatch() :
@@ -3867,7 +3892,15 @@ public:
         // versions may still be lazy.  Compile the exact target before
         // allocating a child frame; an unavailable entry must take the
         // ordinary checked fallback and cannot fail a live request.
-        if (!native_code->ensure_compiled(target,error)) return unsupported(7);
+        bool target_compiled = false;
+        try {
+            target_compiled = native_code->ensure_compiled(target,error);
+        } catch (const std::bad_alloc&) {
+            // Native compilation is optional at this boundary. No machine
+            // instruction has run, so an allocation-limit failure resumes
+            // the authenticated checked call without changing its cursor.
+        }
+        if (!target_compiled) return unsupported(7);
         const auto selected_tier=use_optimized ? ComponentCostProfile::RootedNativeTier::Optimized :
             (use_jit ? ComponentCostProfile::RootedNativeTier::Jit : ComponentCostProfile::RootedNativeTier::Baseline);
         const auto caller_body_owner = plan_authenticated ? native_plan->caller_body :
@@ -3914,7 +3947,8 @@ public:
         execution.use_jit=use_jit;
         execution.use_optimized=use_optimized;
         execution.use_trace=use_trace;
-        (void)tiers_owner_->promote_native_for_invocation(target);
+        (void)tiers_owner_->promote_native_for_invocation(target,false,
+            &ComponentCostProfile::record_tier_promotion_event_callback,cost_profile_);
         if(!validate_execution_identity(execution,error)) {
             child_record.phase=Phase::Failed;return ComponentNativeHelperStatus::Rejected;
         }
@@ -3922,6 +3956,8 @@ public:
         ComponentNativeCursor cursor{execution.block,execution.instruction,execution.predecessor,execution.entered?1u:0u};
         const auto entry_budget=remaining;
         ComponentNativeControl control{remaining};
+        control.yield_requested=native_yield_signal_;
+        control.count_native_opcode_attempts = cost_profile_ != nullptr;
         bool accepted=false;
         child->storage_->with_words(child->memory_,[&](auto words){
             const auto& dimensions=target_layout.frame->storage();
@@ -3948,15 +3984,19 @@ public:
                 closure_operation,&NativeMachineContext::global};
             frame.borrowed_values = child_record.borrowed_values.empty()
                 ? nullptr : child_record.borrowed_values.data();
-            frame.observe_backedge=+[](void* raw,std::uint32_t source,std::uint32_t target) noexcept {
+            frame.observe_backedge=+[](void* raw,std::uint32_t source,std::uint32_t target) noexcept -> bool {
                 auto& context=*static_cast<NativeMachineContext*>(raw);
                 if(!context.frames || !context.layout || source>=context.layout->block_indices.size() ||
-                   target>=context.layout->block_indices.size()) return;
+                   target>=context.layout->block_indices.size()) return false;
                 const auto source_index=context.layout->block_indices[source];
                 const auto target_index=context.layout->block_indices[target];
                 if(source_index>=context.body->blocks.size() || target_index>=context.body->blocks.size() ||
-                   target_index>source_index || !context.frames->tiers_owner_) return;
-                context.frames->tiers_owner_->observe_backedge(context.function);
+                   target_index>source_index) return false;
+                if(context.frames->tiers_owner_)
+                    context.frames->tiers_owner_->observe_backedge(context.function,
+                        &ComponentCostProfile::record_tier_promotion_event_callback,context.frames->cost_profile_);
+                const auto* wake=context.frames->native_yield_signal_;
+                return wake && wake->load(std::memory_order_acquire);
             };
             if (cost_profile_) {
                 if (budget_ownership == NativeBudgetOwnership::Independent) {
@@ -3979,11 +4019,20 @@ public:
                 };
             }
             const auto child_cpu_start=cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+            if(cost_profile_ && use_trace && use_optimized)
+                cost_profile_->record_trace_over_optimized_dispatch_selection(target);
             accepted=native_code->run(target,frame,cursor,control,error,
                 use_trace ? ComponentNativeEntryTier::Trace
                     : ((use_optimized || use_jit) ? ComponentNativeEntryTier::Optimized
                                                  : ComponentNativeEntryTier::Baseline),*execution.plan);
             if(cost_profile_){
+                cost_profile_->record_native_opcode_attempts(control.non_trace_opcode_attempt_count(),target,
+                    selected_tier,false,budget_ownership!=NativeBudgetOwnership::Independent);
+                cost_profile_->record_native_opcode_attempts(control.trace_opcode_attempts,target,
+                    selected_tier,true,budget_ownership!=NativeBudgetOwnership::Independent);
+                cost_profile_->record_native_opcode_completions(
+                    control.non_trace_opcode_completion_count(),target,selected_tier,false,
+                    budget_ownership!=NativeBudgetOwnership::Independent);
                 const auto child_cpu_end=cost_profile_->diagnostic_clock();
                 if(child_cpu_end>=child_cpu_start)
                     cost_profile_->record_native_call_child(target,child_cpu_end-child_cpu_start);
@@ -4003,7 +4052,8 @@ public:
                 cost_profile_->record_borrowed_native_instructions(selected_tier,consumed,target);
             }
         }
-        tiers_owner_->observe_execution(target,consumed);
+        tiers_owner_->observe_execution(target,consumed,false,
+            &ComponentCostProfile::record_tier_promotion_event_callback,cost_profile_);
         execution.block=cursor.block;execution.instruction=cursor.instruction;
         execution.predecessor=cursor.predecessor;execution.entered=cursor.entered!=0;
         if(machine_exception){child_record.phase=Phase::Failed;std::rethrow_exception(machine_exception);}
@@ -4191,9 +4241,9 @@ public:
         // catalog publication path on every native direct call. If the index
         // is absent or the site is not fully published, retain the original
         // materialization path and then re-read the plan.
-        auto site_index = instruction < function.direct_indices.size()
-            ? function.direct_indices[instruction] : SIZE_MAX;
-        bool published_site = site_index != SIZE_MAX &&
+        auto site_index = instruction < function.site_indices.size()
+            ? function.site_indices[instruction] : UINT32_MAX;
+        bool published_site = site_index != UINT32_MAX &&
             site_index < program_owner_->direct_sites().size() &&
             program_owner_->direct_sites()[site_index].site &&
             program_owner_->direct_sites()[site_index].resolved_target != UINT32_MAX;
@@ -4201,9 +4251,9 @@ public:
             if (!program_owner_->ensure_call_site(cursor.function,instruction,error))
                 return reject(6);
             const auto& refreshed = *cursor.plan;
-            site_index = instruction < refreshed.direct_indices.size()
-                ? refreshed.direct_indices[instruction] : SIZE_MAX;
-            published_site = site_index != SIZE_MAX &&
+            site_index = instruction < refreshed.site_indices.size()
+                ? refreshed.site_indices[instruction] : UINT32_MAX;
+            published_site = site_index != UINT32_MAX &&
                 site_index < program_owner_->direct_sites().size() &&
                 program_owner_->direct_sites()[site_index].site &&
                 program_owner_->direct_sites()[site_index].resolved_target != UINT32_MAX;
@@ -4420,6 +4470,8 @@ public:
                         }
                         bool computed = true;
                         for (const auto& instruction : target_body->instructions) {
+                        if (cost_profile_)
+                            cost_profile_->record_native_opcode_attempts(1,target,borrowed_tier,false,true);
                         std::uint64_t word=0;
                         const auto read_operand = [&](std::uint32_t operand, std::uint64_t& result) -> bool {
                             return source_for_target_value(operand,result);
@@ -4497,6 +4549,9 @@ public:
                         if (!computed || instruction.result>=values.size()) return;
                         values[instruction.result]=word;
                         initialized[instruction.result]=1;
+                        if (cost_profile_)
+                            cost_profile_->record_native_opcode_completions(
+                                1,target,borrowed_tier,false,true);
                         }
                         const auto result_value=target_body->blocks.front().terminator.value;
                         if (result_value>=values.size() || !initialized[result_value]) {
@@ -4519,7 +4574,8 @@ public:
                             // The rooted native span owns this shared budget
                             // delta; the leaf completion is an overlapping view.
                         }
-                        tiers_owner_->observe_execution(target, target_body->instructions.size());
+                        tiers_owner_->observe_execution(target, target_body->instructions.size(),false,
+                            &ComponentCostProfile::record_tier_promotion_event_callback,cost_profile_);
                         return ComponentNativeHelperStatus::Success;
                     }
                     error.clear();
@@ -4585,8 +4641,16 @@ public:
         return reject(10);
     }
 
-    std::optional<Boundary> advance(const Handle& handle,std::uint64_t quantum,std::string& error){
+    std::optional<Boundary> advance(const Handle& handle,std::uint64_t quantum,std::string& error,
+        const std::atomic<bool>* yield_requested=nullptr){
         error.clear();if(!enter(error)||!valid(handle,error))return {};Busy guard(busy_);auto& record=frames_[handle.slot_];
+        struct YieldSignalScope final {
+            ComponentJobFrames& owner;
+            const std::atomic<bool>* previous;
+            YieldSignalScope(ComponentJobFrames& value,const std::atomic<bool>* signal) noexcept
+                :owner(value),previous(value.native_yield_signal_){owner.native_yield_signal_=signal;}
+            ~YieldSignalScope(){owner.native_yield_signal_=previous;}
+        } yield_scope(*this,yield_requested);
         const bool resumed_return = record.execution && record.execution->returned &&
             record.execution->pending && record.execution->pending->action==Action::Return;
         if(handle.slot_+1!=frames_.size() ||
@@ -4655,22 +4719,34 @@ public:
         if (!cursor.native_fallback.blocked() && !cursor.tier_decided) {
             cursor.tier_decided = true;
             cursor.use_native = tiers_owner_ &&
-                tiers_owner_->promote_native_for_invocation(cursor.function, true);
+                (tiers_owner_->published_initializer_baseline(cursor.function,body) ||
+                 tiers_owner_->promote_native_for_invocation(cursor.function, true,
+                     &ComponentCostProfile::record_tier_promotion_event_callback,cost_profile_));
             entry_feedback_sampled = tiers_owner_ != nullptr;
         } else if (!cursor.native_fallback.blocked() && tiers_owner_ && !cursor.use_native) {
             // Resume the same words/flags/cursor at an existing scheduler
             // boundary. Borrowed callee eligibility does not gate this frame.
-            cursor.use_native = tiers_owner_->native_for_progress(cursor.function);
+            cursor.use_native = tiers_owner_->published_initializer_baseline(cursor.function,body) ||
+                tiers_owner_->native_for_progress(cursor.function);
         }
         if (tiers_owner_) {
             if (tiers_owner_->jit_candidate(cursor.function))
                 (void)tiers_owner_->schedule_jit(cursor.function);
+            auto trace_instruction = cursor.instruction;
+            if (!cursor.entered && cursor.block < function.block_indices.size()) {
+                const auto block_index = function.block_indices[cursor.block];
+                if (block_index < function.blocks.size())
+                    trace_instruction = function.blocks[block_index].first_non_phi;
+            }
             const auto epoch = tiers_owner_->publication_epoch();
             const auto feedback_epoch = tiers_owner_->feedback_epoch();
-            const bool trace_epoch_changed =
+            const bool trace_selection_changed =
                 !cursor.trace_promotion_checked ||
                 cursor.tier_epoch != epoch ||
-                cursor.feedback_epoch != feedback_epoch;
+                cursor.feedback_epoch != feedback_epoch ||
+                cursor.trace_promotion_native != cursor.use_native ||
+                cursor.trace_cursor_block != cursor.block ||
+                cursor.trace_cursor_instruction != trace_instruction;
             if (cursor.tier_epoch != epoch || cursor.feedback_epoch != feedback_epoch) {
                 cursor.use_optimized = cursor.use_native &&
                     tiers_owner_->has(ComponentExecutionTiers::Kind::NativeOptimized) &&
@@ -4680,10 +4756,14 @@ public:
                 cursor.tier_epoch = epoch;
                 cursor.feedback_epoch = feedback_epoch;
             }
-            if (trace_epoch_changed) {
+            if (trace_selection_changed) {
                 cursor.use_trace = cursor.use_native &&
-                    tiers_owner_->promote_trace_for_invocation(cursor.function);
+                    tiers_owner_->promote_trace_for_cursor(
+                        cursor.function,cursor.block,trace_instruction);
                 cursor.trace_promotion_checked = true;
+                cursor.trace_promotion_native = cursor.use_native;
+                cursor.trace_cursor_block = cursor.block;
+                cursor.trace_cursor_instruction = trace_instruction;
             }
         }
         if (cursor.use_native && tiers_owner_ && tiers_owner_->has(ComponentExecutionTiers::Kind::NativeBaseline)) {
@@ -4696,6 +4776,7 @@ public:
         }
         ComponentCostProfile::Scope frame_storage_scope(cost_profile_,ComponentCostProfile::Phase::FrameStorageExecution,cursor.function);
         std::optional<ComponentCostProfile::Scope> native_frame_scope;
+        bool retry_optimized_after_trace_budget = false;
         std::optional<ComponentCostProfile::Scope> checked_loop_scope;
         // `valid(handle)` above authenticated owner, generation and deepest
         // frame before this synchronous borrow.  The admitted variant keeps
@@ -4760,7 +4841,8 @@ public:
                         return false;
                     }
                     if (function.cfg_feedback.observes(body.blocks[current_index], current_index, block))
-                        tiers_owner_->observe_backedge(cursor.function);
+                        tiers_owner_->observe_backedge(cursor.function,
+                            &ComponentCostProfile::record_tier_promotion_event_callback,cost_profile_);
                 }
                 cursor.predecessor=cursor.block;cursor.block=block;cursor.entered=false;
                 return true;
@@ -4795,6 +4877,8 @@ public:
                     if(cost_profile_)cost_profile_->record_native_run(cursor.function);
                     ComponentNativeCursor native_cursor=cursor.native_position();
                     ComponentNativeControl control{quantum};
+                    control.yield_requested=yield_requested;
+                    control.count_native_opcode_attempts = cost_profile_ != nullptr;
                     std::optional<ComponentCostProfile::Scope> native_prepare_scope;
                     if(cost_profile_) native_prepare_scope.emplace(cost_profile_,ComponentCostProfile::Phase::NativePrepare,cursor.function);
                     struct NativeContext {
@@ -4870,7 +4954,10 @@ public:
                                 if(operation->nonallocating()) {
                                     ComponentCostProfile::Scope kernel_scope(context.profile,
                                         ComponentCostProfile::Phase::NativeKernel,execution.function);
-                                    return context.operations->execute(*operation,context.access,context.error)?ComponentNativeHelperStatus::Success:ComponentNativeHelperStatus::Rejected;
+                                    return context.operations->execute(
+                                        *operation, context.access, context.error, false, execution.plan)
+                                        ? ComponentNativeHelperStatus::Success
+                                        : ComponentNativeHelperStatus::Rejected;
                                 }
                                 // Boundary plans keep their ordinary host/effect
                                 // protocol; they are not checked kernel operations.
@@ -5015,16 +5102,19 @@ public:
                         NativeContext::indirect,NativeContext::closure,NativeContext::global};
                     frame.borrowed_values = record.borrowed_values.empty()
                         ? nullptr : record.borrowed_values.data();
-                    frame.observe_backedge=+[](void* raw,std::uint32_t source,std::uint32_t target) noexcept {
+                    frame.observe_backedge=+[](void* raw,std::uint32_t source,std::uint32_t target) noexcept -> bool {
                         auto& context=*static_cast<NativeContext*>(raw);
                         if(!context.record.execution || !context.record.execution->plan ||
                            source>=context.record.execution->plan->block_indices.size() ||
-                           target>=context.record.execution->plan->block_indices.size() || !context.owner->tiers_owner_) return;
+                           target>=context.record.execution->plan->block_indices.size()) return false;
                         const auto source_index=context.record.execution->plan->block_indices[source];
                         const auto target_index=context.record.execution->plan->block_indices[target];
                         if(source_index>=context.record.execution->plan->blocks.size() ||
-                           target_index>=context.record.execution->plan->blocks.size() || target_index>source_index) return;
-                        context.owner->tiers_owner_->observe_backedge(context.record.execution->function);
+                           target_index>=context.record.execution->plan->blocks.size() || target_index>source_index) return false;
+                        if(context.owner->tiers_owner_)
+                            context.owner->tiers_owner_->observe_backedge(context.record.execution->function,
+                                &ComponentCostProfile::record_tier_promotion_event_callback,context.owner->cost_profile_);
+                        return context.control.should_yield_on_backedge();
                     };
                     if (cost_profile_) {
                         frame.trace_attempt=+[](void* raw) noexcept {
@@ -5042,9 +5132,27 @@ public:
                     }
                     const auto* native_code = cursor.use_optimized ? tiers_owner_->native_optimized_dispatch() :
                         (cursor.use_jit ? tiers_owner_->jit_dispatch(cursor.function) : tiers_owner_->native_baseline_dispatch());
+                    bool native_entry_ready = false;
+                    if (native_code) {
+                        try {
+                            native_entry_ready = native_code->ensure_compiled(cursor.function,error);
+                        } catch (const std::bad_alloc&) {
+                            // Candidate executable memory is optional. The
+                            // checked cursor is still at the original
+                            // instruction because native entry has not begun.
+                        }
+                    }
                     if (!native_code) {
                         // Retirement may win after the eligibility check. Nothing
                         // has executed: resume the same checked cursor and budget.
+                        cursor.use_native = false;
+                        cursor.use_jit = false;
+                        cursor.use_optimized = false;
+                        cursor.use_trace = false;
+                    } else if (!native_entry_ready) {
+                        if (cost_profile_) cost_profile_->record_deoptimization();
+                        error.clear();
+                        cursor.native_fallback.deoptimize();
                         cursor.use_native = false;
                         cursor.use_jit = false;
                         cursor.use_optimized = false;
@@ -5059,12 +5167,22 @@ public:
                         bool accepted=false;
                         {
                             ComponentCostProfile::Scope native_scope(cost_profile_,ComponentCostProfile::Phase::Native,cursor.function);
+                            if(cost_profile_ && cursor.use_trace && cursor.use_optimized)
+                                cost_profile_->record_trace_over_optimized_dispatch_selection(cursor.function);
                             accepted=native_code->run(cursor.function,frame,native_cursor,control,error,
                                 cursor.use_trace ? ComponentNativeEntryTier::Trace
                                     : ((cursor.use_optimized || cursor.use_jit) ? ComponentNativeEntryTier::Optimized
                                                                                  : ComponentNativeEntryTier::Baseline),*cursor.plan);
                         }
-                        if(cost_profile_) cost_profile_->record_native_instructions(span_budget-control.remaining,cursor.function);
+                        if(cost_profile_) {
+                            cost_profile_->record_native_opcode_attempts(control.non_trace_opcode_attempt_count(),
+                                cursor.function,selected_tier,false);
+                            cost_profile_->record_native_opcode_attempts(control.trace_opcode_attempts,
+                                cursor.function,selected_tier,true);
+                            cost_profile_->record_native_opcode_completions(
+                                control.non_trace_opcode_completion_count(),cursor.function,selected_tier,false,false);
+                            cost_profile_->record_native_instructions(span_budget-control.remaining,cursor.function);
+                        }
                         if(cost_profile_ && !cursor.use_trace)
                             cost_profile_->record_rooted_native_instructions(selected_tier,span_budget-control.remaining,cursor.function);
                         if(context.exception)std::rethrow_exception(context.exception);
@@ -5124,6 +5242,7 @@ public:
                                 }
                             }else{
                                 if(terminal.kind!=VJ_CPP_TERMINATOR_SUSPEND){
+                                    if (cost_profile_) cost_profile_->record_deoptimization();
                                     cursor.native_fallback.deoptimize();
                                     cursor.use_native = false;
                                     cursor.use_jit = false;
@@ -5174,6 +5293,15 @@ public:
                             if(error.empty()) error="native cursor or helper rejected execution";
                             fail();return;
                         }
+                        if (cursor.use_trace && cursor.use_optimized && quantum &&
+                            control.reserved == static_cast<std::uint32_t>(ComponentNativeHandoffReason::TraceBudget)) {
+                            // The trace suffix has not started. Continue the same
+                            // checked cursor and quantum in ordinary optimized code.
+                            cursor.use_trace = false;
+                            cursor.trace_promotion_checked = false;
+                            retry_optimized_after_trace_budget = true;
+                            return;
+                        }
                         if(control.reserved==static_cast<std::uint32_t>(ComponentNativeHandoffReason::PlanMismatch)){
                             if(cost_profile_)cost_profile_->record_deoptimization();
                             cursor.native_fallback.deoptimize();
@@ -5194,10 +5322,15 @@ public:
                     native_frame_scope.reset();
                     if (output || record.phase==Phase::Failed) return;
                     if (!quantum) break;
+                    if (retry_optimized_after_trace_budget) {
+                        retry_optimized_after_trace_budget = false;
+                        continue;
+                    }
                 }
                 if (!checked_loop_scope)
                     checked_loop_scope.emplace(cost_profile_,ComponentCostProfile::Phase::CheckedLoopExecution,cursor.function);
                 --quantum;
+                if(cost_profile_)cost_profile_->record_checked_loop_step(cursor.function);
                 if (cursor.block >= function.block_indices.size()) {
                     error = "execution cursor block is outside its admitted CFG";
                     fail();
@@ -5316,8 +5449,10 @@ public:
                         cost_profile_->record_checked_attempt(cursor.function);
                         checked_attempt_recorded=true;
                     }
-                    cost_profile_->record_checked_instruction(cursor.function);
-                    cost_profile_->record_checked_opcode(op.opcode);
+                    cost_profile_->record_checked_dispatch_step(cursor.function);
+                    cost_profile_->record_checked_dispatch_opcode(cursor.function,op.opcode);
+                    if(op.opcode==VJ_CPP_OPCODE_CALL_HOST)
+                        cost_profile_->record_checked_host(op.host_module_index,op.host_function_ordinal);
                 }
                 if(operations_owner_ && operation.nonallocating()){
                     if(!operations_owner_->execute_admitted(operation,access,error,cursor.plan)){fail();return;}
@@ -5420,9 +5555,9 @@ public:
                     // The frozen direct-site table is already authenticated at
                     // package publication. CALL_DIRECT must not re-enter the
                     // lazy call-site builder on every invocation.
-                    if(cursor.instruction>=function.direct_indices.size()){error="cursor direct-call site is outside its admitted index";fail();return;}
-                    const auto site_index=function.direct_indices[cursor.instruction];
-                    if(site_index==SIZE_MAX || site_index>UINT32_MAX || site_index>=cursor.program->direct_sites().size()){
+                    if(cursor.instruction>=function.site_indices.size()){error="cursor direct-call site is outside its admitted index";fail();return;}
+                    const auto site_index=function.site_indices[cursor.instruction];
+                    if(site_index==UINT32_MAX || site_index>=cursor.program->direct_sites().size()){
                         error="cursor direct-call site has no frozen target";fail();return;
                     }
                     const auto site=static_cast<std::uint32_t>(site_index);
@@ -5435,6 +5570,8 @@ public:
                         error="cursor direct-call site has no resolved target";fail();return;
                     }
                     const auto& published_site=cursor.program->direct_sites()[site];
+                    bool checked_native_call_attempted = false;
+                    std::uint8_t checked_native_eligibility = 0;
                     // Source-lazy targets intentionally publish an unbound
                     // call site until invocation. Dispatch class is the
                     // authenticated async fact; dereferencing the optional
@@ -5443,13 +5580,14 @@ public:
                     if (published_site.dispatch_class == CheckedComponentProgram::DirectDispatchClass::Synchronous &&
                         tiers_owner_ && tiers_owner_->native_for_progress(resolved_target,true) &&
                         native_direct_eligibility_cache_ && resolved_target < native_direct_eligibility_cache_->size()) {
+                        checked_native_call_attempted = true;
                         // A checked async entry can reach a synchronous callee
                         // before a native caller has populated its admission
                         // cache. Prove the callee here with the same complete
                         // program/runtime owners; rejection preserves the
                         // ordinary managed-call fallback.
-                        const auto eligibility = admit_native_direct_call(resolved_target);
-                        if (eligibility == 1) {
+                        checked_native_eligibility = admit_native_direct_call(resolved_target);
+                        if (checked_native_eligibility == 1) {
                             const auto target_body = cursor.program->executable_body(resolved_target);
                             // A checked caller may borrow the machine callee
                             // only when this quantum can finish that bounded
@@ -5458,7 +5596,14 @@ public:
                             // managed activation without removing checked
                             // work; the original managed boundary is cheaper
                             // and preserves the established continuation path.
-                            if (!target_body || target_body->instructions.size() > quantum) {
+                    if (!target_body) {
+                        if (checked_native_call_attempted && cost_profile_)
+                            cost_profile_->record_checked_native_call_fallback(
+                                CheckedNativeCallFallbackReason::TargetUnavailable,cursor.function);
+                    } else if (target_body->instructions.size() > quantum) {
+                        if (checked_native_call_attempted && cost_profile_)
+                            cost_profile_->record_checked_native_call_fallback(
+                                CheckedNativeCallFallbackReason::QuantumTooSmall,cursor.function);
                                 // Budget is a transient scheduler condition,
                                 // not an eligibility proof. Leave the cache
                                 // unchanged so a later native caller can
@@ -5492,8 +5637,20 @@ public:
                                     return;
                                 }
                                 error.clear();
+                                if (checked_native_call_attempted && cost_profile_)
+                                    cost_profile_->record_checked_native_call_fallback(
+                                        CheckedNativeCallFallbackReason::NativeMachineUnavailable,cursor.function);
                             }
                         }
+                    }
+                    if (checked_native_call_attempted && cost_profile_ &&
+                        checked_native_eligibility != 1) {
+                        const auto reason = checked_native_eligibility == 3
+                            ? CheckedNativeCallFallbackReason::ContextUnavailable
+                            : (checked_native_eligibility == 4
+                                ? CheckedNativeCallFallbackReason::AdmissionResourceFailure
+                                : CheckedNativeCallFallbackReason::EligibilityRejected);
+                        cost_profile_->record_checked_native_call_fallback(reason,cursor.function);
                     }
                     stop(published_site.dispatch_class==CheckedComponentProgram::DirectDispatchClass::Asynchronous
                         ? Action::Effect : Action::ManagedCall,
@@ -5521,7 +5678,8 @@ public:
             checked_loop_scope.reset();
             output=Boundary{Action::Yield,cursor.instruction,{},budget,cursor.function};
         }); }catch(...){record.phase=Phase::Failed;throw;}
-        if(output && tiers_owner_)tiers_owner_->observe_execution(output->function,output->steps,entry_feedback_sampled);
+        if(output && tiers_owner_)tiers_owner_->observe_execution(output->function,output->steps,entry_feedback_sampled,
+            &ComponentCostProfile::record_tier_promotion_event_callback,cost_profile_);
         return output;
     }
 
@@ -5704,19 +5862,19 @@ inline std::unique_ptr<ComponentJobFrames::AsyncPreparation> ComponentJobFrames:
         const auto target_plan=environment_candidate_map_
             ? environment_candidate_map_->function_plan(*cursor.program,selected->function)
             : cursor.program->function_plan(selected->function,error);
-        if(selected->function>=cursor.program->functions().size() || cursor.instruction>=function.indirect_indices.size() ||
-            function.indirect_indices[cursor.instruction]==SIZE_MAX ||
-            cursor.program->indirect_sites()[function.indirect_indices[cursor.instruction]].site.get()!=selected->site.get() ||
+        if(selected->function>=cursor.program->functions().size() || cursor.instruction>=function.site_indices.size() ||
+            function.site_indices[cursor.instruction]==UINT32_MAX ||
+            cursor.program->indirect_sites()[function.site_indices[cursor.instruction]].site.get()!=selected->site.get() ||
             !target_plan || target_plan->target.get()!=selected->target.get()){
             error="resolved async invocation differs from its pending site";return {};
         }
     }
     else{
         if(cursor.pending->action!=Action::Effect || body.instructions[cursor.instruction].opcode!=VJ_CPP_OPCODE_CALL_DIRECT ||
-            cursor.instruction>=function.direct_indices.size() || function.direct_indices[cursor.instruction]==SIZE_MAX){
+            cursor.instruction>=function.site_indices.size() || function.site_indices[cursor.instruction]==UINT32_MAX){
             error="async preparation has no frozen direct call";return {};
         }
-        const auto& admitted=cursor.program->direct_sites()[function.direct_indices[cursor.instruction]];
+        const auto& admitted=cursor.program->direct_sites()[function.site_indices[cursor.instruction]];
         if(!environment_candidate_map_ && !cursor.program->ensure_function_plan(admitted.target,error)) return {};
         if(cursor.program->functions()[admitted.target].closure_code){error="direct async target requires capture authority";return {};}
         auto plan=environment_candidate_map_

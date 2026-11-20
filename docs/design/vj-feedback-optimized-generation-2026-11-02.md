@@ -1093,6 +1093,15 @@ it cannot authorize ordinary-path promotion or be reported as a total peak
 budget. Those owners must migrate into a single shared generation accounting
 contract before the budget is complete.
 
+The ARM64 candidate path now freezes its temporary canonical component with the
+original immutable value-layout owner and the candidate memory resource. The
+product-session regression measured 32,790 bytes retained and a 37,794-byte
+peak; a budget equal to the retained amount rejected derivation and unwound to
+zero reserved bytes. This accounts that intermediate component's routed
+candidate allocations. It does not account all `republish_optimized` scratch,
+allocator overhead, or platform allocations, so the total candidate peak is
+still unknown and automatic product-pump promotion remains disabled.
+
 The closure proof's plan and site vectors can outlive the background work
 item when a generation is published or pinned by old frames. Their allocator
 must therefore be retained by the proof itself, declared before the vectors
@@ -1892,3 +1901,14 @@ external-reservation transfer/release, and release-to-zero. Thread-library metad
 are still not fully represented by this quota; no total peak bound is claimed.
 Product-session integration remains unverified because the generated
 `cmark-gfm_export.h` dependency is unavailable to its test translation unit.
+
+
+### Product-session verification of candidate-budget failure boundaries — 2026-11-04
+
+The guarded ARM64 macOS Debug `test-component-product` suite now passes after integrating the candidate-owned state changes. It covers candidate-generation accounting/cleanup, native admission OOM preserving managed checked fallback, retryable lazy-plan/catalog/emitter/deferred-job failures, source generation retirement and drain, and synchronous/asynchronous source/program promotion publication. The suite also validates an 80-response HTTP product session and graceful SIGTERM drain. The exact test binary and source hashes are retained in `docs/plan/evidence/native-arm64-product-candidate-budget-integration-20261104-local/result.json`. This supersedes the earlier host-only limitation that the test translation unit could not be compiled due to generated/vendor headers.
+
+The result is Debug correctness evidence, not proof of a complete peak bound or permission to publish optimized production code. Compiler job/result payloads, thread-library metadata, lowering/runtime scratch, and allocator overhead are still only partly accounted. The real Blog source/program/AOT package-session invalidation matrix remains open.
+
+## Concurrent publication and retirement
+
+LLVM ORC materializes code concurrently and tracks resource ownership through explicit resource trackers; a definition becomes callable only after its dependencies are ready ([ORC design](https://llvm.org/docs/ORCv2.html)). VJ keeps its checked execution fallback and single runtime, and uses a retained generation owner with a short publication lease rather than introducing ORC symbol stubs. Immutable plan identities are checked at admission; a monotonic owner epoch makes subsequent admission constant-time and invalidation returns new roots to the original generation. Already admitted roots retain their pinned plans until retirement.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vj/platform.hpp"
+#include <array>
 #include <cstdio>
 #include <chrono>
 #include <cstdint>
@@ -15,11 +16,45 @@ inline constexpr std::uint64_t kStartupTraceHardMaxBytes = 16ULL * 1024ULL * 102
 inline constexpr std::uint64_t kStartupTraceHardMaxEvents = 100000ULL;
 inline constexpr std::uint64_t kStartupTraceTruncationReserveBytes = 512ULL;
 
+inline constexpr std::array kStartupTraceDurationPhases = {
+    "cpp.component-tier.jit-queue-delay",
+    "cpp.component-tier.jit-compile-duration",
+    "cpp.component-tier.jit-scheduled-to-published",
+    "cpp.scheduler.advance",
+    "cpp.component-baseline.compile-lock-wait",
+    "cpp.component-tier.jit-compile-failed-duration",
+    "cpp.component-tier.trace-published",
+    "cpp.component-trace.compile-duration",
+    "source.parse",
+    "semantic.interface-pack",
+    "cpp.package-discovery",
+    "cpp.package-dependency-admission",
+    "semantic.analysis",
+    "cpp.checked-program-lowering",
+    "cpp.checked-program-admission",
+};
+
 struct StartupTraceState {
     struct AggregatedPhase {
         char phase[96] = {};
         std::uint64_t repeats = 0;
         bool active = false;
+    };
+    struct AggregatedJitFailureFunction {
+        char phase[192] = {};
+        std::uint64_t repeats = 0;
+        bool active = false;
+    };
+    struct AggregatedTraceNoRegionFunction {
+        char phase[192] = {};
+        std::uint64_t repeats = 0;
+        bool active = false;
+    };
+    struct AggregatedDuration {
+        std::uint64_t samples = 0;
+        double total_ms = 0.0;
+        double minimum_ms = 0.0;
+        double maximum_ms = 0.0;
     };
     struct AggregatedMetric {
         char metric[96] = {};
@@ -58,10 +93,23 @@ struct StartupTraceState {
     // Keep their first observation in a fixed table; never allocate or reopen
     // one record per invocation.
     // Keep headroom for the complete bounded priority list. This table must
-    // not be smaller than is_priority_profile_phase()'s recognized names, or
-    // the last priority phases would silently fall back to the saturated
+    // not be smaller than is_priority_profile_phase()'s recognized names,
+    // or the last priority phases would silently fall back to the saturated
     // dynamic table and disappear from root-cause traces.
-    AggregatedPhase priority_profile_phases[64] = {};
+    AggregatedPhase priority_profile_phases[128] = {};
+    // Promotion, trace compilation and source-cold phase timings need every
+    // sample for cost attribution. Keep bounded summaries instead of one trace
+    // record per compiler job or source phase.
+    AggregatedDuration duration_profiles[kStartupTraceDurationPhases.size()] = {};
+    // Function-level no-profitable-version events are high-cardinality but
+    // directly needed to attribute promotion rejection. Keep a separate
+    // bounded table so package/lowering phases cannot evict them.
+    AggregatedJitFailureFunction jit_failure_function_phases[96] = {};
+    std::uint64_t jit_failure_function_overflow_events = 0;
+    // No-region trace rejections must retain their owning function even when
+    // the generic dynamic phase table is saturated.
+    AggregatedTraceNoRegionFunction trace_no_region_function_phases[96] = {};
+    std::uint64_t trace_no_region_function_overflow_events = 0;
     // Dynamic phase identities are untrusted input to diagnostics. Once the
     // fixed aggregation table is full, never fall back to one record per
     // observation; retain a bounded count and publish one overflow summary.
@@ -79,12 +127,9 @@ struct StartupTraceState {
     bool component_tier_trace_published_recorded = false;
     bool component_tier_promotion_enabled_recorded = false;
     bool component_tier_trace_backedge_threshold_recorded = false;
-    // The computation cancellation gate needs one function-level publication
-    // witness even after the bounded dynamic phase table is full. Keep this
-    // witness bounded to the aggregate `total` function identity; all other
-    // function identities remain summarized by the overflow counter.
-    bool component_tier_jit_published_total_recorded = false;
-    bool component_tier_native_promotion_total_recorded = false;
+    bool component_tier_jit_feedback_threshold_recorded = false;
+    bool component_tier_trace_feedback_threshold_recorded = false;
+    bool component_tier_trace_async_resume_threshold_recorded = false;
     bool component_gc_collect_begin_recorded = false;
     bool component_gc_collect_complete_recorded = false;
     bool startup_begin_recorded = false;

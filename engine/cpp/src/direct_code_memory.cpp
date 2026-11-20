@@ -15,7 +15,7 @@
 
 namespace vj::engine::cpp {
 namespace {
-using Bytes = std::vector<std::uint8_t>;
+using Bytes = std::vector<std::uint8_t, ComponentCandidateAllocator<std::uint8_t>>;
 void u32(Bytes& bytes, std::uint32_t value) {
     for (unsigned i = 0; i < 4; ++i) bytes.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
 }
@@ -39,7 +39,8 @@ void complete_record(Bytes& bytes, std::size_t begin) {
     std::abort();
 }
 
-bool build_unwind(Bytes& bytes, std::vector<std::size_t>& fdes,
+bool build_unwind(Bytes& bytes,
+                  std::vector<std::size_t, ComponentCandidateAllocator<std::size_t>>& fdes,
                   std::span<const DirectFunctionRange> functions,
                   std::uintptr_t base, bool arm, std::string& error) {
     // CIE v1, zR augmentation, absolute 64-bit FDE addresses, code alignment 1,
@@ -116,8 +117,11 @@ bool validate_ranges(std::span<const DirectFunctionRange> functions, std::size_t
 
 struct DirectCodeAllocation::Runtime {
     using Register = void (*)(void*);
+    std::shared_ptr<ComponentCandidateMemory> candidate_memory;
+    ComponentCandidateMemory::ExternalReservation allocator_charge;
+    ComponentCandidateMemory::ExternalReservation allocator_auxiliary_charge;
 #if !defined(__linux__) || !defined(__x86_64__)
-    asmjit::JitAllocator::CreateParams params = parameters();
+    asmjit::JitAllocator::CreateParams params;
     asmjit::JitAllocator allocator;
 #endif
     asmjit::Environment environment;
@@ -129,6 +133,44 @@ struct DirectCodeAllocation::Runtime {
     std::uint64_t profile_epoch = 0;
     std::uint64_t next_resource = 1;
     static inline std::atomic<std::uint64_t> next_epoch{1};
+    static bool reserve_mapping(void* context, std::size_t bytes) noexcept {
+        auto& runtime = *static_cast<Runtime*>(context);
+        if (!runtime.candidate_memory) return true;
+        const auto current = runtime.allocator_charge.bytes();
+        if (bytes > std::numeric_limits<std::size_t>::max() - current) return false;
+        try {
+            runtime.allocator_charge.resize(current + bytes);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+    static void release_mapping(void* context, std::size_t bytes) noexcept {
+        auto& runtime = *static_cast<Runtime*>(context);
+        if (!runtime.candidate_memory) return;
+        const auto current = runtime.allocator_charge.bytes();
+        if (bytes > current) release_failure();
+        runtime.allocator_charge.resize(current - bytes);
+    }
+    static bool reserve_auxiliary(void* context, std::size_t bytes) noexcept {
+        auto& runtime = *static_cast<Runtime*>(context);
+        if (!runtime.candidate_memory) return true;
+        const auto current = runtime.allocator_auxiliary_charge.bytes();
+        if (bytes > std::numeric_limits<std::size_t>::max() - current) return false;
+        try {
+            runtime.allocator_auxiliary_charge.resize(current + bytes);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+    static void release_auxiliary(void* context, std::size_t bytes) noexcept {
+        auto& runtime = *static_cast<Runtime*>(context);
+        if (!runtime.candidate_memory) return;
+        const auto current = runtime.allocator_auxiliary_charge.bytes();
+        if (bytes > current) release_failure();
+        runtime.allocator_auxiliary_charge.resize(current - bytes);
+    }
     std::string record(const char* event, std::uint64_t resource) const {
         return "\"event\":" + JitCodeProfileSink::quote(event) +
             ",\"owner\":" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) +
@@ -170,18 +212,36 @@ struct DirectCodeAllocation::Runtime {
         if (unwind_handle) dlclose(unwind_handle);
     }
 #if !defined(__linux__) || !defined(__x86_64__)
-    static asmjit::JitAllocator::CreateParams parameters() {
+    static asmjit::JitAllocator::CreateParams parameters(void* context) {
         asmjit::JitAllocator::CreateParams params{};
         // Apple Silicon uses MAP_JIT with per-thread write protection. Dual
         // mapping is unavailable there; x86-64 uses separate RW/RX aliases.
 #if defined(__x86_64__)
         params.options = asmjit::JitAllocatorOptions::kUseDualMapping;
 #endif
+        params.options |= asmjit::JitAllocatorOptions::kImmediateRelease;
+        params.mapping_context = context;
+        params.reserve_mapping = &Runtime::reserve_mapping;
+        params.release_mapping = &Runtime::release_mapping;
+        params.auxiliary_context = context;
+        params.reserve_auxiliary = &Runtime::reserve_auxiliary;
+        params.release_auxiliary = &Runtime::release_auxiliary;
         return params;
     }
-    Runtime() : allocator(&params) {
+    explicit Runtime(std::shared_ptr<ComponentCandidateMemory> memory)
+        : candidate_memory(std::move(memory)),
+          allocator_charge(candidate_memory ? candidate_memory->reserve_external(0)
+                                            : ComponentCandidateMemory::ExternalReservation{}),
+          allocator_auxiliary_charge(candidate_memory ? candidate_memory->reserve_external(0)
+                                                      : ComponentCandidateMemory::ExternalReservation{}),
+          params(parameters(this)), allocator(&params) {
 #else
-    Runtime() {
+    explicit Runtime(std::shared_ptr<ComponentCandidateMemory> memory)
+        : candidate_memory(std::move(memory)),
+          allocator_charge(candidate_memory ? candidate_memory->reserve_external(0)
+                                            : ComponentCandidateMemory::ExternalReservation{}),
+          allocator_auxiliary_charge(candidate_memory ? candidate_memory->reserve_external(0)
+                                                      : ComponentCandidateMemory::ExternalReservation{}) {
 #endif
         environment = asmjit::Environment::host();
         environment.set_object_format(asmjit::ObjectFormat::kJIT);
@@ -206,6 +266,21 @@ struct DirectCodeAllocation::Runtime {
         allocation.base_ = span.rx();
 #endif
         return true;
+    }
+    void release(DirectCodeAllocation& allocation) noexcept {
+#if defined(__linux__) && defined(__x86_64__)
+        if (asmjit::VirtMem::release(allocation.base_, allocation.mapped_size_) != asmjit::Error::kOk)
+            release_failure();
+#else
+        if (allocator.release(allocation.base_) != asmjit::Error::kOk) release_failure();
+#endif
+    }
+    [[nodiscard]] std::size_t candidate_allocation_granularity() const noexcept {
+#if defined(__linux__) && defined(__x86_64__)
+        return static_cast<std::size_t>(asmjit::VirtMem::info().page_size);
+#else
+        return static_cast<std::size_t>(allocator.granularity());
+#endif
     }
     template<class Writer>
     bool write_and_seal(DirectCodeAllocation& allocation, asmjit::JitAllocator::Span& span,
@@ -232,8 +307,15 @@ struct DirectCodeAllocation::Runtime {
     }
 };
 
-DirectCodeAllocation::DirectCodeAllocation(std::shared_ptr<Runtime> runtime)
-    : runtime_(std::move(runtime)) {}
+DirectCodeAllocation::DirectCodeAllocation(std::shared_ptr<Runtime> runtime,
+    std::shared_ptr<ComponentCandidateMemory> candidate_memory,
+    ComponentCandidateMemory::ExternalReservation candidate_charge)
+    : runtime_(std::move(runtime)), candidate_memory_(std::move(candidate_memory)),
+      candidate_code_charge_(std::move(candidate_charge)),
+      entries_(ComponentCandidateAllocator<std::uintptr_t>{candidate_memory_}),
+      unwind_(ComponentCandidateAllocator<std::uint8_t>{candidate_memory_}),
+      fdes_(ComponentCandidateAllocator<std::size_t>{candidate_memory_}),
+      operations_(ComponentCandidateAllocator<std::unique_ptr<const AdmittedContinuationOperation>>{candidate_memory_}) {}
 DirectCodeAllocation::~DirectCodeAllocation() {
     if (profile_resource_) runtime_->profile_event("remove", profile_resource_);
     if (registered_) {
@@ -243,18 +325,36 @@ DirectCodeAllocation::~DirectCodeAllocation() {
         } else runtime_->deregister_frame(unwind_.data());
     }
     if (base_) {
-#if defined(__linux__) && defined(__x86_64__)
-        if (asmjit::VirtMem::release(base_, mapped_size_) != asmjit::Error::kOk) release_failure();
-#else
-        if (runtime_->allocator.release(base_) != asmjit::Error::kOk) release_failure();
-#endif
+        runtime_->release(*this);
     }
 }
-DirectCodeMemory::DirectCodeMemory(std::shared_ptr<DirectCodeAllocation::Runtime> runtime)
-    : runtime_(std::move(runtime)) {}
+void DirectCodeAllocation::profile_component_code_range(const void* generation,
+    std::uint32_t function, std::string_view function_name, const char* tier) const noexcept {
+    if (!profile_resource_ || !runtime_->profile) return;
+    if (entries_.size() != 1 || !tier) {
+        jit_code_profile_failure("component code attribution requires one named function range");
+    }
+#if defined(__cpp_exceptions)
+    try {
+#endif
+        (void)runtime_->profile->emit(runtime_->record("component_code_range", profile_resource_) +
+            ",\"generation\":" + std::to_string(reinterpret_cast<std::uintptr_t>(generation)) +
+            ",\"function\":" + std::to_string(function) +
+            ",\"functionName\":" + JitCodeProfileSink::quote(function_name) +
+            ",\"tier\":" + JitCodeProfileSink::quote(tier));
+#if defined(__cpp_exceptions)
+    } catch (...) { jit_code_profile_failure("component code attribution recording failed"); }
+#endif
+}
+DirectCodeMemory::DirectCodeMemory(std::shared_ptr<DirectCodeAllocation::Runtime> runtime,
+    std::shared_ptr<ComponentCandidateMemory> candidate_memory,
+    ComponentCandidateMemory::ExternalReservation manager_charge)
+    : candidate_memory_(std::move(candidate_memory)), manager_charge_(std::move(manager_charge)),
+      runtime_(std::move(runtime)) {}
 DirectCodeMemory::~DirectCodeMemory() = default;
 const asmjit::Environment& DirectCodeMemory::environment() const noexcept { return runtime_->environment; }
-std::unique_ptr<DirectCodeMemory> DirectCodeMemory::create(std::string& error) {
+std::unique_ptr<DirectCodeMemory> DirectCodeMemory::create(std::string& error,
+    std::shared_ptr<ComponentCandidateMemory> candidate_memory) {
     error.clear();
 #if defined(__LP64__) && !defined(__arm64e__) && \
     (defined(__aarch64__) || defined(__arm64__) || defined(__x86_64__)) && \
@@ -266,7 +366,9 @@ std::unique_ptr<DirectCodeMemory> DirectCodeMemory::create(std::string& error) {
         error = "direct code requires MAP_JIT on Apple Silicon"; return {};
     }
 #endif
-    auto runtime = std::make_shared<DirectCodeAllocation::Runtime>();
+    auto runtime_owner = candidate_memory;
+    auto runtime = component_candidate_make_shared<DirectCodeAllocation::Runtime>(
+        runtime_owner, std::move(candidate_memory));
     runtime->register_frame = reinterpret_cast<DirectCodeAllocation::Runtime::Register>(dlsym(RTLD_DEFAULT, "__register_frame"));
     runtime->deregister_frame = reinterpret_cast<DirectCodeAllocation::Runtime::Register>(dlsym(RTLD_DEFAULT, "__deregister_frame"));
 #if defined(__linux__)
@@ -289,7 +391,10 @@ std::unique_ptr<DirectCodeMemory> DirectCodeMemory::create(std::string& error) {
     }
     runtime->individual_fde = true;
     runtime->open_profile();
-    return std::unique_ptr<DirectCodeMemory>(new DirectCodeMemory(std::move(runtime)));
+    auto manager_charge = runtime_owner ? runtime_owner->reserve_external(sizeof(DirectCodeMemory))
+                                        : ComponentCandidateMemory::ExternalReservation{};
+    return std::unique_ptr<DirectCodeMemory>(
+        new DirectCodeMemory(std::move(runtime), std::move(runtime_owner), std::move(manager_charge)));
 #else
     error = "direct code memory requires a qualified LP64 ARM64/x86-64 unwind ABI";
     return {};
@@ -313,7 +418,25 @@ std::unique_ptr<DirectCodeAllocation> DirectCodeMemory::admit(asmjit::CodeHolder
     const auto estimated = code.code_size();
     if (!estimated) { error = "direct code contains no bytes"; return {}; }
     // Establish rollback ownership before any executable allocation exists.
-    auto allocation = std::unique_ptr<DirectCodeAllocation>(new DirectCodeAllocation(runtime_));
+    std::size_t candidate_bytes = runtime_->candidate_memory ? sizeof(DirectCodeAllocation) : 0;
+#if defined(__linux__) && defined(__x86_64__)
+    if (runtime_->candidate_memory) {
+        const auto granularity = runtime_->candidate_allocation_granularity();
+        if (!granularity || estimated > std::numeric_limits<std::size_t>::max() - (granularity - 1)) {
+            error = "candidate direct-code reservation size overflows"; return {};
+        }
+        const auto mapped_bytes = ((estimated + granularity - 1) / granularity) * granularity;
+        if (mapped_bytes > std::numeric_limits<std::size_t>::max() - candidate_bytes) {
+            error = "candidate direct-code reservation size overflows"; return {};
+        }
+        candidate_bytes += mapped_bytes;
+    }
+#endif
+    auto candidate_charge = runtime_->candidate_memory
+        ? runtime_->candidate_memory->reserve_external(candidate_bytes)
+        : ComponentCandidateMemory::ExternalReservation{};
+    auto allocation = std::unique_ptr<DirectCodeAllocation>(new DirectCodeAllocation(
+        runtime_, runtime_->candidate_memory, std::move(candidate_charge)));
     allocation->entries_.reserve(functions.size());
     asmjit::JitAllocator::Span span;
     if (!runtime_->reserve(*allocation, span, estimated, error)) return {};
@@ -370,7 +493,25 @@ std::unique_ptr<DirectCodeAllocation> DirectCodeMemory::admit_serialized(
             return {};
         }
     }
-    auto allocation = std::unique_ptr<DirectCodeAllocation>(new DirectCodeAllocation(runtime_));
+    std::size_t candidate_bytes = runtime_->candidate_memory ? sizeof(DirectCodeAllocation) : 0;
+#if defined(__linux__) && defined(__x86_64__)
+    if (runtime_->candidate_memory) {
+        const auto granularity = runtime_->candidate_allocation_granularity();
+        if (!granularity || text.size() > std::numeric_limits<std::size_t>::max() - (granularity - 1)) {
+            error = "candidate serialized-code reservation size overflows"; return {};
+        }
+        const auto mapped_bytes = ((text.size() + granularity - 1) / granularity) * granularity;
+        if (mapped_bytes > std::numeric_limits<std::size_t>::max() - candidate_bytes) {
+            error = "candidate serialized-code reservation size overflows"; return {};
+        }
+        candidate_bytes += mapped_bytes;
+    }
+#endif
+    auto candidate_charge = runtime_->candidate_memory
+        ? runtime_->candidate_memory->reserve_external(candidate_bytes)
+        : ComponentCandidateMemory::ExternalReservation{};
+    auto allocation = std::unique_ptr<DirectCodeAllocation>(new DirectCodeAllocation(
+        runtime_, runtime_->candidate_memory, std::move(candidate_charge)));
     allocation->entries_.reserve(functions.size());
     asmjit::JitAllocator::Span span;
     if (!runtime_->reserve(*allocation, span, text.size(), error)) return {};

@@ -4,6 +4,7 @@
 #include "vj/checked_typed_body.hpp"
 #include "vj/type_substitution_graph.hpp"
 #include "vj/symbol_table.hpp"
+#include "vj/component_candidate_allocator.hpp"
 #include <memory>
 #include <functional>
 #include <optional>
@@ -21,7 +22,18 @@ class CheckedInstanceTypeView final {
 public:
     struct Argument { const Type* parameter; Type* value; };
     struct FunctionReference { const ASTDecl* declaration; uint32_t identity; const Type* signature; };
+    using TypeMap = std::unordered_map<const Type*, const Type*, std::hash<const Type*>,
+        std::equal_to<const Type*>, ComponentCandidateAllocator<std::pair<const Type* const, const Type*>>>;
+    using ReferenceMap = std::unordered_map<std::uint32_t, FunctionReference, std::hash<std::uint32_t>,
+        std::equal_to<std::uint32_t>, ComponentCandidateAllocator<std::pair<const std::uint32_t, FunctionReference>>>;
     CheckedInstanceTypeView() = default;
+    explicit CheckedInstanceTypeView(const std::shared_ptr<ComponentCandidateMemory>& memory)
+        : parameters_(ComponentCandidateAllocator<const Type*>{memory}),
+          values_(ComponentCandidateAllocator<Type*>{memory}),
+          resolved_types_(0, std::hash<const Type*>{}, std::equal_to<const Type*>{},
+              TypeMap::allocator_type{memory}),
+          references_(0, std::hash<std::uint32_t>{}, std::equal_to<std::uint32_t>{},
+              ReferenceMap::allocator_type{memory}) {}
     // Arguments must be concrete checked execution types. The instance owner
     // authenticates them with CheckedTypeGraph::capture_source before construction.
     explicit CheckedInstanceTypeView(TypeContext& context,
@@ -119,8 +131,14 @@ public:
     // Freeze the checked facts needed by deferred lowering. The returned
     // object owns independent memo tables and has no substitution graph, so
     // lowering cannot mutate source-generation admission state.
-    [[nodiscard]] std::shared_ptr<CheckedInstanceTypeView> lowering_snapshot() const {
+    [[nodiscard]] std::shared_ptr<CheckedInstanceTypeView> lowering_snapshot(
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {}) const {
         std::lock_guard guard(lowering_mutex_);
+        if (memory) {
+            auto snapshot = snapshot_locked(memory);
+            if (snapshot) publication_frozen_ = true;
+            return snapshot;
+        }
         if (!lowering_snapshot_) {
             auto snapshot=snapshot_locked();
             if (!snapshot) return {};
@@ -152,32 +170,39 @@ private:
     [[nodiscard]] bool valid_use(const CheckedTypedBody& body, std::uint32_t use) const noexcept {
         return body_.get() == &body && use < body.expressions.size();
     }
-    [[nodiscard]] std::shared_ptr<CheckedInstanceTypeView> snapshot_locked() const {
+    [[nodiscard]] std::shared_ptr<CheckedInstanceTypeView> snapshot_locked(
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {}) const {
         if (failed()) return {};
-        auto snapshot = std::shared_ptr<CheckedInstanceTypeView>(new CheckedInstanceTypeView);
+        auto snapshot = component_candidate_make_shared<CheckedInstanceTypeView>(memory, memory);
         snapshot->parameters_ = parameters_;
         snapshot->values_ = values_;
         snapshot->substitution_.parameter_variables = snapshot->parameters_.data();
         snapshot->substitution_.param_types = snapshot->values_.data();
         snapshot->substitution_.count = snapshot->values_.size();
         snapshot->resolved_types_ = resolved_types_;
-        if (graph_ && !graph_->capture_resolutions(snapshot->resolved_types_)) return {};
+        if (graph_) {
+            std::pmr::unordered_map<const Type*, const Type*> resolved(
+                memory ? static_cast<std::pmr::memory_resource*>(memory.get()) : std::pmr::get_default_resource());
+            resolved.insert(snapshot->resolved_types_.begin(), snapshot->resolved_types_.end());
+            if (!graph_->capture_resolutions(resolved)) return {};
+            snapshot->resolved_types_.insert(resolved.begin(), resolved.end());
+        }
         snapshot->body_ = body_;
         snapshot->references_ = references_;
         snapshot->failed_ = failed_;
         snapshot->snapshot_only_ = true;
         return snapshot;
     }
-    std::vector<const Type*> parameters_;
-    std::vector<Type*> values_;
+    std::vector<const Type*, ComponentCandidateAllocator<const Type*>> parameters_;
+    std::vector<Type*, ComponentCandidateAllocator<Type*>> values_;
     TypeSubstitution substitution_{};
     std::unique_ptr<vj::semantic::TypeSubstitutionGraph> graph_;
     // Generic instantiation can ask for the same checked source type from
     // many expression facts. Keep the substitution graph out of that hot
     // loop; the view owns the memo for the lifetime of one instance.
-    std::unordered_map<const Type*, const Type*> resolved_types_;
+    TypeMap resolved_types_;
     std::shared_ptr<const CheckedTypedBody> body_;
-    std::unordered_map<std::uint32_t, FunctionReference> references_;
+    ReferenceMap references_;
     bool failed_ = false;
     mutable std::mutex lowering_mutex_;
     mutable std::shared_ptr<CheckedInstanceTypeView> lowering_snapshot_;

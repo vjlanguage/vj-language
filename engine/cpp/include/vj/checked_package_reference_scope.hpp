@@ -4,6 +4,8 @@
 #include "vj/checked_declaration_identity.hpp"
 #include "vj/semantic_body_store.hpp"
 #include "vj/compiler_host_contract.hpp"
+#include "vj/checked_function_parameters.hpp"
+#include "vj/type_view.hpp"
 #include <map>
 #include <unordered_set>
 
@@ -22,6 +24,34 @@ class CheckedPackageReferenceScope final {
     using HostBinding=vj::semantic::SemanticDeclarationCatalogue::CompilerHostBinding;
     std::map<std::uint32_t,HostBinding> hosts_;
     std::map<const VJModule*,std::string> private_host_owners_;
+    static bool signature_matches(Type* packed, const Type* admitted) {
+        if (type_equal(packed, admitted)) return true;
+        if (!packed || !admitted || packed->kind != TypeKind::TYPE_FUNCTION ||
+            admitted->kind != TypeKind::TYPE_FUNCTION) return false;
+        const auto& wire = packed->as.function;
+        const auto& source = admitted->as.function;
+        if (!wire.type_param_count || wire.type_param_count != source.type_param_count ||
+            !vj::semantic::function_parameter_variables_valid(wire) ||
+            !vj::semantic::function_parameter_variables_valid(source)) return false;
+
+        // The declaration proof fixes binder order across the two type arenas.
+        std::unique_ptr<Arena, decltype(&arena_destroy)> arena(arena_create(4096), &arena_destroy);
+        TypeContext context{};
+        if (!arena || !type_context_init(&context, arena.get())) return false;
+        vj::TypeContextGuard guard(&context);
+        const auto* substitution = vj::semantic::type_substitution_for_variables(
+            &context, wire.type_param_variables, source.type_param_variables, wire.type_param_count);
+        if (!substitution) return false;
+        const auto* rebound = type_substitute(&context, packed, substitution);
+        if (!rebound || !type_equal(rebound, admitted)) return false;
+        for (std::size_t i = 0; i < source.type_param_count; ++i) {
+            const auto& parameter = rebound->as.function.type_params[i];
+            const auto& canonical = source.type_params[i];
+            if (!type_equal(parameter.constraint, canonical.constraint) ||
+                !type_equal(parameter.default_type, canonical.default_type)) return false;
+        }
+        return true;
+    }
     static const char* host_error(const HostBinding& entry) {
         const auto* binding=entry.symbol;
         const auto* contract=vj_compiler_host_contract(static_cast<VJCompilerHostIdentity>(entry.identity));
@@ -225,8 +255,20 @@ public:
         if (declaration.kind!=static_cast<std::uint32_t>(binding->declaration->type) ||
             row.kind!=static_cast<std::uint32_t>(binding->kind)) return reject("declaration kind");
         if (row.host_identity || binding->compiler_host_identity) return reject("host capability");
-        if (row.type!=declaration.signature || row.type.empty() || row.type.value>store.bindings->types.size() ||
-            !type_equal(store.bindings->types[row.type.value-1],binding->type)) return reject("signature");
+        if (row.type!=declaration.signature || row.type.empty() ||
+            row.type.value>store.bindings->types.size()) return reject("signature reference");
+        if (!signature_matches(store.bindings->types[row.type.value-1], binding->type)) {
+            char package_signature[512]{};
+            char canonical_signature[512]{};
+            type_to_string(store.bindings->types[row.type.value-1], package_signature, sizeof(package_signature));
+            type_to_string(binding->type, canonical_signature, sizeof(canonical_signature));
+            error="package nonlocal reference changes its canonical declaration binding: signature (package ";
+            error+=package_signature;
+            error+=", canonical ";
+            error+=canonical_signature;
+            error+=")";
+            return nullptr;
+        }
         if (row.overload_index!=binding->overload_index) return reject("overload index");
         if (row.effects!=binding->function_effects) return reject("function effects");
         if (canonical_link!=reference_link) return reject("definition linkage");

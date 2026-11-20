@@ -1,7 +1,7 @@
 #include "vj/checked_region_inlining.hpp"
 #include "vj/component_candidate_memory.hpp"
+#include "support/require.hpp"
 
-#include <cassert>
 #include <cstdint>
 #include <iostream>
 #include <vector>
@@ -85,14 +85,14 @@ static void assert_return_types(const CheckedFunctionTables& function) {
         if (block.terminator.kind == VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH) {
             const auto condition = std::find_if(function.instructions.begin(), function.instructions.end(),
                 [&](const auto& op) { return op.result == block.terminator.value; });
-            assert(condition != function.instructions.end());
-            assert(condition->result_type == VJ_CPP_SCALAR_BOOL);
+            VJ_TEST_REQUIRE(condition != function.instructions.end());
+            VJ_TEST_REQUIRE(condition->result_type == VJ_CPP_SCALAR_BOOL);
         }
         if (block.terminator.kind != VJ_CPP_TERMINATOR_RETURN) continue;
         const auto producer = std::find_if(function.instructions.begin(), function.instructions.end(),
             [&](const auto& op) { return op.result == block.terminator.value; });
-        assert(producer != function.instructions.end());
-        assert(producer->result_type == function.descriptor.result_type);
+        VJ_TEST_REQUIRE(producer != function.instructions.end());
+        VJ_TEST_REQUIRE(producer->result_type == function.descriptor.result_type);
     }
 }
 
@@ -148,15 +148,15 @@ int main() {
     bool plan_exhausted = false;
     try { (void)checked_region_inline_plan(callee, {}, &plan_denied); }
     catch (const ComponentCandidateMemory::LimitExceeded&) { plan_exhausted = true; }
-    assert(plan_exhausted && plan_denied.reserved_bytes() == 0);
+    VJ_TEST_REQUIRE(plan_exhausted && plan_denied.reserved_bytes() == 0);
     ComponentCandidateMemory plan_allowed(65536);
     {
         const auto bounded_plan = checked_region_inline_plan(callee, {}, &plan_allowed);
-        assert(bounded_plan && bounded_plan->blocks.size() == 4 && plan_allowed.reserved_bytes() > 0);
+        VJ_TEST_REQUIRE(bounded_plan && bounded_plan->blocks.size() == 4 && plan_allowed.reserved_bytes() > 0);
     }
-    assert(plan_allowed.reserved_bytes() == 0);
+    VJ_TEST_REQUIRE(plan_allowed.reserved_bytes() == 0);
     const auto plan = checked_region_inline_plan(callee);
-    assert(plan && plan->blocks.size() == 4 && plan->return_block == 3);
+    VJ_TEST_REQUIRE(plan && plan->blocks.size() == 4 && plan->return_block == 3);
 
     CheckedFunctionTables caller;
     caller.descriptor.value_count = 3;
@@ -186,10 +186,10 @@ int main() {
     suspend_caller.blocks[0].instruction_count = 4;
     suspend_caller.blocks[0].terminator = {VJ_CPP_TERMINATOR_SUSPEND, 3, 1, 0, VJ_CPP_SCALAR_NULLABLE_HANDLE, 19};
     suspend_caller.blocks.push_back({1, 4, 0, {VJ_CPP_TERMINATOR_RETURN, 2, 0, 0, VJ_CPP_SCALAR_INT, 0}});
-    assert(checked_region_inline_call(suspend_caller, 2, callee, *plan));
-    assert(suspend_caller.blocks.front().terminator.kind == VJ_CPP_TERMINATOR_BRANCH);
-    assert(suspend_caller.blocks.front().terminator.result_type_index == 0);
-    assert(std::any_of(suspend_caller.blocks.begin(), suspend_caller.blocks.end(), [](const auto& block) {
+    VJ_TEST_REQUIRE(checked_region_inline_call(suspend_caller, 2, callee, *plan));
+    VJ_TEST_REQUIRE(suspend_caller.blocks.front().terminator.kind == VJ_CPP_TERMINATOR_BRANCH);
+    VJ_TEST_REQUIRE(suspend_caller.blocks.front().terminator.result_type_index == 0);
+    VJ_TEST_REQUIRE(std::any_of(suspend_caller.blocks.begin(), suspend_caller.blocks.end(), [](const auto& block) {
         return block.terminator.kind == VJ_CPP_TERMINATOR_SUSPEND &&
             block.terminator.value == 3 && block.terminator.result_type_index == 19 &&
             block.terminator.first_block == 1;
@@ -198,31 +198,31 @@ int main() {
     auto invalid_argument = caller;
     invalid_argument.call_arguments = {{99}};
     CheckedRegionInlineFailure failure = CheckedRegionInlineFailure::None;
-    assert(!checked_region_inline_call(invalid_argument, 2, callee, *plan, &failure));
-    assert(failure == CheckedRegionInlineFailure::Argument);
+    VJ_TEST_REQUIRE(!checked_region_inline_call(invalid_argument, 2, callee, *plan, &failure));
+    VJ_TEST_REQUIRE(failure == CheckedRegionInlineFailure::Argument);
 
     auto bounded_caller = caller;
     ComponentCandidateMemory denied(0);
     bool exhausted = false;
     try { (void)checked_region_inline_call(bounded_caller, 2, callee, *plan, nullptr, &denied); }
     catch (const ComponentCandidateMemory::LimitExceeded&) { exhausted = true; }
-    assert(exhausted && denied.reserved_bytes() == 0);
-    assert(bounded_caller.instructions.size() == 3 &&
+    VJ_TEST_REQUIRE(exhausted && denied.reserved_bytes() == 0);
+    VJ_TEST_REQUIRE(bounded_caller.instructions.size() == 3 &&
            bounded_caller.instructions[2].opcode == VJ_CPP_OPCODE_CALL_DIRECT);
     ComponentCandidateMemory allowed(65536);
-    assert(checked_region_inline_call(bounded_caller, 2, callee, *plan, nullptr, &allowed));
-    assert(allowed.peak_reserved_bytes() > 0 && allowed.reserved_bytes() == 0);
-    assert(bounded_caller.blocks.size() == 5);
+    VJ_TEST_REQUIRE(checked_region_inline_call(bounded_caller, 2, callee, *plan, nullptr, &allowed));
+    VJ_TEST_REQUIRE(allowed.peak_reserved_bytes() > 0 && allowed.reserved_bytes() == 0);
+    VJ_TEST_REQUIRE(bounded_caller.blocks.size() == 5);
 
-    assert(checked_region_inline_call(caller, 2, callee, *plan));
-    assert(caller.blocks.size() == 5);
-    assert(caller.instructions.size() == 5);
-    assert(caller.blocks.back().terminator.kind == VJ_CPP_TERMINATOR_RETURN);
+    VJ_TEST_REQUIRE(checked_region_inline_call(caller, 2, callee, *plan));
+    VJ_TEST_REQUIRE(caller.blocks.size() == 5);
+    VJ_TEST_REQUIRE(caller.instructions.size() == 5);
+    VJ_TEST_REQUIRE(caller.blocks.back().terminator.kind == VJ_CPP_TERMINATOR_RETURN);
 
     auto local_only_callee = callee;
     local_only_callee.parameters[0].value = UINT32_MAX;
     const auto local_only_plan = checked_region_inline_plan(local_only_callee);
-    assert(local_only_plan);
+    VJ_TEST_REQUIRE(local_only_plan);
     CheckedFunctionTables local_only_caller;
     local_only_caller.descriptor.value_count = 2;
     local_only_caller.descriptor.entry_block = 0;
@@ -238,9 +238,9 @@ int main() {
     local_only_caller.call_arguments = {{0}};
     local_only_caller.blocks = {{0, 0, 2,
         {VJ_CPP_TERMINATOR_RETURN, 1, 0, 0, VJ_CPP_SCALAR_INT, 0}}};
-    assert(checked_region_inline_call(local_only_caller, 1, local_only_callee, *local_only_plan));
+    VJ_TEST_REQUIRE(checked_region_inline_call(local_only_caller, 1, local_only_callee, *local_only_plan));
     for (const auto& op : local_only_caller.instructions)
-        assert(op.opcode != VJ_CPP_OPCODE_CALL_DIRECT);
+        VJ_TEST_REQUIRE(op.opcode != VJ_CPP_OPCODE_CALL_DIRECT);
 
     CheckedFunctionTables phi_successor_caller;
     phi_successor_caller.descriptor.value_count = 4;
@@ -263,10 +263,10 @@ int main() {
         {0, 0, 3, {VJ_CPP_TERMINATOR_BRANCH, 0, 1, 0, VJ_CPP_SCALAR_VOID, 0}},
         {1, 3, 1, {VJ_CPP_TERMINATOR_RETURN, 3, 0, 0, VJ_CPP_SCALAR_INT, 0}},
     };
-    assert(checked_region_inline_call(phi_successor_caller, 2, callee, *plan));
-    assert(phi_successor_caller.phi_inputs[0].predecessor != 0);
+    VJ_TEST_REQUIRE(checked_region_inline_call(phi_successor_caller, 2, callee, *plan));
+    VJ_TEST_REQUIRE(phi_successor_caller.phi_inputs[0].predecessor != 0);
     const auto continuation_id = phi_successor_caller.phi_inputs[0].predecessor;
-    assert(std::any_of(phi_successor_caller.blocks.begin(), phi_successor_caller.blocks.end(),
+    VJ_TEST_REQUIRE(std::any_of(phi_successor_caller.blocks.begin(), phi_successor_caller.blocks.end(),
         [&](const auto& block) {
             return block.id == continuation_id && block.terminator.kind == VJ_CPP_TERMINATOR_BRANCH &&
                 block.terminator.first_block == 1;
@@ -274,14 +274,14 @@ int main() {
 
     auto forwarded = forwarded_parameter();
     const auto forwarded_plan = checked_region_inline_plan(forwarded);
-    assert(forwarded_plan);
+    VJ_TEST_REQUIRE(forwarded_plan);
     auto forwarded_caller = argument_caller(1);
     const auto original_forwarded_instructions = forwarded_caller.instructions.size();
     failure = CheckedRegionInlineFailure::None;
-    assert(!checked_region_inline_call(forwarded_caller, 2, forwarded, *forwarded_plan, &failure));
-    assert(failure == CheckedRegionInlineFailure::Result);
-    assert(forwarded_caller.instructions.size() == original_forwarded_instructions);
-    assert(forwarded_caller.instructions[2].opcode == VJ_CPP_OPCODE_CALL_DIRECT);
+    VJ_TEST_REQUIRE(!checked_region_inline_call(forwarded_caller, 2, forwarded, *forwarded_plan, &failure));
+    VJ_TEST_REQUIRE(failure == CheckedRegionInlineFailure::Result);
+    VJ_TEST_REQUIRE(forwarded_caller.instructions.size() == original_forwarded_instructions);
+    VJ_TEST_REQUIRE(forwarded_caller.instructions[2].opcode == VJ_CPP_OPCODE_CALL_DIRECT);
 
     auto unauthenticated = caller;
     // The rewritten caller no longer contains the original callsite; construct
@@ -294,11 +294,11 @@ int main() {
     std::vector<CheckedFunctionTables> unauthenticated_program;
     unauthenticated_program.push_back(std::move(unauthenticated));
     unauthenticated_program.push_back(callee);
-    assert(fold_checked_region_inlines(unauthenticated_program) == 0);
+    VJ_TEST_REQUIRE(fold_checked_region_inlines(unauthenticated_program) == 0);
 
     auto cyclic = callee;
     cyclic.blocks[1].terminator.first_block = 1;
-    assert(!checked_region_inline_plan(cyclic));
+    VJ_TEST_REQUIRE(!checked_region_inline_plan(cyclic));
 
     // A synchronous call graph is rewritten transitively. The wrapper calls
     // the leaf, and the top-level caller must not retain either direct edge.
@@ -310,9 +310,11 @@ int main() {
     chain.push_back(std::move(wrapper));
     chain.push_back(std::move(leaf));
     ComponentCandidateMemory graph_budget(65536);
-    assert(fold_checked_region_inlines(chain, nullptr, {}, {}, &graph_budget) >= 2);
-    assert(graph_budget.peak_reserved_bytes() > 0 && graph_budget.reserved_bytes() == 0);
-    for (const auto& op : chain[0].instructions) assert(op.opcode != VJ_CPP_OPCODE_CALL_DIRECT);
+    std::vector<std::uint8_t> rewritten_callers(chain.size());
+    VJ_TEST_REQUIRE(fold_checked_region_inlines(chain, nullptr, {}, {}, &graph_budget, rewritten_callers) >= 2);
+    VJ_TEST_REQUIRE(rewritten_callers[0] && rewritten_callers[1] && !rewritten_callers[2]);
+    VJ_TEST_REQUIRE(graph_budget.peak_reserved_bytes() > 0 && graph_budget.reserved_bytes() == 0);
+    for (const auto& op : chain[0].instructions) VJ_TEST_REQUIRE(op.opcode != VJ_CPP_OPCODE_CALL_DIRECT);
 
     // A rewritten caller can be a later callee. Its region plan must be
     // refreshed before another function clones its new block topology.
@@ -320,7 +322,7 @@ int main() {
     rewritten_callee_chain.push_back(argument_caller(1));
     rewritten_callee_chain.push_back(branching_callee());
     rewritten_callee_chain.push_back(direct_leaf(0));
-    assert(fold_checked_region_inlines(rewritten_callee_chain) >= 2);
+    VJ_TEST_REQUIRE(fold_checked_region_inlines(rewritten_callee_chain) >= 2);
     for (const auto& function : rewritten_callee_chain) assert_return_types(function);
 
     auto recursive_a = direct_leaf(1);
@@ -328,8 +330,8 @@ int main() {
     std::vector<CheckedFunctionTables> recursive;
     recursive.push_back(std::move(recursive_a));
     recursive.push_back(std::move(recursive_b));
-    assert(fold_checked_region_inlines(recursive, nullptr, {}, {}, &graph_budget) == 0);
-    assert(graph_budget.reserved_bytes() == 0);
+    VJ_TEST_REQUIRE(fold_checked_region_inlines(recursive, nullptr, {}, {}, &graph_budget) == 0);
+    VJ_TEST_REQUIRE(graph_budget.reserved_bytes() == 0);
 
     auto asynchronous = constant_leaf();
     asynchronous.descriptor.asynchronous = true;
@@ -337,13 +339,13 @@ int main() {
     std::vector<CheckedFunctionTables> async_program;
     async_program.push_back(std::move(async_caller));
     async_program.push_back(std::move(asynchronous));
-    assert(fold_checked_region_inlines(async_program) == 0);
+    VJ_TEST_REQUIRE(fold_checked_region_inlines(async_program) == 0);
 
     auto exits = multiple_return();
-    assert(normalize_checked_single_returns(std::span<CheckedFunctionTables>(&exits, 1)) == 1);
+    VJ_TEST_REQUIRE(normalize_checked_single_returns(std::span<CheckedFunctionTables>(&exits, 1)) == 1);
     std::size_t return_count = 0;
     for (const auto& block : exits.blocks)
         if (block.terminator.kind == VJ_CPP_TERMINATOR_RETURN) ++return_count;
-    assert(return_count == 1 && exits.instructions.back().opcode == VJ_CPP_OPCODE_PHI);
+    VJ_TEST_REQUIRE(return_count == 1 && exits.instructions.back().opcode == VJ_CPP_OPCODE_PHI);
     std::cout << "checked region inlining structural gates passed\n";
 }

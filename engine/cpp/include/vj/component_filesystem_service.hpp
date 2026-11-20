@@ -175,6 +175,9 @@ public:
         catch (...) { std::string ignored; (void)service->close(ignored); throw; }
         return service;
     }
+    std::optional<bool> admission_available(std::string& error) const {
+        return operations_->admission_available(error);
+    }
     std::optional<VjValue> submit(VJCompilerHostIdentity identity, std::string_view path,
         std::span<const std::uint8_t> bytes, std::string& error) {
         if (!enter(error)) return {};

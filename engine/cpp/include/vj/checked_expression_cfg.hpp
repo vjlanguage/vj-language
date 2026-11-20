@@ -26,6 +26,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <memory_resource>
 #include <optional>
 #include <span>
 #include <string>
@@ -80,7 +81,8 @@ public:
         const LambdaIdentities* lambdas = nullptr, std::vector<VjCppScalarCfgCapture, CaptureAllocator>* capture_table = nullptr,
         const GlobalIdentities* globals = nullptr, const HostTypes* host_types = nullptr,
         const TypeIdentities* type_identities = nullptr, const VariantPayloads* variant_payloads = nullptr,
-        std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr) {
+        std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr,
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {}) {
         const auto& entry = body.function_entry;
         if (!entry.published || !body.owner || body.initializer_owner || entry.owner != body.owner) {
             error = "direct CFG function lacks its sealed callable entry"; return std::nullopt;
@@ -89,7 +91,7 @@ public:
             entry.is_async, entry.is_variadic, entry.is_activity};
         return lower_callable(callable, signature, error, functions, literals, layouts, {},
             lambdas, capture_table, globals, host_types, type_identities, variant_payloads,
-            capture_types, instance_types, &body);
+            capture_types, instance_types, &body, memory);
     }
 
 private:
@@ -110,7 +112,8 @@ private:
         const GlobalIdentities* globals = nullptr, const HostTypes* host_types = nullptr,
         const TypeIdentities* type_identities = nullptr, const VariantPayloads* variant_payloads = nullptr,
         std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr,
-        const CheckedTypedBody* typed_body = nullptr) {
+        const CheckedTypedBody* typed_body = nullptr,
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {}) {
         error.clear();
         const bool expression_root = function.expression_root != UINT32_MAX;
         if (!typed_body || signature.kind != TypeKind::TYPE_FUNCTION ||
@@ -125,7 +128,7 @@ private:
             error = "direct CFG requires a checked callable entry";
             return std::nullopt;
         }
-        CheckedExpressionCfgImpl producer(error);
+        CheckedExpressionCfgImpl producer(error, memory);
         producer.instance_types_ = instance_types;
         producer.typed_body_ = typed_body;
         if (instance_types && instance_types->body() != typed_body) {
@@ -313,7 +316,8 @@ public:
         const LambdaIdentities* lambdas = nullptr, std::vector<VjCppScalarCfgCapture, CaptureAllocator>* capture_table = nullptr,
         const GlobalIdentities* globals = nullptr, const HostTypes* host_types = nullptr,
         const TypeIdentities* type_identities = nullptr, const VariantPayloads* variant_payloads = nullptr,
-        std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr) {
+        std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr,
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {}) {
         if (structure_index >= body.expression_structures.size()) {
             error = "direct CFG lambda lacks its sealed structure identity"; return std::nullopt;
         }
@@ -328,23 +332,39 @@ public:
             lambda.lambda_body_statement_index, lambda.lambda_body_expression_index};
         return lower_callable(callable, *signature, error, functions, literals, layouts,
             lambda.captures, lambdas, capture_table, globals, host_types, type_identities,
-            variant_payloads, capture_types, instance_types, &body);
+            variant_payloads, capture_types, instance_types, &body, memory);
     }
 
 private:
     struct Block {
-        std::vector<VjCppScalarCfgInstruction> instructions;
+        std::vector<VjCppScalarCfgInstruction, ComponentCandidateAllocator<VjCppScalarCfgInstruction>> instructions;
         VjCppScalarCfgTerminator terminator{};
+        explicit Block(const std::shared_ptr<ComponentCandidateMemory>& memory)
+            : instructions(ComponentCandidateAllocator<VjCppScalarCfgInstruction>{memory}) {}
     };
-    explicit CheckedExpressionCfgImpl(std::string& error) : error_(error), blocks_(1) {}
+    explicit CheckedExpressionCfgImpl(std::string& error,
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {})
+        : memory_(memory), value_source_types_(resource_for(memory)), error_(error), tables_(memory),
+          blocks_(ComponentCandidateAllocator<Block>{memory}), bindings_(resource_for(memory)),
+          locals_(resource_for(memory)), active_typed_expression_ids_(resource_for(memory)),
+          fresh_owned_values_(resource_for(memory)), aggregate_parameter_slots_(resource_for(memory)),
+          capture_slots_(resource_for(memory)), loops_(resource_for(memory)) {
+        blocks_.emplace_back(memory_);
+    }
+    static std::pmr::memory_resource* resource_for(const std::shared_ptr<ComponentCandidateMemory>& memory) {
+        return memory ? static_cast<std::pmr::memory_resource*>(memory.get())
+                      : std::pmr::get_default_resource();
+    }
     void elide_readonly_aggregate_parameter_copies() {
         if (aggregate_parameter_slots_.empty()) return;
-        const std::unordered_set<uint32_t> parameter_slots(
-            aggregate_parameter_slots_.begin(), aggregate_parameter_slots_.end());
+        auto* resource = memory_ ? static_cast<std::pmr::memory_resource*>(memory_.get())
+                                 : std::pmr::get_default_resource();
+        std::pmr::unordered_set<uint32_t> parameter_slots(resource);
+        parameter_slots.insert(aggregate_parameter_slots_.begin(), aggregate_parameter_slots_.end());
         struct Candidate { size_t block = 0, copy = 0, load = 0, store = 0; };
-        std::vector<Candidate> candidates;
-        std::unordered_set<uint32_t> matched;
-        std::unordered_set<uint32_t> parameter_values;
+        std::pmr::vector<Candidate> candidates(resource);
+        std::pmr::unordered_set<uint32_t> matched(resource);
+        std::pmr::unordered_set<uint32_t> parameter_values(resource);
         for (const auto& block : blocks_)
             for (const auto& instruction : block.instructions)
                 if (instruction.opcode == VJ_CPP_OPCODE_LOAD_LOCAL &&
@@ -456,11 +476,15 @@ private:
         // Forward must analysis: a local is initialized at a merge only when
         // every reachable predecessor initializes it. Stores generate facts;
         // loop back edges and suspension use the same graph edges as execution.
-        using State = std::vector<uint64_t>;
+        using State = std::pmr::vector<uint64_t>;
+        auto* resource = memory_ ? static_cast<std::pmr::memory_resource*>(memory_.get())
+                                 : std::pmr::get_default_resource();
         const auto words = (static_cast<size_t>(next_local_) + 63) / 64;
         const auto mark = [](State& state, uint32_t slot) { state[slot / 64] |= uint64_t{1} << (slot % 64); };
         const auto contains = [](const State& state, uint32_t slot) { return (state[slot / 64] & (uint64_t{1} << (slot % 64))) != 0; };
-        std::vector<std::vector<uint32_t>> successors(blocks_.size()), predecessors(blocks_.size());
+        std::pmr::vector<std::pmr::vector<uint32_t>> successors(resource), predecessors(resource);
+        successors.resize(blocks_.size());
+        predecessors.resize(blocks_.size());
         for (uint32_t block = 0; block < blocks_.size(); ++block) {
             const auto& term = blocks_[block].terminator;
             const auto edge = [&](uint32_t target) {
@@ -475,24 +499,29 @@ private:
                 fail("direct CFG initialization terminator is invalid"); return false;
             }
         }
-        std::vector<uint8_t> reachable(blocks_.size());
-        std::vector<uint32_t> queue{0}; reachable[0] = 1;
+        std::pmr::vector<uint8_t> reachable(blocks_.size(), 0, resource);
+        std::pmr::vector<uint32_t> queue(resource); queue.push_back(0); reachable[0] = 1;
         for (size_t cursor = 0; cursor < queue.size(); ++cursor)
             for (auto target : successors[queue[cursor]])
                 if (!reachable[target]) { reachable[target] = 1; queue.push_back(target); }
-        State entry(words, 0);
+        State entry(words, 0, resource);
         for (const auto& parameter : tables_.parameters) mark(entry, parameter.local_slot);
         for (auto slot : capture_slots_) mark(entry, slot);
-        std::vector<State> inputs(blocks_.size(), State(words, UINT64_MAX)), outputs = inputs;
-        auto work = queue;
-        auto pending = reachable;
+        std::pmr::vector<State> inputs(resource), outputs(resource);
+        inputs.reserve(blocks_.size()); outputs.reserve(blocks_.size());
+        for (size_t i = 0; i < blocks_.size(); ++i) {
+            inputs.emplace_back(words, UINT64_MAX);
+            outputs.emplace_back(words, UINT64_MAX);
+        }
+        std::pmr::vector<uint32_t> work(queue, resource);
+        std::pmr::vector<uint8_t> pending(reachable, resource);
         for (size_t cursor = 0; cursor < work.size(); ++cursor) {
             const auto block = work[cursor]; pending[block] = 0;
-            State input(words, UINT64_MAX);
+            State input(words, UINT64_MAX, resource);
             if (block == 0) input = entry;
             for (auto predecessor : predecessors[block]) if (reachable[predecessor])
                 for (size_t word = 0; word < words; ++word) input[word] &= outputs[predecessor][word];
-            State output = input;
+            State output(input, resource);
             for (const auto& instruction : blocks_[block].instructions)
                 if (instruction.opcode == VJ_CPP_OPCODE_STORE_LOCAL) {
                     if (instruction.local_slot >= next_local_) { fail("direct CFG initialization store slot is invalid"); return false; }
@@ -507,7 +536,7 @@ private:
             }
         }
         for (auto block : queue) {
-            auto state = inputs[block];
+            State state(inputs[block], resource);
             for (const auto& instruction : blocks_[block].instructions) {
                 if (instruction.opcode == VJ_CPP_OPCODE_LOAD_LOCAL &&
                     (instruction.local_slot >= next_local_ || !contains(state, instruction.local_slot))) {
@@ -779,7 +808,7 @@ private:
                     then_branch_node = nullptr;
                     else_branch_node = nullptr;
                 }
-                const auto outer_locals = locals_;
+                const auto outer_locals = decltype(locals_)(locals_, resource_for(memory_));
                 std::optional<uint32_t> condition;
                 std::optional<uint32_t> binding_slot;
                 const Symbol* if_let_binding = nullptr;
@@ -902,9 +931,9 @@ private:
                     fail("direct CFG C-style for requires a checked boolean condition");
                     return false;
                 }
-                const auto outer_locals = locals_;
+                const auto outer_locals = decltype(locals_)(locals_, resource_for(memory_));
                 if ((init_node || init_id) && !statement(init_node, depth + 1, init_id)) return false;
-                const auto loop_locals = locals_;
+                const auto loop_locals = decltype(locals_)(locals_, resource_for(memory_));
                 const auto header = new_block(), body = new_block(), latch = new_block(), exit = new_block();
                 if (!header || !body || !latch || !exit) return false;
                 jump(active_, *header);
@@ -1043,7 +1072,7 @@ private:
                     }
                     blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
                         *condition, *body, *exit, VJ_CPP_SCALAR_VOID, 0};
-                    const auto outer_locals = locals_;
+                    const auto outer_locals = decltype(locals_)(locals_, resource_for(memory_));
                     active_ = *body;
                     terminated_ = false;
                     if (binding) {
@@ -1119,7 +1148,7 @@ private:
                 compare.left = *index; compare.right = *length;
                 const auto condition = emit(compare); if (!condition) return false;
                 blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH, *condition, *body, *exit, VJ_CPP_SCALAR_VOID, 0};
-                const auto outer_locals = locals_;
+                const auto outer_locals = decltype(locals_)(locals_, resource_for(memory_));
                 active_ = *body; terminated_ = false;
                 if (binding) {
                     const uint32_t arguments[]{*snapshot, *index};
@@ -1305,7 +1334,7 @@ private:
     std::optional<uint32_t> new_block() {
         if (blocks_.size() == UINT32_MAX) return fail("direct CFG block table exceeds ABI limits");
         const auto id = static_cast<uint32_t>(blocks_.size());
-        blocks_.emplace_back();
+        blocks_.emplace_back(memory_);
         return id;
     }
     void jump(uint32_t from, uint32_t to) {
@@ -1675,8 +1704,8 @@ private:
                 return hash;
             }
         };
-        std::unordered_set<TypePair, TypePairHash> seen;
-        std::function<bool(const Type*, const Type*)> equal = [&](const Type* raw_left, const Type* raw_right) {
+        std::pmr::unordered_set<TypePair, TypePairHash> seen(resource_for(memory_));
+        const auto equal = [&](const auto& self, const Type* raw_left, const Type* raw_right) -> bool {
             const auto a = source_type(raw_left);
             const auto b = source_type(raw_right);
             if (!a || !b || a->nullable != b->nullable) return false;
@@ -1695,15 +1724,15 @@ private:
                     a->type->as.function.min_arity != b->type->as.function.min_arity ||
                     a->type->as.function.is_variadic != b->type->as.function.is_variadic ||
                     a->type->as.function.type_param_count != b->type->as.function.type_param_count ||
-                    !equal(a->type->as.function.return_type, b->type->as.function.return_type)) return false;
+                    !self(self, a->type->as.function.return_type, b->type->as.function.return_type)) return false;
                 for (size_t i = 0; i < a->type->as.function.param_count; ++i)
-                    if (!equal(a->type->as.function.param_types[i], b->type->as.function.param_types[i])) return false;
+                    if (!self(self, a->type->as.function.param_types[i], b->type->as.function.param_types[i])) return false;
                 return true;
             case TypeKind::TYPE_TASK:
-                return equal(a->type->as.task.result_type, b->type->as.task.result_type);
+                return self(self, a->type->as.task.result_type, b->type->as.task.result_type);
             case TypeKind::TYPE_ARRAY:
                 return a->type->as.array.size == b->type->as.array.size &&
-                    equal(a->type->as.array.element_type, b->type->as.array.element_type);
+                    self(self, a->type->as.array.element_type, b->type->as.array.element_type);
             case TypeKind::TYPE_STRUCT: {
                 if (type_identities_) {
                     const auto first = type_identities_->find(a->type), second = type_identities_->find(b->type);
@@ -1721,7 +1750,7 @@ private:
                 return type_equal(a->type, b->type);
             }
         };
-        return equal(left, right);
+        return equal(equal, left, right);
     }
     bool same_representation(const Type* left, const Type* right) {
         left = resolve_type(left); right = resolve_type(right);
@@ -1822,7 +1851,7 @@ private:
                 *payload_type, arguments, variant_runtime_module), pattern_type(&inner));
             return payload && bind_payload_identifier(&inner, pattern_type(&inner), *payload);
         }
-        std::vector<std::pair<const ASTPattern*, size_t>> projections;
+        std::pmr::vector<std::pair<const ASTPattern*, size_t>> projections(resource_for(memory_));
         if (inner.kind == ASTPatternKind::PATTERN_TUPLE && !variant->enum_variant->is_struct_variant) {
             if (inner.as.array.element_count != descriptor->fields.size() || !inner.as.array.elements || inner.as.array.rest) {
                 fail("direct CFG enum tuple pattern has an incompatible payload schema"); return false;
@@ -1832,7 +1861,7 @@ private:
             if ((inner.as.struct_pattern.field_count && !inner.as.struct_pattern.fields) || inner.as.struct_pattern.rest) {
                 fail("direct CFG enum record pattern has incomplete payload fields"); return false;
             }
-            std::unordered_set<size_t> selected;
+            std::pmr::unordered_set<size_t> selected(resource_for(memory_));
             for (size_t i = 0; i < inner.as.struct_pattern.field_count; ++i) {
                 const auto& field = inner.as.struct_pattern.fields[i];
                 if (!field.name || !field.pattern) {
@@ -1878,7 +1907,7 @@ private:
                 *payload_type, arguments, variant_runtime_module), inner.type);
             return payload && bind_payload_identifier(inner, inner.type, *payload);
         }
-        std::vector<std::pair<const CheckedTypedBody::Pattern*, size_t>> projections;
+        std::pmr::vector<std::pair<const CheckedTypedBody::Pattern*, size_t>> projections(resource_for(memory_));
         if (inner.kind == ASTPatternKind::PATTERN_TUPLE && !variant->enum_variant->is_struct_variant) {
             if (inner.variant_element_indices.size() != descriptor->fields.size() || inner.variant_inner_has_rest) {
                 fail("direct CFG enum tuple pattern has an incompatible sealed payload schema"); return false;
@@ -1894,7 +1923,7 @@ private:
             if (inner.variant_inner_has_rest || inner.variant_field_pattern_indices.size() != inner.variant_field_names.size()) {
                 fail("direct CFG enum record pattern has incomplete sealed payload fields"); return false;
             }
-            std::unordered_set<size_t> selected;
+            std::pmr::unordered_set<size_t> selected(resource_for(memory_));
             for (size_t index = 0; index < inner.variant_field_pattern_indices.size(); ++index) {
                 const auto& name = inner.variant_field_names[index];
                 const auto found = std::find(descriptor->names.begin(), descriptor->names.end(), std::string_view(name));
@@ -1947,7 +1976,8 @@ private:
         tag.opcode = VJ_CPP_OPCODE_INT_CONSTANT; tag.result_type = VJ_CPP_SCALAR_INT;
         tag.immediate = static_cast<int64_t>(variant->enum_discriminant);
         const auto tag_value = emit(tag); if (!tag_value) return std::nullopt;
-        std::vector<uint32_t> arguments{*tag_value};
+        std::pmr::vector<uint32_t> arguments(resource_for(memory_));
+        arguments.push_back(*tag_value);
         if (variant->enum_variant->is_struct_variant || payload.size() > 1) {
             const auto* descriptor = variant_payload(result_type, variant);
             if (!descriptor || !descriptor->layout || descriptor->fields.size() != payload.size())
@@ -1997,7 +2027,10 @@ private:
         bool global;
         const Type* root_type;
         const Type* type;
-        std::vector<PlaceProjection> projections;
+        std::pmr::vector<PlaceProjection> projections;
+        Place(uint32_t slot_value, bool is_global, const Type* root, const Type* current,
+            std::pmr::memory_resource* resource)
+            : slot(slot_value), global(is_global), root_type(root), type(current), projections(resource) {}
     };
     std::optional<Place> checked_place(ExpressionUse target, size_t depth) {
         using enum ASTExprType;
@@ -2014,9 +2047,9 @@ private:
                 fail("direct CFG Place requires a checked mutable storage root"); return std::nullopt;
             }
             if (globals_ && globals_->contains(binding))
-                return Place{globals_->at(binding), true, resolve_type(binding->type), resolve_type(binding->type), {}};
+                return Place{globals_->at(binding), true, resolve_type(binding->type), resolve_type(binding->type), resource_for(memory_)};
             if (locals_.contains(binding))
-                return Place{locals_.at(binding), false, resolve_type(binding->type), resolve_type(binding->type), {}};
+                return Place{locals_.at(binding), false, resolve_type(binding->type), resolve_type(binding->type), resource_for(memory_)};
             fail("direct CFG Place root is outside canonical storage"); return std::nullopt;
         }
         const bool member = target_kind == EXPR_MEMBER;
@@ -2072,7 +2105,7 @@ private:
         place->type = selected;
         return place;
     }
-    std::optional<std::vector<uint32_t>> load_place(const Place& place, size_t count) {
+    std::optional<std::pmr::vector<uint32_t>> load_place(const Place& place, size_t count) {
         const auto root_type = value_type(place.root_type);
         if (!root_type || *root_type == VJ_CPP_SCALAR_VOID || count > place.projections.size()) {
             fail("direct CFG Place load has an invalid storage type or path"); return std::nullopt;
@@ -2081,7 +2114,8 @@ private:
         load.opcode = place.global ? VJ_CPP_OPCODE_LOAD_GLOBAL : VJ_CPP_OPCODE_LOAD_LOCAL;
         load.local_slot = place.slot; load.result_type = *root_type;
         const auto root = publish_checked_root(emit(load), place.root_type); if (!root) return std::nullopt;
-        std::vector<uint32_t> values{*root};
+        std::pmr::vector<uint32_t> values(resource_for(memory_));
+        values.push_back(*root);
         for (size_t index = 0; index < count; ++index) {
             const auto& projection = place.projections[index];
             const auto type = value_type(projection.type); if (!type) return std::nullopt;
@@ -2458,10 +2492,10 @@ private:
         if (!typed_body_)
             return fail("direct CFG requires a sealed typed body");
         struct ActiveExpressionGuard final {
-            std::vector<unsigned char>* typed_ids;
-            std::size_t typed_id;
-            ~ActiveExpressionGuard() { (*typed_ids)[typed_id] = 0; }
-        } guard{&active_typed_expression_ids_, typed_expression_id.value_or(0)};
+            std::pmr::vector<unsigned char>* typed_ids = nullptr;
+            std::size_t typed_id = 0;
+            ~ActiveExpressionGuard() { if (typed_ids) (*typed_ids)[typed_id] = 0; }
+        } guard;
         if (typed_expression_id) {
             if (*typed_expression_id >= active_typed_expression_ids_.size())
                 active_typed_expression_ids_.resize(*typed_expression_id + 1, 0);
@@ -2473,6 +2507,8 @@ private:
                 return std::nullopt;
             }
             active_typed_expression_ids_[*typed_expression_id] = 1;
+            guard.typed_ids = &active_typed_expression_ids_;
+            guard.typed_id = *typed_expression_id;
         } else if (typed_body_) {
             return fail("direct CFG expression is outside the sealed typed body");
         }
@@ -2632,7 +2668,7 @@ private:
                 const auto& array = current_input_type->as.array;
                 if (array.size >= 0 && static_cast<uint64_t>(array.size) != element_count)
                     return fail("direct CFG fixed array extent mismatch");
-                std::vector<uint32_t> arguments;
+                std::pmr::vector<uint32_t> arguments(resource_for(memory_));
                 bool has_spread = false;
                 for (size_t index = 0; index < element_count; ++index) {
                     auto element = operand_source(node, index, sealed_structure);
@@ -2707,7 +2743,7 @@ private:
                     (typed_body_ && (!structure || structure->field_names.size() != field_count ||
                         structure->field_is_spread.size() != field_count)))
                     return fail("direct CFG record requires complete fields");
-                std::vector<uint32_t> arguments(record.field_count, UINT32_MAX);
+                std::pmr::vector<uint32_t> arguments(record.field_count, UINT32_MAX, resource_for(memory_));
                 for (size_t source = 0; source < field_count; ++source) {
                     const bool spread = structure ? structure->field_is_spread[source] : literal->fields[source].is_spread;
                     const std::string_view field_name = structure
@@ -3030,7 +3066,7 @@ private:
                         !same_checked_type(signature->as.function.return_type, current_input_type) ||
                         (call_argument_count && (!call_structure || !signature->as.function.param_types)))
                         return fail("direct CFG enum constructor lacks a checked callable signature");
-                    std::vector<uint32_t> payload;
+                    std::pmr::vector<uint32_t> payload(resource_for(memory_));
                     for (size_t i = 0; i < call_argument_count; ++i) {
                         const auto argument_operand_value = argument_operand(i);
                         if (!argument_operand_value || !same_checked_type(call_operand_type(i), signature->as.function.param_types[i]))
@@ -3124,7 +3160,7 @@ private:
                         callee = expression(callee_operand, depth + 1);
                     }
                     if (!callee) return std::nullopt;
-                    std::vector<uint32_t> arguments;
+                    std::pmr::vector<uint32_t> arguments(resource_for(memory_));
                     for (size_t index = 0; index < call_checked_argument_count; ++index) {
                         const auto argument = normalized_argument(index);
                         if (!argument || !same_checked_type(call_operand_type(index),
@@ -3221,7 +3257,7 @@ private:
                     if (!selected) return fail("direct CFG call target is outside the program owner");
                     }
                 }
-                std::vector<uint32_t> arguments;
+                std::pmr::vector<uint32_t> arguments(resource_for(memory_));
                 for (size_t index = 0; index < call_checked_argument_count; ++index) {
                     const auto argument = normalized_argument(index);
                     const auto expected = value_type(signature->as.function.param_types[index]);
@@ -3729,7 +3765,7 @@ private:
                     : (final_source_pattern && final_source_pattern->kind == PATTERN_WILDCARD);
                 if (!final_wildcard) {
                     const auto* declaration = subject_type->type->as.structure.enum_declaration;
-                    std::vector<bool> covered(declaration->variant_count, false);
+                    std::pmr::vector<bool> covered(declaration->variant_count, false, resource_for(memory_));
                     for (size_t i = 0; i < match_arm_count; ++i) {
                         const auto* pattern = pattern_at(i);
                         const auto* sealed_pattern = sealed_pattern_at(i);
@@ -3750,8 +3786,8 @@ private:
                 }
                 const auto subject = lower_operand(node, 0, depth + 1); if (!subject) return std::nullopt;
                 const auto layout = layouts_->at(operand_type(node, 0, sealed_structure));
-                const auto outer_locals = locals_;
-                std::vector<VjCppScalarCfgPhiInput> exits;
+                const auto outer_locals = decltype(locals_)(locals_, resource_for(memory_));
+                std::pmr::vector<VjCppScalarCfgPhiInput> exits(resource_for(memory_));
                 std::optional<uint32_t> merge;
                 for (size_t i = 0; i < match_arm_count; ++i) {
                     const auto* pattern = pattern_at(i);
@@ -3870,7 +3906,7 @@ private:
                 if (blocks_.size() > UINT32_MAX - 3 || tables_.phi_inputs.size() > UINT32_MAX - 2)
                     return fail("direct CFG conditional tables exceed ABI limits");
                 const auto first = static_cast<uint32_t>(blocks_.size());
-                blocks_.resize(blocks_.size() + 3);
+                for (int i = 0; i < 3; ++i) blocks_.emplace_back(memory_);
                 blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
                     *condition, first, first + 1, VJ_CPP_SCALAR_VOID, 0};
                 active_ = first;
@@ -3972,8 +4008,9 @@ private:
             fresh_owned_values_.insert(*result);
         return result;
     }
+    std::shared_ptr<ComponentCandidateMemory> memory_;
     const RecordLayouts* layouts_ = nullptr;
-    std::unordered_map<std::uint32_t, const Type*> value_source_types_;
+    std::pmr::unordered_map<std::uint32_t, const Type*> value_source_types_;
     const FunctionIdentities* functions_ = nullptr;
     const GlobalIdentities* globals_ = nullptr;
     const HostTypes* host_types_ = nullptr;
@@ -3990,21 +4027,21 @@ private:
     // synthetic node; every source statement still requires sealed metadata.
     std::string& error_;
     CheckedFunctionTables tables_;
-    std::vector<Block> blocks_;
-    std::unordered_map<const Symbol*, uint32_t> bindings_;
-    std::unordered_map<const Symbol*, uint32_t> locals_;
+    std::vector<Block, ComponentCandidateAllocator<Block>> blocks_;
+    std::pmr::unordered_map<const Symbol*, uint32_t> bindings_;
+    std::pmr::unordered_map<const Symbol*, uint32_t> locals_;
     // Sealed bodies already assign every expression a stable integer identity.
     // Use that identity for cycle detection instead of hashing source AST
     // pointers on every recursive lowering step.
-    std::vector<unsigned char> active_typed_expression_ids_;
-    std::unordered_set<uint32_t> fresh_owned_values_;
-    std::vector<uint32_t> aggregate_parameter_slots_;
-    std::vector<uint32_t> capture_slots_;
+    std::pmr::vector<unsigned char> active_typed_expression_ids_;
+    std::pmr::unordered_set<uint32_t> fresh_owned_values_;
+    std::pmr::vector<uint32_t> aggregate_parameter_slots_;
+    std::pmr::vector<uint32_t> capture_slots_;
     uint32_t next_local_ = 0;
     const Type* completion_type_ = nullptr;
     uint32_t result_type_ = VJ_CPP_SCALAR_VOID;
     struct Loop { uint32_t header, exit; };
-    std::vector<Loop> loops_;
+    std::pmr::vector<Loop> loops_;
     bool terminated_ = false;
     uint32_t active_ = 0;
     uint32_t next_value_ = 0;

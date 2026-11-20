@@ -1,10 +1,16 @@
 import string from "std.string";
 import { concat as concatStrings, normalizeNfc as normalizeText } from "std.string";
 
+func safeIdentifier(value: string) -> bool {
+    return string.byteLen(value) <= 128 &&
+        string.allAsciiIn(value, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ._-")
+}
+
 func main() -> int {
     assert(string.concat("a", "b") == "ab", "namespace string wrapper works");
     assert(concatStrings("a", "b") == "ab", "named string wrapper works");
     assert(normalizeText("Cafe") == "Cafe", "pure string normalization wrapper works");
+    assert(safeIdentifier("abc-123"), "trusted string checks work");
     return 0;
 }
 

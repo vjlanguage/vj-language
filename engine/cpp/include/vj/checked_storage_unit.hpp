@@ -49,6 +49,9 @@ class CheckedStorageUnit final {
     std::optional<CheckedModuleOwner> module_owner_;
     RetainedRows<CheckedGlobalId> canonical_global_owners_;
     bool has_explicit_global_authority_ = false;
+    bool validated_within_default_table_bounds_ = false;
+    // Decoded artifact bytes keep exact matching enabled; locally encoded units are canonical by construction.
+    bool table_wire_built_from_checked_tables_ = false;
     friend class CheckedStorageUnitCodec;
     friend class CheckedStorageUnitCatalogCodec;
     friend class CheckedStorageUnitCapture;
@@ -66,13 +69,27 @@ class CheckedStorageUnit final {
         }
         return budget;
     }
+    static bool limits_keep_default_table_bounds(const CheckedProgramTablesCodec::Limits& limits) noexcept {
+        const CheckedProgramTablesCodec::Limits defaults{};
+        return limits.string_bytes <= defaults.string_bytes &&
+            limits.functions <= defaults.functions && limits.rows <= defaults.rows &&
+            limits.values <= defaults.values && limits.locals <= defaults.locals &&
+            limits.types.bytes <= defaults.types.bytes && limits.types.nodes <= defaults.types.nodes &&
+            limits.types.roots <= defaults.types.roots && limits.types.edges <= defaults.types.edges &&
+            limits.types.names <= defaults.types.names && limits.types.string_bytes <= defaults.types.string_bytes;
+    }
 
-    template<class T>
-    static RetainedRows<T> retain_rows(std::vector<T> rows,
+    template<class T, class Allocator>
+    static RetainedRows<T> retain_rows(std::vector<T, Allocator> rows,
         const std::shared_ptr<ComponentCandidateMemory>& memory) {
         // Normal storage owners keep the move-only std::vector path. Only a
         // budgeted candidate pays the copy needed to change allocators.
-        if (!memory) return RetainedRows<T>{std::in_place_index<0>, std::move(rows)};
+        if (!memory) {
+            if constexpr (std::is_same_v<Allocator,std::allocator<T>>)
+                return RetainedRows<T>{std::in_place_index<0>, std::move(rows)};
+            else
+                return RetainedRows<T>{std::in_place_index<0>, rows.begin(), rows.end()};
+        }
         return RetainedRows<T>{std::in_place_index<1>, rows.begin(), rows.end(), memory.get()};
     }
     template<class T>
@@ -85,9 +102,21 @@ class CheckedStorageUnit final {
         const auto* values = std::get_if<std::pmr::vector<T>>(&rows);
         return values && values->get_allocator().resource() == resource;
     }
-    static RetainedExports retain_exports(std::vector<CheckedFunctionExport> rows,
+    template<class Allocator>
+    static RetainedExports retain_exports(std::vector<CheckedFunctionExport, Allocator> rows,
         const std::shared_ptr<ComponentCandidateMemory>& memory) {
-        if (!memory) return RetainedExports{std::in_place_index<0>, std::move(rows)};
+        if (!memory) {
+            if constexpr (std::is_same_v<Allocator, std::allocator<CheckedFunctionExport>>)
+                return RetainedExports{std::in_place_index<0>, std::move(rows)};
+            else {
+                std::vector<CheckedFunctionExport> retained;
+                retained.reserve(rows.size());
+                for (const auto& row : rows)
+                    retained.emplace_back(row.module_context, row.link_name, row.overload, row.target,
+                        std::pmr::new_delete_resource());
+                return RetainedExports{std::in_place_index<0>, std::move(retained)};
+            }
+        }
         std::pmr::vector<CheckedFunctionExport> retained{memory.get()};
         retained.reserve(rows.size());
         for (const auto& row : rows)
@@ -107,17 +136,21 @@ class CheckedStorageUnit final {
         });
     }
 
+    template<class IdAllocator, class ReferenceAllocator, class ExportAllocator, class GlobalAllocator>
     CheckedStorageUnit(std::shared_ptr<ComponentCandidateMemory> memory,
         CheckedStorageUnitId identity, CheckedProgramTables tables, std::pmr::vector<std::uint8_t> wire,
-        std::vector<CheckedFunctionId> identities,
-        std::vector<CheckedFunctionRelocation> references, std::vector<CheckedFunctionExport> exports,
-        std::optional<CheckedModuleOwner> module_owner, std::vector<CheckedGlobalId> canonical_global_owners, bool has_explicit_global_authority)
+        std::vector<CheckedFunctionId, IdAllocator> identities,
+        std::vector<CheckedFunctionRelocation, ReferenceAllocator> references, std::vector<CheckedFunctionExport, ExportAllocator> exports,
+        std::optional<CheckedModuleOwner> module_owner, std::vector<CheckedGlobalId, GlobalAllocator> canonical_global_owners, bool has_explicit_global_authority,
+        bool validated_within_default_table_bounds, bool table_wire_built_from_checked_tables)
         : memory_(std::move(memory)), identity_(identity), tables_(std::move(tables)), wire_(std::move(wire)),
           identities_(retain_rows(std::move(identities), memory_)),
           references_(retain_rows(std::move(references), memory_)),
           exports_(retain_exports(std::move(exports), memory_)), module_owner_(module_owner),
           canonical_global_owners_(retain_rows(std::move(canonical_global_owners), memory_)),
-          has_explicit_global_authority_(has_explicit_global_authority) {}
+          has_explicit_global_authority_(has_explicit_global_authority),
+          validated_within_default_table_bounds_(validated_within_default_table_bounds),
+          table_wire_built_from_checked_tables_(table_wire_built_from_checked_tables) {}
 
     static bool same_reference(const CheckedFunctionRelocation& a,
         const CheckedFunctionRelocation& b) noexcept {
@@ -129,15 +162,34 @@ class CheckedStorageUnit final {
     }
 public:
     using Owner = std::shared_ptr<const CheckedStorageUnit>;
+    struct CreationPhases final {
+        double wire_encode_ms = -1;
+        double owner_validation_ms = -1;
+    };
 
 private:
+    struct CreationPhaseTimer final {
+        using Clock = std::chrono::steady_clock;
+        double* output = nullptr;
+        Clock::time_point started{};
+        explicit CreationPhaseTimer(double* value) noexcept
+            : output(value), started(output ? Clock::now() : Clock::time_point{}) {
+            if (output && *output < 0) *output = 0;
+        }
+        ~CreationPhaseTimer() {
+            if (output) *output += std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+        }
+    };
+    template<class IdAllocator, class ReferenceAllocator, class ExportAllocator>
     static Owner create_validated(CheckedStorageUnitId identity, CheckedProgramTables tables,
-        std::pmr::vector<std::uint8_t> wire, std::vector<CheckedFunctionId> identities,
-        std::vector<CheckedFunctionRelocation> references,
+        std::pmr::vector<std::uint8_t> wire, std::vector<CheckedFunctionId, IdAllocator> identities,
+        std::vector<CheckedFunctionRelocation, ReferenceAllocator> references,
         const CheckedProgramTablesCodec::Limits& limits, std::string& error,
-        std::vector<CheckedFunctionExport> exports = {}, std::optional<CheckedModuleOwner> module_owner = {},
+        std::vector<CheckedFunctionExport, ExportAllocator> exports, std::optional<CheckedModuleOwner> module_owner = {},
         std::optional<std::vector<CheckedGlobalId>> canonical_global_owners = {},
-        std::shared_ptr<ComponentCandidateMemory> memory = {}) {
+        std::shared_ptr<ComponentCandidateMemory> memory = {}, bool table_wire_built_from_checked_tables = false,
+        CreationPhases* phases = nullptr) {
+        CreationPhaseTimer validation_timer(phases ? &phases->owner_validation_ms : nullptr);
         error.clear();
         if (wire.empty() || wire.size() > limits.bytes) {
             error = "complete storage unit wire exceeds limits"; return {};
@@ -177,7 +229,7 @@ private:
             if (!slots.emplace(identities[i], i).second) {
                 error = "complete storage unit repeats a body identity"; return {};
             }
-        std::vector<CheckedGlobalId> canonical_globals;
+        std::pmr::vector<CheckedGlobalId> canonical_globals{candidate_scratch};
         if (canonical_global_owners) {
             std::pmr::unordered_set<CheckedGlobalId, CheckedGlobalIdHash> seen{candidate_scratch};
             for (const auto& id : *canonical_global_owners) {
@@ -285,18 +337,37 @@ private:
         if (observed != references.size()) {
             error = "complete storage reference catalog has unused rows"; return {};
         }
-        return Owner(new CheckedStorageUnit(std::move(memory), identity, std::move(tables), std::move(wire),
-            std::move(identities), std::move(references), std::move(exports), module_owner, std::move(canonical_globals), canonical_global_owners.has_value()));
+        void* storage = memory ? memory->allocate(sizeof(CheckedStorageUnit),alignof(CheckedStorageUnit))
+            : ::operator new(sizeof(CheckedStorageUnit),std::align_val_t{alignof(CheckedStorageUnit)});
+        CheckedStorageUnit* unit;
+        try {
+            unit = ::new (storage) CheckedStorageUnit(memory, identity, std::move(tables), std::move(wire),
+                std::move(identities), std::move(references), std::move(exports), module_owner,
+                std::move(canonical_globals), canonical_global_owners.has_value(),
+                limits_keep_default_table_bounds(limits), table_wire_built_from_checked_tables);
+        } catch (...) {
+            if (memory) memory->deallocate(storage,sizeof(CheckedStorageUnit),alignof(CheckedStorageUnit));
+            else ::operator delete(storage,std::align_val_t{alignof(CheckedStorageUnit)});
+            throw;
+        }
+        const auto destroy = [memory](const CheckedStorageUnit* object) noexcept {
+            std::destroy_at(object);
+            if (memory) memory->deallocate(const_cast<CheckedStorageUnit*>(object),sizeof(CheckedStorageUnit),alignof(CheckedStorageUnit));
+            else ::operator delete(const_cast<CheckedStorageUnit*>(object),std::align_val_t{alignof(CheckedStorageUnit)});
+        };
+        return Owner(unit,destroy,ComponentCandidateAllocator<std::byte>{memory});
     }
 
+    template<class IdAllocator, class ReferenceAllocator, class ExportAllocator>
     static Owner create_impl(CheckedStorageUnitId identity, const CheckedProgramTables& tables,
         CheckedProgramTables* disposable_tables,
-        std::vector<CheckedFunctionId> identities,
-        std::vector<CheckedFunctionRelocation> references,
+        std::vector<CheckedFunctionId, IdAllocator> identities,
+        std::vector<CheckedFunctionRelocation, ReferenceAllocator> references,
         const CheckedProgramTablesCodec::Limits& limits, std::string& error,
-        std::vector<CheckedFunctionExport> exports, std::optional<CheckedModuleOwner> module_owner,
+        std::vector<CheckedFunctionExport, ExportAllocator> exports, std::optional<CheckedModuleOwner> module_owner,
         std::optional<std::vector<CheckedGlobalId>> canonical_global_owners,
-        std::shared_ptr<ComponentCandidateMemory> memory = {}) {
+        std::shared_ptr<ComponentCandidateMemory> memory = {}, bool validate_program_tables = true,
+        CreationPhases* phases = nullptr) {
         if (std::any_of(tables.functions_.begin(), tables.functions_.end(), [](const auto& body) {
             return body.descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY;
         })) {
@@ -304,25 +375,47 @@ private:
             return {};
         }
         auto budget = table_budget(exports, limits, error); if (!budget) return {};
-        auto wire = CheckedProgramTablesCodec::encode_unit_scratch(tables, *budget, error,
-            memory ? memory.get() : std::pmr::new_delete_resource());
+        std::optional<std::pmr::vector<std::uint8_t>> wire;
+        {
+            CreationPhaseTimer timer(phases ? &phases->wire_encode_ms : nullptr);
+            // The private source-capture path starts from an admitted owner
+            // and immediately links the resulting unit catalog, whose full
+            // closure admission validates these exact tables. Parsing the
+            // just-encoded bytes here repeats serialization validation; keep
+            // that check for every path without both properties.
+            const bool linked_admitted_owner = disposable_tables && !validate_program_tables;
+            wire = CheckedProgramTablesCodec::encode_unit_scratch(tables, *budget, error,
+                memory ? memory.get() : std::pmr::new_delete_resource(), validate_program_tables,
+                !linked_admitted_owner);
+        }
         if (!wire) return {};
-        // Only the private capture owner can request this release. The wire
-        // has no borrowed references, and canonical decoding still follows.
-        if (disposable_tables) *disposable_tables = CheckedProgramTables{};
+        if (disposable_tables) {
+            // Source capture built this table graph from an already checked
+            // program and owns every row. The wire is encoded from that exact
+            // graph, so move it into the unit instead of decoding a second
+            // candidate-owned copy. Public and decoded inputs still take the
+            // validating decode path below.
+            auto owned = std::move(*disposable_tables);
+            return create_validated(identity, std::move(owned), std::move(*wire), std::move(identities),
+                std::move(references), limits, error, std::move(exports), module_owner,
+                std::move(canonical_global_owners), std::move(memory), true, phases);
+        }
         auto owned = CheckedProgramTablesCodec::decode(*wire, *budget, error, nullptr, nullptr, memory);
         if (!owned) return {};
         return create_validated(identity, std::move(*owned), std::move(*wire), std::move(identities),
-            std::move(references), limits, error, std::move(exports), module_owner, std::move(canonical_global_owners), std::move(memory));
+            std::move(references), limits, error, std::move(exports), module_owner,
+            std::move(canonical_global_owners), std::move(memory), true, phases);
     }
 
+    template<class IdAllocator, class ReferenceAllocator, class ExportAllocator>
     static Owner create_owned(CheckedStorageUnitId identity, CheckedProgramTables tables,
-        std::vector<CheckedFunctionId> identities, std::vector<CheckedFunctionRelocation> references,
+        std::vector<CheckedFunctionId, IdAllocator> identities, std::vector<CheckedFunctionRelocation, ReferenceAllocator> references,
         const CheckedProgramTablesCodec::Limits& limits, std::string& error,
-        std::vector<CheckedFunctionExport> exports, std::optional<CheckedModuleOwner> module_owner,
-        std::shared_ptr<ComponentCandidateMemory> memory = {}) {
+        std::vector<CheckedFunctionExport, ExportAllocator> exports, std::optional<CheckedModuleOwner> module_owner,
+        std::shared_ptr<ComponentCandidateMemory> memory = {}, bool validate_program_tables = true,
+        CreationPhases* phases = nullptr) {
         return create_impl(identity, tables, &tables, std::move(identities), std::move(references),
-            limits, error, std::move(exports), module_owner, {}, std::move(memory));
+            limits, error, std::move(exports), module_owner, {}, std::move(memory), validate_program_tables, phases);
     }
 
 public:
@@ -432,17 +525,17 @@ public:
             : std::pmr::new_delete_resource();
         LinkTraceTimer owner_selection_timer(trace, trace_context,
             "artifact.complete-unit.storage-link.owner-selection");
-        std::vector<Owner> units;
+        CheckedSourceProgram::StorageUnitCatalog units{ComponentCandidateAllocator<Owner>{memory}};
         units.reserve(candidates.size());
         std::pmr::map<std::array<std::uint8_t, 32>, std::size_t> construction_owners{candidate_resource};
-        std::pmr::unordered_map<CheckedFunctionId, std::size_t, CheckedFunctionIdHash> owners{candidate_resource};
         std::pmr::unordered_map<CheckedFunctionId, std::uint32_t, CheckedFunctionIdHash> signatures{candidate_resource};
-        auto metadata = std::make_shared<CheckedLinkedProgramMetadata>(memory);
+        auto metadata = component_candidate_make_shared<CheckedLinkedProgramMetadata>(memory, memory);
         // Select and deduplicate immutable storage owners first. Their exact
-        // body cardinality is then available to reserve the ownership maps
-        // before publishing any package/body identities. This keeps catalog
-        // size-driven rehashing out of the source-cold link path while leaving
-        // overlap and generation validation authoritative below.
+        // body cardinality is then available to reserve the signature map
+        // before publishing any package/body identities. Metadata already
+        // rejects repeated function identities; the initialization entry's
+        // unit is recorded during this pass rather than retaining a second
+        // body-to-owner index for every linked function.
         std::size_t body_count = 0;
         for (const auto& candidate : candidates) {
             if (!candidate) { error = "complete storage closure has a missing owner"; return {}; }
@@ -461,21 +554,25 @@ public:
         owner_selection_timer.finish();
         LinkTraceTimer metadata_timer(trace, trace_context,
             "artifact.complete-unit.storage-link.metadata");
-        owners.reserve(body_count);
         signatures.reserve(body_count);
         metadata->packages_.reserve(units.size());
         metadata->bodies_.reserve(body_count);
         metadata->body_order_.reserve(body_count);
         metadata->module_owners_.reserve(units.size());
+        std::optional<CheckedFunctionId> initialization_entry;
+        if (initialization_graph && execution_order) initialization_entry = execution_order->entry;
+        else if (initialization_graph && units.front()->tables_.entry_ < units.front()->identities().size())
+            initialization_entry = units.front()->identities()[units.front()->tables_.entry_];
+        std::optional<std::size_t> initialization_entry_owner;
         for (std::size_t unit_index = 0; unit_index < units.size(); ++unit_index) {
             const auto& candidate = units[unit_index];
             for (std::uint32_t i = 0; i < candidate->identities().size(); ++i) {
                 const auto& id = candidate->identities()[i];
-                if (!owners.emplace(id, unit_index).second) {
-                    error = "complete storage closure partially overlaps another owner"; return {};
-                }
                 if (!metadata->contains_package(id.package) && !metadata->add_package(id.package, error)) return {};
-                if (!metadata->add_body(id, error)) return {};
+                if (!metadata->add_body(id, error,
+                        "complete storage closure partially overlaps another owner")) return {};
+                if (initialization_entry && id == *initialization_entry)
+                    initialization_entry_owner = unit_index;
                 signatures.emplace(id, candidate->tables_.function_signatures_[i]);
             }
             if (candidate->module_owner_ && !metadata->add_module_owner(*candidate->module_owner_,error)) return {};
@@ -515,28 +612,27 @@ public:
                 if (!metadata->contains_package(row.owner.package) && !metadata->add_package(row.owner.package,error)) return {};
                 if (!metadata->add_module_owner(row.owner,error)) return {};
             }
-            auto verified=CheckedModuleInitializationGraph::admit(initialization_graph->modules(),authority,*metadata,error);
+            auto verified=CheckedModuleInitializationGraph::admit(initialization_graph->modules(),authority,*metadata,error,candidate_resource,memory);
             if (!verified) return {};
-            auto schedule=verified->schedule(*initialization_root,error);
+            auto schedule=verified->schedule_candidate(*initialization_root,error,candidate_resource);
             if (!schedule) return {};
             if (!execution_order && units.front()->tables_.entry_>=units.front()->identities().size()) {
                 error="storage module initialization requires an explicit execution entry";return {};
             }
             const auto entry=execution_order ? execution_order->entry
                 : units.front()->identities()[units.front()->tables_.entry_];
-            const auto entry_owner=owners.find(entry);
-            if (entry_owner==owners.end() ||
-                !verified->reaches(*initialization_root,*units[entry_owner->second]->module_owner_,error)) {
+            if (!initialization_entry_owner ||
+                !verified->reaches(*initialization_root,*units[*initialization_entry_owner]->module_owner_,error,candidate_resource)) {
                 if (error.empty()) error="linked entry is outside its initialization root closure";
                 return {};
             }
-            if (execution_order && execution_order->initializers!=*schedule) {
+            if (execution_order && !execution_order->matches_initializers(
+                std::span<const CheckedFunctionId>{*schedule})) {
                 error="storage execution order differs from its module initialization graph";return {};
             }
-            selected_order=CheckedSourceProgram::ExecutionOrder{entry,std::move(*schedule)};
-            initialization=std::shared_ptr<const CheckedModuleInitializationBinding>(
-                new CheckedModuleInitializationBinding(std::move(*verified),*initialization_root,entry,
-                    std::span<const CheckedFunctionId>{metadata->body_order()},memory));
+            selected_order=CheckedSourceProgram::ExecutionOrder{entry,std::move(*schedule),memory};
+            initialization=CheckedModuleInitializationBinding::create(std::move(*verified),*initialization_root,entry,
+                std::span<const CheckedFunctionId>{metadata->body_order()},memory);
             metadata->module_initialization_=initialization;
         }
         initialization_timer.finish();
@@ -561,13 +657,15 @@ public:
         }
         // Prepare retention before publication; the final pointer assignment
         // cannot allocate. There is no back-reference from a unit to a program.
-        auto catalog = std::make_shared<const CheckedSourceProgram::StorageUnitCatalog>(std::move(units));
+        auto catalog = component_candidate_make_shared<CheckedSourceProgram::StorageUnitCatalog>(
+            memory, std::move(units));
         relocation_timer.finish();
         // Raw units carry no executable certificates. Publication performs full
         // closure linking and admission; only immutable unit snapshots survive.
         LinkTraceTimer publication_timer(trace, trace_context,
             "artifact.complete-unit.storage-link.publication");
-        auto program = CheckedSourceProgram::publish_linked_storage(inputs, *metadata, error,nullptr,
+        const CheckedSourceProgram::LoweringProfile publication_profile{trace,trace_context};
+        auto program = CheckedSourceProgram::publish_linked_storage(inputs, *metadata, error,&publication_profile,
             CheckedSourceProgram::PublicationTier::Baseline,{},
             selected_order?&*selected_order:execution_order,std::move(initialization),std::move(memory));
         if (program) program->storage_unit_catalog_ = std::move(catalog);

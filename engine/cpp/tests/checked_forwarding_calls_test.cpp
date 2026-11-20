@@ -1,5 +1,6 @@
 #include "vj/checked_forwarding_calls.hpp"
-#include <cassert>
+#include "support/require.hpp"
+#include <cstdint>
 #include <iostream>
 
 using namespace vj::engine::cpp;
@@ -75,54 +76,73 @@ int main() {
     {
         std::vector<CheckedFunctionTables> functions{delegate(1, false, {1, 0}),
                                                    delegate(2, false, {1, 0}), delegate(0, true)};
-        assert(fold_checked_forwarding_calls(functions) == 2);
+        std::vector<std::uint8_t> rewritten_callers(functions.size());
+        VJ_TEST_REQUIRE(fold_checked_forwarding_calls(functions, {}, std::pmr::get_default_resource(), rewritten_callers) == 2);
+        VJ_TEST_REQUIRE(rewritten_callers == std::vector<std::uint8_t>({1, 1, 0}));
         const auto& caller = functions[0];
         const auto& call = caller.instructions.back();
-        assert(call.opcode == VJ_CPP_OPCODE_CALL_HOST && call.left == 0 && call.result == 3);
-        assert(call.host_module_index == 7 && call.host_function_ordinal == 11);
-        assert(call.host_result_type_index == 17 && call.source_start == 23 && call.source_end == 29);
-        assert(caller.call_arguments[call.first_call_argument].value == 0);
-        assert(caller.call_arguments[call.first_call_argument + 1].value == 1);
-        assert(caller.instructions[2].target_function == 1); // First-class identity stays unchanged.
-        assert(fold_checked_forwarding_calls(functions) == 0); // Idempotent artifact admission.
+        VJ_TEST_REQUIRE(call.opcode == VJ_CPP_OPCODE_CALL_HOST && call.left == 0 && call.result == 3);
+        VJ_TEST_REQUIRE(call.host_module_index == 7 && call.host_function_ordinal == 11);
+        VJ_TEST_REQUIRE(call.host_result_type_index == 17 && call.source_start == 23 && call.source_end == 29);
+        VJ_TEST_REQUIRE(caller.call_arguments[call.first_call_argument].value == 0);
+        VJ_TEST_REQUIRE(caller.call_arguments[call.first_call_argument + 1].value == 1);
+        VJ_TEST_REQUIRE(caller.instructions[2].target_function == 1); // First-class identity stays unchanged.
+        VJ_TEST_REQUIRE(fold_checked_forwarding_calls(functions) == 0); // Idempotent artifact admission.
+    }
+    {
+        std::vector<CheckedFunctionTables> functions{delegate(1, false, {1, 0}),
+                                                   delegate(2, false, {1, 0}), delegate(0, true)};
+        auto measured = std::make_shared<ComponentCandidateMemory>(1U << 20);
+        VJ_TEST_REQUIRE(fold_checked_forwarding_calls(functions, {}, measured.get()) == 2);
+        const auto peak = measured->peak_reserved_bytes();
+        VJ_TEST_REQUIRE(peak > 0 && measured->reserved_bytes() == 0);
+        std::cout << "forwarding_candidate_scratch_peak_bytes=" << peak << '\n';
+
+        auto limited = std::make_shared<ComponentCandidateMemory>(peak - 1);
+        auto retry = std::vector<CheckedFunctionTables>{delegate(1, false, {1, 0}),
+                                                        delegate(2, false, {1, 0}), delegate(0, true)};
+        bool rejected = false;
+        try { (void)fold_checked_forwarding_calls(retry, {}, limited.get()); }
+        catch (const ComponentCandidateMemory::LimitExceeded&) { rejected = true; }
+        VJ_TEST_REQUIRE(rejected && limited->reserved_bytes() == 0);
     }
     {
         std::vector<CheckedFunctionTables> functions{delegate(1, false), delegate(0, false)};
-        assert(fold_checked_forwarding_calls(functions) == 0); // Recursive delegates cannot disappear.
+        VJ_TEST_REQUIRE(fold_checked_forwarding_calls(functions) == 0); // Recursive delegates cannot disappear.
     }
     {
         auto body = delegate(0, true, {1, 1});
         std::vector<CheckedFunctionTables> functions{delegate(1, false), body};
-        assert(fold_checked_forwarding_calls(functions) == 1);
+        VJ_TEST_REQUIRE(fold_checked_forwarding_calls(functions) == 1);
         const auto& caller = functions[0]; const auto& call = caller.instructions.back();
-        assert(caller.call_arguments[call.first_call_argument].value == 1);
-        assert(caller.call_arguments[call.first_call_argument + 1].value == 1);
+        VJ_TEST_REQUIRE(caller.call_arguments[call.first_call_argument].value == 1);
+        VJ_TEST_REQUIRE(caller.call_arguments[call.first_call_argument + 1].value == 1);
     }
     {
         auto body = delegate(0, true);
         body.parameters[0].scalar_type = VJ_CPP_SCALAR_HANDLE;
-        assert(!checked_forwarding_call(body)); // Aggregate entry copying is not elided.
+        VJ_TEST_REQUIRE(!checked_forwarding_call(body)); // Aggregate entry copying is not elided.
         body = delegate(0, true);
         body.instructions[0].opcode = VJ_CPP_OPCODE_STORE_LOCAL;
-        assert(!checked_forwarding_call(body));
+        VJ_TEST_REQUIRE(!checked_forwarding_call(body));
         body = delegate(0, true); body.instructions[0].local_slot = 2;
-        assert(!checked_forwarding_call(body)); // Capture/local mutation is not a parameter load.
+        VJ_TEST_REQUIRE(!checked_forwarding_call(body)); // Capture/local mutation is not a parameter load.
         body = delegate(0, true); body.descriptor.asynchronous = 1;
-        assert(!checked_forwarding_call(body));
+        VJ_TEST_REQUIRE(!checked_forwarding_call(body));
         body = delegate(0, true); body.blocks.push_back(body.blocks[0]);
-        assert(!checked_forwarding_call(body));
+        VJ_TEST_REQUIRE(!checked_forwarding_call(body));
     }
     {
         std::vector<CheckedFunctionTables> functions{delegate(1, false), delegate(0, true)};
         functions[0].instructions[2].target_function = 0;
         functions[0].instructions[2].immediate = 0;
-        assert(fold_checked_forwarding_calls(functions) == 0); // No unproven dynamic target folding.
+        VJ_TEST_REQUIRE(fold_checked_forwarding_calls(functions) == 0); // No unproven dynamic target folding.
     }
     {
         // Without a terminal FunctionId SSA the rewrite is rejected rather
         // than manufacturing an unauthenticated direct-call operand.
         std::vector<CheckedFunctionTables> functions{delegate(1, false), non_forwarding_body(), delegate(0, false)};
-        assert(fold_checked_forwarding_calls(functions) == 0);
+        VJ_TEST_REQUIRE(fold_checked_forwarding_calls(functions) == 0);
         // Add an already-authenticated terminal identity to the caller. The
         // existing value is reused and no SSA renumbering is needed.
         auto& caller_body = functions[2];
@@ -135,13 +155,13 @@ int main() {
         caller_body.instructions.insert(caller_body.instructions.begin() + 3, identity);
         caller_body.blocks.front().instruction_count = 5;
         caller_body.descriptor.value_count = 5;
-        assert(fold_checked_forwarding_calls(functions) == 1);
+        VJ_TEST_REQUIRE(fold_checked_forwarding_calls(functions) == 1);
         const auto& call = caller_body.instructions.back();
-        assert(call.opcode == VJ_CPP_OPCODE_CALL_DIRECT);
-        assert(call.target_function == 1);
-        assert(call.left == 4);
-        assert(caller_body.call_arguments[call.first_call_argument].value == 0);
-        assert(fold_checked_forwarding_calls(functions) == 0); // Artifact admission remains idempotent.
+        VJ_TEST_REQUIRE(call.opcode == VJ_CPP_OPCODE_CALL_DIRECT);
+        VJ_TEST_REQUIRE(call.target_function == 1);
+        VJ_TEST_REQUIRE(call.left == 4);
+        VJ_TEST_REQUIRE(caller_body.call_arguments[call.first_call_argument].value == 0);
+        VJ_TEST_REQUIRE(fold_checked_forwarding_calls(functions) == 0); // Artifact admission remains idempotent.
     }
     {
         auto asynchronous = non_forwarding_body();
@@ -156,7 +176,7 @@ int main() {
         caller_body.instructions.push_back(identity);
         caller_body.blocks.front().instruction_count = 5;
         caller_body.descriptor.value_count = 5;
-        assert(fold_checked_forwarding_calls(functions) == 0); // A later definition does not dominate the call.
+        VJ_TEST_REQUIRE(fold_checked_forwarding_calls(functions) == 0); // A later definition does not dominate the call.
     }
     {
         auto asynchronous = non_forwarding_body();
@@ -172,7 +192,7 @@ int main() {
         caller_body.instructions.insert(caller_body.instructions.begin() + 3, identity);
         caller_body.blocks.front().instruction_count = 5;
         caller_body.descriptor.value_count = 5;
-        assert(fold_checked_forwarding_calls(functions) == 0); // Async target keeps its spawn boundary.
+        VJ_TEST_REQUIRE(fold_checked_forwarding_calls(functions) == 0); // Async target keeps its spawn boundary.
     }
     {
         // Malformed call ranges are rejected before argument lookup.  An
@@ -181,21 +201,21 @@ int main() {
         auto caller = delegate(1, false);
         caller.instructions.back().call_argument_count = 3;
         std::vector<CheckedFunctionTables> functions{std::move(caller), delegate(0, true)};
-        assert(fold_checked_forwarding_calls(functions) == 0);
+        VJ_TEST_REQUIRE(fold_checked_forwarding_calls(functions) == 0);
     }
     {
         auto body = delegate(0, true);
         body.parameters[0].value = body.descriptor.value_count;
-        assert(!checked_forwarding_call(body));
+        VJ_TEST_REQUIRE(!checked_forwarding_call(body));
         body = delegate(0, true);
         body.instructions[0].result = body.descriptor.value_count;
-        assert(!checked_forwarding_call(body));
+        VJ_TEST_REQUIRE(!checked_forwarding_call(body));
         body = delegate(0, true);
         body.call_arguments[0].value = body.descriptor.value_count;
-        assert(!checked_forwarding_call(body));
+        VJ_TEST_REQUIRE(!checked_forwarding_call(body));
         body = delegate(0, true);
         body.descriptor.value_count = 1u << 20;
-        assert(!checked_forwarding_call(body));
+        VJ_TEST_REQUIRE(!checked_forwarding_call(body));
     }
     {
         // A malformed SSA identity must not index the target table.  This is
@@ -204,7 +224,7 @@ int main() {
         auto caller = delegate(1, false);
         caller.instructions[2].result = caller.descriptor.value_count;
         std::vector<CheckedFunctionTables> functions{std::move(caller), delegate(0, true)};
-        assert(fold_checked_forwarding_calls(functions) == 0);
+        VJ_TEST_REQUIRE(fold_checked_forwarding_calls(functions) == 0);
     }
     std::cout << "checked forwarding call structural gates passed\n";
 }

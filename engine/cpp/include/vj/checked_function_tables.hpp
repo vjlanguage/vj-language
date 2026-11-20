@@ -21,7 +21,7 @@ struct CheckedFunctionTables {
     CandidateVector<VjCppScalarCfgPhiInput> phi_inputs;
     CandidateVector<VjCppScalarCfgCallArgument> call_arguments;
     CandidateVector<VjCppScalarCfgCleanupRegion> cleanup_regions;
-    mutable std::vector<VjCppScalarCfgCleanupRegion> derived_cleanup_regions;
+    mutable CandidateVector<VjCppScalarCfgCleanupRegion> derived_cleanup_regions;
     // Canonical graph words (representative + 1); zero is unresolved, not Any.
     // Construction anchors require instruction-flow validation before execution.
     CandidateVector<uint32_t> value_type_roots;
@@ -61,6 +61,7 @@ public:
           phi_inputs(ComponentCandidateAllocator<VjCppScalarCfgPhiInput>{memory}),
           call_arguments(ComponentCandidateAllocator<VjCppScalarCfgCallArgument>{memory}),
           cleanup_regions(ComponentCandidateAllocator<VjCppScalarCfgCleanupRegion>{memory}),
+          derived_cleanup_regions(ComponentCandidateAllocator<VjCppScalarCfgCleanupRegion>{memory}),
           value_type_roots(ComponentCandidateAllocator<uint32_t>{memory}),
           local_type_roots(ComponentCandidateAllocator<uint32_t>{std::move(memory)}) {}
 
@@ -85,7 +86,7 @@ public:
 
     // Views borrow this owner's storage and must be reacquired after mutation
     // or movement. Rebuild every pointer instead of retaining source views.
-    [[nodiscard]] VjCppScalarCfgFunctionView view() const noexcept {
+    [[nodiscard]] VjCppScalarCfgFunctionView view() const {
         auto result = descriptor;
         result.parameters = parameters.data();
         result.blocks = blocks.data();

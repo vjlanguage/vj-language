@@ -28,7 +28,8 @@ inline constexpr VJFunctionEffectMask vj_std_string_function_effect_for_trusted_
     if (separator != std::string_view::npos) {
         exported_name.remove_prefix(separator + 2);
     }
-    if (exported_name == "len" || exported_name == "str" ||
+    if (exported_name == "byteLen" || exported_name == "allAsciiIn" ||
+        exported_name == "len" || exported_name == "str" ||
         exported_name == "strFloat" || exported_name == "callableName" ||
         exported_name == "concat" || exported_name == "substring" ||
         exported_name == "indexOf" || exported_name == "replace" ||

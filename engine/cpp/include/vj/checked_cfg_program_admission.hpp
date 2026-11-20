@@ -3,6 +3,7 @@
 
 #include "vj/checked_cfg_admission.hpp"
 #include "vj/checked_cfg_local_initialization.hpp"
+#include <memory_resource>
 
 namespace vj::engine::cpp {
 
@@ -14,11 +15,12 @@ namespace vj::engine::cpp {
 template <typename FunctionAt, typename GlobalTypeAt>
 [[nodiscard]] bool admit_cfg_program_body(const Function& caller,
     std::size_t caller_index, std::size_t function_count, FunctionAt&& function_at,
-    std::size_t global_count, GlobalTypeAt&& global_type_at, std::string& error) {
+    std::size_t global_count, GlobalTypeAt&& global_type_at, std::string& error,
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource()) {
     error.clear();
     const auto fail = [&](std::string message) { error = std::move(message); return false; };
     if (caller_index >= function_count) return fail("checked CFG caller is outside the function catalogue");
-    std::unordered_set<std::uint32_t> parameter_slots;
+    std::pmr::unordered_set<std::uint32_t> parameter_slots{scratch};
     for (const auto& parameter : caller.parameters) {
         if (parameter.local_slot >= caller.local_count ||
             !parameter_slots.insert(parameter.local_slot).second) {
@@ -34,8 +36,8 @@ template <typename FunctionAt, typename GlobalTypeAt>
             return fail("typed-slot body capture layout differs from its registered locals");
         }
     }
-    std::vector<std::optional<std::uint32_t>> function_targets(
-        caller.value_count, std::nullopt);
+    std::pmr::vector<std::optional<std::uint32_t>> function_targets(
+        caller.value_count, std::nullopt, scratch);
     // Imported package bodies are represented during source lowering by a
     // disjoint symbolic range. Their owner and signature are authenticated by
     // the package closure; local CFG admission must not reject them merely
@@ -175,7 +177,7 @@ template <typename FunctionAt, typename GlobalTypeAt>
             }
         }
     }
-    return validate_cfg_local_initialization(caller, error);
+    return validate_cfg_local_initialization(caller, error, scratch);
 }
 
 } // namespace vj::engine::cpp

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vj/checked_storage_unit.hpp"
+#include <algorithm>
 #include <memory_resource>
 #include <type_traits>
 
@@ -35,6 +36,60 @@ private:
         std::pmr::memory_resource* scratch) {
         return encode_impl<std::pmr::vector<std::uint8_t>>(unit, limits, error, scratch);
     }
+    static std::optional<std::size_t> encoded_size(const CheckedStorageUnit& unit,
+        const CheckedProgramTablesCodec::Limits& limits, std::string& error,
+        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) {
+        error.clear();
+        auto budget = CheckedStorageUnit::table_budget(unit.exports(), limits, error);
+        if (!budget) return {};
+        if (unit.validated_within_default_table_bounds_ && unit.table_wire_built_from_checked_tables_ &&
+            limits_allow_only_a_narrower_wire_budget(limits))
+            return envelope_size(unit, unit.wire().size(), limits, error);
+        const auto matches = CheckedProgramTablesCodec::matches_unit(
+            unit.tables(), *budget, error, unit.wire(), scratch);
+        if (!matches) return {};
+        if (!*matches) {
+            error = "canonical storage unit table wire differs from its checked tables";
+            return {};
+        }
+        return envelope_size(unit, unit.wire().size(), limits, error);
+    }
+    static std::optional<std::size_t> envelope_size(const CheckedStorageUnit& unit,
+        std::size_t table_size, const CheckedProgramTablesCodec::Limits& limits, std::string& error) {
+        std::size_t size = 64;
+        const auto add = [&](std::size_t count, std::size_t width) {
+            if (size > limits.bytes || count > (limits.bytes - size) / width) return false;
+            size += count * width;
+            return true;
+        };
+        const bool explicit_authority = unit.has_explicit_global_authority_;
+        if (unit.identities().size() > limits.functions || unit.references().size() > limits.rows ||
+            unit.exports().size() > 65536 || unit.exports().size() > limits.rows - unit.references().size() ||
+            !add(table_size, 1) || !add(unit.identities().size(), 40) || !add(unit.references().size(), 56) ||
+            (unit.module_owner() && !add(1, 96)) ||
+            (explicit_authority && (!add(8, 1) || !add(unit.canonical_global_owners().size(), 40)))) {
+            error = "complete storage unit wire exceeds limits";
+            return {};
+        }
+        for (const auto& item : unit.exports())
+            if (!add(16, 1) || !add(item.module_context.size(), 1) || !add(item.link_name.size(), 1)) {
+                error = "complete storage unit exports exceed byte limits";
+                return {};
+            }
+        return size;
+    }
+    static bool limits_allow_only_a_narrower_wire_budget(
+        const CheckedProgramTablesCodec::Limits& limits) noexcept {
+        const CheckedProgramTablesCodec::Limits defaults{};
+        return limits.bytes <= defaults.bytes &&
+            limits.string_bytes == defaults.string_bytes &&
+            limits.functions == defaults.functions && limits.rows == defaults.rows &&
+            limits.values == defaults.values && limits.locals == defaults.locals &&
+            limits.types.bytes == std::min(defaults.types.bytes, limits.bytes) &&
+            limits.types.nodes == defaults.types.nodes && limits.types.roots == defaults.types.roots &&
+            limits.types.edges == defaults.types.edges && limits.types.names == defaults.types.names &&
+            limits.types.string_bytes == defaults.types.string_bytes;
+    }
     template<class ByteVector = std::vector<std::uint8_t>>
     static std::optional<ByteVector> encode_impl(const CheckedStorageUnit& unit,
         const CheckedProgramTablesCodec::Limits& limits, std::string& error,
@@ -43,29 +98,15 @@ private:
         auto budget=CheckedStorageUnit::table_budget(unit.exports(),limits,error); if (!budget) return {};
         auto table_wire=CheckedProgramTablesCodec::encode_unit_scratch(unit.tables(),*budget,error,scratch);
         if (!table_wire) return {};
+        const auto size = envelope_size(unit, table_wire->size(), limits, error);
+        if (!size) return {};
         const bool explicit_authority = unit.has_explicit_global_authority_;
         const unsigned version = explicit_authority ? 6u : 5u;
-        std::size_t size=64;
-        const auto add = [&](std::size_t count, std::size_t width) {
-            if (size>limits.bytes || count>(limits.bytes-size)/width) return false;
-            size+=count*width;return true;
-        };
-        if (unit.identities().size()>limits.functions || unit.references().size()>limits.rows ||
-            unit.exports().size()>65536 || unit.exports().size()>limits.rows-unit.references().size() ||
-            !add(table_wire->size(),1) || !add(unit.identities().size(),40) || !add(unit.references().size(),56) ||
-            (unit.module_owner() && !add(1,96)) ||
-            (explicit_authority && (!add(8,1) || !add(unit.canonical_global_owners().size(),40)))) {
-            error="complete storage unit wire exceeds limits"; return {};
-        }
-        for (const auto& item:unit.exports())
-            if (!add(16,1) || !add(item.module_context.size(),1) || !add(item.link_name.size(),1)) {
-                error="complete storage unit exports exceed byte limits"; return {};
-            }
         ByteVector bytes = [&] {
             if constexpr (std::is_same_v<ByteVector, std::pmr::vector<std::uint8_t>>) return ByteVector{scratch};
             else return ByteVector{};
         }();
-        bytes.reserve(size);
+        bytes.reserve(*size);
         append(bytes,0x35555356,4);append(bytes,version,4);
         append(bytes,table_wire->size(),8);append(bytes,unit.identities().size(),4);append(bytes,unit.references().size(),4);
         append(bytes,unit.exports().size(),4);append(bytes,(unit.module_owner()?1u:0u)|(explicit_authority?2u:0u),4);

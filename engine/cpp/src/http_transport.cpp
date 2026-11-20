@@ -91,6 +91,7 @@ struct HttpTransport::Impl {
 
     struct Profile {
         struct RequestSample {
+            std::uint64_t transport_id = 0;
             std::uint64_t request_id_hash = 0;
             std::uint64_t elapsed_us = 0;
             std::uint64_t admission_us = 0;
@@ -115,7 +116,8 @@ struct HttpTransport::Impl {
             : trailing_latency_us(window_capacity),
               request_samples(std::min(window_capacity, profile_request_sample_max)) {}
 
-        void record(std::uint64_t request_id_hash,
+        void record(std::uint64_t transport_id,
+                    std::uint64_t request_id_hash,
                     std::chrono::steady_clock::duration elapsed,
                     std::chrono::steady_clock::duration admission,
                     std::chrono::steady_clock::duration handler_response,
@@ -135,7 +137,7 @@ struct HttpTransport::Impl {
                     return value < 0 ? std::uint64_t{0} : static_cast<std::uint64_t>(value);
                 };
                 request_samples[request_sample_next] = {
-                    request_id_hash, nonnegative_micros, to_us(admission),
+                    transport_id, request_id_hash, nonnegative_micros, to_us(admission),
                     to_us(handler_response), to_us(response_write)};
                 request_sample_next = (request_sample_next + 1) % request_samples.size();
                 if (request_sample_count < request_samples.size()) ++request_sample_count;
@@ -194,8 +196,9 @@ struct HttpTransport::Impl {
             for (std::size_t offset = 0; offset < request_sample_count; ++offset) {
                 const auto& sample = request_samples[(first_sample + offset) % request_samples.size()];
                 std::fprintf(stderr,
-                    "[VJ_HTTP_PROFILE] owner=component-http-transport request_id_hash=%016llx "
+                    "[VJ_HTTP_PROFILE] owner=component-http-transport transport_id=%llu request_id_hash=%016llx "
                     "request_span_us=%llu admission_us=%llu handler_response_us=%llu response_write_us=%llu\n",
+                    static_cast<unsigned long long>(sample.transport_id),
                     static_cast<unsigned long long>(sample.request_id_hash),
                     static_cast<unsigned long long>(sample.elapsed_us),
                     static_cast<unsigned long long>(sample.admission_us),
@@ -268,7 +271,7 @@ struct HttpTransport::Impl {
                 vj::runtime::startup_trace_process_metric("cpp.http.transport.write-completed", connection->id);
             if (profile) {
                 const auto completed_at=std::chrono::steady_clock::now();
-                profile->record(connection->profile_request_id_hash,
+                profile->record(connection->id, connection->profile_request_id_hash,
                     completed_at - connection->started,
                     connection->dispatched_at - connection->started,
                     connection->response_ready_at - connection->dispatched_at,

@@ -8,6 +8,7 @@
 #include "vj/optional_runtime.hpp"
 #include "vj/variant_runtime.hpp"
 #include "vj/integer_runtime.hpp"
+#include <memory_resource>
 
 namespace vj::engine::cpp {
 
@@ -33,13 +34,14 @@ namespace vj::engine::cpp {
 // Checks operation membership/storage/completion, not exact nominal value flow
 // or authenticated host anchors. No host setup, heap binding or execution occurs.
 [[nodiscard]] inline bool validate_cfg_host_calls(const Function& function,
-    const CheckedProgramTables& tables, const CheckedAggregateLayoutPlan& plan, std::string& error) {
+    const CheckedProgramTables& tables, const CheckedAggregateLayoutPlan& plan, std::string& error,
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource()) {
     error.clear();
     const auto layouts = plan.descriptors();
     const auto reject = [&](const char* message) { error = message; return false; };
-    std::vector<std::optional<std::int64_t>> constants(function.value_count);
+    std::pmr::vector<std::optional<std::int64_t>> constants(function.value_count, std::nullopt, scratch);
     struct HostTarget { std::uint32_t module; std::uint32_t operation; };
-    std::vector<std::optional<HostTarget>> host_targets(function.value_count);
+    std::pmr::vector<std::optional<HostTarget>> host_targets(function.value_count, std::nullopt, scratch);
     // Block serialization order need not follow dominance order.
     for (const auto& block : function.blocks)
         for (const auto& op : block.instructions) {

@@ -23,6 +23,9 @@ struct SqliteError {
     int code = 0;
     std::string message;
     SqliteFailurePhase phase = SqliteFailurePhase::Unknown;
+    // Admission contention remains retryable if pool state changes before the
+    // execution owner observes this error. This is distinct from SQL BUSY.
+    bool retryable_admission = false;
 };
 struct SqliteStorageConfig {
     static constexpr int default_busy_timeout_milliseconds = 5000;

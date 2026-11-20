@@ -117,12 +117,11 @@ class Publisher final {
         const auto& info = found->second;
         const auto parent = declaration(info.enclosing);
         DeclarationRow row; row.enclosing = parent;
-        // Intrinsic providers are compiler-owned contracts, not source-owned
-        // VJ modules. They intentionally have no source generation to publish;
-        // host_symbol() authenticates their exports separately.
-        if (info.module && info.module->resolved_path &&
-            vj_intrinsic_module_by_virtual_path(info.module->resolved_path))
-            return {};
+        // Registered host exports use host_symbol() rather than a declaration
+        // row. Source-defined intrinsic wrappers still have a checked owner.
+        if (const auto* intrinsic = info.module && info.module->resolved_path
+                ? vj_intrinsic_module_by_virtual_path(info.module->resolved_path) : nullptr;
+            intrinsic && intrinsic->function_count != 0) return {};
         // A declaration can be reached through a checked body imported from a
         // module that was not itself eligible for the initial discovery pass
         // (notably compiler-owned intrinsic providers). Resolve and retain its

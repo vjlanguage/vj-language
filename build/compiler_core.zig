@@ -1523,12 +1523,16 @@ pub fn linkThirdPartyCrypto(
     }
 
     addThirdPartyCryptoHeaders(b, exe, target, !opts.skip_mbedtls);
-    const libsodium_prefix = artifact_layout.dependencyPrefix(b, "libsodium");
-    const libsodium_lib = artifact_layout.dependencyPath(
+    // The nested libsodium build runs with its cwd set to src/vendor/libsodium.
+    // Keep its install prefix absolute so it remains inside the parent
+    // product's target/configuration namespace instead of resolving below the
+    // vendored source tree.
+    const libsodium_prefix = b.pathFromRoot(artifact_layout.dependencyPrefix(b, "libsodium"));
+    const libsodium_lib = b.pathFromRoot(artifact_layout.dependencyPath(
         b,
         "libsodium",
         if (target.os.tag == .windows) "lib/libsodium-static.lib" else "lib/libsodium.a",
-    );
+    ));
     const libsodium_build = b.addSystemCommand(&.{
         b.graph.zig_exe,
         "build",
@@ -1545,7 +1549,7 @@ pub fn linkThirdPartyCrypto(
     if (target.os.tag == .macos) {
         const repack = b.addSystemCommand(&.{
             "scripts/build/repack_macho_archive.sh",
-            artifact_layout.dependencyPath(b, "libsodium", "lib/libsodium.a"),
+            b.pathFromRoot(artifact_layout.dependencyPath(b, "libsodium", "lib/libsodium.a")),
         });
         repack.step.dependOn(&libsodium_build.step);
         exe.step.dependOn(&repack.step);

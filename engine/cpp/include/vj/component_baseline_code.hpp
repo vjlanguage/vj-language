@@ -3,8 +3,10 @@
 #include "vj/checked_component_program.hpp"
 #include "vj/component_native_invocation.hpp"
 #include "vj/component_native_image.hpp"
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include "vj/startup_trace_event.h"
 
 namespace vj::engine::cpp {
@@ -19,9 +21,12 @@ class ComponentBaselineCode final {
     struct Storage;
     std::shared_ptr<const CheckedComponentProgram> program_;
     const std::shared_ptr<const std::uint8_t> identity_;
-    std::unique_ptr<Storage> storage_;
+    std::shared_ptr<Storage> storage_;
     explicit ComponentBaselineCode(std::shared_ptr<const CheckedComponentProgram> program);
+    static std::shared_ptr<ComponentBaselineCode> create_owner(
+        std::shared_ptr<const CheckedComponentProgram> program);
     bool ensure_compiled(std::uint32_t function, std::string& error) const;
+    [[nodiscard]] std::string_view function_name(std::uint32_t function) const noexcept;
 public:
     ~ComponentBaselineCode();
     ComponentBaselineCode(const ComponentBaselineCode&) = delete;
@@ -35,7 +40,7 @@ private:
     std::shared_ptr<const Version> prepare_version(std::uint32_t function,
         std::string& error, std::shared_ptr<const ComponentTracePlan> trace = {}) const;
     bool publish_version(std::uint32_t function,
-        std::shared_ptr<const Version> version) const noexcept;
+        std::shared_ptr<const Version> version, bool* retryable = nullptr) const noexcept;
     static const CheckedComponentProgram::FunctionPlan* version_plan(const Version& version) noexcept;
 public:
     std::uint64_t removed_scalar_loads(std::uint32_t function) const noexcept;

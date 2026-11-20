@@ -1,6 +1,6 @@
 #include "vj/checked_leaf_inlining.hpp"
 #include "vj/component_candidate_memory.hpp"
-#include <cassert>
+#include "support/require.hpp"
 #include <iostream>
 
 using namespace vj::engine::cpp;
@@ -71,39 +71,42 @@ int main() {
         bool exhausted = false;
         try { (void)fold_checked_leaf_inlines(functions, nullptr, {}, &denied); }
         catch (const ComponentCandidateMemory::LimitExceeded&) { exhausted = true; }
-        assert(exhausted && denied.reserved_bytes() == 0);
-        assert(functions[0].instructions.size() == 2 &&
+        VJ_TEST_REQUIRE(exhausted && denied.reserved_bytes() == 0);
+        VJ_TEST_REQUIRE(functions[0].instructions.size() == 2 &&
                functions[0].instructions[1].opcode == VJ_CPP_OPCODE_CALL_DIRECT);
         ComponentCandidateMemory allowed(4096);
-        assert(fold_checked_leaf_inlines(functions, nullptr, {}, &allowed) == 1);
-        assert(allowed.peak_reserved_bytes() > 0 && allowed.reserved_bytes() == 0);
-        assert(functions[0].instructions[1].opcode == VJ_CPP_OPCODE_ADD_INT);
+        VJ_TEST_REQUIRE(fold_checked_leaf_inlines(functions, nullptr, {}, &allowed) == 1);
+        VJ_TEST_REQUIRE(allowed.peak_reserved_bytes() > 0 && allowed.reserved_bytes() == 0);
+        VJ_TEST_REQUIRE(functions[0].instructions[1].opcode == VJ_CPP_OPCODE_ADD_INT);
     }
     {
         std::vector<CheckedFunctionTables> functions{caller(), leaf_add()};
-        assert(fold_checked_leaf_inlines(functions) == 1);
-        assert(functions[0].instructions.size() == 2);
-        assert(functions[0].instructions[1].opcode == VJ_CPP_OPCODE_ADD_INT);
-        assert(functions[0].instructions[1].result == 3);
-        assert(functions[0].instructions[1].left == 0);
-        assert(functions[0].instructions[1].right == 1);
-        assert(functions[0].blocks[0].instruction_count == 2);
-        assert(fold_checked_leaf_inlines(functions) == 0);
+        std::vector<std::uint8_t> rewritten_callers(functions.size());
+        VJ_TEST_REQUIRE(fold_checked_leaf_inlines(functions, nullptr, {},
+            std::pmr::get_default_resource(), rewritten_callers) == 1);
+        VJ_TEST_REQUIRE((rewritten_callers == std::vector<std::uint8_t>{1, 0}));
+        VJ_TEST_REQUIRE(functions[0].instructions.size() == 2);
+        VJ_TEST_REQUIRE(functions[0].instructions[1].opcode == VJ_CPP_OPCODE_ADD_INT);
+        VJ_TEST_REQUIRE(functions[0].instructions[1].result == 3);
+        VJ_TEST_REQUIRE(functions[0].instructions[1].left == 0);
+        VJ_TEST_REQUIRE(functions[0].instructions[1].right == 1);
+        VJ_TEST_REQUIRE(functions[0].blocks[0].instruction_count == 2);
+        VJ_TEST_REQUIRE(fold_checked_leaf_inlines(functions) == 0);
     }
     {
         auto body = leaf_add();
         body.instructions.back().opcode = VJ_CPP_OPCODE_STRING_CONSTANT;
         std::vector<CheckedFunctionTables> functions{caller(), body};
-        assert(!checked_leaf_inline_plan(functions[1]));
-        assert(fold_checked_leaf_inlines(functions) == 0);
+        VJ_TEST_REQUIRE(!checked_leaf_inline_plan(functions[1]));
+        VJ_TEST_REQUIRE(fold_checked_leaf_inlines(functions) == 0);
     }
     {
         std::vector<CheckedFunctionTables> functions{static_caller(), leaf_add()};
-        assert(fold_checked_leaf_inlines(functions) == 1);
-        assert(functions[0].instructions.size() == 1);
-        assert(functions[0].instructions[0].opcode == VJ_CPP_OPCODE_ADD_INT);
-        assert(functions[0].instructions[0].left == 0);
-        assert(functions[0].instructions[0].right == 1);
+        VJ_TEST_REQUIRE(fold_checked_leaf_inlines(functions) == 1);
+        VJ_TEST_REQUIRE(functions[0].instructions.size() == 1);
+        VJ_TEST_REQUIRE(functions[0].instructions[0].opcode == VJ_CPP_OPCODE_ADD_INT);
+        VJ_TEST_REQUIRE(functions[0].instructions[0].left == 0);
+        VJ_TEST_REQUIRE(functions[0].instructions[0].right == 1);
     }
     std::cout << "checked leaf inlining structural gates passed\n";
 }

@@ -2,12 +2,15 @@
 #define VJ_CPP_VALUE_STORE_HPP
 
 #include "vj/native_abi.h"
+#include "vj/component_candidate_allocator.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <initializer_list>
+#include <iterator>
 #include <span>
 #include <string>
 #include <string_view>
@@ -38,9 +41,53 @@ struct VariantAlternative {
 };
 struct AggregateLayout {
     AggregateKind kind;
-    std::vector<ValueType> members;
+    std::vector<ValueType, ComponentCandidateAllocator<ValueType>> members;
     std::optional<std::size_t> fixed_length = std::nullopt;
-    std::vector<VariantAlternative> alternatives = {};
+    std::vector<VariantAlternative, ComponentCandidateAllocator<VariantAlternative>> alternatives = {};
+
+    template<class Allocator>
+    [[nodiscard]] static ComponentCandidateAllocator<ValueType> member_allocator(
+        const Allocator& allocator) {
+        if constexpr (requires { allocator.memory(); })
+            return ComponentCandidateAllocator<ValueType>{allocator.memory()};
+        return {};
+    }
+    template<class Allocator>
+    [[nodiscard]] static ComponentCandidateAllocator<VariantAlternative> alternative_allocator(
+        const Allocator& allocator) {
+        if constexpr (requires { allocator.memory(); })
+            return ComponentCandidateAllocator<VariantAlternative>{allocator.memory()};
+        return {};
+    }
+
+    AggregateLayout(AggregateKind layout_kind, std::initializer_list<ValueType> layout_members)
+        : kind(layout_kind), members(layout_members) {}
+    template<class MemberAllocator>
+    AggregateLayout(AggregateKind layout_kind,
+        const std::vector<ValueType, MemberAllocator>& layout_members)
+        : kind(layout_kind), members(member_allocator(layout_members.get_allocator())) {
+        members.assign(layout_members.begin(), layout_members.end());
+    }
+    template<class MemberAllocator>
+    AggregateLayout(AggregateKind layout_kind,
+        std::vector<ValueType, MemberAllocator>&& layout_members)
+        : kind(layout_kind), members(member_allocator(layout_members.get_allocator())) {
+        members.assign(std::make_move_iterator(layout_members.begin()),
+            std::make_move_iterator(layout_members.end()));
+    }
+    template<class MemberAllocator, class AlternativeAllocator>
+    AggregateLayout(AggregateKind layout_kind,
+        std::vector<ValueType, MemberAllocator>&& layout_members,
+        std::optional<std::size_t> length,
+        std::vector<VariantAlternative, AlternativeAllocator>&& layout_alternatives)
+        : kind(layout_kind), members(member_allocator(layout_members.get_allocator())),
+          fixed_length(length),
+          alternatives(alternative_allocator(layout_alternatives.get_allocator())) {
+        members.assign(std::make_move_iterator(layout_members.begin()),
+            std::make_move_iterator(layout_members.end()));
+        alternatives.assign(std::make_move_iterator(layout_alternatives.begin()),
+            std::make_move_iterator(layout_alternatives.end()));
+    }
 };
 
 // Native capabilities are attached only by trusted host construction. Source

@@ -1514,15 +1514,19 @@ TEST(test_w15_public_string_wrapper_effect_metadata_is_trusted_and_propagated) {
     Symbol* namespace_concat = symbol_table_lookup(symbols, "string::concat");
     Symbol* named_concat = symbol_table_lookup(symbols, "concatStrings");
     Symbol* namespace_missing = symbol_table_lookup(symbols, "string::normalizeNfc");
+    Symbol* safe_identifier = symbol_table_lookup(symbols, "safeIdentifier");
     ASSERT(namespace_concat != nullptr, "namespace string wrapper should be imported");
     ASSERT(named_concat != nullptr, "named string wrapper should be imported");
     ASSERT(namespace_missing != nullptr, "normalization string wrapper should be imported");
+    ASSERT(safe_identifier != nullptr, "string predicate fixture should be declared");
     ASSERT_EQ(namespace_concat->function_effects, VJ_FUNCTION_EFFECT_PURE,
               "trusted string wrapper should carry pure metadata");
     ASSERT_EQ(named_concat->function_effects, VJ_FUNCTION_EFFECT_PURE,
               "named string wrapper should carry pure metadata");
     ASSERT_EQ(namespace_missing->function_effects, VJ_FUNCTION_EFFECT_PURE,
               "normalization string wrapper should carry pure metadata");
+    ASSERT_EQ(safe_identifier->function_effects, VJ_FUNCTION_EFFECT_PURE,
+              "byte length and ASCII membership should preserve pure effect inference");
 
     IRFunction* main_func = find_function_by_suffix(fixture.module, "main");
     ASSERT(main_func != nullptr, "public string effect fixture should emit main");
@@ -1537,9 +1541,21 @@ TEST(test_w15_public_string_wrapper_effect_metadata_is_trusted_and_propagated) {
               VJ_FUNCTION_EFFECT_PURE,
               "canonical std.string export should receive pure metadata");
     ASSERT_EQ(vj_std_string_function_effect_for_trusted_export(
+                  "stdlib/std", "stdlib/std/string.vj", "byteLen"),
+              VJ_FUNCTION_EFFECT_PURE,
+              "canonical byte length helper should receive pure metadata");
+    ASSERT_EQ(vj_std_string_function_effect_for_trusted_export(
+                  "stdlib/std", "stdlib/std/string.vj", "allAsciiIn"),
+              VJ_FUNCTION_EFFECT_PURE,
+              "canonical ASCII membership helper should receive pure metadata");
+    ASSERT_EQ(vj_std_string_function_effect_for_trusted_export(
                   "stdlib/std", "project/std/string.vj", "concat"),
               VJ_FUNCTION_EFFECT_UNKNOWN,
               "project-local lookalike string module must not receive pure metadata");
+    ASSERT_EQ(vj_std_string_function_effect_for_trusted_export(
+                  "stdlib/std", "project/std/string.vj", "allAsciiIn"),
+              VJ_FUNCTION_EFFECT_UNKNOWN,
+              "project-local lookalike helper must not receive pure metadata");
     ASSERT_EQ(vj_std_string_function_effect_for_trusted_export(
                   "stdlib/std", "stdlib/std/string.vj", "unknownFunction"),
               VJ_FUNCTION_EFFECT_UNKNOWN,

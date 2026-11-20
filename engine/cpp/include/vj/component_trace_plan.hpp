@@ -2,6 +2,7 @@
 
 #include "vj/checked_component_program.hpp"
 #include "vj/component_string_contract.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -22,6 +23,7 @@ public:
         std::uint32_t first_instruction;
         std::uint32_t instruction_count;
     };
+    using RegionVector = std::vector<Region, ComponentCandidateAllocator<Region>>;
 private:
     std::shared_ptr<const CheckedComponentProgram> program_;
     std::shared_ptr<const CheckedComponentProgram::FunctionPlan> function_plan_;
@@ -31,18 +33,30 @@ private:
     std::uint32_t first_instruction_;
     std::uint32_t instruction_count_;
     bool specialized_operations_;
-    std::vector<Region> regions_;
+    RegionVector regions_;
 
+public:
     ComponentTracePlan(std::shared_ptr<const CheckedComponentProgram> program,
         std::shared_ptr<const CheckedComponentProgram::FunctionPlan> function_plan, std::uint32_t function, std::uint32_t block_id,
         std::size_t block_index, std::uint32_t first_instruction,
-        std::uint32_t instruction_count, bool specialized_operations, std::vector<Region> regions)
+        std::uint32_t instruction_count, bool specialized_operations, RegionVector regions)
         : program_(std::move(program)), function_plan_(std::move(function_plan)), function_(function), block_id_(block_id), block_index_(block_index),
           first_instruction_(first_instruction), instruction_count_(instruction_count),
           specialized_operations_(specialized_operations), regions_(std::move(regions)) {}
 
 public:
     enum class BuildStatus : std::uint8_t { Unavailable, AsyncBody, NoBlocks, NoRegion, Ready };
+    struct HotAsyncResumeSite final {
+        std::uint32_t block_id;
+        std::uint32_t first_instruction;
+    };
+    // Trace admission pays fixed publication and entry-dispatch costs. Source
+    // profiles showed four-instruction regions exiting with little work, so
+    // require a longer region to amortize those costs while retaining hot chains.
+    static constexpr std::uint32_t minimum_region_instructions = 8;
+    // A resume site has independent repeated-await feedback, so a shorter safe
+    // suffix can amortize trace dispatch without weakening general admission.
+    static constexpr std::uint32_t minimum_async_resume_region_instructions = 4;
     static constexpr const char* rejection_phase(BuildStatus status) noexcept {
         switch(status) {
         case BuildStatus::AsyncBody:return "cpp.component-tier.trace-rejected.async-body";
@@ -53,7 +67,9 @@ public:
     }
     static std::shared_ptr<const ComponentTracePlan> build(
         std::shared_ptr<const CheckedComponentProgram> program, std::uint32_t function,
-        std::string& error, BuildStatus* status = nullptr) {
+        std::string& error, BuildStatus* status = nullptr,
+        std::uint32_t minimum_required = minimum_region_instructions,
+        const HotAsyncResumeSite* hot_async_resume = nullptr) {
         if(status)*status=BuildStatus::Unavailable;
         error.clear();
         if (!program) { error="trace requires its checked owner"; return {}; }
@@ -119,9 +135,23 @@ public:
             // are boundaries for this instruction only; neighboring scalar
             // regions remain eligible and return through the checked cursor.
             const auto kind = operation.kind();
+            // A presence query validates the tag without reading the payload.
+            if (kind == ComponentOperationPlan::Kind::OptionalHas) {
+                const auto operands = operation.operands();
+                return operation.nonallocating() && operands.size() == 1 &&
+                    scalar_value(operands.front().value) && scalar_value(operation.result());
+            }
             if (kind >= ComponentOperationPlan::Kind::VariantBuild &&
                 kind <= ComponentOperationPlan::Kind::OptionalUnwrap)
                 return false;
+            // The checked activation owns the roots for these reads and
+            // transfers. They preserve the existing native helper and its
+            // exact checked fallback if the projection is rejected.
+            if (kind == ComponentOperationPlan::Kind::RecordRead ||
+                kind == ComponentOperationPlan::Kind::RecordCopy ||
+                kind == ComponentOperationPlan::Kind::ArrayRead ||
+                kind == ComponentOperationPlan::Kind::ArrayCopy)
+                return operation.nonallocating();
             const auto result_shape = operation.result_shape();
             const auto scalar_opcode = [&] {
                 switch (opcode) {
@@ -166,8 +196,7 @@ public:
             if (opcode == VJ_CPP_OPCODE_LOAD_LOCAL || opcode == VJ_CPP_OPCODE_STORE_LOCAL) {
                 const auto& source = body.instructions[instruction];
                 return source.local_slot < function_plan.shared_locals.size() &&
-                    !function_plan.shared_locals[source.local_slot] &&
-                    scalar_value(opcode == VJ_CPP_OPCODE_LOAD_LOCAL ? source.result : source.left);
+                    !function_plan.shared_locals[source.local_slot];
             }
             // A scalar, nonallocating host kernel can use the same checked
             // helper boundary inside a trace. Its operands and result remain
@@ -214,39 +243,79 @@ public:
         std::uint32_t best_block_id = 0;
         std::size_t best_block_index = 0;
         std::uint32_t best_first_instruction = 0;
-        std::vector<Region> regions;
+        RegionVector regions{ComponentCandidateAllocator<Region>{program->candidate_memory_owner()}};
+        bool hot_async_region_found = false;
+        const auto append_region = [&](std::uint32_t block_id, std::size_t block_index,
+                                       std::size_t first, std::size_t length) {
+            if (length == 0) return;
+            regions.push_back({block_id, block_index, static_cast<std::uint32_t>(first),
+                static_cast<std::uint32_t>(length)});
+            if (length > best_length) {
+                best_length = length;
+                best_block_id = block_id;
+                best_block_index = block_index;
+                best_first_instruction = static_cast<std::uint32_t>(first);
+            }
+        };
+        if (hot_async_resume) {
+            const auto found = std::find_if(body.blocks.begin(), body.blocks.end(), [&](const auto& block) {
+                return block.id == hot_async_resume->block_id &&
+                    hot_async_resume->first_instruction >= block.first_instruction &&
+                    hot_async_resume->first_instruction < block.first_instruction + block.instruction_count;
+            });
+            if (found == body.blocks.end()) {
+                if (status) *status = BuildStatus::NoRegion;
+                error = "hot async resume site is outside its checked block";
+                return {};
+            }
+        }
         for (std::size_t block_index = 0; block_index < body.blocks.size(); ++block_index) {
             const auto& block = body.blocks[block_index];
             std::size_t run_start = 0;
             std::size_t run_length = 0;
+            const auto append_run = [&](std::size_t first, std::size_t length) {
+                const auto end = first + length;
+                const bool contains_hot_resume = hot_async_resume &&
+                    block.id == hot_async_resume->block_id &&
+                    hot_async_resume->first_instruction < end;
+                if (!contains_hot_resume) {
+                    if (length >= minimum_required)
+                        append_region(block.id, block_index, first, length);
+                    return;
+                }
+                const auto hot_first = std::max(first,
+                    static_cast<std::size_t>(hot_async_resume->first_instruction));
+                const auto prefix_length = hot_first - first;
+                if (prefix_length >= minimum_required)
+                    append_region(block.id, block_index, first, prefix_length);
+                const auto hot_length = end - hot_first;
+                if (hot_length >= minimum_required) {
+                    append_region(block.id, block_index, hot_first, hot_length);
+                    hot_async_region_found = true;
+                }
+            };
             for (std::size_t offset = 0; offset < block.instruction_count; ++offset) {
                 const auto instruction = static_cast<std::size_t>(block.first_instruction) + offset;
                 if (safe(instruction)) {
                     if (run_length == 0) run_start = instruction;
                     ++run_length;
-                    if (run_length > best_length) {
-                        best_length = run_length;
-                        best_block_id = block.id;
-                        best_block_index = block_index;
-                        best_first_instruction = static_cast<std::uint32_t>(run_start);
-                    }
                 } else {
-                    if (run_length >= 1) regions.push_back({block.id, block_index,
-                        static_cast<std::uint32_t>(run_start), static_cast<std::uint32_t>(run_length)});
+                    append_run(run_start, run_length);
                     run_length = 0;
                 }
             }
-            if (run_length >= 1) regions.push_back({block.id, block_index,
-                static_cast<std::uint32_t>(run_start), static_cast<std::uint32_t>(run_length)});
+            append_run(run_start, run_length);
         }
-        if (best_length < 1) {
+        if (regions.empty() || (hot_async_resume && !hot_async_region_found)) {
             if(status)*status=BuildStatus::NoRegion;
-            error = "trace requires a nonallocating region";
+            error = hot_async_resume ? "hot async resume has no safe trace region" :
+                "trace requires a nonallocating region";
             return {};
         }
-        auto plan=std::shared_ptr<const ComponentTracePlan>(new ComponentTracePlan(
-            program, function_plan_owner, function, best_block_id, best_block_index, best_first_instruction,
-            static_cast<std::uint32_t>(best_length), true, std::move(regions)));
+        auto plan=component_candidate_make_shared<const ComponentTracePlan>(
+            program->candidate_memory_owner(), program, function_plan_owner, function, best_block_id,
+            best_block_index, best_first_instruction, static_cast<std::uint32_t>(best_length),
+            true, std::move(regions));
         if(status)*status=BuildStatus::Ready;
         return plan;
     }
@@ -259,7 +328,7 @@ public:
     std::uint32_t first_instruction() const noexcept { return first_instruction_; }
     std::uint32_t instruction_count() const noexcept { return instruction_count_; }
     bool specialized_operations() const noexcept { return specialized_operations_; }
-    const std::vector<Region>& regions() const noexcept { return regions_; }
+    const RegionVector& regions() const noexcept { return regions_; }
     std::uint64_t total_instruction_count() const noexcept {
         std::uint64_t total = 0;
         for (const auto& region : regions_) total += region.instruction_count;

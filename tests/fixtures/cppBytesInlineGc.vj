@@ -1,0 +1,23 @@
+import * as bytes from "std.bytes"
+
+async func retain(payload: Bytes) -> int {
+    if (bytes.len(payload) != 10) { return -1 }
+    if (!bytes.startsWith(payload, bytes.fromString("你好"))) { return -2 }
+    let prefix = bytes.slice(payload, 0, 6)
+    if (!bytes.startsWith(prefix, bytes.fromString("你好"))) { return -4 }
+    if (let first = bytes.at(payload, 0)) { return first }
+    return -3
+}
+
+async func main() -> int {
+    mut iteration = 0
+    while (iteration < 128) {
+        let payload = bytes.fromString("你好🙂")
+        let empty = bytes.fromString("")
+        if (bytes.len(empty) != 0) { return -4 }
+        let first = await retain(payload)
+        if (first != 228 || bytes.len(payload) != 10) { return -5 }
+        iteration = iteration + 1
+    }
+    return 42
+}

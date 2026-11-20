@@ -33,8 +33,8 @@ private:
         }
     };
     static bool decode_tables(std::span<const std::uint8_t> bytes, const Limits& limits,
-        std::vector<CheckedTypeNode>* nodes, std::vector<std::uint32_t>* roots,
-        std::string& error) {
+        CheckedTypeGraph::OwnedNodeVector* nodes, CheckedTypeGraph::OwnedRootVector* roots,
+        std::string& error, const std::shared_ptr<ComponentCandidateMemory>& memory = {}) {
         const auto reject = [&]() { error = "invalid or oversized checked type section"; return false; };
         if (bytes.size() > limits.bytes) return reject();
         Reader reader{bytes};
@@ -48,13 +48,14 @@ private:
         // parse permits the second pass to materialize counts and byte strings.
         if (nodes) nodes->reserve(static_cast<std::size_t>(node_count));
         std::uint64_t edge_count = 0, name_count = 0, string_bytes = 0;
-        const auto string = [&](auto* out) {
+        const auto string = [&](std::string_view* out) {
             std::uint64_t size;
             if (!reader.number(4, size) || size > reader.bytes.size() - reader.offset ||
                 size > limits.string_bytes - string_bytes) return false;
             string_bytes += size;
-            if (out) out->assign(reinterpret_cast<const char*>(reader.bytes.data() + reader.offset),
-                static_cast<std::size_t>(size));
+            if (out) *out = std::string_view{
+                reinterpret_cast<const char*>(reader.bytes.data() + reader.offset),
+                static_cast<std::size_t>(size)};
             reader.offset += static_cast<std::size_t>(size);
             return true;
         };
@@ -72,7 +73,7 @@ private:
             return true;
         };
         for (std::uint64_t index = 0; index < node_count; ++index) {
-            CheckedTypeNode node;
+            CheckedTypeNode node(memory ? memory.get() : std::pmr::get_default_resource());
             std::uint64_t kind, metadata, visibility, flags, reserved, offset, length, declaration, alternative;
             if (!reader.number(4, kind) || kind > IR_TYPE_BYTES || kind == IR_TYPE_ANY ||
                 !reader.number(1, metadata) || metadata > VJ_TYPE_COUNT ||
@@ -92,16 +93,21 @@ private:
             node.array_length = static_cast<std::size_t>(length);
             node.nominal_declaration_id = static_cast<std::uint32_t>(declaration);
             node.nominal_alternative = static_cast<std::uint32_t>(alternative);
-            if (!string(nodes ? &node.name : nullptr) || !string(nodes ? &node.defining_module : nullptr) ||
+            std::string_view name, defining_module;
+            if (!string(nodes ? &name : nullptr) || !string(nodes ? &defining_module : nullptr) ||
                 !references(nodes ? &node.children : nullptr) ||
                 !references(nodes ? &node.nominal_arguments : nullptr)) return reject();
+            if (nodes) {
+                node.name.assign(name.data(), name.size());
+                node.defining_module.assign(defining_module.data(), defining_module.size());
+            }
             std::uint64_t count;
             if (!reader.number(4, count) || count > limits.names - name_count ||
                 count > (reader.bytes.size() - reader.offset) / 4) return reject();
             name_count += count;
             if (nodes) node.field_names.reserve(static_cast<std::size_t>(count));
             for (std::uint64_t i = 0; i < count; ++i) {
-                std::string name;
+                std::string_view name;
                 if (!string(nodes ? &name : nullptr)) return reject();
                 if (nodes) node.field_names.emplace_back(name.data(), name.size());
             }
@@ -127,15 +133,16 @@ private:
     }
 public:
     static std::optional<CheckedTypeGraph> decode(std::span<const std::uint8_t> bytes,
-        const Limits& limits, std::string& error) {
+        const Limits& limits, std::string& error,
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {}) {
         error.clear();
         // Artifact input is untrusted. Keep a nonallocating structural pass so
         // malformed counts cannot reserve large nested vectors first.
         if (!decode_tables(bytes, limits, nullptr, nullptr, error)) return std::nullopt;
-        std::vector<CheckedTypeNode> nodes;
-        std::vector<std::uint32_t> roots;
-        if (!decode_tables(bytes, limits, &nodes, &roots, error)) return std::nullopt;
-        return CheckedTypeGraph::admit_owned(std::move(nodes), std::move(roots), error);
+        CheckedTypeGraph::OwnedNodeVector nodes{ComponentCandidateAllocator<CheckedTypeNode>{memory}};
+        CheckedTypeGraph::OwnedRootVector roots{ComponentCandidateAllocator<std::uint32_t>{memory}};
+        if (!decode_tables(bytes, limits, &nodes, &roots, error, memory)) return std::nullopt;
+        return CheckedTypeGraph::admit_owned(std::move(nodes), std::move(roots), memory, error);
     }
     static std::optional<std::vector<std::uint8_t>> encode(const CheckedTypeGraph& graph,
         const Limits& limits, std::string& error) {
@@ -143,13 +150,14 @@ public:
     }
 private:
     static std::optional<std::pmr::vector<std::uint8_t>> encode_scratch(const CheckedTypeGraph& graph,
-        const Limits& limits, std::string& error, std::pmr::memory_resource* scratch) {
-        return encode_impl<std::pmr::vector<std::uint8_t>>(graph, limits, error, scratch);
+        const Limits& limits, std::string& error, std::pmr::memory_resource* scratch,
+        bool verify_wire = true) {
+        return encode_impl<std::pmr::vector<std::uint8_t>>(graph, limits, error, scratch, verify_wire);
     }
     template<class ByteVector = std::vector<std::uint8_t>>
     static std::optional<ByteVector> encode_impl(const CheckedTypeGraph& graph,
         const Limits& limits, std::string& error,
-        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) {
+        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource(), bool verify_wire = true) {
         error.clear();
         ByteVector bytes = [&] {
             if constexpr (std::is_same_v<ByteVector, std::pmr::vector<std::uint8_t>>) return ByteVector{scratch};
@@ -158,7 +166,10 @@ private:
         bool valid = true;
         const auto number = [&](std::uint64_t value, unsigned width) {
             if (!valid || width > limits.bytes - bytes.size()) { valid = false; return; }
-            for (unsigned i = 0; i < width; ++i) bytes.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+            const auto offset = bytes.size();
+            bytes.resize(offset + width);
+            for (unsigned i = 0; i < width; ++i)
+                bytes[offset + i] = static_cast<std::uint8_t>(value >> (8 * i));
         };
         const auto string = [&](const auto& value) {
             if (value.size() > UINT32_MAX) { valid = false; return; }
@@ -188,7 +199,7 @@ private:
             for (const auto tag : node.variant_tags) number(std::bit_cast<std::uint64_t>(tag), 8);
         }
         for (const auto root : graph.roots()) number(root, 4);
-        if (!valid || !decode_tables(bytes, limits, nullptr, nullptr, error)) {
+        if (!valid || (verify_wire && !decode_tables(bytes, limits, nullptr, nullptr, error))) {
             if (error.empty()) error = "checked type section exceeds encoding limits";
             return std::nullopt;
         }

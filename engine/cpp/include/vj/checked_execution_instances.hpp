@@ -467,8 +467,7 @@ private:
         // source-owned functions.  Only unresolved declarations can belong to
         // the external package map; probing and linearly scanning that map for
         // every local call made source admission quadratic in call count.
-        const bool local_definition = target.declaration &&
-            definitions_.find(target.declaration) != definitions_.end();
+        const auto local_definition = definitions_.find(target.declaration);
         // Compiler-private generic intrinsics lower directly to checked CFG
         // operations. They intentionally have no source declaration or
         // execution-instance identity; retaining one here would turn the
@@ -477,7 +476,7 @@ private:
             std::strcmp(target.name, "_task_close") == 0 &&
             target.module_path && std::strcmp(target.module_path, "std.task") == 0)
             return true;
-        if (external_ && !local_definition) {
+        if (external_ && local_definition == definitions_.end()) {
             auto found = external_->find(&target);
             // Only the canonical provider registrar may publish aliases.
             // Declaration pointers, names and relocated path stems are not
@@ -526,10 +525,19 @@ private:
         }
         const auto* signature = call ? caller.resolve(call->call_signature) : caller.expression_type(body, use);
         if (!signature) return fail("execution instance callable use lacks a checked signature");
+        const Symbol* parameter_owner = &target;
+        if (local_definition != definitions_.end() && target.definition_owner &&
+            target.definition_owner->checked_body_store) {
+            const auto* canonical = local_definition->second;
+            if (canonical->definition_owner != target.definition_owner ||
+                canonical->type != target.type)
+                return fail("execution instance package alias changes its definition or signature");
+            parameter_owner = canonical;
+        }
         std::vector<const Type*> keys;
-        if (!parameters(target, keys)) return false;
+        if (!parameters(*parameter_owner, keys)) return false;
         std::vector<CheckedInstanceTypeView::Argument> arguments;
-        const auto* admitted = declaration(target);
+        const auto* admitted = declaration(*parameter_owner);
         if (!admitted) return false;
         const auto own_count = admitted->own_count();
         if (keys.size() < own_count) return fail("execution instance parameter vector is incomplete");
@@ -650,6 +658,13 @@ public:
     [[nodiscard]] bool has_complete_body_product(const ASTFuncDecl* owner) const noexcept {
         std::lock_guard guard(typed_bodies_mutex_);
         return owner && typed_bodies_.contains(owner);
+    }
+
+    [[nodiscard]] std::shared_ptr<const CheckedTypedBody>
+    retained_typed_body_for(const ASTFuncDecl* owner) const {
+        std::lock_guard guard(typed_bodies_mutex_);
+        const auto found = typed_bodies_.find(owner);
+        return found == typed_bodies_.end() ? nullptr : found->second;
     }
 
     [[nodiscard]] std::string body_product_diagnostic(const ASTFuncDecl* owner) const {

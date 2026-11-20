@@ -4,8 +4,13 @@
 #include "vj/checked_type_graph_codec.hpp"
 #include "vj/component_candidate_allocator.hpp"
 #include "vj/component_candidate_memory.hpp"
+#include "vj/component_candidate_cancellation.hpp"
+#include <algorithm>
+#include <chrono>
 #include <exception>
 #include <memory_resource>
+#include <optional>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 
@@ -16,6 +21,100 @@ namespace vj::engine::cpp {
 // a runtime must not install this component in an existing frame or scheduler
 // until its other program-bound owners have admitted the exact generation.
 class CheckedOptimizedGeneration final {
+public:
+    struct DerivationPhases final {
+        double source_validation_ms=-1;
+        double capture_ms=-1;
+        CheckedStorageUnitCapture::Phases capture;
+        double canonical_link_ms=-1;
+        double canonical_link_owner_selection_ms=-1;
+        double canonical_link_metadata_ms=-1;
+        double canonical_link_initialization_ms=-1;
+        double canonical_link_relocations_ms=-1;
+        double canonical_link_publication_ms=-1;
+        double canonical_link_closure_ms=-1;
+        double canonical_link_initial_admission_ms=-1;
+        double canonical_link_function_admission_ms=-1;
+        double canonical_link_linked_publication_ms=-1;
+        double canonical_link_metadata_host_ms=-1;
+        double canonical_link_capture_layout_ms=-1;
+        double canonical_link_body_admission_ms=-1;
+        double canonical_link_anchor_admission_ms=-1;
+        double canonical_link_aggregate_host_ms=-1;
+        double canonical_link_type_transfer_ms=-1;
+        double canonical_link_type_transfer_state_ms=-1;
+        double canonical_link_type_transfer_setup_ms=-1;
+        double canonical_link_type_transfer_constraints_ms=-1;
+        double canonical_link_type_transfer_resolution_ms=-1;
+        double canonical_link_type_transfer_materialize_ms=-1;
+        double optimized_republish_ms=-1;
+        double optimized_publish_pass_ms=-1;
+        double optimized_initial_admission_ms=-1;
+        double optimized_rewrite_pass_ms=-1;
+        double optimized_recheck_ms=-1;
+        double optimized_recheck_metadata_host_ms=-1;
+        double optimized_recheck_functions_ms=-1;
+        double optimized_recheck_capture_layout_ms=-1;
+        double optimized_recheck_bodies_ms=-1;
+        double optimized_recheck_anchors_ms=-1;
+        double optimized_recheck_aggregate_host_ms=-1;
+        double optimized_recheck_type_transfer_ms=-1;
+        double optimized_metadata_rebuild_ms=-1;
+        double optimized_baseline_republish_ms=-1;
+        double freeze_ms=-1;
+        double binding_validation_ms=-1;
+        double final_source_validation_ms=-1;
+
+        static void record_canonical_link_phase(void* context,const char* phase,double duration_ms) noexcept {
+            auto* output=static_cast<DerivationPhases*>(context);
+            if(!output || !phase)return;
+            double* target=nullptr;
+            const std::string_view name{phase};
+            if(name=="artifact.complete-unit.storage-link.owner-selection")target=&output->canonical_link_owner_selection_ms;
+            else if(name=="artifact.complete-unit.storage-link.metadata")target=&output->canonical_link_metadata_ms;
+            else if(name=="artifact.complete-unit.storage-link.initialization")target=&output->canonical_link_initialization_ms;
+            else if(name=="artifact.complete-unit.storage-link.relocations")target=&output->canonical_link_relocations_ms;
+            else if(name=="artifact.complete-unit.storage-link.publication")target=&output->canonical_link_publication_ms;
+            else if(name=="cpp.admission.link-closure")target=&output->canonical_link_closure_ms;
+            else if(name=="cpp.admission.initial")target=&output->canonical_link_initial_admission_ms;
+            else if(name=="cpp.admission.functions")target=&output->canonical_link_function_admission_ms;
+            else if(name=="cpp.admission.linked-publication")target=&output->canonical_link_linked_publication_ms;
+            else if(name=="cpp.admission.metadata-host")target=&output->canonical_link_metadata_host_ms;
+            else if(name=="cpp.admission.capture-layout")target=&output->canonical_link_capture_layout_ms;
+            else if(name=="cpp.admission.bodies")target=&output->canonical_link_body_admission_ms;
+            else if(name=="cpp.admission.anchors")target=&output->canonical_link_anchor_admission_ms;
+            else if(name=="cpp.admission.aggregate-host")target=&output->canonical_link_aggregate_host_ms;
+            else if(name=="cpp.admission.type-transfer")target=&output->canonical_link_type_transfer_ms;
+            else if(name=="cpp.type-transfer.state")target=&output->canonical_link_type_transfer_state_ms;
+            else if(name=="cpp.type-transfer.constraint-setup")target=&output->canonical_link_type_transfer_setup_ms;
+            else if(name=="cpp.type-transfer.constraints")target=&output->canonical_link_type_transfer_constraints_ms;
+            else if(name=="cpp.type-transfer.resolution")target=&output->canonical_link_type_transfer_resolution_ms;
+            else if(name=="cpp.type-transfer.materialize")target=&output->canonical_link_type_transfer_materialize_ms;
+            if(target){if(*target<0)*target=0;*target+=duration_ms;}
+        }
+    };
+    struct ClosureMapPhases final {
+        double plan_validation_ms=-1;
+        double binding_validation_ms=-1;
+        double candidate_closure_plans_ms=-1;
+        double candidate_site_admission_ms=-1;
+        double candidate_caller_index_ms=-1;
+        double original_site_materialization_ms=-1;
+        double source_target_index_ms=-1;
+        double owner_pinning_ms=-1;
+        double site_matching_ms=-1;
+    };
+private:
+    struct DerivationTimer final {
+        using Clock=std::chrono::steady_clock;
+        double* output=nullptr;
+        Clock::time_point started{};
+        explicit DerivationTimer(double* value) noexcept
+            :output(value),started(output?Clock::now():Clock::time_point{}) {}
+        ~DerivationTimer(){
+            if(output)*output=std::chrono::duration<double,std::milli>(Clock::now()-started).count();
+        }
+    };
     // The publication lease permits only atomic reads. A plan identity is
     // insufficient if a deferred body has committed without retiring that
     // plan yet; require the exact certificate body as well.
@@ -25,6 +124,28 @@ class CheckedOptimizedGeneration final {
            !owner.is_current_function_plan(function,plan))return false;
         const auto body=std::atomic_load_explicit(&owner.functions_[function].certificate->body,std::memory_order_acquire);
         return body && plan->body_owner.get()==body.get();
+    }
+    [[nodiscard]] static bool source_materialization_matches_private_job(
+        const CheckedComponentProgram& component,std::uint32_t function,
+        const CheckedFunctionTables* expected) {
+        if(!expected || !component.source())return false;
+        const CheckedSourceProgram* leaf=component.source().get();
+        auto local=function;
+        if(!leaf->lowering_context()){
+            if(const auto location=leaf->locate_storage_function(function)){
+                leaf=location->source->program.get();local=location->local;
+            }
+        }
+        const auto& base=leaf->source_unit_base();
+        if(!base || local>=base->deferred.size() || !base->deferred[local])return false;
+        try {
+            const auto materialized=leaf->published_materialization(local);
+            if(materialized.body.get()!=expected || !materialized.origin)return false;
+            const auto job=leaf->published_private_body_result(local);
+            return job && materialized.origin->matches(*job);
+        } catch (...) {
+            return false;
+        }
     }
 public:
     // Native function values encode a host ordinal and are validated against
@@ -62,7 +183,7 @@ public:
             left.global_bindings_.size() != left.globals_.size() ||
             right.global_bindings_.size() != right.globals_.size() ||
             left.global_bindings_ != right.global_bindings_ ||
-            original.source()->global_types_snapshot() != candidate.source()->global_types_snapshot()) {
+            !original.source()->same_global_types(*candidate.source())) {
             error = "optimized generation has different or unauthenticated global bindings";
             return false;
         }
@@ -90,7 +211,7 @@ public:
         const auto right = candidate.functions();
         if (!original.source() || !candidate.source() || left.size() != right.size() ||
             original.source()->entry_function() != candidate.source()->entry_function() ||
-            original.source()->initializers_snapshot() != candidate.source()->initializers_snapshot()) {
+            !std::ranges::equal(original.source()->initializers_view(), candidate.source()->initializers_view())) {
             error = "optimized generation has different function routing";
             return false;
         }
@@ -150,6 +271,7 @@ public:
     };
     class ClosureMap final {
         friend class CheckedOptimizedGeneration;
+        static constexpr std::size_t no_original_site=std::numeric_limits<std::size_t>::max();
         // Declared first so the resource survives all retained owners and
         // vectors, including while old frames pin this proof.
         std::shared_ptr<ComponentCandidateMemory> memory_;
@@ -157,14 +279,13 @@ public:
         std::pmr::vector<std::size_t> original_sites_;
         std::pmr::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>> candidate_plans_;
         std::pmr::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>> original_plans_;
-        std::pmr::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>> function_plans_;
-        std::pmr::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>> original_function_plans_;
+        std::uint64_t original_plan_epoch_=UINT64_MAX,candidate_plan_epoch_=UINT64_MAX;
+        std::size_t original_site_count_=0,candidate_site_count_=0;
         explicit ClosureMap(std::shared_ptr<ComponentCandidateMemory> memory)
-            :memory_(std::move(memory)),original_sites_(memory_ ? memory_.get() : std::pmr::new_delete_resource()),
+            :memory_(std::move(memory)),
+             original_sites_(memory_ ? memory_.get() : std::pmr::new_delete_resource()),
              candidate_plans_(memory_ ? memory_.get() : std::pmr::new_delete_resource()),
-             original_plans_(memory_ ? memory_.get() : std::pmr::new_delete_resource()),
-             function_plans_(memory_ ? memory_.get() : std::pmr::new_delete_resource()),
-             original_function_plans_(memory_ ? memory_.get() : std::pmr::new_delete_resource()) {}
+             original_plans_(memory_ ? memory_.get() : std::pmr::new_delete_resource()) {}
         [[nodiscard]] static std::shared_ptr<ClosureMap> create(
             std::shared_ptr<ComponentCandidateMemory> memory) {
             void* storage = memory
@@ -186,42 +307,64 @@ public:
             const CheckedComponentProgram& candidate,std::size_t site,
             const CheckedComponentProgram::FunctionPlan& plan) const noexcept {
             if(candidate_.get()!=&candidate || site>=original_sites_.size() ||
-                site>=candidate_plans_.size() || candidate_plans_[site].get()!=&plan) return {};
+                site>=candidate_plans_.size() || candidate_plans_[site].get()!=&plan ||
+                original_sites_[site]==no_original_site) return {};
             return original_sites_[site];
         }
         [[nodiscard]] const CheckedComponentProgram* original() const noexcept {return original_.get();}
         [[nodiscard]] const CheckedComponentProgram* candidate() const noexcept {return candidate_.get();}
+        [[nodiscard]] std::uint64_t original_plan_invalidation_epoch() const noexcept {
+            return original_plan_epoch_;
+        }
         [[nodiscard]] std::shared_ptr<const CheckedComponentProgram::FunctionPlan> function_plan(
             const CheckedComponentProgram& candidate,std::uint32_t function) const noexcept {
-            if(candidate_.get()!=&candidate || function>=function_plans_.size())return {};
-            return function_plans_[function];
+            if(candidate_.get()!=&candidate || function>=candidate_->functions().size())return {};
+            try {
+                std::string error;
+                auto plan=candidate.function_plan(function,error);
+                return authorizes_function_plan(candidate,function,plan.get()) ? plan :
+                    std::shared_ptr<const CheckedComponentProgram::FunctionPlan>{};
+            } catch (...) { return {}; }
         }
         [[nodiscard]] bool authorizes_function_plan(const CheckedComponentProgram& candidate,
             std::uint32_t function,const CheckedComponentProgram::FunctionPlan* plan) const noexcept {
-            return plan && function_plan(candidate,function).get()==plan;
-        }
-        [[nodiscard]] std::shared_ptr<const CheckedComponentProgram::FunctionPlan> original_function_plan(
-            const CheckedComponentProgram& original,std::uint32_t function) const noexcept {
-            if(original_.get()!=&original || function>=original_function_plans_.size())return {};
-            return original_function_plans_[function];
+            return candidate_.get()==&candidate && plan && function<candidate_->functions().size() &&
+                current_plan_and_body(candidate,function,plan);
         }
         // This is only a snapshot check. Publication must synchronize it
         // with invalidation; existing frames may still use their pinned plan.
-        [[nodiscard]] bool current() const noexcept {
-            if(original_sites_.size()!=candidate_plans_.size() || original_sites_.size()!=original_plans_.size())return false;
-            if(original_function_plans_.size()!=original_->functions().size())return false;
-            for(std::size_t i=0;i<original_function_plans_.size();++i)
-                if(!current_plan_and_body(*original_,static_cast<std::uint32_t>(i),original_function_plans_[i].get()))return false;
-            for(std::size_t i=0;i<function_plans_.size();++i)
-                if(!current_plan_and_body(*candidate_,static_cast<std::uint32_t>(i),function_plans_[i].get()))return false;
+        [[nodiscard]] bool current_exact() const noexcept {
+            if(original_sites_.size()!=candidate_plans_.size() || original_sites_.size()!=original_plans_.size() ||
+               candidate_plans_.size()!=candidate_site_count_)return false;
+            if(original_->closure_sites().size()!=original_site_count_ ||
+               candidate_->closure_sites().size()!=candidate_site_count_)return false;
             for(std::size_t i=0;i<original_sites_.size();++i){
-                if(i>=candidate_->closure_sites().size() || original_sites_[i]>=original_->closure_sites().size())return false;
-                const auto& target=candidate_->closure_sites()[i];const auto& source=original_->closure_sites()[original_sites_[i]];
-                if(!candidate_->is_current_function_plan(target.caller,candidate_plans_[i].get()) ||
-                   !original_->is_current_function_plan(source.caller,original_plans_[i].get()))return false;
+                if(i>=candidate_->closure_sites().size() || !candidate_plans_[i])return false;
+                const auto& target=candidate_->closure_sites()[i];
+                const auto* target_plan=candidate_plans_[i].get();
+                if(!candidate_->is_current_function_plan(target.caller,target_plan) ||
+                   !current_plan_and_body(*candidate_,target.caller,target_plan) || !target_plan->body_owner)return false;
+                const bool active=target.instruction<target_plan->body_owner->instructions.size() &&
+                    target_plan->body_owner->instructions[target.instruction].opcode==VJ_CPP_OPCODE_MAKE_CLOSURE;
+                if(original_sites_[i]==no_original_site){
+                    if(original_plans_[i] || active)return false;
+                    continue;
+                }
+                if(original_sites_[i]>=original_->closure_sites().size() || !original_plans_[i])return false;
+                const auto& source=original_->closure_sites()[original_sites_[i]];
+                if(!active || !original_->is_current_function_plan(source.caller,original_plans_[i].get()) ||
+                   !current_plan_and_body(*original_,source.caller,original_plans_[i].get()))return false;
             }
             return true;
         }
+        [[nodiscard]] bool unchanged() const noexcept {
+            return original_plan_epoch_!=UINT64_MAX && candidate_plan_epoch_!=UINT64_MAX &&
+                original_->candidate_plan_invalidation_epoch()==original_plan_epoch_ &&
+                candidate_->candidate_plan_invalidation_epoch()==candidate_plan_epoch_ &&
+                original_->closure_sites().size()==original_site_count_ &&
+                candidate_->closure_sites().size()==candidate_site_count_;
+        }
+        [[nodiscard]] bool current() const noexcept { return unchanged() && current_exact(); }
     };
     // Short owner-side commit guard. It protects only exact plan identities;
     // host/module authentication, cancellation and scheduler publication are
@@ -236,6 +379,7 @@ public:
              original_lock_(map_->original()->generation_publication_mutex_,std::defer_lock),
              candidate_lock_(map_->candidate()->generation_publication_mutex_,std::defer_lock) {}
     public:
+        PlanPublicationLease(PlanPublicationLease&&) noexcept = default;
         PlanPublicationLease(const PlanPublicationLease&)=delete;
         PlanPublicationLease& operator=(const PlanPublicationLease&)=delete;
         ~PlanPublicationLease(){
@@ -243,15 +387,17 @@ public:
             if(thread_!=std::this_thread::get_id())std::terminate();
         }
     };
-    [[nodiscard]] static std::unique_ptr<PlanPublicationLease> acquire_plan_publication_lease(
-        std::shared_ptr<const ClosureMap> map,std::string& error) {
+    [[nodiscard]] static std::optional<PlanPublicationLease> acquire_plan_publication_lease(
+        std::shared_ptr<const ClosureMap> map,std::string& error,bool admission=false) {
         error.clear();
         if(!map || !map->original_ || !map->candidate_ || map->original_==map->candidate_) {
             error="publication lease requires distinct checked owners";return {};
         }
-        auto lease=std::unique_ptr<PlanPublicationLease>(new PlanPublicationLease(std::move(map)));
+        auto lease=std::optional<PlanPublicationLease>{PlanPublicationLease(std::move(map))};
         std::lock(lease->original_lock_,lease->candidate_lock_);
-        if(!lease->map_->current()) {error="publication lease requires current plans";return {};}
+        if(!(admission ? lease->map_->unchanged() : lease->map_->current())) {
+            error="publication lease requires current plans";return {};
+        }
         return lease;
     }
     // Build away from the runtime thread. This validates creation-site
@@ -259,8 +405,8 @@ public:
     [[nodiscard]] static std::shared_ptr<const ClosureMap> prepare_closure_map(
         std::shared_ptr<const CheckedComponentProgram> original,
         std::shared_ptr<const CheckedComponentProgram> candidate,std::string& error,
-        std::stop_token cancellation={},
-        std::shared_ptr<ComponentCandidateMemory> memory={}) {
+        ComponentCandidateCancellation cancellation={},
+        std::shared_ptr<ComponentCandidateMemory> memory={},ClosureMapPhases* phases=nullptr) {
         error.clear();
         if(!original || !candidate || original->shapes().get()!=candidate->shapes().get()) {
             error="candidate closure map requires the original value authority";return {};
@@ -271,48 +417,151 @@ public:
         }
         if(cancellation.stop_requested()){error="candidate closure map cancelled";return {};}
         const auto cancelled=[&]{return cancellation.stop_requested();};
-        if(!identical_function_bindings(*original,*candidate,error) ||
-           !original->ensure_all_function_plans(error,cancelled) || !candidate->ensure_all_function_plans(error,cancelled) ||
-           !original->ensure_all_call_sites(error,cancelled) || !candidate->ensure_all_call_sites(error,cancelled))return {};
+        {
+            DerivationTimer timer(phases?&phases->plan_validation_ms:nullptr);
+            {
+                DerivationTimer binding_timer(phases?&phases->binding_validation_ms:nullptr);
+                if(!identical_function_bindings(*original,*candidate,error))return {};
+            }
+        }
+        const auto materialize_closures=[&](const CheckedComponentProgram& program,
+            std::span<const std::uint32_t> callers,
+            const std::shared_ptr<ComponentCandidateMemory>& allocation_memory) {
+            for(const auto caller:callers){
+                if(cancelled()){error="candidate closure map cancelled";return false;}
+                if(caller>=program.functions_.size()){
+                    error="candidate closure caller is outside its function bindings";return false;
+                }
+                const auto plan=program.function_plan(caller,error,allocation_memory);
+                if(!plan)return false;
+                if(!plan->body_owner){error="candidate closure map has no admitted closure body";return false;}
+                for(std::uint32_t instruction=0;instruction<plan->body_owner->instructions.size();++instruction){
+                    if(plan->body_owner->instructions[instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE)continue;
+                    if(instruction>=plan->site_indices.size() || plan->site_indices[instruction]==UINT32_MAX){
+                        error="candidate closure opcode has no admitted site index";return false;
+                    }
+                    if(cancelled()){error="candidate closure map cancelled";return false;}
+                    if(!program.ensure_call_site(caller,instruction,error,allocation_memory))return false;
+                }
+            }
+            return true;
+        };
+        auto* resource=memory ? static_cast<std::pmr::memory_resource*>(memory.get()) : std::pmr::new_delete_resource();
+        std::pmr::vector<std::uint32_t> candidate_callers{resource};
+        {
+            DerivationTimer timer(phases?&phases->candidate_caller_index_ms:nullptr);
+            for(const auto& site:candidate->closure_sites()){
+                if(cancelled()){error="candidate closure map cancelled";return {};}
+                if(site.caller>=candidate->functions_.size()){
+                    error="candidate closure caller is outside its function bindings";return {};
+                }
+                candidate_callers.push_back(site.caller);
+            }
+            std::ranges::sort(candidate_callers);
+            candidate_callers.erase(std::unique(candidate_callers.begin(),candidate_callers.end()),candidate_callers.end());
+        }
+        {
+            DerivationTimer timer(phases?&phases->candidate_closure_plans_ms:nullptr);
+            for(const auto caller:candidate_callers){
+                if(cancelled()){error="candidate closure map cancelled";return {};}
+                const auto plan=candidate->function_plan(caller,error,candidate->candidate_memory_owner());
+                if(!plan)return {};
+                if(!plan->body_owner){error="candidate closure map has no admitted closure body";return {};}
+                for(std::uint32_t instruction=0;instruction<plan->body_owner->instructions.size();++instruction){
+                    if(plan->body_owner->instructions[instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE)continue;
+                    if(instruction>=plan->site_indices.size() || plan->site_indices[instruction]==UINT32_MAX){
+                        error="candidate closure opcode has no admitted site index";return {};
+                    }
+                    const auto index=plan->site_indices[instruction];
+                    if(index>=candidate->closure_sites().size()){
+                        error="candidate closure site index is outside its catalogue";return {};
+                    }
+                    {
+                        DerivationTimer site_timer(phases?&phases->candidate_site_admission_ms:nullptr);
+                        if(!candidate->ensure_call_site(caller,instruction,error,
+                                candidate->candidate_memory_owner()))return {};
+                    }
+                    const auto& site=candidate->closure_sites()[index];
+                    if(site.caller!=caller || site.instruction!=instruction || !site.published ||
+                       !site.target_identity){
+                        error="candidate closure site was not admitted by its caller plan";return {};
+                    }
+                }
+            }
+        }
+        candidate_callers.clear();
+        for(std::size_t index=0;index<candidate->closure_sites().size();++index){
+            if(cancelled()){error="candidate closure map cancelled";return {};}
+            const auto& site=candidate->closure_sites()[index];
+            const auto plan=candidate->current_function_plan(site.caller);
+            if(!plan || !plan->body_owner || site.instruction>=plan->body_owner->instructions.size() ||
+               plan->body_owner->instructions[site.instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE)continue;
+            if(site.instruction>=plan->site_indices.size() || plan->site_indices[site.instruction]!=index){
+                error="candidate closure site differs from its admitted caller plan";return {};
+            }
+            if(!site.published || !site.target_identity){
+                error="candidate closure site was not admitted by its caller plan";return {};
+            }
+            candidate_callers.push_back(site.caller);
+        }
+        std::ranges::sort(candidate_callers);
+        candidate_callers.erase(std::unique(candidate_callers.begin(),candidate_callers.end()),candidate_callers.end());
+        // Original-generation lazy caches survive this map and later
+        // promotion attempts. Charge them to that generation's persistent
+        // promotion owner, not to the caller's scratch owner for this map.
+        // Candidate caches and the temporary closure index remain charged to
+        // the candidate-work owner passed by the caller.
+        const auto original_cache_memory=original->promotion_memory_owner();
+        {
+            DerivationTimer timer(phases?&phases->original_site_materialization_ms:nullptr);
+            if(!materialize_closures(*original,candidate_callers,original_cache_memory))return {};
+        }
         constexpr std::size_t maximum_sites=65536;
         const auto& source_sites=original->closure_sites();const auto& target_sites=candidate->closure_sites();
         if(source_sites.size()>maximum_sites || target_sites.size()>maximum_sites){error="candidate closure map exceeds site budget";return {};}
-        auto* resource=memory ? static_cast<std::pmr::memory_resource*>(memory.get()) : std::pmr::new_delete_resource();
         std::pmr::unordered_multimap<CheckedFunctionId,std::size_t,CheckedFunctionIdHash> by_target{resource};
-        by_target.reserve(source_sites.size());
-        for(std::size_t i=0;i<source_sites.size();++i){
-            if(cancellation.stop_requested()){error="candidate closure map cancelled";return {};}
-            const auto& site=source_sites[i];
-            if(!site.published || !site.target_identity){error="original closure site lacks checked identity";return {};}
-            by_target.emplace(*site.target_identity,i);
+        {
+            DerivationTimer timer(phases?&phases->source_target_index_ms:nullptr);
+            by_target.reserve(source_sites.size());
+            for(std::size_t i=0;i<source_sites.size();++i){
+                if(cancellation.stop_requested()){error="candidate closure map cancelled";return {};}
+                const auto& site=source_sites[i];
+                if(!std::binary_search(candidate_callers.begin(),candidate_callers.end(),site.caller))continue;
+                if(!site.published || !site.target_identity){error="original closure site lacks checked identity";return {};}
+                by_target.emplace(*site.target_identity,i);
+            }
         }
         // Keep the local resource owner alive until the temporary index is
         // destroyed, including if construction or a later reserve throws.
         auto result=ClosureMap::create(memory);
-        result->original_=std::move(original);result->candidate_=std::move(candidate);
-        result->original_function_plans_.reserve(result->original_->functions().size());
-        for(std::uint32_t function=0;function<result->original_->functions().size();++function){
-            if(cancellation.stop_requested()){error="candidate closure map cancelled";return {};}
-            auto plan=result->original_->function_plan(function,error);if(!plan)return {};
-            result->original_function_plans_.push_back(std::move(plan));
+        {
+            DerivationTimer timer(phases?&phases->owner_pinning_ms:nullptr);
+            result->original_=std::move(original);result->candidate_=std::move(candidate);
+            result->original_site_count_=result->original_->closure_sites().size();
+            result->candidate_site_count_=result->candidate_->closure_sites().size();
         }
-        result->function_plans_.reserve(result->candidate_->functions().size());
-        for(std::uint32_t function=0;function<result->candidate_->functions().size();++function){
-            if(cancellation.stop_requested()){error="candidate closure map cancelled";return {};}
-            auto plan=result->candidate_->function_plan(function,error);if(!plan)return {};
-            result->function_plans_.push_back(std::move(plan));
-        }
-        result->original_sites_.reserve(target_sites.size());result->candidate_plans_.reserve(target_sites.size());
-        result->original_plans_.reserve(target_sites.size());
+        result->original_sites_.assign(target_sites.size(),ClosureMap::no_original_site);
+        result->candidate_plans_.resize(target_sites.size());
+        result->original_plans_.resize(target_sites.size());
         std::size_t comparisons=0;
         constexpr std::size_t maximum_comparisons=1048576;
+        {
+        DerivationTimer timer(phases?&phases->site_matching_ms:nullptr);
         for(std::size_t i=0;i<target_sites.size();++i){
             if(cancellation.stop_requested()){error="candidate closure map cancelled";return {};}
             const auto& target=target_sites[i];
-            if(!target.published || !target.target_identity){error="candidate closure site lacks checked identity";return {};}
             auto plan=result->function_plan(*result->candidate_,target.caller);
-            if(!plan || target.instruction>=plan->closure_indices.size() || plan->closure_indices[target.instruction]!=i){
+            if(!plan || !plan->body_owner){error="candidate closure site has no admitted caller plan";return {};}
+            result->candidate_plans_[i]=plan;
+            if(target.instruction>=plan->body_owner->instructions.size() ||
+               plan->body_owner->instructions[target.instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE)continue;
+            if(target.instruction>=plan->site_indices.size() || plan->site_indices[target.instruction]!=i){
                 if(error.empty())error="candidate closure site differs from its pinned plan";return {};
+            }
+            if(!target.published || !target.target_identity){
+                error="candidate closure site lacks checked identity (index="+std::to_string(i)+
+                    ", caller="+std::to_string(target.caller)+", instruction="+
+                    std::to_string(target.instruction)+")";return {};
             }
             std::optional<std::size_t> match;
             const auto range=by_target.equal_range(*target.target_identity);
@@ -320,7 +569,7 @@ public:
                 if(++comparisons>maximum_comparisons){error="candidate closure map exceeds comparison budget";return {};}
                 if((comparisons&1023U)==0 && cancellation.stop_requested()){error="candidate closure map cancelled";return {};}
                 const auto& source=source_sites[it->second];
-                if(source.target!=target.target || source.signature!=target.signature ||
+                if(source.caller!=target.caller || source.target!=target.target || source.signature!=target.signature ||
                     source.payload_words!=target.payload_words || source.captures.size()!=target.captures.size())continue;
                 bool equal=true;
                 for(std::size_t c=0;c<source.captures.size();++c){
@@ -334,16 +583,26 @@ public:
             }
             if(!match){error="candidate closure site has no compatible original storage site";return {};}
             const auto& matched=source_sites[*match];
-            auto original_plan=result->original_->function_plan(matched.caller,error);
-            if(!original_plan || matched.instruction>=original_plan->closure_indices.size() ||
-                original_plan->closure_indices[matched.instruction]!=*match){
+            auto original_plan=result->original_->function_plan(
+                matched.caller,error,original_cache_memory);
+            if(!original_plan || !original_plan->body_owner || matched.instruction>=original_plan->site_indices.size() ||
+                original_plan->body_owner->instructions[matched.instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE ||
+                original_plan->site_indices[matched.instruction]!=*match){
                 if(error.empty())error="original closure site differs from its pinned plan";return {};
             }
-            result->original_sites_.push_back(*match);result->candidate_plans_.push_back(std::move(plan));
-            result->original_plans_.push_back(std::move(original_plan));
+            result->original_sites_[i]=*match;
+            result->original_plans_[i]=std::move(original_plan);
+        }
         }
         if(cancellation.stop_requested()){error="candidate closure map cancelled";return {};}
-        if(!result->current()){error="candidate closure map has a stale caller plan";return {};}
+        {
+            std::scoped_lock lock(result->original_->generation_publication_mutex_,
+                                  result->candidate_->generation_publication_mutex_);
+            if(!result->current_exact()){error="candidate closure map has a stale caller plan";return {};}
+            result->original_plan_epoch_=result->original_->candidate_plan_invalidation_epoch();
+            result->candidate_plan_epoch_=result->candidate_->candidate_plan_invalidation_epoch();
+            if(!result->unchanged()){error="candidate closure map generation exhausted";return {};}
+        }
         return result;
     }
     // This proof is a point-in-time compatibility result, not a publication
@@ -380,76 +639,150 @@ private:
     [[nodiscard]] static std::shared_ptr<const CheckedComponentProgram> derive_impl(
         const std::shared_ptr<const CheckedComponentProgram>& original,
         std::uint32_t max_words, std::string& error, bool share_values,
-        std::stop_token cancellation = {},
+        ComponentCandidateCancellation cancellation = {},
         std::size_t capture_wire_limit = std::numeric_limits<std::size_t>::max(),
         std::pmr::memory_resource* scratch = std::pmr::new_delete_resource(),
-        std::shared_ptr<ComponentCandidateMemory> retained_memory = {}) {
+        std::shared_ptr<ComponentCandidateMemory> retained_memory = {},
+        DerivationPhases* phases=nullptr) {
         error.clear();
         if (!original || !original->source() || !max_words) {
             error = "optimized generation requires an admitted component and a positive frame limit";
             return {};
         }
         const auto& source = original->source();
-        auto units = CheckedStorageUnitCapture::capture(*original, {}, error, share_values, cancellation,capture_wire_limit,scratch,retained_memory);
-        if (!units) return {};
-        if (cancellation.stop_requested()) { error = "optimized generation cancelled"; return {}; }
-        const auto primary = original->primary_package_unit()
-            ? std::optional{original->primary_package_unit()->identity()} : std::nullopt;
-        std::optional<CheckedSourceProgram::ExecutionOrder> order;
-        if (const auto& closure = original->linked_program()) {
-            const auto entry = closure->function_identity(source->entry_function());
-            if (!entry) {
-                error = "optimized generation entry has no logical owner";
-                return {};
-            }
-            order = CheckedSourceProgram::ExecutionOrder{*entry, {}};
-            for (const auto row : source->initializers_snapshot()) {
-                const auto identity = closure->function_identity(row);
-                if (!identity) {
-                    error = "optimized generation initializer has no logical owner";
+        const auto capture_and_link = [&]() -> std::shared_ptr<const CheckedSourceProgram> {
+            auto units = [&] {
+                DerivationTimer timer(phases?&phases->capture_ms:nullptr);
+                return CheckedStorageUnitCapture::capture(*original, {}, error, share_values,cancellation,
+                    capture_wire_limit,scratch,retained_memory,true,phases ? &phases->capture : nullptr);
+            }();
+            if (!units) return {};
+            if (cancellation.stop_requested()) { error = "optimized generation cancelled"; return {}; }
+            DerivationTimer timer(phases?&phases->canonical_link_ms:nullptr);
+            const auto primary = original->primary_package_unit()
+                ? std::optional{original->primary_package_unit()->identity()} : std::nullopt;
+            std::optional<CheckedSourceProgram::ExecutionOrder> order;
+            if (const auto& closure = original->linked_program()) {
+                const auto entry = closure->function_identity(source->entry_function());
+                if (!entry) {
+                    error = "optimized generation entry has no logical owner";
                     return {};
                 }
-                order->initializers.push_back(*identity);
+                order = CheckedSourceProgram::ExecutionOrder{*entry, {}, retained_memory};
+                for (const auto row : source->initializers_view()) {
+                    const auto identity = closure->function_identity(row);
+                    if (!identity) {
+                        error = "optimized generation initializer has no logical owner";
+                        return {};
+                    }
+                    order->initializers.push_back(*identity);
+                }
             }
+            const auto& initialization = source->module_initialization();
+            return CheckedStorageUnit::link(*units, error, primary, order ? &*order : nullptr,
+                initialization ? &initialization->graph() : nullptr,
+                initialization ? &initialization->root() : nullptr,
+                phases ? &DerivationPhases::record_canonical_link_phase : nullptr,phases,retained_memory);
+        };
+        std::shared_ptr<const CheckedSourceProgram> canonical;
+        const auto& source_metadata = source->linked_metadata();
+        const bool reuse_source = source->execution_admitted() && source_metadata &&
+            source_metadata->body_order().size() == source->functions().size();
+        if (reuse_source) {
+            // Promotion starts from this exact immutable, admitted source.
+            // Capturing a source without a retained unit catalog as raw units
+            // discards its admission certificates, then linking those same
+            // tables repeats full-closure admission. Optimized publication
+            // re-admits rewritten tables and rebuilds metadata from this owner.
+            canonical = source;
+            if (phases) phases->canonical_link_ms = 0;
+        } else {
+            canonical = capture_and_link();
         }
-        const auto& initialization = source->module_initialization();
-        auto canonical = CheckedStorageUnit::link(*units, error, primary, order ? &*order : nullptr,
-            initialization ? &initialization->graph() : nullptr,
-            initialization ? &initialization->root() : nullptr, nullptr, nullptr, retained_memory);
         if (!canonical) return {};
-        // The linked source retains its authenticated, deduplicated catalog.
-        // The capture vector no longer needs to pin duplicate unit owners.
-        units.reset();
         if (cancellation.stop_requested()) { error = "optimized generation cancelled"; return {}; }
-        auto canonical_component = CheckedComponentProgram::freeze(canonical, max_words, error);
-        if (!canonical_component || !canonical_component->materialize_all_bodies_for_artifact(error))
+        // Either the retained source or the captured/link-published source is
+        // already admitted. Republish still admits optimized tables; final
+        // freeze validates frame limits and runtime plans.
+        if (!canonical->execution_admitted()) {
+            error = "optimized generation canonical source is not admitted";
             return {};
-        // Materialization is synchronous and its authenticated source owners
-        // remain retained by canonical. Do not overlap the temporary
-        // component and its compiler workers with optimized republishing.
-        canonical_component.reset();
+        }
         if (cancellation.stop_requested()) { error = "optimized generation cancelled"; return {}; }
-        auto optimized = canonical->republish_optimized(error, nullptr,
-            [&] { return cancellation.stop_requested(); }, scratch);
+        const auto publish_candidate = [&]() -> std::shared_ptr<const CheckedComponentProgram> {
+        auto optimized = [&] {
+            DerivationTimer timer(phases?&phases->optimized_republish_ms:nullptr);
+            struct ProfileContext final {
+                DerivationPhases* phases;
+                bool optimized_publish_complete = false;
+            } context{phases};
+            CheckedSourceProgram::LoweringProfile profile;
+            if (phases) {
+                profile.context = &context;
+                profile.event = [](void* context, const char* phase, double duration_ms) noexcept {
+                    auto* state = static_cast<ProfileContext*>(context);
+                    auto* output = state->phases;
+                    if (!phase || !output) return;
+                    const std::string_view name{phase};
+                    if (name == "artifact.optimized.publish-pass") {
+                        output->optimized_publish_pass_ms = duration_ms;
+                        state->optimized_publish_complete = true;
+                    } else if (name == "artifact.optimized.initial-admission")
+                        output->optimized_initial_admission_ms = duration_ms;
+                    else if (name == "artifact.optimized.rewrite-pass")
+                        output->optimized_rewrite_pass_ms = duration_ms;
+                    else if (name == "cpp.admission.optimized-recheck")
+                        output->optimized_recheck_ms = duration_ms;
+                    else if (name == "artifact.optimized.metadata-rebuild")
+                        output->optimized_metadata_rebuild_ms = duration_ms;
+                    else if (name == "artifact.optimized.baseline-republish")
+                        output->optimized_baseline_republish_ms = duration_ms;
+                    else if (!state->optimized_publish_complete && name == "cpp.admission.metadata-host")
+                        output->optimized_recheck_metadata_host_ms = duration_ms;
+                    else if (!state->optimized_publish_complete && name == "cpp.admission.functions")
+                        output->optimized_recheck_functions_ms = duration_ms;
+                    else if (!state->optimized_publish_complete && name == "cpp.admission.capture-layout")
+                        output->optimized_recheck_capture_layout_ms = duration_ms;
+                    else if (!state->optimized_publish_complete && name == "cpp.admission.bodies")
+                        output->optimized_recheck_bodies_ms = duration_ms;
+                    else if (!state->optimized_publish_complete && name == "cpp.admission.anchors")
+                        output->optimized_recheck_anchors_ms = duration_ms;
+                    else if (!state->optimized_publish_complete && name == "cpp.admission.aggregate-host")
+                        output->optimized_recheck_aggregate_host_ms = duration_ms;
+                    else if (!state->optimized_publish_complete && name == "cpp.admission.type-transfer")
+                        output->optimized_recheck_type_transfer_ms = duration_ms;
+                };
+            }
+            return canonical->republish_optimized(error, phases ? &profile : nullptr,
+                [&] { return cancellation.stop_requested(); }, scratch, retained_memory);
+        }();
         if (!optimized) return {};
         // Optimized publication retains its own tables and shared authorities.
         // Do not overlap the temporary canonical tables with component freeze.
         canonical.reset();
         if (cancellation.stop_requested()) { error = "optimized generation cancelled"; return {}; }
-        auto result = share_values
-            ? CheckedComponentProgram::freeze_shared_values(
-                std::move(optimized), max_words, original->shapes(), error, retained_memory)
-            : CheckedComponentProgram::freeze(std::move(optimized), max_words, error);
+        auto result = [&] {
+            DerivationTimer timer(phases?&phases->freeze_ms:nullptr);
+            return share_values
+                ? CheckedComponentProgram::freeze_shared_values(
+                    std::move(optimized), max_words, *original->source(),
+                    original->shapes(), error, retained_memory)
+                : CheckedComponentProgram::freeze(std::move(optimized), max_words, error);
+        }();
         if (cancellation.stop_requested()) { error = "optimized generation cancelled"; return {}; }
         // Reject physically incompatible routes before a shared-runtime
         // candidate escapes. These checks are necessary, not a publication
         // certificate: mutable closure authority and all runtime owners must
         // be revalidated at the eventual admission boundary.
-        if (share_values && result &&
-            (!identical_function_bindings(*original, *result, error) ||
-             !identical_global_bindings(*original, *result, error) ||
-             !identical_host_catalogs(*original, *result, error))) return {};
+        if (share_values && result) {
+            DerivationTimer timer(phases?&phases->binding_validation_ms:nullptr);
+            if(!identical_function_bindings(*original, *result, error) ||
+               !identical_global_bindings(*original, *result, error) ||
+               !identical_host_catalogs(*original, *result, error))return {};
+        }
         return result;
+        };
+        return publish_candidate();
     }
 public:
     [[nodiscard]] static std::shared_ptr<const CheckedComponentProgram> derive(
@@ -462,22 +795,22 @@ public:
     // admission, frame ownership and publication still require separate proof.
     [[nodiscard]] static std::shared_ptr<const CheckedComponentProgram> derive_for_shared_runtime(
         const std::shared_ptr<const CheckedComponentProgram>& original,
-        std::uint32_t max_words, std::string& error, std::stop_token cancellation = {}) {
+        std::uint32_t max_words, std::string& error, ComponentCandidateCancellation cancellation = {}) {
         return derive_impl(original, max_words, error, true, cancellation);
     }
 
     // A publisher must not accept an arbitrary compatible component as proof
     // that optimization preserved the original bodies. This opaque result
-    // binds a real derivation to the original plans observed before capture.
+    // binds a real derivation to the original immutable bodies observed before
+    // capture; materializing execution plans is not part of that proof.
     class DerivedCandidate final {
         friend class CheckedOptimizedGeneration;
         std::shared_ptr<ComponentCandidateMemory> memory_;
         std::shared_ptr<const CheckedComponentProgram> original_,candidate_;
-        std::pmr::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>> original_plans_;
         std::pmr::vector<std::shared_ptr<const CheckedFunctionTables>> original_source_bodies_;
+        std::uint64_t original_plan_epoch_=UINT64_MAX;
         explicit DerivedCandidate(std::shared_ptr<ComponentCandidateMemory> memory)
             :memory_(std::move(memory)),
-             original_plans_(memory_ ? memory_.get() : std::pmr::new_delete_resource()),
              original_source_bodies_(memory_ ? memory_.get() : std::pmr::new_delete_resource()) {}
         [[nodiscard]] static std::shared_ptr<DerivedCandidate> create(
             std::shared_ptr<ComponentCandidateMemory> memory) {
@@ -497,72 +830,94 @@ public:
         [[nodiscard]] const std::shared_ptr<const CheckedComponentProgram>& program() const noexcept {return candidate_;}
         [[nodiscard]] bool matches(const ClosureMap& map) const noexcept {
             if(!original_ || !candidate_ || map.original()!=original_.get() || map.candidate()!=candidate_.get() ||
-               original_plans_.size()!=original_->functions().size() ||
-               original_source_bodies_.size()!=original_plans_.size())return false;
-            for(std::size_t i=0;i<original_plans_.size();++i){
+               original_source_bodies_.size()!=original_->functions().size() ||
+               original_plan_epoch_==UINT64_MAX ||
+               original_->candidate_plan_invalidation_epoch()!=original_plan_epoch_ ||
+               map.original_plan_invalidation_epoch()!=original_plan_epoch_ || !map.current())return false;
+            for(std::size_t i=0;i<original_source_bodies_.size();++i){
                 const auto& certificate=original_->functions_[i].certificate;
-                if(!certificate || map.original_function_plan(*original_,static_cast<std::uint32_t>(i)).get()!=original_plans_[i].get() ||
-                   std::atomic_load_explicit(&certificate->source_body,std::memory_order_acquire).get()!=original_source_bodies_[i].get())return false;
+                if(!certificate)return false;
+                const auto current=std::atomic_load_explicit(&certificate->source_body,std::memory_order_acquire);
+                if(current.get()==original_source_bodies_[i].get())continue;
+                if(original_source_bodies_[i] || !current ||
+                   !source_materialization_matches_private_job(*original_,static_cast<std::uint32_t>(i),current.get()))return false;
             }
             return true;
         }
     };
     [[nodiscard]] static std::shared_ptr<const DerivedCandidate> prepare_derived_candidate(
         std::shared_ptr<const CheckedComponentProgram> original,std::uint32_t max_words,
-        std::string& error,std::stop_token cancellation={},
-        std::shared_ptr<ComponentCandidateMemory> memory={}) {
+        std::string& error,ComponentCandidateCancellation cancellation={},
+        std::shared_ptr<ComponentCandidateMemory> memory={},DerivationPhases* phases=nullptr) {
         error.clear();
         if(!original || cancellation.stop_requested()){error="optimized candidate cancelled or missing original";return {};}
         if(original->functions().size()>65536){error="optimized candidate exceeds function budget";return {};}
-        if(!original->ensure_all_function_plans(error,[&]{return cancellation.stop_requested();}))return {};
         auto proof=DerivedCandidate::create(std::move(memory));
         proof->original_=std::move(original);
-        proof->original_plans_.reserve(proof->original_->functions().size());
-        proof->original_source_bodies_.reserve(proof->original_->functions().size());
-        for(std::uint32_t i=0;i<proof->original_->functions().size();++i){
-            if(cancellation.stop_requested()){error="optimized candidate cancelled";return {};}
-            auto plan=proof->original_->function_plan(i,error);if(!plan)return {};
-            const auto& certificate=proof->original_->functions_[i].certificate;
-            const auto source=proof->original_->source()->published_materialization(i);
-            if(!certificate || !source.body ||
-               std::atomic_load_explicit(&certificate->source_body,std::memory_order_acquire).get()!=source.body.get()){
-                error="optimized candidate source body differs from its admitted component";return {};
-            }
-            // Deferred capture must consume the same immutable private job
-            // that produced the component's source publication. Linked rows
-            // resolve through their retained leaf owner and local identity.
-            const CheckedSourceProgram* leaf=proof->original_->source().get();
-            auto local=i;
-            if(!leaf->lowering_context()){
-                if(const auto location=leaf->locate_storage_function(i)){
-                    leaf=location->source->program.get();local=location->local;
-                }
-            }
-            const auto& base=leaf->source_unit_base();
-            if(base && local>=base->deferred.size()){
-                error="optimized candidate source function is outside its body owner";return {};
-            }
-            if(base && local<base->deferred.size() && base->deferred[local]){
-                const auto job=leaf->published_private_body_result(local);
-                if(!source.origin || !job || !source.origin->matches(*job)){
-                    error="optimized candidate deferred body lacks matching compiler origin";return {};
-                }
-            }
-            proof->original_plans_.push_back(std::move(plan));
-            proof->original_source_bodies_.push_back(source.body);
+        const auto original_plan_epoch=proof->original_->candidate_plan_invalidation_epoch();
+        if(original_plan_epoch==UINT64_MAX){
+            error="optimized candidate original plan generation is exhausted";return {};
         }
-        // This bounds aggregate checked-unit transport, not all temporary or
-        // retained allocations. Automatic promotion still needs a separate
-        // allocation-accounted memory budget before it can be enabled.
+        {
+            DerivationTimer timer(phases?&phases->source_validation_ms:nullptr);
+            proof->original_source_bodies_.reserve(proof->original_->functions().size());
+            for(std::uint32_t i=0;i<proof->original_->functions().size();++i){
+                if(cancellation.stop_requested()){error="optimized candidate cancelled";return {};}
+                const auto& certificate=proof->original_->functions_[i].certificate;
+                auto source=proof->original_->source()->published_materialization(i);
+                auto source_body=certificate
+                    ? std::atomic_load_explicit(&certificate->source_body,std::memory_order_acquire)
+                    : std::shared_ptr<const CheckedFunctionTables>{};
+                if(!certificate || (source.body && source.body.get()!=source_body.get())){
+                    error="optimized candidate source body differs from its admitted component";return {};
+                }
+                // Deferred capture must consume the same immutable private job
+                // that produced the component's source publication. Linked rows
+                // resolve through their retained leaf owner and local identity.
+                const CheckedSourceProgram* leaf=proof->original_->source().get();
+                auto local=i;
+                if(!leaf->lowering_context()){
+                    if(const auto location=leaf->locate_storage_function(i)){
+                        leaf=location->source->program.get();local=location->local;
+                    }
+                }
+                const auto& base=leaf->source_unit_base();
+                if(base && local>=base->deferred.size()){
+                    error="optimized candidate source function is outside its body owner";return {};
+                }
+                if(base && local<base->deferred.size() && base->deferred[local] && source.body){
+                    const auto job=leaf->published_private_body_result(local);
+                    if(!source.origin || !job || !source.origin->matches(*job)){
+                        error="optimized candidate deferred body lacks matching compiler origin";return {};
+                    }
+                }
+                proof->original_source_bodies_.push_back(std::move(source_body));
+            }
+        }
+        // This separately bounds aggregate checked-unit transport. Automatic
+        // promotion routes retained and scratch allocations through the owner
+        // supplied below; its counters exclude allocator overhead and
+        // unregistered platform allocations.
         constexpr std::size_t maximum_capture_wire_bytes=64U*1024U*1024U;
         proof->candidate_=derive_impl(proof->original_,max_words,error,true,cancellation,maximum_capture_wire_bytes,
-            proof->memory_ ? proof->memory_.get() : std::pmr::new_delete_resource(), proof->memory_);
+            proof->memory_ ? proof->memory_.get() : std::pmr::new_delete_resource(), proof->memory_,phases);
         if(!proof->candidate_)return {};
-        for(std::uint32_t i=0;i<proof->original_plans_.size();++i)
-            if(!current_plan_and_body(*proof->original_,i,proof->original_plans_[i].get()) ||
-               std::atomic_load_explicit(&proof->original_->functions_[i].certificate->source_body,std::memory_order_acquire).get()!=proof->original_source_bodies_[i].get()){
-                error="optimized candidate original plans changed during derivation";return {};
+        {
+            DerivationTimer timer(phases?&phases->final_source_validation_ms:nullptr);
+            for(std::uint32_t i=0;i<proof->original_source_bodies_.size();++i){
+                const auto current=std::atomic_load_explicit(&proof->original_->functions_[i].certificate->source_body,
+                    std::memory_order_acquire);
+                if(current.get()!=proof->original_source_bodies_[i].get() &&
+                   (proof->original_source_bodies_[i] || !current ||
+                    !source_materialization_matches_private_job(*proof->original_,i,current.get()))){
+                    error="optimized candidate original source bodies changed during derivation";return {};
+                }
             }
+        }
+        if(proof->original_->candidate_plan_invalidation_epoch()!=original_plan_epoch){
+            error="optimized candidate original plans changed during derivation";return {};
+        }
+        proof->original_plan_epoch_=original_plan_epoch;
         return proof;
     }
 };

@@ -115,6 +115,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func queryDatabase(database: Database, sql: string, parameters: [SqlValue]) -> Task<[[SqlValue]]> { return _vjDbQuery(database, sql, parameters); }\n"
         "export func queryDatabaseSync(database: Database, sql: string, parameters: [SqlValue]) -> [[SqlValue]] { return _vjDbQuerySync(database, sql, parameters); }\n"
         "export func queryDatabaseOrNull(database: Database, sql: string, parameters: [SqlValue]) -> Task<[[SqlValue]]?> { return _vjDbQueryOrNull(database, sql, parameters); }\n"
+        "export func executeDatabaseBatchOrNull(database: Database, statements: [string], parameters: [[SqlValue]]) -> Task<int?> { return _vjDbExecuteBatchOrNull(database, statements, parameters); }\n"
         "export func executeDatabaseOrNull(database: Database, sql: string, parameters: [SqlValue]) -> Task<int?> { return _vjDbExecuteOrNull(database, sql, parameters); }\n"
         "export func executeDatabaseTransactionOrNull(transaction: Transaction, sql: string, parameters: [SqlValue]) -> Task<int?> { return _vjDbExecuteTransactionOrNull(transaction, sql, parameters); }\n"
         "export func executeDatabase(database: Database, sql: string, parameters: [SqlValue]) -> Task<int> { return _vjDbExecute(database, sql, parameters); }\n"
@@ -235,6 +236,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"queryDatabase", VJCompilerHostIdentity::DbQuery},
         {"queryDatabaseSync", VJCompilerHostIdentity::DbQuerySync},
         {"queryDatabaseOrNull", VJCompilerHostIdentity::DbQueryOrNull},
+        {"executeDatabaseBatchOrNull", VJCompilerHostIdentity::DbExecuteBatchOrNull},
         {"executeDatabaseOrNull", VJCompilerHostIdentity::DbExecuteOrNull},
         {"executeDatabaseTransactionOrNull", VJCompilerHostIdentity::DbExecuteTransactionOrNull},
         {"executeDatabase", VJCompilerHostIdentity::DbExecute},

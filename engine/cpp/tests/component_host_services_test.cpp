@@ -166,7 +166,8 @@ static void bcrypt_values() {
         auto task = service->submit(input, hash.data(), f.error); VJ_TEST_REQUIRE(task);
         f.finish(*service); f.result(*task, expected);
     }
-    for (auto invalid : {std::string(60, 'x'), std::string("$2b$03$") + std::string(53, '.'),
+    for (auto invalid : {std::string{}, std::string("short"), std::string(61, 'x'),
+                        std::string(60, 'x'), std::string("$2b$03$") + std::string(53, '.'),
                         std::string("$2b$17$") + std::string(53, '.'),
                         std::string("$2b$04$") + std::string(52, '.') + "!"}) {
         auto task = service->submit(password, invalid, f.error); VJ_TEST_REQUIRE(task);
@@ -174,7 +175,6 @@ static void bcrypt_values() {
     }
     VJ_TEST_REQUIRE(!service->submit(std::string(73, 'x'), hash.data(), f.error));
     VJ_TEST_REQUIRE(!service->submit(std::string("a\0b", 3), hash.data(), f.error));
-    VJ_TEST_REQUIRE(!service->submit(password, "short", f.error));
     // Job and detached-string admission failures precede Task publication.
     for (long allocation = 0; allocation < 3; ++allocation) {
         bool failed = false;

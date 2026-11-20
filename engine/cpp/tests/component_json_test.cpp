@@ -1,3 +1,7 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+
 #include "vj/component_json.hpp"
 #include "vj/json_value_host.hpp"
 #include <cassert>

@@ -613,6 +613,18 @@ bool module_loader_paths_share_cache_key(VJModuleLoader* loader, const char* lhs
         return true;
     }
 
+    auto* resolution_cache = loader
+        ? static_cast<VJModuleResolutionCache*>(loader->resolution_cache) : nullptr;
+    if (resolution_cache) {
+        std::lock_guard<std::mutex> lock(resolution_cache->mutex);
+        const auto left = resolution_cache->canonical_paths.find(lhs);
+        const auto right = resolution_cache->canonical_paths.find(rhs);
+        if (left != resolution_cache->canonical_paths.end() &&
+            right != resolution_cache->canonical_paths.end()) {
+            return left->second == right->second;
+        }
+    }
+
     char lhs_key[1024];
     char rhs_key[1024];
     if (loader &&

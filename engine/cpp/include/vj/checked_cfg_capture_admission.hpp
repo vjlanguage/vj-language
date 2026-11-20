@@ -2,6 +2,8 @@
 #define VJ_CHECKED_CFG_CAPTURE_ADMISSION_HPP
 
 #include "vj/checked_cfg_admission.hpp"
+#include <memory_resource>
+#include <unordered_set>
 
 namespace vj::engine::cpp {
 
@@ -11,7 +13,8 @@ namespace vj::engine::cpp {
 // Accessors cover function_count and return stable mutable Function references.
 template <typename FunctionAt>
 [[nodiscard]] bool admit_cfg_capture_layouts(std::size_t function_count,
-    std::size_t first_mutable, FunctionAt&& function_at, std::string& error) {
+    std::size_t first_mutable, FunctionAt&& function_at, std::string& error,
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource()) {
     error.clear();
     const auto fail = [&](const char* message) { error = message; return false; };
     if (first_mutable > function_count) return fail("checked capture tail is outside the catalogue");
@@ -25,8 +28,8 @@ template <typename FunctionAt>
                 }
                 Function& closure_function =
                     function_at(instruction.target_function);
-                std::vector<CaptureLayout> layout;
-                std::unordered_set<std::uint32_t> target_slots;
+                std::pmr::vector<CaptureLayout> layout{scratch};
+                std::pmr::unordered_set<std::uint32_t> target_slots{scratch};
                 for (const Parameter& parameter : closure_function.parameters) {
                     target_slots.insert(parameter.local_slot);
                 }
@@ -50,7 +53,7 @@ template <typename FunctionAt>
                     });
                 }
                 if (!closure_function.closure_code && instruction.target_function >= first_mutable) {
-                    closure_function.captures = layout;
+                    closure_function.captures.assign(layout.begin(), layout.end());
                     closure_function.closure_code = true;
                 } else if (!closure_function.closure_code || closure_function.captures.size() != layout.size() ||
                            !std::equal(closure_function.captures.begin(),

@@ -21,7 +21,10 @@ using namespace vj::engine::cpp;
 static CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
     CheckedTypeNode result; result.kind = kind; result.children.assign(children.begin(), children.end());
     if (kind == IR_TYPE_STRUCT)
-        for (std::size_t i = 0; i < result.children.size(); ++i) result.field_names.push_back("field" + std::to_string(i));
+        for (std::size_t i = 0; i < result.children.size(); ++i) {
+            const auto name = "field" + std::to_string(i);
+            result.field_names.emplace_back(name.data(), name.size());
+        }
     return result;
 }
 struct Domain {

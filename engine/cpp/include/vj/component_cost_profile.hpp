@@ -37,12 +37,53 @@ public:
         HttpInput, HttpOutput, Boundary, Database, Filesystem, Crypto, Scheduler, FrameExecution, BoundaryAdmission, FrameStorageExecution, NativeFrameExecution, CheckedLoopExecution,
         NativeKernel, NativeHost, NativeCall, Count };
     enum class RootedNativeTier : unsigned { Baseline, Jit, Optimized };
+    enum class CandidateEvent : unsigned { Submitted, Published, Failed };
+    enum class CandidateMemoryDisposition : unsigned { Published, Cancelled, Failed, ShutdownDiscarded, Count };
+    enum class CandidateDuration : unsigned {
+        OwnerSubmission, QueueWait, Derivation, ClosureMap, HostBindings, ModuleProof,
+        WorkerTotal, OwnerObservation, Publication, EndToEnd,
+        DerivationSourceValidation, DerivationCapture, DerivationCanonicalLink,
+        DerivationCanonicalLinkOwnerSelection, DerivationCanonicalLinkMetadata,
+        DerivationCanonicalLinkInitialization, DerivationCanonicalLinkRelocations,
+        DerivationCanonicalLinkPublication, DerivationCanonicalLinkClosure,
+        DerivationCanonicalLinkInitialAdmission, DerivationCanonicalLinkFunctionAdmission,
+        DerivationCanonicalLinkLinkedPublication, DerivationCanonicalLinkMetadataHost,
+        DerivationCanonicalLinkCaptureLayout, DerivationCanonicalLinkBodyAdmission,
+        DerivationCanonicalLinkAnchorAdmission, DerivationCanonicalLinkAggregateHost,
+        DerivationCanonicalLinkTypeTransfer, DerivationCanonicalLinkTypeTransferState,
+        DerivationCanonicalLinkTypeTransferSetup, DerivationCanonicalLinkTypeTransferConstraints,
+        DerivationCanonicalLinkTypeTransferResolution, DerivationCanonicalLinkTypeTransferMaterialize,
+        DerivationOptimizedRepublish, OptimizedPublishPass, OptimizedMetadataRebuild,
+        OptimizedInitialAdmission, OptimizedRewritePass, OptimizedRecheck,
+        OptimizedRecheckMetadataHost, OptimizedRecheckFunctions, OptimizedRecheckCaptureLayout,
+        OptimizedRecheckBodies, OptimizedRecheckAnchors, OptimizedRecheckAggregateHost,
+        OptimizedRecheckTypeTransfer,
+        OptimizedBaselineRepublish, DerivationFreeze, DerivationBindingValidation,
+        DerivationFinalSourceValidation, CaptureTableSnapshot, CaptureDeferredBodyRelocation,
+        CaptureUnitCreation, CaptureRetainedCatalogValidation, CaptureUnitWireEncode,
+        CaptureUnitOwnerValidation, ClosureMapPlanValidation, ClosureMapBindingValidation,
+        ClosureMapAllFunctionPlans, ClosureMapCandidateSiteAdmission,
+        ClosureMapCandidateCallerIndex, ClosureMapOriginalSiteMaterialization, ClosureMapSourceTargetIndex,
+        ClosureMapOwnerPinning, ClosureMapSiteMatching, Count
+    };
     using Clock=std::uint64_t(*)();
     struct Counter{std::uint64_t calls=0,cpu_ns=0,sampled_calls=0,sampled_inclusive_cpu_ns=0;};
     class Scope;
     class FunctionTurn;
 private:
     RequestTierLedger request_tiers_;
+    std::array<std::uint64_t,3> candidate_events_{};
+    struct DurationSummary { std::uint64_t samples=0; double total_ms=0,minimum_ms=0,maximum_ms=0; };
+    std::array<DurationSummary,static_cast<unsigned>(CandidateDuration::Count)> candidate_durations_{};
+    std::array<char,256> candidate_last_failure_{};
+    std::uint64_t candidate_memory_attempts_=0;
+    std::uint64_t candidate_memory_peak_reserved_bytes_=0;
+    std::uint64_t candidate_memory_owner_peak_reserved_bytes_=0;
+    std::uint64_t candidate_memory_owner_reserved_after_attempt_bytes_=0;
+    struct CandidateMemoryAfterAttemptSummary { std::uint64_t attempts=0, maximum_bytes=0; };
+    std::array<CandidateMemoryAfterAttemptSummary,
+        static_cast<unsigned>(CandidateMemoryDisposition::Count)> candidate_memory_after_attempt_by_disposition_{};
+    std::uint64_t candidate_memory_quota_bytes_=0;
     std::array<Counter,static_cast<unsigned>(Phase::Count)> counters_{};
     // Diagnostic-only owner attribution for the native call boundary.  The
     // aggregate NativeCall phase is inclusive and cannot identify which
@@ -54,6 +95,9 @@ private:
     // owned by the caller and includes admission/frame transfer work.
     std::vector<Counter> native_call_child_by_function_;
     std::array<std::uint64_t,256> host_calls_{};
+    struct CheckedHostCallCounter { std::uint64_t identity=UINT64_MAX,calls=0; };
+    std::array<CheckedHostCallCounter,256> checked_host_calls_{};
+    std::uint64_t checked_host_call_drops_=0;
     // Direct inline host effects need their own timing owner: unlike a
     // scheduler boundary, they complete inside the authenticated frame turn.
     // The final slot records a completed indirect host effect whose resolved
@@ -65,6 +109,15 @@ private:
     std::uint64_t native_runs_=0;
     std::array<std::uint64_t,3> rooted_native_entry_attempts_{};
     std::uint64_t native_trace_attempts_=0;
+    std::uint64_t trace_async_resume_observations_=0;
+    struct TraceAsyncResumeOwnerObservation {
+        std::uint64_t owner=0;
+        std::uint32_t function=UINT32_MAX;
+        std::uint64_t observations=0;
+    };
+    std::vector<TraceAsyncResumeOwnerObservation> trace_async_resume_owner_observations_;
+    std::uint64_t trace_async_resume_owner_attribution_drops_=0;
+    std::uint64_t trace_over_optimized_dispatch_selections_=0;
     std::uint64_t native_trace_completed_instructions_=0;
     std::uint64_t native_trace_exits_=0;
     // Trace exits retain the machine-level exit reason so a published trace
@@ -75,24 +128,33 @@ private:
     // attempts. A valid tier stream must keep both counters at zero.
     std::uint64_t native_trace_orphan_exits_=0;
     std::uint64_t native_trace_orphan_completions_=0;
+    std::uint64_t unattributed_trace_async_resume_observations_=0;
     std::uint64_t native_instructions_=0;
+    std::uint64_t native_opcode_attempts_=0;
+    std::array<std::uint64_t,4> native_opcode_attempts_by_tier_{};
+    std::uint64_t native_opcode_completions_=0;
+    std::array<std::uint64_t,4> native_opcode_completions_by_tier_{};
     // Per-function native attribution keeps the diagnostic aligned with the
     // tier owner. A global native-entry count cannot distinguish a hot
     // request handler from a fine-grained helper chain.
     std::array<std::uint64_t,16384> native_runs_by_function_{};
     std::array<std::uint64_t,16384> native_instructions_by_function_{};
+    std::array<std::uint64_t,16384> native_opcode_attempts_by_function_{};
+    std::array<std::uint64_t,16384> native_opcode_completions_by_function_{};
     std::uint64_t native_handoffs_=0;
     // A deoptimization is counted only when a published native activation
     // crosses back to the authenticated checked cursor.  Ordinary native
     // handoffs and eligibility misses remain separate counters.
     std::uint64_t deoptimizations_=0;
-    std::uint64_t checked_instructions_=0;
+    std::uint64_t checked_dispatch_steps_=0;
+    std::uint64_t checked_loop_steps_=0;
     // A checked attempt is one scheduler quantum that actually executes at
     // least one checked instruction. Keep it separate from instruction work:
     // a quantum can yield, call a host, or deopt without making those events
     // look like additional instructions.
     std::uint64_t checked_attempts_=0;
-    std::array<std::uint64_t,16384> checked_instructions_by_function_{};
+    std::array<std::uint64_t,16384> checked_dispatch_steps_by_function_{};
+    std::array<std::uint64_t,16384> checked_loop_steps_by_function_{};
     std::array<std::uint64_t,16384> checked_attempts_by_function_{};
     std::uint64_t native_host_calls_=0;
     std::uint64_t native_host_handoffs_=0;
@@ -100,6 +162,10 @@ private:
     std::uint64_t native_direct_calls_=0;
     std::uint64_t native_direct_completions_=0;
     std::uint64_t native_direct_fallbacks_=0;
+    std::uint64_t checked_native_call_fallbacks_=0;
+    std::array<std::uint64_t,
+        static_cast<std::size_t>(CheckedNativeCallFallbackReason::Count)>
+        checked_native_call_fallback_reasons_{};
     std::array<std::uint64_t,16384> native_direct_completion_targets_{};
     // Direct-call route counts are diagnostic only.  They distinguish the
     // immutable publication class from the later runtime capability result.
@@ -212,7 +278,21 @@ private:
     std::array<std::uint64_t,65536> native_host_handoff_identities_{};
     std::array<std::uint64_t,65536> native_direct_handoff_targets_{};
     // Diagnostic-only checked execution attribution by immutable opcode.
-    std::array<std::uint64_t,256> checked_instruction_opcodes_{};
+    std::array<std::uint64_t,256> checked_dispatch_opcode_counts_{};
+    struct CheckedDispatchOpcodeOwner {
+        std::uint64_t key=UINT64_MAX;
+        std::uint64_t count=0;
+    };
+    // Sparse, fixed-size cross-tab avoids a large function-by-opcode matrix
+    // while keeping the dispatch hot path allocation-free.
+    std::array<CheckedDispatchOpcodeOwner,4096> checked_dispatch_opcode_owners_{};
+    std::uint64_t checked_dispatch_opcode_owner_drops_=0;
+    struct CheckedNativeFallbackOwner {
+        std::uint64_t key=UINT64_MAX;
+        std::uint64_t count=0;
+    };
+    std::array<CheckedNativeFallbackOwner,4096> checked_native_fallback_owners_{};
+    std::uint64_t checked_native_fallback_owner_drops_=0;
     std::FILE* file_=nullptr;
     Clock clock_=nullptr;
     Scope* current_=nullptr;
@@ -226,10 +306,15 @@ private:
     std::vector<std::string> source_paths_;
     std::uint32_t entry_function_=UINT32_MAX;
     struct TierCounters {
-        std::array<std::uint64_t,3> attempts{}, instructions{}, borrowed_attempts{}, borrowed_instructions{};
+        std::array<std::uint64_t,3> attempts{}, instructions{}, completed_instructions{};
+        std::array<std::uint64_t,3> rooted_opcode_attempts{}, borrowed_attempts{}, borrowed_instructions{}, borrowed_opcode_attempts{}, borrowed_completed_instructions{};
         std::uint64_t trace_attempts=0, trace_instructions=0, trace_exits=0;
+        std::uint64_t trace_async_resume_observations=0;
+        std::uint64_t trace_over_optimized_dispatch_selections=0;
+        std::array<std::uint64_t,static_cast<unsigned>(ComponentTierPromotionEvent::Count)> promotion_events{};
     };
     std::vector<TierCounters> function_tiers_;
+    std::array<std::uint64_t,static_cast<unsigned>(ComponentTierPromotionEvent::Count)> unattributed_promotion_events_{};
     std::vector<Counter> functions_;
     std::vector<std::uint64_t> segments_;
     // Flat/self CPU attributed by the timed phase-scope tree. Unlike the
@@ -348,6 +433,16 @@ public:
     void record_host(std::uint32_t identity) noexcept {
         if (identity < host_calls_.size()) add(host_calls_[identity], 1);
     }
+    void record_checked_host(std::uint32_t module,std::uint32_t ordinal) noexcept {
+        const std::uint64_t identity=(static_cast<std::uint64_t>(module)<<32)|ordinal;
+        auto index=static_cast<std::size_t>((identity^(identity>>33)^(identity<<11))&255u);
+        for(std::size_t probes=0;probes<checked_host_calls_.size();++probes,index=(index+1)&255u){
+            auto& entry=checked_host_calls_[index];
+            if(entry.identity==identity){add(entry.calls,1);return;}
+            if(entry.identity==UINT64_MAX){entry.identity=identity;entry.calls=1;return;}
+        }
+        add(checked_host_call_drops_,1);
+    }
     void record_native_run(std::uint32_t function=UINT32_MAX) noexcept {
         add(native_runs_, 1);
         if(function<native_runs_by_function_.size()) add(native_runs_by_function_[function],1);
@@ -357,24 +452,114 @@ public:
         // includes an independent machine callee entered by a checked caller.
         add(rooted_native_entry_attempts_[static_cast<unsigned>(catalog)], 1);
         if(function<function_tiers_.size()) add(function_tiers_[function].attempts[static_cast<unsigned>(catalog)],1);
+        request_tiers_.record_tier_event(static_cast<unsigned>(catalog),false,true,0);
+    }
+    void record_trace_over_optimized_dispatch_selection(std::uint32_t function) noexcept {
+        // A checked cursor can have both promotions available. The dispatch
+        // owner deliberately selects the trace version in that case; retain
+        // this overlap as an attempt count so source/program profiles can
+        // quantify it without inferring from completed-opcode totals.
+        add(trace_over_optimized_dispatch_selections_,1);
+        if(function<function_tiers_.size())
+            add(function_tiers_[function].trace_over_optimized_dispatch_selections,1);
     }
     void record_rooted_native_instructions(RootedNativeTier catalog,std::uint64_t count,std::uint32_t function) noexcept {
         if(function<function_tiers_.size()) add(function_tiers_[function].instructions[static_cast<unsigned>(catalog)],count);
-        if(request_tiers_.active()) request_tiers_.record(function,static_cast<unsigned>(catalog),count);
+        if(request_tiers_.active())request_tiers_.record(function,static_cast<unsigned>(catalog),count);
+        request_tiers_.record_tier_event(static_cast<unsigned>(catalog),false,false,count);
     }
     // Inline machine segments on owned child frames share the rooted caller's
     // charged budget. These diagnostic views overlap; never add them to totals.
     void record_borrowed_native_entry(RootedNativeTier catalog,std::uint32_t function) noexcept {
         if(function<function_tiers_.size()) add(function_tiers_[function].borrowed_attempts[static_cast<unsigned>(catalog)],1);
+        request_tiers_.record_tier_event(static_cast<unsigned>(catalog),true,true,0);
     }
     void record_borrowed_native_instructions(RootedNativeTier catalog,std::uint64_t count,std::uint32_t function) noexcept {
         if(function<function_tiers_.size()) add(function_tiers_[function].borrowed_instructions[static_cast<unsigned>(catalog)],count);
-        if(request_tiers_.active()) request_tiers_.record(function,static_cast<unsigned>(catalog),count,true);
+        if(request_tiers_.active())request_tiers_.record(function,static_cast<unsigned>(catalog),count,true);
+        request_tiers_.record_tier_event(static_cast<unsigned>(catalog),true,false,count);
     }
     RequestTierLedger& request_tier_ledger() noexcept { return request_tiers_; }
+    void record_trace_async_resume_observation(std::uint32_t function,
+                                                std::uint64_t tier_owner=0) noexcept {
+        add(trace_async_resume_observations_,1);
+        if(function<function_tiers_.size())
+            add(function_tiers_[function].trace_async_resume_observations,1);
+        else add(unattributed_trace_async_resume_observations_,1);
+        for(auto& row:trace_async_resume_owner_observations_){
+            if(row.owner==tier_owner && row.function==function){add(row.observations,1);return;}
+        }
+        try { trace_async_resume_owner_observations_.push_back({tier_owner,function,1}); }
+        catch (...) { add(trace_async_resume_owner_attribution_drops_,1); }
+    }
+    void record_tier_promotion_event(ComponentTierPromotionEvent event,
+                                     std::uint32_t function=UINT32_MAX) noexcept {
+        request_tiers_.record_promotion_event(event);
+        const auto index=static_cast<unsigned>(event);
+        if(index>=static_cast<unsigned>(ComponentTierPromotionEvent::Count))return;
+        if(function<function_tiers_.size())add(function_tiers_[function].promotion_events[index],1);
+        else add(unattributed_promotion_events_[index],1);
+    }
+    void record_candidate_event(CandidateEvent event) noexcept {
+        add(candidate_events_[static_cast<unsigned>(event)],1);
+    }
+    void record_candidate_duration(CandidateDuration phase,double duration_ms) noexcept {
+        const auto index=static_cast<unsigned>(phase);
+        if(index>=candidate_durations_.size() || duration_ms<0)return;
+        auto& summary=candidate_durations_[index];
+        if(summary.samples==0)summary.minimum_ms=summary.maximum_ms=duration_ms;
+        else {
+            summary.minimum_ms=std::min(summary.minimum_ms,duration_ms);
+            summary.maximum_ms=std::max(summary.maximum_ms,duration_ms);
+        }
+        summary.total_ms+=duration_ms;
+        if(summary.samples!=UINT64_MAX)++summary.samples;
+    }
+    void record_candidate_memory(std::size_t peak_reserved_bytes,std::size_t owner_peak_reserved_bytes,
+        std::size_t quota_bytes) noexcept {
+        add(candidate_memory_attempts_,1);
+        record_candidate_memory_peak(peak_reserved_bytes,owner_peak_reserved_bytes,quota_bytes);
+    }
+    void record_candidate_memory_peak(std::size_t peak_reserved_bytes,std::size_t owner_peak_reserved_bytes,
+        std::size_t quota_bytes) noexcept {
+        candidate_memory_peak_reserved_bytes_=std::max(candidate_memory_peak_reserved_bytes_,
+            static_cast<std::uint64_t>(peak_reserved_bytes));
+        candidate_memory_owner_peak_reserved_bytes_=std::max(candidate_memory_owner_peak_reserved_bytes_,
+            static_cast<std::uint64_t>(owner_peak_reserved_bytes));
+        candidate_memory_quota_bytes_=std::max(candidate_memory_quota_bytes_,
+            static_cast<std::uint64_t>(quota_bytes));
+    }
+    void record_candidate_memory_owner_reserved_after_attempt(std::size_t reserved_bytes) noexcept {
+        candidate_memory_owner_reserved_after_attempt_bytes_=std::max(
+            candidate_memory_owner_reserved_after_attempt_bytes_,static_cast<std::uint64_t>(reserved_bytes));
+    }
+    void record_candidate_memory_owner_reserved_after_attempt(std::size_t reserved_bytes,
+        CandidateMemoryDisposition disposition) noexcept {
+        record_candidate_memory_owner_reserved_after_attempt(reserved_bytes);
+        const auto index=static_cast<unsigned>(disposition);
+        if(index>=candidate_memory_after_attempt_by_disposition_.size())return;
+        auto& summary=candidate_memory_after_attempt_by_disposition_[index];
+        add(summary.attempts,1);
+        summary.maximum_bytes=std::max(summary.maximum_bytes,static_cast<std::uint64_t>(reserved_bytes));
+    }
+    void record_candidate_failure(std::string_view message) noexcept {
+        const auto count=std::min(message.size(),candidate_last_failure_.size()-1);
+        std::copy_n(message.data(),count,candidate_last_failure_.data());
+        candidate_last_failure_[count]='\0';
+    }
+    static std::shared_ptr<ComponentAsyncJitTicket> record_tier_promotion_event_callback(
+            void* context, ComponentTierPromotionEvent event, std::uint32_t function) noexcept {
+        if (!context) return {};
+        auto& profile = *static_cast<ComponentCostProfile*>(context);
+        profile.record_tier_promotion_event(event,function);
+        if (event == ComponentTierPromotionEvent::JitFeedbackThreshold)
+            return profile.request_tiers_.register_async_jit_ticket(function);
+        return {};
+    }
     void record_native_trace_attempt(std::uint32_t function) noexcept {
         add(native_trace_attempts_,1);
         if(function<function_tiers_.size()) add(function_tiers_[function].trace_attempts,1);
+        request_tiers_.record_trace_attempt();
     }
     void record_native_trace_exit(std::uint32_t function,
                                   ComponentNativeExit exit = ComponentNativeExit::InvalidCursor) noexcept {
@@ -389,6 +574,7 @@ public:
         }
         add(native_trace_exits_,1);
         const auto reason = static_cast<unsigned>(exit);
+        request_tiers_.record_trace_exit(reason);
         if (reason < native_trace_exit_reasons_.size()) add(native_trace_exit_reasons_[reason], 1);
         if(function<function_tiers_.size()) add(function_tiers_[function].trace_exits,1);
     }
@@ -401,6 +587,13 @@ public:
                          (function>=function_tiers_.size() && native_trace_attempts_==0)))
             add(native_trace_orphan_completions_,1);
         add(native_trace_completed_instructions_,count);
+        // A published trace suffix consists of native opcode commits; reuse
+        // this checked completion boundary for the trace tier total.
+        add(native_opcode_completions_,count);
+        add(native_opcode_completions_by_tier_[3],count);
+        request_tiers_.record_trace_completion(count);
+        if(function<native_opcode_completions_by_function_.size())
+            add(native_opcode_completions_by_function_[function],count);
         if(function<function_tiers_.size()) {
             add(function_tiers_[function].trace_instructions,count);
         }
@@ -409,21 +602,68 @@ public:
         add(native_instructions_, count);
         if(function<native_instructions_by_function_.size()) add(native_instructions_by_function_[function],count);
     }
-    void record_native_handoff() noexcept { add(native_handoffs_, 1); }
-    void record_deoptimization() noexcept { add(deoptimizations_, 1); }
-    void record_checked_instruction(std::uint32_t function=UINT32_MAX) noexcept {
-        add(checked_instructions_, 1);
-        if(function<checked_instructions_by_function_.size())
-            add(checked_instructions_by_function_[function], 1);
+    void record_native_opcode_attempts(std::uint64_t count,std::uint32_t function=UINT32_MAX,
+            RootedNativeTier tier=RootedNativeTier::Baseline,bool trace=false,bool borrowed=false) noexcept {
+        add(native_opcode_attempts_,count);
+        add(native_opcode_attempts_by_tier_[trace?3u:static_cast<unsigned>(tier)],count);
+        if(function<native_opcode_attempts_by_function_.size()) add(native_opcode_attempts_by_function_[function],count);
+        if(function<function_tiers_.size() && !trace) {
+            auto& tiers=function_tiers_[function];
+            if(borrowed) add(tiers.borrowed_opcode_attempts[static_cast<unsigned>(tier)],count);
+            else add(tiers.rooted_opcode_attempts[static_cast<unsigned>(tier)],count);
+        }
+        request_tiers_.record_opcode_event(trace?3u:static_cast<unsigned>(tier),count,false);
+    }
+    void record_native_opcode_completions(std::uint64_t count,std::uint32_t function,
+            RootedNativeTier tier,bool trace,bool borrowed) noexcept {
+        add(native_opcode_completions_,count);
+        const auto index=trace ? 3u : static_cast<unsigned>(tier);
+        add(native_opcode_completions_by_tier_[index],count);
+        if(function<native_opcode_completions_by_function_.size())
+            add(native_opcode_completions_by_function_[function],count);
+        if(function<function_tiers_.size() && !trace) {
+            auto& tiers=function_tiers_[function];
+            if(borrowed) add(tiers.borrowed_completed_instructions[static_cast<unsigned>(tier)],count);
+            else add(tiers.completed_instructions[static_cast<unsigned>(tier)],count);
+        }
+        if(count)
+            request_tiers_.record_opcode_event(trace?3u:static_cast<unsigned>(tier),count,true);
+    }
+    void record_native_handoff() noexcept {
+        add(native_handoffs_, 1);
+        request_tiers_.record_native_handoff();
+    }
+    void record_deoptimization() noexcept {
+        add(deoptimizations_, 1);
+        request_tiers_.record_deoptimization();
+    }
+    void record_checked_dispatch_step(std::uint32_t function=UINT32_MAX) noexcept {
+        add(checked_dispatch_steps_, 1);
+        if(function<checked_dispatch_steps_by_function_.size())
+            add(checked_dispatch_steps_by_function_[function], 1);
+    }
+    void record_checked_loop_step(std::uint32_t function=UINT32_MAX) noexcept {
+        add(checked_loop_steps_, 1);
+        if(function<checked_loop_steps_by_function_.size())
+            add(checked_loop_steps_by_function_[function], 1);
     }
     void record_checked_attempt(std::uint32_t function=UINT32_MAX) noexcept {
         add(checked_attempts_, 1);
         if(function<checked_attempts_by_function_.size())
             add(checked_attempts_by_function_[function], 1);
     }
-    void record_checked_opcode(std::uint32_t opcode) noexcept {
-        if(opcode<checked_instruction_opcodes_.size())
-            add(checked_instruction_opcodes_[opcode],1);
+    void record_checked_dispatch_opcode(std::uint32_t function,std::uint32_t opcode) noexcept {
+        if(opcode<checked_dispatch_opcode_counts_.size())
+            add(checked_dispatch_opcode_counts_[opcode],1);
+        if(opcode>=256){add(checked_dispatch_opcode_owner_drops_,1);return;}
+        const auto key=(static_cast<std::uint64_t>(function)<<8)|opcode;
+        auto slot=static_cast<std::size_t>((key*0x9e3779b97f4a7c15ULL)>>(64-12));
+        for(std::size_t probe=0;probe<checked_dispatch_opcode_owners_.size();++probe){
+            auto& entry=checked_dispatch_opcode_owners_[(slot+probe)&(checked_dispatch_opcode_owners_.size()-1)];
+            if(entry.key==key){add(entry.count,1);return;}
+            if(entry.key==UINT64_MAX){entry.key=key;entry.count=1;return;}
+        }
+        add(checked_dispatch_opcode_owner_drops_,1);
     }
     void record_native_host_call() noexcept { add(native_host_calls_, 1); }
     void record_native_host_handoff() noexcept { add(native_host_handoffs_, 1); }
@@ -443,7 +683,26 @@ public:
         if(target<native_direct_completion_targets_.size())
             add(native_direct_completion_targets_[target],1);
     }
-    void record_native_direct_fallback() noexcept { add(native_direct_fallbacks_, 1); }
+    void record_native_direct_fallback() noexcept {
+        add(native_direct_fallbacks_, 1);
+        request_tiers_.record_direct_fallback();
+    }
+    void record_checked_native_call_fallback(CheckedNativeCallFallbackReason reason,
+                                             std::uint32_t function=UINT32_MAX) noexcept {
+        add(checked_native_call_fallbacks_, 1);
+        const auto index = static_cast<std::size_t>(reason);
+        if (index >= checked_native_call_fallback_reasons_.size()) std::terminate();
+        add(checked_native_call_fallback_reasons_[index], 1);
+        const auto key=(static_cast<std::uint64_t>(function)<<8)|index;
+        auto slot=static_cast<std::size_t>((key*0x9e3779b97f4a7c15ULL)>>(64-12));
+        for(std::size_t probe=0;probe<checked_native_fallback_owners_.size();++probe){
+            auto& entry=checked_native_fallback_owners_[(slot+probe)&(checked_native_fallback_owners_.size()-1)];
+            if(entry.key==key){add(entry.count,1);break;}
+            if(entry.key==UINT64_MAX){entry.key=key;entry.count=1;break;}
+            if(probe+1==checked_native_fallback_owners_.size())add(checked_native_fallback_owner_drops_,1);
+        }
+        request_tiers_.record_checked_native_call_fallback(reason);
+    }
     void record_direct_dispatch_class(std::uint8_t value) noexcept {
         if(value<direct_dispatch_classes_.size()) add(direct_dispatch_classes_[value],1);
     }
@@ -452,7 +711,10 @@ public:
     void record_async_scheduler_child() noexcept { add(async_scheduler_children_, 1); }
     void record_native_indirect_activation() noexcept { add(native_indirect_activations_, 1); }
     void record_native_indirect_frame_activation() noexcept { add(native_indirect_frame_activations_, 1); }
-    void record_native_indirect_fallback() noexcept { add(native_indirect_fallbacks_, 1); }
+    void record_native_indirect_fallback() noexcept {
+        add(native_indirect_fallbacks_, 1);
+        request_tiers_.record_indirect_fallback();
+    }
     void record_native_indirect_fallback_reason(std::uint32_t reason) noexcept {
         if(reason<native_indirect_fallback_reasons_.size())add(native_indirect_fallback_reasons_[reason],1);
     }
@@ -500,9 +762,11 @@ public:
         if (reason < native_parameter_transfer_rejects_.size())
             add(native_parameter_transfer_rejects_[reason], 1);
     }
+    // Uses the profile's CLOCK_THREAD_CPUTIME_ID clock, not elapsed wall time.
     std::uint64_t diagnostic_clock() { return enabled() ? read() : 0; }
     void record_native_parameter_transfer_cpu(std::uint64_t value) noexcept {
         add(native_parameter_transfer_cpu_ns_, value);
+        request_tiers_.record_transfer(value);
         unsigned bucket=0;
         auto scaled=value;
         while (scaled>1 && bucket+1<native_parameter_transfer_latency_buckets_.size()) {
@@ -807,8 +1071,8 @@ public:
         const char* score_exclusion=counter_only_ ? "false" : "true";
         const char* measurement_mode=counter_only_ ? "counter-only-admission" : (sample_period_ ? "sampled-inclusive-phases" : "inclusive-phases");
         if(sample_period_){
-            if(std::fprintf(file_,"{\"schema\":\"vj-component-cost/v21\",\"processId\":%llu,\"performanceScoresExcluded\":%s,\"borrowedCountersOverlapRootedBudget\":true,\"measurementMode\":\"%s\",\"phaseTimesOverlap\":true,\"functionTimingEnabled\":false,\"functionExclusiveTimingMode\":\"disabled-by-sampling\",\"samplingPeriod\":%llu,\"samplingSeed\":%llu,\"clockReads\":%llu,\"phases\":{",static_cast<unsigned long long>(process_id()),score_exclusion,measurement_mode,static_cast<unsigned long long>(sample_period_),static_cast<unsigned long long>(sample_seed_),static_cast<unsigned long long>(reads_))<0)std::terminate();
-        }else if(std::fprintf(file_,"{\"schema\":\"vj-component-cost/v21\",\"processId\":%llu,\"performanceScoresExcluded\":%s,\"borrowedCountersOverlapRootedBudget\":true,\"functionAndPhaseTimesOverlap\":true,\"functionExclusiveTimingMode\":\"phase-scope-flat\",\"measurementMode\":\"%s\",\"clockReads\":%llu,\"phases\":{",static_cast<unsigned long long>(process_id()),score_exclusion,measurement_mode,static_cast<unsigned long long>(reads_))<0)std::terminate();
+        if(std::fprintf(file_,"{\"schema\":\"vj-component-cost/v50\",\"processId\":%llu,\"performanceScoresExcluded\":%s,\"borrowedCountersOverlapRootedBudget\":true,\"measurementMode\":\"%s\",\"phaseTimesOverlap\":true,\"functionTimingEnabled\":false,\"functionExclusiveTimingMode\":\"disabled-by-sampling\",\"samplingPeriod\":%llu,\"samplingSeed\":%llu,\"clockReads\":%llu,\"phases\":{",static_cast<unsigned long long>(process_id()),score_exclusion,measurement_mode,static_cast<unsigned long long>(sample_period_),static_cast<unsigned long long>(sample_seed_),static_cast<unsigned long long>(reads_))<0)std::terminate();
+}else if(std::fprintf(file_,"{\"schema\":\"vj-component-cost/v50\",\"processId\":%llu,\"performanceScoresExcluded\":%s,\"borrowedCountersOverlapRootedBudget\":true,\"functionAndPhaseTimesOverlap\":true,\"functionExclusiveTimingMode\":\"phase-scope-flat\",\"measurementMode\":\"%s\",\"clockReads\":%llu,\"phases\":{",static_cast<unsigned long long>(process_id()),score_exclusion,measurement_mode,static_cast<unsigned long long>(reads_))<0)std::terminate();
         for(unsigned i=0;i<names.size();++i){const auto& item=counters_[i];
             if(std::fprintf(file_,"%s\"%s\":{\"calls\":%llu,\"cpuNs\":",i?",":"",names[i],static_cast<unsigned long long>(item.calls))<0)std::terminate();
             if(sample_period_){
@@ -864,7 +1128,18 @@ public:
             if(std::fprintf(file_,"%s\"%u\":%llu",first_host?"":",",i,static_cast<unsigned long long>(host_calls_[i]))<0)std::terminate();
             first_host=false;
         }
-        if(std::fprintf(file_,"},\"inlineHostEffects\":{\"byIdentity\":{")<0)std::terminate();
+        if(std::fprintf(file_,"},\"checkedHostCalls\":{")<0)std::terminate();
+        bool first_checked_host=true;
+        for(const auto& item:checked_host_calls_)if(item.identity!=UINT64_MAX){
+            const auto module=static_cast<std::uint32_t>(item.identity>>32);
+            const auto ordinal=static_cast<std::uint32_t>(item.identity);
+            if(std::fprintf(file_,"%s\"%u:%u\":%llu",first_checked_host?"":",",module,ordinal,
+                static_cast<unsigned long long>(item.calls))<0)std::terminate();
+            first_checked_host=false;
+        }
+        if(std::fprintf(file_,"},\"checkedHostCallDrops\":%llu",
+            static_cast<unsigned long long>(checked_host_call_drops_))<0)std::terminate();
+        if(std::fprintf(file_,",\"inlineHostEffects\":{\"byIdentity\":{")<0)std::terminate();
         bool first_inline_host=true;
         for(unsigned i=0;i<inline_host_effects_.size();++i){
             const auto& item=inline_host_effects_[i];
@@ -898,10 +1173,11 @@ public:
                 static_cast<unsigned long long>(actions[0]),static_cast<unsigned long long>(actions[1]),
                 static_cast<unsigned long long>(actions[2]),static_cast<unsigned long long>(actions[3]))<0)std::terminate();
         }
-        if(std::fprintf(file_,"],\"execution\":{\"nativeRuns\":%llu,\"nativeHandoffs\":%llu,\"checkedAttempts\":%llu,\"checkedInstructions\":%llu",
+        if(std::fprintf(file_,"],\"execution\":{\"nativeRuns\":%llu,\"nativeHandoffs\":%llu,\"checkedAttempts\":%llu,\"checkedDispatchSteps\":%llu,\"checkedDispatchUnit\":\"validated-opcode-dispatch\",\"checkedLoopSteps\":%llu,\"checkedLoopUnit\":\"checked-loop-budget-quantum-including-terminators\"",
             static_cast<unsigned long long>(native_runs_),static_cast<unsigned long long>(native_handoffs_),
             static_cast<unsigned long long>(checked_attempts_),
-            static_cast<unsigned long long>(checked_instructions_))<0)std::terminate();
+            static_cast<unsigned long long>(checked_dispatch_steps_),
+            static_cast<unsigned long long>(checked_loop_steps_))<0)std::terminate();
         // Trace counters have two views: process totals and per-function
         // attribution.  The process counters are the authoritative aggregate
         // because callbacks may legitimately carry an unattributed function
@@ -912,13 +1188,24 @@ public:
         const auto serialized_trace_attempts = native_trace_attempts_;
         const auto serialized_trace_instructions = native_trace_completed_instructions_;
         const auto serialized_trace_exits = native_trace_exits_;
-        if(std::fprintf(file_, ",\"rootedNativeEntryAttempts\":{\"baseline\":%llu,\"jit\":%llu,\"optimized\":%llu},\"nativeTraceAttempts\":%llu,\"nativeTraceCompletedInstructions\":%llu,\"nativeTraceExits\":%llu,\"nativeTraceExitReasons\":{",
+        if(std::fprintf(file_, ",\"rootedNativeEntryAttempts\":{\"baseline\":%llu,\"jit\":%llu,\"optimized\":%llu},\"nativeTraceAttempts\":%llu,\"nativeTraceCompletedInstructions\":%llu,\"nativeTraceExits\":%llu,\"traceAsyncResumeObservations\":%llu,\"unattributedTraceAsyncResumeObservations\":%llu,\"traceOverOptimizedDispatchSelections\":%llu,\"traceAsyncResumeObservationsByTierOwner\":[",
             static_cast<unsigned long long>(rooted_native_entry_attempts_[0]),
             static_cast<unsigned long long>(rooted_native_entry_attempts_[1]),
             static_cast<unsigned long long>(rooted_native_entry_attempts_[2]),
             static_cast<unsigned long long>(serialized_trace_attempts),
             static_cast<unsigned long long>(serialized_trace_instructions),
-            static_cast<unsigned long long>(serialized_trace_exits))<0)std::terminate();
+            static_cast<unsigned long long>(serialized_trace_exits),
+            static_cast<unsigned long long>(trace_async_resume_observations_),
+            static_cast<unsigned long long>(unattributed_trace_async_resume_observations_),
+            static_cast<unsigned long long>(trace_over_optimized_dispatch_selections_))<0)std::terminate();
+        for(std::size_t index=0;index<trace_async_resume_owner_observations_.size();++index){
+            const auto& row=trace_async_resume_owner_observations_[index];
+            if(std::fprintf(file_,"%s{\"ownerId\":%llu,\"function\":%u,\"observations\":%llu}",index?",":"",
+                static_cast<unsigned long long>(row.owner),row.function,
+                static_cast<unsigned long long>(row.observations))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"],\"traceAsyncResumeOwnerAttributionDrops\":%llu,\"nativeTraceExitReasons\":{",
+            static_cast<unsigned long long>(trace_async_resume_owner_attribution_drops_))<0)std::terminate();
         bool first_trace_reason = true;
         for (unsigned reason = 0; reason < native_trace_exit_reasons_.size(); ++reason) {
             const auto count = native_trace_exit_reasons_[reason];
@@ -938,21 +1225,39 @@ public:
             if(!first_checked_attempt_function)std::fputc(',',file_); first_checked_attempt_function=false;
             if(std::fprintf(file_,"\"%u\":%llu",function,static_cast<unsigned long long>(count))<0)std::terminate();
         }
-        if(std::fprintf(file_,"},\"checkedInstructionsByFunction\":{")<0)std::terminate();
+        if(std::fprintf(file_,"},\"checkedDispatchStepsByFunction\":{")<0)std::terminate();
         bool first_checked_function=true;
-        for(unsigned function=0;function<checked_instructions_by_function_.size();++function){
-            const auto count=checked_instructions_by_function_[function];
+        for(unsigned function=0;function<checked_dispatch_steps_by_function_.size();++function){
+            const auto count=checked_dispatch_steps_by_function_[function];
             if(!count)continue;
             if(!first_checked_function)std::fputc(',',file_); first_checked_function=false;
             if(std::fprintf(file_,"\"%u\":%llu",function,static_cast<unsigned long long>(count))<0)std::terminate();
         }
-        if(std::fprintf(file_,"},\"checkedInstructionOpcodes\":{")<0)std::terminate();
-        bool first_checked_opcode=true;
-        for(unsigned i=0;i<checked_instruction_opcodes_.size();++i)if(checked_instruction_opcodes_[i]){
-            if(!first_checked_opcode)std::fputc(',',file_); first_checked_opcode=false;
-            if(std::fprintf(file_,"\"%u\":%llu",i,static_cast<unsigned long long>(checked_instruction_opcodes_[i]))<0)std::terminate();
+        if(std::fprintf(file_,"},\"checkedLoopStepsByFunction\":{")<0)std::terminate();
+        bool first_checked_loop_function=true;
+        for(unsigned function=0;function<checked_loop_steps_by_function_.size();++function){
+            const auto count=checked_loop_steps_by_function_[function];
+            if(!count)continue;
+            if(!first_checked_loop_function)std::fputc(',',file_); first_checked_loop_function=false;
+            if(std::fprintf(file_,"\"%u\":%llu",function,static_cast<unsigned long long>(count))<0)std::terminate();
         }
-        if(std::fprintf(file_,"},\"nativeHostCalls\":%llu,\"nativeHostHandoffs\":%llu,\"nativeHostCompletions\":%llu,\"nativeHandoffOpcodes\":{",
+        if(std::fprintf(file_,"},\"checkedDispatchOpcodeCounts\":{")<0)std::terminate();
+        bool first_checked_opcode=true;
+        for(unsigned i=0;i<checked_dispatch_opcode_counts_.size();++i)if(checked_dispatch_opcode_counts_[i]){
+            if(!first_checked_opcode)std::fputc(',',file_); first_checked_opcode=false;
+            if(std::fprintf(file_,"\"%u\":%llu",i,static_cast<unsigned long long>(checked_dispatch_opcode_counts_[i]))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"checkedDispatchOpcodeOwnerDrops\":%llu,\"checkedDispatchOpcodesByFunction\":[",
+            static_cast<unsigned long long>(checked_dispatch_opcode_owner_drops_))<0)std::terminate();
+        bool first_checked_opcode_owner=true;
+        for(const auto& entry:checked_dispatch_opcode_owners_)if(entry.key!=UINT64_MAX){
+            if(!first_checked_opcode_owner)std::fputc(',',file_);first_checked_opcode_owner=false;
+            if(std::fprintf(file_,"{\"function\":%u,\"opcode\":%u,\"count\":%llu}",
+                static_cast<unsigned>(entry.key>>8),static_cast<unsigned>(entry.key&0xff),
+                static_cast<unsigned long long>(entry.count))<0)std::terminate();
+        }
+        if(std::fputc(']',file_)==EOF)std::terminate();
+        if(std::fprintf(file_,",\"nativeHostCalls\":%llu,\"nativeHostHandoffs\":%llu,\"nativeHostCompletions\":%llu,\"nativeHandoffOpcodes\":{",
             static_cast<unsigned long long>(native_host_calls_),
             static_cast<unsigned long long>(native_host_handoffs_),
             static_cast<unsigned long long>(native_host_completions_))<0)std::terminate();
@@ -967,7 +1272,17 @@ public:
             if(std::fprintf(file_,"%s\"%u\":%llu",first_handoff_reason?"":",",reason,static_cast<unsigned long long>(native_handoff_reasons_[reason]))<0)std::terminate();
             first_handoff_reason=false;
         }
-        if(std::fprintf(file_,"},\"nativeInstructions\":%llu,\"nativeDirectCalls\":%llu,\"nativeDirectCompletions\":%llu,\"nativeDirectFallbacks\":%llu,\"nativeScalarLeafCompletions\":%llu,\"nativeMachineCallCompletions\":%llu,\"nativeLinearFrameCompletions\":%llu,\"nativeLinearBodyCompletions\":%llu,\"nativeLinearManagedFrameCompletions\":%llu,\"nativeParameterDirectCopies\":%llu,\"nativeParameterOwnerCopies\":%llu,\"nativeParameterValidatedCopies\":%llu,\"nativeParameterBorrowedSlots\":%llu,\"nativeParameterBorrowedLeafMapValues\":%llu,\"nativeParameterReferenceValidations\":%llu,\"nativeParameterReferenceLeaves\":%llu,\"nativeParameterCopiedWords\":%llu,\"nativeParameterTransferCpuNs\":%llu,\"nativeParameterPreflightCpuNs\":%llu,\"nativeParameterAdmissionCpuNs\":%llu,\"nativeParameterStorageBoundaryCpuNs\":%llu,\"nativeParameterCheckedFallbackCpuNs\":%llu,\"nativeParameterOwnerSetupCpuNs\":%llu,\"nativeParameterInitializedCheckCpuNs\":%llu,\"nativeCallFrameSetupCpuNs\":%llu,\"nativeCallFrameTraversalCpuNs\":%llu,\"nativeCallFrameStoragePushCpuNs\":%llu,\"nativeCallFrameRecordCpuNs\":%llu,\"nativeCallStoragePushAttempts\":%llu,\"nativeCallStoragePushReuses\":%llu,\"nativeCallStoragePushSegmentGrowths\":%llu,\"nativeCallStoragePushRecordGrowths\":%llu,\"nativeCallStoragePushOverflows\":%llu,\"nativeCallStoragePushRejections\":%llu,\"nativeCallPublicationCpuNs\":%llu,\"nativeCallCapturePublicationCpuNs\":%llu,\"nativeCallIdentityPublicationCpuNs\":%llu,\"nativeCallParentPublicationCpuNs\":%llu,\"nativeLinearExecutionCpuNs\":%llu,\"nativeManagedFrameActivations\":%llu",
+        if(std::fprintf(file_,"},\"nativeOpcodeAttempts\":%llu,\"nativeOpcodeAttemptsByTier\":{\"baseline\":%llu,\"jit\":%llu,\"optimized\":%llu,\"trace\":%llu},\"nativeOpcodeCompletions\":%llu,\"nativeOpcodeCompletionsByTier\":{\"baseline\":%llu,\"jit\":%llu,\"optimized\":%llu,\"trace\":%llu},\"nativeInstructions\":%llu,\"nativeDirectCalls\":%llu,\"nativeDirectCompletions\":%llu,\"nativeDirectFallbacks\":%llu,\"nativeScalarLeafCompletions\":%llu,\"nativeMachineCallCompletions\":%llu,\"nativeLinearFrameCompletions\":%llu,\"nativeLinearBodyCompletions\":%llu,\"nativeLinearManagedFrameCompletions\":%llu,\"nativeParameterDirectCopies\":%llu,\"nativeParameterOwnerCopies\":%llu,\"nativeParameterValidatedCopies\":%llu,\"nativeParameterBorrowedSlots\":%llu,\"nativeParameterBorrowedLeafMapValues\":%llu,\"nativeParameterReferenceValidations\":%llu,\"nativeParameterReferenceLeaves\":%llu,\"nativeParameterCopiedWords\":%llu,\"nativeParameterTransferCpuNs\":%llu,\"nativeParameterPreflightCpuNs\":%llu,\"nativeParameterAdmissionCpuNs\":%llu,\"nativeParameterStorageBoundaryCpuNs\":%llu,\"nativeParameterCheckedFallbackCpuNs\":%llu,\"nativeParameterOwnerSetupCpuNs\":%llu,\"nativeParameterInitializedCheckCpuNs\":%llu,\"nativeCallFrameSetupCpuNs\":%llu,\"nativeCallFrameTraversalCpuNs\":%llu,\"nativeCallFrameStoragePushCpuNs\":%llu,\"nativeCallFrameRecordCpuNs\":%llu,\"nativeCallStoragePushAttempts\":%llu,\"nativeCallStoragePushReuses\":%llu,\"nativeCallStoragePushSegmentGrowths\":%llu,\"nativeCallStoragePushRecordGrowths\":%llu,\"nativeCallStoragePushOverflows\":%llu,\"nativeCallStoragePushRejections\":%llu,\"nativeCallPublicationCpuNs\":%llu,\"nativeCallCapturePublicationCpuNs\":%llu,\"nativeCallIdentityPublicationCpuNs\":%llu,\"nativeCallParentPublicationCpuNs\":%llu,\"nativeLinearExecutionCpuNs\":%llu,\"nativeManagedFrameActivations\":%llu",
+            static_cast<unsigned long long>(native_opcode_attempts_),
+            static_cast<unsigned long long>(native_opcode_attempts_by_tier_[0]),
+            static_cast<unsigned long long>(native_opcode_attempts_by_tier_[1]),
+            static_cast<unsigned long long>(native_opcode_attempts_by_tier_[2]),
+            static_cast<unsigned long long>(native_opcode_attempts_by_tier_[3]),
+            static_cast<unsigned long long>(native_opcode_completions_),
+            static_cast<unsigned long long>(native_opcode_completions_by_tier_[0]),
+            static_cast<unsigned long long>(native_opcode_completions_by_tier_[1]),
+            static_cast<unsigned long long>(native_opcode_completions_by_tier_[2]),
+            static_cast<unsigned long long>(native_opcode_completions_by_tier_[3]),
             static_cast<unsigned long long>(native_instructions_),
             static_cast<unsigned long long>(native_direct_calls_),
             static_cast<unsigned long long>(native_direct_completions_),
@@ -1034,6 +1349,22 @@ public:
             if(!runs)continue;
             if(!first_native_run_function)std::fputc(',',file_); first_native_run_function=false;
             if(std::fprintf(file_,"\"%u\":%llu",function,static_cast<unsigned long long>(runs))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"nativeOpcodeAttemptsByFunction\":{")<0)std::terminate();
+        bool first_native_opcode_attempt_function=true;
+        for(unsigned function=0;function<native_opcode_attempts_by_function_.size();++function){
+            const auto attempts=native_opcode_attempts_by_function_[function];
+            if(!attempts)continue;
+            if(!first_native_opcode_attempt_function)std::fputc(',',file_); first_native_opcode_attempt_function=false;
+            if(std::fprintf(file_,"\"%u\":%llu",function,static_cast<unsigned long long>(attempts))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"nativeOpcodeCompletionsByFunction\":{")<0)std::terminate();
+        bool first_native_opcode_completion_function=true;
+        for(unsigned function=0;function<native_opcode_completions_by_function_.size();++function){
+            const auto completions=native_opcode_completions_by_function_[function];
+            if(!completions)continue;
+            if(!first_native_opcode_completion_function)std::fputc(',',file_); first_native_opcode_completion_function=false;
+            if(std::fprintf(file_,"\"%u\":%llu",function,static_cast<unsigned long long>(completions))<0)std::terminate();
         }
         if(std::fprintf(file_,"},\"nativeInstructionsByFunction\":{")<0)std::terminate();
         bool first_native_instruction_function=true;
@@ -1131,7 +1462,27 @@ public:
             if(!first_linear_frame_miss)std::fputc(',',file_); first_linear_frame_miss=false;
             if(std::fprintf(file_,"\"%u\":%llu",reason,static_cast<unsigned long long>(count))<0)std::terminate();
         }
-        if(std::fprintf(file_,"},\"nativeIndirectActivations\":%llu,\"nativeIndirectFrameActivations\":%llu,\"nativeIndirectFallbacks\":%llu,\"nativeIndirectFallbackReasons\":{",
+        if(std::fprintf(file_,"},\"checkedNativeCallFallbacks\":%llu,\"checkedNativeCallFallbackReasons\":{",
+            static_cast<unsigned long long>(checked_native_call_fallbacks_))<0)std::terminate();
+        bool first_checked_native_fallback_reason=true;
+        for(std::size_t reason=0;reason<checked_native_call_fallback_reasons_.size();++reason){
+            const auto count=checked_native_call_fallback_reasons_[reason];
+            if(!count)continue;
+            if(std::fprintf(file_,"%s\"%zu\":%llu",first_checked_native_fallback_reason?"":",",reason,
+                static_cast<unsigned long long>(count))<0)std::terminate();
+            first_checked_native_fallback_reason=false;
+        }
+        if(std::fprintf(file_,"},\"checkedNativeCallFallbackOwnerDrops\":%llu,\"checkedNativeCallFallbacksByFunction\":[",
+            static_cast<unsigned long long>(checked_native_fallback_owner_drops_))<0)std::terminate();
+        bool first_checked_fallback_owner=true;
+        for(const auto& entry:checked_native_fallback_owners_)if(entry.key!=UINT64_MAX){
+            if(!first_checked_fallback_owner)std::fputc(',',file_);first_checked_fallback_owner=false;
+            if(std::fprintf(file_,"{\"function\":%u,\"reason\":%u,\"count\":%llu}",
+                static_cast<unsigned>(entry.key>>8),static_cast<unsigned>(entry.key&0xff),
+                static_cast<unsigned long long>(entry.count))<0)std::terminate();
+        }
+        if(std::fputc(']',file_)==EOF)std::terminate();
+        if(std::fprintf(file_,",\"nativeIndirectActivations\":%llu,\"nativeIndirectFrameActivations\":%llu,\"nativeIndirectFallbacks\":%llu,\"nativeIndirectFallbackReasons\":{",
             static_cast<unsigned long long>(native_indirect_activations_),
             static_cast<unsigned long long>(native_indirect_frame_activations_),
             static_cast<unsigned long long>(native_indirect_fallbacks_))<0)std::terminate();
@@ -1268,17 +1619,37 @@ public:
             if(std::fprintf(file_,"%s{\"id\":%u,\"nameHex\":\"",i?",":"",i)<0)std::terminate();
             for(unsigned char c:names_[i])if(std::fprintf(file_,"%02x",c)<0)std::terminate();
             const auto& tiers=function_tiers_[i];
-            if(std::fprintf(file_,"\",\"rootedTierAttempts\":[%llu,%llu,%llu],\"rootedTierInstructions\":[%llu,%llu,%llu],\"nativeTraceAttempts\":%llu,\"nativeTraceInstructions\":%llu,\"nativeTraceExits\":%llu",
+            if(std::fprintf(file_,"\",\"rootedTierAttempts\":[%llu,%llu,%llu],\"rootedTierInstructions\":[%llu,%llu,%llu],\"rootedTierCompletedInstructions\":[%llu,%llu,%llu],\"nativeTraceAttempts\":%llu,\"nativeTraceInstructions\":%llu,\"nativeTraceExits\":%llu,\"traceAsyncResumeObservations\":%llu,\"traceOverOptimizedDispatchSelections\":%llu",
                 static_cast<unsigned long long>(tiers.attempts[0]),static_cast<unsigned long long>(tiers.attempts[1]),
                 static_cast<unsigned long long>(tiers.attempts[2]),static_cast<unsigned long long>(tiers.instructions[0]),
                 static_cast<unsigned long long>(tiers.instructions[1]),static_cast<unsigned long long>(tiers.instructions[2]),
+                static_cast<unsigned long long>(tiers.completed_instructions[0]),
+                static_cast<unsigned long long>(tiers.completed_instructions[1]),
+                static_cast<unsigned long long>(tiers.completed_instructions[2]),
                 static_cast<unsigned long long>(tiers.trace_attempts),
                 static_cast<unsigned long long>(tiers.trace_instructions),
-                static_cast<unsigned long long>(tiers.trace_exits))<0)std::terminate();
-            if(std::fprintf(file_,",\"borrowedTierAttempts\":[%llu,%llu,%llu],\"borrowedTierInstructions\":[%llu,%llu,%llu]",
+                static_cast<unsigned long long>(tiers.trace_exits),
+                static_cast<unsigned long long>(tiers.trace_async_resume_observations),
+                static_cast<unsigned long long>(tiers.trace_over_optimized_dispatch_selections))<0)std::terminate();
+            if(std::fputs(",\"promotionEvents\":{",file_)==EOF)std::terminate();
+            for(unsigned event=0;event<tiers.promotion_events.size();++event)
+                if(std::fprintf(file_,"%s\"%s\":%llu",event?",":"",
+                    component_tier_promotion_event_name(static_cast<ComponentTierPromotionEvent>(event)),
+                    static_cast<unsigned long long>(tiers.promotion_events[event]))<0)std::terminate();
+            if(std::fputc('}',file_)==EOF)std::terminate();
+            if(std::fprintf(file_,",\"rootedTierOpcodeAttempts\":[%llu,%llu,%llu],\"borrowedTierAttempts\":[%llu,%llu,%llu],\"borrowedTierInstructions\":[%llu,%llu,%llu],\"borrowedTierOpcodeAttempts\":[%llu,%llu,%llu],\"borrowedTierCompletedInstructions\":[%llu,%llu,%llu]",
+                static_cast<unsigned long long>(tiers.rooted_opcode_attempts[0]),
+                static_cast<unsigned long long>(tiers.rooted_opcode_attempts[1]),
+                static_cast<unsigned long long>(tiers.rooted_opcode_attempts[2]),
                 static_cast<unsigned long long>(tiers.borrowed_attempts[0]),static_cast<unsigned long long>(tiers.borrowed_attempts[1]),
                 static_cast<unsigned long long>(tiers.borrowed_attempts[2]),static_cast<unsigned long long>(tiers.borrowed_instructions[0]),
-                static_cast<unsigned long long>(tiers.borrowed_instructions[1]),static_cast<unsigned long long>(tiers.borrowed_instructions[2]))<0)std::terminate();
+                static_cast<unsigned long long>(tiers.borrowed_instructions[1]),static_cast<unsigned long long>(tiers.borrowed_instructions[2]),
+                static_cast<unsigned long long>(tiers.borrowed_opcode_attempts[0]),
+                static_cast<unsigned long long>(tiers.borrowed_opcode_attempts[1]),
+                static_cast<unsigned long long>(tiers.borrowed_opcode_attempts[2]),
+                static_cast<unsigned long long>(tiers.borrowed_completed_instructions[0]),
+                static_cast<unsigned long long>(tiers.borrowed_completed_instructions[1]),
+                static_cast<unsigned long long>(tiers.borrowed_completed_instructions[2]))<0)std::terminate();
             if(sample_period_){
                 if(std::fprintf(file_,",\"scopes\":%llu,\"cpuNs\":null,\"segments\":null,\"attributedExclusiveCpuNs\":null",static_cast<unsigned long long>(counter.calls))<0)std::terminate();
             }else if(std::fprintf(file_,",\"scopes\":%llu,\"cpuNs\":%llu,\"segments\":%llu,\"attributedExclusiveCpuNs\":%llu",static_cast<unsigned long long>(counter.calls),static_cast<unsigned long long>(counter.cpu_ns),static_cast<unsigned long long>(segments_[i]),static_cast<unsigned long long>(function_exclusive_cpu_ns_[i]))<0)std::terminate();
@@ -1295,7 +1666,15 @@ public:
             }
             if(std::fputc('}',file_)==EOF)std::terminate();
         }
-        if(std::fprintf(file_,"],\"requestTierAttribution\":{\"incomplete\":%s,\"entries\":[",request_tiers_.incomplete()?"true":"false")<0)std::terminate();
+        if(std::fputs("],\"unattributedPromotionEvents\":{",file_)==EOF)std::terminate();
+        for(unsigned event=0;event<unattributed_promotion_events_.size();++event)
+            if(std::fprintf(file_,"%s\"%s\":%llu",event?",":"",
+                component_tier_promotion_event_name(static_cast<ComponentTierPromotionEvent>(event)),
+                static_cast<unsigned long long>(unattributed_promotion_events_[event]))<0)std::terminate();
+        if(std::fprintf(file_,"},\"requestTierAttribution\":{\"incomplete\":%s,\"retention\":\"active-and-aborted\",\"retiredAttributedRequests\":%llu,\"preservedAbortedRequests\":%llu,\"entries\":[",
+            request_tiers_.incomplete()?"true":"false",
+            static_cast<unsigned long long>(request_tiers_.retired_requests()),
+            static_cast<unsigned long long>(request_tiers_.preserved_aborted_requests()))<0)std::terminate();
         for(std::size_t i=0;i<request_tiers_.size();++i){
             const auto& entry=request_tiers_.entry(i);
             if(std::fprintf(file_,"%s{\"request\":%llu,\"owner\":%u,\"slot\":%zu,\"generation\":%llu,\"function\":%u,\"instructions\":[%llu,%llu,%llu],\"borrowedInstructions\":[%llu,%llu,%llu],\"abortCaptured\":%s,\"abortInstructions\":[%llu,%llu,%llu],\"abortBorrowedInstructions\":[%llu,%llu,%llu]}",
@@ -1309,7 +1688,283 @@ public:
                 static_cast<unsigned long long>(entry.abort_borrowed_instructions[0]),static_cast<unsigned long long>(entry.abort_borrowed_instructions[1]),
                 static_cast<unsigned long long>(entry.abort_borrowed_instructions[2]))<0)std::terminate();
         }
-        if(std::fprintf(file_,"]}}\n")<0 || std::fflush(file_) || std::ferror(file_))std::terminate();
+        if(std::fprintf(file_,"]},\"requestTierEventAttribution\":{\"schema\":\"vj.request-tier-events/v1\",\"incomplete\":%s,\"capacity\":%zu,\"droppedEntries\":%llu,\"entries\":[",
+            request_tiers_.tier_event_incomplete()?"true":"false",request_tiers_.transfer_capacity(),
+            static_cast<unsigned long long>(request_tiers_.dropped_transfer_entries()))<0)std::terminate();
+        bool first_tier_event=true;
+        for(std::size_t i=0;i<request_tiers_.transfer_size();++i){
+            const auto& entry=request_tiers_.transfer_entry(i);
+            if(!entry.sequence)continue;
+            if(std::fprintf(file_,"%s{\"request\":%llu,\"owner\":%u,\"slot\":%zu,\"generation\":%llu,\"completed\":%s,\"abandoned\":%s,\"tierEntries\":[%llu,%llu,%llu],\"tierInstructions\":[%llu,%llu,%llu],\"borrowedTierEntries\":[%llu,%llu,%llu],\"borrowedTierInstructions\":[%llu,%llu,%llu],\"opcodeAttempts\":[%llu,%llu,%llu,%llu],\"opcodeCompletions\":[%llu,%llu,%llu,%llu],\"traceAttempts\":%llu,\"traceCompletedInstructions\":%llu,\"traceExits\":%llu,\"traceExitReasons\":{",
+                first_tier_event?"":",",static_cast<unsigned long long>(entry.identity.request),entry.identity.owner,
+                entry.identity.slot,static_cast<unsigned long long>(entry.identity.generation),
+                entry.completed?"true":"false",entry.abandoned?"true":"false",
+                static_cast<unsigned long long>(entry.tier_entries[0]),static_cast<unsigned long long>(entry.tier_entries[1]),
+                static_cast<unsigned long long>(entry.tier_entries[2]),static_cast<unsigned long long>(entry.tier_instructions[0]),
+                static_cast<unsigned long long>(entry.tier_instructions[1]),static_cast<unsigned long long>(entry.tier_instructions[2]),
+                static_cast<unsigned long long>(entry.borrowed_tier_entries[0]),static_cast<unsigned long long>(entry.borrowed_tier_entries[1]),
+                static_cast<unsigned long long>(entry.borrowed_tier_entries[2]),static_cast<unsigned long long>(entry.borrowed_tier_instructions[0]),
+                static_cast<unsigned long long>(entry.borrowed_tier_instructions[1]),static_cast<unsigned long long>(entry.borrowed_tier_instructions[2]),
+                static_cast<unsigned long long>(entry.opcode_attempts[0]),static_cast<unsigned long long>(entry.opcode_attempts[1]),
+                static_cast<unsigned long long>(entry.opcode_attempts[2]),static_cast<unsigned long long>(entry.opcode_attempts[3]),
+                static_cast<unsigned long long>(entry.opcode_completions[0]),static_cast<unsigned long long>(entry.opcode_completions[1]),
+                static_cast<unsigned long long>(entry.opcode_completions[2]),static_cast<unsigned long long>(entry.opcode_completions[3]),
+                static_cast<unsigned long long>(entry.trace_attempts),static_cast<unsigned long long>(entry.trace_completed_instructions),
+                static_cast<unsigned long long>(entry.trace_exits))<0)std::terminate();
+            bool first_request_reason=true;
+            for(unsigned reason=0;reason<entry.trace_exit_reasons.size();++reason){
+                const auto count=entry.trace_exit_reasons[reason];
+                if(!count)continue;
+                if(std::fprintf(file_,"%s\"%u\":%llu",first_request_reason?"":",",reason,
+                    static_cast<unsigned long long>(count))<0)std::terminate();
+                first_request_reason=false;
+            }
+            if(std::fprintf(file_,"},\"nativeHandoffs\":%llu,\"deoptimizations\":%llu,\"directFallbacks\":%llu,\"indirectFallbacks\":%llu,\"checkedNativeCallFallbacks\":%llu,\"checkedNativeCallFallbackReasons\":{",
+                static_cast<unsigned long long>(entry.native_handoffs),static_cast<unsigned long long>(entry.deoptimizations),
+                static_cast<unsigned long long>(entry.direct_fallbacks),static_cast<unsigned long long>(entry.indirect_fallbacks),
+                static_cast<unsigned long long>(entry.checked_native_call_fallbacks))<0)std::terminate();
+            bool first_checked_request_reason=true;
+            for(std::size_t reason=0;reason<entry.checked_native_call_fallback_reasons.size();++reason){
+                const auto count=entry.checked_native_call_fallback_reasons[reason];
+                if(!count)continue;
+                if(std::fprintf(file_,"%s\"%zu\":%llu",first_checked_request_reason?"":",",reason,
+                    static_cast<unsigned long long>(count))<0)std::terminate();
+                first_checked_request_reason=false;
+            }
+            if(std::fputc('}',file_)==EOF)std::terminate();
+            if(std::fputs(",\"promotionEvents\":{",file_)==EOF)std::terminate();
+            for(std::size_t event=0;event<entry.promotion_events.size();++event){
+                if(std::fprintf(file_,"%s\"%s\":%llu",event?",":"",
+                    component_tier_promotion_event_name(static_cast<ComponentTierPromotionEvent>(event)),
+                    static_cast<unsigned long long>(entry.promotion_events[event]))<0)std::terminate();
+            }
+            if(std::fputc('}',file_)==EOF)std::terminate();
+            if(std::fputc('}',file_)==EOF)std::terminate();
+            first_tier_event=false;
+        }
+        const auto write_summary=[&](const char* label,const auto& value) {
+            if(std::fprintf(file_,"\"%s\":{",label)<0)std::terminate();
+            const auto array=[&](const char* name,const auto& values) {
+                if(std::fprintf(file_,"\"%s\":[",name)<0)std::terminate();
+                for(std::size_t i=0;i<values.size();++i)
+                    if(std::fprintf(file_,"%s%llu",i?",":"",static_cast<unsigned long long>(values[i]))<0)std::terminate();
+                if(std::fputs("],",file_)==EOF)std::terminate();
+            };
+            array("tierEntries",value.tier_entries);array("tierInstructions",value.tier_instructions);
+            array("borrowedTierEntries",value.borrowed_tier_entries);array("borrowedTierInstructions",value.borrowed_tier_instructions);
+            array("opcodeAttempts",value.opcode_attempts);array("opcodeCompletions",value.opcode_completions);
+            if(std::fprintf(file_,"\"traceAttempts\":%llu,\"traceCompletedInstructions\":%llu,\"traceExits\":%llu,\"traceExitReasons\":{",
+                static_cast<unsigned long long>(value.trace_attempts),static_cast<unsigned long long>(value.trace_completed_instructions),
+                static_cast<unsigned long long>(value.trace_exits))<0)std::terminate();
+            bool first=true;
+            for(std::size_t i=0;i<value.trace_exit_reasons.size();++i)if(value.trace_exit_reasons[i]){
+                if(std::fprintf(file_,"%s\"%zu\":%llu",first?"":",",i,static_cast<unsigned long long>(value.trace_exit_reasons[i]))<0)std::terminate();first=false;
+            }
+            if(std::fprintf(file_,"},\"nativeHandoffs\":%llu,\"deoptimizations\":%llu,\"directFallbacks\":%llu,\"indirectFallbacks\":%llu,\"checkedNativeCallFallbacks\":%llu,\"checkedNativeCallFallbackReasons\":{",
+                static_cast<unsigned long long>(value.native_handoffs),static_cast<unsigned long long>(value.deoptimizations),
+                static_cast<unsigned long long>(value.direct_fallbacks),static_cast<unsigned long long>(value.indirect_fallbacks),
+                static_cast<unsigned long long>(value.checked_native_call_fallbacks))<0)std::terminate();
+            first=true;
+            for(std::size_t i=0;i<value.checked_native_call_fallback_reasons.size();++i)if(value.checked_native_call_fallback_reasons[i]){
+                if(std::fprintf(file_,"%s\"%zu\":%llu",first?"":",",i,static_cast<unsigned long long>(value.checked_native_call_fallback_reasons[i]))<0)std::terminate();first=false;
+            }
+            if(std::fputs("},\"promotionEvents\":{",file_)==EOF)std::terminate();
+            for(std::size_t i=0;i<value.promotion_events.size();++i)
+                if(std::fprintf(file_,"%s\"%s\":%llu",i?",":"",component_tier_promotion_event_name(static_cast<ComponentTierPromotionEvent>(i)),
+                    static_cast<unsigned long long>(value.promotion_events[i]))<0)std::terminate();
+            if(std::fputs("}}",file_)==EOF)std::terminate();
+        };
+        if(std::fputs("],",file_)==EOF)std::terminate();
+        write_summary("unattributed",request_tiers_.unattributed_tier_events());
+        if(std::fputs(",",file_)==EOF)std::terminate();
+        write_summary("evicted",request_tiers_.evicted_tier_events());
+        if(std::fprintf(file_,",\"evictedAggregateIncomplete\":%s,\"processPromotionEvents\":{",
+            request_tiers_.evicted_tier_aggregate_incomplete()?"true":"false")<0)std::terminate();
+        const auto& process_promotion_events=request_tiers_.process_promotion_events();
+        for(std::size_t event=0;event<process_promotion_events.size();++event){
+            if(std::fprintf(file_,"%s\"%s\":%llu",event?",":"",
+                component_tier_promotion_event_name(static_cast<ComponentTierPromotionEvent>(event)),
+                static_cast<unsigned long long>(process_promotion_events[event]))<0)std::terminate();
+        }
+        bool async_jit_incomplete=request_tiers_.async_jit_ticket_incomplete();
+        std::size_t async_jit_pending=0;
+        for(std::size_t i=0;i<request_tiers_.async_jit_ticket_size();++i){
+            const auto& ticket=*request_tiers_.async_jit_ticket(i);
+            const auto state=ticket.state.load(std::memory_order_acquire);
+            if(state==ComponentAsyncJitState::Pending || state==ComponentAsyncJitState::Running)
+                ++async_jit_pending;
+            if(ticket.overflow.load(std::memory_order_acquire))async_jit_incomplete=true;
+            if(ticket.request_attributed && !request_tiers_.retains_request_identity(ticket.identity))
+                async_jit_incomplete=true;
+        }
+        if(std::fprintf(file_,"}},\"asyncJitCompilationAttribution\":{\"schema\":\"vj.async-jit-request-events/v1\",\"incomplete\":%s,\"capacity\":%zu,\"droppedEntries\":%llu,\"pendingEntries\":%zu,\"entries\":[",
+             async_jit_incomplete?"true":"false",request_tiers_.transfer_capacity(),
+             static_cast<unsigned long long>(request_tiers_.dropped_async_jit_tickets()),async_jit_pending)<0)std::terminate();
+        for(std::size_t i=0;i<request_tiers_.async_jit_ticket_size();++i){
+            const auto& ticket=*request_tiers_.async_jit_ticket(i);
+            if(std::fprintf(file_,"%s{\"request\":%s,\"owner\":%u,\"slot\":%zu,\"generation\":%llu,\"function\":%u,\"attempts\":%llu,\"failures\":%llu,\"state\":\"%s\",\"overflow\":%s,\"failureCategories\":{",
+                i?",":"",ticket.request_attributed?std::to_string(ticket.identity.request).c_str():"null",
+                ticket.request_attributed?ticket.identity.owner:0,
+                ticket.request_attributed?ticket.identity.slot:0,
+                static_cast<unsigned long long>(ticket.request_attributed?ticket.identity.generation:0),ticket.function,
+                static_cast<unsigned long long>(ticket.attempts.load(std::memory_order_acquire)),
+                static_cast<unsigned long long>(ticket.failures.load(std::memory_order_acquire)),
+                component_async_jit_state_name(ticket.state.load(std::memory_order_acquire)),
+                ticket.overflow.load(std::memory_order_acquire)?"true":"false")<0)std::terminate();
+            bool first_failure_category=true;
+            for(std::size_t category=0;category<ticket.failure_categories.size();++category){
+                const auto count=ticket.failure_categories[category].load(std::memory_order_acquire);
+                if(!count)continue;
+                if(std::fprintf(file_,"%s\"%s\":%llu",first_failure_category?"":",",
+                    component_jit_failure_category_name(static_cast<ComponentJitFailureCategory>(category)),
+                    static_cast<unsigned long long>(count))<0)std::terminate();
+                first_failure_category=false;
+            }
+            if(std::fputs("}}",file_)==EOF)std::terminate();
+        }
+        if(std::fprintf(file_,"]},\"schedulerReadyQueueAttribution\":{\"schema\":\"vj.scheduler-ready-queue/v1\",\"incomplete\":%s,\"capacity\":%zu,\"droppedEvents\":%llu,\"entries\":[",
+            request_tiers_.scheduler_ready_queue_incomplete()?"true":"false",
+            request_tiers_.scheduler_ready_queue_capacity(),
+            static_cast<unsigned long long>(request_tiers_.dropped_scheduler_ready_queue_events()))<0)std::terminate();
+        for(std::size_t i=0;i<request_tiers_.scheduler_ready_queue_size();++i){
+            const auto& entry=request_tiers_.scheduler_ready_queue_entry(i);
+            if(std::fprintf(file_,"%s{\"request\":%llu,\"requestOwner\":%u,\"requestSlot\":%zu,\"requestGeneration\":%llu,\"schedulerSlot\":%zu,\"schedulerGeneration\":%llu,\"enqueuedAtNs\":%llu,\"unlinkedAtNs\":%llu,\"waitNs\":%llu,\"enqueueDepth\":%zu,\"unlinkDepth\":%zu,\"dequeued\":%s}",
+                i?",":"",static_cast<unsigned long long>(entry.request_identity.request),
+                entry.request_identity.owner,entry.request_identity.slot,
+                static_cast<unsigned long long>(entry.request_identity.generation),entry.scheduler_slot,
+                static_cast<unsigned long long>(entry.scheduler_generation),
+                static_cast<unsigned long long>(entry.enqueued_at_ns),
+                static_cast<unsigned long long>(entry.unlinked_at_ns),
+                static_cast<unsigned long long>(entry.unlinked_at_ns-entry.enqueued_at_ns),
+                entry.enqueue_depth,entry.unlink_depth,entry.dequeued?"true":"false")<0)std::terminate();
+        }
+        if(std::fprintf(file_,"]},\"requestParameterTransfer\":{\"incomplete\":%s,\"capacity\":%zu,\"droppedEntries\":%llu,\"entries\":[",
+            request_tiers_.transfer_incomplete()?"true":"false",request_tiers_.transfer_capacity(),
+            static_cast<unsigned long long>(request_tiers_.dropped_transfer_entries()))<0)std::terminate();
+        bool first_transfer=true;
+        for(std::size_t i=0;i<request_tiers_.transfer_size();++i){
+            const auto& entry=request_tiers_.transfer_entry(i);
+            if(!entry.sequence)continue;
+            if(std::fprintf(file_,"%s{\"request\":%llu,\"owner\":%u,\"slot\":%zu,\"generation\":%llu,\"transferCpuNs\":%llu,\"transferCalls\":%llu,\"completed\":%s,\"abortCaptured\":%s,\"abortTransferCpuNs\":%llu,\"abortTransferCalls\":%llu,\"abandoned\":%s,\"schedulerAdvanceCpuNs\":%llu,\"schedulerAdvanceCount\":%llu,\"abortSchedulerAdvanceCpuNs\":%llu,\"abortSchedulerAdvanceCount\":%llu,\"schedulerReadyQueueWaitNs\":%llu,\"schedulerReadyQueueWaitCount\":%llu,\"abortSchedulerReadyQueueWaitNs\":%llu,\"abortSchedulerReadyQueueWaitCount\":%llu,\"schedulerAwaitSuspendedNs\":%llu,\"schedulerAwaitSuspensionCount\":%llu,\"abortSchedulerAwaitSuspendedNs\":%llu,\"abortSchedulerAwaitSuspensionCount\":%llu,\"databaseCalls\":%llu,\"databaseQueueNs\":%llu,\"databaseAcquireNs\":%llu,\"databaseWorkerNs\":%llu,\"databaseQueuePublishNs\":%llu,\"databasePublishToCoordinatorDrainNs\":%llu,\"databaseCoordinatorToOwnerDrainNs\":%llu,\"databasePublishToDrainNs\":%llu,\"databaseOwnerAcceptNs\":%llu,\"abortDatabaseCalls\":%llu,\"abortDatabaseQueueNs\":%llu,\"abortDatabaseAcquireNs\":%llu,\"abortDatabaseWorkerNs\":%llu,\"abortDatabaseQueuePublishNs\":%llu,\"abortDatabasePublishToCoordinatorDrainNs\":%llu,\"abortDatabaseCoordinatorToOwnerDrainNs\":%llu,\"abortDatabasePublishToDrainNs\":%llu,\"abortDatabaseOwnerAcceptNs\":%llu,\"databaseDrainAttribution\":{",
+                first_transfer?"":",",static_cast<unsigned long long>(entry.identity.request),entry.identity.owner,
+                entry.identity.slot,static_cast<unsigned long long>(entry.identity.generation),
+                static_cast<unsigned long long>(entry.cpu_ns),static_cast<unsigned long long>(entry.calls),
+                entry.completed?"true":"false",entry.abort_captured?"true":"false",
+                static_cast<unsigned long long>(entry.abort_cpu_ns),static_cast<unsigned long long>(entry.abort_calls),
+                entry.abandoned?"true":"false",
+                static_cast<unsigned long long>(entry.scheduler_advance_cpu_ns),
+                static_cast<unsigned long long>(entry.scheduler_advances),
+                static_cast<unsigned long long>(entry.abort_scheduler_advance_cpu_ns),
+                static_cast<unsigned long long>(entry.abort_scheduler_advances),
+                static_cast<unsigned long long>(entry.scheduler_ready_queue_wait_ns),
+                static_cast<unsigned long long>(entry.scheduler_ready_queue_waits),
+                static_cast<unsigned long long>(entry.abort_scheduler_ready_queue_wait_ns),
+                static_cast<unsigned long long>(entry.abort_scheduler_ready_queue_waits),
+                static_cast<unsigned long long>(entry.scheduler_await_suspended_ns),
+                static_cast<unsigned long long>(entry.scheduler_await_suspensions),
+                static_cast<unsigned long long>(entry.abort_scheduler_await_suspended_ns),
+                static_cast<unsigned long long>(entry.abort_scheduler_await_suspensions),
+                static_cast<unsigned long long>(entry.database_calls),
+                static_cast<unsigned long long>(entry.database_queue_ns),
+                static_cast<unsigned long long>(entry.database_acquire_ns),
+                static_cast<unsigned long long>(entry.database_worker_ns),
+                static_cast<unsigned long long>(entry.database_queue_publish_ns),
+                static_cast<unsigned long long>(entry.database_publish_to_coordinator_drain_ns),
+                static_cast<unsigned long long>(entry.database_coordinator_to_owner_drain_ns),
+                static_cast<unsigned long long>(entry.database_publish_to_drain_ns),
+                static_cast<unsigned long long>(entry.database_owner_accept_ns),
+                static_cast<unsigned long long>(entry.abort_database_calls),
+                static_cast<unsigned long long>(entry.abort_database_queue_ns),
+                static_cast<unsigned long long>(entry.abort_database_acquire_ns),
+                static_cast<unsigned long long>(entry.abort_database_worker_ns),
+                static_cast<unsigned long long>(entry.abort_database_queue_publish_ns),
+                static_cast<unsigned long long>(entry.abort_database_publish_to_coordinator_drain_ns),
+                static_cast<unsigned long long>(entry.abort_database_coordinator_to_owner_drain_ns),
+                static_cast<unsigned long long>(entry.abort_database_publish_to_drain_ns),
+                static_cast<unsigned long long>(entry.abort_database_owner_accept_ns))<0)std::terminate();
+            static constexpr const char* drain_origin_names[]={"nonWakeDrain","wakeHandler","postHandler"};
+            auto write_drain_attribution=[&](const auto& records){
+                for(std::size_t index=0;index<records.size();++index){
+                    const auto& record=records[index];
+                    if(std::fprintf(file_,"%s\"%s\":{\"calls\":%llu,\"latePublications\":%llu,\"splitSamples\":%llu,\"publishToBoundaryNs\":%llu,\"boundaryToCoordinatorNs\":%llu,\"wakeCallbackSamples\":%llu,\"lateWakePublications\":%llu,\"publishToWakeCallbackNs\":%llu,\"wakeCallbackToHandlerNs\":%llu,\"nativeWakeBlockerTypes\":{\"none\":%llu,\"socket\":%llu,\"shutdown\":%llu,\"semiSocket\":%llu,\"callback\":%llu}}",
+                        index?",":"",drain_origin_names[index],static_cast<unsigned long long>(record.calls),
+                        static_cast<unsigned long long>(record.late_publications),static_cast<unsigned long long>(record.split_samples),
+                        static_cast<unsigned long long>(record.publish_to_boundary_ns),
+                        static_cast<unsigned long long>(record.boundary_to_coordinator_ns),
+                        static_cast<unsigned long long>(record.wake_callback_samples),
+                        static_cast<unsigned long long>(record.late_wake_publications),
+                        static_cast<unsigned long long>(record.publish_to_wake_callback_ns),
+                        static_cast<unsigned long long>(record.wake_callback_to_handler_ns),
+                        static_cast<unsigned long long>(record.native_wake_blocker_types[0]),
+                        static_cast<unsigned long long>(record.native_wake_blocker_types[1]),
+                        static_cast<unsigned long long>(record.native_wake_blocker_types[2]),
+                        static_cast<unsigned long long>(record.native_wake_blocker_types[3]),
+                        static_cast<unsigned long long>(record.native_wake_blocker_types[4]))<0)std::terminate();
+                }
+            };
+            write_drain_attribution(entry.database_drain_attribution);
+            if(std::fputs("},\"abortDatabaseDrainAttribution\":{",file_)==EOF)std::terminate();
+            write_drain_attribution(entry.abort_database_drain_attribution);
+            if(std::fputs("}}",file_)==EOF)std::terminate();
+            first_transfer=false;
+        }
+        if(std::fprintf(file_,"]},\"candidateGeneration\":{\"submitted\":%llu,\"published\":%llu,\"failed\":%llu,\"lastFailure\":\"",
+            static_cast<unsigned long long>(candidate_events_[0]),
+            static_cast<unsigned long long>(candidate_events_[1]),
+            static_cast<unsigned long long>(candidate_events_[2]))<0)std::terminate();
+        for(const char* at=candidate_last_failure_.data();*at;++at){
+            if(*at=='\\' || *at=='\"')std::fputc('\\',file_);
+            if(static_cast<unsigned char>(*at)>=0x20)std::fputc(*at,file_);
+        }
+        if(std::fprintf(file_,"\",\"phaseDurations\":{")<0)std::terminate();
+        static constexpr const char* candidate_duration_names[]={
+            "ownerSubmission","queueWait","derivation","closureMap","hostBindings",
+            "moduleProof","workerTotal","ownerObservation","publication","endToEnd",
+            "derivationSourceValidation","derivationCapture","derivationCanonicalLink",
+            "derivationCanonicalLinkOwnerSelection","derivationCanonicalLinkMetadata",
+            "derivationCanonicalLinkInitialization","derivationCanonicalLinkRelocations",
+            "derivationCanonicalLinkPublication","derivationCanonicalLinkClosure",
+            "derivationCanonicalLinkInitialAdmission","derivationCanonicalLinkFunctionAdmission",
+            "derivationCanonicalLinkLinkedPublication","derivationCanonicalLinkMetadataHost",
+            "derivationCanonicalLinkCaptureLayout","derivationCanonicalLinkBodyAdmission",
+            "derivationCanonicalLinkAnchorAdmission","derivationCanonicalLinkAggregateHost",
+            "derivationCanonicalLinkTypeTransfer","derivationCanonicalLinkTypeTransferState",
+            "derivationCanonicalLinkTypeTransferSetup","derivationCanonicalLinkTypeTransferConstraints",
+            "derivationCanonicalLinkTypeTransferResolution","derivationCanonicalLinkTypeTransferMaterialize",
+            "derivationOptimizedRepublish","optimizedPublishPass","optimizedMetadataRebuild",
+            "optimizedInitialAdmission","optimizedRewritePass","optimizedRecheck",
+            "optimizedRecheckMetadataHost","optimizedRecheckFunctions","optimizedRecheckCaptureLayout",
+            "optimizedRecheckBodies","optimizedRecheckAnchors","optimizedRecheckAggregateHost",
+            "optimizedRecheckTypeTransfer",
+            "optimizedBaselineRepublish","derivationFreeze","derivationBindingValidation",
+            "derivationFinalSourceValidation","captureTableSnapshot","captureDeferredBodyRelocation",
+            "captureUnitCreation","captureRetainedCatalogValidation","captureUnitWireEncode",
+            "captureUnitOwnerValidation","closureMapPlanValidation","closureMapBindingValidation",
+            "closureMapCandidateClosurePlans","closureMapCandidateSiteAdmission",
+            "closureMapCandidateCallerIndex","closureMapOriginalSiteMaterialization",
+            "closureMapSourceTargetIndex","closureMapOwnerPinning","closureMapSiteMatching"};
+        for(std::size_t i=0;i<candidate_durations_.size();++i){
+            const auto& summary=candidate_durations_[i];
+            if(std::fprintf(file_,"%s\"%s\":{\"samples\":%llu,\"totalMs\":%.6f,\"minimumMs\":%.6f,\"maximumMs\":%.6f}",
+                i?",":"",candidate_duration_names[i],
+                static_cast<unsigned long long>(summary.samples),summary.total_ms,
+                summary.minimum_ms,summary.maximum_ms)<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"memory\":{\"completedAttempts\":%llu,\"peakReservedBytes\":%llu,\"ownerPeakReservedBytes\":%llu,\"maxOwnerReservedBytesAfterAttempt\":%llu,\"ownerReservedAfterAttemptByDisposition\":{",
+            static_cast<unsigned long long>(candidate_memory_attempts_),
+            static_cast<unsigned long long>(candidate_memory_peak_reserved_bytes_),
+            static_cast<unsigned long long>(candidate_memory_owner_peak_reserved_bytes_),
+            static_cast<unsigned long long>(candidate_memory_owner_reserved_after_attempt_bytes_))<0)std::terminate();
+        static constexpr const char* candidate_memory_disposition_names[]={"published","cancelled","failed","shutdownDiscarded"};
+        for(std::size_t i=0;i<candidate_memory_after_attempt_by_disposition_.size();++i){
+            const auto& summary=candidate_memory_after_attempt_by_disposition_[i];
+            if(std::fprintf(file_,"%s\"%s\":{\"attempts\":%llu,\"maxOwnerReservedBytes\":%llu}",
+                i?",":"",candidate_memory_disposition_names[i],
+                static_cast<unsigned long long>(summary.attempts),
+                static_cast<unsigned long long>(summary.maximum_bytes))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"quotaBytes\":%llu}}}\n",
+            static_cast<unsigned long long>(candidate_memory_quota_bytes_))<0 || std::fflush(file_) || std::ferror(file_))std::terminate();
         if(owns_ && std::fclose(file_))std::terminate();file_=nullptr;
     }
 };

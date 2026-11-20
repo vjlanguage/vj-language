@@ -2,6 +2,7 @@
 #define VJ_CHECKED_CAPTURE_TYPE_ADMISSION_HPP
 
 #include "vj/checked_program_tables.hpp"
+#include <memory_resource>
 
 namespace vj::engine::cpp {
 
@@ -10,7 +11,8 @@ namespace vj::engine::cpp {
 // type words. Scalar capture-layout admission and source-local value flow remain
 // separate requirements. No input mutation or executable publication occurs.
 [[nodiscard]] inline bool validate_capture_type_relationships(
-    const CheckedProgramTables& tables, std::string& error) {
+    const CheckedProgramTables& tables, std::string& error,
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource()) {
     error.clear();
     const auto fail = [&](const char* message) { error = message; return false; };
     if (tables.capture_types_.size() != tables.captures_.size())
@@ -19,7 +21,8 @@ namespace vj::engine::cpp {
         std::uint32_t slot, type, mode;
         bool operator==(const Field&) const = default;
     };
-    std::vector<std::optional<std::vector<Field>>> environments(tables.functions_.size());
+    using Fields = std::pmr::vector<Field>;
+    std::pmr::vector<std::optional<Fields>> environments(tables.functions_.size(), std::nullopt, scratch);
     for (std::size_t source_index = 0; source_index < tables.functions_.size(); ++source_index) {
         const auto& source = tables.functions_[source_index];
         for (const auto& op : source.instructions) {
@@ -28,7 +31,7 @@ namespace vj::engine::cpp {
                 op.reserved2 > tables.captures_.size() - op.reserved)
                 return fail("checked closure type relationship has an invalid target or capture slice");
             const auto& target = tables.functions_[op.target_function];
-            std::vector<Field> fields; fields.reserve(op.reserved2);
+            Fields fields{scratch}; fields.reserve(op.reserved2);
             for (std::uint32_t i = 0; i < op.reserved2; ++i) {
                 const auto at = static_cast<std::size_t>(op.reserved) + i;
                 const auto& capture = tables.captures_[at];

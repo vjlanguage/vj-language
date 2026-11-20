@@ -8,6 +8,7 @@
 #include "vj/checked_component_program.hpp"
 #include "vj/compiler_host_contract.hpp"
 #include "vj/integer_runtime.hpp"
+#include <cstdint>
 
 namespace vj::engine::cpp {
 
@@ -39,6 +40,9 @@ inline constexpr bool component_inline_host_module_supported(std::uint32_t modul
 inline constexpr bool component_inline_host_operation_supported(
     std::uint32_t module, std::uint32_t function, std::uint32_t opcode) noexcept {
     return component_inline_host_module_supported(module) ||
+        (module == vj_fs_async_host_module && opcode == VJ_CPP_OPCODE_CALL_HOST &&
+         function >= static_cast<std::uint32_t>(VJCompilerHostIdentity::FsExistsAsync) &&
+         function <= static_cast<std::uint32_t>(VJCompilerHostIdentity::FsCommitFileAsync)) ||
         (module == vj_environment_host_module &&
          function == static_cast<std::uint32_t>(VJCompilerHostIdentity::EnvironmentGet) &&
          opcode == VJ_CPP_OPCODE_CALL_HOST) ||
@@ -56,6 +60,11 @@ inline constexpr bool component_inline_host_operation_supported(
 class ComponentInlineHost {
 public:
     virtual ~ComponentInlineHost() = default;
+    // Optional diagnostic context for host operations executed inside the
+    // scheduler turn. Product behavior must not depend on this value.
+    virtual void set_request_diagnostic_id(std::uint64_t request) noexcept {
+        (void)request;
+    }
     virtual ComponentInlineHostResult try_execute_inline(
         std::uint32_t function, const VjCppScalarCfgInstruction& instruction,
         const CheckedFunctionTables& body, const ComponentOperationPlan& operation,

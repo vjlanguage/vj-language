@@ -23,7 +23,8 @@ inline CheckedTypeNode http_record(std::vector<std::uint32_t> children,
 
 inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
     std::string fifo = {}, unsigned status = 201, bool source_entry = false,
-    bool indirect = false, bool initializer_service = false, unsigned port = 0) {
+    bool indirect = false, bool initializer_service = false, unsigned port = 0,
+    bool optimized_helper = false, bool checked_host_fallback_helper = false) {
     (void)fifo;
     (void)indirect;
     (void)initializer_service;
@@ -31,7 +32,8 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
 
     // One canonical host graph. Identity numbers are graph-local and are
     // published only after every host nominal and callable shape is present.
-    // 0..18 are stable protocol/scalar/function shapes.
+    // 0..19 are stable protocol/scalar/function shapes; 20 is the clock
+    // sleep signature used by the checked fallback fixture.
     std::vector<CheckedTypeNode> nodes{
         http_node(IR_TYPE_VOID),                                      // 0
         http_node(IR_TYPE_I1),                                       // 1
@@ -56,9 +58,10 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
         http_node(IR_TYPE_TASK, {2}),                               // 17 Task<Int>
         http_node(IR_TYPE_FUNCTION, {17}),                          // 18 Entry
         http_node(IR_TYPE_FUNCTION, {2}),                           // 19 synchronous Entry
+        http_node(IR_TYPE_FUNCTION, {13, 2}),                      // 20 ClockSleep
     };
     auto graph = CheckedTypeGraph::admit_owned(std::move(nodes),
-        {9, 10, 11, 13, 14, 15, 16, 17, 18, 19}, error);
+        {9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20}, error);
     VJ_TEST_REQUIRE(graph);
 
     CheckedProgramTables tables;
@@ -75,17 +78,27 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
     tables.host_signatures_ = {
         {static_cast<unsigned>(VJCompilerHostIdentity::HttpServe), 16},
     };
+    if (checked_host_fallback_helper)
+        tables.host_signatures_.emplace(
+            static_cast<unsigned>(VJCompilerHostIdentity::ClockSleep), 20);
     tables.function_names_ = {"entry", "handler"};
-    tables.functions_.resize(2);
+    const bool has_helper = optimized_helper || checked_host_fallback_helper;
+    if (optimized_helper) tables.function_names_.emplace_back("optimizedHandlerStatus");
+    else if (checked_host_fallback_helper) tables.function_names_.emplace_back("checkedTaskCloseFallbackStatus");
+    tables.functions_.resize(has_helper ? 3 : 2);
     tables.function_signatures_ = {
         *tables.checked_types_.identity(source_entry ? 18 : 19),
         *tables.checked_types_.identity(15)};
     tables.function_results_ = {
         *tables.checked_types_.identity(2), *tables.checked_types_.identity(10)};
+    if (has_helper) {
+        tables.function_signatures_.push_back(*tables.checked_types_.identity(19));
+        tables.function_results_.push_back(*tables.checked_types_.identity(2));
+    }
     VJ_TEST_REQUIRE(tables.literals_.append("ok", error) == 0);
 
     auto& handler = tables.functions_[1];
-    handler.descriptor.value_count = 6;
+    handler.descriptor.value_count = has_helper ? 8 : 6;
     handler.descriptor.local_count = 1;
     handler.descriptor.result_type = VJ_CPP_SCALAR_HANDLE;
     handler.descriptor.asynchronous = 1;
@@ -102,15 +115,58 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
             .first_call_argument = 0, .call_argument_count = 2},
         {.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 3,
             .result_type = VJ_CPP_SCALAR_INT, .immediate = static_cast<std::int64_t>(status)},
-        {.opcode = VJ_CPP_OPCODE_RECORD_PRIMITIVE, .result = 4,
+    };
+    if (has_helper) {
+        handler.instructions.push_back({.opcode = VJ_CPP_OPCODE_FUNCTION_ID, .result = 6,
+            .result_type = VJ_CPP_SCALAR_FUNCTION, .immediate = 2, .target_function = 2});
+        handler.instructions.push_back({.opcode = VJ_CPP_OPCODE_CALL_DIRECT, .result = 7,
+            .result_type = VJ_CPP_SCALAR_INT, .left = 6, .target_function = 2});
+    }
+    handler.instructions.push_back({.opcode = VJ_CPP_OPCODE_RECORD_PRIMITIVE, .result = 4,
             .result_type = VJ_CPP_SCALAR_HANDLE,
             .local_slot = *plan->layout(10), .immediate = 1,
-            .first_call_argument = 2, .call_argument_count = 3},
-    };
-    handler.call_arguments = {{0}, {5}, {3}, {1}, {2}};
-    handler.blocks = {{.instruction_count = 5,
+            .first_call_argument = 2, .call_argument_count = 3});
+    handler.call_arguments = {{0}, {5}, {has_helper ? 7u : 3u}, {1}, {2}};
+    handler.blocks = {{.instruction_count = static_cast<std::uint32_t>(handler.instructions.size()),
         .terminator = {.kind = VJ_CPP_TERMINATOR_RETURN, .value = 4,
             .result_type = VJ_CPP_SCALAR_HANDLE}}};
+
+    if (has_helper) {
+        auto& helper = tables.functions_[2];
+        helper.descriptor.value_count = 4;
+        helper.descriptor.result_type = VJ_CPP_SCALAR_INT;
+        if (checked_host_fallback_helper) {
+            helper.instructions = {
+                {.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 0,
+                    .result_type = VJ_CPP_SCALAR_INT, .immediate = 0},
+                {.opcode = VJ_CPP_OPCODE_CALL_HOST, .result = 1,
+                    .result_type = VJ_CPP_SCALAR_TASK,
+                    .host_module_index = vj_clock_host_module,
+                    .host_function_ordinal = static_cast<unsigned>(VJCompilerHostIdentity::ClockSleep),
+                    .host_result_type_index = static_cast<unsigned>(VJCompilerHostType::VoidTask),
+                    .first_call_argument = 0, .call_argument_count = 1},
+                {.opcode = VJ_CPP_OPCODE_TASK_CLOSE, .result = 2,
+                    .result_type = VJ_CPP_SCALAR_BOOL, .left = 1},
+                {.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 3,
+                    .result_type = VJ_CPP_SCALAR_INT, .immediate = static_cast<std::int64_t>(status)},
+            };
+            helper.call_arguments = {{0}};
+        } else {
+            helper.instructions = {
+                {.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 0,
+                    .result_type = VJ_CPP_SCALAR_INT, .immediate = static_cast<std::int64_t>(status)},
+                {.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 1,
+                    .result_type = VJ_CPP_SCALAR_INT, .immediate = 0},
+                {.opcode = VJ_CPP_OPCODE_ADD_INT, .result = 2,
+                    .result_type = VJ_CPP_SCALAR_INT, .left = 0, .right = 1},
+                {.opcode = VJ_CPP_OPCODE_ADD_INT, .result = 3,
+                    .result_type = VJ_CPP_SCALAR_INT, .left = 2, .right = 1},
+            };
+        }
+        helper.blocks = {{.instruction_count = 4,
+            .terminator = {.kind = VJ_CPP_TERMINATOR_RETURN, .value = 3,
+                .result_type = VJ_CPP_SCALAR_INT}}};
+    }
 
     auto& entry = tables.functions_[0];
     if (!source_entry) {

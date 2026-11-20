@@ -224,7 +224,8 @@ inline bool checked_leaf_inline_call(
 
 inline std::size_t fold_checked_leaf_inlines(std::span<CheckedFunctionTables> functions,
     std::size_t* rewrite_count = nullptr, const std::function<bool()>& cancelled = {},
-    std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) {
+    std::pmr::memory_resource* scratch = std::pmr::new_delete_resource(),
+    std::span<std::uint8_t> rewritten_callers = {}) {
     constexpr std::size_t kMaximumCallerInstructions = 4096;
     std::size_t changed = 0;
     for (std::size_t caller_index = 0; caller_index < functions.size(); ++caller_index) {
@@ -255,6 +256,7 @@ inline std::size_t fold_checked_leaf_inlines(std::span<CheckedFunctionTables> fu
             const auto caller_instruction_count = caller.instructions.size();
             if (checked_leaf_inline_call(caller, index, functions[target_function], *plan, scratch)) {
                 ++changed;
+                if (caller_index < rewritten_callers.size()) rewritten_callers[caller_index] = 1;
                 const auto inserted_instruction_count = caller.instructions.size() - caller_instruction_count + 1;
                 index += inserted_instruction_count - 1;
             }

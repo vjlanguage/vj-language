@@ -22,6 +22,7 @@ class CheckedProgramTablesCodec final {
     friend class CheckedProgramArtifact;
     friend class CheckedStorageUnitCodec;
     friend class CheckedStorageUnit;
+    friend class CheckedStorageUnitCapture;
 public:
     struct Limits {
         std::size_t bytes = 128 * 1024 * 1024;
@@ -110,12 +111,12 @@ private:
                 return false;
             rows += count; return true;
         }
-        bool string(std::string* out) {
+        bool string(std::string_view* out) {
             std::uint32_t length;
             if (!number(length) || length > data.size() - offset || length > limits.string_bytes - string_bytes)
                 return false;
             string_bytes += length;
-            if (out) out->assign(reinterpret_cast<const char*>(data.data() + offset), length);
+            if (out) *out = std::string_view{reinterpret_cast<const char*>(data.data() + offset), length};
             offset += length; return true;
         }
         template<class T, class Allocator> bool vector(std::vector<T, Allocator>* out) {
@@ -156,7 +157,7 @@ private:
             !r.number(type_bytes) || type_bytes > limits.types.bytes || type_bytes > data.size() - r.offset)
             return reject();
         if (out) {
-            auto types = CheckedTypeGraphCodec::decode(data.subspan(r.offset, type_bytes), limits.types, error);
+            auto types = CheckedTypeGraphCodec::decode(data.subspan(r.offset, type_bytes), limits.types, error, memory);
             if (!types) return false;
             out->checked_types_ = std::move(*types);
         }
@@ -172,14 +173,14 @@ private:
         std::uint32_t literals;
         if (!r.count(literals)) return reject();
         for (std::uint32_t i = 0; i < literals; ++i) {
-            std::string value;
+            std::string_view value;
             if (!r.string(out ? &value : nullptr) || (out && !out->literals_.append(value, error)))
                 return reject();
         }
         if (!r.count(functions) || !functions || functions > limits.functions || (entry != UINT32_MAX && entry >= functions)) return reject();
         if (out) { out->entry_ = entry; out->functions_.reserve(functions); out->function_names_.reserve(functions); out->function_source_offsets_.reserve(functions); out->function_source_paths_.reserve(functions); }
         for (std::uint32_t i = 0; i < functions; ++i) {
-            CheckedFunctionTables function{out ? memory : nullptr}; std::string name, source_path; std::uint64_t source_offset = UINT64_MAX;
+            CheckedFunctionTables function{out ? memory : nullptr}; std::string_view name, source_path; std::uint64_t source_offset = UINT64_MAX;
             if (!r.string(out ? &name : nullptr) ||
                 !r.number(source_offset) ||
                 !r.string(out ? &source_path : nullptr) ||
@@ -281,20 +282,30 @@ public:
 private:
     [[nodiscard]] static std::optional<std::pmr::vector<std::uint8_t>> encode_unit_scratch(
         const CheckedProgramTables& tables, const Limits& limits, std::string& error,
-        std::pmr::memory_resource* scratch) {
-        return encode_impl<std::pmr::vector<std::uint8_t>>(tables, limits, error, false, true, true, 0, scratch);
+        std::pmr::memory_resource* scratch, bool validate = true, bool verify_wire = true) {
+        return encode_impl<std::pmr::vector<std::uint8_t>>(
+            tables, limits, error, false, validate, verify_wire, 0, scratch);
     }
     // Re-encode an already admitted immutable layout for an exact wire
-    // comparison. This is private to artifact loading so raw callers cannot
-    // bypass the normal table admission contract.
-    [[nodiscard]] static std::optional<std::vector<std::uint8_t>> encode_admitted(
+    // comparison without rebuilding its admission rows.
+    [[nodiscard]] static std::optional<bool> matches_admitted(
         const CheckedProgramTables& tables, const Limits& limits, std::string& error,
-        std::size_t reserve_bytes = 0) {
-        // The caller has already obtained `tables` from the authenticated
-        // complete-unit derivation. Keep the canonical re-encode and the
-        // caller's byte-for-byte comparison, but do not parse the bytes a
-        // second time merely to repeat the same wire checks.
-        return encode_impl(tables, limits, error, true, false, false, reserve_bytes);
+        std::span<const std::uint8_t> expected) {
+        bool matches = true;
+        auto encoded = encode_impl(tables, limits, error, true, false, false, 0,
+            std::pmr::new_delete_resource(), &expected, &matches);
+        if (!encoded) return std::nullopt;
+        return matches;
+    }
+    [[nodiscard]] static std::optional<bool> matches_unit(
+        const CheckedProgramTables& tables, const Limits& limits, std::string& error,
+        std::span<const std::uint8_t> expected,
+        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) {
+        bool matches = true;
+        auto encoded = encode_impl(tables, limits, error, false, false, false, 0,
+            scratch, &expected, &matches);
+        if (!encoded) return std::nullopt;
+        return matches;
     }
 private:
     template<class ByteVector = std::vector<std::uint8_t>>
@@ -302,14 +313,16 @@ private:
         const CheckedProgramTables& tables, const Limits& limits, std::string& error,
         bool product_entry, bool validate, bool verify_wire = true,
         std::size_t reserve_bytes = 0,
-        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) {
+        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource(),
+        const std::span<const std::uint8_t>* expected = nullptr, bool* matches = nullptr) {
         error.clear();
         if (!within_limits(tables, limits)) { error = "checked program tables exceed construction limits"; return std::nullopt; }
         if (validate) {
             if (!(product_entry ? admit_program_cfg(tables, error) : admit_program_functions(tables, error)))
                 return std::nullopt;
         }
-        const auto types = CheckedTypeGraphCodec::encode_scratch(tables.checked_types_, limits.types, error, scratch);
+        const auto types = CheckedTypeGraphCodec::encode_scratch(
+            tables.checked_types_, limits.types, error, scratch, verify_wire);
         if (!types) return std::nullopt;
         ByteVector bytes = [&] {
             if constexpr (std::is_same_v<ByteVector, std::pmr::vector<std::uint8_t>>) return ByteVector{scratch};
@@ -317,17 +330,37 @@ private:
         }();
         if (reserve_bytes) bytes.reserve(std::min(reserve_bytes, limits.bytes));
         bool valid = true;
+        std::size_t position = 0;
+        const auto size = [&] { return expected ? position : bytes.size(); };
+        const auto byte = [&](std::uint8_t value) {
+            if (expected) {
+                if (position >= expected->size() || (*expected)[position] != value) *matches = false;
+                ++position;
+            } else bytes.push_back(value);
+        };
         const auto number = [&](auto value) {
             using T = decltype(value); constexpr unsigned width = sizeof(T);
             static_assert(width == 4 || width == 8);
-            if (!valid || bytes.size() > limits.bytes || width > limits.bytes - bytes.size()) { valid = false; return false; }
+            if (!valid || size() > limits.bytes || width > limits.bytes - size()) { valid = false; return false; }
             const auto bits = static_cast<std::make_unsigned_t<T>>(value);
-            for (unsigned i = 0; i < width; ++i) bytes.push_back(static_cast<std::uint8_t>(bits >> (8 * i)));
+            if (expected) {
+                for (unsigned i = 0; i < width; ++i) byte(static_cast<std::uint8_t>(bits >> (8 * i)));
+            } else {
+                const auto offset = bytes.size();
+                bytes.resize(offset + width);
+                for (unsigned i = 0; i < width; ++i)
+                    bytes[offset + i] = static_cast<std::uint8_t>(bits >> (8 * i));
+            }
             return true;
         };
         const auto raw = [&](auto data) {
-            if (!valid || bytes.size() > limits.bytes || data.size() > limits.bytes - bytes.size()) { valid = false; return; }
-            bytes.insert(bytes.end(), data.begin(), data.end());
+            if (!valid || size() > limits.bytes || data.size() > limits.bytes - size()) { valid = false; return; }
+            if (expected) {
+                if (position > expected->size() || data.size() > expected->size() - position ||
+                    !std::equal(data.begin(), data.end(), expected->begin() + position,
+                        [](auto a, auto b) { return static_cast<std::uint8_t>(a) == b; })) *matches = false;
+                position += data.size();
+            } else bytes.insert(bytes.end(), data.begin(), data.end());
         };
         const auto string = [&](const auto& value) {
             if (value.size() > UINT32_MAX) { valid = false; return; }
@@ -339,7 +372,8 @@ private:
             for (auto value : values) fields(value, number);
         };
         const auto map = [&](const auto& values) {
-            std::vector<std::pair<std::uint32_t, std::uint32_t>> sorted(values.begin(), values.end());
+            std::pmr::vector<std::pair<std::uint32_t, std::uint32_t>> sorted{
+                values.begin(), values.end(), scratch};
             std::sort(sorted.begin(), sorted.end());
             if (sorted.size() > UINT32_MAX) { valid = false; return; }
             number(static_cast<std::uint32_t>(sorted.size()));
@@ -369,6 +403,7 @@ private:
             if (error.empty()) error = "checked program tables exceed encoding limits";
             return std::nullopt;
         }
+        if (expected && position != expected->size()) *matches = false;
         return bytes;
     }
 };

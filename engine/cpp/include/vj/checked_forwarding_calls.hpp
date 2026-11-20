@@ -4,6 +4,7 @@
 #include "vj/checked_function_tables.hpp"
 #include <algorithm>
 #include <functional>
+#include <memory_resource>
 #include <optional>
 #include <span>
 
@@ -15,11 +16,19 @@ namespace vj::engine::cpp {
 // deliberately outside this proof, not silently dropped from an inline body.
 struct CheckedForwardingCall {
     VjCppScalarCfgInstruction call{};
-    std::vector<uint32_t> argument_parameters;
+    std::pmr::vector<uint32_t> argument_parameters;
+
+    explicit CheckedForwardingCall(
+        std::pmr::memory_resource* scratch = std::pmr::get_default_resource())
+        : argument_parameters(scratch) {}
+    CheckedForwardingCall(VjCppScalarCfgInstruction operation,
+        std::pmr::memory_resource* scratch)
+        : call(operation), argument_parameters(scratch) {}
 };
 
 inline std::optional<CheckedForwardingCall> checked_forwarding_call(
-    const CheckedFunctionTables& function) {
+    const CheckedFunctionTables& function,
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource()) {
     constexpr std::size_t kMaximumForwardingValues = 1u << 16;
     if (function.descriptor.asynchronous || function.blocks.size() != 1 ||
         function.parameters.size() > 32 || function.instructions.size() > 40 ||
@@ -39,7 +48,7 @@ inline std::optional<CheckedForwardingCall> checked_forwarding_call(
     if ((call.opcode != VJ_CPP_OPCODE_CALL_DIRECT && call.opcode != VJ_CPP_OPCODE_CALL_HOST) ||
         call.result != block.terminator.value || call.result_type != function.descriptor.result_type)
         return std::nullopt;
-    std::vector<uint32_t> parameters(function.descriptor.value_count, UINT32_MAX);
+    std::pmr::vector<uint32_t> parameters(function.descriptor.value_count, UINT32_MAX, scratch);
     for (size_t index = 0; index < function.parameters.size(); ++index) {
         const auto& parameter = function.parameters[index];
         switch (parameter.scalar_type) {
@@ -69,7 +78,7 @@ inline std::optional<CheckedForwardingCall> checked_forwarding_call(
         }
     }
     if (!authenticated_target) return std::nullopt;
-    CheckedForwardingCall result{call, {}};
+    CheckedForwardingCall result{call, scratch};
     const auto call_begin = static_cast<size_t>(call.first_call_argument);
     const auto call_count = static_cast<size_t>(call.call_argument_count);
     if (call_begin > function.call_arguments.size() ||
@@ -91,23 +100,27 @@ inline std::optional<CheckedForwardingCall> checked_forwarding_call(
 // just as ordinary inlining changes stack consumption. It is not a logical
 // source-call-depth guarantee (see the checked call boundary design contract).
 inline std::optional<CheckedForwardingCall> resolve_checked_forwarding_call(
-    std::span<const std::optional<CheckedForwardingCall>> delegates, uint32_t function) {
-    std::vector<uint32_t> visited;
+    std::span<const std::optional<CheckedForwardingCall>> delegates, uint32_t function,
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource()) {
+    std::pmr::vector<uint32_t> visited{scratch};
     std::optional<CheckedForwardingCall> result;
     while (visited.size() < 32) {
         if (function >= delegates.size() || !delegates[function] ||
             std::find(visited.begin(), visited.end(), function) != visited.end()) return std::nullopt;
         visited.push_back(function);
         const auto& next = *delegates[function];
-        if (!result) result = next;
+        if (!result) {
+            result.emplace(next.call, scratch);
+            result->argument_parameters.assign(next.argument_parameters.begin(), next.argument_parameters.end());
+        }
         else {
-            std::vector<uint32_t> arguments;
+            std::pmr::vector<uint32_t> arguments{scratch};
             for (const auto parameter : next.argument_parameters) {
                 if (parameter >= result->argument_parameters.size()) return std::nullopt;
                 arguments.push_back(result->argument_parameters[parameter]);
             }
             result->call = next.call;
-            result->argument_parameters = std::move(arguments);
+            result->argument_parameters.assign(arguments.begin(), arguments.end());
         }
         if (next.call.opcode == VJ_CPP_OPCODE_CALL_HOST) return result;
         if (next.call.opcode != VJ_CPP_OPCODE_CALL_DIRECT ||
@@ -126,7 +139,9 @@ inline std::optional<CheckedForwardingCall> resolve_checked_forwarding_call(
 // already represented by caller SSA values. The caller retains its result type
 // anchor and the host retains its original source and nominal-result metadata.
 inline size_t fold_checked_forwarding_calls(std::span<CheckedFunctionTables> functions,
-    const std::function<bool()>& cancelled = {}) {
+    const std::function<bool()>& cancelled = {},
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource(),
+    std::span<std::uint8_t> rewritten_callers = {}) {
     // Forwarding is an admission-time rewrite, so it must have a bounded
     // memory cost even when the source contains a large number of aliases.
     // The limit is derived from the admitted artifact rather than from a
@@ -134,29 +149,30 @@ inline size_t fold_checked_forwarding_calls(std::span<CheckedFunctionTables> fun
     // proven forwarding edge, but cannot grow without bound across repeated
     // admission passes.
     constexpr std::size_t kMaximumArgumentWords = 1u << 20;
-    std::vector<std::optional<CheckedForwardingCall>> delegates;
+    std::pmr::vector<std::optional<CheckedForwardingCall>> delegates{scratch};
     delegates.reserve(functions.size());
     for (const auto& function : functions) {
         if (cancelled && cancelled()) return 0;
-        delegates.push_back(checked_forwarding_call(function));
+        delegates.push_back(checked_forwarding_call(function, scratch));
     }
-    std::vector<std::optional<CheckedForwardingCall>> plans;
+    std::pmr::vector<std::optional<CheckedForwardingCall>> plans{scratch};
     plans.reserve(functions.size());
     for (size_t index = 0; index < functions.size(); ++index) {
         if (cancelled && cancelled()) return 0;
-        plans.push_back(resolve_checked_forwarding_call(delegates, static_cast<uint32_t>(index)));
+        plans.push_back(resolve_checked_forwarding_call(delegates, static_cast<uint32_t>(index), scratch));
     }
     size_t changed = 0;
-    for (auto& function : functions) {
+    for (std::size_t function_index = 0; function_index < functions.size(); ++function_index) {
         if (cancelled && cancelled()) return changed;
+        auto& function = functions[function_index];
         const auto initial_argument_words = function.call_arguments.size();
         const auto growth_limit = std::min<std::size_t>(
             kMaximumArgumentWords,
             initial_argument_words > kMaximumArgumentWords / 2
                 ? kMaximumArgumentWords
                 : initial_argument_words * 2 + 1024);
-        std::vector<uint32_t> targets(function.descriptor.value_count, UINT32_MAX);
-        std::vector<std::uint32_t> instruction_blocks(function.instructions.size(), UINT32_MAX);
+        std::pmr::vector<uint32_t> targets(function.descriptor.value_count, UINT32_MAX, scratch);
+        std::pmr::vector<std::uint32_t> instruction_blocks(function.instructions.size(), UINT32_MAX, scratch);
         for (const auto& block : function.blocks) {
             const auto end = static_cast<std::size_t>(block.first_instruction) + block.instruction_count;
             if (end > function.instructions.size()) continue;
@@ -205,7 +221,7 @@ inline size_t fold_checked_forwarding_calls(std::span<CheckedFunctionTables> fun
                 if (found == function.instructions.begin() + static_cast<std::ptrdiff_t>(instruction_index)) continue;
                 target_identity = found->result;
             }
-            std::vector<VjCppScalarCfgCallArgument> arguments;
+            std::pmr::vector<VjCppScalarCfgCallArgument> arguments{scratch};
             for (const auto parameter : plan.argument_parameters) {
                 if (parameter >= call_count) { arguments.clear(); break; }
                 arguments.push_back(function.call_arguments[call_begin + parameter]);
@@ -220,6 +236,7 @@ inline size_t fold_checked_forwarding_calls(std::span<CheckedFunctionTables> fun
             if (arguments.size() > growth_limit - function.call_arguments.size()) continue;
             function.call_arguments.insert(function.call_arguments.end(), arguments.begin(), arguments.end());
             instruction = replacement;
+            if (function_index < rewritten_callers.size()) rewritten_callers[function_index] = 1;
             ++changed;
         }
     }

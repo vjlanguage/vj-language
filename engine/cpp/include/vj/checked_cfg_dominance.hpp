@@ -5,13 +5,15 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <memory_resource>
 
 namespace vj::engine::cpp {
 
 // Call after structural admission. Compute reachable dominators with the
 // Lengauer-Tarjan algorithm, iterative DFS/path compression, and local IDs.
 // Unreachable bodies retain structural checking but cannot affect entry execution.
-[[nodiscard]] inline bool validate_cfg_dominance(const Function& function, const CheckedCfgTopology& topology, std::string& error) {
+[[nodiscard]] inline bool validate_cfg_dominance(const Function& function, const CheckedCfgTopology& topology, std::string& error,
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource()) {
     if (!function.body_materialized) return true;
     if (!topology.matches(std::span<const CfgBlock>(function.blocks), function.entry_block)) {
         error = "checked CFG dominance topology differs from its body"; return false;
@@ -28,10 +30,12 @@ namespace vj::engine::cpp {
                     error = "checked CFG entry block cannot contain phi instructions";
                     return false;
                 }
-    std::vector<std::uint32_t> semi(count), label(count), parent(count, absent), ancestor(count, absent),
-        bucket_head(count, absent), bucket_next(count, absent), idom(count, absent), vertex;
+    std::pmr::vector<std::uint32_t> semi(count, 0, scratch), label(count, 0, scratch),
+        parent(count, absent, scratch), ancestor(count, absent, scratch),
+        bucket_head(count, absent, scratch), bucket_next(count, absent, scratch),
+        idom(count, absent, scratch), vertex{scratch};
     vertex.reserve(count);
-    std::vector<std::pair<std::uint32_t, unsigned>> pending;
+    std::pmr::vector<std::pair<std::uint32_t, unsigned>> pending{scratch};
     const auto enter = [&](std::uint32_t block) {
         vertex.push_back(block); semi[block] = static_cast<std::uint32_t>(vertex.size());
         label[block] = block; pending.emplace_back(block, 0);
@@ -44,7 +48,7 @@ namespace vj::engine::cpp {
         if (next == absent || semi[next]) continue;
         parent[next] = frame.first; enter(next);
     }
-    std::vector<std::uint32_t> path;
+    std::pmr::vector<std::uint32_t> path{scratch};
     const auto evaluate = [&](std::uint32_t block) {
         if (ancestor[block] == absent) return label[block];
         path.clear();
@@ -81,14 +85,14 @@ namespace vj::engine::cpp {
         if (idom[block] != vertex[semi[block] - 1]) idom[block] = idom[idom[block]];
     }
     // Euler intervals make every later block dominance query constant-time.
-    std::vector<std::uint32_t> first_child(count, absent), next_child(count, absent),
-        start(count), end(count);
+    std::pmr::vector<std::uint32_t> first_child(count, absent, scratch),
+        next_child(count, absent, scratch), start(count, 0, scratch), end(count, 0, scratch);
     for (std::size_t offset = 1; offset < vertex.size(); ++offset) {
         const auto block = vertex[offset], owner = idom[block];
         next_child[block] = first_child[owner]; first_child[owner] = block;
     }
     std::uint32_t clock = 0;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> tree;
+    std::pmr::vector<std::pair<std::uint32_t, std::uint32_t>> tree{scratch};
     start[function.entry_block] = clock++;
     tree.emplace_back(function.entry_block, first_child[function.entry_block]);
     while (!tree.empty()) {
@@ -98,7 +102,7 @@ namespace vj::engine::cpp {
         start[child] = clock++; tree.emplace_back(child, first_child[child]);
     }
     struct Definition { std::uint32_t block = absent; std::size_t position = 0; bool parameter = false; };
-    std::vector<Definition> definitions(function.value_count);
+    std::pmr::vector<Definition> definitions(function.value_count, Definition{}, scratch);
     for (const auto& parameter : function.parameters)
         if (parameter.value != absent) definitions[parameter.value].parameter = true;
     for (const auto& block : function.blocks)

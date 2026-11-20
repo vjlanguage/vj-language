@@ -423,9 +423,122 @@ pub fn addSteps(context: *const Context) Result {
         .skip_mbedtls = true,
     });
     compiler_core.linkInstalledVjCore(prelude_test, vj_core);
-    const run_prelude_test = host_link.finish(b, prelude_test, host_tools, host_sanitizers).run(b);
+    const prelude_executable = host_link.finish(b, prelude_test, host_tools, host_sanitizers);
+    const run_prelude_test = prelude_executable.run(b);
+    run_prelude_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_prelude_test.has_side_effects = true;
     const prelude_test_step = b.step("test-component-prelude", "Validate product prelude declaration ownership");
     prelude_test_step.dependOn(&run_prelude_test.step);
+    const selected_prelude_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+    const run_prelude_module = prelude_executable.run(b);
+    run_prelude_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_prelude_module);
+    run_prelude_module.has_side_effects = true;
+    const prelude_module_step = b.step(
+        "test-component-prelude-module",
+        "Run one isolated prelude test selected with VJ_GA_TEST_MODULE=name",
+    );
+    prelude_module_step.dependOn(&run_prelude_module.step);
+    const run_prelude_module_list = prelude_executable.run(b);
+    run_prelude_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_prelude_module_list.addArg("--list-modules");
+    const prelude_module_list_step = b.step(
+        "list-component-prelude-modules",
+        "List selectable isolated prelude test modules",
+    );
+    prelude_module_list_step.dependOn(&run_prelude_module_list.step);
+    const candidate_accounting_test = b.addExecutable(.{
+        .name = "vj-checked-storage-candidate-accounting-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(candidate_accounting_test.root_module, use_asan, use_ubsan, use_tsan);
+    candidate_accounting_test.root_module.link_libc = true;
+    candidate_accounting_test.root_module.linkSystemLibrary("c++", .{});
+    candidate_accounting_test.root_module.addIncludePath(b.path("include"));
+    candidate_accounting_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    candidate_accounting_test.root_module.addIncludePath(b.path("engine/include"));
+    candidate_accounting_test.root_module.addCMacro("VJ_CPP_PRODUCT_EXECUTION", "1");
+    candidate_accounting_test.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/tests/checked_storage_candidate_accounting_test.cpp"),
+        .flags = cpp_flags,
+    });
+    compiler_core.linkInstalledVjCore(candidate_accounting_test, vj_core);
+    const candidate_accounting_executable = host_link.finish(
+        b, candidate_accounting_test, host_tools, host_sanitizers);
+    const run_candidate_accounting_test = candidate_accounting_executable.run(b);
+    run_candidate_accounting_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_candidate_accounting_test.has_side_effects = true;
+    const candidate_accounting_test_step = b.step(
+        "test-checked-storage-candidate-accounting",
+        "Validate bounded candidate storage decoding and accounting");
+    candidate_accounting_test_step.dependOn(&run_candidate_accounting_test.step);
+    const selected_candidate_accounting_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+    const run_candidate_accounting_module = candidate_accounting_executable.run(b);
+    run_candidate_accounting_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_candidate_accounting_module);
+    run_candidate_accounting_module.has_side_effects = true;
+    const candidate_accounting_module_step = b.step(
+        "test-checked-storage-candidate-accounting-module",
+        "Run one isolated candidate-accounting test selected with VJ_GA_TEST_MODULE=name",
+    );
+    candidate_accounting_module_step.dependOn(&run_candidate_accounting_module.step);
+    const run_candidate_accounting_module_list = candidate_accounting_executable.run(b);
+    run_candidate_accounting_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_candidate_accounting_module_list.addArg("--list-modules");
+    const candidate_accounting_module_list_step = b.step(
+        "list-checked-storage-candidate-accounting-modules",
+        "List selectable isolated candidate-accounting test modules",
+    );
+    candidate_accounting_module_list_step.dependOn(&run_candidate_accounting_module_list.step);
+    if (target.result.os.tag == .macos or target.result.os.tag == .linux) {
+        const canonical_test = b.addExecutable(.{
+            .name = "vj-canonical-cache-identity-test",
+            .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+        });
+        configureRuntimeSanitizer(canonical_test.root_module, use_asan, use_ubsan, use_tsan);
+        canonical_test.root_module.link_libc = true;
+        canonical_test.root_module.linkSystemLibrary("c++", .{});
+        canonical_test.root_module.addIncludePath(b.path("include"));
+        canonical_test.root_module.addIncludePath(b.path("engine/cpp/tests"));
+        canonical_test.root_module.addCMacro("VJ_CPP_PRODUCT_EXECUTION", "1");
+        canonical_test.root_module.addCSourceFile(.{
+            .file = b.path("tests/module/canonical_cache_identity_test.cpp"),
+            .flags = cpp_flags,
+        });
+        canonical_test.root_module.addCSourceFile(.{
+            .file = b.path("src/vendor/yyjson/src/yyjson.c"),
+            .flags = c_flags,
+        });
+        compiler_core.linkThirdPartyCrypto(b, canonical_test, target.result, cpp_flags, use_libsodium, .{
+            .skip_crypto_c = true,
+            .skip_project_crypto_cpp = true,
+            .skip_modern_uuid = true,
+            .skip_mbedtls = true,
+        });
+        compiler_core.linkInstalledVjCore(canonical_test, vj_core);
+        const canonical_executable = host_link.finish(b, canonical_test, host_tools, host_sanitizers);
+        const run_canonical_test = canonical_executable.run(b);
+        run_canonical_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+        run_canonical_test.has_side_effects = true;
+        const canonical_test_step = b.step("test-canonical-cache-identity", "Validate module canonical identity and self-import rejection");
+        canonical_test_step.dependOn(&run_canonical_test.step);
+        const selected_canonical_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+        const run_canonical_module = canonical_executable.run(b);
+        run_canonical_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_canonical_module);
+        run_canonical_module.has_side_effects = true;
+        const canonical_module_step = b.step(
+            "test-canonical-cache-identity-module",
+            "Run one isolated canonical-identity test selected with VJ_GA_TEST_MODULE=name",
+        );
+        canonical_module_step.dependOn(&run_canonical_module.step);
+        const run_canonical_module_list = canonical_executable.run(b);
+        run_canonical_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+        run_canonical_module_list.addArg("--list-modules");
+        const canonical_module_list_step = b.step(
+            "list-canonical-cache-identity-modules",
+            "List selectable isolated canonical-identity test modules",
+        );
+        canonical_module_list_step.dependOn(&run_canonical_module_list.step);
+        prelude_test_step.dependOn(canonical_test_step);
+    }
     // Installation and executable linking share the same archive producer.
     const backend_destination = if (release_subpath) |sub|
         b.fmt("{s}/lib/libnet_backend.a", .{sub})
@@ -452,15 +565,32 @@ pub fn addSteps(context: *const Context) Result {
     linker_test.root_module.addCSourceFiles(.{ .files = &.{
         "engine/cpp/tests/host_linker_test.cpp", "engine/cpp/tests/support/host_linker_probe.cpp",
     }, .flags = cpp_flags });
-    const run_linker_test = host_link.finish(b, linker_test, host_tools, host_sanitizers).run(b);
+    const linker_executable = host_link.finish(b, linker_test, host_tools, host_sanitizers);
+    const run_linker_test = linker_executable.run(b);
+    run_linker_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_linker_test.has_side_effects = true;
     const linker_test_step = b.step("test-host-linker", "Qualify loaded cross-unit host relocation identities");
     linker_test_step.dependOn(&run_linker_test.step);
+    const selected_linker_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+    const run_linker_module = linker_executable.run(b);
+    run_linker_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_linker_module);
+    run_linker_module.has_side_effects = true;
+    const linker_module_step = b.step(
+        "test-host-linker-module",
+        "Run one isolated host-linker test selected with VJ_GA_TEST_MODULE=name",
+    );
+    linker_module_step.dependOn(&run_linker_module.step);
+    const run_linker_module_list = linker_executable.run(b);
+    run_linker_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_linker_module_list.addArg("--list-modules");
+    const linker_module_list_step = b.step(
+        "list-host-linker-modules",
+        "List selectable isolated host-linker test modules",
+    );
+    linker_module_list_step.dependOn(&run_linker_module_list.step);
     const product = host_link.finish(b, exe, host_tools, host_sanitizers);
-    // A cross artifact may be compiled here, but cannot qualify itself by
-    // executing on an incompatible build host. Explicit cross test requests
-    // retain their existing runner/emulator requirements.
-    if (target.result.os.tag == b.graph.host.result.os.tag and target.result.cpu.arch == b.graph.host.result.cpu.arch)
-        product.step.dependOn(linker_test_step);
+    // Product compilation is independent of the host-linker regression suite.
+    // The complete product-test step retains that suite as an explicit gate.
     build_cli_step.dependOn(product.step);
     const task_generics_test = product.run(b);
     task_generics_test.addArg("run");
@@ -649,9 +779,38 @@ pub fn addSteps(context: *const Context) Result {
     addCheckedHostLibraries(b, component_scheduler_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
     component_scheduler_test.root_module.linkLibrary(vj_core);
     const run_component_scheduler_test = host_link.finish(b, component_scheduler_test, host_tools, host_sanitizers).run(b);
-    run_component_scheduler_test.step.dependOn(linker_test_step);
+    const component_scheduler_queue_test_step = b.step(
+        "test-component-scheduler-queue",
+        "Run the isolated scheduler queue and synchronous-root retirement module",
+    );
+    component_scheduler_queue_test_step.dependOn(&run_component_scheduler_test.step);
     const component_scheduler_test_step = b.step("test-component-scheduler", "Run the maintained component scheduler regression suite");
     component_scheduler_test_step.dependOn(&run_component_scheduler_test.step);
+    component_scheduler_test_step.dependOn(linker_test_step);
+
+    const native_yield_poll_test = b.addExecutable(.{
+        .name = "vj-component-native-yield-poll-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(native_yield_poll_test.root_module, use_asan, use_ubsan, use_tsan);
+    native_yield_poll_test.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/tests/component_native_yield_poll_test.cpp"),
+        .flags = cpp_flags,
+    });
+    native_yield_poll_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    native_yield_poll_test.root_module.link_libc = true;
+    native_yield_poll_test.root_module.linkSystemLibrary("c++", .{});
+    const run_native_yield_poll_test = host_link.finish(
+        b, native_yield_poll_test, host_tools, host_sanitizers,
+    ).run(b);
+    run_native_yield_poll_test.setEnvironmentVariable(
+        "VJ_GA_TEST_MODULE", b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "",
+    );
+    const native_yield_poll_test_step = b.step(
+        "test-component-native-yield-poll",
+        "Run the isolated native host-wake budget-gate module",
+    );
+    native_yield_poll_test_step.dependOn(&run_native_yield_poll_test.step);
 
     // Startup tracing must stay bounded and retain audit-critical profile
     // phases even after dynamic package identities saturate its fixed tables.
@@ -698,10 +857,270 @@ pub fn addSteps(context: *const Context) Result {
     component_profile_test.root_module.addIncludePath(b.path("engine/cpp/include"));
     component_profile_test.root_module.link_libc = true;
     component_profile_test.root_module.linkSystemLibrary("c++", .{});
-    const run_component_profile_test = host_link.finish(b, component_profile_test, host_tools, host_sanitizers).run(b);
+    const component_profile_executable = host_link.finish(b, component_profile_test, host_tools, host_sanitizers);
+    const selected_cost_profile_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+    const run_component_profile_module = component_profile_executable.run(b);
+    run_component_profile_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_cost_profile_module);
+    run_component_profile_module.has_side_effects = true;
+    const component_profile_module_step = b.step(
+        "test-component-cost-profile-module",
+        "Run one isolated cost-profile test selected with VJ_GA_TEST_MODULE=name",
+    );
+    component_profile_module_step.dependOn(&run_component_profile_module.step);
+    const run_component_profile_module_list = component_profile_executable.run(b);
+    run_component_profile_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_component_profile_module_list.addArg("--list-modules");
+    const component_profile_module_list_step = b.step(
+        "list-component-cost-profile-modules",
+        "List the selectable isolated cost-profile test modules",
+    );
+    component_profile_module_list_step.dependOn(&run_component_profile_module_list.step);
+    const run_component_profile_test = component_profile_executable.run(b);
+    run_component_profile_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_component_profile_test.has_side_effects = true;
     run_component_profile_test.step.dependOn(linker_test_step);
     const component_profile_test_step = b.step("test-component-cost-profile", "Run function and tier diagnostic attribution regressions");
     component_profile_test_step.dependOn(&run_component_profile_test.step);
+
+    const component_candidate_allocator_test = b.addExecutable(.{
+        .name = "vj-component-candidate-allocator-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(component_candidate_allocator_test.root_module, use_asan, use_ubsan, use_tsan);
+    component_candidate_allocator_test.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/tests/component_candidate_allocator_test.cpp"),
+        .flags = cpp_flags,
+    });
+    component_candidate_allocator_test.root_module.addIncludePath(b.path("include"));
+    component_candidate_allocator_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_candidate_allocator_test.root_module.addIncludePath(b.path("engine/include"));
+    component_candidate_allocator_test.root_module.link_libc = true;
+    component_candidate_allocator_test.root_module.linkSystemLibrary("c++", .{});
+    const component_candidate_allocator_executable = host_link.finish(
+        b, component_candidate_allocator_test, host_tools, host_sanitizers,
+    );
+    const selected_candidate_allocator_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+    const run_component_candidate_allocator_module = component_candidate_allocator_executable.run(b);
+    run_component_candidate_allocator_module.setEnvironmentVariable(
+        "VJ_GA_TEST_MODULE", selected_candidate_allocator_module,
+    );
+    run_component_candidate_allocator_module.has_side_effects = true;
+    const component_candidate_allocator_module_step = b.step(
+        "test-component-candidate-allocator-module",
+        "Run one isolated candidate-allocator test selected with VJ_GA_TEST_MODULE=name",
+    );
+    component_candidate_allocator_module_step.dependOn(&run_component_candidate_allocator_module.step);
+    const run_component_candidate_allocator_module_list = component_candidate_allocator_executable.run(b);
+    run_component_candidate_allocator_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_component_candidate_allocator_module_list.addArg("--list-modules");
+    const component_candidate_allocator_module_list_step = b.step(
+        "list-component-candidate-allocator-modules",
+        "List selectable isolated candidate-allocator test modules",
+    );
+    component_candidate_allocator_module_list_step.dependOn(&run_component_candidate_allocator_module_list.step);
+    const run_component_candidate_allocator_test = component_candidate_allocator_executable.run(b);
+    run_component_candidate_allocator_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_component_candidate_allocator_test.has_side_effects = true;
+    const component_candidate_allocator_test_step = b.step(
+        "test-component-candidate-allocator",
+        "Verify isolated candidate allocator and compiler-pool ownership contracts",
+    );
+    component_candidate_allocator_test_step.dependOn(&run_component_candidate_allocator_test.step);
+
+    const component_request_tier_ledger_test = b.addExecutable(.{
+        .name = "vj-component-request-tier-ledger-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(component_request_tier_ledger_test.root_module, use_asan, use_ubsan, use_tsan);
+    component_request_tier_ledger_test.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/tests/component_request_tier_ledger_test.cpp"),
+        .flags = cpp_flags,
+    });
+    component_request_tier_ledger_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_request_tier_ledger_test.root_module.link_libc = true;
+    component_request_tier_ledger_test.root_module.linkSystemLibrary("c++", .{});
+    const component_request_tier_ledger_executable = host_link.finish(
+        b, component_request_tier_ledger_test, host_tools, host_sanitizers,
+    );
+    const run_component_request_tier_ledger_test = component_request_tier_ledger_executable.run(b);
+    run_component_request_tier_ledger_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_component_request_tier_ledger_test.has_side_effects = true;
+    run_component_request_tier_ledger_test.step.dependOn(linker_test_step);
+    const component_request_tier_ledger_test_step = b.step(
+        "test-component-request-tier-ledger",
+        "Verify bounded per-request tier attribution retention and abort snapshots",
+    );
+    component_request_tier_ledger_test_step.dependOn(&run_component_request_tier_ledger_test.step);
+    const selected_request_tier_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+    const run_component_request_tier_ledger_module = component_request_tier_ledger_executable.run(b);
+    run_component_request_tier_ledger_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_request_tier_module);
+    run_component_request_tier_ledger_module.has_side_effects = true;
+    const component_request_tier_ledger_module_step = b.step(
+        "test-component-request-tier-ledger-module",
+        "Run one isolated request-tier ledger test selected with VJ_GA_TEST_MODULE=name",
+    );
+    component_request_tier_ledger_module_step.dependOn(&run_component_request_tier_ledger_module.step);
+    const run_component_request_tier_ledger_module_list = component_request_tier_ledger_executable.run(b);
+    run_component_request_tier_ledger_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_component_request_tier_ledger_module_list.addArg("--list-modules");
+    const component_request_tier_ledger_module_list_step = b.step(
+        "list-component-request-tier-ledger-modules",
+        "List the selectable isolated request-tier ledger test modules",
+    );
+    component_request_tier_ledger_module_list_step.dependOn(&run_component_request_tier_ledger_module_list.step);
+
+    // Candidate-memory ownership is a separate acceptance boundary: keep its
+    // allocator and shared-budget checks in their own process and build step.
+    const component_candidate_memory_test = b.addExecutable(.{
+        .name = "vj-component-candidate-memory-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(component_candidate_memory_test.root_module, use_asan, use_ubsan, use_tsan);
+    component_candidate_memory_test.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/tests/component_candidate_memory_test.cpp"),
+        .flags = cpp_flags,
+    });
+    component_candidate_memory_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_candidate_memory_test.root_module.link_libc = true;
+    component_candidate_memory_test.root_module.linkSystemLibrary("c++", .{});
+    const run_component_candidate_memory_test = host_link.finish(
+        b, component_candidate_memory_test, host_tools, host_sanitizers,
+    ).run(b);
+    run_component_candidate_memory_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    const selected_candidate_memory_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+    const run_component_candidate_memory_module = host_link.finish(
+        b, component_candidate_memory_test, host_tools, host_sanitizers,
+    ).run(b);
+    run_component_candidate_memory_module.setEnvironmentVariable(
+        "VJ_GA_TEST_MODULE", selected_candidate_memory_module,
+    );
+    run_component_candidate_memory_module.has_side_effects = true;
+    const candidate_memory_module_step = b.step(
+        "test-component-candidate-memory-module",
+        "Run one isolated candidate-memory test selected with VJ_GA_TEST_MODULE=name",
+    );
+    candidate_memory_module_step.dependOn(&run_component_candidate_memory_module.step);
+    const run_component_candidate_memory_module_list = host_link.finish(
+        b, component_candidate_memory_test, host_tools, host_sanitizers,
+    ).run(b);
+    run_component_candidate_memory_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_component_candidate_memory_module_list.addArg("--list-modules");
+    const candidate_memory_module_list_step = b.step(
+        "list-component-candidate-memory-modules",
+        "List selectable isolated candidate-memory test modules",
+    );
+    candidate_memory_module_list_step.dependOn(&run_component_candidate_memory_module_list.step);
+    run_component_candidate_memory_test.has_side_effects = true;
+    const component_candidate_memory_test_step = b.step(
+        "test-component-candidate-memory",
+        "Verify isolated candidate-generation owners share one bounded promotion budget",
+    );
+    component_candidate_memory_test_step.dependOn(&run_component_candidate_memory_test.step);
+
+    // Retry policy transitions are separate modules so quiet-window, failure,
+    // memory-pressure, and saturated-deadline state cannot leak between cases.
+    const component_candidate_retry_test = b.addExecutable(.{
+        .name = "vj-component-candidate-retry-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(component_candidate_retry_test.root_module, use_asan, use_ubsan, use_tsan);
+    component_candidate_retry_test.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/tests/component_candidate_retry_test.cpp"),
+        .flags = cpp_flags,
+    });
+    component_candidate_retry_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_candidate_retry_test.root_module.link_libc = true;
+    component_candidate_retry_test.root_module.linkSystemLibrary("c++", .{});
+    const component_candidate_retry_executable = host_link.finish(
+        b, component_candidate_retry_test, host_tools, host_sanitizers,
+    );
+    const run_component_candidate_retry_test = component_candidate_retry_executable.run(b);
+    run_component_candidate_retry_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_component_candidate_retry_test.has_side_effects = true;
+    const component_candidate_retry_test_step = b.step(
+        "test-component-candidate-retry",
+        "Run isolated candidate-retry policy modules",
+    );
+    component_candidate_retry_test_step.dependOn(&run_component_candidate_retry_test.step);
+
+    const selected_candidate_retry_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+    const run_component_candidate_retry_module = component_candidate_retry_executable.run(b);
+    run_component_candidate_retry_module.setEnvironmentVariable(
+        "VJ_GA_TEST_MODULE", selected_candidate_retry_module,
+    );
+    run_component_candidate_retry_module.has_side_effects = true;
+    const component_candidate_retry_module_step = b.step(
+        "test-component-candidate-retry-module",
+        "Run one isolated candidate-retry test selected with VJ_GA_TEST_MODULE=name",
+    );
+    component_candidate_retry_module_step.dependOn(&run_component_candidate_retry_module.step);
+
+    const run_component_candidate_retry_module_list = component_candidate_retry_executable.run(b);
+    run_component_candidate_retry_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_component_candidate_retry_module_list.addArg("--list-modules");
+    const component_candidate_retry_module_list_step = b.step(
+        "list-component-candidate-retry-modules",
+        "List selectable isolated candidate-retry test modules",
+    );
+    component_candidate_retry_module_list_step.dependOn(&run_component_candidate_retry_module_list.step);
+
+    const crypto_uuid_test = b.addExecutable(.{
+        .name = "vj-component-crypto-uuid-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(crypto_uuid_test.root_module, use_asan, use_ubsan, use_tsan);
+    crypto_uuid_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/tests/crypto_uuid_test.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_flags });
+    crypto_uuid_test.root_module.addCSourceFile(.{
+        .file = b.path("src/vendor/utf8proc/utf8proc.c"),
+        .flags = c_flags,
+    });
+    crypto_uuid_test.root_module.addIncludePath(b.path("include"));
+    crypto_uuid_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    crypto_uuid_test.root_module.addIncludePath(b.path("engine/include"));
+    crypto_uuid_test.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
+    crypto_uuid_test.root_module.link_libc = true;
+    crypto_uuid_test.root_module.linkSystemLibrary("c++", .{});
+    compiler_core.linkThirdPartyCrypto(b, crypto_uuid_test, target.result, cpp_flags, use_libsodium, .{
+        .skip_crypto_c = true,
+        .skip_project_crypto_cpp = true,
+        .skip_modern_uuid = true,
+        .skip_mbedtls = true,
+    });
+    const crypto_uuid_executable = host_link.finish(b, crypto_uuid_test, host_tools, host_sanitizers);
+    const run_crypto_uuid_test = crypto_uuid_executable.run(b);
+    run_crypto_uuid_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_crypto_uuid_test.has_side_effects = true;
+    const crypto_uuid_test_step = b.step(
+        "test-component-crypto-uuid",
+        "Run isolated UUID format, concurrent entropy, and fork-reseed modules",
+    );
+    crypto_uuid_test_step.dependOn(&run_crypto_uuid_test.step);
+    const selected_crypto_uuid_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+    const run_crypto_uuid_module = crypto_uuid_executable.run(b);
+    run_crypto_uuid_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_crypto_uuid_module);
+    run_crypto_uuid_module.has_side_effects = true;
+    const crypto_uuid_module_step = b.step(
+        "test-component-crypto-uuid-module",
+        "Run one isolated UUID test selected with VJ_GA_TEST_MODULE=name",
+    );
+    crypto_uuid_module_step.dependOn(&run_crypto_uuid_module.step);
+    const run_crypto_uuid_module_list = crypto_uuid_executable.run(b);
+    run_crypto_uuid_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_crypto_uuid_module_list.addArg("--list-modules");
+    const crypto_uuid_module_list_step = b.step(
+        "list-component-crypto-uuid-modules",
+        "List selectable isolated UUID test modules",
+    );
+    crypto_uuid_module_list_step.dependOn(&run_crypto_uuid_module_list.step);
 
     // Operation hydration has no compiler/backend dependency. Keep its
     // publication/lifetime tests independently runnable in the guarded graph.
@@ -741,6 +1160,102 @@ pub fn addSteps(context: *const Context) Result {
     const run_cfg_feedback_test = host_link.finish(b, cfg_feedback_test, host_tools, host_sanitizers).run(b);
     const cfg_feedback_test_step = b.step("test-checked-cfg-feedback", "Validate checked CFG feedback facts and generation isolation");
     cfg_feedback_test_step.dependOn(&run_cfg_feedback_test.step);
+
+    // Type-transfer reuse is an owner-local admission optimization. Keep its
+    // independent-function and capture-component proof separate from product GA runs.
+    const cfg_type_transfer_test = b.addExecutable(.{
+        .name = "vj-checked-cfg-type-transfer-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(cfg_type_transfer_test.root_module, use_asan, use_ubsan, use_tsan);
+    cfg_type_transfer_test.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/tests/checked_cfg_type_transfer_reuse_test.cpp"),
+        .flags = cpp_flags,
+    });
+    cfg_type_transfer_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    cfg_type_transfer_test.root_module.addIncludePath(b.path("engine/include"));
+    cfg_type_transfer_test.root_module.addIncludePath(b.path("include"));
+    cfg_type_transfer_test.root_module.addCMacro("VJ_CPP_PRODUCT_EXECUTION", "1");
+    cfg_type_transfer_test.root_module.link_libc = true;
+    cfg_type_transfer_test.root_module.linkSystemLibrary("c++", .{});
+    compiler_core.linkInstalledVjCore(cfg_type_transfer_test, vj_core);
+    const cfg_type_transfer_executable = host_link.finish(
+        b, cfg_type_transfer_test, host_tools, host_sanitizers,
+    );
+    const run_cfg_type_transfer_test = cfg_type_transfer_executable.run(b);
+    run_cfg_type_transfer_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_cfg_type_transfer_test.has_side_effects = true;
+    const cfg_type_transfer_test_step = b.step(
+        "test-checked-cfg-type-transfer-reuse",
+        "Run isolated type-fact reuse and capture-invalidation modules",
+    );
+    cfg_type_transfer_test_step.dependOn(&run_cfg_type_transfer_test.step);
+
+    const selected_cfg_type_transfer_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+    const run_cfg_type_transfer_module = cfg_type_transfer_executable.run(b);
+    run_cfg_type_transfer_module.setEnvironmentVariable(
+        "VJ_GA_TEST_MODULE", selected_cfg_type_transfer_module,
+    );
+    run_cfg_type_transfer_module.has_side_effects = true;
+    const cfg_type_transfer_module_step = b.step(
+        "test-checked-cfg-type-transfer-reuse-module",
+        "Run one isolated type-transfer test selected with VJ_GA_TEST_MODULE=name",
+    );
+    cfg_type_transfer_module_step.dependOn(&run_cfg_type_transfer_module.step);
+
+    const run_cfg_type_transfer_module_list = cfg_type_transfer_executable.run(b);
+    run_cfg_type_transfer_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_cfg_type_transfer_module_list.addArg("--list-modules");
+    const cfg_type_transfer_module_list_step = b.step(
+        "list-checked-cfg-type-transfer-reuse-modules",
+        "List selectable isolated type-transfer test modules",
+    );
+    cfg_type_transfer_module_list_step.dependOn(&run_cfg_type_transfer_module_list.step);
+
+    // Optimized-generation rewrite passes report exactly which caller CFGs
+    // they mutate. Keep each owner-local regression independently runnable.
+    const checked_rewrite_tests = [_]struct {
+        name: []const u8,
+        source: []const u8,
+        step: []const u8,
+        description: []const u8,
+    }{
+        .{
+            .name = "vj-checked-forwarding-calls-test",
+            .source = "engine/cpp/tests/checked_forwarding_calls_test.cpp",
+            .step = "test-checked-forwarding-calls",
+            .description = "Validate checked forwarding rewrites and caller attribution",
+        },
+        .{
+            .name = "vj-checked-leaf-inlining-test",
+            .source = "engine/cpp/tests/checked_leaf_inlining_test.cpp",
+            .step = "test-checked-leaf-inlining",
+            .description = "Validate checked leaf inlining and caller attribution",
+        },
+        .{
+            .name = "vj-checked-region-inlining-test",
+            .source = "engine/cpp/tests/checked_region_inlining_test.cpp",
+            .step = "test-checked-region-inlining",
+            .description = "Validate checked region inlining and caller attribution",
+        },
+    };
+    for (checked_rewrite_tests) |spec| {
+        const rewrite_test = b.addExecutable(.{
+            .name = spec.name,
+            .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+        });
+        configureRuntimeSanitizer(rewrite_test.root_module, use_asan, use_ubsan, use_tsan);
+        rewrite_test.root_module.addCSourceFile(.{ .file = b.path(spec.source), .flags = cpp_flags });
+        rewrite_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+        rewrite_test.root_module.addIncludePath(b.path("engine/include"));
+        rewrite_test.root_module.addIncludePath(b.path("include"));
+        rewrite_test.root_module.link_libc = true;
+        rewrite_test.root_module.linkSystemLibrary("c++", .{});
+        const run_rewrite_test = host_link.finish(
+            b, rewrite_test, host_tools, host_sanitizers,
+        ).run(b);
+        b.step(spec.step, spec.description).dependOn(&run_rewrite_test.step);
+    }
 
     // Keep the GC root/collection regression in the maintained component
     // graph. A parser or product-only test aggregate cannot substitute for
@@ -790,6 +1305,43 @@ pub fn addSteps(context: *const Context) Result {
     const component_gc_test_step = b.step("test-component-gc", "Run the maintained component GC root and collection regression suite");
     component_gc_test_step.dependOn(&run_component_gc_test.step);
 
+    const component_json_test = b.addExecutable(.{
+        .name = "vj-component-json-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(component_json_test.root_module, use_asan, use_ubsan, use_tsan);
+    component_json_test.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/tests/component_json_test.cpp"),
+        .flags = cpp_flags,
+    });
+    component_json_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/value_store.cpp",
+        "engine/cpp/src/component_json.cpp",
+        "engine/cpp/src/json_value_host.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_flags });
+    component_json_test.root_module.addIncludePath(b.path("include"));
+    component_json_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_json_test.root_module.addIncludePath(b.path("engine/include"));
+    component_json_test.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
+    component_json_test.root_module.addIncludePath(b.path("src/vendor/sqlite/amalgamation"));
+    component_json_test.root_module.addIncludePath(b.path("third_party/vendor/libbcrypt"));
+    component_json_test.root_module.addIncludePath(.{ .cwd_relative = artifact_layout.dependencyPath(b, "libsodium", "include") });
+    component_json_test.root_module.addIncludePath(b.path("third_party/vendor/fmt/include"));
+    component_json_test.root_module.link_libc = true;
+    component_json_test.root_module.linkSystemLibrary("c++", .{});
+    addCheckedHostLibraries(b, component_json_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    component_json_test.root_module.linkLibrary(vj_core);
+    const run_component_json_test = host_link.finish(b, component_json_test, host_tools, host_sanitizers).run(b);
+    run_component_json_test.has_side_effects = true;
+    b.step("test-component-json", "Run the isolated component JSON semantics and failure module")
+        .dependOn(&run_component_json_test.step);
+
     // Exercise the unified async database owner, physical cancellation,
     // storage policy and managed-result/root contracts.
     const component_database_test = b.addExecutable(.{
@@ -819,10 +1371,95 @@ pub fn addSteps(context: *const Context) Result {
     component_database_test.root_module.link_libc = true;
     component_database_test.root_module.linkSystemLibrary("c++", .{});
     addCheckedHostLibraries(b, component_database_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
-    const run_component_database_test = host_link.finish(b, component_database_test, host_tools, host_sanitizers).run(b);
+    const component_database_executable = host_link.finish(b, component_database_test, host_tools, host_sanitizers);
+    const selected_database_test_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+    const run_component_database_module = component_database_executable.run(b);
+    run_component_database_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_database_test_module);
+    run_component_database_module.has_side_effects = true;
+    const component_database_module_step = b.step(
+        "test-component-database-module",
+        "Run one isolated component database test selected with VJ_GA_TEST_MODULE=name",
+    );
+    component_database_module_step.dependOn(&run_component_database_module.step);
+    const run_component_database_module_list = component_database_executable.run(b);
+    run_component_database_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_component_database_module_list.addArg("--list-modules");
+    const component_database_module_list_step = b.step(
+        "list-component-database-modules",
+        "List the selectable isolated component database test modules",
+    );
+    component_database_module_list_step.dependOn(&run_component_database_module_list.step);
+    const run_component_database_test = component_database_executable.run(b);
+    run_component_database_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_component_database_test.has_side_effects = true;
     run_component_database_test.step.dependOn(linker_test_step);
     const component_database_test_step = b.step("test-component-database", "Run the component database host-owner policy suite");
     component_database_test_step.dependOn(&run_component_database_test.step);
+
+    // Keep the host-loop wake ordering regression isolated from database,
+    // HTTP, and scheduler test state. Coalesced worker completions must be
+    // drained before the owner loop retires the work.
+    const host_loop_wake_batch_test = b.addExecutable(.{
+        .name = "vj-host-loop-wake-batch-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(host_loop_wake_batch_test.root_module, use_asan, use_ubsan, use_tsan);
+    host_loop_wake_batch_test.root_module.link_libc = true;
+    host_loop_wake_batch_test.root_module.linkSystemLibrary("c++", .{});
+    host_loop_wake_batch_test.root_module.addIncludePath(b.path("include"));
+    host_loop_wake_batch_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    host_loop_wake_batch_test.root_module.addIncludePath(b.path("src/vendor/uWebSockets/src"));
+    host_loop_wake_batch_test.root_module.addIncludePath(b.path("src/vendor/uSockets/src"));
+    const host_loop_wake_flags = std.mem.concat(
+        b.allocator,
+        []const u8,
+        &.{ cpp_flags, &.{ "-DLIBUS_NO_SSL", "-DUWS_NO_ZLIB" } },
+    ) catch @panic("failed to allocate host-loop test flags");
+    host_loop_wake_batch_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/host_loop.cpp",
+        "engine/cpp/tests/host_loop_wake_batch_test.cpp",
+    }, .flags = host_loop_wake_flags });
+    addCheckedHostLibraries(b, host_loop_wake_batch_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    const run_host_loop_wake_batch_test = host_link.finish(b, host_loop_wake_batch_test, host_tools, host_sanitizers).run(b);
+    run_host_loop_wake_batch_test.has_side_effects = true;
+    b.step("test-host-loop-wake-batch", "Run the isolated host-loop in-batch wake regression")
+        .dependOn(&run_host_loop_wake_batch_test.step);
+
+    const host_loop_readiness_test = b.addExecutable(.{
+        .name = "vj-host-loop-readiness-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(host_loop_readiness_test.root_module, use_asan, use_ubsan, use_tsan);
+    host_loop_readiness_test.root_module.link_libc = true;
+    host_loop_readiness_test.root_module.linkSystemLibrary("c++", .{});
+    host_loop_readiness_test.root_module.addIncludePath(b.path("include"));
+    host_loop_readiness_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    host_loop_readiness_test.root_module.addIncludePath(b.path("engine/cpp/tests"));
+    host_loop_readiness_test.root_module.addIncludePath(b.path("src/vendor/uWebSockets/src"));
+    host_loop_readiness_test.root_module.addIncludePath(b.path("src/vendor/uSockets/src"));
+    host_loop_readiness_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/host_loop.cpp",
+        "engine/cpp/tests/host_loop_readiness_test.cpp",
+    }, .flags = host_loop_wake_flags });
+    addCheckedHostLibraries(b, host_loop_readiness_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    const host_loop_readiness_executable = host_link.finish(b, host_loop_readiness_test, host_tools, host_sanitizers);
+    const run_host_loop_readiness_test = host_loop_readiness_executable.run(b);
+    run_host_loop_readiness_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_host_loop_readiness_test.has_side_effects = true;
+    const host_loop_readiness_test_step = b.step(
+        "test-host-loop-readiness",
+        "Run the isolated host-loop source readiness module",
+    );
+    host_loop_readiness_test_step.dependOn(&run_host_loop_readiness_test.step);
+    const selected_host_loop_readiness_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+    const run_host_loop_readiness_module = host_loop_readiness_executable.run(b);
+    run_host_loop_readiness_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_host_loop_readiness_module);
+    run_host_loop_readiness_module.has_side_effects = true;
+    const host_loop_readiness_module_step = b.step(
+        "test-host-loop-readiness-module",
+        "Run one isolated host-loop readiness module selected with VJ_GA_TEST_MODULE=name",
+    );
+    host_loop_readiness_module_step.dependOn(&run_host_loop_readiness_module.step);
 
     // Keep the scheduler's independent control-flow boundaries in the guarded
     // product test graph. Queue-only coverage is insufficient to accept the
@@ -886,9 +1523,31 @@ pub fn addSteps(context: *const Context) Result {
         executable.root_module.linkSystemLibrary("c++", .{});
         addCheckedHostLibraries(b, executable, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
         executable.root_module.linkLibrary(vj_core);
-        const run = host_link.finish(b, executable, host_tools, host_sanitizers).run(b);
+        const linked_executable = host_link.finish(b, executable, host_tools, host_sanitizers);
+        const run = linked_executable.run(b);
         run.step.dependOn(linker_test_step);
         component_scheduler_test_step.dependOn(&run.step);
+        if (std.mem.eql(u8, regression.name, "await")) {
+            const request_await_suite_run = linked_executable.run(b);
+            request_await_suite_run.step.dependOn(linker_test_step);
+            const request_await_suite_step = b.step(
+                "test-component-scheduler-await-modules",
+                "Run each isolated component scheduler Await regression module",
+            );
+            request_await_suite_step.dependOn(&request_await_suite_run.step);
+
+            const request_await_attribution_run = linked_executable.run(b);
+            request_await_attribution_run.setEnvironmentVariable(
+                "VJ_GA_TEST_MODULE",
+                "request_await_to_ready_attribution",
+            );
+            request_await_attribution_run.step.dependOn(linker_test_step);
+            const request_await_attribution_step = b.step(
+                "test-component-scheduler-await-attribution-module",
+                "Run the isolated request-correlated scheduler Await timing module",
+            );
+            request_await_attribution_step.dependOn(&request_await_attribution_run.step);
+        }
         if (std.mem.eql(u8, regression.name, "frames")) {
             const frames_step = b.step("test-component-job-frames", "Run component frame reuse, transfer and root ownership controls");
             frames_step.dependOn(&run.step);
@@ -901,6 +1560,11 @@ pub fn addSteps(context: *const Context) Result {
         if (std.mem.eql(u8, regression.name, "host-services")) {
             const host_services_step = b.step("test-component-host-services", "Run native filesystem and bcrypt service ownership controls");
             host_services_step.dependOn(&run.step);
+            const bcrypt_values_run = linked_executable.run(b);
+            bcrypt_values_run.addArg("bcrypt-values");
+            bcrypt_values_run.step.dependOn(linker_test_step);
+            b.step("test-component-bcrypt-values", "Run isolated bcrypt verification result checks")
+                .dependOn(&bcrypt_values_run.step);
         }
         if (std.mem.eql(u8, regression.name, "task-store")) {
             const task_store_step = b.step("test-component-task-store", "Run Task alias, settlement, and collection ownership controls");
@@ -933,10 +1597,6 @@ pub fn addSteps(context: *const Context) Result {
         .file = b.path("engine/cpp/tests/component_product_session_test.cpp"),
         .flags = cpp_http_flags,
     });
-    component_product_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/crypto_uuid_test.cpp"),
-        .flags = cpp_http_flags,
-    });
     const component_product_baseline = component_baseline;
     var run_code_memory_test: ?*std.Build.Step.Run = null;
     var run_native_cursor_test: ?*std.Build.Step.Run = null;
@@ -952,17 +1612,39 @@ pub fn addSteps(context: *const Context) Result {
         component_product_test.root_module.addIncludePath(b.path("third_party/vendor/asmjit"));
         component_product_test.root_module.addCMacro("VJ_CPP_COMPONENT_BASELINE", "1");
         if ((target.result.os.tag == .linux and target.result.cpu.arch == .x86_64) or
+            (target.result.os.tag == .linux and target.result.cpu.arch == .aarch64) or
             (target.result.os.tag == .macos and target.result.cpu.arch == .aarch64))
         {
             // The direct-code memory regression exists only in the Linux
-            // x86_64 CMake owner. Keep it out of the isolated macOS ARM64
-            // graph; that target has its own publication and trace checks.
+            // x86_64 CMake owner. Native cursor and fallback coverage also
+            // runs on Linux ARM64, where the AArch64 emitter is product code.
+            // The isolated macOS ARM64 graph keeps its narrower publication
+            // and trace checks.
             if (target.result.os.tag == .linux and target.result.cpu.arch == .x86_64) {
                 const run_memory_test = b.addSystemCommand(&.{direct_owner.code_memory_test_executable});
+                run_memory_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
                 run_memory_test.step.dependOn(direct_owner.code_memory_test_step);
                 run_code_memory_test = run_memory_test;
                 const code_memory_test_step = b.step("test-component-code-memory", "Verify Linux x86-64 executable publication, reuse and unwind");
                 code_memory_test_step.dependOn(&run_code_memory_test.?.step);
+                const selected_code_memory_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+                const run_code_memory_module = b.addSystemCommand(&.{direct_owner.code_memory_test_executable});
+                run_code_memory_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_code_memory_module);
+                run_code_memory_module.step.dependOn(direct_owner.code_memory_test_step);
+                const code_memory_module_step = b.step(
+                    "test-component-code-memory-module",
+                    "Run one isolated direct-code memory test selected with VJ_GA_TEST_MODULE=name",
+                );
+                code_memory_module_step.dependOn(&run_code_memory_module.step);
+                const run_code_memory_module_list = b.addSystemCommand(&.{direct_owner.code_memory_test_executable});
+                run_code_memory_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+                run_code_memory_module_list.addArg("--list-modules");
+                run_code_memory_module_list.step.dependOn(direct_owner.code_memory_test_step);
+                const code_memory_module_list_step = b.step(
+                    "list-component-code-memory-modules",
+                    "List selectable isolated direct-code memory test modules",
+                );
+                code_memory_module_list_step.dependOn(&run_code_memory_module_list.step);
             }
             const cursor_test = b.addExecutable(.{
                 .name = "vj-component-native-cursor-test",
@@ -971,7 +1653,9 @@ pub fn addSteps(context: *const Context) Result {
             });
             cursor_test.root_module.addCSourceFile(.{
                 .file = b.path("engine/cpp/tests/component_baseline_cursor_test.cpp"),
-                .flags = cpp_flags,
+                .flags = std.mem.concat(b.allocator, []const u8,
+                    &.{ cpp_flags, &.{"-Wno-missing-field-initializers"} }) catch
+                    @panic("failed to allocate native cursor test compile flags"),
             });
             cursor_test.root_module.addIncludePath(b.path("include"));
             cursor_test.root_module.addIncludePath(b.path("engine/cpp/include"));
@@ -984,27 +1668,90 @@ pub fn addSteps(context: *const Context) Result {
             cursor_test.step.dependOn(direct_owner.step);
             addCheckedHostLibraries(b, cursor_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
             cursor_test.root_module.linkLibrary(vj_core);
+            const selected_native_cursor_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
             if (target.result.os.tag == .linux and target.result.cpu.arch == .x86_64) {
-                const run_cursor_test = host_link.finish(b, cursor_test, host_tools, host_sanitizers).run(b);
+                const cursor_executable = host_link.finish(b, cursor_test, host_tools, host_sanitizers);
+                const run_cursor_test = cursor_executable.run(b);
+                run_cursor_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
                 run_native_cursor_test = run_cursor_test;
                 const native_cursor_step = b.step("test-component-native-cursor", "Verify checked cursor and native quantum boundaries");
                 native_cursor_step.dependOn(&run_cursor_test.step);
+                const run_cursor_module = cursor_executable.run(b);
+                run_cursor_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_native_cursor_module);
+                run_cursor_module.has_side_effects = true;
+                const cursor_module_step = b.step(
+                    "test-component-native-cursor-module",
+                    "Run one isolated native-cursor test selected with VJ_GA_TEST_MODULE=name",
+                );
+                cursor_module_step.dependOn(&run_cursor_module.step);
+                const run_cursor_module_list = cursor_executable.run(b);
+                run_cursor_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+                run_cursor_module_list.addArg("--list-modules");
+                const cursor_module_list_step = b.step(
+                    "list-component-native-cursor-modules",
+                    "List selectable isolated native-cursor test modules",
+                );
+                cursor_module_list_step.dependOn(&run_cursor_module_list.step);
+            } else if (target.result.os.tag == .linux and target.result.cpu.arch == .aarch64) {
+                const run_cursor_test = b.addRunArtifact(cursor_test);
+                run_cursor_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+                run_native_cursor_test = run_cursor_test;
+                const native_cursor_step = b.step("test-component-native-cursor", "Verify ARM64 checked cursor, fallback and deoptimization boundaries");
+                native_cursor_step.dependOn(&run_cursor_test.step);
+                const run_cursor_module = b.addRunArtifact(cursor_test);
+                run_cursor_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_native_cursor_module);
+                run_cursor_module.has_side_effects = true;
+                const cursor_module_step = b.step(
+                    "test-component-native-cursor-module",
+                    "Run one isolated native-cursor test selected with VJ_GA_TEST_MODULE=name",
+                );
+                cursor_module_step.dependOn(&run_cursor_module.step);
+                const run_cursor_module_list = b.addRunArtifact(cursor_test);
+                run_cursor_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+                run_cursor_module_list.addArg("--list-modules");
+                const cursor_module_list_step = b.step(
+                    "list-component-native-cursor-modules",
+                    "List selectable isolated native-cursor test modules",
+                );
+                cursor_module_list_step.dependOn(&run_cursor_module_list.step);
             } else {
                 const publication_lifetime_test = b.addRunArtifact(cursor_test);
-                publication_lifetime_test.addArg("--publication-lifetime");
+                publication_lifetime_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+                publication_lifetime_test.addArg("--module");
+                publication_lifetime_test.addArg("concurrent_version_publication_keeps_old_code_alive");
                 run_native_cursor_test = publication_lifetime_test;
                 const publication_lifetime_step = b.step("test-component-native-publication-lifetime", "Verify ARM64 native version publication and generation lifetime");
                 publication_lifetime_step.dependOn(&publication_lifetime_test.step);
                 const trace_record_test = b.addRunArtifact(cursor_test);
-                trace_record_test.addArg("--trace-record");
+                trace_record_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+                trace_record_test.addArg("--module");
+                trace_record_test.addArg("trace_record_aggregate_callback_abi");
                 run_native_trace_test = trace_record_test;
                 const trace_record_step = b.step("test-component-native-trace-record", "Verify ARM64 record-read trace semantics");
                 trace_record_step.dependOn(&trace_record_test.step);
                 const trace_array_test = b.addRunArtifact(cursor_test);
-                trace_array_test.addArg("--trace-array");
+                trace_array_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+                trace_array_test.addArg("--module");
+                trace_array_test.addArg("trace_array_aggregate_callback_abi");
                 run_native_trace_array_test = trace_array_test;
                 const trace_array_step = b.step("test-component-native-trace-array", "Verify ARM64 trace array helper and checked fallback");
                 trace_array_step.dependOn(&trace_array_test.step);
+                const run_cursor_module = b.addRunArtifact(cursor_test);
+                run_cursor_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_native_cursor_module);
+                run_cursor_module.has_side_effects = true;
+                const cursor_module_step = b.step(
+                    "test-component-native-cursor-module",
+                    "Run one isolated native-cursor test selected with VJ_GA_TEST_MODULE=name",
+                );
+                cursor_module_step.dependOn(&run_cursor_module.step);
+                const run_cursor_module_list = b.addRunArtifact(cursor_test);
+                run_cursor_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+                run_cursor_module_list.addArg("--list-modules");
+                const cursor_module_list_step = b.step(
+                    "list-component-native-cursor-modules",
+                    "List selectable isolated native-cursor test modules",
+                );
+                cursor_module_list_step.dependOn(&run_cursor_module_list.step);
             }
         }
     }
@@ -1040,7 +1787,26 @@ pub fn addSteps(context: *const Context) Result {
     // with the same compiler library used by the ordinary product.
     component_product_test.root_module.linkLibrary(vj_core);
     const component_product_executable = host_link.finish(b, component_product_test, host_tools, host_sanitizers);
+    const selected_ga_test_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+    const run_component_product_module = component_product_executable.run(b);
+    run_component_product_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_ga_test_module);
+    run_component_product_module.has_side_effects = true;
+    const component_product_module_step = b.step(
+        "test-component-product-module",
+        "Run one isolated component product test selected with VJ_GA_TEST_MODULE=name",
+    );
+    component_product_module_step.dependOn(&run_component_product_module.step);
+    const run_component_product_module_list = component_product_executable.run(b);
+    run_component_product_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_component_product_module_list.addArg("--list-modules");
+    const component_product_module_list_step = b.step(
+        "list-component-product-modules",
+        "List the selectable isolated component product test modules",
+    );
+    component_product_module_list_step.dependOn(&run_component_product_module_list.step);
     const run_component_product_test = component_product_executable.run(b);
+    run_component_product_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_component_product_test.has_side_effects = true;
     run_component_product_test.step.dependOn(prelude_test_step);
     run_component_product_test.step.dependOn(linker_test_step);
     if (run_code_memory_test) |run| run_component_product_test.step.dependOn(&run.step);
@@ -1049,6 +1815,110 @@ pub fn addSteps(context: *const Context) Result {
     if (run_native_trace_array_test) |run| run_component_product_test.step.dependOn(&run.step);
     const component_product_test_step = b.step("test-component-product", "Run the maintained component product session regression suite");
     component_product_test_step.dependOn(&run_component_product_test.step);
+    const component_product_modules_step = b.step(
+        "test-component-product-modules",
+        "Run the isolated component product regression modules without unrelated test targets",
+    );
+    component_product_modules_step.dependOn(&run_component_product_module.step);
+    component_product_test_step.dependOn(component_request_tier_ledger_test_step);
+    component_product_test_step.dependOn(component_candidate_memory_test_step);
+    component_product_test_step.dependOn(component_candidate_retry_test_step);
+    component_product_test_step.dependOn(component_candidate_allocator_test_step);
+    component_product_test_step.dependOn(candidate_accounting_test_step);
+    component_product_test_step.dependOn(cfg_type_transfer_test_step);
+    component_product_test_step.dependOn(crypto_uuid_test_step);
+    if (component_baseline and target.result.cpu.arch == b.graph.host.result.cpu.arch and
+        target.result.os.tag == b.graph.host.result.os.tag and
+        (target.result.os.tag == .macos or target.result.os.tag == .linux))
+    {
+        const bytes_inline_gc = b.addSystemCommand(&.{
+            "python3", "tests/integration/test_bytes_inline_gc.py",
+            b.fmt("{s}/bin/{s}", .{ content_root, command_name }),
+        });
+        bytes_inline_gc.setCwd(b.path("."));
+        bytes_inline_gc.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+        bytes_inline_gc.step.dependOn(build_cli_step);
+        component_product_test_step.dependOn(&bytes_inline_gc.step);
+        const bytes_inline_gc_step = b.step("test-component-bytes-inline-gc", "Verify native bytes conversion across GC-stressed execution lanes");
+        bytes_inline_gc_step.dependOn(&bytes_inline_gc.step);
+        const selected_bytes_inline_gc_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+        const bytes_inline_gc_module = b.addSystemCommand(&.{
+            "python3", "tests/integration/test_bytes_inline_gc.py",
+            b.fmt("{s}/bin/{s}", .{ content_root, command_name }),
+            "--module", selected_bytes_inline_gc_module,
+        });
+        bytes_inline_gc_module.setCwd(b.path("."));
+        bytes_inline_gc_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+        bytes_inline_gc_module.step.dependOn(build_cli_step);
+        const bytes_inline_gc_module_step = b.step(
+            "test-component-bytes-inline-gc-module",
+            "Run one isolated bytes-inline-GC lane selected with VJ_GA_TEST_MODULE=name",
+        );
+        bytes_inline_gc_module_step.dependOn(&bytes_inline_gc_module.step);
+        const bytes_inline_gc_module_list = b.addSystemCommand(&.{
+            "python3", "tests/integration/test_bytes_inline_gc.py",
+            b.fmt("{s}/bin/{s}", .{ content_root, command_name }),
+            "--list-modules",
+        });
+        bytes_inline_gc_module_list.setCwd(b.path("."));
+        bytes_inline_gc_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+        bytes_inline_gc_module_list.step.dependOn(build_cli_step);
+        const bytes_inline_gc_module_list_step = b.step(
+            "list-component-bytes-inline-gc-modules",
+            "List selectable isolated bytes-inline-GC test modules",
+        );
+        bytes_inline_gc_module_list_step.dependOn(&bytes_inline_gc_module_list.step);
+    }
+    if (target.result.os.tag == .macos or target.result.os.tag == .linux) {
+        const pool_recovery_test = b.addExecutable(.{
+            .name = "vj-component-compiler-pool-recovery-test",
+            .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+        });
+        configureRuntimeSanitizer(pool_recovery_test.root_module, use_asan, use_ubsan, use_tsan);
+        pool_recovery_test.root_module.addCSourceFile(.{
+            .file = b.path("engine/cpp/tests/component_compiler_pool_recovery_test.cpp"),
+            .flags = cpp_flags,
+        });
+        pool_recovery_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+        pool_recovery_test.root_module.addIncludePath(b.path("engine/include"));
+        pool_recovery_test.root_module.addIncludePath(b.path("include"));
+        pool_recovery_test.root_module.addIncludePath(b.path("src"));
+        pool_recovery_test.root_module.link_libc = true;
+        pool_recovery_test.root_module.linkSystemLibrary("c++", .{});
+        const pool_recovery_executable = host_link.finish(
+            b, pool_recovery_test, host_tools, host_sanitizers,
+        );
+        const run_pool_recovery_test = pool_recovery_executable.run(b);
+        run_pool_recovery_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+        run_pool_recovery_test.has_side_effects = true;
+        component_product_test_step.dependOn(&run_pool_recovery_test.step);
+        const pool_recovery_test_step = b.step("test-component-compiler-pool-recovery", "Verify compiler pool recovery after worker creation failure");
+        pool_recovery_test_step.dependOn(&run_pool_recovery_test.step);
+        const selected_pool_recovery_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
+        const run_pool_recovery_module = pool_recovery_executable.run(b);
+        run_pool_recovery_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_pool_recovery_module);
+        run_pool_recovery_module.has_side_effects = true;
+        const pool_recovery_module_step = b.step(
+            "test-component-compiler-pool-recovery-module",
+            "Run one isolated compiler-pool recovery test selected with VJ_GA_TEST_MODULE=name",
+        );
+        pool_recovery_module_step.dependOn(&run_pool_recovery_module.step);
+        const run_pool_recovery_module_list = pool_recovery_executable.run(b);
+        run_pool_recovery_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+        run_pool_recovery_module_list.addArg("--list-modules");
+        const pool_recovery_module_list_step = b.step(
+            "list-component-compiler-pool-recovery-modules",
+            "List selectable isolated compiler-pool recovery test modules",
+        );
+        pool_recovery_module_list_step.dependOn(&run_pool_recovery_module_list.step);
+    }
+    const run_checked_entry_fallback = component_product_executable.run(b);
+    run_checked_entry_fallback.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_checked_entry_fallback.addArg("--module");
+    run_checked_entry_fallback.addArg("checked_entry_keeps_managed_fallback_when_native_admission_runs_out_of_memory");
+    run_checked_entry_fallback.has_side_effects = true;
+    const checked_entry_fallback_step = b.step("test-checked-entry-fallback-oom", "Verify checked/native call fallback after allocation failure");
+    checked_entry_fallback_step.dependOn(&run_checked_entry_fallback.step);
     // ReleaseFast defines NDEBUG. Fail the maintained runtime test gates if a
     // registered test uses assert without explicitly enabling it.
     const assertion_policy = b.addSystemCommand(&.{ "python3", "tests/unit/test_cpp_runtime_assertions.py" });
@@ -1057,19 +1927,67 @@ pub fn addSteps(context: *const Context) Result {
     component_operation_table_test_step.dependOn(&assertion_policy.step);
     component_product_test_step.dependOn(&assertion_policy.step);
     const run_early_baseline_retirement = component_product_executable.run(b);
-    run_early_baseline_retirement.addArg("early-baseline-retirement");
+    run_early_baseline_retirement.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_early_baseline_retirement.addArg("--module");
+    run_early_baseline_retirement.addArg("early_baseline_retirement_drains_inflight_publication");
+    run_early_baseline_retirement.has_side_effects = true;
     const early_baseline_retirement_step = b.step("test-early-baseline-retirement", "Verify early baseline retirement drains in-flight publication");
     early_baseline_retirement_step.dependOn(&run_early_baseline_retirement.step);
     early_baseline_retirement_step.dependOn(&assertion_policy.step);
     const run_jit_partial_cancellation = component_product_executable.run(b);
-    run_jit_partial_cancellation.addArg("jit-partial-cancellation");
+    run_jit_partial_cancellation.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_jit_partial_cancellation.addArg("--module");
+    run_jit_partial_cancellation.addArg("jit_partial_job_can_be_cancelled");
+    run_jit_partial_cancellation.has_side_effects = true;
     const jit_partial_cancellation_step = b.step("test-jit-partial-cancellation", "Verify a yielded JIT activation cancels through its checked owner");
     jit_partial_cancellation_step.dependOn(&run_jit_partial_cancellation.step);
     jit_partial_cancellation_step.dependOn(&assertion_policy.step);
-    const run_early_baseline_initializer = component_product_executable.run(b);
-    run_early_baseline_initializer.addArg("early-baseline-initializer");
+    const run_http_generation_invalidation = component_product_executable.run(b);
+    run_http_generation_invalidation.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_http_generation_invalidation.addArg("--module");
+    run_http_generation_invalidation.addArg("http_concurrent_generation_invalidation_falls_back");
+    // This test consumes lane/artifact/root/port values from the host
+    // environment and mutates an isolated Blog database. Keep it explicitly
+    // side-effecting so it always executes if output capture is added later.
+    run_http_generation_invalidation.has_side_effects = true;
+    const http_generation_invalidation_step = b.step("test-http-concurrent-generation-invalidation",
+        "Verify checked HTTP feedback, concurrent generation invalidation and fallback");
+    http_generation_invalidation_step.dependOn(&run_http_generation_invalidation.step);
+    http_generation_invalidation_step.dependOn(&assertion_policy.step);
+    const run_http_checked_native_call_fallback = component_product_executable.run(b);
+    run_http_checked_native_call_fallback.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_http_checked_native_call_fallback.addArg("--module");
+    run_http_checked_native_call_fallback.addArg("http_checked_native_call_fallback_is_request_attributed");
+    run_http_checked_native_call_fallback.has_side_effects = true;
+    const http_checked_native_call_fallback_step = b.step("test-http-checked-native-call-fallback",
+        "Verify request attribution for a checked native-call fallback over HTTP");
+    http_checked_native_call_fallback_step.dependOn(&run_http_checked_native_call_fallback.step);
+    http_checked_native_call_fallback_step.dependOn(&assertion_policy.step);
+    const run_checked_source_generation_retirement = component_product_executable.run(b);
+    run_checked_source_generation_retirement.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_checked_source_generation_retirement.addArg("--module");
+    run_checked_source_generation_retirement.addArg("checked_source_execution_survives_generation_retirement");
+    run_checked_source_generation_retirement.has_side_effects = true;
+    const checked_source_generation_retirement_step = b.step("test-checked-source-generation-retirement",
+        "Verify checked source execution across runtime generation retirement");
+    checked_source_generation_retirement_step.dependOn(&run_checked_source_generation_retirement.step);
+    checked_source_generation_retirement_step.dependOn(&assertion_policy.step);
     const early_baseline_initializer_step = b.step("test-early-baseline-initializer", "Verify initialization failures with early baseline publication");
-    early_baseline_initializer_step.dependOn(&run_early_baseline_initializer.step);
+    const early_baseline_initializer_modules = [_][]const u8{
+        "initializer_failure_faults_product_before_entry",
+        "initializer_diagnostic_allocation_failure_cannot_retry",
+        "accepted_activation_allocation_failure_cannot_retry",
+        "published_baseline_executes_initializers_once",
+        "published_baseline_roots_string_initializer",
+    };
+    for (early_baseline_initializer_modules) |module| {
+        const run_module = component_product_executable.run(b);
+        run_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+        run_module.addArg("--module");
+        run_module.addArg(module);
+        run_module.has_side_effects = true;
+        early_baseline_initializer_step.dependOn(&run_module.step);
+    }
     early_baseline_initializer_step.dependOn(&assertion_policy.step);
 
     return .{ .exe = product, .vj_core = vj_core, .cfg_feedback_test_step = cfg_feedback_test_step, .component_scheduler_test_step = component_scheduler_test_step, .component_gc_test_step = component_gc_test_step, .component_operation_table_test_step = component_operation_table_test_step, .component_product_test_step = component_product_test_step };

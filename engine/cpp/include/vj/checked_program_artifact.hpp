@@ -219,7 +219,7 @@ private:
         append(bytes, 0x31544656, 4); // VFT1
         append(bytes, transfer.values.size(), 4);
         std::size_t rows = 0;
-        const auto append_words = [&](const std::vector<std::uint32_t>& words) {
+        const auto append_words = [&](const auto& words) {
             if (words.size() > limits.values || rows > limits.rows ||
                 words.size() > limits.rows - rows) return false;
             rows += words.size();
@@ -299,7 +299,7 @@ private:
             return std::nullopt;
         }
         std::size_t offset = 8, rows = 0;
-        const auto read_words = [&](std::vector<std::uint32_t>& output, std::uint32_t max_count) {
+        const auto read_words = [&](auto& output, std::uint32_t max_count) {
             if (offset > bytes.size() || bytes.size() - offset < 4) return false;
             const auto count = read(bytes, offset, 4); offset += 4;
             if (count > max_count || count > (bytes.size() - offset) / 4 ||
@@ -931,46 +931,32 @@ public:
         auto linked_metadata = std::move(*linked);
         TraceTimer tables_reencode_timer(trace, trace_context, "artifact.complete-unit.tables-reencode");
         TraceTimer tables_encode_timer(trace, trace_context, "artifact.complete-unit.tables-encode");
-        auto derived_wire = CheckedProgramTablesCodec::encode_admitted(
-            derived->owned_tables(), limits.tables, error, sections[0].size());
-        if (!derived_wire) return {};
+        auto derived_matches = CheckedProgramTablesCodec::matches_admitted(
+            derived->owned_tables(), limits.tables, error, sections[0]);
+        if (!derived_matches) return {};
         tables_encode_timer.finish();
         TraceTimer tables_compare_timer(trace, trace_context, "artifact.complete-unit.tables-compare");
-        if (derived_wire->size() != sections[0].size() ||
-            !std::equal(derived_wire->begin(), derived_wire->end(), sections[0].begin()) ||
+        if (!*derived_matches ||
             !derived->linked_metadata() || !same_linked_layout(*linked_metadata, *derived->linked_metadata()))
             return reject("checked artifact execution layout differs from its complete-unit derivation");
         tables_compare_timer.finish();
         tables_reencode_timer.finish();
         const auto storage_generation = storage_generation_digest(sections[8]);
         storage_timer.finish();
-        // The complete-unit derivation has already been authenticated against
-        // the persisted tables byte-for-byte above. Reuse its owned tables
-        // instead of decoding the same table wire a second time. This keeps
-        // one checked representation while preserving the exact producer,
-        // content, format, and generation checks at the admission boundary.
-        auto tables = derived->owned_tables();
-        // Source and artifact construct bodies from the same checked CFG.
-        // Persisted type facts avoid repeating graph inference, not structural
-        // or program-body verification. AOT changes tier policy only.
-        auto program = CheckedSourceProgram::publish_tables(std::move(tables), error,
-            trace ? &profile : nullptr, CheckedSourceProgram::PublicationTier::Baseline,
-            &*transfer,
-            std::make_shared<const std::vector<ValueLayout>>(std::move(*layouts)), {},
-            std::make_shared<const CheckedSourceProgram::ExecutionImage>(std::move(*execution)),
-            linked_metadata);
-        if (!program) return std::nullopt;
-        // This new generation is still private; retain construction units
-        // before any restored component or runtime can observe it.
-        program->storage_unit_catalog_ = canonical->storage_unit_catalog();
-        if (!program->product_entry_admitted())
+        const auto& admitted = derived->admitted_types();
+        if (transfer->values != admitted.values || transfer->locals != admitted.locals ||
+            transfer->unresolved != admitted.unresolved)
+            return reject("checked artifact type facts differ from its complete-unit derivation");
+        if (!derived->product_entry_admitted())
             return reject("checked artifact entry requires closure state or parameters");
-        auto component = CheckedComponentProgram::restore(program, 16 * 1024 * 1024, error,
-            trace ? &profile : nullptr, linked_metadata);
+        CheckedComponentProgram::RestoreImage image{
+            std::make_shared<const std::vector<ValueLayout>>(std::move(*layouts)),
+            std::make_shared<const CheckedSourceProgram::ExecutionImage>(std::move(*execution))};
+        auto component = CheckedComponentProgram::restore(derived, std::move(image),
+            16 * 1024 * 1024, error, trace ? &profile : nullptr);
         if (!component) return std::nullopt;
-        program->release_precomputed_execution_image();
-        return Loaded{std::move(program), std::move(component), std::string(path),
-            std::move(linked_metadata), std::move(native_image), aot_package,storage_generation};
+        return Loaded{std::move(derived), std::move(component), std::string(path),
+            std::move(linked_metadata), std::move(native_image), aot_package, storage_generation};
     }
 };
 } // namespace vj::engine::cpp

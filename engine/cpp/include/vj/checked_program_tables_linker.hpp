@@ -10,6 +10,8 @@
 #include "vj/compiler_host_contract.hpp"
 #include "vj/language_runtime.hpp"
 #include <limits>
+#include <memory_resource>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace vj::engine::cpp {
@@ -27,7 +29,7 @@ class CheckedProgramTablesLinker final {
 
     static std::optional<std::uint32_t> relocate_type_word(
         const CheckedTypeGraph& source, const CheckedTypeGraph& linked,
-        const std::vector<std::uint32_t>& raw_remap, std::uint32_t word) {
+        std::span<const std::uint32_t> raw_remap, std::uint32_t word) {
         if (!word) return 0u;
         const auto node = source.canonical_node(word);
         if (!node || *node >= raw_remap.size()) return std::nullopt;
@@ -35,12 +37,17 @@ class CheckedProgramTablesLinker final {
     }
 
 public:
+    using CandidateGlobalMap = std::vector<std::uint32_t,
+        ComponentCandidateAllocator<std::uint32_t>>;
+    using CandidateGlobalMaps = std::vector<CandidateGlobalMap,
+        ComponentCandidateAllocator<CandidateGlobalMap>>;
+
     // Explicit rows borrow caller-owned immutable metadata for this synchronous
     // link. A storage chunk may span packages; symbols are never table offsets.
     struct StorageInput final {
         const CheckedProgramTables* tables = nullptr;
         std::span<const CheckedFunctionId> function_identities;
-        const std::vector<std::vector<ScalarType>>* admitted_storage_types = nullptr;
+        const CheckedStorageTypeRows* admitted_storage_types = nullptr;
         const CheckedTypeTransferResult* admitted_types = nullptr;
     };
 
@@ -49,7 +56,7 @@ public:
         std::uint32_t global = 0;
         std::uint32_t capture = 0;
         std::size_t literal = 0;
-        std::shared_ptr<const std::vector<std::uint32_t>> global_map;
+        std::shared_ptr<const CandidateGlobalMap> global_map;
     };
 
     struct DeferredBodyPublication final {
@@ -73,9 +80,10 @@ public:
         std::size_t source_literal_count,
         const FunctionRelocationBases& bases,
         std::string& error,
-        std::size_t source_capture_count = 0) {
+        std::size_t source_capture_count = 0,
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {}) {
         error.clear();
-        CheckedFunctionTables result = source;
+        CheckedFunctionTables result = memory ? source.clone_into(memory) : source;
         for (auto& instruction : result.instructions) {
             if (instruction.opcode == VJ_CPP_OPCODE_STRING_CONSTANT) {
                 if (instruction.immediate < 0 ||
@@ -164,7 +172,7 @@ public:
     // Checked roots and aggregate layouts are separate identity domains.
     [[nodiscard]] static bool relocate_function_types(CheckedFunctionTables& function,
         const CheckedTypeGraph& source,const CheckedTypeGraph& destination,
-        const std::vector<std::uint32_t>& raw_remap,
+        std::span<const std::uint32_t> raw_remap,
         const CheckedAggregateLayoutPlan& source_layouts,
         const CheckedAggregateLayoutPlan& destination_layouts,std::string& error) {
         const auto relocate_word=[&](std::uint32_t& word) {
@@ -211,13 +219,17 @@ public:
 
     [[nodiscard]] static std::optional<CheckedProgramTables> link(
         std::span<const CheckedProgramTables* const> packages, std::string& error,
-        std::vector<std::vector<std::uint32_t>>* remaps_out = nullptr,
-        std::vector<std::vector<std::uint32_t>>* global_maps_out = nullptr,
+        CheckedTypeGraphRemaps* remaps_out = nullptr,
+        CandidateGlobalMaps* global_maps_out = nullptr,
         std::shared_ptr<ComponentCandidateMemory> candidate_memory = {}) {
         error.clear();
         if (packages.empty()) { error = "program table link requires at least one storage chunk"; return std::nullopt; }
 
-        std::vector<const CheckedTypeGraph*> graphs;
+        const auto candidate_memory_owner = candidate_memory;
+        auto* candidate_resource = candidate_memory_owner
+            ? static_cast<std::pmr::memory_resource*>(candidate_memory_owner.get())
+            : std::pmr::get_default_resource();
+        std::pmr::vector<const CheckedTypeGraph*> graphs{candidate_resource};
         graphs.reserve(packages.size());
         for (const auto* package : packages) {
             if (!package) { error = "program table link contains a null package"; return std::nullopt; }
@@ -233,18 +245,20 @@ public:
             }
             graphs.push_back(&package->checked_types_);
         }
-        auto linked_graph = CheckedTypeGraphLinker::link(graphs, error);
+        auto linked_graph = CheckedTypeGraphLinker::link(graphs, error, candidate_memory);
         if (!linked_graph) return std::nullopt;
         CheckedProgramTables result{std::move(candidate_memory)};
         result.checked_types_ = std::move(linked_graph->graph);
-        std::vector<CheckedAggregateLayoutPlan> source_layouts;
+        std::pmr::vector<CheckedAggregateLayoutPlan> source_layouts{candidate_resource};
         source_layouts.reserve(packages.size());
         for (const auto* package : packages) {
-            auto layout = CheckedAggregateLayoutPlan::capture(package->checked_types_, error);
+            auto layout = CheckedAggregateLayoutPlan::capture(
+                package->checked_types_, error, candidate_memory_owner);
             if (!layout) return std::nullopt;
             source_layouts.push_back(std::move(*layout));
         }
-        auto linked_layout = CheckedAggregateLayoutPlan::capture(result.checked_types_, error);
+        auto linked_layout = CheckedAggregateLayoutPlan::capture(
+            result.checked_types_, error, candidate_memory_owner);
         if (!linked_layout) return std::nullopt;
 
         // Host nominal identities are process-wide declarations. Each
@@ -253,9 +267,10 @@ public:
         // the anchored shape while ignoring that package-local number; the
         // identity key remains the authority for deciding which declarations
         // are allowed to meet.
+        using SeenTypePairs = std::pmr::unordered_set<std::uint64_t>;
         const auto same_host_shape = [&](auto&& self, std::uint32_t left,
                                          std::uint32_t right,
-                                         std::unordered_set<std::uint64_t>& seen) -> bool {
+                                         SeenTypePairs& seen) -> bool {
             if (left >= result.checked_types_.nodes().size() ||
                 right >= result.checked_types_.nodes().size()) return false;
             const auto key = (static_cast<std::uint64_t>(left) << 32) | right;
@@ -289,7 +304,7 @@ public:
                 const auto relocated = relocate_index(index);
                 if (!relocated) { error = "program table link found an invalid host nominal anchor"; return std::nullopt; }
                 if (const auto found = result.host_nominals_.find(identity); found != result.host_nominals_.end()) {
-                    std::unordered_set<std::uint64_t> seen;
+                    SeenTypePairs seen{candidate_resource};
                     if (!same_host_shape(same_host_shape, found->second, *relocated, seen)) {
                         error = "program table link found conflicting host nominal anchors"; return std::nullopt;
                     }
@@ -411,24 +426,34 @@ public:
         // Resolve every view before mutating the private execution projection.
         const bool logical_globals = std::any_of(packages.begin(), packages.end(),
             [](const auto* package) { return !package->global_bindings_.empty(); });
-        std::vector<std::uint32_t> global_map(result.globals_.size());
-        std::vector<std::vector<std::uint32_t>> input_maps(packages.size());
+        CandidateGlobalMap global_map{ComponentCandidateAllocator<std::uint32_t>{candidate_memory}};
+        global_map.resize(result.globals_.size());
+        CandidateGlobalMaps input_maps{
+            ComponentCandidateAllocator<CandidateGlobalMap>{candidate_memory}};
+        input_maps.reserve(packages.size());
+        for (std::size_t input = 0; input < packages.size(); ++input)
+            input_maps.emplace_back(ComponentCandidateAllocator<std::uint32_t>{candidate_memory});
         if (logical_globals) {
             struct Definition final { std::uint32_t old_slot; std::uint32_t physical; };
-            std::unordered_map<CheckedGlobalId, Definition, CheckedGlobalIdHash> definitions;
-            const auto candidate_resource = result.function_signatures_.get_allocator().memory();
+            std::pmr::unordered_map<CheckedGlobalId, Definition, CheckedGlobalIdHash>
+                definitions{candidate_resource};
+            const auto candidate_memory_owner = result.function_signatures_.get_allocator().memory();
+            auto* candidate_resource = candidate_memory_owner
+                ? static_cast<std::pmr::memory_resource*>(candidate_memory_owner.get())
+                : std::pmr::get_default_resource();
             CheckedProgramTables::CandidateVector<VjCppScalarCfgGlobal> globals{
-                ComponentCandidateAllocator<VjCppScalarCfgGlobal>{candidate_resource}};
+                ComponentCandidateAllocator<VjCppScalarCfgGlobal>{candidate_memory_owner}};
             CheckedProgramTables::CandidateVector<std::uint32_t> types{
-                ComponentCandidateAllocator<std::uint32_t>{candidate_resource}};
+                ComponentCandidateAllocator<std::uint32_t>{candidate_memory_owner}};
             CheckedProgramTables::CandidateVector<CheckedGlobalBinding> bindings{
-                ComponentCandidateAllocator<CheckedGlobalBinding>{candidate_resource}};
+                ComponentCandidateAllocator<CheckedGlobalBinding>{candidate_memory_owner}};
             std::uint32_t old_base = 0;
             for (const auto* package : packages) {
                 if (package->global_bindings_.size() != package->globals_.size()) {
                     error = "global linking requires complete logical binding rows"; return std::nullopt;
                 }
-                std::unordered_set<CheckedGlobalId, CheckedGlobalIdHash> views;
+                std::pmr::unordered_set<CheckedGlobalId, CheckedGlobalIdHash>
+                    views{candidate_resource};
                 for (std::uint32_t local = 0; local < package->globals_.size(); ++local) {
                     const auto& binding = package->global_bindings_[local];
                     if (binding.role > CheckedGlobalRole::Import || !views.insert(binding.id).second) {
@@ -497,19 +522,24 @@ public:
     [[nodiscard]] static std::optional<CheckedProgramTables> link_closure(
         std::span<const StorageInput> inputs,
         const CheckedLinkedProgramMetadata& metadata, std::string& error,
-        std::vector<Function>* admitted_functions = nullptr,
+        FunctionRows* admitted_functions = nullptr,
         CheckedTypeTransferResult* admitted_types = nullptr,
-        std::vector<std::vector<std::uint32_t>>* storage_type_remaps = nullptr,
-        std::vector<std::vector<std::uint32_t>>* storage_global_maps = nullptr,
+        CheckedTypeGraphRemaps* storage_type_remaps = nullptr,
+        CandidateGlobalMaps* storage_global_maps = nullptr,
         std::shared_ptr<ComponentCandidateMemory> candidate_memory = {}) {
         error.clear();
         if (inputs.empty()) { error = "program closure link requires at least one storage chunk"; return std::nullopt; }
-        std::vector<const CheckedProgramTables*> tables;
+        auto* candidate_resource = candidate_memory
+            ? static_cast<std::pmr::memory_resource*>(candidate_memory.get())
+            : std::pmr::get_default_resource();
+        std::pmr::vector<const CheckedProgramTables*> tables{candidate_resource};
         tables.reserve(inputs.size());
         struct Location { std::uint32_t physical; std::size_t storage; std::uint32_t local; };
-        std::unordered_map<CheckedFunctionId, Location, CheckedFunctionIdHash> functions;
-        std::unordered_set<const CheckedProgramTables*> owners;
-        std::unordered_set<CheckedPackageId, CheckedPackageIdHash> packages;
+        std::pmr::unordered_map<CheckedFunctionId, Location, CheckedFunctionIdHash>
+            functions{candidate_resource};
+        std::pmr::unordered_set<const CheckedProgramTables*> owners{candidate_resource};
+        std::pmr::unordered_set<CheckedPackageId, CheckedPackageIdHash>
+            packages{candidate_resource};
         std::uint32_t base = 0;
         for (std::size_t index = 0; index < inputs.size(); ++index) {
             const auto& input = inputs[index];
@@ -519,7 +549,8 @@ public:
                 error = "program closure storage has missing, duplicated or incomplete binding rows";
                 return std::nullopt;
             }
-            std::unordered_set<CheckedPackageId, CheckedPackageIdHash> input_packages;
+            std::pmr::unordered_set<CheckedPackageId, CheckedPackageIdHash>
+                input_packages{candidate_resource};
             for (std::uint32_t local = 0; local < input.function_identities.size(); ++local) {
                 const auto& id = input.function_identities[local];
                 if (!metadata.contains_body(id) ||
@@ -553,9 +584,11 @@ public:
         // pre-admitted certificate in that mode; this permits a source owner
         // and installed dependency owner to enter one publication transaction.
         const bool require_certificates = admitted_functions || admitted_types;
-        std::vector<std::vector<std::uint32_t>> remaps;
-        std::vector<std::vector<std::uint32_t>> global_maps;
-        auto linked = link(tables, error, &remaps, &global_maps, std::move(candidate_memory));
+        CheckedTypeGraphRemaps remaps{
+            ComponentCandidateAllocator<CheckedTypeGraphRemapRow>{candidate_memory}};
+        CandidateGlobalMaps global_maps{
+            ComponentCandidateAllocator<CandidateGlobalMap>{candidate_memory}};
+        auto linked = link(tables, error, &remaps, &global_maps, candidate_memory);
         if (!linked) return std::nullopt;
         for (const auto& relocation : metadata.relocations()) {
             const auto caller = functions.find(relocation.caller);
@@ -696,11 +729,15 @@ public:
                 for (std::size_t local = 0; local < input.admitted_storage_types->size(); ++local) {
                     const auto& body = linked->functions_[function_base + local];
                     const auto view = body.view();
-                    std::vector<ScalarType> storage;
+                    Function::CandidateVector<ScalarType> storage{
+                        ComponentCandidateAllocator<ScalarType>{candidate_memory}};
                     auto function = admit_cfg_function(&view, error, storage, true,
-                        linked->captures_.data(), static_cast<std::uint32_t>(linked->captures_.size()), true);
+                        linked->captures_.data(), static_cast<std::uint32_t>(linked->captures_.size()), true,
+                        nullptr, nullptr, candidate_memory);
                     if (!function) return std::nullopt;
-                    if (storage != (*input.admitted_storage_types)[local]) {
+                    const auto& admitted_storage = (*input.admitted_storage_types)[local];
+                    if (storage.size() != admitted_storage.size() ||
+                        !std::equal(storage.begin(), storage.end(), admitted_storage.begin())) {
                         error = "linked canonical body differs from admitted scalar storage facts";
                         return std::nullopt;
                     }
@@ -708,7 +745,8 @@ public:
                     admitted_functions->push_back(std::move(*function));
                 }
                 for (const auto& values : input.admitted_types->values) {
-                    std::vector<std::uint32_t> relocated;
+                    CheckedTypeTransferResult::Row relocated{
+                        ComponentCandidateAllocator<std::uint32_t>{admitted_types->memory_owner}};
                     relocated.reserve(values.size());
                     for (const auto word : values) {
                         const auto mapped = relocate_word(word);
@@ -721,7 +759,8 @@ public:
                     admitted_types->values.push_back(std::move(relocated));
                 }
                 for (const auto& locals : input.admitted_types->locals) {
-                    std::vector<std::uint32_t> relocated;
+                    CheckedTypeTransferResult::Row relocated{
+                        ComponentCandidateAllocator<std::uint32_t>{admitted_types->memory_owner}};
                     relocated.reserve(locals.size());
                     for (const auto word : locals) {
                         const auto mapped = relocate_word(word);

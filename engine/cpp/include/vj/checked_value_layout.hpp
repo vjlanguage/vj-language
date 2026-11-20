@@ -95,6 +95,31 @@ public:
         return true;
     }
 
+    // A shared-runtime candidate can reuse an existing layout owner when its
+    // checked type graph is byte-identical and its host-nominal map is
+    // unchanged. Layout construction is deterministic for those inputs;
+    // only enforce the candidate's possibly tighter frame bound here.
+    [[nodiscard]] static bool reusable_for_graph(const CheckedValueLayouts& owner,
+        const CheckedTypeGraph& graph, std::uint32_t max_words, std::string& error) {
+        error.clear();
+        const auto owner_graph = CheckedTypeGraphCodec::encode(owner.graph(), {}, error);
+        if (!owner_graph) return false;
+        const auto candidate_graph = CheckedTypeGraphCodec::encode(graph, {}, error);
+        if (!candidate_graph) return false;
+        if (*owner_graph != *candidate_graph || owner.layouts().size() != graph.nodes().size()) {
+            error = "optimized generation has a different checked type graph";
+            return false;
+        }
+        for (const auto& layout : owner.layouts()) {
+            if (layout.words > max_words || layout.traversal_depth == 0 ||
+                layout.traversal_depth == UINT32_MAX) {
+                error = "optimized generation value storage exceeds its checked limits";
+                return false;
+            }
+        }
+        return true;
+    }
+
     // Artifact hydration already retains the authenticated source program.
     // Alias its immutable type graph instead of copying every node, name, and
     // edge into a second owner. The source program remains alive through the
@@ -149,12 +174,12 @@ public:
         return owner;
     }
 
-    [[nodiscard]] static std::optional<CheckedValueLayouts> build(
-        CheckedTypeGraph graph, std::uint32_t max_words, std::string& error,
-        std::span<const ValueResourceShape> resources = {},
-        std::shared_ptr<ComponentCandidateMemory> memory = {}) {
+private:
+    [[nodiscard]] static std::optional<CheckedValueLayouts> build_impl(
+        CheckedValueLayouts owner, std::uint32_t max_words, std::string& error,
+        std::span<const ValueResourceShape> resources,
+        std::shared_ptr<ComponentCandidateMemory> memory) {
         error.clear();
-        CheckedValueLayouts owner(std::move(graph), memory);
         const auto nodes = owner.graph_ref().nodes();
         owner.layouts_.reserve(nodes.size());
         for (std::size_t index = 0; index < nodes.size(); ++index)
@@ -294,6 +319,24 @@ public:
         return owner;
     }
 
+public:
+    [[nodiscard]] static std::optional<CheckedValueLayouts> build(
+        CheckedTypeGraph graph, std::uint32_t max_words, std::string& error,
+        std::span<const ValueResourceShape> resources = {},
+        std::shared_ptr<ComponentCandidateMemory> memory = {}) {
+        auto owner = CheckedValueLayouts(std::move(graph), memory);
+        return build_impl(std::move(owner), max_words, error, resources, std::move(memory));
+    }
+
+    [[nodiscard]] static std::optional<CheckedValueLayouts> build_shared(
+        std::shared_ptr<const CheckedTypeGraph> graph, std::uint32_t max_words,
+        std::string& error, std::span<const ValueResourceShape> resources = {},
+        std::shared_ptr<ComponentCandidateMemory> memory = {}) {
+        if (!graph) { error = "shared checked value layouts require a graph owner"; return std::nullopt; }
+        auto owner = CheckedValueLayouts(std::move(graph), memory);
+        return build_impl(std::move(owner), max_words, error, resources, std::move(memory));
+    }
+
     [[nodiscard]] const CheckedTypeGraph& graph() const noexcept { return graph_ref(); }
     [[nodiscard]] std::span<const ValueLayout> layouts() const noexcept { return layouts_ref(); }
     [[nodiscard]] const std::shared_ptr<ComponentCandidateMemory>& candidate_memory() const noexcept {
@@ -356,8 +399,10 @@ private:
         std::shared_ptr<ComponentCandidateMemory> memory = {})
         : candidate_memory_(std::move(memory)), graph_storage_(std::move(graph)),
           layouts_(ComponentCandidateAllocator<ValueLayout>{candidate_memory_}) {}
-    explicit CheckedValueLayouts(std::shared_ptr<const CheckedTypeGraph> graph)
-        : graph_owner_(std::move(graph)) {}
+    explicit CheckedValueLayouts(std::shared_ptr<const CheckedTypeGraph> graph,
+        std::shared_ptr<ComponentCandidateMemory> memory = {})
+        : candidate_memory_(std::move(memory)), graph_owner_(std::move(graph)),
+          layouts_(ComponentCandidateAllocator<ValueLayout>{candidate_memory_}) {}
     [[nodiscard]] const CheckedTypeGraph& graph_ref() const noexcept {
         return graph_owner_ ? *graph_owner_ : *graph_storage_;
     }

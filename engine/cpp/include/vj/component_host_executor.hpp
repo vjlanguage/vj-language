@@ -2,6 +2,7 @@
 #include "vj/component_process_environment.hpp"
 #include "vj/component_timer_service.hpp"
 #include "vj/native_clock.hpp"
+#include "vj/datetime_host.hpp"
 
 #include "vj/component_string.hpp"
 #include "vj/bytes_runtime.hpp"
@@ -24,6 +25,7 @@
 #include "vj/native_stdout.hpp"
 #include "vj/component_inline_host.hpp"
 #include "vj/checked_optimized_generation.hpp"
+#include "vj/component_candidate_cancellation.hpp"
 #include <bit>
 #include <filesystem>
 #include <array>
@@ -82,6 +84,7 @@ class ComponentHostExecutor final : public ComponentInlineHost {
     std::uint32_t filesystem_task_word_ = 0;
     const std::thread::id thread_ = std::this_thread::get_id();
     bool busy_ = false;
+    std::uint64_t diagnostic_request_id_ = 0;
     struct Busy { bool& flag; explicit Busy(bool& value) : flag(value) { flag = true; } ~Busy() { flag = false; } };
     bool idle(std::string& error) const {
         error.clear();
@@ -147,6 +150,14 @@ class ComponentHostExecutor final : public ComponentInlineHost {
         std::shared_ptr<ConstructionRoots> roots)
         : program_(std::move(program)), heap_(std::move(heap)), references_(std::move(references)), roots_(std::move(roots)) {}
 public:
+    void set_request_diagnostic_id(std::uint64_t request) noexcept override {
+        if (thread_ != std::this_thread::get_id() || busy_) std::terminate();
+        diagnostic_request_id_ = request;
+    }
+    bool set_request_tier_ledger(ComponentRequestTierLedger<256>* ledger, std::string& error) {
+        if (!idle(error)) return false;
+        return !database_ || database_->set_request_tier_ledger(ledger, error);
+    }
     bool cancel_scope(const ComponentTaskStore::Scope& scope, std::string& error) override {
         error.clear();
         if (!idle(error)) return false;
@@ -230,8 +241,10 @@ public:
             ComponentStringContract::supports(identity) && !ComponentStringContract::allocates(identity);
         const bool bounded_string = host_module == vj_string_host_module &&
             ComponentStringContract::baseline_safe(identity);
-        const bool scalar_bytes = host_module == vj_bytes_host_module &&
-            (identity == VJCompilerHostIdentity::BytesLength ||
+        const bool inline_bytes = host_module == vj_bytes_host_module &&
+            (identity == VJCompilerHostIdentity::BytesFromString ||
+             identity == VJCompilerHostIdentity::BytesLength ||
+             identity == VJCompilerHostIdentity::BytesSlice ||
              identity == VJCompilerHostIdentity::BytesStartsWith ||
              identity == VJCompilerHostIdentity::BytesContains ||
              identity == VJCompilerHostIdentity::BytesContainsAsciiIgnoreCase);
@@ -269,6 +282,7 @@ public:
             host_module == vj_db_host_module &&
             ((host_function >= static_cast<std::uint32_t>(VJCompilerHostIdentity::DbOpen) &&
               host_function <= static_cast<std::uint32_t>(VJCompilerHostIdentity::DbRollback)) ||
+             identity == VJCompilerHostIdentity::DbExecuteBatchOrNull ||
              host_function == static_cast<std::uint32_t>(VJCompilerHostIdentity::DbQueryTransactionOrNull));
         const bool url_query = host_module == vj_url_host_module &&
             identity == VJCompilerHostIdentity::UrlParseQueryPairs;
@@ -297,9 +311,32 @@ public:
         const bool bcrypt_submit = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
             host_module == vj_crypto_host_module &&
             identity == VJCompilerHostIdentity::CryptoBcryptVerify;
-        if (!filesystem && !clock && !scalar_string && !bounded_string && !scalar_bytes && !scalar_integer && !scalar_crypto &&
-            !json_stringify && !json_is_valid && !json_parse_value && !rate_limit && !database_query && !database_query_sync && !database_submit && !url_query && !url_decode && !route_match && !route_compile && !timer_submit && !stdout_write && !markdown_render && !datetime_format && !crypto_base64_decode && !environment_get && !bcrypt_submit)
+        const bool filesystem_submit = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
+            host_module == vj_fs_async_host_module &&
+            (identity == VJCompilerHostIdentity::FsExistsAsync ||
+             identity == VJCompilerHostIdentity::FsIsFileAsync ||
+             identity == VJCompilerHostIdentity::FsIsDirectoryAsync ||
+             identity == VJCompilerHostIdentity::FsCreateDirectoryAsync ||
+             identity == VJCompilerHostIdentity::FsWriteBytesAsync ||
+             identity == VJCompilerHostIdentity::FsWriteBytesNewAsync ||
+             identity == VJCompilerHostIdentity::FsRemoveFileAsync ||
+             identity == VJCompilerHostIdentity::FsCommitFileAsync);
+        if (!filesystem && !clock && !scalar_string && !bounded_string && !inline_bytes && !scalar_integer && !scalar_crypto &&
+            !json_stringify && !json_is_valid && !json_parse_value && !rate_limit && !database_query && !database_query_sync && !database_submit && !url_query && !url_decode && !route_match && !route_compile && !timer_submit && !stdout_write && !markdown_render && !datetime_format && !crypto_base64_decode && !environment_get && !bcrypt_submit && !filesystem_submit)
             return ComponentInlineHostResult::Unsupported;
+        if (filesystem_submit) {
+            if (!filesystem_) return ComponentInlineHostResult::Unsupported;
+            const auto available = filesystem_->admission_available(error);
+            if (!available) return ComponentInlineHostResult::Failed;
+            if (!*available) { error.clear(); return ComponentInlineHostResult::Unsupported; }
+            const auto publish = [&frame](std::uint32_t slot, std::span<const std::uint64_t> words, std::string& detail) {
+                return frame.publish(slot, words, detail);
+            };
+            const auto complete_effect = [](auto&& effect, std::string& detail) { return effect(detail); };
+            return complete_job_effect(function, *admitted_instruction, *admitted_body,
+                active_plan, frame, publish, complete_effect, error)
+                ? ComponentInlineHostResult::Completed : ComponentInlineHostResult::Failed;
+        }
         if (stdout_write) {
             if (admitted_instruction->host_module_index != host_module ||
                 admitted_instruction->host_function_ordinal != host_function) {
@@ -871,6 +908,28 @@ public:
             }
             owner->bindings_.emplace(binding_key(vj_fs_host_module, ordinal),Binding{{*graph.identity(type.children[1])},*graph.identity(type.children[0]),vj_fs_host_module,true});
         }
+        for (const auto identity : {VJCompilerHostIdentity::FsMetadata,
+                 VJCompilerHostIdentity::FsWriteBytes, VJCompilerHostIdentity::FsWriteBytesNew}) {
+            const auto ordinal = static_cast<unsigned>(identity);
+            const auto signature = source.host_signature({vj_fs_host_module, ordinal});
+            if (!signature) continue;
+            const auto& type = graph.nodes()[*signature];
+            const bool metadata = identity == VJCompilerHostIdentity::FsMetadata;
+            const auto nominal = source.host_nominal_node(VJCompilerHostType::FsMetadata);
+            if (type.kind != IR_TYPE_FUNCTION || type.children.size() != (metadata ? 2u : 3u) ||
+                graph.nodes()[type.children[1]].kind != IR_TYPE_STRING ||
+                (metadata && (!nominal || !graph.structurally_equivalent(type.children[0], *nominal))) ||
+                (!metadata && (graph.nodes()[type.children[0]].kind != IR_TYPE_I1 ||
+                    graph.nodes()[type.children[2]].kind != IR_TYPE_BYTES))) {
+                error = "component filesystem host requires its exact admitted signature";
+                return {};
+            }
+            std::vector<std::uint32_t> parameters;
+            for (std::size_t index = 1; index < type.children.size(); ++index)
+                parameters.push_back(*graph.identity(type.children[index]));
+            owner->bindings_.emplace(binding_key(vj_fs_host_module, ordinal),
+                Binding{std::move(parameters), *graph.identity(type.children[0]), vj_fs_host_module, false});
+        }
         for(auto identity:{VJCompilerHostIdentity::UrlDecodePathSegment,VJCompilerHostIdentity::UrlParseQueryPairs}){
             const auto ordinal=static_cast<unsigned>(identity);
             const auto signature=source.host_signature({vj_url_host_module,ordinal});
@@ -1153,9 +1212,11 @@ public:
     bool set_native_wakeup(std::shared_ptr<NativeCompletionWake> wake,std::string& error){
         if(!idle(error))return false;wake_->set_target(std::move(wake));return true;
     }
-    bool drain_native(std::string& error) {
+    bool drain_native(std::string& error,
+            NativeDatabaseOperations::Clock::time_point coordinator_drain_started={},
+            const HostLoop::DrainContext& drain_context={}) {
         if(!idle(error))return false;wake_->begin_drain();
-        return (!timers_ || timers_->drain(error)) && (!filesystem_ || filesystem_->drain(error)) && (!database_ || database_->drain(error)) && (!bcrypt_ || bcrypt_->drain(error));
+        return (!timers_ || timers_->drain(error)) && (!filesystem_ || filesystem_->drain(error)) && (!database_ || database_->drain(error,coordinator_drain_started,drain_context)) && (!bcrypt_ || bcrypt_->drain(error));
     }
     std::optional<bool> native_pending(std::string& error) const {
         if(!idle(error))return {};auto pending=filesystem_?filesystem_->pending(error):std::optional(false);if(!pending)return {};
@@ -1237,67 +1298,53 @@ public:
         friend class ComponentHostExecutor;
         std::shared_ptr<ComponentCandidateMemory> memory_;
         std::shared_ptr<const CheckedComponentProgram> program_;
-        std::pmr::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>> plans_;
-        std::pmr::vector<std::pair<std::uint32_t,std::uint32_t>> calls_;
-        std::pmr::vector<std::pair<std::uint32_t,std::uint32_t>> native_literals_;
-        bool indirect_calls_=false;
+        std::uint64_t plan_invalidation_epoch_=UINT64_MAX;
         explicit CandidateHostProof(std::shared_ptr<ComponentCandidateMemory> memory)
-            :memory_(std::move(memory)),plans_(memory_ ? memory_.get() : std::pmr::new_delete_resource()),
-             calls_(memory_ ? memory_.get() : std::pmr::new_delete_resource()),
-             native_literals_(memory_ ? memory_.get() : std::pmr::new_delete_resource()) {}
+            :memory_(std::move(memory)) {}
+        [[nodiscard]] static std::shared_ptr<CandidateHostProof> create(
+            std::shared_ptr<ComponentCandidateMemory> memory) {
+            if (!memory) return std::shared_ptr<CandidateHostProof>(
+                new CandidateHostProof(std::move(memory)));
+            void* storage = memory->allocate(sizeof(CandidateHostProof), alignof(CandidateHostProof));
+            CandidateHostProof* proof = nullptr;
+            try {
+                proof = ::new (storage) CandidateHostProof(memory);
+            } catch (...) {
+                memory->deallocate(storage, sizeof(CandidateHostProof), alignof(CandidateHostProof));
+                throw;
+            }
+            const auto destroy = [memory](CandidateHostProof* value) noexcept {
+                std::destroy_at(value);
+                memory->deallocate(value, sizeof(CandidateHostProof), alignof(CandidateHostProof));
+            };
+            return std::shared_ptr<CandidateHostProof>(
+                proof, destroy, ComponentCandidateAllocator<std::byte>(std::move(memory)));
+        }
     public:
-        // Host-catalogue compatibility does not authorize closure or function
-        // values; a publisher must separately admit indirect call ownership.
-        [[nodiscard]] bool requires_indirect_admission() const noexcept {return indirect_calls_;}
-        // A host proof and closure map may be prepared at different times.
-        // Never combine facts captured from different plan generations.
-        // This identity check alone is not a publication or currentness proof.
-        [[nodiscard]] bool matches_plan_set(const CheckedOptimizedGeneration::ClosureMap& map) const noexcept {
-            if (!program_ || map.candidate()!=program_.get() || plans_.size()!=program_->functions().size()) return false;
-            for (std::size_t index=0;index<plans_.size();++index)
-                if (map.function_plan(*program_,static_cast<std::uint32_t>(index)).get()!=plans_[index].get()) return false;
-            return true;
+        // Until each deferred body executes, indirect calls may still be
+        // present. The owner-side catalogue check is therefore conservative.
+        [[nodiscard]] bool requires_indirect_admission() const noexcept {return true;}
+        // Host compatibility is a program-level fact; per-function plan
+        // identity belongs to the closure map only for its closure callers.
+        // This identity check is not a publication or currentness proof.
+        [[nodiscard]] bool matches_candidate(const CheckedOptimizedGeneration::ClosureMap& map) const noexcept {
+            return program_ && map.candidate()==program_.get();
         }
     };
-    // Compiler work belongs off the runtime thread. The proof pins every
-    // checked plan and records only direct host sites for owner-side checks.
+    // Host catalogues belong to the source owner. Leave unrelated candidate
+    // bodies and plans lazy; a selected host operation is checked against its
+    // exact admitted frame when it executes.
     [[nodiscard]] static std::shared_ptr<const CandidateHostProof> prepare_candidate_host_bindings(
         std::shared_ptr<const CheckedComponentProgram> candidate, std::string& error,
-        std::stop_token cancellation = {}, std::shared_ptr<ComponentCandidateMemory> memory = {}) {
+        ComponentCandidateCancellation cancellation = {}, std::shared_ptr<ComponentCandidateMemory> memory = {}) {
         error.clear();
-        constexpr std::size_t max_functions=65536, max_host_calls=65536;
-        if (!candidate || !candidate->source() || candidate->functions().size()>max_functions) {
+        if (!candidate || !candidate->source()) {
             error="candidate host proof exceeds its admitted program limit";return {};
         }
-        auto proof=std::shared_ptr<CandidateHostProof>(new CandidateHostProof(std::move(memory)));
+        if(cancellation.stop_requested()){error="candidate host proof cancelled";return {};}
+        auto proof=CandidateHostProof::create(std::move(memory));
         proof->program_=std::move(candidate);
-        proof->plans_.reserve(proof->program_->functions().size());
-        for (std::uint32_t function=0; function<proof->program_->functions().size(); ++function) {
-            if (cancellation.stop_requested()) {error="candidate host proof cancelled";return {};}
-            auto plan=proof->program_->function_plan(function,error);
-            if (!plan || !plan->body_owner || !plan->frame) return {};
-            const auto& instructions=plan->body_owner->instructions;
-            for (std::size_t index=0; index<instructions.size(); ++index) {
-                if ((index & 1023U)==0 && cancellation.stop_requested()) {
-                    error="candidate host proof cancelled";return {};
-                }
-                const auto& op=instructions[index];
-                if (op.opcode==VJ_CPP_OPCODE_CALL_INDIRECT) {proof->indirect_calls_=true;continue;}
-                if (op.opcode==VJ_CPP_OPCODE_HOST_FUNCTION_ID) {
-                    if (proof->native_literals_.size()>=max_host_calls || index>UINT32_MAX) {
-                        error="candidate host proof exceeds its literal-site limit";return {};
-                    }
-                    proof->native_literals_.emplace_back(function,static_cast<std::uint32_t>(index));
-                    continue;
-                }
-                if (op.opcode!=VJ_CPP_OPCODE_CALL_HOST) continue;
-                if (proof->calls_.size()>=max_host_calls || index>UINT32_MAX) {
-                    error="candidate host proof exceeds its call-site limit";return {};
-                }
-                proof->calls_.emplace_back(function,static_cast<std::uint32_t>(index));
-            }
-            proof->plans_.push_back(std::move(plan));
-        }
+        proof->plan_invalidation_epoch_=proof->program_->candidate_plan_invalidation_epoch();
         if (cancellation.stop_requested()) {error="candidate host proof cancelled";return {};}
         return proof;
     }
@@ -1310,42 +1357,14 @@ public:
         if (!candidate || !candidate->source() || candidate->shapes().get()!=program_->shapes().get()) {
             error="candidate host bindings require the existing value authority";return false;
         }
-        for (std::uint32_t function=0; function<proof->plans_.size(); ++function)
-            if (!candidate->is_current_function_plan(function,proof->plans_[function].get())) {
-                error="candidate host proof has a stale function plan";return false;
-            }
-        if (proof->indirect_calls_ || !proof->native_literals_.empty()) {
-            const auto& original_tables=program_->source()->owned_tables();
-            const auto& candidate_tables=candidate->source()->owned_tables();
-            if (original_tables.host_signatures_!=candidate_tables.host_signatures_ ||
-                original_tables.host_nominals_!=candidate_tables.host_nominals_) {
-                error="candidate indirect host catalogue differs from its service owner";return false;
-            }
+        if (candidate->candidate_plan_invalidation_epoch()!=proof->plan_invalidation_epoch_) {
+            error="candidate host proof has a stale function plan";return false;
         }
-        for (const auto& [function,instruction]:proof->native_literals_) {
-            const auto& plan=proof->plans_[function];
-            const auto& op=plan->body_owner->instructions[instruction];
-            const auto native=ComponentNativeCallable::lookup(*program_,
-                ComponentNativeCallable::encode(op.host_function_ordinal),error);
-            const auto& values=plan->frame->ranges().values;
-            if (!native || native->function.module_index!=op.host_module_index || op.result>=values.size() ||
-                candidate->shapes()->graph().identity(values[op.result].shape)!=std::optional(native->signature)) {
-                error="candidate native callable differs from its admitted host identity";return false;
-            }
-        }
-        for (const auto& [function,instruction]:proof->calls_) {
-                const auto& plan=proof->plans_[function];
-                const auto& body=*plan->body_owner;
-                const auto& op=body.instructions[instruction];
-                const VjHostFunctionId id{op.host_module_index,op.host_function_ordinal};
-                const auto original_signature=program_->source()->host_signature(id);
-                const auto candidate_signature=candidate->source()->host_signature(id);
-                const auto binding=bindings_.find(binding_key(id.module_index,id.function_ordinal));
-                if (!original_signature || !candidate_signature || *original_signature!=*candidate_signature ||
-                    binding==bindings_.end() || binding->second.module!=id.module_index) {
-                    error="candidate host call has no matching checked service binding";return false;
-                }
-                if (!validate_binding(op,body,*plan->frame,binding->second,error)) return false;
+        const auto& original_tables=program_->source()->owned_tables();
+        const auto& candidate_tables=candidate->source()->owned_tables();
+        if (original_tables.host_signatures_!=candidate_tables.host_signatures_ ||
+            original_tables.host_nominals_!=candidate_tables.host_nominals_) {
+            error="candidate host catalogue differs from its service owner";return false;
         }
         error.clear();return true;
     }
@@ -1354,7 +1373,7 @@ public:
     bool verify_candidate_generation_bindings(
         const std::shared_ptr<const CandidateHostProof>& proof,
         const CheckedOptimizedGeneration::ClosureMap& map,std::string& error) const {
-        if(!proof || map.original()!=program_.get() || !proof->matches_plan_set(map) || !map.current()) {
+        if(!proof || map.original()!=program_.get() || !proof->matches_candidate(map) || !map.current()) {
             error="candidate host and closure proofs differ or are stale";return false;
         }
         return verify_candidate_host_bindings(proof,error);
@@ -1678,6 +1697,27 @@ public:
             auto value = heap_->make_string(binding.result_word, std::string_view(buffer.data(), length), error); if (!value) return false;
             return publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
         }
+        if (host.module_index == vj_datetime_host_module && identity == VJCompilerHostIdentity::DatetimeParseUtc) {
+            const auto text_words = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
+            if (!error.empty() || text_words.size() != 1) return false;
+            const auto format_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
+            if (!error.empty() || format_words.size() != 1) return false;
+            const auto text = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), text_words[0]}, error);
+            if (!text) return false;
+            const auto format = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), format_words[0]}, error);
+            if (!format) return false;
+            const auto shape = binding.result_word - 1;
+            const auto& shapes = *program_->shapes();
+            const auto optional = component_optional_layout(shapes, shape, error);
+            if (!optional) return false;
+            std::vector<std::uint64_t> words(shapes.layouts()[shape].words, 0);
+            words[0] = optional->absent;
+            if (const auto seconds = parse_datetime_utc(*text, *format)) {
+                words[0] = optional->present;
+                words[optional->payload_offset] = std::bit_cast<std::uint64_t>(*seconds);
+            }
+            return publish(op.result, words, error);
+        }
         if (host.module_index == vj_crypto_host_module && identity == VJCompilerHostIdentity::CryptoBcryptVerify) {
             if (!bcrypt_ || binding.parameters.size() != 2 || op.call_argument_count != 2) {
                 error = "job bcrypt host has no admitted async owner"; return false;
@@ -1732,15 +1772,26 @@ public:
             case VJCompilerHostIdentity::FsAbsolutePath: operation=NativeFilesystemOperation::AbsolutePath;break;
             case VJCompilerHostIdentity::FsCanonicalize: operation=NativeFilesystemOperation::Canonicalize;break;
             case VJCompilerHostIdentity::FsExists: operation=NativeFilesystemOperation::Exists;break;
+            case VJCompilerHostIdentity::FsMetadata: operation=NativeFilesystemOperation::Metadata;break;
             case VJCompilerHostIdentity::FsIsFile: operation=NativeFilesystemOperation::IsFile;break;
             case VJCompilerHostIdentity::FsIsDirectory: operation=NativeFilesystemOperation::IsDirectory;break;
             case VJCompilerHostIdentity::FsCreateDirectory: operation=NativeFilesystemOperation::CreateDirectory;break;
+            case VJCompilerHostIdentity::FsWriteBytes: operation=NativeFilesystemOperation::WriteBytes;break;
+            case VJCompilerHostIdentity::FsWriteBytesNew: operation=NativeFilesystemOperation::WriteBytesNew;break;
             case VJCompilerHostIdentity::FsRemoveFile: operation=NativeFilesystemOperation::RemoveFile;break;
             default: error="unsupported synchronous filesystem operation";return false;
             }
             const auto* cwd=current_directory(error);
             if(!cwd)return false;
-            const auto native=native_filesystem_call(operation,std::filesystem::path(*cwd),*path);
+            std::span<const std::uint8_t> contents;
+            if (binding.parameters.size() == 2) {
+                const auto data = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
+                if (!error.empty() || data.size() != 1) return false;
+                const auto bytes = heap_->bytes({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), data[0]}, error);
+                if (!bytes) return false;
+                contents = *bytes;
+            }
+            const auto native=native_filesystem_call(operation,std::filesystem::path(*cwd),*path,contents);
             if(const auto* failure=std::get_if<std::error_code>(&native)){error=failure->message();return false;}
             if(const auto* text=std::get_if<std::string>(&native)){
                 auto value=heap_->make_string(binding.result_word,*text,error);if(!value)return false;
@@ -1748,6 +1799,28 @@ public:
             }
             if(const auto* boolean=std::get_if<bool>(&native))
                 return publish(op.result,std::array<std::uint64_t,1>{static_cast<std::uint64_t>(*boolean)},error);
+            if (const auto* metadata = std::get_if<NativeFileMetadata>(&native)) {
+                const auto& shapes = *program_->shapes();
+                const auto shape = binding.result_word - 1;
+                const auto& node = shapes.graph().nodes()[shape];
+                const auto& layout = shapes.layouts()[shape];
+                std::vector<std::uint64_t> words(layout.words, 0);
+                for (std::size_t index = 0; index < node.field_names.size(); ++index) {
+                    const auto offset = layout.child_offsets[index];
+                    const auto& field = node.field_names[index];
+                    if (field == "isFile") words[offset] = metadata->is_file;
+                    else if (field == "isDirectory") words[offset] = metadata->is_directory;
+                    else if (field == "length") words[offset] = std::bit_cast<std::uint64_t>(metadata->length);
+                    else if (field == "modifiedUnixSeconds") {
+                        const auto optional = component_optional_layout(shapes, node.children[index], error);
+                        if (!optional) return false;
+                        words[offset] = optional->present;
+                        words[offset + optional->payload_offset] =
+                            std::bit_cast<std::uint64_t>(metadata->modified_unix_seconds);
+                    }
+                }
+                return publish(op.result, words, error);
+            }
             error="filesystem operation returned an unsupported native result";return false;
         }
         if(host.module_index==vj_http_host_module && identity==VJCompilerHostIdentity::HttpRateLimitConsume){
@@ -2037,7 +2110,7 @@ public:
             const auto& graph=program_->shapes()->graph();
             if(identity==VJCompilerHostIdentity::DbQuerySync){
                 if(!database_->query_sync(identity,std::span(arguments).first(binding.parameters.size()),*output,error))return false;
-            }else if(!database_->submit(identity,std::span(arguments).first(binding.parameters.size()),*output,error))return false;
+            }else if(!database_->submit(identity,std::span(arguments).first(binding.parameters.size()),*output,error,diagnostic_request_id_))return false;
             if(graph.nodes()[binding.result_word-1].kind==IR_TYPE_VOID)return true;
             return output->borrow([&](auto words,std::string& detail){return publish(op.result,words,detail);},error);
         }

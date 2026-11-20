@@ -120,9 +120,11 @@ inline void checked_callable_entries_ignore_declaration_payloads() {
         auto lowered = CheckedSourceProgram::lower_admitted_graph(owner->graph(), *main, error);
         if (!lowered) std::cerr << error << '\n'; VJ_TEST_REQUIRE(lowered);
         const auto instances = lowered->lowering_context()->instances;
+        VJ_TEST_REQUIRE(!instances->retained_typed_body_for(nullptr));
         for (const auto& function : instances->functions) {
             const auto* identity = &function->definition->declaration->as.func;
-            VJ_TEST_REQUIRE(instances->typed_body_for(identity, error));
+            const auto retained = instances->retained_typed_body_for(identity);
+            VJ_TEST_REQUIRE(retained && instances->typed_body_for(identity, error) == retained);
         }
         const auto retained_body = instances->typed_body_for(increment_owner, error);
         VJ_TEST_REQUIRE(retained_body);

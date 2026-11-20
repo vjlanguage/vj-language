@@ -2,12 +2,18 @@
 #include "vj/component_collection.hpp"
 #include "support/require.hpp"
 #include "support/host_linker_probe.hpp"
+#include "support/isolated_module_runner.hpp"
 #include <cstdlib>
 #include <iostream>
 #include <new>
 #include <filesystem>
 #include <sqlite3.h>
 #include <condition_variable>
+#include <cerrno>
+#include <string_view>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <utility>
 static thread_local long fail_after=-1;
 void* operator new(std::size_t n){if(fail_after==0){fail_after=-1;throw std::bad_alloc();}if(fail_after>0)--fail_after;if(auto* p=std::malloc(n?n:1))return p;throw std::bad_alloc();}
 void* operator new[](std::size_t n){return ::operator new(n);}
@@ -17,6 +23,12 @@ void operator delete(void* p,std::size_t) noexcept{std::free(p);}
 void operator delete[](void* p,std::size_t) noexcept{std::free(p);}
 using namespace vj::engine::cpp;
 using Service=ComponentDatabaseService;using I=VJCompilerHostIdentity;using T=VJCompilerHostType;
+static vj::test::IsolatedModuleRunner g_test_modules;
+
+template<class Test>
+static void run_test_module(std::string_view name,Test&& test){
+    g_test_modules.run(name,std::forward<Test>(test));
+}
 static CheckedTypeNode node(IRTypeKind kind,std::vector<unsigned> children={}){CheckedTypeNode n;n.kind=kind;n.children.assign(children.begin(), children.end());return n;}
 struct Domain{
     std::shared_ptr<ComponentHeap> heap;
@@ -25,6 +37,10 @@ struct Domain{
         auto& d=*static_cast<Domain*>(opaque);if(d.heap->shapes().get()!=&shapes)return false;
         return shapes.graph().nodes()[shape].kind==IR_TYPE_TASK?d.tasks->validate(shape,value,error):d.heap->validate(shape,value,error);
     }
+};
+struct CountingCompletionWake final : NativeCompletionWake {
+    std::atomic<unsigned> notifications{0};
+    void notify() noexcept override { notifications.fetch_add(1, std::memory_order_relaxed); }
 };
 struct Fixture{
     std::string error;
@@ -37,7 +53,7 @@ struct Fixture{
     std::vector<Service::Signature> signatures;
     explicit Fixture(bool malformed=false,SqliteStorageConfig storage={}){
         std::vector<CheckedTypeNode> nodes{node(IR_TYPE_STRING),node(IR_TYPE_I1),node(IR_TYPE_VOID),node(IR_TYPE_I64),node(IR_TYPE_F64)};
-        const auto nominal=[&](std::string name,unsigned id,std::vector<unsigned> children){auto n=node(IR_TYPE_STRUCT,std::move(children));n.name=std::move(name);n.defining_module="std.dbTypes";n.has_declaration_offset=true;n.nominal_declaration_id=id;for(unsigned i=0;i<n.children.size();++i)n.field_names.push_back("field"+std::to_string(i));return n;};
+        const auto nominal=[&](std::string name,unsigned id,std::vector<unsigned> children){auto n=node(IR_TYPE_STRUCT,std::move(children));n.name=std::move(name);n.defining_module="std.dbTypes";n.has_declaration_offset=true;n.nominal_declaration_id=id;for(unsigned i=0;i<n.children.size();++i){const auto field="field"+std::to_string(i);n.field_names.emplace_back(field.data(),field.size());}return n;};
         nodes.push_back(nominal("Database",1,{3}));nodes.push_back(nominal("Transaction",2,{3}));
         auto sql=nominal("SqlValue",3,{2,1,3,4,0});sql.is_variant=true;sql.field_names={"Null","Bool","Integer","Float","String"};sql.variant_tags={0,1,2,3,4};nodes.push_back(std::move(sql));
         nodes.push_back(node(IR_TYPE_ARRAY,{7}));nodes.push_back(node(IR_TYPE_ARRAY,{8}));nodes.push_back(node(IR_TYPE_NULLABLE,{9}));nodes.push_back(node(IR_TYPE_NULLABLE,{3}));
@@ -63,11 +79,11 @@ struct Fixture{
     unsigned word(T type){return *shapes->graph().identity(types.at(type));}
     std::uint64_t text(std::string_view value){auto p=domain->heap->make_string(word(T::String),value,error);VJ_TEST_REQUIRE(p);return p->payload;}
     std::uint64_t empty_parameters(){auto p=domain->heap->make_array(word(T::DbSqlValues),0,{},error);VJ_TEST_REQUIRE(p);return p->payload;}
-    VjValue call(I identity,std::initializer_list<std::uint64_t> inputs){
+    VjValue call(I identity,std::initializer_list<std::uint64_t> inputs,std::uint64_t diagnostic_request=0){
         const auto* binding=service->binding(identity);VJ_TEST_REQUIRE(binding);std::vector<std::array<std::uint64_t,1>> storage;for(auto value:inputs)storage.push_back({value});
         std::vector<std::span<const std::uint64_t>> arguments;for(const auto& value:storage)arguments.push_back(value);
         auto result=ValueConstruction::create(shapes,roots,binding->task,error);VJ_TEST_REQUIRE(result);
-        const bool accepted=service->submit(identity,arguments,*result,error);
+        const bool accepted=service->submit(identity,arguments,*result,error,diagnostic_request);
         if(!accepted)std::cerr<<"Database fixture submission "<<static_cast<unsigned>(identity)<<": "<<error<<std::endl;
         VJ_TEST_REQUIRE(accepted);
         auto sealed=result->seal(error);VJ_TEST_REQUIRE(sealed);VjValue task{VJ_VALUE_TASK_HANDLE,domain->tasks->arena_id(),0};
@@ -91,6 +107,55 @@ struct Fixture{
         VJ_TEST_REQUIRE(ComponentCollector::collect(*domain->heap,domain->tasks.get(),&source,error));
     }
 };
+static void require_integer(Fixture&,const std::vector<std::uint64_t>&,std::uint64_t);
+static void database_worker_wake_coalesces_without_lost_completions(){
+    Fixture f;
+    auto wake=std::make_shared<CountingCompletionWake>();
+    VJ_TEST_REQUIRE(f.service->set_wakeup(wake,f.error));
+    const auto db=f.database();
+    wake->notifications.store(0,std::memory_order_relaxed);
+    constexpr std::size_t request_count=32;
+    std::vector<VjValue> tasks;tasks.reserve(request_count);
+    for(std::size_t i=0;i<request_count;++i)
+        tasks.push_back(f.call(I::DbQuery,{db,f.text("SELECT 1"),f.empty_parameters()}));
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    const auto burst_notifications=wake->notifications.load(std::memory_order_relaxed);
+    VJ_TEST_REQUIRE(burst_notifications>0 && burst_notifications<request_count);
+    for(const auto task:tasks)require_integer(f,f.finish(task),1);
+
+    const auto before_next_completion=wake->notifications.load(std::memory_order_relaxed);
+    require_integer(f,f.finish(f.call(I::DbQuery,{db,f.text("SELECT 42"),f.empty_parameters()})),42);
+    VJ_TEST_REQUIRE(wake->notifications.load(std::memory_order_relaxed)>before_next_completion);
+    VJ_TEST_REQUIRE(f.finish(f.call(I::DbClose,{db})).empty());
+    f.service->close();
+    std::cout<<"database worker wakeups coalesce while every completion remains drainable\n";
+}
+static void request_correlated_database_profile(){
+    VJ_TEST_REQUIRE(::setenv("VJ_HTTP_PROFILE","1",1)==0);
+    Fixture f;ComponentRequestTierLedger<256> ledger;
+    VJ_TEST_REQUIRE(f.service->set_request_tier_ledger(&ledger,f.error));
+    constexpr std::uint64_t request_count=16;
+    std::vector<VjValue> tasks;tasks.reserve(request_count);
+    for(std::uint64_t i=0;i<request_count;++i){
+        const ComponentRequestTierLedger<256>::Identity request{77+i,1,1,1};
+        VJ_TEST_REQUIRE(ledger.register_transfer_request(request));
+        tasks.push_back(f.call(I::DbOpen,{f.text("sqlite::memory:")},request.request));
+    }
+    // Let several worker completions accumulate before the owner drains them.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    for(const auto task:tasks)VJ_TEST_REQUIRE(f.finish(task).size()==1);
+    for(std::uint64_t i=0;i<request_count;++i){
+        const auto& entry=ledger.transfer_entry(static_cast<std::size_t>(i));
+        VJ_TEST_REQUIRE(entry.identity.request==77+i && entry.database_calls==1);
+        VJ_TEST_REQUIRE(entry.database_queue_ns>0 && entry.database_worker_ns>0 &&
+            entry.database_queue_publish_ns>0 && entry.database_publish_to_coordinator_drain_ns>0 &&
+            entry.database_publish_to_drain_ns==entry.database_publish_to_coordinator_drain_ns+
+                entry.database_coordinator_to_owner_drain_ns && entry.database_publish_to_drain_ns>0 &&
+            entry.database_owner_accept_ns>0);
+    }
+    VJ_TEST_REQUIRE(!ledger.transfer_incomplete());
+    f.service->close();
+}
 static void contracts_and_values(){
     Fixture malformed(true);Fixture f;const auto contracts=vj_compiler_host_contracts();
     const auto expected=std::count_if(contracts.begin(),contracts.end(),[](const auto& contract){return contract.module==vj_db_host_module;});
@@ -123,7 +188,7 @@ static void storage_profiles(){
         Fixture f(false,{policy.profile,37});
         std::filesystem::path directory;
         for(unsigned attempt=0;attempt<64;++attempt){
-            auto candidate=std::filesystem::temp_directory_path()/("vj-component-storage-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+"-"+std::to_string(attempt));
+            auto candidate=vj::test::module_temp_root()/("vj-component-storage-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+"-"+std::to_string(attempt));
             if(std::filesystem::create_directory(candidate)){directory=std::move(candidate);break;}
         }
         VJ_TEST_REQUIRE(!directory.empty());const auto pattern=(directory/"database.sqlite").string();
@@ -146,6 +211,60 @@ static void storage_profiles(){
         std::filesystem::remove(pattern);std::filesystem::remove(pattern+"-journal");std::filesystem::remove(pattern+"-wal");std::filesystem::remove(pattern+"-shm");VJ_TEST_REQUIRE(std::filesystem::remove(directory));
     }
 }
+static void require_integer(Fixture& f, const std::vector<std::uint64_t>& result, std::uint64_t expected);
+static void writer_cleanup_releases_admission_retry() {
+    NativeDatabaseOperations operations;
+    using Operation = NativeDatabaseOperations::Operation;
+    std::string error;
+    const auto finish = [&](std::uint64_t id) {
+        const auto end = NativeDatabaseOperations::Clock::now() + std::chrono::seconds(8);
+        while (NativeDatabaseOperations::Clock::now() < end) {
+            VJ_TEST_REQUIRE(operations.poll(error));
+            if (auto result = operations.take(error)) {
+                VJ_TEST_REQUIRE(result->id == id && !result->error.code);
+                return std::move(*result);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        std::abort();
+    };
+    NativeDatabaseOperations::Input open;
+    open.operation = Operation::Open;
+    open.filename = (vj::test::module_temp_root() / "writer-retirement.sqlite").string();
+    const auto open_id = operations.submit(std::move(open), error);
+    VJ_TEST_REQUIRE(open_id);
+    auto database = std::make_shared<DatabaseResource>(finish(*open_id).pool);
+
+    NativeDatabaseOperations::Input begin;
+    begin.operation = Operation::Begin;
+    begin.database = database;
+    const auto first_id = operations.submit(begin, error);
+    VJ_TEST_REQUIRE(first_id);
+    auto first = finish(*first_id);
+    VJ_TEST_REQUIRE(first.transaction && first.transaction->retirement->receipt);
+    const auto second_id = operations.submit(begin, error);
+    VJ_TEST_REQUIRE(second_id && operations.deadline());
+
+    const auto retirement = *first.transaction->retirement->receipt;
+    first.transaction.reset();
+    const auto end = NativeDatabaseOperations::Clock::now() + std::chrono::seconds(8);
+    while (!retirement.ready() && NativeDatabaseOperations::Clock::now() < end)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    VJ_TEST_REQUIRE(retirement.ready());
+    VJ_TEST_REQUIRE(operations.drain(error));
+    // Draining cleanup removes the retry deadline before any next admission turn.
+    VJ_TEST_REQUIRE(!operations.deadline());
+    auto second = finish(*second_id);
+    VJ_TEST_REQUIRE(second.transaction);
+    NativeDatabaseOperations::Input rollback;
+    rollback.operation = Operation::Rollback;
+    rollback.database = database;
+    rollback.transaction = second.transaction;
+    const auto rollback_id = operations.submit(std::move(rollback), error);
+    VJ_TEST_REQUIRE(rollback_id);
+    finish(*rollback_id);
+}
+
 static void asynchronous_read_admission(){
     Fixture f; const auto db=f.database();
     auto execute=[&](std::string_view sql){return f.finish(f.call(I::DbExecute,{db,f.text(sql),f.empty_parameters()}));};
@@ -177,6 +296,73 @@ static void asynchronous_read_admission(){
     VJ_TEST_REQUIRE(f.finish(f.call(I::DbQuery,{db,f.text("SELECT value FROM async_items"),f.empty_parameters()})).size()==1);
     VJ_TEST_REQUIRE(f.finish(f.call(I::DbClose,{db})).empty());f.service->close();
     std::cout<<"asynchronous query admission, scoped cancellation and independent read recovery passed\n";
+}
+static std::vector<std::unique_ptr<SqlitePool::Lease>> occupy_sqlite_pool(DatabaseResource& database){
+    std::vector<std::unique_ptr<SqlitePool::Lease>> held;
+    for(unsigned i=0;i<64;++i){
+        SqliteError error;auto lease=database.acquire_accepted(error);
+        if(!lease){
+            VJ_TEST_REQUIRE(error.code==SQLITE_BUSY && error.retryable_admission);
+            break;
+        }
+        VJ_TEST_REQUIRE(!error.code);
+        held.push_back(std::move(lease));
+    }
+    VJ_TEST_REQUIRE(!held.empty() && held.size()<64);
+    return held;
+}
+static void saturated_pool_admission_retries_after_release(){
+    Fixture f;const auto file=(vj::test::module_temp_root()/
+        ("vj-pool-admission-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".sqlite")).string();
+    const auto db=f.finish(f.call(I::DbOpen,{f.text("sqlite:"+file)}))[0];
+    const auto native=std::static_pointer_cast<DatabaseResource>(f.domain->heap->resource(
+        {VJ_VALUE_HEAP_HANDLE,f.domain->heap->arena_id(),db},f.word(T::DbDatabase),f.error));
+    VJ_TEST_REQUIRE(native);
+    auto held=occupy_sqlite_pool(*native);
+    SqliteError admission_error;
+    VJ_TEST_REQUIRE(!native->acquire_accepted(admission_error));
+    VJ_TEST_REQUIRE(admission_error.code==SQLITE_BUSY && admission_error.retryable_admission);
+    const auto task=f.call(I::DbQuery,{db,f.text("SELECT 42"),f.empty_parameters()});
+    VJ_TEST_REQUIRE(f.service->drain(f.error));
+    VJ_TEST_REQUIRE(f.domain->tasks->state(task,f.error)==ComponentTaskStore::State::Pending);
+    // The prior contention remains retryable after a slot becomes available.
+    held.front().reset();
+    VJ_TEST_REQUIRE(admission_error.retryable_admission);
+    require_integer(f,f.finish(task),42);
+    held.clear();
+    VJ_TEST_REQUIRE(f.finish(f.call(I::DbClose,{db})).empty());f.service->close();
+    VJ_TEST_REQUIRE(std::filesystem::remove(file));std::filesystem::remove(file+"-journal");
+    std::cout<<"bounded SQLite pool admission waits for capacity and retries after lease release passed\n";
+}
+static void saturated_pool_admission_timeout_and_cancellation(){
+    SqliteStorageConfig storage;storage.busy_timeout_milliseconds=25;
+    Fixture f(false,storage);const auto file=(vj::test::module_temp_root()/
+        ("vj-pool-admission-timeout-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".sqlite")).string();
+    const auto db=f.finish(f.call(I::DbOpen,{f.text("sqlite:"+file)}))[0];
+    const auto native=std::static_pointer_cast<DatabaseResource>(f.domain->heap->resource(
+        {VJ_VALUE_HEAP_HANDLE,f.domain->heap->arena_id(),db},f.word(T::DbDatabase),f.error));
+    VJ_TEST_REQUIRE(native);auto held=occupy_sqlite_pool(*native);
+
+    const auto cancelled=f.call(I::DbQuery,{db,f.text("SELECT 1"),f.empty_parameters()});
+    VJ_TEST_REQUIRE(f.service->drain(f.error));
+    VJ_TEST_REQUIRE(f.domain->tasks->state(cancelled,f.error)==ComponentTaskStore::State::Pending);
+    VJ_TEST_REQUIRE(f.service->cancel(cancelled,f.error));
+    const auto cancel_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+    while(f.service->pending() && std::chrono::steady_clock::now()<cancel_deadline){
+        VJ_TEST_REQUIRE(f.service->drain(f.error));std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    VJ_TEST_REQUIRE(!f.service->pending());
+    VJ_TEST_REQUIRE(f.domain->tasks->state(cancelled,f.error)==ComponentTaskStore::State::Cancelled);
+
+    const auto timed_out=f.call(I::DbQuery,{db,f.text("SELECT 2"),f.empty_parameters()});
+    VJ_TEST_REQUIRE(f.finish(timed_out,true,true).empty());
+    const auto diagnostic=f.domain->tasks->diagnostic(timed_out,f.error);
+    VJ_TEST_REQUIRE(diagnostic && *diagnostic=="SQLite pool admission timed out");
+    held.clear();
+    require_integer(f,f.finish(f.call(I::DbQuery,{db,f.text("SELECT 42"),f.empty_parameters()})),42);
+    VJ_TEST_REQUIRE(f.finish(f.call(I::DbClose,{db})).empty());f.service->close();
+    VJ_TEST_REQUIRE(std::filesystem::remove(file));std::filesystem::remove(file+"-journal");
+    std::cout<<"bounded SQLite pool admission timeout, task cancellation and recovery passed\n";
 }
 // SQLite's public extension API supplies an execution barrier, not a runtime
 // selector. The finite query exposes whether cancellation stops physical work.
@@ -276,7 +462,7 @@ static void active_write_cancellation() {
 }
 static void active_database_shutdown() {
     for (const auto identity : {I::DbQueryTransaction, I::DbExecuteTransaction}) {
-        const auto file = (std::filesystem::temp_directory_path() /
+        const auto file = (vj::test::module_temp_root() /
             ("vj-active-shutdown-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".sqlite")).string();
         {
             ActiveQueryBarrier barrier;
@@ -394,7 +580,7 @@ struct BusyWaitBarrier final {
 static void busy_wait_cancellation_and_shutdown(){
     for(bool transaction_commit:{false,true})for(bool shutdown:{false,true}){
         BusyWaitBarrier barrier(transaction_commit?"COMMIT":"INSERT INTO busy_items VALUES(99)");
-        const auto file=(std::filesystem::temp_directory_path()/
+        const auto file=(vj::test::module_temp_root()/
             ("vj-busy-cancel-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".sqlite")).string();
         {
             Fixture f(false,{.busy_timeout_milliseconds=30000});
@@ -463,7 +649,7 @@ static void busy_wait_cancellation_and_shutdown(){
 }
 static void uncancelled_busy_budget_expires_and_recovers(){
     BusyWaitBarrier barrier;barrier.release();
-    const auto file=(std::filesystem::temp_directory_path()/
+    const auto file=(vj::test::module_temp_root()/
         ("vj-busy-budget-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".sqlite")).string();
     {
         Fixture f(false,{.busy_timeout_milliseconds=37});
@@ -572,4 +758,29 @@ static void allocation_failure(){
         auto retry=f.call(I::DbQuery,{db,f.text("SELECT 2"),f.empty_parameters()});VJ_TEST_REQUIRE(f.finish(retry).size()==1);
     }
 }
-int main(){vj::engine::cpp::test::require_host_linker_identity();busy_wait_cancellation_and_shutdown();uncancelled_busy_budget_expires_and_recovers();execution_scope_database_isolation();contracts_and_values();storage_profiles();asynchronous_read_admission();active_query_cancellation();active_write_cancellation();active_database_shutdown();cancellation_and_roots();rejected_output();allocation_failure();std::cout<<"Thirteen typed database contracts, Task roots and failure gates passed\n";}
+int main(int argc,char** argv){
+    const int configured=g_test_modules.configure(argc,argv,"database service");
+    if(configured!=0)return configured;
+    run_test_module("host_linker_identity",[]{
+        vj::engine::cpp::test::require_host_linker_identity();
+    });
+    run_test_module("request_correlated_database_profile",[]{request_correlated_database_profile();});
+    run_test_module("database_worker_wake_coalesces_without_lost_completions",[]{database_worker_wake_coalesces_without_lost_completions();});
+    run_test_module("busy_wait_cancellation_and_shutdown",[]{busy_wait_cancellation_and_shutdown();});
+    run_test_module("uncancelled_busy_budget_expires_and_recovers",[]{uncancelled_busy_budget_expires_and_recovers();});
+    run_test_module("execution_scope_database_isolation",[]{execution_scope_database_isolation();});
+    run_test_module("contracts_and_values",[]{contracts_and_values();});
+    run_test_module("storage_profiles",[]{storage_profiles();});
+    run_test_module("asynchronous_read_admission",[]{asynchronous_read_admission();});
+    run_test_module("writer_cleanup_releases_admission_retry",[]{writer_cleanup_releases_admission_retry();});
+    run_test_module("saturated_pool_admission_retries_after_release",[]{saturated_pool_admission_retries_after_release();});
+    run_test_module("saturated_pool_admission_timeout_and_cancellation",[]{saturated_pool_admission_timeout_and_cancellation();});
+    run_test_module("active_query_cancellation",[]{active_query_cancellation();});
+    run_test_module("active_write_cancellation",[]{active_write_cancellation();});
+    run_test_module("active_database_shutdown",[]{active_database_shutdown();});
+    run_test_module("cancellation_and_roots",[]{cancellation_and_roots();});
+    run_test_module("rejected_output",[]{rejected_output();});
+    run_test_module("allocation_failure",[]{allocation_failure();});
+
+    return g_test_modules.finish();
+}

@@ -330,7 +330,8 @@ namespace detail {
 // The enclosing package decoder owns the cumulative allocation/element budget.
 // This reads one image without resetting that budget or consuming trailing rows.
 inline std::optional<Image> read_image(Reader& reader, const Universe& expected,
-                                       const Schema& schema, std::string& error) {
+                                       const Schema& schema, std::string& error,
+                                       bool validate_semantics = true) {
     for (auto c : magic) if (reader.byte() != c || !reader.good) {
         error = "body image magic"; return std::nullopt;
     }
@@ -345,7 +346,7 @@ inline std::optional<Image> read_image(Reader& reader, const Universe& expected,
     if (!reader.good) {
         error = "body image malformed, truncated or resource limit"; return std::nullopt;
     }
-    if (!validate(image, schema, error)) return std::nullopt;
+    if (validate_semantics && !validate(image, schema, error)) return std::nullopt;
     return image;
 }
 inline void write_image(Writer& writer, const Image& image) {

@@ -3,11 +3,13 @@
 #include "vj/component_job_runtime.hpp"
 #include "vj/checked_program_artifact.hpp"
 #include <bit>
+#include <chrono>
 #include "support/require.hpp"
 #include <cstdlib>
 #include <new>
 #include <cstdio>
 #include <memory>
+#include <thread>
 using namespace vj::engine::cpp;
 thread_local bool allocation_disabled=false;
 void* operator new(std::size_t bytes){if(allocation_disabled)throw std::bad_alloc{};if(auto* p=std::malloc(bytes?bytes:1))return p;throw std::bad_alloc{};}
@@ -16,6 +18,17 @@ void operator delete(void* p)noexcept{std::free(p);}
 void operator delete[](void* p)noexcept{std::free(p);}
 void operator delete(void* p,std::size_t)noexcept{std::free(p);}
 void operator delete[](void* p,std::size_t)noexcept{std::free(p);}
+static bool await_test_baseline(const std::shared_ptr<const ComponentExecutionTiers>& tiers,
+                                std::string& error) {
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+    do {
+        if(tiers->prepare_native_baseline(error))return true;
+        if(!error.empty())return false;
+        std::this_thread::yield();
+    } while(std::chrono::steady_clock::now()<deadline);
+    error="baseline publication did not complete before the test deadline";
+    return false;
+}
 static CheckedTypeNode node(IRTypeKind kind,std::vector<std::uint32_t> children={}){CheckedTypeNode n;n.kind=kind;n.children.assign(children.begin(), children.end());return n;}
 static void check_roots(bool native, std::uint32_t function){
     std::string error;auto graph=CheckedTypeGraph::admit_owned({node(IR_TYPE_STRING),node(IR_TYPE_FUNCTION,{0,0})},{1},error);VJ_TEST_REQUIRE(graph);
@@ -201,7 +214,7 @@ static void check_continuation(unsigned lane, bool artifact, bool retire_code) {
     VJ_TEST_REQUIRE(runtime);
     const auto tiers = runtime->tiers();
     if (lane != 0) {
-        if (lane != 4) VJ_TEST_REQUIRE(tiers->prepare_native_baseline(error));
+        if (lane != 4) VJ_TEST_REQUIRE(await_test_baseline(tiers,error));
         tiers->enable_native_promotion();
         if (lane != 4) {
             const auto threshold = lane == 3 ? ComponentExecutionTiers::trace_promotion_threshold :

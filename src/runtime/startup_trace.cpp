@@ -156,6 +156,100 @@ StartupTraceState::AggregatedPhase* repeated_phase_bucket(
     StartupTraceState* state, const char* phase, bool& first);
 void note_phase_overflow(StartupTraceState* state);
 
+StartupTraceState::AggregatedDuration* duration_profile_bucket(
+    StartupTraceState* state, const char* phase) {
+    if (!state || !phase) return nullptr;
+    constexpr char trace_compile_prefix[] = "cpp.component-trace.compile.f";
+    const char* profile_phase = phase;
+    if (std::strncmp(phase, trace_compile_prefix, sizeof(trace_compile_prefix) - 1) == 0 &&
+        phase[sizeof(trace_compile_prefix) - 1] >= '0' &&
+        phase[sizeof(trace_compile_prefix) - 1] <= '9') {
+        // Keep function-attributed trace compiler timings in one fixed-size
+        // profile bucket instead of consuming the dynamic phase table.
+        profile_phase = "cpp.component-trace.compile-duration";
+    }
+    for (std::size_t index = 0; index < kStartupTraceDurationPhases.size(); ++index)
+        if (std::strcmp(profile_phase, kStartupTraceDurationPhases[index]) == 0)
+            return &state->duration_profiles[index];
+    return nullptr;
+}
+
+void record_duration_profile(StartupTraceState::AggregatedDuration& bucket, double duration_ms) {
+    if (bucket.samples == UINT64_MAX) return;
+    if (bucket.samples == 0) {
+        bucket.minimum_ms = duration_ms;
+        bucket.maximum_ms = duration_ms;
+    } else {
+        bucket.minimum_ms = std::min(bucket.minimum_ms, duration_ms);
+        bucket.maximum_ms = std::max(bucket.maximum_ms, duration_ms);
+    }
+    bucket.total_ms += duration_ms;
+    ++bucket.samples;
+}
+
+bool is_jit_failure_function_phase(const char* phase) {
+    constexpr char prefix[] =
+        "cpp.component-tier.jit-failed.no-profitable-version.function.";
+    return phase && std::strncmp(phase, prefix, sizeof(prefix) - 1) == 0 &&
+           phase[sizeof(prefix) - 1] != '\0';
+}
+
+StartupTraceState::AggregatedJitFailureFunction* jit_failure_function_bucket(
+    StartupTraceState* state, const char* phase, bool& first) {
+    first = false;
+    if (!state || !is_jit_failure_function_phase(phase)) return nullptr;
+    const auto size = std::strlen(phase);
+    if (size >= sizeof(state->jit_failure_function_phases[0].phase)) {
+        if (state->jit_failure_function_overflow_events != UINT64_MAX)
+            ++state->jit_failure_function_overflow_events;
+        return nullptr;
+    }
+    for (auto& bucket : state->jit_failure_function_phases) {
+        if (bucket.active && std::strcmp(bucket.phase, phase) == 0) return &bucket;
+    }
+    for (auto& bucket : state->jit_failure_function_phases) {
+        if (bucket.active) continue;
+        std::memcpy(bucket.phase, phase, size + 1);
+        bucket.active = true;
+        first = true;
+        return &bucket;
+    }
+    if (state->jit_failure_function_overflow_events != UINT64_MAX)
+        ++state->jit_failure_function_overflow_events;
+    return nullptr;
+}
+
+bool is_trace_no_region_function_phase(const char* phase) {
+    constexpr char prefix[] = "cpp.component-tier.trace-rejected.no-region.function.";
+    return phase && std::strncmp(phase, prefix, sizeof(prefix) - 1) == 0 &&
+           phase[sizeof(prefix) - 1] != '\0';
+}
+
+StartupTraceState::AggregatedTraceNoRegionFunction* trace_no_region_function_bucket(
+    StartupTraceState* state, const char* phase, bool& first) {
+    first = false;
+    if (!state || !is_trace_no_region_function_phase(phase)) return nullptr;
+    const auto size = std::strlen(phase);
+    if (size >= sizeof(state->trace_no_region_function_phases[0].phase)) {
+        if (state->trace_no_region_function_overflow_events != UINT64_MAX)
+            ++state->trace_no_region_function_overflow_events;
+        return nullptr;
+    }
+    for (auto& bucket : state->trace_no_region_function_phases) {
+        if (bucket.active && std::strcmp(bucket.phase, phase) == 0) return &bucket;
+    }
+    for (auto& bucket : state->trace_no_region_function_phases) {
+        if (bucket.active) continue;
+        std::memcpy(bucket.phase, phase, size + 1);
+        bucket.active = true;
+        first = true;
+        return &bucket;
+    }
+    if (state->trace_no_region_function_overflow_events != UINT64_MAX)
+        ++state->trace_no_region_function_overflow_events;
+    return nullptr;
+}
+
 bool is_priority_profile_phase(const char* phase) {
     if (!phase) return false;
     static constexpr const char* phases[] = {
@@ -170,6 +264,54 @@ bool is_priority_profile_phase(const char* phase) {
         // the ordinary repeated-phase table.
         "cpp.component-tier.jit-queue-delay",
         "cpp.component-tier.jit-compile-duration",
+        "cpp.component-tier.jit-task-attempt",
+        "cpp.component-tier.jit-ticketless-attempt",
+        "cpp.component-tier.jit-ticketless-failed",
+        "cpp.component-tier.jit-submit-failed",
+        "cpp.component-tier.jit-ticketless-submit-failed",
+        "cpp.component-tier.jit-task-retired",
+        "cpp.component-tier.jit-ticketless-retired",
+        "cpp.component-tier.jit-ticketless-published",
+        // Retain the first optimized-code publication timestamp for
+        // promotion latency even after dynamic phases saturate the table.
+        "cpp.component-tier.jit-published",
+        "cpp.component-tier.jit-feedback-threshold.function.total",
+        "cpp.component-tier.optimized-feedback-threshold.function.total",
+        "cpp.component-tier.trace-feedback-threshold.function.total",
+        "cpp.component-tier.trace-backedge-threshold.function.total",
+        "cpp.component-tier.trace-async-resume-threshold.function.total",
+        "cpp.component-tier.jit-published.function.total",
+        "cpp.component-tier.jit-failed.function.total",
+        "cpp.component-tier.jit-failed.allocation.function.total",
+        "cpp.component-tier.jit-failed.baseline-unavailable.function.total",
+        "cpp.component-tier.jit-failed.no-profitable-version.function.total",
+        "cpp.component-tier.jit-failed.encoder-rejected.function.total",
+        "cpp.component-tier.jit-failed.identity-rejected.function.total",
+        "cpp.component-tier.jit-failed.retired-owner.function.total",
+        "cpp.component-tier.jit-failed.unknown.function.total",
+        "cpp.component-tier.native-optimized-published.function.total",
+        "cpp.component-tier.native-promotion.function.total",
+        "cpp.component-tier.trace-published.function.total",
+        "cpp.component-tier.trace-feedback-threshold.value.128",
+        "cpp.component-tier.trace-backedge-threshold.value.64",
+        "cpp.component-tier.trace-async-resume-threshold.value.32",
+        "cpp.component-tier.trace-schedule-attempt",
+        "cpp.component-tier.trace-schedule-existing",
+        "cpp.component-tier.trace-schedule-rejected",
+        "cpp.component-tier.trace-schedule-busy",
+        "cpp.component-tier.trace-schedule-submitted",
+        "cpp.component-tier.trace-compile-published",
+        "cpp.component-tier.trace-compile-rejected",
+        "cpp.component-tier.trace-compile-retryable",
+        "cpp.component-tier.trace-compile-cancelled",
+        "cpp.component-tier.trace-build-rejected.async-body",
+        "cpp.component-tier.trace-build-rejected.no-blocks",
+        "cpp.component-tier.trace-build-rejected.no-region",
+        "cpp.component-tier.trace-build-rejected.unavailable",
+        // Trace-plan construction is distinct from code publication. Retain
+        // its bounded timing even when package/function phases saturate the
+        // dynamic table so trace compilation cost can be measured directly.
+        "cpp.component-trace.plan-built",
         "cpp.lowering.identities",
         "cpp.lowering.discovery-publication",
         "cpp.lowering.body-type-discovery",
@@ -183,6 +325,13 @@ bool is_priority_profile_phase(const char* phase) {
         "cpp.lowering.program-publication",
         "cpp.admission.initial",
         "cpp.admission.optimized-recheck",
+        // Keep the linked-artifact admission owner and its repeated CFG
+        // validation costs visible under high-cardinality source traces.
+        "cpp.admission.link-closure",
+        "cpp.admission.linked-publication",
+        "cpp.admission.functions",
+        "cpp.admission.cfg-copy-validate",
+        "cpp.admission.cfg-dominance-borrow",
         "cpp.lowering.instances.summary-scan-ms",
         "cpp.lowering.instances.call-fact-retention-ms",
         "cpp.lowering.instances.typed-body-materialization-ms",
@@ -204,6 +353,7 @@ bool is_priority_profile_phase(const char* phase) {
         "cpp.checked-program-lowering.lower-construction-unit",
         "cpp.checked-program-lowering.bind-semantic-functions",
         "cpp.lowering.dependencies.discover-provider",
+        "cpp.lowering.dependencies",
         "cpp.lowering.dependencies.producer-identity",
         "cpp.lowering.dependencies.read-artifact",
         "cpp.lowering.dependencies.compose-metadata",
@@ -278,10 +428,12 @@ bool is_reserved_admission_phase(const char* phase) {
                      std::strcmp(phase, "cpp.component-tier.native-optimized-published") == 0 ||
                      std::strcmp(phase, "cpp.component-tier.trace-published") == 0 ||
                      std::strcmp(phase, "cpp.component-tier.promotion-enabled") == 0 ||
-                     std::strcmp(phase, "cpp.component-tier.trace-backedge-threshold") == 0)
+                     std::strcmp(phase, "cpp.component-tier.trace-backedge-threshold") == 0 ||
+                     std::strcmp(phase, "cpp.component-tier.jit-feedback-threshold") == 0 ||
+                     std::strcmp(phase, "cpp.component-tier.trace-feedback-threshold") == 0 ||
+                     std::strcmp(phase, "cpp.component-tier.trace-async-resume-threshold") == 0)
         return true;
-    return std::strcmp(phase, "cpp.component-tier.jit-published.function.total") == 0 ||
-           std::strcmp(phase, "cpp.component-tier.native-promotion.function.total") == 0;
+    return false;
 }
 
 bool reserved_admission_phase_recorded(StartupTraceState* state, const char* phase) {
@@ -309,10 +461,12 @@ bool reserved_admission_phase_recorded(StartupTraceState* state, const char* pha
         return state->component_tier_promotion_enabled_recorded;
     if (std::strcmp(phase, "cpp.component-tier.trace-backedge-threshold") == 0)
         return state->component_tier_trace_backedge_threshold_recorded;
-    if (std::strcmp(phase, "cpp.component-tier.jit-published.function.total") == 0)
-        return state->component_tier_jit_published_total_recorded;
-    if (std::strcmp(phase, "cpp.component-tier.native-promotion.function.total") == 0)
-        return state->component_tier_native_promotion_total_recorded;
+    if (std::strcmp(phase, "cpp.component-tier.jit-feedback-threshold") == 0)
+        return state->component_tier_jit_feedback_threshold_recorded;
+    if (std::strcmp(phase, "cpp.component-tier.trace-feedback-threshold") == 0)
+        return state->component_tier_trace_feedback_threshold_recorded;
+    if (std::strcmp(phase, "cpp.component-tier.trace-async-resume-threshold") == 0)
+        return state->component_tier_trace_async_resume_threshold_recorded;
     if (std::strcmp(phase, "cpp.component-gc.collect.begin") == 0)
         return state->component_gc_collect_begin_recorded;
     if (std::strcmp(phase, "cpp.component-gc.collect.complete") == 0)
@@ -350,10 +504,12 @@ void mark_reserved_admission_phase_recorded(StartupTraceState* state, const char
         state->component_tier_promotion_enabled_recorded = true;
     else if (std::strcmp(phase, "cpp.component-tier.trace-backedge-threshold") == 0)
         state->component_tier_trace_backedge_threshold_recorded = true;
-    else if (std::strcmp(phase, "cpp.component-tier.jit-published.function.total") == 0)
-        state->component_tier_jit_published_total_recorded = true;
-    else if (std::strcmp(phase, "cpp.component-tier.native-promotion.function.total") == 0)
-        state->component_tier_native_promotion_total_recorded = true;
+    else if (std::strcmp(phase, "cpp.component-tier.jit-feedback-threshold") == 0)
+        state->component_tier_jit_feedback_threshold_recorded = true;
+    else if (std::strcmp(phase, "cpp.component-tier.trace-feedback-threshold") == 0)
+        state->component_tier_trace_feedback_threshold_recorded = true;
+    else if (std::strcmp(phase, "cpp.component-tier.trace-async-resume-threshold") == 0)
+        state->component_tier_trace_async_resume_threshold_recorded = true;
     else if (std::strcmp(phase, "cpp.component-gc.collect.begin") == 0)
         state->component_gc_collect_begin_recorded = true;
     else if (std::strcmp(phase, "cpp.component-gc.collect.complete") == 0)
@@ -380,13 +536,74 @@ void write_event(StartupTraceState* state, const char* phase, double duration_ms
     if (!state || !state->output || !phase) {
         return;
     }
+    // Semantic provenance records carry identities and encoded paths that
+    // cannot fit in the fixed repeated-phase table. Preserve each record
+    // under the trace's existing byte and event limits.
+    constexpr const char* provenance_prefixes[] = {
+        "cpp.package.checked-provider.admitted.",
+        "cpp.semantic-function.owner.",
+        "cpp.semantic-function.declaration.",
+        "cpp.semantic-package.location.",
+        "cpp.semantic-package.member.",
+        "cpp.semantic-package.identity.",
+        "cpp.semantic-declaration.owner.",
+        "cpp.semantic-declaration.source.",
+        "cpp.runtime-function.count.",
+        "cpp.runtime-function.owner.",
+    };
+    for (const char* prefix : provenance_prefixes) {
+        if (std::strncmp(phase, prefix, std::strlen(prefix)) == 0) {
+            write_phase_record(state, phase, duration_ms);
+            return;
+        }
+    }
+    if (auto* bucket = duration_profile_bucket(state, phase)) {
+        record_duration_profile(*bucket, duration_ms);
+        return;
+    }
+    bool first_jit_failure_function = false;
+    if (is_jit_failure_function_phase(phase)) {
+        if (auto* bucket = jit_failure_function_bucket(state, phase, first_jit_failure_function)) {
+            if (first_jit_failure_function) {
+                write_phase_record(state, phase, duration_ms);
+            } else if (bucket->repeats != UINT64_MAX) {
+                ++bucket->repeats;
+            }
+        }
+        return;
+    }
+    bool first_trace_no_region_function = false;
+    if (is_trace_no_region_function_phase(phase)) {
+        if (auto* bucket = trace_no_region_function_bucket(
+                state, phase, first_trace_no_region_function)) {
+            if (first_trace_no_region_function) {
+                write_phase_record(state, phase, duration_ms);
+            } else if (bucket->repeats != UINT64_MAX) {
+                ++bucket->repeats;
+            }
+        }
+        return;
+    }
     // Preserve the bounded, low-cardinality compiler profile even after
     // dynamic semantic/package identities exhaust the ordinary table. This
     // is an observability priority only; it does not alter admission or
     // execution and still goes through the same hard byte/event budget.
     bool first_priority_profile = false;
     if (priority_profile_bucket(state, phase, first_priority_profile)) {
-        if (first_priority_profile) write_phase_record(state, phase, duration_ms);
+        if (first_priority_profile) {
+            write_phase_record(state, phase, duration_ms);
+        } else {
+            auto* bucket = priority_profile_bucket(state, phase, first_priority_profile);
+            if (bucket && bucket->repeats != UINT64_MAX) ++bucket->repeats;
+        }
+        return;
+    }
+    constexpr char trace_publication_owner[] = "cpp.component-tier.trace-published.function.";
+    if (std::strncmp(phase, trace_publication_owner, sizeof(trace_publication_owner) - 1) == 0 &&
+        std::strcmp(phase + sizeof(trace_publication_owner) - 1, "total") != 0) {
+        // A checked function publishes once per generation. Retain its
+        // identity under the trace-wide limits even after dynamic phases fill.
+        write_phase_record(state, phase, duration_ms);
         return;
     }
     bool first_baseline_invocation = false;
@@ -573,6 +790,113 @@ void flush_repeated_phase_buckets(StartupTraceState* state) {
             write_record(state, summary, static_cast<std::size_t>(size));
         bucket.repeats = 0;
     }
+}
+
+void flush_priority_profile_repeats(StartupTraceState* state) {
+    if (!state) return;
+    for (auto& bucket : state->priority_profile_phases) {
+        if (!bucket.active || bucket.repeats == 0) continue;
+        char summary[768];
+        const int size = std::snprintf(
+            summary, sizeof(summary),
+            "{\"schema\":\"vj.startup.v1\",\"kind\":\"repeat\",\"duration_ms\":0,"
+            "\"phase\":\"%s\",\"count\":%llu,\"trace_pid\":%ld,"
+            "\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
+            bucket.phase, static_cast<unsigned long long>(bucket.repeats),
+            trace_process_id(), static_cast<long long>(wall_unix_microseconds()),
+            static_cast<long long>(process_entry_unix_microseconds()));
+        if (size > 0 && static_cast<std::size_t>(size) < sizeof(summary))
+            write_record(state, summary, static_cast<std::size_t>(size));
+        bucket.repeats = 0;
+    }
+}
+
+void flush_duration_profiles(StartupTraceState* state) {
+    if (!state) return;
+    for (std::size_t index = 0; index < kStartupTraceDurationPhases.size(); ++index) {
+        const auto& bucket = state->duration_profiles[index];
+        if (bucket.samples == 0) continue;
+        char summary[768];
+        const int size = std::snprintf(
+            summary, sizeof(summary),
+            "{\"schema\":\"vj.startup.v1\",\"kind\":\"duration-summary\","
+            "\"phase\":\"%s\",\"duration_ms\":%.6f,\"duration_sum_ms\":%.6f,"
+            "\"duration_min_ms\":%.6f,\"duration_max_ms\":%.6f,\"sample_count\":%llu,"
+            "\"trace_pid\":%ld,\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
+            kStartupTraceDurationPhases[index], bucket.total_ms, bucket.total_ms,
+            bucket.minimum_ms, bucket.maximum_ms,
+            static_cast<unsigned long long>(bucket.samples), trace_process_id(),
+            static_cast<long long>(wall_unix_microseconds()),
+            static_cast<long long>(process_entry_unix_microseconds()));
+        if (size > 0 && static_cast<std::size_t>(size) < sizeof(summary))
+            write_record(state, summary, static_cast<std::size_t>(size));
+    }
+}
+
+void flush_jit_failure_function_phases(StartupTraceState* state) {
+    if (!state) return;
+    for (auto& bucket : state->jit_failure_function_phases) {
+        if (!bucket.active || bucket.repeats == 0) continue;
+        char summary[768];
+        const int size = std::snprintf(
+            summary, sizeof(summary),
+            "{\"schema\":\"vj.startup.v1\",\"kind\":\"repeat\",\"duration_ms\":0,"
+            "\"phase\":\"%s\",\"count\":%llu,\"trace_pid\":%ld,"
+            "\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
+            bucket.phase, static_cast<unsigned long long>(bucket.repeats),
+            trace_process_id(), static_cast<long long>(wall_unix_microseconds()),
+            static_cast<long long>(process_entry_unix_microseconds()));
+        if (size > 0 && static_cast<std::size_t>(size) < sizeof(summary))
+            write_record(state, summary, static_cast<std::size_t>(size));
+        bucket.repeats = 0;
+    }
+    if (state->jit_failure_function_overflow_events == 0) return;
+    char summary[512];
+    const int size = std::snprintf(
+        summary, sizeof(summary),
+        "{\"schema\":\"vj.startup.v1\",\"kind\":\"overflow\",\"duration_ms\":0,"
+        "\"phase\":\"cpp.component-tier.jit-failed.no-profitable-version.function\","
+        "\"count\":%llu,\"trace_pid\":%ld,\"observed_unix_us\":%lld,"
+        "\"process_entry_unix_us\":%lld}\n",
+        static_cast<unsigned long long>(state->jit_failure_function_overflow_events),
+        trace_process_id(), static_cast<long long>(wall_unix_microseconds()),
+        static_cast<long long>(process_entry_unix_microseconds()));
+    if (size > 0 && static_cast<std::size_t>(size) < sizeof(summary))
+        write_record(state, summary, static_cast<std::size_t>(size));
+    state->jit_failure_function_overflow_events = 0;
+}
+
+void flush_trace_no_region_function_phases(StartupTraceState* state) {
+    if (!state) return;
+    for (auto& bucket : state->trace_no_region_function_phases) {
+        if (!bucket.active || bucket.repeats == 0) continue;
+        char summary[768];
+        const int size = std::snprintf(
+            summary, sizeof(summary),
+            "{\"schema\":\"vj.startup.v1\",\"kind\":\"repeat\",\"duration_ms\":0,"
+            "\"phase\":\"%s\",\"count\":%llu,\"trace_pid\":%ld,"
+            "\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
+            bucket.phase, static_cast<unsigned long long>(bucket.repeats),
+            trace_process_id(), static_cast<long long>(wall_unix_microseconds()),
+            static_cast<long long>(process_entry_unix_microseconds()));
+        if (size > 0 && static_cast<std::size_t>(size) < sizeof(summary))
+            write_record(state, summary, static_cast<std::size_t>(size));
+        bucket.repeats = 0;
+    }
+    if (state->trace_no_region_function_overflow_events == 0) return;
+    char summary[512];
+    const int size = std::snprintf(
+        summary, sizeof(summary),
+        "{\"schema\":\"vj.startup.v1\",\"kind\":\"overflow\",\"duration_ms\":0,"
+        "\"phase\":\"cpp.component-tier.trace-rejected.no-region.function\","
+        "\"count\":%llu,\"trace_pid\":%ld,\"observed_unix_us\":%lld,"
+        "\"process_entry_unix_us\":%lld}\n",
+        static_cast<unsigned long long>(state->trace_no_region_function_overflow_events),
+        trace_process_id(), static_cast<long long>(wall_unix_microseconds()),
+        static_cast<long long>(process_entry_unix_microseconds()));
+    if (size > 0 && static_cast<std::size_t>(size) < sizeof(summary))
+        write_record(state, summary, static_cast<std::size_t>(size));
+    state->trace_no_region_function_overflow_events = 0;
 }
 
 StartupTraceState::AggregatedMetric* metric_bucket(
@@ -932,6 +1256,10 @@ void startup_trace_close(StartupTraceState* state) {
         flush_baseline_invocation_buckets(state);
         flush_metric_buckets(state);
         flush_repeated_phase_buckets(state);
+        flush_priority_profile_repeats(state);
+        flush_duration_profiles(state);
+        flush_jit_failure_function_phases(state);
+        flush_trace_no_region_function_phases(state);
         flush_phase_overflow(state);
         write_event(state, "startup.end", 0.0);
         std::fclose(state->output);

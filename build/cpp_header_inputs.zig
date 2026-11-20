@@ -25,7 +25,7 @@ fn graphInput(b: *std.Build) std.Build.LazyPath {
         std.mem.indexOfNone(u8, value[0..64], "0123456789abcdef") != null or
         std.mem.indexOfNone(u8, value[65..129], "0123456789abcdef") != null)
         @panic("project C++ header input digest is malformed");
-    const input = b.addWriteFiles().add(input_name, b.fmt("// Project C++ include inputs: {s}\nstatic_assert(true);\n", .{value[0..64]}));
+    const input = b.addWriteFiles().add(input_name, b.fmt("// Project C++ include inputs: {s}\nstatic_assert(true, \"project C++ header inputs\");\n", .{value[0..64]}));
     // Keep namespace and content in separate producers: content-only edits
     // must not change the per-TU include arguments of unrelated sources.
     const lookup = b.addWriteFiles();

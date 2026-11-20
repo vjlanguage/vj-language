@@ -115,7 +115,7 @@ pub fn build(b: *std.Build) void {
     // registered.  Every product profile gets a distinct namespace, including
     // the early-return worker graph below.  This is intentionally based on all
     // code-producing options, not only target and optimization mode.
-    const option_fingerprint = b.fmt("{x}", .{std.hash.Wyhash.hash(0, b.fmt(
+    const option_identity = b.fmt(
         "asan={};ubsan={};tsan={};l5min={};zstd={};utf8={};xxhash={};sodium={};re2={};mimalloc={};spdlog={};cli11={};abseil={};parserstats={};llvm={};trace={};stdlib_lto={}",
         .{
             use_asan,   use_ubsan,           use_tsan,    l5_sanitizer_minimal,
@@ -124,7 +124,26 @@ pub fn build(b: *std.Build) void {
             use_abseil, enable_parser_stats, enable_llvm, native_pipeline_trace,
             stdlib_lto,
         },
-    ))});
+    );
+    const direct_compiler_identity = if (b.graph.environ_map.get("VJ_DIRECT_CXX_COMPILER")) |compiler|
+        b.fmt(";direct_cxx={s}", .{compiler})
+    else
+        "";
+    const direct_ar_identity = if (b.graph.environ_map.get("VJ_DIRECT_AR")) |ar|
+        b.fmt(";direct_ar={s}", .{ar})
+    else
+        "";
+    const direct_ranlib_identity = if (b.graph.environ_map.get("VJ_DIRECT_RANLIB")) |ranlib|
+        b.fmt(";direct_ranlib={s}", .{ranlib})
+    else
+        "";
+    const native_linux_direct = b.graph.host.result.os.tag == .linux and
+        b.graph.host.result.cpu.arch == .x86_64 and target.result.os.tag == .linux and
+        target.result.cpu.arch == .x86_64;
+    const option_fingerprint = b.fmt("{x}", .{std.hash.Wyhash.hash(0, b.fmt("{s}{s}{s}{s}{s}", .{
+        option_identity,                                         direct_compiler_identity, direct_ar_identity, direct_ranlib_identity,
+        if (native_linux_direct) ";native_linux_direct" else "",
+    }))});
 
     const c_flags = compiler_core.getPlatformFlags(target.result);
     const cpp_flags = platform.getCppPlatformFlags(target.result);
@@ -243,6 +262,50 @@ pub fn build(b: *std.Build) void {
     );
     package_resolution_test_step.dependOn(&run_package_resolution_test.step);
     test_step.dependOn(&run_package_resolution_test.step);
+
+    const semantic_pack_empty_import_index_test = b.addExecutable(.{
+        .name = "test_semantic_pack_empty_import_index",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    semantic_pack_empty_import_index_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/module/semantic_pack_empty_import_index_test.cpp"),
+        .flags = cpp_flags,
+    });
+    semantic_pack_empty_import_index_test.root_module.linkSystemLibrary("c++", .{});
+    semantic_pack_empty_import_index_test.root_module.link_libc = true;
+    const run_semantic_pack_empty_import_index_test = b.addRunArtifact(
+        semantic_pack_empty_import_index_test,
+    );
+    const semantic_pack_empty_import_index_test_step = b.step(
+        "test-semantic-pack-empty-import-index",
+        "Run the isolated empty-import semantic-pack indexing test",
+    );
+    semantic_pack_empty_import_index_test_step.dependOn(
+        &run_semantic_pack_empty_import_index_test.step,
+    );
+    test_step.dependOn(&run_semantic_pack_empty_import_index_test.step);
+
+    const semantic_pack_selection_index_single_scan_test = b.addExecutable(.{
+        .name = "test_semantic_pack_selection_index_single_scan",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    semantic_pack_selection_index_single_scan_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/module/semantic_pack_selection_index_single_scan_test.cpp"),
+        .flags = cpp_flags,
+    });
+    semantic_pack_selection_index_single_scan_test.root_module.linkSystemLibrary("c++", .{});
+    semantic_pack_selection_index_single_scan_test.root_module.link_libc = true;
+    const run_semantic_pack_selection_index_single_scan_test = b.addRunArtifact(
+        semantic_pack_selection_index_single_scan_test,
+    );
+    const semantic_pack_selection_index_single_scan_test_step = b.step(
+        "test-semantic-pack-selection-index-single-scan",
+        "Run the isolated semantic-pack selection index scan test",
+    );
+    semantic_pack_selection_index_single_scan_test_step.dependOn(
+        &run_semantic_pack_selection_index_single_scan_test.step,
+    );
+    test_step.dependOn(&run_semantic_pack_selection_index_single_scan_test.step);
     _ = parser_tests.addSteps(&.{ .base = &base_context, .aggregate_test_step = test_step });
     _ = standalone_tests.addSteps(&.{ .base = &base_context, .aggregate_test_step = test_step });
     release.addSteps(&.{ .base = &base_context });

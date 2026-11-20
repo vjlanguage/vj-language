@@ -3,6 +3,7 @@
 
 #include "vj/component_execution_types.hpp"
 #include <algorithm>
+#include <memory_resource>
 #include <unordered_set>
 
 namespace vj::engine::cpp {
@@ -14,15 +15,16 @@ namespace vj::engine::cpp {
 // of distinct read slots, I instructions and C capture operands; space O(B+L).
 // Suspend resumes at its first successor with local initialization preserved.
 [[nodiscard]] inline bool validate_cfg_local_initialization(
-    const Function& function, std::string& error) {
+    const Function& function, std::string& error,
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource()) {
     error.clear();
     if (!function.body_materialized) return true;
     const auto count = function.blocks.size();
     if (function.entry_block >= count) {
         error = "checked local initialization requires a valid entry"; return false;
     }
-    std::vector<const CfgBlock*> blocks(count);
-    std::unordered_set<std::uint32_t> initialized, reads;
+    std::pmr::vector<const CfgBlock*> blocks(count, nullptr, scratch);
+    std::pmr::unordered_set<std::uint32_t> initialized{scratch}, reads{scratch};
     for (const auto& parameter : function.parameters) initialized.insert(parameter.local_slot);
     for (const auto& capture : function.captures) initialized.insert(capture.local_slot);
     for (const auto& block : function.blocks) {
@@ -33,8 +35,8 @@ namespace vj::engine::cpp {
                 for (const auto& capture : op.captures) reads.insert(capture.source_local_slot);
         }
     }
-    std::vector<unsigned char> visited(count);
-    std::vector<std::uint32_t> pending;
+    std::pmr::vector<unsigned char> visited(count, 0, scratch);
+    std::pmr::vector<std::uint32_t> pending{scratch};
     for (const auto slot : reads) {
         if (initialized.contains(slot)) continue;
         std::fill(visited.begin(), visited.end(), 0);

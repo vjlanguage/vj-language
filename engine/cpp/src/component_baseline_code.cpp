@@ -2,11 +2,13 @@
 #include "vj/component_baseline_code.hpp"
 #include "vj/component_job_operations.hpp"
 #include "vj/component_trace_plan.hpp"
+#include "candidate_code_holder.hpp"
 #include "direct_code_memory.hpp"
 #include <asmjit/a64.h>
 #include <algorithm>
 #include <chrono>
 #include <limits>
+#include <new>
 #include <mutex>
 #include <atomic>
 
@@ -14,12 +16,16 @@ namespace vj::engine::cpp {
 namespace {
 using namespace asmjit::a64;
 using Label = asmjit::Label;
+
 // Fixed registers: x19 frame, x20 cursor, x21 control, x22 words,
 // x23 initialization flags, x24 remaining budget. x9-x17 are scratch.
 class ArmComponentEmitter final {
+    template<class T>
+    using CandidateVector = std::vector<T, ComponentCandidateAllocator<T>>;
     NativeCodeErrorHandler native_errors_;
     Assembler a_;
     std::string& error_;
+    std::shared_ptr<ComponentCandidateMemory> candidate_memory_;
     std::uint32_t function_id_ = 0;
     const bool optimizing_ = false;
     std::uint32_t cached_result_ = UINT32_MAX;
@@ -33,7 +39,9 @@ class ArmComponentEmitter final {
     std::uint32_t unsupported_operations_ = 0;
     const ComponentTracePlan* trace_ = nullptr;
     bool trace_operation_ = false;
-    std::vector<ComponentNativeImageRelocation> relocations_;
+    std::uint32_t trace_inline_instruction_ = UINT32_MAX;
+    bool opcode_attempt_ = false;
+    CandidateVector<ComponentNativeImageRelocation> relocations_;
     DirectFunctionRange range_{};
     Label exit_, handoff_, yield_, activation_, continue_, return_, await_, uninitialized_, invalid_, rejected_;
     void check(asmjit::Error status) {
@@ -100,19 +108,46 @@ class ArmComponentEmitter final {
         // Callers charge the current instruction before validating its inputs.
         // A missing SSA value exits before the operation executes, so return
         // that unit to the checked scheduler with the unchanged cursor.
+        if (trace_inline_instruction_ != UINT32_MAX)
+            cursor(offsetof(ComponentNativeCursor,instruction),trace_inline_instruction_);
         check(a_.add(x24,x24,1));jump(uninitialized_);bind(initialized);
     }
     void mark(std::uint32_t value) { imm(x11,1); check(a_.strb(w11,address(x23,value,1))); }
     void cursor(std::size_t offset, std::uint32_t value) {
         imm(x11,value); check(a_.str(w11,ptr(x20,offset)));
     }
+    void complete_opcode(std::uint32_t count=1) {
+        if(trace_operation_) return;
+        const auto disabled=a_.new_label();
+        check(a_.ldr(w25,ptr(x21,offsetof(ComponentNativeControl,count_native_opcode_attempts))));
+        check(a_.cbz(w25,disabled));
+        check(a_.ldr(x25,ptr(x21,offsetof(ComponentNativeControl,trace_completed_instructions))));
+        imm(x10,count);check(a_.add(x25,x25,x10));
+        check(a_.str(x25,ptr(x21,offsetof(ComponentNativeControl,trace_completed_instructions))));
+        bind(disabled);
+    }
     void budget() {
+        if (opcode_attempt_) {
+            const auto disabled = a_.new_label();
+            check(a_.ldr(w25, ptr(x21, offsetof(ComponentNativeControl, count_native_opcode_attempts))));
+            check(a_.cbz(w25, disabled));
+            check(a_.ldr(x25, ptr(x21, offsetof(ComponentNativeControl, native_opcode_attempts))));
+            check(a_.add(x25, x25, 1));
+            check(a_.str(x25, ptr(x21, offsetof(ComponentNativeControl, native_opcode_attempts))));
+            if (trace_operation_) {
+                check(a_.ldr(x25, ptr(x21, offsetof(ComponentNativeControl, trace_opcode_attempts))));
+                check(a_.add(x25, x25, 1));
+                check(a_.str(x25, ptr(x21, offsetof(ComponentNativeControl, trace_opcode_attempts))));
+            }
+            bind(disabled);
+            check(a_.ldr(x25,ptr(sp,64)));
+        }
         if (!trace_operation_) check(a_.cbz(x24,yield_));
         check(a_.sub(x24,x24,1));
     }
     void trace_entry(std::uint32_t suffix) {
         imm(x10,suffix);check(a_.cmp(x24,x10));
-        handoff_reason(ComponentNativeHandoffReason::Budget);check(a_.b_lo(handoff_));
+        handoff_reason(ComponentNativeHandoffReason::TraceBudget);check(a_.b_lo(handoff_));
         // Completion accounting is optional; pending suffix is needed only
         // when the diagnostic callback is installed.
         const auto done=a_.new_label();
@@ -130,6 +165,9 @@ class ArmComponentEmitter final {
         check(a_.ldr(x11,ptr(x21,offsetof(ComponentNativeControl,trace_completed_instructions))));
         check(a_.add(x11, x11, x10));
         check(a_.str(x11,ptr(x21,offsetof(ComponentNativeControl,trace_completed_instructions))));
+        check(a_.ldr(x11,ptr(x21,offsetof(ComponentNativeControl,trace_region_completed_instructions))));
+        check(a_.add(x11,x11,x10));
+        check(a_.str(x11,ptr(x21,offsetof(ComponentNativeControl,trace_region_completed_instructions))));
         check(a_.blr(x16));bind(done);cached_result_=UINT32_MAX;cached_result_is_float_=false;
     }
     const ComponentTracePlan::Region* trace_region(std::uint32_t block, std::uint32_t instruction) const noexcept {
@@ -141,36 +179,62 @@ class ArmComponentEmitter final {
         }
         return nullptr;
     }
+    static bool trace_inline_scalar(const VjCppScalarCfgInstruction& op,
+                                    const ComponentOperationPlan& operation) {
+        if (operation.kind() != ComponentOperationPlan::Kind::Boundary) return false;
+        switch (op.opcode) {
+        case VJ_CPP_OPCODE_BOOL_CONSTANT: case VJ_CPP_OPCODE_INT_CONSTANT:
+        case VJ_CPP_OPCODE_FLOAT_CONSTANT: case VJ_CPP_OPCODE_ADD_INT:
+        case VJ_CPP_OPCODE_SUBTRACT_INT: case VJ_CPP_OPCODE_MULTIPLY_INT:
+        case VJ_CPP_OPCODE_LESS_THAN_INT: case VJ_CPP_OPCODE_EQUAL_INT:
+        case VJ_CPP_OPCODE_EQUAL_BOOL: case VJ_CPP_OPCODE_NEGATE_INT:
+        case VJ_CPP_OPCODE_NOT_BOOL: case VJ_CPP_OPCODE_ADD_FLOAT:
+        case VJ_CPP_OPCODE_SUBTRACT_FLOAT: case VJ_CPP_OPCODE_MULTIPLY_FLOAT:
+        case VJ_CPP_OPCODE_DIVIDE_FLOAT: case VJ_CPP_OPCODE_LESS_THAN_FLOAT:
+        case VJ_CPP_OPCODE_EQUAL_FLOAT: case VJ_CPP_OPCODE_NEGATE_FLOAT:
+        case VJ_CPP_OPCODE_INT_TO_FLOAT:
+            return true;
+        default:
+            return false;
+        }
+    }
     void handoff_reason(ComponentNativeHandoffReason reason) {
         imm(x9,static_cast<std::uint32_t>(reason));
         check(a_.str(w9,ptr(x21,offsetof(ComponentNativeControl,reserved))));
     }
     void observe_backedge(std::uint32_t source, std::uint32_t target) {
-        // Reverse block edges are only advisory feedback. The checked owner
-        // revalidates the identities and the trace builder proves the region
-        // before publication; this callback cannot change execution.
-        if (target > source) return;
+        // The checked owner revalidates backedges, records advisory trace
+        // feedback, and explicitly reports whether a host wake is pending.
         const auto done = a_.new_label();
+        check(a_.mov(w0, wzr));
         check(a_.ldr(x16, ptr(x19, offsetof(ComponentNativeFrame, observe_backedge))));
         check(a_.cbz(x16, done));
         check(a_.ldr(x0, ptr(x19, offsetof(ComponentNativeFrame, helper_context))));
         imm(x1, source); imm(x2, target); check(a_.blr(x16));
+        check(a_.cbz(w0, done));
+        // The terminator budget was charged before its target was selected.
+        // Yielding before cursor publication must leave that unit available
+        // for the checked resume to execute the branch exactly once.
+        check(a_.add(x24, x24, 1));
+        jump(yield_);
         bind(done);
     }
     void cfi(DirectCfiKind kind,unsigned reg,int offset) {
         range_.cfi.push_back({static_cast<std::uint32_t>(a_.offset()-range_.offset),kind,reg,offset});
     }
     void prologue() {
-        check(a_.stp(x29,x30,ptr_pre(sp,-64)));
-        cfi(DirectCfiKind::DefineCfa,31,64);
-        cfi(DirectCfiKind::RegisterOffset,29,-64); cfi(DirectCfiKind::RegisterOffset,30,-56);
-        check(a_.mov(x29,sp)); cfi(DirectCfiKind::DefineCfa,29,64);
+        check(a_.stp(x29,x30,ptr_pre(sp,-80)));
+        cfi(DirectCfiKind::DefineCfa,31,80);
+        cfi(DirectCfiKind::RegisterOffset,29,-80); cfi(DirectCfiKind::RegisterOffset,30,-72);
+        check(a_.mov(x29,sp)); cfi(DirectCfiKind::DefineCfa,29,80);
         check(a_.stp(x19,x20,ptr(sp,16)));
-        cfi(DirectCfiKind::RegisterOffset,19,-48); cfi(DirectCfiKind::RegisterOffset,20,-40);
+        cfi(DirectCfiKind::RegisterOffset,19,-64); cfi(DirectCfiKind::RegisterOffset,20,-56);
         check(a_.stp(x21,x22,ptr(sp,32)));
-        cfi(DirectCfiKind::RegisterOffset,21,-32); cfi(DirectCfiKind::RegisterOffset,22,-24);
+        cfi(DirectCfiKind::RegisterOffset,21,-48); cfi(DirectCfiKind::RegisterOffset,22,-40);
         check(a_.stp(x23,x24,ptr(sp,48)));
-        cfi(DirectCfiKind::RegisterOffset,23,-16); cfi(DirectCfiKind::RegisterOffset,24,-8);
+        cfi(DirectCfiKind::RegisterOffset,23,-32); cfi(DirectCfiKind::RegisterOffset,24,-24);
+        check(a_.str(x25,ptr(sp,64)));
+        cfi(DirectCfiKind::RegisterOffset,25,-16);
         check(a_.mov(x19,x0)); check(a_.mov(x20,x1)); check(a_.mov(x21,x2));
         check(a_.ldr(x22,ptr(x19,offsetof(ComponentNativeFrame,words))));
         check(a_.ldr(x23,ptr(x19,offsetof(ComponentNativeFrame,initialized))));
@@ -179,13 +243,14 @@ class ArmComponentEmitter final {
     }
     void epilogue() {
         check(a_.str(x24,ptr(x21,offsetof(ComponentNativeControl,remaining))));
+        check(a_.ldr(x25,ptr(sp,64)));
         check(a_.ldp(x19,x20,ptr(sp,16)));
         cfi(DirectCfiKind::RestoreRegister,19,0); cfi(DirectCfiKind::RestoreRegister,20,0);
         check(a_.ldp(x21,x22,ptr(sp,32)));
         cfi(DirectCfiKind::RestoreRegister,21,0); cfi(DirectCfiKind::RestoreRegister,22,0);
         check(a_.ldp(x23,x24,ptr(sp,48)));
         cfi(DirectCfiKind::RestoreRegister,23,0); cfi(DirectCfiKind::RestoreRegister,24,0);
-        check(a_.ldp(x29,x30,ptr_post(sp,64)));
+        check(a_.ldp(x29,x30,ptr_post(sp,80)));
         cfi(DirectCfiKind::DefineCfa,31,0);
         cfi(DirectCfiKind::RestoreRegister,29,0); cfi(DirectCfiKind::RestoreRegister,30,0);
         check(a_.ret(x30));
@@ -266,6 +331,14 @@ class ArmComponentEmitter final {
         // budget and the checked C++ loop resumes at the same instruction.
         check(a_.cbz(x24,yield_));
         imm(x10,count);check(a_.cmp(x24,x10));handoff_reason(ComponentNativeHandoffReason::Budget);check(a_.b_lo(handoff_));
+        const auto no_profile = a_.new_label();
+        check(a_.ldr(w25, ptr(x21, offsetof(ComponentNativeControl, count_native_opcode_attempts))));
+        check(a_.cbz(w25, no_profile));
+        check(a_.ldr(x25, ptr(x21, offsetof(ComponentNativeControl, native_opcode_attempts))));
+        check(a_.add(x25, x25, x10));
+        check(a_.str(x25, ptr(x21, offsetof(ComponentNativeControl, native_opcode_attempts))));
+        bind(no_profile);
+        check(a_.ldr(x25,ptr(sp,64)));
         check(a_.ldr(x0,ptr(x19,offsetof(ComponentNativeFrame,helper_context))));
         pointer(ComponentNativeImageRelocationKind::OperationBatch, first, count,
                 reinterpret_cast<std::uintptr_t>(operations.data()+first));
@@ -355,7 +428,9 @@ class ArmComponentEmitter final {
             budget();require(source,layout);require(index,layout);load_word(x9,layout,index);
             const auto deferred=a_.new_label(),done=a_.new_label(),table=a_.new_label();
             imm(x10,type.children.size());check(a_.cmp(x9,x10));check(a_.b_hs(deferred));
-            std::vector<Label> children(type.children.size());for(auto& label:children)label=a_.new_label();
+            CandidateVector<Label> children(type.children.size(),
+                ComponentCandidateAllocator<Label>{candidate_memory_});
+            for(auto& label:children)label=a_.new_label();
             table_jump(table,x9);
             for(std::size_t child=0;child<children.size();++child){
                 bind(children[child]);
@@ -427,14 +502,15 @@ class ArmComponentEmitter final {
             jump(rejected_);
             bind(missing);check(a_.add(x24,x24,1));handoff_reason(ComponentNativeHandoffReason::OperationHelperMissing);jump(handoff_);
             bind(handoff);check(a_.add(x24,x24,1));handoff_reason(ComponentNativeHandoffReason::DirectCall);jump(handoff_);
-            bind(activation);jump(activation_);
-            bind(call_activation);jump(continue_);
+            bind(activation);complete_opcode();jump(activation_);
+            bind(call_activation);complete_opcode();jump(continue_);
             bind(completed);
             if (terminal_return) {
                 // Publish the checked continuation before taking the terminal
                 // native return. A resumed callee must not re-enter the same
                 // direct-call instruction after this boundary.
                 cursor(offsetof(ComponentNativeCursor, instruction), operation_index + 1);
+                complete_opcode();
                 jump(return_);
             }
             return true;
@@ -464,8 +540,8 @@ class ArmComponentEmitter final {
             jump(rejected_);
             bind(missing);check(a_.add(x24,x24,1));handoff_reason(ComponentNativeHandoffReason::OperationHelperMissing);jump(handoff_);
             bind(handoff);check(a_.add(x24,x24,1));handoff_reason(ComponentNativeHandoffReason::IndirectCall);jump(handoff_);
-            bind(activation);jump(activation_);
-            bind(call_activation);jump(continue_);
+            bind(activation);complete_opcode();jump(activation_);
+            bind(call_activation);complete_opcode();jump(continue_);
             bind(completed);return true;
         }
         if (op.opcode == VJ_CPP_OPCODE_MAKE_CLOSURE) {
@@ -670,8 +746,13 @@ class ArmComponentEmitter final {
     }
 public:
     ArmComponentEmitter(asmjit::CodeHolder& code,std::string& error,std::uint32_t function_id,
-        bool optimizing = false, const ComponentTracePlan* trace = nullptr)
-        :native_errors_(error,"baseline encoding"),a_(),error_(error),function_id_(function_id),optimizing_(optimizing),trace_(trace){
+        bool optimizing = false, const ComponentTracePlan* trace = nullptr,
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {})
+        :native_errors_(error,"baseline encoding"),a_(),error_(error),
+         candidate_memory_(std::move(candidate_memory)),
+         function_id_(function_id),optimizing_(optimizing),trace_(trace),
+         relocations_(ComponentCandidateAllocator<ComponentNativeImageRelocation>{candidate_memory_}),
+         range_(0,0,candidate_memory_){
         a_.set_error_handler(&native_errors_);
         check(code.attach(&a_));
     }
@@ -681,9 +762,12 @@ public:
             ".handoff" + std::to_string(unsupported_operations_);
     }
     DirectFunctionRange emit(const CheckedFunctionTables& body,const CheckedComponentProgram::FunctionLayout& layout){
-        range_={a_.offset(),0,{}};
+        range_.offset=a_.offset();
+        range_.size=0;
+        range_.cfi.clear();
         exit_=a_.new_label();handoff_=a_.new_label();yield_=a_.new_label();activation_=a_.new_label();continue_=a_.new_label();return_=a_.new_label();await_=a_.new_label();uninitialized_=a_.new_label();invalid_=a_.new_label();rejected_=a_.new_label();
-        std::vector<Label> entries(body.blocks.size()),resumes(body.blocks.size());
+        CandidateVector<Label> entries(body.blocks.size(), ComponentCandidateAllocator<Label>{candidate_memory_});
+        CandidateVector<Label> resumes(body.blocks.size(), ComponentCandidateAllocator<Label>{candidate_memory_});
         for(auto& label:entries)label=a_.new_label();for(auto& label:resumes)label=a_.new_label();
         const auto block_table=a_.new_label();
         prologue();check(a_.cbz(x24,yield_));
@@ -704,8 +788,10 @@ public:
         for(std::size_t b=0;b<body.blocks.size();++b){
             const auto& block=body.blocks[b];const auto& plan=layout.blocks[b];
             const auto& term=block.terminator;
-            std::vector<Label> instructions(block.instruction_count+1);for(auto& label:instructions)label=a_.new_label();
-            std::vector<Label> fast_instructions;
+            CandidateVector<Label> instructions(block.instruction_count+1,
+                ComponentCandidateAllocator<Label>{candidate_memory_});
+            for(auto& label:instructions)label=a_.new_label();
+            CandidateVector<Label> fast_instructions{ComponentCandidateAllocator<Label>{candidate_memory_}};
             if (optimizing_) {
                 fast_instructions.resize(instructions.size());
                 for (auto& label : fast_instructions) label = a_.new_label();
@@ -744,7 +830,7 @@ public:
                 if(!in_trace && index<layout.operations.size() && layout.operations[index].nonallocating() &&
                     layout.operations[index].kind()!=ComponentOperationPlan::Kind::RecordRead &&
                     body.instructions[index].opcode!=VJ_CPP_OPCODE_CALL_DIRECT){
-                    while(index+batch_count<block.first_instruction+block.instruction_count &&
+                    while(batch_count<256 && index+batch_count<block.first_instruction+block.instruction_count &&
                         !trace_region(block.id,index+batch_count) &&
                         layout.operations[index+batch_count].nonallocating() &&
                         layout.operations[index+batch_count].kind()!=ComponentOperationPlan::Kind::RecordRead &&
@@ -761,19 +847,34 @@ public:
                     // silently omitted from the supported-operation count.
                     supported_operations_ += batch_count;
                     cursor(offsetof(ComponentNativeCursor,instruction),index+batch_count);
+                    // The batch helper returned Success before the cursor was
+                    // committed, so every opcode in this exact batch is now
+                    // a completed native instruction.
+                    complete_opcode(batch_count);
                     jump(instructions[relative+batch_count]);continue;
                 }
                 const bool terminal_direct_return = term.kind == VJ_CPP_TERMINATOR_RETURN &&
                     index + 1 == block.first_instruction + block.instruction_count &&
                     body.instructions[index].opcode == VJ_CPP_OPCODE_CALL_DIRECT;
+                opcode_attempt_ = true;
+                if (in_trace && trace_inline_scalar(body.instructions[index], layout.operations[index]))
+                    trace_inline_instruction_ = index;
                 const bool emitted = operation(body.instructions[index],body,layout,terminal_direct_return);
+                trace_inline_instruction_ = UINT32_MAX;
+                opcode_attempt_ = false;
                 if (!emitted) ++unsupported_operations_;
                 else ++supported_operations_;
                 if(!emitted){
                     if (in_trace && error_.empty()) error_="native trace contains an unsupported instruction";
                     handoff_reason(ComponentNativeHandoffReason::UnsupportedInstruction);jump(handoff_);continue;
                 }
-                cursor(offsetof(ComponentNativeCursor,instruction),index+1);
+                // Within one admitted region, only an inline scalar
+                // may run before the next cursor commit. Its initialization
+                // exit materializes the uncommitted instruction in require().
+                if (!in_trace || index+1 == trace_end ||
+                    !trace_inline_scalar(body.instructions[index+1], layout.operations[index+1]))
+                    cursor(offsetof(ComponentNativeCursor,instruction),index+1);
+                complete_opcode();
                 if (in_trace && index+1==trace_end) trace_complete();
                 jump(optimizing_ ? fast_instructions[relative+1] : instructions[relative+1]);
             }
@@ -822,16 +923,19 @@ class ComponentBaselineCode::Version final {
     std::uint32_t function_;
     std::uintptr_t entry_;
     std::uint64_t removed_loads_;
+    bool has_scalar_candidate_;
     std::shared_ptr<const ComponentTracePlan> trace_;
 public:
     Version(std::unique_ptr<DirectCodeAllocation> allocation,
         std::shared_ptr<const std::uint8_t> identity,
         std::shared_ptr<const CheckedComponentProgram> program,
         std::shared_ptr<const CheckedComponentProgram::FunctionPlan> plan, std::uint32_t function,
-        std::uintptr_t entry, std::uint64_t removed_loads, std::shared_ptr<const ComponentTracePlan> trace)
+        std::uintptr_t entry, std::uint64_t removed_loads, bool has_scalar_candidate,
+        std::shared_ptr<const ComponentTracePlan> trace)
         : allocation_(std::move(allocation)), identity_(std::move(identity)),
           program_(std::move(program)), plan_(std::move(plan)), function_(function),
-          entry_(entry), removed_loads_(removed_loads), trace_(std::move(trace)) {}
+          entry_(entry), removed_loads_(removed_loads), has_scalar_candidate_(has_scalar_candidate),
+          trace_(std::move(trace)) {}
 };
 const CheckedComponentProgram::FunctionPlan* ComponentBaselineCode::version_plan(const Version& version) noexcept {
     return version.plan_.get();
@@ -842,7 +946,7 @@ struct ComponentBaselineCode::Storage {
     struct Function {
         std::unique_ptr<DirectCodeAllocation> allocation;
         std::shared_ptr<const CheckedComponentProgram::FunctionPlan> plan;
-        std::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>> relocation_plans;
+        std::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>, ComponentCandidateAllocator<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>>> relocation_plans;
         std::atomic<std::uintptr_t> entry{0};
         std::atomic<const Version*> optimized_version{nullptr};
         std::atomic<const Version*> trace_version{nullptr};
@@ -851,8 +955,10 @@ struct ComponentBaselineCode::Storage {
         // load the dispatch pointer without taking libc++'s shared_ptr lock;
         // Storage destruction is ordered after every reader has released its
         // owning ComponentBaselineCode reference.
-        std::vector<std::shared_ptr<const Version>> retained_versions;
-        Function() = default;
+        std::vector<std::shared_ptr<const Version>, ComponentCandidateAllocator<std::shared_ptr<const Version>>> retained_versions;
+        explicit Function(std::shared_ptr<ComponentCandidateMemory> memory = {})
+            : relocation_plans(ComponentCandidateAllocator<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>>{memory}),
+              retained_versions(ComponentCandidateAllocator<std::shared_ptr<const Version>>{std::move(memory)}) {}
         // The fixed catalog is sized before publication. Slot movement is
         // construction-only; published slots never move or replace code.
         Function(Function&& other) noexcept
@@ -864,7 +970,9 @@ struct ComponentBaselineCode::Storage {
               retained_versions(std::move(other.retained_versions)) {}
     };
     mutable std::mutex mutex;
-    std::vector<Function> functions;
+    std::vector<Function, ComponentCandidateAllocator<Function>> functions;
+    explicit Storage(std::shared_ptr<ComponentCandidateMemory> memory)
+        : functions(ComponentCandidateAllocator<Function>{std::move(memory)}) {}
     // Authenticated native bytes remain immutable and are relocated per
     // function on first execution. Keeping the image here avoids making
     // ordinary artifact startup pay for unused native functions.
@@ -873,9 +981,38 @@ struct ComponentBaselineCode::Storage {
     void* trace_context = nullptr;
 };
 ComponentBaselineCode::ComponentBaselineCode(std::shared_ptr<const CheckedComponentProgram> program)
-    :program_(std::move(program)),identity_(std::make_shared<const std::uint8_t>(0)),
-     storage_(std::make_unique<Storage>()){}
+    :program_(std::move(program)),identity_(component_candidate_make_shared<const std::uint8_t>(program_->candidate_memory_owner(), 0)),
+     storage_(std::allocate_shared<Storage>(
+        ComponentCandidateAllocator<Storage>{program_->candidate_memory_owner()},
+        program_->candidate_memory_owner())){}
+std::shared_ptr<ComponentBaselineCode> ComponentBaselineCode::create_owner(
+    std::shared_ptr<const CheckedComponentProgram> program) {
+    const auto memory = program->candidate_memory_owner();
+    if (!memory) return std::shared_ptr<ComponentBaselineCode>(
+        new ComponentBaselineCode(std::move(program)));
+    void* storage = memory->allocate(sizeof(ComponentBaselineCode), alignof(ComponentBaselineCode));
+    ComponentBaselineCode* owner = nullptr;
+    try {
+        owner = ::new (storage) ComponentBaselineCode(std::move(program));
+    } catch (...) {
+        memory->deallocate(storage, sizeof(ComponentBaselineCode), alignof(ComponentBaselineCode));
+        throw;
+    }
+    auto destroy = [memory](ComponentBaselineCode* value) noexcept {
+        std::destroy_at(value);
+        memory->deallocate(value, sizeof(ComponentBaselineCode), alignof(ComponentBaselineCode));
+    };
+    return std::shared_ptr<ComponentBaselineCode>(owner, std::move(destroy),
+        ComponentCandidateAllocator<std::byte>{memory});
+}
 ComponentBaselineCode::~ComponentBaselineCode()=default;
+std::string_view ComponentBaselineCode::function_name(std::uint32_t function) const noexcept {
+    if (!program_ || !program_->source()) return {};
+    const auto names = program_->source()->function_names();
+    if (function >= names.size()) return {};
+    const auto& name = names[function];
+    return {name.data(), name.size()};
+}
 std::size_t ComponentBaselineCode::code_bytes() const noexcept {
     std::lock_guard lock(storage_->mutex);
     std::size_t total = 0;
@@ -898,20 +1035,33 @@ bool ComponentBaselineCode::ensure_compiled(std::uint32_t function, std::string&
     // boundary.
     auto plan_owner=program_->function_plan(function,error);
     if (!plan_owner) return false;
-    std::lock_guard lock(storage_->mutex);
+    const auto lock_catalog = [&] {
+        const auto wait_started = storage_->trace ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        std::unique_lock lock(storage_->mutex);
+        if (storage_->trace) {
+            const auto elapsed = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - wait_started).count();
+            storage_->trace(storage_->trace_context, "cpp.component-baseline.compile-lock-wait", elapsed);
+        }
+        return lock;
+    };
     auto& state = storage_->functions[function];
-    if (state.entry.load(std::memory_order_relaxed)) return true;
     const auto started = storage_->trace ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (storage_->deferred_image) {
+        auto lock = lock_catalog();
+        if (state.entry.load(std::memory_order_relaxed)) return true;
         const auto& source = storage_->deferred_image->functions[function];
-        DirectFunctionRange range{0, source.code.size(), {}};
+        const auto candidate_memory = program_->candidate_memory_owner();
+        DirectFunctionRange range{0, source.code.size(), candidate_memory};
         range.cfi.reserve(source.cfi.size());
         for (const auto& step : source.cfi)
             range.cfi.push_back({step.code_offset, static_cast<DirectCfiKind>(step.kind),
                                  step.dwarf_register, step.offset});
-        std::vector<DirectPointerPatch> patches;
+        std::vector<DirectPointerPatch, ComponentCandidateAllocator<DirectPointerPatch>> patches{
+            ComponentCandidateAllocator<DirectPointerPatch>{candidate_memory}};
         patches.reserve(source.relocations.size());
-        std::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>> relocation_plans;
+        std::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>, ComponentCandidateAllocator<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>>> relocation_plans{
+            ComponentCandidateAllocator<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>>{program_->candidate_memory_owner()}};
         relocation_plans.reserve(source.relocations.size());
         for (const auto& relocation : source.relocations) {
             const auto target_owner=relocation.function==function ? plan_owner : program_->function_plan(relocation.function,error);
@@ -955,6 +1105,7 @@ bool ComponentBaselineCode::ensure_compiled(std::uint32_t function, std::string&
         state.relocation_plans = std::move(relocation_plans);
         state.plan = std::move(plan_owner);
         state.entry.store(entries.front(), std::memory_order_release);
+        state.allocation->profile_component_code_range(identity_.get(), function, function_name(function), "baseline-image");
         if (storage_->trace) {
             const auto phase = std::string("cpp.component-native-image.relocated.f") + std::to_string(function);
             storage_->trace(storage_->trace_context, phase.c_str(),
@@ -962,9 +1113,11 @@ bool ComponentBaselineCode::ensure_compiled(std::uint32_t function, std::string&
         }
         return true;
     }
-    asmjit::CodeHolder code;
+    CandidateCodeHolder candidate_code(program_->candidate_memory_owner());
+    auto& code = candidate_code.get();
     if (native_code_error(code.init(storage_->memory->environment()), "baseline assembler initialization", error)) return false;
-    ArmComponentEmitter emitter(code, error, function);
+    ArmComponentEmitter emitter(code, error, function, false, nullptr,
+        program_->candidate_memory_owner());
     const auto body_owner=plan_owner->body_owner;
     if(!body_owner){error="component baseline has no executable body";return false;}
     const auto range = emitter.emit(*body_owner, *plan_owner);
@@ -974,6 +1127,10 @@ bool ComponentBaselineCode::ensure_compiled(std::uint32_t function, std::string&
             emitter.eligibility() + ".f" + std::to_string(function);
         storage_->trace(storage_->trace_context, phase.c_str(), 0.0);
     }
+    // Only admission and publication mutate the shared catalog. Another
+    // compiler may have published this entry while this emitter was active.
+    auto lock = lock_catalog();
+    if (state.entry.load(std::memory_order_relaxed)) return true;
     auto allocation = storage_->memory->admit(code, std::span<const DirectFunctionRange>(&range, 1), error);
     if (!allocation) return false;
     const auto entries = allocation->entries();
@@ -983,6 +1140,7 @@ bool ComponentBaselineCode::ensure_compiled(std::uint32_t function, std::string&
     state.allocation = std::move(allocation);
     state.plan = std::move(plan_owner);
     state.entry.store(entries.front(), std::memory_order_release);
+    state.allocation->profile_component_code_range(identity_.get(), function, function_name(function), "baseline");
     if (storage_->trace) {
         const auto phase = std::string("cpp.component-baseline.compile.f") + std::to_string(function);
         storage_->trace(storage_->trace_context, phase.c_str(),
@@ -1003,7 +1161,7 @@ bool ComponentBaselineCode::run(std::uint32_t function, ComponentNativeFrame& fr
     if(!owner || owner.get()!=&active_plan){
         control.exit=ComponentNativeExit::Handoff;
         control.reserved=static_cast<std::uint32_t>(ComponentNativeHandoffReason::PlanMismatch);
-        control.trace_completed_instructions=0;control.trace_suffix=0;
+        control.trace_suffix=0;
         return true;
     }
     const auto& ranges=owner->frame->ranges();
@@ -1023,13 +1181,15 @@ bool ComponentBaselineCode::run(std::uint32_t function, ComponentNativeFrame& fr
 std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::compile(std::shared_ptr<const CheckedComponentProgram> program,std::string& error,
     VjCppStartupTraceEventFn trace, void* trace_context, bool eager){
     error.clear();if(!program){error="component baseline requires an immutable checked program";return {};}
-    auto memory=DirectCodeMemory::create(error);if(!memory)return {};
+    auto memory=DirectCodeMemory::create(error, program->candidate_memory_owner());if(!memory)return {};
     if(memory->environment().arch()!=asmjit::Arch::kAArch64){error="component baseline has no qualified port for this architecture";return {};}
-    auto owner=std::shared_ptr<ComponentBaselineCode>(new ComponentBaselineCode(std::move(program)));
+    auto owner=create_owner(std::move(program));
     owner->storage_->memory=std::move(memory);
     owner->storage_->trace=trace;
     owner->storage_->trace_context=trace_context;
-    owner->storage_->functions.resize(owner->program_->functions().size());
+    owner->storage_->functions.reserve(owner->program_->functions().size());
+    for (std::size_t i=0; i<owner->program_->functions().size(); ++i)
+        owner->storage_->functions.emplace_back(owner->program_->candidate_memory_owner());
     if (owner->storage_->functions.empty()) {
         error="component baseline requires at least one admitted function";return {};
     }
@@ -1060,9 +1220,11 @@ std::shared_ptr<const ComponentBaselineCode::Version> ComponentBaselineCode::pre
     const auto body = plan_owner->body_owner;
     if (!body) { error = "optimizing function has no checked body"; return {}; }
     const auto started = storage_->trace ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    asmjit::CodeHolder code;
+    CandidateCodeHolder candidate_code(program_->candidate_memory_owner());
+    auto& code = candidate_code.get();
     if (native_code_error(code.init(storage_->memory->environment()), "optimizing assembler initialization", error)) return {};
-    ArmComponentEmitter emitter(code,error,function,true,trace.get());
+    ArmComponentEmitter emitter(code,error,function,true,trace.get(),
+        program_->candidate_memory_owner());
     const auto range = emitter.emit(*body,*plan_owner);
     if (storage_->trace) {
         storage_->trace(storage_->trace_context, "cpp.component-trace.emit",
@@ -1074,7 +1236,32 @@ std::shared_ptr<const ComponentBaselineCode::Version> ComponentBaselineCode::pre
             emitter.eligibility() + ".f" + std::to_string(function);
         storage_->trace(storage_->trace_context, phase.c_str(), 0.0);
     }
-    if (!emitter.removed_loads() && !trace) {
+    const bool has_scalar_candidate = std::any_of(body->instructions.begin(), body->instructions.end(),
+        [](const auto& instruction) {
+            switch (instruction.opcode) {
+            case VJ_CPP_OPCODE_LOAD_LOCAL:
+            case VJ_CPP_OPCODE_ADD_INT:
+            case VJ_CPP_OPCODE_SUBTRACT_INT:
+            case VJ_CPP_OPCODE_MULTIPLY_INT:
+            case VJ_CPP_OPCODE_LESS_THAN_INT:
+            case VJ_CPP_OPCODE_EQUAL_INT:
+            case VJ_CPP_OPCODE_EQUAL_BOOL:
+            case VJ_CPP_OPCODE_NEGATE_INT:
+            case VJ_CPP_OPCODE_NOT_BOOL:
+            case VJ_CPP_OPCODE_ADD_FLOAT:
+            case VJ_CPP_OPCODE_SUBTRACT_FLOAT:
+            case VJ_CPP_OPCODE_MULTIPLY_FLOAT:
+            case VJ_CPP_OPCODE_DIVIDE_FLOAT:
+            case VJ_CPP_OPCODE_LESS_THAN_FLOAT:
+            case VJ_CPP_OPCODE_EQUAL_FLOAT:
+            case VJ_CPP_OPCODE_NEGATE_FLOAT:
+            case VJ_CPP_OPCODE_INT_TO_FLOAT:
+                return true;
+            default:
+                return false;
+            }
+        });
+    if (!emitter.removed_loads() && !has_scalar_candidate && !trace) {
         error = "optimizing version has no profitable scalar reuse"; return {};
     }
     // Machine-code emission is pure with respect to the immutable checked
@@ -1089,7 +1276,12 @@ std::shared_ptr<const ComponentBaselineCode::Version> ComponentBaselineCode::pre
     const auto entries = allocation->entries();
     if (entries.size()!=1) { error = "optimizing version emitted an invalid entry"; return {}; }
     const auto entry = entries.front();
-    auto version = std::make_shared<const Version>(std::move(allocation),identity_,program_,std::move(plan_owner),function,entry,emitter.removed_loads(),trace);
+    allocation->profile_component_code_range(identity_.get(), function,
+        function_name(function),
+        trace ? "trace" : "optimized");
+    auto version = component_candidate_make_shared<const Version>(program_->candidate_memory_owner(),
+        std::move(allocation),identity_,program_,std::move(plan_owner),function,entry,
+        emitter.removed_loads(),has_scalar_candidate,trace);
     if (storage_->trace) {
         const auto phase = std::string(trace ? "cpp.component-trace.compile.f" : "cpp.component-optimized.compile.f")+std::to_string(function);
         storage_->trace(storage_->trace_context,phase.c_str(),
@@ -1098,9 +1290,11 @@ std::shared_ptr<const ComponentBaselineCode::Version> ComponentBaselineCode::pre
     return version;
 }
 bool ComponentBaselineCode::publish_version(std::uint32_t function,
-    std::shared_ptr<const Version> version) const noexcept {
+    std::shared_ptr<const Version> version, bool* retryable) const noexcept {
+    if (retryable) *retryable = false;
     if (!version || function >= storage_->functions.size() || version->identity_.get() != identity_.get() || version->program_.get() != program_.get() ||
-        version->function_ != function || (!version->removed_loads_ && !version->trace_)) return false;
+        version->function_ != function ||
+        (!version->removed_loads_ && !version->has_scalar_candidate_ && !version->trace_)) return false;
     auto& slot=storage_->functions[function];
     std::lock_guard lock(storage_->mutex);
     if(!program_->is_current_function_plan(function,version->plan_.get()))return false;
@@ -1113,6 +1307,9 @@ bool ComponentBaselineCode::publish_version(std::uint32_t function,
             if(slot.retained_versions.size()>=16)return false;
             slot.retained_versions.push_back(version);
         }
+    } catch (const std::bad_alloc&) {
+        if (retryable) *retryable = true;
+        return false;
     } catch (...) {
         // Keep the current native entry selected if ownership cannot be
         // retained. The caller then follows its existing checked fallback.
@@ -1133,19 +1330,22 @@ std::optional<ComponentNativeImage> ComponentBaselineCode::emit_image(
     if (!program) { error = "component native image requires an immutable checked program"; return std::nullopt; }
     if (!program->ensure_all_function_plans(error) ||
         !program->ensure_all_call_sites(error)) return std::nullopt;
-    auto memory = DirectCodeMemory::create(error);
+    auto memory = DirectCodeMemory::create(error, program->candidate_memory_owner());
     if (!memory || memory->environment().arch() != asmjit::Arch::kAArch64) {
         if (error.empty()) error = "component native image has no qualified AArch64 target";
         return std::nullopt;
     }
-    ComponentNativeImage image;
+    const auto candidate_memory = program->candidate_memory_owner();
+    ComponentNativeImage image{candidate_memory};
     image.functions.reserve(program->functions().size());
     for (std::uint32_t function = 0; function < program->functions().size(); ++function) {
-        asmjit::CodeHolder code;
+        CandidateCodeHolder candidate_code(program->candidate_memory_owner());
+        auto& code = candidate_code.get();
         if (native_code_error(code.init(memory->environment()), "image assembler initialization", error)) {
             return std::nullopt;
         }
-        ArmComponentEmitter emitter(code, error, function);
+        ArmComponentEmitter emitter(code, error, function, false, nullptr,
+            program->candidate_memory_owner());
         const auto plan_owner=program->function_plan(function,error);
         if(!plan_owner)return std::nullopt;
         const auto body_owner=plan_owner->body_owner;
@@ -1160,7 +1360,7 @@ std::optional<ComponentNativeImage> ComponentBaselineCode::emit_image(
         }
         const auto size = code.code_size();
         if (!size || size > UINT32_MAX) { error = "component native image function is empty or oversized"; return std::nullopt; }
-        ComponentNativeImageFunction function_image;
+        ComponentNativeImageFunction function_image{candidate_memory};
         function_image.code.resize(size);
         if (native_code_error(code.copy_flattened_data(function_image.code.data(), size,
                 asmjit::CopySectionFlags::kPadSectionBuffer), "image copy", error)) {
@@ -1170,7 +1370,7 @@ std::optional<ComponentNativeImage> ComponentBaselineCode::emit_image(
         for (const auto& step : range.cfi)
             function_image.cfi.push_back({static_cast<std::uint32_t>(step.code_offset),
                 static_cast<std::uint8_t>(step.kind), step.dwarf_register, step.offset});
-        function_image.relocations = emitter.relocations();
+        function_image.relocations.assign(emitter.relocations().begin(), emitter.relocations().end());
         for (const auto& relocation : function_image.relocations) {
             if (relocation.code_offset % 4 || relocation.code_offset > function_image.code.size() ||
                 16 > function_image.code.size() - relocation.code_offset) {
@@ -1193,12 +1393,12 @@ std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(
         error = "component native image does not match its checked program";
         return {};
     }
-    auto memory = DirectCodeMemory::create(error);
+    auto memory = DirectCodeMemory::create(error, program->candidate_memory_owner());
     if (!memory || memory->environment().arch() != asmjit::Arch::kAArch64) {
         if (error.empty()) error = "component native image has no qualified AArch64 loader";
         return {};
     }
-    auto owner = std::shared_ptr<ComponentBaselineCode>(new ComponentBaselineCode(std::move(program)));
+    auto owner = create_owner(std::move(program));
     // Relocation admission below dereferences target executable plans. Image
     // hydration publishes those plans lazily, so complete the immutable plan
     // catalog before validating any relocation target. Without this boundary,
@@ -1206,7 +1406,9 @@ std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(
     // executable descriptor and crash during startup.
     if (!owner->program_->ensure_all_function_plans(error)) return {};
     owner->storage_->memory = std::move(memory);
-    owner->storage_->functions.resize(owner->program_->functions().size());
+    owner->storage_->functions.reserve(owner->program_->functions().size());
+    for (std::size_t i=0; i<owner->program_->functions().size(); ++i)
+        owner->storage_->functions.emplace_back(owner->program_->candidate_memory_owner());
     // Validate all semantic relocation indexes before publishing the image,
     // but defer address formation and executable memory allocation until a
     // function is actually entered.
@@ -1264,7 +1466,19 @@ std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(
     }
     owner->storage_->trace = trace;
     owner->storage_->trace_context = trace_context;
-    owner->storage_->deferred_image = std::make_shared<const ComponentNativeImage>(image);
+    auto candidate_memory = owner->program_->candidate_memory_owner();
+    ComponentNativeImage retained_image{candidate_memory};
+    retained_image.emitter_version = image.emitter_version;
+    retained_image.functions.reserve(image.functions.size());
+    for (const auto& source : image.functions) {
+        ComponentNativeImageFunction function{candidate_memory};
+        function.code.assign(source.code.begin(), source.code.end());
+        function.cfi.assign(source.cfi.begin(), source.cfi.end());
+        function.relocations.assign(source.relocations.begin(), source.relocations.end());
+        retained_image.functions.push_back(std::move(function));
+    }
+    owner->storage_->deferred_image = component_candidate_make_shared<const ComponentNativeImage>(
+        candidate_memory, std::move(retained_image));
     return owner;
 }
 } // namespace vj::engine::cpp

@@ -164,7 +164,7 @@ inline std::optional<Catalogue> decode_catalogue(std::span<const std::uint8_t> b
     reader.elements += count;
     catalogue.bodies.reserve(count);
     for (std::uint32_t i = 0; i < count; ++i) {
-        auto image = detail::read_image(reader, expected, schema.body, error);
+        auto image = detail::read_image(reader, expected, schema.body, error, false);
         if (!image) return std::nullopt;
         catalogue.bodies.push_back(std::move(*image));
     }

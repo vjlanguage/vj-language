@@ -1,10 +1,15 @@
 #include "vj/component_job_scheduler.hpp"
 #include "vj/component_collection.hpp"
+#include "vj/component_cost_profile.hpp"
+#include "support/isolated_module_runner.hpp"
 #include "support/require.hpp"
+#include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <string_view>
 using namespace vj::engine::cpp;
 static bool allocation_disabled=false;
+static std::uint64_t profile_clock(){return 0;}
 void* operator new(std::size_t n){if(allocation_disabled)throw std::bad_alloc{};if(auto* p=std::malloc(n?n:1))return p;throw std::bad_alloc{};}
 void* operator new[](std::size_t n){return ::operator new(n);}
 void operator delete(void* p)noexcept{std::free(p);}
@@ -54,8 +59,10 @@ struct Context {
 };
 // This fixture exercises actual async call admission followed by scheduler-owned
 // suspension. Both execution engines use the same external Task producer.
-static void run(unsigned kind,bool immediate,unsigned outcome=0,bool repeat=false,bool issue_oom=false,bool resume_oom=false,unsigned shutdown=0){
+static void run(unsigned kind,bool immediate,unsigned outcome=0,bool repeat=false,bool issue_oom=false,bool resume_oom=false,unsigned shutdown=0,
+    ComponentCostProfile* cost_profile=nullptr,std::uint64_t request=0){
     auto p=program(repeat);std::string error;error.reserve(1024);
+    if(cost_profile)cost_profile->bind(p->source()->function_names());
     VJ_TEST_REQUIRE(p->ensure_function_plan(kind + 4u, error));
     auto heap=std::make_shared<ComponentHeap>(p->shapes(),64,4096);
     auto tasks=ComponentTaskStore::create(p->shapes(),64,error);VJ_TEST_REQUIRE(tasks);
@@ -66,7 +73,9 @@ static void run(unsigned kind,bool immediate,unsigned outcome=0,bool repeat=fals
     const unsigned function=kind+1,taskShape=kind==1?3:kind==2?9:2,resultShape=kind==1?1:kind==2?7:0;
     const auto identity=[&](unsigned shape){return *p->shapes()->graph().identity(shape);};
     auto input=tasks->pending(identity(taskShape),error);VJ_TEST_REQUIRE(input);
-    auto scheduler_owner=std::make_unique<ComponentJobScheduler>(p,refs,roots,tasks,1,4096,128);
+    auto scheduler_owner=std::make_unique<ComponentJobScheduler>(p,refs,roots,tasks,1,4096,128,
+        std::shared_ptr<ComponentEnvironmentStore>{},std::shared_ptr<ConstructionRoots>{},
+        std::shared_ptr<ComponentModuleState>{},nullptr,cost_profile);
     auto& scheduler=*scheduler_owner;
     auto admit=[&](){
         ComponentJobFrames parent(p->shapes(),refs,4096,128);auto caller=parent.push(p->functions()[function+3].executable->frame,error);VJ_TEST_REQUIRE(caller);
@@ -84,6 +93,7 @@ static void run(unsigned kind,bool immediate,unsigned outcome=0,bool repeat=fals
         return std::pair(*id,output);
     };
     auto [id,output]=admit();
+    if(request)scheduler.bind_http_request_diagnostic(id,request);
     if(shutdown==2){scheduler_owner.reset();VJ_TEST_REQUIRE(tasks->state(output,error)==ComponentTaskStore::State::Cancelled);VJ_TEST_REQUIRE(tasks->state(input->task,error)==ComponentTaskStore::State::Pending);return;}
     auto ready=scheduler.pop(error);VJ_TEST_REQUIRE(ready);
     std::optional<VjValue> text;
@@ -149,7 +159,56 @@ static void run(unsigned kind,bool immediate,unsigned outcome=0,bool repeat=fals
     VJ_TEST_REQUIRE(tasks->borrow_result(output,[&](auto words,std::string& detail){if(kind==1)return words.empty();
         return heap->string({VJ_VALUE_HEAP_HANDLE,heap->arena_id(),words[kind==2?1:0]},detail)=="scheduler awaited result" && (kind!=2 || words[0]==42);},error));
 }
-int main(){
-    for(unsigned kind=0;kind<3;++kind){run(kind,false);run(kind,true);run(kind,false,1);run(kind,false,2);run(kind,false,3);run(kind,true,3);run(kind,false,4);run(kind,true,4);run(kind,false,0,false,true);run(kind,true,0,false,true);run(kind,false,0,false,false,true);run(kind,false,0,false,false,false,1);run(kind,true,0,false,false,false,1);run(kind,false,0,false,false,false,2);}
-    run(0,true,0,true);
+static void require_request_await_attribution(){
+    auto* file=std::tmpfile();VJ_TEST_REQUIRE(file);
+    ComponentCostProfile profile(file,profile_clock);
+    run(0,false,0,false,false,false,0,&profile,42);
+    profile.close();
+    VJ_TEST_REQUIRE(std::fseek(file,0,SEEK_SET)==0);
+    std::string output;char buffer[1024];
+    while(const auto count=std::fread(buffer,1,sizeof(buffer),file))output.append(buffer,count);
+    VJ_TEST_REQUIRE(!std::ferror(file));
+    const auto request=output.find("\"request\":42,");VJ_TEST_REQUIRE(request!=std::string::npos);
+    const auto suspended=output.find("\"schedulerAwaitSuspendedNs\":",request);
+    VJ_TEST_REQUIRE(suspended!=std::string::npos);
+    unsigned long long elapsed=0,count=0;
+    VJ_TEST_REQUIRE(std::sscanf(output.c_str()+suspended,
+        "\"schedulerAwaitSuspendedNs\":%llu,\"schedulerAwaitSuspensionCount\":%llu",
+        &elapsed,&count)==2);
+    VJ_TEST_REQUIRE(count==1);
+    VJ_TEST_REQUIRE(std::fclose(file)==0);
+}
+
+int main(int argc,char** argv){
+    vj::test::IsolatedModuleRunner modules;
+    const int configured=modules.configure(argc,argv,"component scheduler await");
+    if(configured!=0)return configured;
+    constexpr const char* cases[]={"deferred_fulfill","immediate_fulfill","deferred_reject",
+        "deferred_cancel","deferred_cancel_replacement","immediate_cancel_replacement",
+        "deferred_cancel_after_notification","immediate_cancel_after_notification",
+        "deferred_issue_oom","immediate_issue_oom","deferred_resume_oom",
+        "deferred_shutdown","immediate_shutdown","shutdown_before_start"};
+    for(unsigned kind=0;kind<3;++kind){
+        const auto register_case=[&](const char* name,auto test){
+            std::string module="kind_"+std::to_string(kind)+"_"+name;
+            modules.run(module,[=]{test();});
+        };
+        register_case(cases[0],[=]{run(kind,false);});
+        register_case(cases[1],[=]{run(kind,true);});
+        register_case(cases[2],[=]{run(kind,false,1);});
+        register_case(cases[3],[=]{run(kind,false,2);});
+        register_case(cases[4],[=]{run(kind,false,3);});
+        register_case(cases[5],[=]{run(kind,true,3);});
+        register_case(cases[6],[=]{run(kind,false,4);});
+        register_case(cases[7],[=]{run(kind,true,4);});
+        register_case(cases[8],[=]{run(kind,false,0,false,true);});
+        register_case(cases[9],[=]{run(kind,true,0,false,true);});
+        register_case(cases[10],[=]{run(kind,false,0,false,false,true);});
+        register_case(cases[11],[=]{run(kind,false,0,false,false,false,1);});
+        register_case(cases[12],[=]{run(kind,true,0,false,false,false,1);});
+        register_case(cases[13],[=]{run(kind,false,0,false,false,false,2);});
+    }
+    modules.run("repeated_await_then_cancel",[]{run(0,true,0,true);});
+    modules.run("request_await_to_ready_attribution",require_request_await_attribution);
+    return modules.finish();
 }

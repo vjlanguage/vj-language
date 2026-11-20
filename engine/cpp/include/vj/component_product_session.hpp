@@ -176,6 +176,7 @@ class ComponentProductSession final {
                 phase_=Phase::Faulted;return {};
             }
             http_loop_=std::make_unique<HostLoop>();
+            runtime_->attach_candidate_completion_loop(http_loop_.get());
             http_=ComponentHttpJobCoordinator::create(generations_,*http_loop_,error);
             if(!http_ || !error.empty() || !http_->start(function,error)){
                 if(error.empty())error=http_->failure();
@@ -234,7 +235,10 @@ class ComponentProductSession final {
 public:
     ComponentProductSession(const ComponentProductSession&)=delete;
     ComponentProductSession& operator=(const ComponentProductSession&)=delete;
-    ~ComponentProductSession(){if(thread_!=std::this_thread::get_id() || busy_)std::terminate();}
+    ~ComponentProductSession(){
+        if(thread_!=std::this_thread::get_id() || busy_)std::terminate();
+        runtime_->attach_candidate_completion_loop(nullptr);
+    }
     static std::unique_ptr<ComponentProductSession> create(std::shared_ptr<const CheckedComponentProgram> program,
         std::uint32_t entries,std::uint32_t words,std::string& error,SqliteStorageConfig storage={},std::FILE* output=stdout,std::string_view entry_path={},
         VjCppStartupTraceEventFn trace=nullptr,void* trace_context=nullptr,bool aot=false,
@@ -264,6 +268,7 @@ public:
         runtime_->stop_candidate_work();
         if(http_ && !http_->close(error)){phase_=Phase::Faulted;return false;}
         if(!runtime_->scheduler().shutdown(error)){phase_=Phase::Faulted;return false;}
+        runtime_->attach_candidate_completion_loop(nullptr);
         http_.reset();http_loop_.reset();phase_=Phase::Closed;return true;
     }
     const std::shared_ptr<ComponentJobRuntime>& runtime() const noexcept { return runtime_; }

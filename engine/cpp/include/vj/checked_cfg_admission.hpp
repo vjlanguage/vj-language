@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <memory_resource>
 #include "vj/startup_trace_event.h"
 
 namespace vj::engine::cpp {
@@ -22,15 +23,17 @@ namespace vj::engine::cpp {
 // checked before returning. Program-wide signatures,
 // host authority and literal/layout relocation require their own
 // program admission checks; this function alone cannot authorize execution.
+template<class ValueAllocator>
 [[nodiscard]] inline std::optional<Function> admit_cfg_function(
     const VjCppScalarCfgFunctionView* view,
     std::string& error,
-    std::vector<ScalarType>& value_types,
+    std::vector<ScalarType, ValueAllocator>& value_types,
     bool allow_strings = false,
     const VjCppScalarCfgCapture* capture_table = nullptr,
     std::uint32_t capture_count = 0,
     bool allow_closures = false,
-    VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr) {
+    VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr,
+    std::shared_ptr<ComponentCandidateMemory> candidate_memory = {}) {
     using Clock = std::chrono::steady_clock;
     const auto emit = [&](const char* phase, const auto started) noexcept {
         // CFG admission runs once per deserialized body in long-lived
@@ -71,11 +74,19 @@ namespace vj::engine::cpp {
         .entry_block = view->entry_block,
         .result_type = static_cast<ScalarType>(view->result_type),
         .asynchronous = view->asynchronous != 0,
-        .parameters = {}, .captures = {}, .blocks = {}, .value_types = {}, .local_types = {},
+        .parameters = Function::CandidateVector<Parameter>{ComponentCandidateAllocator<Parameter>{candidate_memory}},
+        .captures = Function::CandidateVector<CaptureLayout>{ComponentCandidateAllocator<CaptureLayout>{candidate_memory}},
+        .blocks = Function::CandidateVector<CfgBlock>{ComponentCandidateAllocator<CfgBlock>{candidate_memory}},
+        .value_types = Function::CandidateVector<ScalarType>{ComponentCandidateAllocator<ScalarType>{candidate_memory}},
+        .local_types = Function::CandidateVector<std::optional<ScalarType>>{
+            ComponentCandidateAllocator<std::optional<ScalarType>>{candidate_memory}},
     };
     function.parameters.reserve(view->parameter_count);
-    value_types.resize(view->value_count);
-    std::vector<bool> defined(view->value_count, false);
+    value_types.assign(view->value_count, ScalarType::Void);
+    auto* scratch = candidate_memory
+        ? static_cast<std::pmr::memory_resource*>(candidate_memory.get())
+        : std::pmr::get_default_resource();
+    std::pmr::vector<std::uint8_t> defined(view->value_count, 0, scratch);
     for (std::uint32_t index = 0; index < view->parameter_count; ++index) {
         const auto& parameter = view->parameters[index];
         if ((allow_strings
@@ -98,7 +109,8 @@ namespace vj::engine::cpp {
     }
 
     if (lazy_declaration) {
-        std::vector<std::optional<ScalarType>> local_types(view->local_count);
+        Function::CandidateVector<std::optional<ScalarType>> local_types(view->local_count,
+            std::nullopt, ComponentCandidateAllocator<std::optional<ScalarType>>{candidate_memory});
         for (const auto& parameter : function.parameters) {
             if (parameter.local_slot >= local_types.size() ||
                 (local_types[parameter.local_slot].has_value() &&
@@ -108,19 +120,22 @@ namespace vj::engine::cpp {
             }
             local_types[parameter.local_slot] = parameter.type;
         }
-        function.local_types = std::move(local_types);
+        function.local_types.assign(std::make_move_iterator(local_types.begin()),
+            std::make_move_iterator(local_types.end()));
         function.body_materialized = false;
         return function;
     }
 
     auto topology = CheckedCfgTopology::build(
-        std::span<const VjCppScalarCfgBlock>(view->blocks, view->block_count), view->entry_block, error);
+        std::span<const VjCppScalarCfgBlock>(view->blocks, view->block_count), view->entry_block, error,
+        candidate_memory);
     if (!topology) return std::nullopt;
     // Cleanup bodies are lowered into the same checked function table but
     // have a void joined-return boundary.  Mark their admitted CFG regions so
     // artifact re-admission does not apply the enclosing function's result
     // type to a cleanup-only return block.
-    std::vector<bool> cleanup_blocks(topology->size(), false);
+    std::vector<std::uint8_t, ComponentCandidateAllocator<std::uint8_t>> cleanup_blocks(
+        topology->size(), 0, ComponentCandidateAllocator<std::uint8_t>{candidate_memory});
     if (view->cleanup_regions) {
         for (std::uint32_t region_index = 0; region_index < view->cleanup_region_count; ++region_index) {
             const auto& region = view->cleanup_regions[region_index];
@@ -129,7 +144,9 @@ namespace vj::engine::cpp {
                 error = "typed-slot CFG cleanup region identity or body block is invalid";
                 return std::nullopt;
             }
-            std::vector<std::uint32_t> pending{region.body_block};
+            std::vector<std::uint32_t, ComponentCandidateAllocator<std::uint32_t>> pending{
+                ComponentCandidateAllocator<std::uint32_t>{candidate_memory}};
+            pending.push_back(region.body_block);
             while (!pending.empty()) {
                 const auto block_id = pending.back();
                 pending.pop_back();
@@ -150,7 +167,8 @@ namespace vj::engine::cpp {
         }
         CfgBlock copy{
             .id = block.id,
-            .instructions = {},
+            .instructions = CfgBlock::CandidateVector<Instruction>{
+                ComponentCandidateAllocator<Instruction>{candidate_memory}},
             .terminator = {
                 .kind = static_cast<TerminatorKind>(block.terminator.kind),
                 .value = block.terminator.value,
@@ -235,7 +253,12 @@ namespace vj::engine::cpp {
                 .source_module_index = instruction.source_module_index,
                 .source_start = instruction.source_start,
                 .source_end = instruction.source_end,
-                .call_arguments = {}, .captures = {}, .incoming = {},
+                .call_arguments = Instruction::CandidateVector<std::uint32_t>{
+                    ComponentCandidateAllocator<std::uint32_t>{candidate_memory}},
+                .captures = Instruction::CandidateVector<CaptureSource>{
+                    ComponentCandidateAllocator<CaptureSource>{candidate_memory}},
+                .incoming = Instruction::CandidateVector<PhiInput>{
+                    ComponentCandidateAllocator<PhiInput>{candidate_memory}},
             };
             item.call_arguments.reserve(instruction.call_argument_count);
             item.incoming.reserve(instruction.phi_input_count);
@@ -291,7 +314,8 @@ namespace vj::engine::cpp {
         return std::nullopt;
     }
 
-    std::vector<std::optional<ScalarType>> local_types(function.local_count);
+    Function::CandidateVector<std::optional<ScalarType>> local_types(function.local_count,
+        std::nullopt, ComponentCandidateAllocator<std::optional<ScalarType>>{candidate_memory});
     for (const auto& parameter : function.parameters) {
         if (parameter.local_slot >= local_types.size()) {
             continue;
@@ -326,7 +350,8 @@ namespace vj::engine::cpp {
         return std::nullopt;
     }
 
-    std::vector<std::uint32_t> phi_seen;
+    Function::CandidateVector<std::uint32_t> phi_seen{
+        ComponentCandidateAllocator<std::uint32_t>{candidate_memory}};
     std::uint32_t phi_epoch = 0;
     for (const auto& block : function.blocks) {
         bool ordinary_instruction_seen = false;
@@ -530,10 +555,11 @@ namespace vj::engine::cpp {
     }
     emit("cpp.admission.cfg-copy-validate", phase_started);
     phase_started = trace ? Clock::now() : Clock::time_point{};
-    if (!validate_cfg_dominance(function, *topology, error)) return std::nullopt;
-    if (!validate_aggregate_borrows(function, error)) return std::nullopt;
+    if (!validate_cfg_dominance(function, *topology, error, scratch)) return std::nullopt;
+    if (!validate_aggregate_borrows(function, error, scratch)) return std::nullopt;
     emit("cpp.admission.cfg-dominance-borrow", phase_started);
-    function.local_types = std::move(local_types);
+    function.local_types.assign(std::make_move_iterator(local_types.begin()),
+        std::make_move_iterator(local_types.end()));
     // A non-lazy CFG has passed complete structural admission and owns its
     // executable body.  Persist this fact in the certificate so artifact
     // restore can distinguish a complete body from a deferred declaration.

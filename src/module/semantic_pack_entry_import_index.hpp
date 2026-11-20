@@ -1,10 +1,12 @@
 #pragma once
 
 #include <filesystem>
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 template <class AddDirectPath>
@@ -49,6 +51,8 @@ std::unordered_map<std::string, std::string> semantic_pack_entry_import_index(
         requested_siblings.emplace(import_path.substr(2));
     }
 
+    if (requested_siblings.empty()) return {};
+
     std::unordered_map<std::string, std::string> sibling_paths;
     sibling_paths.reserve(requested_siblings.size());
     for (const auto& module : modules) {
@@ -77,4 +81,124 @@ std::unordered_map<std::string, std::string> semantic_pack_entry_import_index(
                              sibling->second);
     }
     return direct_paths;
+}
+
+struct SemanticPackEntrySelectionIndexes {
+    std::unordered_map<std::string, std::string> identity_paths;
+    std::unordered_map<std::string, std::size_t> modules_by_path;
+    std::unordered_map<std::string, std::string> direct_paths;
+    bool valid = true;
+};
+
+template <class ModuleRange, class ModulePath, class ModuleIdentity,
+          class AddIdentityAliases>
+SemanticPackEntrySelectionIndexes semantic_pack_build_entry_selection_indexes(
+    std::string_view entry_path, const ModuleRange& modules,
+    const std::vector<std::string>& entry_imports, ModulePath module_path,
+    ModuleIdentity module_identity, AddIdentityAliases&& add_identity_aliases,
+    bool authenticate_modules) {
+    SemanticPackEntrySelectionIndexes indexes;
+    if (entry_imports.empty() && !authenticate_modules) return indexes;
+
+    std::unordered_set<std::string> requested_siblings;
+    requested_siblings.reserve(entry_imports.size());
+    for (const std::string& import_path : entry_imports) {
+        if (import_path.size() <= 2 || import_path.compare(0, 2, "./") != 0 ||
+            import_path.find('/', 2) != std::string::npos ||
+            (import_path.size() >= 3 &&
+             import_path.compare(import_path.size() - 3, 3, ".vj") == 0))
+            continue;
+        requested_siblings.emplace(import_path.substr(2));
+    }
+
+    const bool build_selection_indexes = !entry_imports.empty();
+    if (build_selection_indexes) indexes.modules_by_path.reserve(modules.size());
+    if (authenticate_modules) indexes.identity_paths.reserve(modules.size());
+    std::unordered_set<std::string> authenticated_paths;
+    if (authenticate_modules && !build_selection_indexes)
+        authenticated_paths.reserve(modules.size());
+    std::size_t module_index = 0;
+    const std::filesystem::path entry_parent = std::filesystem::path(entry_path).parent_path();
+    const std::string project_namespace = entry_parent.filename().string();
+    indexes.direct_paths.reserve(modules.size() * 2);
+    auto insert_direct_path = [&](const std::string& key, const std::string& path) {
+        if (key.empty() || path.empty()) return;
+        const auto found = indexes.direct_paths.find(key);
+        if (found == indexes.direct_paths.end()) {
+            indexes.direct_paths.emplace(key, path);
+        } else if (found->second != path) {
+            found->second.clear();
+        }
+    };
+    auto add_requested_identity_alias = insert_direct_path;
+
+    std::unordered_map<std::string, std::string> sibling_paths;
+    sibling_paths.reserve(requested_siblings.size());
+    for (const auto& module : modules) {
+        const std::string& resolved_path = module_path(module);
+        if (build_selection_indexes) {
+            const bool path_inserted = indexes.modules_by_path.emplace(
+                resolved_path, module_index).second;
+            if (authenticate_modules && !path_inserted) {
+                indexes.valid = false;
+                return indexes;
+            }
+        } else if (authenticate_modules &&
+                   !authenticated_paths.emplace(resolved_path).second) {
+            indexes.valid = false;
+            return indexes;
+        }
+        if (authenticate_modules &&
+            !indexes.identity_paths.emplace(module_identity(module), resolved_path).second) {
+            indexes.valid = false;
+            return indexes;
+        }
+        ++module_index;
+        if (entry_imports.empty()) continue;
+        add_identity_aliases(module, project_namespace, add_requested_identity_alias);
+        if (requested_siblings.empty()) continue;
+        const std::filesystem::path path(resolved_path);
+        if (path.parent_path() != entry_parent) continue;
+        std::string name = path.filename().string();
+        if (name.size() >= 3 && name.compare(name.size() - 3, 3, ".vj") == 0)
+            name.resize(name.size() - 3);
+        if (name.empty() || !requested_siblings.contains(name)) continue;
+        const auto [found, inserted] = sibling_paths.emplace(std::move(name), resolved_path);
+        if (!inserted && found->second != resolved_path) found->second.clear();
+    }
+
+    for (const std::string& import_path : entry_imports) {
+        if (import_path.size() <= 2 || import_path.compare(0, 2, "./") != 0 ||
+            import_path.find('/', 2) != std::string::npos ||
+            (import_path.size() >= 3 &&
+             import_path.compare(import_path.size() - 3, 3, ".vj") == 0))
+            continue;
+        const auto sibling = sibling_paths.find(import_path.substr(2));
+        if (sibling == sibling_paths.end()) continue;
+        insert_direct_path("rel:" + std::string(entry_path) + "|" + import_path,
+                           sibling->second);
+    }
+    return indexes;
+}
+
+template <class ModuleRange, class ModulePath, class AddIdentityAliases>
+SemanticPackEntrySelectionIndexes semantic_pack_entry_selection_indexes(
+    std::string_view entry_path, const ModuleRange& modules,
+    const std::vector<std::string>& entry_imports, ModulePath module_path,
+    AddIdentityAliases&& add_identity_aliases) {
+    return semantic_pack_build_entry_selection_indexes(
+        entry_path, modules, entry_imports, module_path,
+        [](const auto&) -> std::string_view { return {}; },
+        std::forward<AddIdentityAliases>(add_identity_aliases), false);
+}
+
+template <class ModuleRange, class ModulePath, class ModuleIdentity,
+          class AddIdentityAliases>
+SemanticPackEntrySelectionIndexes semantic_pack_authenticated_entry_selection_indexes(
+    std::string_view entry_path, const ModuleRange& modules,
+    const std::vector<std::string>& entry_imports, ModulePath module_path,
+    ModuleIdentity module_identity, AddIdentityAliases&& add_identity_aliases) {
+    return semantic_pack_build_entry_selection_indexes(
+        entry_path, modules, entry_imports, module_path, module_identity,
+        std::forward<AddIdentityAliases>(add_identity_aliases), true);
 }

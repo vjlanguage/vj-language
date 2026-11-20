@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <deque>
 #include <map>
+#include <memory_resource>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -15,13 +16,14 @@ namespace vj::engine::cpp {
 // Partition refinement on a deterministic element graph. Records are nominal
 // terminals; array extents and nullable edges are observable labels. Reverse
 // edges and the smaller-splitter rule avoid repeated whole-graph rescanning.
-inline std::vector<std::uint32_t> canonical_array_nodes(const CheckedTypeGraph& graph) {
+inline std::pmr::vector<std::uint32_t> canonical_array_nodes(const CheckedTypeGraph& graph,
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource()) {
     const auto nodes = graph.nodes();
     using Label = std::tuple<IRTypeKind, std::size_t, bool, bool>;
-    std::map<Label, std::uint32_t> initial;
-    std::vector<std::vector<std::uint32_t>> groups;
-    std::vector<std::vector<std::uint32_t>> predecessors(nodes.size());
-    std::vector<std::uint32_t> group_of(nodes.size()), position(nodes.size());
+    std::pmr::map<Label, std::uint32_t> initial{scratch};
+    std::pmr::vector<std::pmr::vector<std::uint32_t>> groups{scratch};
+    std::pmr::vector<std::pmr::vector<std::uint32_t>> predecessors(nodes.size(), scratch);
+    std::pmr::vector<std::uint32_t> group_of(nodes.size(), scratch), position(nodes.size(), scratch);
     for (std::size_t offset = 0; offset < nodes.size(); ++offset) {
         const auto index = static_cast<std::uint32_t>(offset);
         const auto& node = nodes[index];
@@ -53,8 +55,8 @@ inline std::vector<std::uint32_t> canonical_array_nodes(const CheckedTypeGraph& 
         position[index] = static_cast<std::uint32_t>(groups[group].size());
         groups[group].push_back(index);
     }
-    std::deque<std::uint32_t> work;
-    std::vector<bool> queued(groups.size(), true);
+    std::pmr::deque<std::uint32_t> work{scratch};
+    std::pmr::vector<bool> queued(groups.size(), true, scratch);
     for (std::size_t group = 0; group < groups.size(); ++group)
         work.push_back(static_cast<std::uint32_t>(group));
     const auto enqueue = [&](std::uint32_t group) {
@@ -64,7 +66,7 @@ inline std::vector<std::uint32_t> canonical_array_nodes(const CheckedTypeGraph& 
         const auto splitter = work.front();
         work.pop_front();
         queued[splitter] = false;
-        std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> affected;
+        std::pmr::unordered_map<std::uint32_t, std::pmr::vector<std::uint32_t>> affected{scratch};
         for (const auto state : groups[splitter])
             for (const auto source : predecessors[state]) affected[group_of[source]].push_back(source);
         for (auto& [old, members] : affected) {
@@ -86,7 +88,7 @@ inline std::vector<std::uint32_t> canonical_array_nodes(const CheckedTypeGraph& 
             else enqueue(groups[fresh].size() <= groups[old].size() ? fresh : old);
         }
     }
-    std::vector<std::uint32_t> representatives(nodes.size());
+    std::pmr::vector<std::uint32_t> representatives(nodes.size(), scratch);
     for (const auto& group : groups) {
         const auto first = *std::min_element(group.begin(), group.end());
         for (const auto node : group)

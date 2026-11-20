@@ -1,0 +1,15 @@
+import * as bytes from "std.bytes"
+
+func main() {
+    let payload = bytes.fromString("A")
+    if (let value = bytes.at(payload, 0)) {
+        assert(value == 65, "present optional binding")
+    } else {
+        assert(false, "present optional took the absent branch")
+    }
+    if (let value = bytes.at(payload, 1)) {
+        assert(false, "absent optional took the present branch")
+    } else {
+        assert(true, "absent optional binding")
+    }
+}

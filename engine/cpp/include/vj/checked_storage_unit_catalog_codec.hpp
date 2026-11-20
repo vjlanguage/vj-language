@@ -92,7 +92,7 @@ class CheckedStorageUnitCatalogCodec final {
         }
         if (graph && root) {
             const auto schedule=graph->schedule(*root,error);
-            if (!schedule || *schedule!=order.initializers) {
+            if (!schedule || !order.matches_initializers(std::span<const CheckedFunctionId>{*schedule})) {
                 if (error.empty()) error="complete unit catalog schedule differs from its graph";
                 return false;
             }

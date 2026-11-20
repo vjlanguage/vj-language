@@ -326,11 +326,15 @@ public:
     }
 
     std::optional<Turn> pump(std::uint64_t quantum,std::string& error,
-                             bool native_already_drained=false){
+                             bool native_already_drained=false,
+                             bool(*host_wake_pending)(void*) noexcept=nullptr,
+                             void* host_wake_context=nullptr,
+                             const std::atomic<bool>* native_yield_signal=nullptr){
         error.clear();
         if(thread_!=std::this_thread::get_id() || busy_ || !quantum){
             error="job pump requires its idle owner thread and positive quantum";return std::nullopt;
         }
+        runtime_.service_candidate_work();
         struct Busy{bool& flag;explicit Busy(bool& value):flag(value){flag=true;}~Busy(){flag=false;}} guard(busy_);
         // Native services are producers owned by the same execution domain as
         // the scheduler. Drain them before consuming wake notifications so a
@@ -355,15 +359,21 @@ public:
                 if(!error.empty())error="notifications: "+error;
                 return std::nullopt;
             }
+            if(host_wake_pending && host_wake_pending(host_wake_context))
+                return Turn::Yielded;
             auto id=runtime_.scheduler().pop(error);if(!id){if(!error.empty())error="pop: "+error;return error.empty() ? std::optional{Turn::Complete} : std::nullopt;}
             for(;;){
                 ComponentCostProfile::Scope dispatch_scope(runtime_.cost_profile(), ComponentCostProfile::Phase::Dispatch);
                 ComponentCostProfile::FunctionTurn function_turn(runtime_.cost_profile());
                 if (runtime_.cost_profile())
                     function_turn.select(runtime_.scheduler().function_for_turn(*id));
-                const auto advance_started = std::chrono::steady_clock::now();
-                auto step=runtime_.scheduler().advance_with_effect(*id,quantum,effects,error);
-                if (vj::runtime::startup_trace_process_enabled()) {
+                const bool trace_advance = vj::runtime::startup_trace_process_enabled();
+                const auto advance_started = trace_advance
+                    ? std::chrono::steady_clock::now()
+                    : std::chrono::steady_clock::time_point{};
+                auto step=runtime_.scheduler().advance_with_effect(
+                    *id,quantum,effects,error,native_yield_signal);
+                if (trace_advance) {
                     vj::runtime::startup_trace_process_event(
                         "cpp.scheduler.advance",
                         std::chrono::duration<double, std::milli>(
@@ -399,7 +409,13 @@ public:
                     // disconnects and shutdown even when native quotas work.
                     return Turn::Yielded;
                 }
-                if(boundary.action==ComponentJobFrames::Action::Continue)continue;
+                if(boundary.action==ComponentJobFrames::Action::Continue){
+                    if(host_wake_pending && host_wake_pending(host_wake_context)){
+                        if(!runtime_.scheduler().yield_to_host(*id,error))return std::nullopt;
+                        return Turn::Yielded;
+                    }
+                    continue;
+                }
                 if(boundary.action==ComponentJobFrames::Action::Effect){
                     ComponentCostProfile::Scope boundary_scope(runtime_.cost_profile(), ComponentCostProfile::Phase::Boundary);
                     bool settled=false,retry=false;
@@ -407,6 +423,10 @@ public:
                     if(!effect_ok)return std::nullopt;
                     if(!error.empty())return std::nullopt;
                     if(settled)break;
+                    if(host_wake_pending && host_wake_pending(host_wake_context)){
+                        if(!runtime_.scheduler().yield_to_host(*id,error))return std::nullopt;
+                        return Turn::Yielded;
+                    }
                     continue;
                 }
                 if(boundary.action==ComponentJobFrames::Action::Return){

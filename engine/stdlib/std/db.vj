@@ -4,6 +4,7 @@ import {
     queryDatabaseSync,
     queryDatabaseOrNull,
     executeDatabaseOrNull,
+    executeDatabaseBatchOrNull,
     executeDatabaseTransactionOrNull,
     executeDatabase,
     closeDatabase,
@@ -52,6 +53,11 @@ export func executeOrNull(database: Database, sql: string, parameters: [SqlValue
 /// Close the pool and invalidate its capability after outstanding users finish.
 export func close(database: Database) -> Task<void> {
     return closeDatabase(database)
+}
+
+/// Execute a batch of bound write statements in one transaction. SQL failure rolls back the batch and returns null.
+export func executeBatchOrNull(database: Database, statements: [string], parameters: [[SqlValue]]) -> Task<int?> {
+    return executeDatabaseBatchOrNull(database, statements, parameters)
 }
 
 /// Begin an isolated transaction that owns one pool connection until completion.

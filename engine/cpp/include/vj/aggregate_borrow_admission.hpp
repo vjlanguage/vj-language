@@ -2,6 +2,7 @@
 #define VJ_CPP_AGGREGATE_BORROW_ADMISSION_HPP
 
 #include "vj/aggregate_admission.hpp"
+#include <memory_resource>
 
 namespace vj::engine::cpp {
 
@@ -32,13 +33,15 @@ namespace vj::engine::cpp {
 
 // Call only after ordinary CFG type/identity validation. This conservative
 // initial scope forbids mutable borrows across a CFG edge or publication.
-[[nodiscard]] inline bool validate_aggregate_borrows(const Function& function, std::string& error) {
+[[nodiscard]] inline bool validate_aggregate_borrows(const Function& function, std::string& error,
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource()) {
     bool has_borrows = false;
     for (const auto& block : function.blocks)
         for (const auto& op : block.instructions) has_borrows |= is_mutable_borrow(op);
     if (!has_borrows) return true;
     struct Origin { std::uint32_t block; std::size_t position, epoch; };
-    std::vector<std::optional<Origin>> origins(function.value_count);
+    std::pmr::vector<std::optional<Origin>> origins{scratch};
+    origins.resize(function.value_count);
     const auto fail = [&] {
         error = "checked aggregate borrow escapes its receiver scope";
         return false;

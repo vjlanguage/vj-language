@@ -10,6 +10,7 @@
 #include <future>
 #include <functional>
 #include <memory>
+#include <memory_resource>
 #include <mutex>
 #include <span>
 #include <string>
@@ -26,7 +27,9 @@ class CheckedComponentProgram;
 // literal or capture indices still refer to a temporary lowering pool.
 struct CheckedExecutableBodyResources final {
     std::shared_ptr<const CheckedProgramLiterals> literals;
-    std::shared_ptr<const std::vector<VjCppScalarCfgCapture>> captures;
+    using CandidateCaptures = std::vector<VjCppScalarCfgCapture,
+        ComponentCandidateAllocator<VjCppScalarCfgCapture>>;
+    std::shared_ptr<const CandidateCaptures> captures;
     std::shared_ptr<const std::vector<std::uint32_t>> capture_types;
     using CandidateCaptureTypeRoots = std::vector<std::uint32_t,
         ComponentCandidateAllocator<std::uint32_t>>;
@@ -88,13 +91,19 @@ public:
         CheckedExecutableBodyResources resources;
         [[nodiscard]] bool succeeded() const noexcept { return body != nullptr && error.empty(); }
     };
-    using Lowerer = std::function<Result(const CheckedBodyRequest&)>;
+    using Lowerer = ComponentCandidateFunction<Result(const CheckedBodyRequest&)>;
 
     // Shared settlement contract for authenticated packages and direct sources.
     struct LoweringJob final {
         std::promise<Result> promise;
-        std::shared_future<Result> result = promise.get_future().share();
+        std::shared_future<Result> result;
         std::uint64_t epoch = 0;
+
+        LoweringJob()
+            : LoweringJob(std::shared_ptr<ComponentCandidateMemory>{}) {}
+        explicit LoweringJob(std::shared_ptr<ComponentCandidateMemory> memory)
+            : promise(std::allocator_arg, ComponentCandidateAllocator<std::byte>{std::move(memory)}),
+              result(promise.get_future().share()) {}
 
         template<class Lower>
         static Result lower(Lower&& invoke) {
@@ -124,11 +133,13 @@ private:
         std::array<std::uint8_t, 32> fingerprint{};
         std::uint64_t epoch = 0;
     };
+    std::shared_ptr<ComponentCandidateMemory> memory_owner_;
+    std::pmr::memory_resource* resource_ = std::pmr::get_default_resource();
     mutable std::mutex mutex_;
-    std::unordered_map<CheckedPackageId, Generation, CheckedPackageIdHash> generations_;
-    std::unordered_map<CheckedBodyRequest, std::shared_ptr<LoweringJob>, CheckedBodyRequestHash> jobs_;
-    std::unordered_map<CheckedFunctionId, PublishedBody, CheckedFunctionIdHash> published_;
-    std::unordered_map<CheckedFunctionId, Lowerer, CheckedFunctionIdHash> lowerers_;
+    std::pmr::unordered_map<CheckedPackageId, Generation, CheckedPackageIdHash> generations_;
+    std::pmr::unordered_map<CheckedBodyRequest, std::shared_ptr<LoweringJob>, CheckedBodyRequestHash> jobs_;
+    std::pmr::unordered_map<CheckedFunctionId, PublishedBody, CheckedFunctionIdHash> published_;
+    std::pmr::unordered_map<CheckedFunctionId, Lowerer, CheckedFunctionIdHash> lowerers_;
     std::uint64_t next_epoch_ = 0;
 
 
@@ -142,7 +153,13 @@ private:
     }
 
 public:
-    CheckedExecutableBodyJobRegistry() = default;
+    CheckedExecutableBodyJobRegistry()
+        : CheckedExecutableBodyJobRegistry(std::shared_ptr<ComponentCandidateMemory>{}) {}
+    explicit CheckedExecutableBodyJobRegistry(std::shared_ptr<ComponentCandidateMemory> memory)
+        : memory_owner_(std::move(memory)),
+          resource_(memory_owner_ ? static_cast<std::pmr::memory_resource*>(memory_owner_.get())
+                                  : std::pmr::get_default_resource()),
+          generations_(resource_), jobs_(resource_), published_(resource_), lowerers_(resource_) {}
     CheckedExecutableBodyJobRegistry(const CheckedExecutableBodyJobRegistry&) = delete;
     CheckedExecutableBodyJobRegistry& operator=(const CheckedExecutableBodyJobRegistry&) = delete;
 
@@ -269,6 +286,15 @@ public:
         return true;
     }
 
+    template<class Callable>
+        requires (!std::is_same_v<std::remove_cvref_t<Callable>, Lowerer>)
+    bool register_lowerer(const CheckedFunctionId& function,
+                          const std::array<std::uint8_t, 32>& generation,
+                          Callable&& lower, std::string& error) {
+        return register_lowerer(function, generation,
+            Lowerer{memory_owner_, std::forward<Callable>(lower)}, error);
+    }
+
     [[nodiscard]] Result request(const CheckedBodyRequest& request) {
         Lowerer lower;
         {
@@ -302,7 +328,7 @@ public:
                 return Result{found->second.body, {}, false, found->second.resources};
             if (const auto found = jobs_.find(request); found != jobs_.end()) job = found->second;
             else {
-                job = std::make_shared<LoweringJob>();
+                job = component_candidate_make_shared<LoweringJob>(memory_owner_, memory_owner_);
                 job->epoch = epoch;
                 jobs_.emplace(request, job);
                 owner = true;

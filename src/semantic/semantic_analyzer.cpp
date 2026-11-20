@@ -4988,9 +4988,11 @@ static bool semantic_admit_package_indexed_owners(SemanticAnalyzer* analyzer) {
                     static_cast<uint32_t>(import_declaration->location.column));
                 return false;
             }
-            const char* link_name = declaration->name.c_str();
+            const auto& declarations = analyzer->package_session->declarations();
+            const auto& defining_declaration = declarations[declaration->id];
+            const char* link_name = defining_declaration.name.c_str();
             const VJModuleSymbol* module_symbol = module_get_symbol(
-                owner, link_name, declaration->name.size());
+                owner, link_name, defining_declaration.name.size());
             const Symbol* owner_symbol = module_symbol && module_symbol->is_function
                 ? semantic_imported_function_definition(owner,module_symbol->declaration,link_name)
                 : module_symbol && owner->semantic_symbol_table

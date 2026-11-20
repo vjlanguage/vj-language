@@ -4,6 +4,7 @@
 #include "vj/checked_type_graph.hpp"
 #include "vj/canonical_array_nodes.hpp"
 #include "vj/value_store.hpp"
+#include "vj/component_candidate_allocator.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -20,15 +21,17 @@ namespace vj::engine::cpp {
 class CheckedAggregateLayoutPlan final {
 public:
     [[nodiscard]] static std::optional<CheckedAggregateLayoutPlan> capture(
-        const CheckedTypeGraph& graph, std::string& error) {
+        const CheckedTypeGraph& graph, std::string& error,
+        std::shared_ptr<ComponentCandidateMemory> memory = {}) {
         error.clear();
         try {
-            CheckedAggregateLayoutPlan result;
+            CheckedAggregateLayoutPlan result{std::move(memory)};
             const auto nodes = graph.nodes();
             if (std::none_of(nodes.begin(), nodes.end(), [](const auto& node) {
                     return node.kind == IR_TYPE_STRUCT || node.kind == IR_TYPE_ARRAY;
                 })) return result;
-            const auto representatives = canonical_array_nodes(graph);
+            const auto representatives = canonical_array_nodes(graph,
+                result.memory_owner_ ? result.memory_owner_.get() : std::pmr::get_default_resource());
             result.layouts_.resize(nodes.size());
             std::size_t next = 0;
             for (std::size_t index = 0; index < nodes.size(); ++index) {
@@ -44,15 +47,18 @@ public:
             for (std::size_t index = 0; index < nodes.size(); ++index)
                 if (nodes[index].kind == IR_TYPE_ARRAY || nodes[index].kind == IR_TYPE_STRUCT)
                     result.layouts_[index] = result.layouts_[representatives[index]];
-            std::vector<AggregateLayout> descriptors;
+            std::vector<AggregateLayout, ComponentCandidateAllocator<AggregateLayout>> descriptors{
+                ComponentCandidateAllocator<AggregateLayout>{result.memory_owner_}};
             descriptors.reserve(next);
             for (std::size_t index = 0; index < nodes.size(); ++index) {
                 const auto& node = nodes[index];
                 if (node.kind != IR_TYPE_STRUCT && node.kind != IR_TYPE_ARRAY) continue;
                 if (representatives[index] != index) continue;
-                std::vector<ValueType> fields;
+                std::vector<ValueType, ComponentCandidateAllocator<ValueType>> fields{
+                    ComponentCandidateAllocator<ValueType>{result.memory_owner_}};
                 fields.reserve(node.children.size());
-                std::vector<VariantAlternative> alternatives;
+                std::vector<VariantAlternative, ComponentCandidateAllocator<VariantAlternative>> alternatives{
+                    ComponentCandidateAllocator<VariantAlternative>{result.memory_owner_}};
                 for (std::size_t edge_index=0; edge_index<node.children.size(); ++edge_index) {
                     auto child = node.children[edge_index];
                     if (node.is_variant && nodes[child].kind == IR_TYPE_VOID) {
@@ -147,10 +153,17 @@ public:
 
     [[nodiscard]] std::span<const AggregateLayout> descriptors() const noexcept { return descriptors_; }
     [[nodiscard]] std::span<const std::uint32_t> identities() const noexcept { return layouts_; }
+    CheckedAggregateLayoutPlan() = default;
+    explicit CheckedAggregateLayoutPlan(std::shared_ptr<ComponentCandidateMemory> memory)
+        : memory_owner_(std::move(memory)),
+          layouts_(ComponentCandidateAllocator<std::uint32_t>{memory_owner_}),
+          layout_nodes_(ComponentCandidateAllocator<std::uint32_t>{memory_owner_}),
+          descriptors_(ComponentCandidateAllocator<AggregateLayout>{memory_owner_}) {}
 private:
-    std::vector<std::uint32_t> layouts_;
-    std::vector<std::uint32_t> layout_nodes_;
-    std::vector<AggregateLayout> descriptors_;
+    std::shared_ptr<ComponentCandidateMemory> memory_owner_;
+    std::vector<std::uint32_t, ComponentCandidateAllocator<std::uint32_t>> layouts_;
+    std::vector<std::uint32_t, ComponentCandidateAllocator<std::uint32_t>> layout_nodes_;
+    std::vector<AggregateLayout, ComponentCandidateAllocator<AggregateLayout>> descriptors_;
 };
 
 // Runtime-owned registration of a compilation layout plan. Existing store layouts

@@ -537,9 +537,10 @@ inline bool checked_region_inline_call(
 
 inline std::size_t fold_checked_region_inlines(std::span<CheckedFunctionTables> functions,
                                                CheckedRegionInlineStats* stats = nullptr,
-                                               std::span<const std::vector<std::uint8_t>> shared_locals = {},
+                                               std::span<const std::span<const std::uint8_t>> shared_locals = {},
                                                const std::function<bool()>& cancelled = {},
-                                               std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) {
+                                               std::pmr::memory_resource* scratch = std::pmr::new_delete_resource(),
+                                               std::span<std::uint8_t> rewritten_callers = {}) {
     constexpr std::size_t kMaximumCallerInstructions = 4096;
     constexpr std::size_t kMaximumRewriteRounds = 64;
     std::pmr::vector<std::optional<CheckedRegionInlinePlan>> plans{scratch};
@@ -680,6 +681,7 @@ inline std::size_t fold_checked_region_inlines(std::span<CheckedFunctionTables> 
                     // no later caller clones block or return indices from the
                     // pre-rewrite body.
                     plans[caller_index] = checked_region_inline_plan(caller, shared, scratch);
+                    if (caller_index < rewritten_callers.size()) rewritten_callers[caller_index] = 1;
                     ++changed; if (stats) ++stats->rewrites; round_changed = true; break;
                 }
                 if (stats) {

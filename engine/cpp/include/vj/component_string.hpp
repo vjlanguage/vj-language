@@ -136,6 +136,11 @@ public:
         }return true;
     }
 private:
+    static bool unchanged_ascii_lowercase(std::string_view text) noexcept {
+        for (const unsigned char byte : text)
+            if (byte >= 0x80 || (byte >= 'A' && byte <= 'Z')) return false;
+        return true;
+    }
     template<class Consumer>
     static bool each_split_part(const ComponentHeap::StringView& input,std::string_view delimiter,Consumer&& consume){
         if(delimiter.empty())return input.each_scalar(consume);
@@ -149,6 +154,12 @@ private:
     static std::optional<std::size_t> allocation_entries(ComponentHeap& heap,VJCompilerHostIdentity identity,
         std::span<const std::span<const std::uint64_t>> arguments,std::uint32_t result_word,std::string& error){
         if(!allocates(identity))return 0;
+        if(identity==VJCompilerHostIdentity::StringHostToLower){
+            if(arguments.size()!=1 || arguments[0].size()!=1){error="String lowercase requires one String";return {};}
+            const auto input=heap.string_info({VJ_VALUE_HEAP_HANDLE,heap.arena_id(),arguments[0][0]},error);
+            if(!input)return {};
+            return unchanged_ascii_lowercase(input->text())?0:1;
+        }
         // Concat-parts borrows the existing array elements and publishes only
         // the final joined String; its temporary views/vector do not consume
         // managed heap entries.
@@ -215,7 +226,10 @@ private:
         case I::StringCompare:{const auto compared=text.compare(views[1]->text());return scalar(std::bit_cast<std::uint64_t>(std::int64_t(compared<0?-1:compared>0?1:0)));}
         case I::StringConcat:case I::StringHostConcat:{std::string joined(text);joined.append(views[1]->text());return publish(joined);}
         case I::StringHostTrim:return publish(unicode_trim_space(text));
-        case I::StringHostToLower:case I::StringHostToUpper:return publish(unicode_simple_case(text,identity==I::StringHostToUpper));
+        case I::StringHostToLower:
+            if(unchanged_ascii_lowercase(text)){output=arguments[0][0];return true;}
+            return publish(unicode_simple_case(text,false));
+        case I::StringHostToUpper:return publish(unicode_simple_case(text,true));
         case I::StringHostContains:return scalar(text.find(views[1]->text())!=std::string_view::npos);
         case I::StringHostStartsWith:return scalar(text.starts_with(views[1]->text()));
         case I::StringHostEndsWith:return scalar(text.ends_with(views[1]->text()));
@@ -236,8 +250,18 @@ private:
         }
         case I::StringHostAllAsciiIn:{
             const auto allowed = views[1]->text();
+            if (text.size() < 32) {
+                for (const unsigned char byte : text)
+                    if (byte >= 0x80 || allowed.find(static_cast<char>(byte)) == std::string_view::npos)
+                        return scalar(false);
+                return scalar(true);
+            }
+            std::array<std::uint64_t, 2> allowed_ascii{};
+            for (const unsigned char byte : allowed)
+                if (byte < 0x80) allowed_ascii[byte >> 6] |= std::uint64_t{1} << (byte & 63);
             for (const unsigned char byte : text)
-                if (byte >= 0x80 || allowed.find(static_cast<char>(byte)) == std::string_view::npos)
+                if (byte >= 0x80 ||
+                    (allowed_ascii[byte >> 6] & (std::uint64_t{1} << (byte & 63))) == 0)
                     return scalar(false);
             return scalar(true);
         }

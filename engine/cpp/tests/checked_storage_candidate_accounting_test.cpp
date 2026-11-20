@@ -1,4 +1,8 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include "vj/checked_storage_unit_codec.hpp"
+#include "support/isolated_module_runner.hpp"
 #include <array>
 #include <cassert>
 #include <iostream>
@@ -8,11 +12,13 @@ using namespace vj::engine::cpp;
 static CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
     CheckedTypeNode value;
     value.kind = kind;
+    value.name = kind == IR_TYPE_I64 ? "Integer" : "Entry";
+    value.defining_module = "/package/main.vj";
     value.children.assign(children.begin(), children.end());
     return value;
 }
 
-int main() {
+static void candidate_storage_and_linked_metadata_accounting() {
     std::string error;
     auto graph = CheckedTypeGraph::admit_owned(
         {node(IR_TYPE_I64), node(IR_TYPE_FUNCTION, {0})}, {1}, error);
@@ -57,6 +63,16 @@ int main() {
     auto candidate = CheckedStorageUnit::create_candidate(unit_id, tables, {entry}, {}, {}, error, memory, {exported});
     assert(candidate && error.empty() && candidate->same_generation(*original));
     assert(candidate->candidate_metadata_uses_resource(memory.get()));
+    const auto& decoded_types = candidate->tables().checked_types_;
+    for (const auto& decoded_node : decoded_types.nodes()) {
+        assert(decoded_node.name.get_allocator().resource() == memory.get());
+        assert(decoded_node.defining_module.get_allocator().resource() == memory.get());
+        assert(decoded_node.children.get_allocator().resource() == memory.get());
+        assert(decoded_node.field_names.get_allocator().resource() == memory.get());
+        assert(decoded_node.nominal_arguments.get_allocator().resource() == memory.get());
+        assert(decoded_node.variant_tags.get_allocator().resource() == memory.get());
+    }
+    assert(candidate->tables().function_names_.front().get_allocator().memory() == memory);
     const auto candidate_bytes = memory->reserved_bytes();
     const auto candidate_peak_bytes = memory->peak_reserved_bytes();
     assert(candidate_bytes > 0);
@@ -162,4 +178,76 @@ int main() {
               << "; retained linked metadata bytes=" << linked_metadata_bytes
               << "; link-phase peak requested bytes=" << linked_peak_bytes
               << "; wire parity, rejection rollback, and release passed\n";
+}
+
+static void checked_type_comparison_spill_uses_bounded_owner() {
+    constexpr std::uint32_t depth = 10;
+    std::vector<CheckedTypeNode> types;
+    for (const auto* root : {"/first/stdlib/http.vj", "/second/stdlib/http.vj"}) {
+        CheckedTypeNode leaf;
+        leaf.kind = IR_TYPE_STRUCT;
+        leaf.name = "Header";
+        leaf.defining_module = root;
+        leaf.nominal_declaration_id = static_cast<std::uint32_t>(types.size()) + 1;
+        leaf.has_declaration_offset = true;
+        leaf.declaration_offset = 7;
+        types.push_back(std::move(leaf));
+        for (std::uint32_t index = 0; index < depth; ++index) {
+            CheckedTypeNode array;
+            array.kind = IR_TYPE_ARRAY;
+            array.children = {static_cast<std::uint32_t>(types.size()) - 1};
+            types.push_back(std::move(array));
+        }
+    }
+    constexpr auto right_leaf = depth + 1;
+    constexpr auto right_root = 2 * depth + 1;
+    std::string error;
+    const auto graph = CheckedTypeGraph::admit_owned(std::move(types), {depth, right_root}, error);
+    assert(graph && error.empty());
+    assert(!graph->equivalent(0, right_leaf));
+    assert(!graph->equivalent(depth, right_root));
+
+    const auto verify = [&](auto compare) {
+        auto memory = std::make_shared<ComponentCandidateMemory>(1U << 20);
+        {
+            auto owned = graph->clone_into(memory);
+            const auto retained = memory->reserved_bytes();
+            const auto before = memory->peak_reserved_bytes();
+            assert((owned.*compare)(0, right_leaf));
+            assert(memory->peak_reserved_bytes() == before);
+            assert((owned.*compare)(depth, right_root));
+            assert(memory->peak_reserved_bytes() > before);
+            assert(memory->reserved_bytes() == retained);
+
+            auto budget = std::make_shared<ComponentCandidateMemory>(retained);
+            {
+                auto bounded = graph->clone_into(budget);
+                assert((bounded.*compare)(0, right_leaf));
+                assert(budget->reserved_bytes() == retained);
+                bool rejected = false;
+                try {
+                    (void)(bounded.*compare)(depth, right_root);
+                } catch (const ComponentCandidateMemory::LimitExceeded&) {
+                    rejected = true;
+                }
+                assert(rejected && budget->reserved_bytes() == retained);
+            }
+            assert(budget->reserved_bytes() == 0);
+        }
+        assert(memory->reserved_bytes() == 0);
+    };
+    verify(&CheckedTypeGraph::structurally_equivalent);
+    verify(&CheckedTypeGraph::relocatable_equivalent);
+    std::cout << "Shallow comparisons allocate nothing; spilled pairs use the bounded owner and unwind\n";
+}
+
+int main(int argc, char** argv) {
+    vj::test::IsolatedModuleRunner modules;
+    const int configured = modules.configure(argc, argv, "checked storage candidate accounting");
+    if (configured != 0) return configured;
+    modules.run("candidate_storage_and_linked_metadata_accounting",
+        candidate_storage_and_linked_metadata_accounting);
+    modules.run("checked_type_comparison_spill_uses_bounded_owner",
+        checked_type_comparison_spill_uses_bounded_owner);
+    return modules.finish();
 }

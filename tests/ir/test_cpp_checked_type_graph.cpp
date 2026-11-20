@@ -35,6 +35,7 @@
 #include "../../engine/cpp/include/vj/checked_type_graph.hpp"
 #include "vj/type.hpp"
 #include "vj/type_impl.hpp"
+#include "vj/checked_function_parameters.hpp"
 #include "vj/type_substitution_graph.hpp"
 #include "vj/ir_view.hpp"
 #include "vj/semantic_analyzer.hpp"
@@ -4331,7 +4332,7 @@ static void test_direct_source_type_graph() {
     record.as.structure.enum_declaration = &enumeration;
     error.clear();
     assert(!CheckedTypeGraph::capture_source(roots, error));
-    assert(error == "source enum has incomplete alternative metadata");
+    assert(error.rfind("source enum has incomplete alternative metadata: ", 0) == 0);
     ASTEnumVariant alternatives[2]{};
     alternatives[0].name = "First"; alternatives[0].name_length = 5;
     alternatives[1].name = "Second"; alternatives[1].name_length = 6;
@@ -4408,6 +4409,81 @@ static void test_direct_source_type_graph() {
     assert(named->nodes()[named_enum.children[1]].field_names == std::vector<std::string>({"number", "items"}));
     auto named_layouts = vj::engine::cpp::CheckedAggregateLayouts::bind(*named, values, error);
     assert(named_layouts && named_layouts->layout(named_enum.children[1], values));
+}
+
+static void test_applied_generic_enum_source_graph() {
+    using namespace vj::engine::cpp;
+    auto* arena = arena_create(4096);
+    TypeContext types{};
+    assert(arena && type_context_init(&types, arena));
+
+    TypeParam parameters[]{{"T", 1, nullptr, nullptr, 0}};
+    ASTTypeParam ast_parameters[]{{"T", 1, nullptr, nullptr}};
+    ASTEnumVariant variants[2]{};
+    variants[0].name = "Empty";
+    variants[0].name_length = 5;
+    variants[1].name = "Value";
+    variants[1].name_length = 5;
+    variants[1].has_data = true;
+    variants[1].tuple_type_count = 1;
+    ASTEnumDecl enum_declaration{"GenericResult", 13, ast_parameters, 1, variants, 2};
+    ASTDecl owner_declaration{};
+    owner_declaration.type = ASTDeclType::DECL_ENUM;
+    owner_declaration.location.offset = 37;
+    owner_declaration.as.enum_decl = enum_declaration;
+
+    Type* generic = type_struct_generic(&types, "GenericResult", 13, nullptr, 0,
+                                        parameters, 1);
+    assert(generic);
+    assert(vj::semantic::type_struct_set_defining_module(
+        &types, generic, "tests/genericResult.vj"));
+    assert(vj::semantic::type_struct_set_declaration_offset(&types, generic, 37));
+    assert(vj::semantic::type_struct_set_definition_declaration(
+        generic, &owner_declaration));
+    generic->as.structure.enum_declaration = &enum_declaration;
+
+    Type* payload_variable = type_var_new(&types, "T");
+    Type* generic_payloads[]{payload_variable};
+    Type* generic_constructor = type_function_generic(
+        &types, parameters, 1, generic_payloads, 1, generic, false);
+    assert(generic_constructor);
+    Type* constructor_variables[]{payload_variable};
+    assert(vj::semantic::bind_function_parameter_variables(
+        types, *generic_constructor, constructor_variables));
+    Type* generic_constructors[]{generic, generic_constructor};
+    generic->as.structure.checked_enum_constructors = generic_constructors;
+    generic->as.structure.checked_enum_constructor_count = 2;
+
+    Type* arguments[]{type_string(&types)};
+    Type* applied = type_instantiate(&types, generic, arguments, 1);
+    assert(applied && applied != types.type_error);
+    assert(applied->as.structure.applied_arg_count == 1 &&
+           applied->as.structure.applied_args[0] == arguments[0]);
+    assert(applied->as.structure.checked_enum_constructor_count == 2);
+    const Type* applied_constructor = applied->as.structure.checked_enum_constructors[1];
+    assert(applied_constructor && applied_constructor->kind == TYPE_FUNCTION);
+    assert(applied_constructor->as.function.type_param_count == 0);
+    assert(applied_constructor->as.function.param_count == 1);
+    assert(applied_constructor->as.function.param_types[0] == arguments[0]);
+    assert(applied_constructor->as.function.return_type == applied);
+
+    const Type* roots[]{applied};
+    std::unordered_map<const Type*, uint32_t> ids;
+    std::string error;
+    auto graph = CheckedTypeGraph::capture_source(roots, error, &ids);
+    assert(graph && error.empty());
+    const auto& enum_node = graph->nodes()[ids.at(applied)];
+    assert(enum_node.is_variant && enum_node.nominal_arguments.size() == 1);
+    assert(graph->nodes()[enum_node.nominal_arguments[0]].kind == IR_TYPE_STRING);
+    assert(enum_node.children.size() == 2 && enum_node.variant_tags ==
+        std::vector<int64_t>({0, 1}));
+    assert(graph->nodes()[enum_node.children[1]].kind == IR_TYPE_STRING);
+
+    const Type* incomplete_roots[]{generic};
+    assert(!CheckedTypeGraph::capture_source(incomplete_roots, error));
+    assert(error == "source enum has incomplete alternative metadata: GenericResult declaration_params=1 record_params=1 applied_args=0 variants=2 variants_present=true");
+    type_context_destroy(&types);
+    arena_destroy(arena);
 }
 
 static void test_complete_record_construction() {
@@ -5958,6 +6034,7 @@ int main(int argc, char** argv) {
     test_owned_global_type_identities();
     test_program_tables_codec();
     test_owned_program_metadata();
+    test_applied_generic_enum_source_graph();
     test_owned_host_signature_metadata();
     test_owned_callable_signature_admission();
     test_cfg_dominance();

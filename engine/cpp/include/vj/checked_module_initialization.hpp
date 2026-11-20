@@ -1,6 +1,8 @@
 #pragma once
 
 #include "vj/checked_linked_program.hpp"
+#include "vj/component_candidate_allocator.hpp"
+#include <memory_resource>
 #include <span>
 
 namespace vj::engine::cpp {
@@ -9,8 +11,8 @@ namespace vj::engine::cpp {
 // a row: their ordered imports determine which effects an entry can observe.
 struct CheckedModuleInitialization final {
     CheckedModuleOwner owner;
-    std::vector<CheckedModuleOwner> dependencies;
-    std::vector<CheckedFunctionId> initializers;
+    std::vector<CheckedModuleOwner, ComponentCandidateAllocator<CheckedModuleOwner>> dependencies;
+    std::vector<CheckedFunctionId, ComponentCandidateAllocator<CheckedFunctionId>> initializers;
     friend bool operator==(const CheckedModuleInitialization&, const CheckedModuleInitialization&) = default;
 };
 
@@ -25,17 +27,25 @@ struct CheckedInitializerOwner final {
 // retained catalog, while schedule selection visits only a launch root's closure.
 class CheckedModuleInitializationGraph final {
     using Identity = std::array<std::uint8_t,32>;
-    std::vector<CheckedModuleInitialization> modules_;
-    std::map<Identity,std::size_t> indices_;
-    std::vector<std::vector<std::size_t>> edges_;
+    using EdgeList = std::vector<std::size_t, ComponentCandidateAllocator<std::size_t>>;
+    std::shared_ptr<ComponentCandidateMemory> memory_;
+    std::vector<CheckedModuleInitialization, ComponentCandidateAllocator<CheckedModuleInitialization>> modules_;
+    std::map<Identity,std::size_t,std::less<Identity>,
+        ComponentCandidateAllocator<std::pair<const Identity,std::size_t>>> indices_;
+    std::vector<EdgeList, ComponentCandidateAllocator<EdgeList>> edges_;
 
-    CheckedModuleInitializationGraph() = default;
+    explicit CheckedModuleInitializationGraph(std::shared_ptr<ComponentCandidateMemory> memory)
+        : memory_(std::move(memory)), modules_(ComponentCandidateAllocator<CheckedModuleInitialization>{memory_}),
+          indices_(std::less<Identity>{}, ComponentCandidateAllocator<std::pair<const Identity,std::size_t>>{memory_}),
+          edges_(ComponentCandidateAllocator<EdgeList>{memory_}) {}
 
-    bool visit(std::size_t root, std::vector<std::uint8_t>& state,
-        std::vector<CheckedFunctionId>* output, std::string& error) const {
+    template<class Allocator>
+    bool visit(std::size_t root, std::span<std::uint8_t> state,
+        std::vector<CheckedFunctionId, Allocator>* output, std::string& error,
+        std::pmr::memory_resource* scratch) const {
         if (state[root]==2) return true;
         struct Frame { std::size_t module; std::size_t next; };
-        std::vector<Frame> stack;stack.reserve(modules_.size());
+        std::pmr::vector<Frame> stack{scratch};stack.reserve(modules_.size());
         state[root]=1;stack.push_back({root,0});
         while (!stack.empty()) {
             auto& frame=stack.back();
@@ -65,13 +75,18 @@ public:
     static std::optional<CheckedModuleInitializationGraph> admit(
         std::span<const CheckedModuleInitialization> rows,
         std::span<const CheckedInitializerOwner> initializer_owners,
-        const CheckedLinkedProgramMetadata& metadata, std::string& error) {
+        const CheckedLinkedProgramMetadata& metadata, std::string& error,
+        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource(),
+        std::shared_ptr<ComponentCandidateMemory> retained_memory = {}) {
         error.clear();
+        if (retained_memory && retained_memory.get()!=scratch) {
+            error="module initialization resource does not match retained owner";return {};
+        }
         if (rows.empty() || rows.size()>maximum_observations ||
             initializer_owners.size()>maximum_initializers) {
             error="module initialization catalog exceeds limits or is empty";return {};
         }
-        CheckedModuleInitializationGraph graph;
+        CheckedModuleInitializationGraph graph{retained_memory};
         std::size_t edge_count=0,initializer_count=0;
         for (const auto& row:rows) {
             if (!row.owner.valid() || !metadata.contains_package(row.owner.package)) {
@@ -97,7 +112,9 @@ public:
                 error="module initialization catalog exceeds module limit";return {};
             }
             graph.indices_.emplace(row.owner.identity,graph.modules_.size());
-            graph.modules_.push_back(row);
+            graph.modules_.push_back({row.owner,
+                {row.dependencies.begin(),row.dependencies.end(),ComponentCandidateAllocator<CheckedModuleOwner>{retained_memory}},
+                {row.initializers.begin(),row.initializers.end(),ComponentCandidateAllocator<CheckedFunctionId>{retained_memory}}});
         }
         if (graph.modules_.size()!=metadata.module_owners().size()) {
             error="module initialization graph does not cover admitted modules";return {};
@@ -108,7 +125,7 @@ public:
             return a.owner.identity<b.owner.identity;
         });
         for (std::size_t i=0;i<graph.modules_.size();++i) graph.indices_.at(graph.modules_[i].owner.identity)=i;
-        std::unordered_map<CheckedFunctionId,CheckedModuleOwner,CheckedFunctionIdHash> authority;
+        std::pmr::unordered_map<CheckedFunctionId,CheckedModuleOwner,CheckedFunctionIdHash> authority{scratch};
         for (const auto& item:initializer_owners) {
             const auto owner=graph.indices_.find(item.module.identity);
             if (owner==graph.indices_.end() || graph.modules_[owner->second].owner!=item.module ||
@@ -117,8 +134,10 @@ public:
                 error="initializer has no unique admitted storage/module owner";return {};
             }
         }
-        std::unordered_set<CheckedFunctionId,CheckedFunctionIdHash> observed;
-        graph.edges_.resize(graph.modules_.size());
+        std::pmr::unordered_set<CheckedFunctionId,CheckedFunctionIdHash> observed{scratch};
+        graph.edges_.reserve(graph.modules_.size());
+        for (std::size_t i=0;i<graph.modules_.size();++i)
+            graph.edges_.emplace_back(ComponentCandidateAllocator<std::size_t>{retained_memory});
         for (std::size_t i=0;i<graph.modules_.size();++i) {
             const auto& row=graph.modules_[i];
             for (const auto& dependency:row.dependencies) {
@@ -138,38 +157,53 @@ public:
         if (observed.size()!=authority.size()) {
             error="initializer graph omits admitted initializers";return {};
         }
-        std::vector<std::uint8_t> state(graph.modules_.size(),0);
+        std::pmr::vector<std::uint8_t> state(graph.modules_.size(),0,scratch);
         for (std::size_t i=0;i<graph.modules_.size();++i)
-            if (!graph.visit(i,state,nullptr,error)) return {};
+            if (!graph.visit(i,state,static_cast<std::vector<CheckedFunctionId>*>(nullptr),error,scratch)) return {};
         return graph;
     }
 
     const auto& modules() const noexcept { return modules_; }
 
-    bool reaches(const CheckedModuleOwner& root,const CheckedModuleOwner& module,std::string& error) const {
+    bool reaches(const CheckedModuleOwner& root,const CheckedModuleOwner& module,std::string& error,
+        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) const {
         error.clear();
         const auto from=indices_.find(root.identity),to=indices_.find(module.identity);
         if (from==indices_.end() || to==indices_.end() ||
             modules_[from->second].owner!=root || modules_[to->second].owner!=module) {
             error="initialization reachability requires exact admitted module witnesses";return false;
         }
-        std::vector<std::uint8_t> state(modules_.size(),0);
-        if (!visit(from->second,state,nullptr,error)) return false;
+        std::pmr::vector<std::uint8_t> state(modules_.size(),0,scratch);
+        if (!visit(from->second,state,static_cast<std::vector<CheckedFunctionId>*>(nullptr),error,scratch)) return false;
         return state[to->second]==2;
     }
 
-    std::optional<std::vector<CheckedFunctionId>> schedule(
-        const CheckedModuleOwner& root, std::string& error) const {
+    template<class Allocator>
+    std::optional<std::vector<CheckedFunctionId, Allocator>> schedule_with_allocator(
+        const CheckedModuleOwner& root, std::string& error,
+        std::pmr::memory_resource* scratch, Allocator allocator) const {
         error.clear();
         const auto found=indices_.find(root.identity);
         if (found==indices_.end() || modules_[found->second].owner!=root) {
             error="initialization launch root is absent or has conflicting ownership";return {};
         }
-        std::vector<std::uint8_t> state(modules_.size(),0);
-        std::vector<CheckedFunctionId> order;
-        if (!visit(found->second,state,&order,error)) return {};
+        std::pmr::vector<std::uint8_t> state(modules_.size(),0,scratch);
+        std::vector<CheckedFunctionId, Allocator> order{allocator};
+        if (!visit(found->second,state,&order,error,scratch)) return {};
         return order;
     }
+
+    std::optional<std::pmr::vector<CheckedFunctionId>> schedule_candidate(
+        const CheckedModuleOwner& root, std::string& error, std::pmr::memory_resource* scratch) const {
+        return schedule_with_allocator(root,error,scratch,std::pmr::polymorphic_allocator<CheckedFunctionId>{scratch});
+    }
+
+    std::optional<std::vector<CheckedFunctionId>> schedule(
+        const CheckedModuleOwner& root, std::string& error,
+        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) const {
+        return schedule_with_allocator(root,error,scratch,std::allocator<CheckedFunctionId>{});
+    }
+
 };
 
 } // namespace vj::engine::cpp

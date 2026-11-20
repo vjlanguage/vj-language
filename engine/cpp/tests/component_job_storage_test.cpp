@@ -76,6 +76,24 @@ int main(){
         assert(nested.retained_words()==nested_capacity);
     }
     assert(nested.pop(*parent));
+    // An undersized spare segment must be replaced at the next stack depth,
+    // not hidden behind a newly appended segment.
+    ComponentJobStorage prepared(64,8);
+    auto prepared_parent=prepared.push(8);assert(prepared_parent);
+    auto spare=prepared.push(8);assert(spare && prepared.pop(*spare));
+    allocation_budget=0;
+    bool prepare_failed=false;
+    try{(void)prepared.prepare_nested_segment(16);}catch(const std::bad_alloc&){prepare_failed=true;}
+    allocation_budget=-1;
+    assert(prepare_failed && prepared.depth()==1 && prepared.retained_words()==16);
+    assert(prepared.prepare_nested_segment(16));
+    assert(prepared.retained_words()==24);
+    prepared.with_words(*prepared_parent,[&](auto words){
+        words[0]=42;
+        auto child=prepared.push(16);assert(child);
+        assert(words[0]==42 && prepared.pop_admitted(*child));
+    });
+    assert(prepared.pop(*prepared_parent));
     // Replacing an undersized retained segment must discard its old capacity
     // from the ownership total before accounting for the replacement.
     ComponentJobStorage replacement(64,8);
@@ -91,7 +109,7 @@ int main(){
     assert(replacement.retained_words()==24);
     assert(replacement.pop(*replacement_child));
     assert(replacement.prepare_nested_segment(32));
-    assert(replacement.retained_words()==56);
+    assert(replacement.retained_words()==40); // replace the inactive 16-word segment
     assert(replacement.pop(*replacement_parent));
     ComponentJobStorage multiple_replacement(96,8);
     auto root=multiple_replacement.push(8);assert(root);

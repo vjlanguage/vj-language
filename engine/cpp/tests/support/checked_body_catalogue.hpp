@@ -75,6 +75,11 @@ inline void checked_body_catalogues_share_references_and_resource_limits() {
     reject([](auto& c) { c.declarations.pop_back(); });
     reject([](auto& c) { c.symbols.pop_back(); });
     reject([](auto& c) { c.module.clear(); });
+    auto invalid_image = catalogue;
+    invalid_image.bodies[0].entry.statement = {1};
+    VJ_TEST_REQUIRE(!encode_catalogue(invalid_image, schema, error));
+    VJ_TEST_REQUIRE(!decode_catalogue(raw(invalid_image), catalogue.universe, schema, error));
+    ++malformed;
     std::size_t wire_controls = 0;
     for (std::size_t size = 0; size < bytes->size(); ++size) {
         VJ_TEST_REQUIRE(!decode_catalogue(std::span(*bytes).first(size), catalogue.universe, schema, error));

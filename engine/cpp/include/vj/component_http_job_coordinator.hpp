@@ -7,6 +7,8 @@
 #include "vj/process_shutdown.hpp"
 #include "vj/runtime/startup_trace_impl.hpp"
 #include "vj/runtime/diagnostic_config.hpp"
+#include <chrono>
+#include <limits>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -120,6 +122,11 @@ private:
     }
 
     void reap_completed_requests() {
+        for (const auto& request : requests_) {
+            if (request.completed)
+                runtime_.scheduler().retire_http_request_diagnostic(
+                    request.scheduler_id, request.transport_id);
+        }
         requests_.erase(std::remove_if(requests_.begin(),requests_.end(),
             [](const Request& request){return request.completed;}),requests_.end());
     }
@@ -157,6 +164,8 @@ private:
             std::string error;
             if(request.scheduler_pending)(void)runtime_.scheduler().cancel(request.scheduler_id,error);
             if(request.task_notification)(void)request.task_notification->cancel(error);
+            runtime_.scheduler().abandon_http_request_diagnostic(
+                request.scheduler_id, request.transport_id);
         }
         for (const auto& [transport_id, scheduler_id] : pending_admissions_) {
             (void)transport_id;
@@ -171,6 +180,7 @@ private:
         if(source_id_){std::string error;(void)runtime_.scheduler().cancel(*source_id_,error);source_id_.reset();}
         if(service_task_)service_task_->cancel();
         if(transport_)transport_->close();
+        if(watched_)loop_.cancel_wakeup(this);
         if(loop_work_){loop_.release_work();loop_work_=false;}
     }
 
@@ -376,6 +386,7 @@ private:
         std::string error;
         if(found->scheduler_pending && !runtime_.scheduler().cancel(found->scheduler_id,error)){fail(error);return;}
         if(found->task_notification && !found->task_notification->cancel(error)){fail(error);return;}
+        runtime_.scheduler().retire_http_request_diagnostic(found->scheduler_id, id);
         requests_.erase(found);
         if(vj::runtime::startup_trace_process_enabled())
             vj::runtime::startup_trace_process_metric("cpp.http.request.aborted",id);
@@ -483,11 +494,19 @@ private:
             std::string diagnostic;
             const auto detail = runtime_.tasks()->diagnostic(found->task, diagnostic);
             if (detail && !detail->empty()) {
-                std::fprintf(stderr, "[component-http] request task failed: %s\n",
-                             log_field(*detail).c_str());
+                std::fprintf(stderr,
+                    "[component-http] request task failed: method=%s path=%s req=%s transport=%llu error=%s\n",
+                    log_field(found->method).c_str(), log_field(found->path).c_str(),
+                    log_field(found->request_id).c_str(),
+                    static_cast<unsigned long long>(found->transport_id),
+                    log_field(*detail).c_str());
             } else if (!pump_.terminal_error().empty()) {
-                std::fprintf(stderr, "[component-http] request scheduler failed: %s\n",
-                             log_field(pump_.terminal_error()).c_str());
+                std::fprintf(stderr,
+                    "[component-http] request scheduler failed: method=%s path=%s req=%s transport=%llu error=%s\n",
+                    log_field(found->method).c_str(), log_field(found->path).c_str(),
+                    log_field(found->request_id).c_str(),
+                    static_cast<unsigned long long>(found->transport_id),
+                    log_field(pump_.terminal_error()).c_str());
             }
             const auto transport_id=found->transport_id;
             const bool responded=transport_ && transport_->respond(transport_id,
@@ -510,29 +529,38 @@ private:
         }
     }
 
-    bool drain(std::string& error){
+    bool drain(std::string& error,const HostLoop::DrainContext& loop_drain_context={}){
         if(!owner(error))return false;
         if(pumping_){error="HTTP job coordinator cannot pump recursively";return false;}
+        auto coordinator_drain_started=vj::runtime::runtime_diagnostic_config().http_profile_set
+            ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        if(coordinator_drain_started!=std::chrono::steady_clock::time_point{} &&
+            loop_drain_context.origin!=HostLoop::DrainOrigin::NonWake &&
+            loop_drain_context.handler_entered!=std::chrono::steady_clock::time_point{} &&
+            coordinator_drain_started<loop_drain_context.handler_entered)
+            coordinator_drain_started=loop_drain_context.handler_entered;
         // Completed responses retain their Task roots until the previous
         // pump's collection boundary has passed. This prevents a stale root
         // snapshot from referring to a released request while also ensuring
         // newly admitted requests are rooted before the next pump.
         reap_completed_requests();
         pumping_=true;struct Guard{bool& flag;~Guard(){flag=false;}} guard{pumping_};
-        if(!runtime_.host().drain_native(error))return false;
-        while(auto token=runtime_.scheduler().pop_external_notification(error)){
-            const auto found=std::find_if(requests_.begin(),requests_.end(),[&](const auto& request){return request.task_notification.get()==token.get();});
-            if(found==requests_.end())continue;
-            const auto index=static_cast<std::size_t>(found-requests_.begin());
-            requests_[index].task_notification.reset();
-            bool rejected=false;
-            if(!settle_request(index,error,&rejected)){
-                if(rejected){
-                    error.clear();
-                    if(!reject_request(index,error))return false;
-                    continue;
+        if (!loop_drain_context.completion_scan_preceded) {
+            if(!runtime_.host().drain_native(error,coordinator_drain_started,loop_drain_context))return false;
+            while(auto token=runtime_.scheduler().pop_external_notification(error)){
+                const auto found=std::find_if(requests_.begin(),requests_.end(),[&](const auto& request){return request.task_notification.get()==token.get();});
+                if(found==requests_.end())continue;
+                const auto index=static_cast<std::size_t>(found-requests_.begin());
+                requests_[index].task_notification.reset();
+                bool rejected=false;
+                if(!settle_request(index,error,&rejected)){
+                    if(rejected){
+                        error.clear();
+                        if(!reject_request(index,error))return false;
+                        continue;
+                    }
+                    return false;
                 }
-                return false;
             }
         }
         // Publish the current request/task identities before entering the pump.
@@ -540,13 +568,24 @@ private:
         // until after the pump leaves newly admitted HTTP task results outside
         // the supplemental root set during that collection window.
         refresh_collection_roots();
+        if(loop_drain_context.origin==HostLoop::DrainOrigin::WakeHandler &&
+           loop_.has_deferred_callbacks_for_current_wake()){
+            // Native completions and roots are current before callbacks run.
+            // Only this coordinator's product quantum follows the callback
+            // snapshot; unrelated HostLoop sources must not be replayed.
+            loop_.request_post_handler_drain(this,true);
+            return true;
+        }
         std::optional<ComponentJobPump::Turn> turn;
+        const auto host_wake_pending=[](void* context) noexcept {
+            return static_cast<HostLoop*>(context)->has_pending_wake();
+        };
         try {
-            // drain() has already published native completions immediately
-            // before external notifications are consumed. Repeating the same
-            // host scan inside this pump turn only adds scheduler latency;
-            // later turns still use the default drain boundary.
-            turn=pump_.pump(ComponentJobRuntime::product_quantum,error,true);
+            // Native completions were drained immediately before this pump
+            // turn. Native CFG backedges sample the host wake at a bounded
+            // cadence so a long native job can return to the reactor promptly.
+            turn=pump_.pump(ComponentJobRuntime::product_quantum,error,true,
+                host_wake_pending,&loop_,loop_.native_yield_signal());
         } catch(const std::exception& exception) {
             error=std::string("component HTTP pump threw: ")+exception.what();
             return false;
@@ -577,21 +616,12 @@ private:
         refresh_collection_roots();
         if(!pump_.collect_if_due(error))return false;
         if(state_==State::Failed){error=failure_;return false;}
-        // Completion wakes are coalesced by the host loop. Keep a short
-        // replaceable deadline while native work remains pending so a wake
-        // arriving during the post-handler cannot strand a request until an
-        // unrelated socket event. This is a progress guarantee, not a
-        // benchmark-only path; the timer is cancelled as soon as native work
-        // reaches a terminal state.
-        if(auto pending=runtime_.host().native_pending(error);!pending)return false;
-        else if(*pending){
-            if(!loop_.wakeup_armed(this))loop_.arm_wakeup(this,std::chrono::milliseconds(1));
-        }else loop_.cancel_wakeup(this);
         if(state_==State::Draining && requests_.empty() && output_drained_ && service_task_ && service_task_->pending()){
             if(!service_task_->fulfill(error))return false;
             std::optional<ComponentJobPump::Turn> final_turn;
             try {
-                final_turn=pump_.pump(ComponentJobRuntime::product_quantum,error);
+                final_turn=pump_.pump(ComponentJobRuntime::product_quantum,error,false,
+                    host_wake_pending,&loop_,loop_.native_yield_signal());
             } catch(const std::exception& exception) {
                 error=std::string("component HTTP final pump threw: ")+exception.what();
                 return false;
@@ -602,7 +632,22 @@ private:
             if(!final_turn)return false;
             if(*final_turn==ComponentJobPump::Turn::Yielded)loop_.wake();
         }
+        if(state_==State::Failed){error=failure_;return false;}
         if(state_==State::Draining && requests_.empty() && source_finished_){state_=State::Closed;if(loop_work_){loop_.release_work();loop_work_=false;}}
+        // Worker completions wake the loop directly. Clock tasks and database
+        // retries need a native timer for their earliest outstanding deadline.
+        auto deadline=runtime_.host().deadline(error);
+        if(!error.empty())return false;
+        const auto candidate_retry=runtime_.candidate_retry_deadline();
+        if(candidate_retry && (!deadline || *candidate_retry<*deadline))deadline=candidate_retry;
+        if(deadline && state_!=State::Closed){
+            const auto remaining=std::chrono::ceil<std::chrono::milliseconds>(
+                *deadline-std::chrono::steady_clock::now());
+            loop_.arm_wakeup(this,std::clamp(remaining,std::chrono::milliseconds(1),
+                std::chrono::milliseconds(std::numeric_limits<int>::max())));
+        }else{
+            loop_.cancel_wakeup(this);
+        }
         return true;
     }
 
@@ -630,7 +675,7 @@ public:
             if(!values_)return;
         }
         if(!runtime_.host().set_native_wakeup(wake_,error))return;
-        loop_.watch(this,[this]{std::string detail;if(!drain(detail))fail(detail);});watched_=true;
+        loop_.watch_with_context(this,[this](const HostLoop::DrainContext& context){std::string detail;if(!drain(detail,context))fail(detail);});watched_=true;
     }
 private:
     ComponentHttpJobCoordinator(ComponentRuntimeGenerationOwner::Lease generation,
@@ -649,7 +694,7 @@ private:
             if(!values_)return;
         }
         if(!runtime_.host().set_native_wakeup(wake_,error))return;
-        loop_.watch(this,[this]{std::string detail;if(!drain(detail))fail(detail);});watched_=true;
+        loop_.watch_with_context(this,[this](const HostLoop::DrainContext& context){std::string detail;if(!drain(detail,context))fail(detail);});watched_=true;
     }
 public:
     ComponentHttpJobCoordinator(const ComponentHttpJobCoordinator&)=delete;
@@ -752,6 +797,7 @@ public:
         if(!owner(error))return false;
         if(state_==State::Closed)return true;
         state_=State::Closing;
+        if(watched_)loop_.cancel_wakeup(this);
         for(auto& request:requests_){
             std::string detail;
             // A request may already have handed its scheduler job to an

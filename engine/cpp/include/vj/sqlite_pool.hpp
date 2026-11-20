@@ -425,16 +425,16 @@ public:
         error = {}; std::lock_guard lock(state_->mutex);
         if (state_->closing) { error = {21,"SQLite pool admission is closed"}; return {}; }
         if (state_->rollback_conflicts && state_->execution_writer) {
-            error = {5,"SQLite read admission waiting for writer execution"}; return {};
+            error = {5,"SQLite read admission waiting for writer execution",SqliteFailurePhase::Unknown,true}; return {};
         }
         const bool reserve = writer_reservation_locked();
         // Continuations cannot bypass a writer reservation. Parked reads and
         // cleanup exclude their own slots; healthy slots remain usable by reads.
         if (admission == Admission::Continuation && reserve) {
-            error = {5,"SQLite continuation waiting for ordinary pool admission"}; return {};
+            error = {5,"SQLite continuation waiting for ordinary pool admission",SqliteFailurePhase::Unknown,true}; return {};
         }
         if (reserve && (available_locked() <= 1 || read_handoff_pending_locked())) {
-            error = {5,"SQLite connection reserved for queued writer"}; return {};
+            error = {5,"SQLite connection reserved for queued writer",SqliteFailurePhase::Unknown,true}; return {};
         }
         return acquire_locked(error);
     }
@@ -459,12 +459,12 @@ public:
         if (state_->closing) { error = {21,"SQLite pool execution admission is closed"}; return {}; }
         if (state_->execution_writer) {
             error = state_->execution_writer == &ticket ? SqliteError{21,"SQLite writer already owns execution intent"} :
-                SqliteError{5,"SQLite execution waiting for FIFO writer admission"};
+                SqliteError{5,"SQLite execution waiting for FIFO writer admission",SqliteFailurePhase::Unknown,true};
             return {};
         }
         if (!ticket.granted_) {
             if (state_->writer_active || state_->writer_first != &ticket) {
-                error = {5,"SQLite execution waiting for FIFO writer admission"}; return {};
+                error = {5,"SQLite execution waiting for FIFO writer admission",SqliteFailurePhase::Unknown,true}; return {};
             }
             ticket.unlink(); ticket.granted_ = true; state_->writer_active = &ticket;
         }
@@ -480,16 +480,16 @@ public:
         if (ticket.bound_) { error = {21,"SQLite writer ticket already owns a lease"}; return {}; }
         if (!ticket.granted_) {
             if (state_->writer_active || state_->writer_first != &ticket) {
-                error = {5,"SQLite writer waiting for FIFO admission"}; return {};
+                error = {5,"SQLite writer waiting for FIFO admission",SqliteFailurePhase::Unknown,true}; return {};
             }
             ticket.unlink(); ticket.granted_ = true; state_->writer_active = &ticket;
         }
         if (state_->execution_writer == &ticket) {
             if (!state_->execution_ready) {
-                error = {5,"SQLite writer execution is still draining"}; return {};
+                error = {5,"SQLite writer execution is still draining",SqliteFailurePhase::Unknown,true}; return {};
             }
         } else if (read_handoff_pending_locked()) {
-            error = {5,"SQLite writer waiting for parked read handoff"}; return {};
+            error = {5,"SQLite writer waiting for parked read handoff",SqliteFailurePhase::Unknown,true}; return {};
         }
         auto lease = acquire_locked(error);
         if (lease) {
@@ -526,7 +526,7 @@ private:
         }
         for (const auto& slot : state_->slots) {
             if (slot.leased || slot.rollback || slot.cleaning || slot.pending_query) {
-                error = {5,"SQLite pool has no available connection"}; return {};
+                error = {5,"SQLite pool has no available connection",SqliteFailurePhase::Unknown,true}; return {};
             }
         }
         // No native owner can make progress: distinguish exhausted/failed slots

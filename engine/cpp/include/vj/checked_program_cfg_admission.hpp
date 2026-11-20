@@ -11,16 +11,61 @@
 #include "vj/checked_cfg_type_transfer.hpp"
 #include "vj/startup_trace_event.h"
 #include <chrono>
+#include <cstdint>
+#include <iterator>
+#include <memory_resource>
+#include <span>
 
 namespace vj::engine::cpp {
 
 // Stage every allocating operation before moving facts out of private graphs.
 // Callers prepare this result before committing any generation proof fields.
-[[nodiscard]] inline std::vector<std::vector<ScalarType>> extract_cfg_storage_types(
-    std::vector<Function>& functions) {
-    std::vector<std::vector<ScalarType>> result;
+template<class FunctionAllocator>
+[[nodiscard]] inline CheckedStorageTypeRows extract_cfg_storage_types(
+    std::vector<Function, FunctionAllocator>& functions,
+    std::shared_ptr<ComponentCandidateMemory> memory = {}) {
+    CheckedStorageTypeRows result{ComponentCandidateAllocator<CheckedStorageTypeRow>{memory}};
     result.reserve(functions.size());
-    for (auto& function : functions) result.push_back(std::move(function.value_types));
+    for (auto& function : functions) {
+        CheckedStorageTypeRow row{ComponentCandidateAllocator<ScalarType>{memory}};
+        if (memory) row.assign(function.value_types.begin(), function.value_types.end());
+        else {
+            auto moved = std::move(function.value_types);
+            row.assign(std::make_move_iterator(moved.begin()), std::make_move_iterator(moved.end()));
+        }
+        result.push_back(std::move(row));
+    }
+    return result;
+}
+
+[[nodiscard]] inline bool can_reuse_admitted_program_body(
+    const CheckedFunctionTables& body, std::size_t index, std::size_t function_count,
+    const FunctionRows* reusable_functions,
+    std::span<const std::uint8_t> rewritten_functions) noexcept {
+    if (!reusable_functions || reusable_functions->size() != function_count ||
+        rewritten_functions.size() != function_count || index >= function_count ||
+        rewritten_functions[index]) return false;
+    const auto& admitted = (*reusable_functions)[index];
+    return admitted.body_materialized &&
+        body.descriptor.entry_block != VJ_CPP_LAZY_FUNCTION_ENTRY &&
+        body.descriptor.entry_block == admitted.entry_block &&
+        admitted.value_count == body.descriptor.value_count &&
+        admitted.local_count == body.descriptor.local_count &&
+        admitted.value_types.size() == body.descriptor.value_count &&
+        admitted.local_types.size() == body.descriptor.local_count;
+}
+
+template<class FunctionAllocator>
+[[nodiscard]] inline CheckedStorageTypeRows extract_cfg_storage_types(
+    const std::vector<Function, FunctionAllocator>& functions,
+    std::shared_ptr<ComponentCandidateMemory> memory = {}) {
+    CheckedStorageTypeRows result{ComponentCandidateAllocator<CheckedStorageTypeRow>{memory}};
+    result.reserve(functions.size());
+    for (const auto& function : functions) {
+        CheckedStorageTypeRow row{ComponentCandidateAllocator<ScalarType>{memory}};
+        row.assign(function.value_types.begin(), function.value_types.end());
+        result.push_back(std::move(row));
+    }
     return result;
 }
 
@@ -28,24 +73,31 @@ namespace vj::engine::cpp {
 // Linked publication may pass its freshly constructed graphs internally; no
 // source owner or artifact retains/transports a second Function graph.
 template <bool image_restore>
-[[nodiscard]] inline std::optional<std::vector<Function>> admit_program_functions_mode(
+[[nodiscard]] inline std::optional<FunctionRows> admit_program_functions_mode(
     const CheckedProgramTables& tables, std::string& error,
     CheckedTypeTransferResult* admitted_types = nullptr,
     CheckedAggregateLayoutPlan* admitted_layouts = nullptr,
     VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr,
     CheckedTypeTransferResult* precomputed_types = nullptr,
-    std::vector<Function>* precomputed_functions = nullptr) {
+    FunctionRows* precomputed_functions = nullptr,
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource(),
+    std::shared_ptr<ComponentCandidateMemory> candidate_memory = {},
+    const FunctionRows* reusable_functions = nullptr,
+    std::span<const std::uint8_t> rewritten_functions = {},
+    const CheckedTypeTransferResult* reusable_types = nullptr,
+    const FunctionRows* prior_functions = nullptr) {
+    if (candidate_memory) scratch = candidate_memory.get();
     const auto emit = [&](const char* phase, const auto started) noexcept {
         if (trace) trace(trace_context, phase, std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - started).count());
     };
     using Clock = std::chrono::steady_clock;
     auto phase_started = trace ? Clock::now() : Clock::time_point{};
-    if (!validate_program_metadata(tables, error) ||
+    if (!validate_program_metadata(tables, error, scratch) ||
         !validate_host_nominal_shapes(tables.checked_types_, tables.host_nominals_, error)) return std::nullopt;
     emit("cpp.admission.metadata-host", phase_started);
     phase_started = trace ? Clock::now() : Clock::time_point{};
-    std::vector<Function> functions;
+    FunctionRows functions{ComponentCandidateAllocator<Function>{candidate_memory}};
     if constexpr (image_restore) {
         if (!precomputed_types) {
             error = "image admission requires authenticated type facts";
@@ -72,6 +124,11 @@ template <bool image_restore>
         functions.reserve(tables.functions_.size());
         for (std::size_t index = 0; index < tables.functions_.size(); ++index) {
             const auto& body = tables.functions_[index];
+            if (can_reuse_admitted_program_body(body, index, tables.functions_.size(),
+                    reusable_functions, rewritten_functions)) {
+                functions.push_back(clone_candidate_function((*reusable_functions)[index], candidate_memory));
+                continue;
+            }
             const auto view = body.view();
             if constexpr (image_restore) {
                 if (view.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY) {
@@ -84,10 +141,11 @@ template <bool image_restore>
                     return std::nullopt;
                 }
             }
-            std::vector<ScalarType> value_types;
+            Function::CandidateVector<ScalarType> value_types{
+                ComponentCandidateAllocator<ScalarType>{candidate_memory}};
             auto function = admit_cfg_function(&view, error, value_types, true,
                 tables.captures_.data(), static_cast<std::uint32_t>(tables.captures_.size()), true,
-                trace, trace_context);
+                trace, trace_context, candidate_memory);
             if (!function) {
                 error = std::string{tables.function_names_[index].data(), tables.function_names_[index].size()} + ": " + error; return std::nullopt;
             }
@@ -125,7 +183,7 @@ template <bool image_restore>
         }
     }
     if (!admit_cfg_capture_layouts(functions.size(), 0,
-            [&](std::size_t i) -> Function& { return functions[i]; }, error)) return std::nullopt;
+            [&](std::size_t i) -> Function& { return functions[i]; }, error, scratch)) return std::nullopt;
     for (const auto index : tables.initializers_)
         if (functions[index].closure_code) {
             error = "program initializer requires closure state"; return std::nullopt;
@@ -133,14 +191,17 @@ template <bool image_restore>
     emit("cpp.admission.capture-layout", phase_started);
     phase_started = trace ? Clock::now() : Clock::time_point{};
     {
-        for (std::size_t index = 0; index < functions.size(); ++index)
+        for (std::size_t index = 0; index < functions.size(); ++index) {
+            if (can_reuse_admitted_program_body(tables.functions_[index], index,
+                    tables.functions_.size(), reusable_functions, rewritten_functions)) continue;
             if (!admit_cfg_program_body(functions[index], index, functions.size(),
                     [&](std::size_t i) -> const Function& { return functions[i]; },
                     tables.globals_.size(), [&](std::size_t i) {
                         return static_cast<ScalarType>(tables.globals_[i].scalar_type);
-                    }, error)) {
+                    }, error, scratch)) {
                 error = std::string{tables.function_names_[index].data(), tables.function_names_[index].size()} + ": " + error; return std::nullopt;
             }
+        }
     }
     emit("cpp.admission.bodies", phase_started);
     phase_started = trace ? Clock::now() : Clock::time_point{};
@@ -170,17 +231,20 @@ template <bool image_restore>
     }
     emit("cpp.admission.anchors", phase_started);
     phase_started = trace ? Clock::now() : Clock::time_point{};
-    auto layouts = CheckedAggregateLayoutPlan::capture(tables.checked_types_, error);
+    auto layouts = CheckedAggregateLayoutPlan::capture(tables.checked_types_, error,
+        candidate_memory);
     if (!layouts) return std::nullopt;
     for (const auto& function : functions)
-        if (!validate_cfg_aggregate_layouts(function, layouts->descriptors(), error) ||
-            !validate_cfg_host_calls(function, tables, *layouts, error)) return std::nullopt;
+        if (!validate_cfg_aggregate_layouts(function, layouts->descriptors(), error, scratch) ||
+            !validate_cfg_host_calls(function, tables, *layouts, error, scratch)) return std::nullopt;
     emit("cpp.admission.aggregate-host", phase_started);
     phase_started = std::chrono::steady_clock::now();
     auto transfers = [&]() -> std::optional<CheckedTypeTransferResult> {
         if constexpr (image_restore)
             return std::optional<CheckedTypeTransferResult>(std::move(*precomputed_types));
-        return admit_cfg_type_transfers(tables, functions, *layouts, error, trace, trace_context);
+        return admit_cfg_type_transfers(tables, functions, *layouts, error, trace, trace_context,
+            scratch, candidate_memory, reusable_types, rewritten_functions,
+            prior_functions ? std::span<const Function>{*prior_functions} : std::span<const Function>{});
     }();
     if (!transfers || !validate_cfg_type_completeness(functions, *transfers, error)) return std::nullopt;
     emit("cpp.admission.type-transfer", phase_started);
@@ -191,18 +255,25 @@ template <bool image_restore>
     return functions;
 }
 
-[[nodiscard]] inline std::optional<std::vector<Function>> admit_program_functions(
+[[nodiscard]] inline std::optional<FunctionRows> admit_program_functions(
     const CheckedProgramTables& tables, std::string& error,
     CheckedTypeTransferResult* admitted_types = nullptr,
     CheckedAggregateLayoutPlan* admitted_layouts = nullptr,
-    VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr) {
+    VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr,
+    std::pmr::memory_resource* scratch = std::pmr::get_default_resource(),
+    std::shared_ptr<ComponentCandidateMemory> candidate_memory = {},
+    const FunctionRows* reusable_functions = nullptr,
+    std::span<const std::uint8_t> rewritten_functions = {},
+    const CheckedTypeTransferResult* reusable_types = nullptr,
+    const FunctionRows* prior_functions = nullptr) {
     return admit_program_functions_mode<false>(tables, error, admitted_types, admitted_layouts,
-        trace, trace_context, nullptr, nullptr);
+        trace, trace_context, nullptr, nullptr, scratch, std::move(candidate_memory),
+        reusable_functions, rewritten_functions, reusable_types, prior_functions);
 }
 
 // Product launch has a zero-argument entry contract. Complete callable graphs
 // used by embedding still receive every body/type/capture check above.
-[[nodiscard]] inline std::optional<std::vector<Function>> admit_program_cfg(
+[[nodiscard]] inline std::optional<FunctionRows> admit_program_cfg(
     const CheckedProgramTables& tables, std::string& error) {
     auto functions = admit_program_functions(tables, error);
     if (!functions) return std::nullopt;

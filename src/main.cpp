@@ -173,76 +173,95 @@ struct Frontend final {
         // pack path and the producer-selected input fingerprint before
         // hydrating anything. The formal module loader remains the sole source
         // graph owner; package-index discovery is not a second product path.
+        const auto load_configured_pack = [&](const char* configured_path,
+                                               const char* configured_fingerprint,
+                                               const char* label,
+                                               bool allow_discovery,
+                                               const std::vector<std::string>* additional_imports = nullptr) -> bool {
+            const bool explicit_pack = configured_path && configured_path[0] != '\0';
+            const bool application_pack = std::strcmp(label, "application") == 0;
+            const bool source_cold = std::getenv("VJ_RUN_USE_ADJACENT_ARTIFACT") &&
+                std::strcmp(std::getenv("VJ_RUN_USE_ADJACENT_ARTIFACT"), "0") == 0;
+            const std::string discovered_pack_path = allow_discovery &&
+                    !(application_pack && source_cold)
+                ? (application_pack
+                    ? resolve_adjacent_application_semantic_pack(path.c_str())
+                    : resolve_installed_semantic_pack(configured_path))
+                : std::string{};
+            const char* pack_path = explicit_pack
+                ? configured_path
+                : (discovered_pack_path.empty() ? nullptr : discovered_pack_path.c_str());
+            const bool has_explicit_fingerprint = configured_fingerprint && configured_fingerprint[0] != '\0';
+            const char* fingerprint = has_explicit_fingerprint
+                ? configured_fingerprint : VJ_SEMANTIC_INPUT_FINGERPRINT;
+            if (pack_path && pack_path[0] != '\0' &&
+                (has_explicit_fingerprint || std::filesystem::exists(pack_path))) {
+                if (!explicit_pack && application_pack &&
+                    module_semantic_pack_validate_aggregate(pack_path) !=
+                        VJSemanticPackAggregateValidation::MATCH) {
+                    // Automatic discovery is reserved for authenticated
+                    // installed-dependency packs. Application interface
+                    // packs are always an explicit producer/consumer contract.
+                    pack_path = nullptr;
+                }
+            }
+            if (!pack_path || pack_path[0] == '\0' ||
+                (!has_explicit_fingerprint && !std::filesystem::exists(pack_path))) return true;
+            if (!std::filesystem::exists(pack_path) || !fingerprint || fingerprint[0] == '\0') {
+                std::fprintf(stderr,
+                    "Error: %s semantic-pack configuration is missing a readable pack or build fingerprint\n",
+                    label);
+                return false;
+            }
+            const auto pack_started = std::chrono::steady_clock::now();
+            VJSemanticPackLoadOutcome load_outcome = VJSemanticPackLoadOutcome::REJECTED;
+            const auto expected_kind = VJSemanticPackKind::INSTALLED_DEPENDENCIES;
+            if (!module_semantic_pack_load_for_entry(
+                    loader, types, pack_path, fingerprint, path.c_str(), program,
+                    nullptr, nullptr, &load_outcome,
+                    !explicit_pack && !application_pack ? &expected_kind : nullptr,
+                    additional_imports)) {
+                if (application_pack && !explicit_pack) {
+                    // An adjacent application pack is a rebuildable
+                    // product cache. Source, dependency, or compiler
+                    // identity changes invalidate it and return the
+                    // ordinary source lane; an explicitly requested pack
+                    // remains a hard authenticated input.
+                    return true;
+                }
+                if (!explicit_pack && !application_pack &&
+                    load_outcome == VJSemanticPackLoadOutcome::INVALID_ARTIFACT) {
+                    // The loader has already authenticated the pack and
+                    // aggregate. A malformed or stale discovered artifact
+                    // is a cache miss; do not read and hash it twice before
+                    // taking the ordinary source path.
+                    return true;
+                }
+                if (!explicit_pack && !application_pack &&
+                    load_outcome == VJSemanticPackLoadOutcome::UNRESOLVED_ENTRY_IMPORT) {
+                    // Package discovery owns diagnostics for source imports.
+                    return true;
+                }
+                std::fprintf(stderr,
+                    "Error: authenticated %s semantic pack rejected: %s\n", label, pack_path);
+                return false;
+            }
+            Trace::event(&trace, "semantic.interface-pack", std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - pack_started).count());
+            return true;
+        };
+        const char* stdlib_pack = std::getenv("VJ_STDLIB_SEMANTIC_PACK");
+        const char* stdlib_fingerprint = std::getenv("VJ_STDLIB_SEMANTIC_PACK_FINGERPRINT");
+        const char* application_pack = std::getenv("VJ_APPLICATION_SEMANTIC_PACK");
+        const bool defer_installed_pack = (!stdlib_pack || !*stdlib_pack) &&
+            (!application_pack || !*application_pack);
         if (loader) {
-            const auto load_configured_pack = [&](const char* configured_path,
-                                                   const char* configured_fingerprint,
-                                                   const char* label,
-                                                   bool allow_discovery) -> bool {
-                const bool explicit_pack = configured_path && configured_path[0] != '\0';
-                const bool application_pack = std::strcmp(label, "application") == 0;
-                const bool source_cold = std::getenv("VJ_RUN_USE_ADJACENT_ARTIFACT") &&
-                    std::strcmp(std::getenv("VJ_RUN_USE_ADJACENT_ARTIFACT"), "0") == 0;
-                const std::string discovered_pack_path = allow_discovery &&
-                        !(application_pack && source_cold)
-                    ? (application_pack
-                        ? resolve_adjacent_application_semantic_pack(path.c_str())
-                        : resolve_installed_semantic_pack(configured_path))
-                    : std::string{};
-                const char* pack_path = explicit_pack
-                    ? configured_path
-                    : (discovered_pack_path.empty() ? nullptr : discovered_pack_path.c_str());
-                const bool has_explicit_fingerprint = configured_fingerprint && configured_fingerprint[0] != '\0';
-                const char* fingerprint = has_explicit_fingerprint
-                    ? configured_fingerprint : VJ_SEMANTIC_INPUT_FINGERPRINT;
-                if (pack_path && pack_path[0] != '\0' &&
-                    (has_explicit_fingerprint || std::filesystem::exists(pack_path))) {
-                    if (!explicit_pack &&
-                        module_semantic_pack_validate_aggregate(pack_path) !=
-                            VJSemanticPackAggregateValidation::MATCH) {
-                        // Automatic discovery is reserved for authenticated
-                        // installed-dependency packs. Application interface
-                        // packs are always an explicit producer/consumer contract.
-                        pack_path = nullptr;
-                    }
-                }
-                if (!pack_path || pack_path[0] == '\0' ||
-                    (!has_explicit_fingerprint && !std::filesystem::exists(pack_path))) return true;
-                if (!std::filesystem::exists(pack_path) || !fingerprint || fingerprint[0] == '\0') {
-                    std::fprintf(stderr,
-                        "Error: %s semantic-pack configuration is missing a readable pack or build fingerprint\n",
-                        label);
-                    return false;
-                }
-                const auto pack_started = std::chrono::steady_clock::now();
-                if (!module_semantic_pack_load_for_entry(
-                        loader, types, pack_path, fingerprint, path.c_str(), program)) {
-                    if (application_pack && !explicit_pack) {
-                        // An adjacent application pack is a rebuildable
-                        // product cache. Source, dependency, or compiler
-                        // identity changes invalidate it and return the
-                        // ordinary source lane; an explicitly requested pack
-                        // remains a hard authenticated input.
-                        return true;
-                    }
-                    std::fprintf(stderr,
-                        "Error: authenticated %s semantic pack rejected: %s\n", label, pack_path);
-                    return false;
-                }
-                Trace::event(&trace, "semantic.interface-pack", std::chrono::duration<double, std::milli>(
-                    std::chrono::steady_clock::now() - pack_started).count());
-                return true;
-            };
-            if (!load_configured_pack(
-                    std::getenv("VJ_STDLIB_SEMANTIC_PACK"),
-                    std::getenv("VJ_STDLIB_SEMANTIC_PACK_FINGERPRINT"),
-                    "standard-library", true) ||
-                !load_configured_pack(
-                    std::getenv("VJ_APPLICATION_SEMANTIC_PACK"),
+            if ((!defer_installed_pack && !load_configured_pack(
+                    stdlib_pack, stdlib_fingerprint, "standard-library", true)) ||
+                !load_configured_pack(application_pack,
                     std::getenv("VJ_APPLICATION_SEMANTIC_PACK_FINGERPRINT"),
                     "application", false)) return false;
 
-        }
-        if (loader) {
             package_session = std::make_unique<vj::PackageCompilationSession>(loader, types);
             package_session->set_checked_provider_fingerprint(VJ_SEMANTIC_INPUT_FINGERPRINT);
             package_session->set_startup_trace(&Trace::event, &trace);
@@ -255,6 +274,21 @@ struct Frontend final {
             }
             Trace::event(&trace, "cpp.package-discovery", std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - package_discovery_started).count());
+            if (defer_installed_pack) {
+                std::vector<std::string> dependency_imports;
+                for (const auto& module : package_session->modules()) {
+                    const auto* dependency = module.program;
+                    if (!dependency || dependency == program) continue;
+                    for (size_t index = 0; index < dependency->import_count; ++index) {
+                        const auto* import = dependency->imports[index];
+                        if (!import || !import->module_path) continue;
+                        const std::string_view name(import->module_path, import->module_path_length);
+                        if (name.starts_with("std.")) dependency_imports.emplace_back(name);
+                    }
+                }
+                if (!load_configured_pack(stdlib_pack, stdlib_fingerprint, "standard-library",
+                                          true, &dependency_imports)) return false;
+            }
             module_loader_attach_package_session(
                 loader, package_session.get());
             analyzer->package_session = package_session.get();
@@ -335,6 +369,10 @@ struct Frontend final {
 
 static std::string resolve_installed_semantic_pack(const char* explicit_path) {
     if (explicit_path && explicit_path[0] != '\0') return explicit_path;
+    // The standard-library aggregate must be built from its source graph,
+    // not an installed semantic pack from an earlier producer or location.
+    if (const char* packaging = std::getenv("VJ_PACKAGE_ALL_FUNCTIONS");
+        packaging && std::string_view(packaging) == "1") return {};
     if (const char* disabled = std::getenv("VJ_DISABLE_INSTALLED_PACKAGES");
         disabled && std::string_view(disabled) == "1") return {};
 

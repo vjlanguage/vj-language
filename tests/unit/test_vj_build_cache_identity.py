@@ -55,6 +55,17 @@ class BuildCacheIdentityTests(unittest.TestCase):
         _, release_key = self.identity("aarch64-linux-gnu", "ReleaseFast")
         self.assertNotEqual(debug_key, release_key)
 
+    def test_direct_archive_tools_change_cache_identity(self):
+        args = ["build", "-Dtarget=x86_64-linux-gnu", "-Doptimize=ReleaseFast"]
+        with patch.object(MODULE.shutil, "which", return_value=None), patch.object(
+            MODULE.subprocess, "run",
+            return_value=subprocess.CompletedProcess(["zig", "version"], 0, stdout="0.16.0\n", stderr=""),
+        ):
+            _, default_key = MODULE.build_identity("/test/zig", args, {})
+            for variable in ("VJ_DIRECT_AR", "VJ_DIRECT_RANLIB"):
+                _, tool_key = MODULE.build_identity("/test/zig", args, {variable: "/test/tool"})
+                self.assertNotEqual(default_key, tool_key, variable)
+
     def test_cache_roots_remain_inside_stable_target_namespaces(self):
         with tempfile.TemporaryDirectory() as temporary:
             repository = Path(temporary) / "repo"

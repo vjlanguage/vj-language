@@ -29,7 +29,7 @@ static void shared_executable_body_lowering(){
         auto literals=std::make_shared<CheckedProgramLiterals>();
         std::string literal_error;
         assert(literals->append("deferred",literal_error));
-        auto captures=std::make_shared<const std::vector<VjCppScalarCfgCapture>>();
+        auto captures=std::make_shared<const CheckedExecutableBodyResources::CandidateCaptures>();
         auto capture_types=std::make_shared<const std::vector<std::uint32_t>>();
         return CheckedExecutableBodyJobRegistry::Result{
             std::make_shared<const CheckedFunctionTables>(),{},false,

@@ -16,9 +16,13 @@
 #include <algorithm>
 #include <future>
 #include <functional>
+#include <iterator>
 #include <unordered_map>
 #include <unordered_set>
 #include <atomic>
+#include <span>
+#include <map>
+#include <memory_resource>
 
 #include <cstdio>
 #include <cstdlib>
@@ -86,6 +90,7 @@ public:
         return true;
     }
     using SourceFunctionOrigin = CheckedSourceFunctionOrigin;
+    using AdmittedFunctionRows = FunctionRows;
     struct SourceFunctionCatalog final {
         std::vector<SourceFunctionOrigin> origins;
         std::vector<CheckedFunctionId> identities;
@@ -252,8 +257,12 @@ public:
     struct DeferredBody final {
         CheckedFunctionTables body;
         CheckedProgramLiterals literals;
-        std::vector<VjCppScalarCfgCapture> captures;
-        std::vector<std::uint32_t> capture_types;
+        CheckedExecutableBodyResources::CandidateCaptures captures;
+        CheckedExecutableBodyResources::CandidateCaptureTypeRoots capture_types;
+        explicit DeferredBody(const std::shared_ptr<ComponentCandidateMemory>& memory = {})
+            : body(memory), literals(memory),
+              captures(ComponentCandidateAllocator<VjCppScalarCfgCapture>{memory}),
+              capture_types(ComponentCandidateAllocator<std::uint32_t>{memory}) {}
     };
 private:
     // Diagnostic-only sequential scopes; disabled profiling performs no clock reads.
@@ -274,7 +283,8 @@ private:
         }
     };
 public:
-    using StorageUnitCatalog = std::vector<std::shared_ptr<const CheckedStorageUnit>>;
+    using StorageUnitCatalog = std::vector<std::shared_ptr<const CheckedStorageUnit>,
+        ComponentCandidateAllocator<std::shared_ptr<const CheckedStorageUnit>>>;
     // Canonical construction units survive optimized executable publication.
     // The catalog is assigned privately before its generation is exposed.
     [[nodiscard]] const std::shared_ptr<const StorageUnitCatalog>& storage_unit_catalog() const noexcept {
@@ -295,7 +305,11 @@ public:
         std::shared_ptr<const CheckedSourceProgram> program;
         std::shared_ptr<const CheckedLinkedProgramMetadata> layout;
     };
-    using StorageTypeRemaps = std::vector<std::vector<std::uint32_t>>;
+    using StorageSources = std::vector<StorageSource, ComponentCandidateAllocator<StorageSource>>;
+    using StorageRelocationBases = std::vector<
+        CheckedProgramTablesLinker::FunctionRelocationBases,
+        ComponentCandidateAllocator<CheckedProgramTablesLinker::FunctionRelocationBases>>;
+    using StorageTypeRemaps = CheckedTypeGraphRemaps;
     [[nodiscard]] const std::shared_ptr<const StorageTypeRemaps>& storage_type_remaps() const noexcept {
         return storage_type_remaps_;
     }
@@ -325,7 +339,8 @@ public:
         const auto found = owned_.host_signatures_.find(identity.function_ordinal);
         return found == owned_.host_signatures_.end() ? std::nullopt : std::optional<uint32_t>(found->second);
     }
-    CheckedSourceProgram() = default;
+    CheckedSourceProgram();
+    explicit CheckedSourceProgram(std::shared_ptr<ComponentCandidateMemory> memory);
     CheckedSourceProgram(CheckedSourceProgram&&) noexcept = default;
     CheckedSourceProgram& operator=(CheckedSourceProgram&&) noexcept = default;
     CheckedSourceProgram(const CheckedSourceProgram&) = delete;
@@ -336,6 +351,15 @@ public:
     }
     [[nodiscard]] std::span<const StorageSource> storage_sources() const noexcept {
         return storage_sources_;
+    }
+    [[nodiscard]] bool storage_provenance_uses_candidate_memory(
+        const ComponentCandidateMemory* memory) const noexcept {
+        return !storage_sources_.empty() && !storage_bases_.empty() &&
+            storage_sources_.get_allocator().memory().get() == memory &&
+            storage_bases_.get_allocator().memory().get() == memory &&
+            std::all_of(storage_bases_.begin(), storage_bases_.end(), [memory](const auto& bases) {
+                return bases.global_map && bases.global_map->get_allocator().memory().get() == memory;
+            });
     }
     // Pins the complete source generation that produced these immutable
     // executable tables. The token is intentionally opaque to the runtime:
@@ -389,6 +413,8 @@ public:
         std::shared_ptr<const CheckedFunctionRelocationCatalog> references;
         std::shared_ptr<const BodyOrigin> origin;
     };
+    using MaterializedBodyRows = std::vector<MaterializedBody,
+        ComponentCandidateAllocator<MaterializedBody>>;
     // A freeze reads a consistent catalog and type-fact generation. Lock order
     // matches publication; no lowering or runtime callbacks run in this scope.
     class PublicationView final {
@@ -402,13 +428,24 @@ public:
             return function < source_.materialized_body_snapshots_.size()
                 ? source_.materialized_body_snapshots_[function] : MaterializedBody{};
         }
+        [[nodiscard]] bool new_eager_body_uses_memory(
+            const std::shared_ptr<ComponentCandidateMemory>& memory) const noexcept {
+            return memory && source_.candidate_memory_owner_ == memory;
+        }
         // The publication lock selects one independent eager payload across
         // concurrent freezes and retries interrupted during registry install.
         [[nodiscard]] std::shared_ptr<const CheckedFunctionTables> eager_body(std::uint32_t function) const {
             if (function>=source_.owned_.functions_.size() ||
                 source_.owned_.functions_[function].descriptor.entry_block==VJ_CPP_LAZY_FUNCTION_ENTRY) return {};
             if (auto published=materialized(function).body) return published;
-            auto body=std::make_shared<const CheckedFunctionTables>(source_.owned_.functions_[function]);
+            std::shared_ptr<const CheckedFunctionTables> body;
+            if (source_.candidate_memory_owner_) {
+                auto owned = source_.owned_.functions_[function].clone_into(source_.candidate_memory_owner_);
+                body = component_candidate_make_shared<CheckedFunctionTables>(
+                    source_.candidate_memory_owner_, std::move(owned));
+            } else {
+                body = std::make_shared<const CheckedFunctionTables>(source_.owned_.functions_[function]);
+            }
             if (source_.materialized_body_snapshots_.size()<=function)
                 source_.materialized_body_snapshots_.resize(function+1);
             source_.materialized_body_snapshots_[function].body=body;
@@ -420,9 +457,12 @@ private:
     // All borrowers of several mutable source generations use one total order.
     // Deduplicate aliases before locking so the same mutex is never reacquired.
     class PublicationSet final {
-        std::vector<PublicationView> views_;
+        std::pmr::vector<PublicationView> views_;
     public:
-        explicit PublicationSet(std::vector<const CheckedSourceProgram*> owners) {
+        template<class Allocator>
+        explicit PublicationSet(std::vector<const CheckedSourceProgram*, Allocator> owners,
+            std::pmr::memory_resource* memory = std::pmr::get_default_resource())
+            : views_(memory) {
             std::sort(owners.begin(), owners.end(), std::less<const CheckedSourceProgram*>{});
             owners.erase(std::unique(owners.begin(), owners.end()), owners.end());
             views_.reserve(owners.size());
@@ -445,11 +485,13 @@ public:
         return function < owned_.functions_.size() &&
             owned_.functions_[function].descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY;
     }
-    [[nodiscard]] std::shared_ptr<const std::vector<VjCppScalarCfgCapture>>
-    capture_table_snapshot() const {
+    [[nodiscard]] std::shared_ptr<const CheckedExecutableBodyResources::CandidateCaptures>
+    capture_table_snapshot(const std::shared_ptr<ComponentCandidateMemory>& memory = {}) const {
         std::lock_guard guard(*materialized_body_mutex_);
-        return std::make_shared<const std::vector<VjCppScalarCfgCapture>>(
-            owned_.captures_.begin(), owned_.captures_.end());
+        auto captures = component_candidate_make_shared<CheckedExecutableBodyResources::CandidateCaptures>(
+            memory, ComponentCandidateAllocator<VjCppScalarCfgCapture>{memory});
+        captures->assign(owned_.captures_.begin(), owned_.captures_.end());
+        return captures;
     }
     // Lexical input sharing is a checked-owner fact, independent of when
     // the closure creator's executable body is materialized.
@@ -541,7 +583,8 @@ public:
     // result is not executable until its pool indices are relocated and the
     // complete body is published through the generation registry.
     [[nodiscard]] std::optional<DeferredBody> lower_deferred_body(
-        std::uint32_t function, std::string& error) const {
+        std::uint32_t function, std::string& error,
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {}) const {
         error.clear();
         // A lowering context is only a compiler-owned input.  It is not an
         // admission certificate: interface packs and partially checked
@@ -564,7 +607,7 @@ public:
                     ", lambdas=" + std::to_string(lowering_context_->lambdas.size()) + ")";
                 return std::nullopt;
             }
-            return lower_deferred_lambda(lowering_context_->lambdas[lambda_index].identity, error);
+            return lower_deferred_lambda(lowering_context_->lambdas[lambda_index].identity, error, memory);
         }
         const auto source_index = lowering_context_->named_instances[function];
         if (source_index >= lowering_context_->function_lambdas.size() ||
@@ -578,7 +621,7 @@ public:
             return std::nullopt;
         }
         const auto* typed_owner = &instance.definition->declaration->as.func;
-        const auto typed_body = lowering_context_->instances->typed_body_for(typed_owner, error);
+        const auto typed_body = lowering_context_->instances->retained_typed_body_for(typed_owner);
         if (!typed_body) {
             if (error.empty()) error = "deferred body has no materialized typed-body owner";
             return std::nullopt;
@@ -588,21 +631,21 @@ public:
             ? lowering_context_->placed_views_by_instance[source_index]
             : (function < lowering_context_->placed_views.size()
                 ? lowering_context_->placed_views[function]
-                : (instance.types ? instance.types->lowering_snapshot() : nullptr));
+                : (instance.types ? instance.types->lowering_snapshot(memory) : nullptr));
         if (instance.types && !lowering_view) {
             error="deferred body lacks its complete checked type snapshot";
             return std::nullopt;
         }
-        DeferredBody result;
+        DeferredBody result(memory);
         const auto& declaration = instance.definition->declaration->as.func;
-        auto body = CheckedExpressionCfg::lower_function(
+        auto body = CheckedCandidateExpressionCfg::lower_function(
             *typed_body, *instance.signature, error,
             &lowering_context_->function_identities, &result.literals,
             &lowering_context_->record_layouts,
             &lowering_context_->function_lambdas[source_index], &result.captures,
             &lowering_context_->global_identities, &lowering_context_->host_types,
             &lowering_context_->type_identities, &lowering_context_->variant_payloads,
-            &result.capture_types, lowering_view.get());
+            &result.capture_types, lowering_view.get(), memory);
         if (!body) {
             if (error.empty()) error = "deferred body lowering produced no checked CFG (function=" +
                 std::to_string(function) + ", name=" +
@@ -648,15 +691,15 @@ public:
     // still has to relocate those indices into the package's authenticated
     // address space before exposing the result to a component runtime.
     [[nodiscard]] CheckedExecutableBodyJobRegistry::Result lower_deferred_body_result(
-        std::uint32_t function, std::string& error) const {
-        auto deferred = lower_deferred_body(function, error);
+        std::uint32_t function, std::string& error,
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {}) const {
+        auto deferred = lower_deferred_body(function, error, memory);
         if (!deferred) return {nullptr, error, false, {}};
-        auto literals = std::make_shared<const CheckedProgramLiterals>(std::move(deferred->literals));
-        auto captures = std::make_shared<const std::vector<VjCppScalarCfgCapture>>(
-            std::move(deferred->captures));
-        auto capture_types = std::make_shared<const std::vector<std::uint32_t>>(
-            std::move(deferred->capture_types));
-        auto body = std::make_shared<const CheckedFunctionTables>(std::move(deferred->body));
+        auto owner = component_candidate_make_shared<DeferredBody>(memory, std::move(*deferred));
+        std::shared_ptr<const CheckedProgramLiterals> literals(owner, &owner->literals);
+        std::shared_ptr<const CheckedExecutableBodyResources::CandidateCaptures> captures(owner, &owner->captures);
+        std::shared_ptr<const CheckedExecutableBodyResources::CandidateCaptureTypeRoots> capture_types(owner, &owner->capture_types);
+        std::shared_ptr<const CheckedFunctionTables> body(owner, &owner->body);
         if (body->descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY) {
             error = "source lowerer returned a lazy CFG descriptor";
             return {nullptr, error, false, {}};
@@ -693,7 +736,7 @@ public:
         }
         return {std::move(body), {}, false,
             CheckedExecutableBodyResources{std::move(literals), std::move(captures),
-                std::move(capture_types), {}}};
+                {}, std::move(capture_types)}};
     }
     // Direct source generations do not have a package identity that can be
     // used by CheckedExecutableBodyJobRegistry. They still need the same
@@ -711,7 +754,8 @@ public:
             if (const auto found = deferred_body_jobs_.find(function);
                 found != deferred_body_jobs_.end()) job = found->second;
             else {
-                job = std::make_shared<Job>();
+                job = component_candidate_make_shared<Job>(
+                    candidate_memory_owner_, candidate_memory_owner_);
                 deferred_body_jobs_.emplace(function, job);
                 owner = true;
             }
@@ -752,9 +796,11 @@ public:
         CheckedTypeTransferResult refreshed_types;
         CheckedAggregateLayoutPlan refreshed_layouts;
         auto refreshed_functions = admit_program_functions(owned_, error,
-            &refreshed_types, &refreshed_layouts);
+            &refreshed_types, &refreshed_layouts, nullptr, nullptr,
+            std::pmr::get_default_resource(), candidate_memory_owner_);
         if (!refreshed_functions) return false;
-        auto refreshed_storage = extract_cfg_storage_types(*refreshed_functions);
+        auto refreshed_storage = extract_cfg_storage_types(*refreshed_functions,
+            candidate_memory_owner_);
         static_assert(std::is_nothrow_move_assignable_v<CheckedTypeTransferResult>);
         static_assert(std::is_nothrow_move_assignable_v<CheckedAggregateLayoutPlan>);
         admitted_types_ = std::move(refreshed_types);
@@ -763,7 +809,8 @@ public:
         return true;
     }
     [[nodiscard]] std::optional<DeferredBody> lower_deferred_lambda(
-        std::uint32_t identity, std::string& error) const {
+        std::uint32_t identity, std::string& error,
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {}) const {
         error.clear();
         if (!body_owner_complete()) {
             error = "deferred lambda lowering requires a body-complete owner";
@@ -803,19 +850,19 @@ public:
                 return std::nullopt;
             }
         }
-        const auto lowering_view = found.types ? found.types->lowering_snapshot() : nullptr;
+        const auto lowering_view = found.types ? found.types->lowering_snapshot(memory) : nullptr;
         if (found.types && !lowering_view) {
             error="deferred lambda lacks its complete checked type snapshot";
             return std::nullopt;
         }
-        DeferredBody result;
-        auto body = CheckedExpressionCfg::lower_lambda(
+        DeferredBody result(memory);
+        auto body = CheckedCandidateExpressionCfg::lower_lambda(
             *typed_body, found.structure_index, error, &lowering_context_->function_identities,
             &result.literals, &lowering_context_->record_layouts, identities,
             &result.captures, &lowering_context_->global_identities,
             &lowering_context_->host_types, &lowering_context_->type_identities,
             &lowering_context_->variant_payloads, &result.capture_types,
-            lowering_view.get());
+            lowering_view.get(), memory);
         if (!body) return std::nullopt;
         result.body = std::move(*body);
         return result;
@@ -864,35 +911,46 @@ public:
     [[nodiscard]] std::shared_ptr<const CheckedSourceProgram> republish_optimized(
         std::string& error, const LoweringProfile* profile = nullptr,
         const std::function<bool()>& cancelled = {},
-        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) const {
+        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource(),
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {}) const {
         error.clear();
+        if (candidate_memory) scratch = candidate_memory.get();
         if (cancelled && cancelled()) { error = "optimized publication cancelled"; return {}; }
         ProfileCursor timing(profile);
         if (!execution_admitted_) {
             error = "optimized publication requires an admitted source program";
             return {};
         }
+        const auto reusable_type_facts = admitted_types_snapshot();
         {
             CheckedProgramTables tables;
             {
-                std::vector<const CheckedSourceProgram*> owners{this};
+                std::pmr::vector<const CheckedSourceProgram*> owners{scratch};
+                owners.push_back(this);
                 for (const auto& source : storage_sources_)
                     if (source.program) owners.push_back(source.program.get());
-                const PublicationSet publication(std::move(owners));
-                tables = owned_;
+                const PublicationSet publication(std::move(owners), scratch);
+                tables = candidate_memory
+                    ? owned_.clone_function_rows_into(candidate_memory)
+                    : owned_;
             }
             auto optimized = publish_tables_internal(std::move(tables), error, profile,
                 PublicationTier::Optimized, nullptr, nullptr, {}, {}, {}, {}, {},
-                lowering_context_, source_function_catalog_, compilation_graph_, source_generation_, {}, {}, cancelled, scratch);
+                lowering_context_, source_function_catalog_, compilation_graph_, source_generation_, {}, {}, cancelled, scratch,
+                // The copy was taken under this generation's publication
+                // locks. Admit only the rewritten output, not this same input again.
+                candidate_memory, true, admitted_functions_.get(), &reusable_type_facts);
             if (!optimized) return {};
             timing.finish("artifact.optimized.publish-pass");
             if (!linked_metadata_ || linked_metadata_->body_order().size() != optimized->functions().size()) {
                 error = "optimized publication has no exact logical binding layout"; return {};
             }
             const auto& identities = linked_metadata_->body_order();
-            auto metadata = std::make_shared<CheckedLinkedProgramMetadata>(
-                linked_metadata_ ? linked_metadata_->candidate_memory_owner()
-                                 : std::shared_ptr<ComponentCandidateMemory>{});
+            // Rebuilt metadata belongs to this candidate generation. Reusing
+            // the source metadata's owner can silently route PMR allocations
+            // through the default resource when that source predates bounded
+            // candidate publication.
+            auto metadata = component_candidate_make_shared<CheckedLinkedProgramMetadata>(candidate_memory, candidate_memory);
             metadata->module_initialization_=linked_metadata_->module_initialization();
             for (const auto& package : linked_metadata_->packages())
                 if (!metadata->add_package(package, error)) return {};
@@ -932,17 +990,39 @@ public:
                 }
             }
             timing.finish("artifact.optimized.metadata-rebuild");
-            auto admitted_types = optimized->admitted_types_snapshot();
-            auto admitted_functions = optimized->admitted_functions_snapshot();
+            if (!optimized->admitted_functions_) {
+                error = "optimized publication has no retained admitted function graph";
+                return {};
+            }
+            // The intermediate optimized generation is private to this call.
+            // Transfer its already-admitted graph and type facts into the
+            // baseline publication instead of deep-cloning the whole program.
+            auto admitted_types = std::move(optimized->admitted_types_);
+            auto admitted_functions = std::move(*optimized->admitted_functions_);
+            const bool complete_canonical_bodies = std::all_of(
+                optimized->owned_.functions_.begin(), optimized->owned_.functions_.end(),
+                [](const auto& body) {
+                    return body.descriptor.entry_block != VJ_CPP_LAZY_FUNCTION_ENTRY;
+                });
+            // Passing precomputed admission facts selects strict image
+            // admission, whose canonical wire format cannot retain lazy
+            // declarations. Optimized source publication may legitimately
+            // preserve those declarations, so re-admit that generation using
+            // the source path until artifact publication materializes bodies.
             auto published = publish_tables_internal(std::move(optimized->owned_), error, profile,
-                PublicationTier::Baseline, &admitted_types, &admitted_functions, {}, {}, {},
+                PublicationTier::Baseline,
+                complete_canonical_bodies ? &admitted_types : nullptr,
+                complete_canonical_bodies ? &admitted_functions : nullptr, {}, {}, {},
                 std::move(metadata),
-                storage_sources_.empty() ? std::shared_ptr<const std::vector<StorageSource>>{}
-                    : std::make_shared<const std::vector<StorageSource>>(storage_sources_),
+                std::span<const StorageSource>{storage_sources_.data(), storage_sources_.size()},
                 lowering_context_, source_function_catalog_,
                 compilation_graph_, source_generation_,
-                std::make_shared<const std::vector<CheckedProgramTablesLinker::FunctionRelocationBases>>(storage_bases_),
-                storage_type_remaps_, cancelled);
+                std::span<const CheckedProgramTablesLinker::FunctionRelocationBases>{
+                    storage_bases_.data(), storage_bases_.size()},
+                storage_type_remaps_, cancelled, scratch, candidate_memory,
+                false,
+                complete_canonical_bodies ? nullptr : &admitted_functions,
+                complete_canonical_bodies ? nullptr : &admitted_types);
             timing.finish("artifact.optimized.baseline-republish");
             if (published) {
                 published->construction_references_ = construction_references_;
@@ -999,25 +1079,31 @@ private:
     // Source construction and decoded transport converge here. This validates
     // the executable data contract, not artifact compatibility or producer trust.
     // The artifact owner must establish those before calling this boundary.
-    [[nodiscard]] static std::shared_ptr<const CheckedSourceProgram> publish_tables_internal(
+    [[nodiscard]] static std::shared_ptr<CheckedSourceProgram> publish_tables_internal(
         CheckedProgramTables tables, std::string& error,
         const LoweringProfile* profile,
         PublicationTier tier,
         CheckedTypeTransferResult* precomputed_types,
-        std::vector<Function>* precomputed_functions,
+        FunctionRows* precomputed_functions,
         std::shared_ptr<const std::vector<ValueLayout>> precomputed_value_layouts,
         std::shared_ptr<const FrameBaseline> precomputed_frame_baseline,
         std::shared_ptr<const ExecutionImage> precomputed_execution_image,
         std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata,
-        std::shared_ptr<const std::vector<StorageSource>> storage_sources,
+        std::span<const StorageSource> storage_sources,
         std::shared_ptr<const LoweringContext> lowering_context = {},
         std::shared_ptr<const SourceFunctionCatalog> source_function_catalog = {},
         std::shared_ptr<const vj::semantic::CheckedCompilationGraph> graph_owner = {},
         std::shared_ptr<const void> source_generation = {},
-        std::shared_ptr<const std::vector<CheckedProgramTablesLinker::FunctionRelocationBases>> storage_bases = {},
+        std::span<const CheckedProgramTablesLinker::FunctionRelocationBases> storage_bases = {},
         std::shared_ptr<const StorageTypeRemaps> storage_type_remaps = {},
         const std::function<bool()>& cancelled = {},
-        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) {
+        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource(),
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {},
+        // Set only when tables are cloned from a live admitted owner under its
+        // PublicationView. Optimized output still receives complete admission.
+        bool reuse_admitted_input = false,
+        const FunctionRows* reusable_functions = nullptr,
+        const CheckedTypeTransferResult* reusable_types = nullptr) {
         ProfileCursor timing(profile);
         error.clear();
         const auto cancellation_requested = [&] {
@@ -1028,13 +1114,13 @@ private:
         if (cancellation_requested()) return {};
         if (linked_metadata && linked_metadata->module_initialization()) {
             const auto& initialization=linked_metadata->module_initialization();
-            if (!initialization->matches_metadata(*linked_metadata,error)) return {};
+            if (!initialization->matches_metadata(*linked_metadata,error,scratch)) return {};
             const auto& ids=linked_metadata->body_order();
             if (ids.size()!=tables.functions_.size() || tables.entry_>=ids.size() ||
                 ids[tables.entry_]!=initialization->entry()) {
                 error="checked publication changes its storage-bound execution entry";return {};
             }
-            const auto expected=initialization->graph().schedule(initialization->root(),error);
+            const auto expected=initialization->graph().schedule_candidate(initialization->root(),error,scratch);
             if (!expected || expected->size()!=tables.initializers_.size()) {
                 if (error.empty()) error="checked publication changes its storage-bound initializer schedule";
                 return {};
@@ -1046,7 +1132,7 @@ private:
                 }
             }
         }
-        if (storage_sources) for (const auto& source:*storage_sources) {
+        for (const auto& source : storage_sources) {
             if (source.program && source.program->module_initialization() &&
                 (!linked_metadata || !linked_metadata->module_initialization() ||
                  !linked_metadata->module_initialization()->includes(*source.program->module_initialization(),error) ||
@@ -1065,17 +1151,51 @@ private:
         }
         CheckedTypeTransferResult admitted_types;
         CheckedAggregateLayoutPlan admitted_layouts;
-        auto functions = (precomputed_types || precomputed_functions)
-            ? admit_program_functions_mode<true>(tables, error, &admitted_types, &admitted_layouts,
-                profile ? profile->event : nullptr, profile ? profile->context : nullptr,
-                precomputed_types, precomputed_functions)
-            : admit_program_functions_mode<false>(tables, error, &admitted_types, &admitted_layouts,
-                profile ? profile->event : nullptr, profile ? profile->context : nullptr,
-                nullptr, nullptr);
-        if (!functions) return {};
+        const bool optimized_input_is_admitted = tier == PublicationTier::Optimized && reuse_admitted_input;
+        // Optimized republishing first validates every transformed body and
+        // retains those exact admission rows. When a lazy declaration forces
+        // the baseline generation through source admission, reuse only the
+        // already-admitted materialized rows; lazy rows still take the full
+        // source path below. The zero bitmap is valid here because these rows
+        // are copied from the same immutable optimized table, with no rewrite
+        // between its admission and this publication.
+        const bool reuse_materialized_rows = tier == PublicationTier::Baseline &&
+            reusable_functions && reusable_functions->size() == tables.functions_.size();
+        std::pmr::vector<std::uint8_t> unchanged_rows{scratch};
+        if (reuse_materialized_rows) unchanged_rows.resize(tables.functions_.size(), 0);
+        std::optional<FunctionRows> functions;
+        if (!optimized_input_is_admitted) {
+            const auto initial_admission_started = profile && profile->event
+                ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+            functions = (precomputed_types || precomputed_functions)
+                ? admit_program_functions_mode<true>(tables, error, &admitted_types, &admitted_layouts,
+                    profile ? profile->event : nullptr, profile ? profile->context : nullptr,
+                    precomputed_types, precomputed_functions, scratch, candidate_memory)
+                : admit_program_functions_mode<false>(tables, error, &admitted_types, &admitted_layouts,
+                    profile ? profile->event : nullptr, profile ? profile->context : nullptr,
+                    nullptr, nullptr, scratch, candidate_memory,
+                    reuse_materialized_rows ? reusable_functions : nullptr,
+                    reuse_materialized_rows
+                        ? std::span<const std::uint8_t>{unchanged_rows.data(), unchanged_rows.size()}
+                        : std::span<const std::uint8_t>{},
+                    reuse_materialized_rows ? reusable_types : nullptr,
+                    reuse_materialized_rows ? reusable_functions : nullptr);
+            if (!functions) return {};
+            if (tier == PublicationTier::Optimized && profile && profile->event)
+                profile->event(profile->context, "artifact.optimized.initial-admission",
+                    std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - initial_admission_started).count());
+        }
         if (cancellation_requested()) return {};
-        timing.finish("cpp.admission.initial");
+        timing.finish(optimized_input_is_admitted
+            ? "cpp.admission.input-reused" : "cpp.admission.initial");
+        const auto optimized_rewrite_started = profile && profile->event
+            ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         if (tier == PublicationTier::Optimized) {
+            std::pmr::vector<std::uint8_t> rewritten_callers{scratch};
+            const bool can_reuse_function_admission = optimized_input_is_admitted && reusable_functions &&
+                reusable_functions->size() == tables.functions_.size();
+            if (can_reuse_function_admission) rewritten_callers.resize(tables.functions_.size(), 0);
             const auto validate_rewritten_slots = [&](const char* stage) {
                 for (std::size_t function = 0; function < tables.functions_.size(); ++function) {
                     const auto& body = tables.functions_[function];
@@ -1115,26 +1235,30 @@ private:
                 return true;
             };
             bool optimized_rewrites = false;
-            if (fold_checked_forwarding_calls(tables.functions_, cancelled)) {
+            if (fold_checked_forwarding_calls(tables.functions_, cancelled, scratch, rewritten_callers)) {
                 timing.finish("cpp.admission.forwarding-rewrite");
                 optimized_rewrites = true;
             }
             if (cancellation_requested()) return {};
             std::size_t leaf_rewrites = 0;
-            const auto leaf_changed = fold_checked_leaf_inlines(tables.functions_, &leaf_rewrites, cancelled, scratch);
+            const auto leaf_changed = fold_checked_leaf_inlines(
+                tables.functions_, &leaf_rewrites, cancelled, scratch, rewritten_callers);
             if (cancellation_requested()) return {};
             if (leaf_changed) {
                 timing.finish("cpp.admission.leaf-rewrite");
                 optimized_rewrites = true;
                 if (!validate_rewritten_slots("leaf")) return {};
             }
-            std::vector<std::vector<std::uint8_t>> shared_locals(tables.functions_.size());
-            for (std::size_t index = 0; index < tables.functions_.size(); ++index)
-                shared_locals[index].assign(tables.functions_[index].descriptor.local_count, 0);
+            std::pmr::vector<std::pmr::vector<std::uint8_t>> shared_local_rows{scratch};
+            shared_local_rows.reserve(tables.functions_.size());
+            for (std::size_t index = 0; index < tables.functions_.size(); ++index) {
+                shared_local_rows.emplace_back();
+                shared_local_rows.back().assign(tables.functions_[index].descriptor.local_count, 0);
+            }
             for (std::size_t caller = 0; caller < tables.functions_.size(); ++caller) {
                 for (const auto& operation : tables.functions_[caller].instructions) {
                     if (operation.opcode != VJ_CPP_OPCODE_MAKE_CLOSURE) continue;
-                    if (operation.target_function >= shared_locals.size() ||
+                    if (operation.target_function >= shared_local_rows.size() ||
                         operation.reserved > tables.captures_.size() ||
                         operation.reserved2 > tables.captures_.size() - operation.reserved) {
                         error = "region inline shared-local classification found an invalid closure capture";
@@ -1143,18 +1267,22 @@ private:
                     for (std::uint32_t capture_index = 0; capture_index < operation.reserved2; ++capture_index) {
                         const auto& capture = tables.captures_[operation.reserved + capture_index];
                         if (capture.mode != VJ_CPP_CAPTURE_SHARED_CELL) continue;
-                        if (capture.source_local_slot >= shared_locals[caller].size() ||
-                            capture.target_local_slot >= shared_locals[operation.target_function].size()) {
+                        if (capture.source_local_slot >= shared_local_rows[caller].size() ||
+                            capture.target_local_slot >= shared_local_rows[operation.target_function].size()) {
                             error = "region inline shared-local classification found an out-of-range capture";
                             return {};
                         }
-                        shared_locals[caller][capture.source_local_slot] = 1;
-                        shared_locals[operation.target_function][capture.target_local_slot] = 1;
+                        shared_local_rows[caller][capture.source_local_slot] = 1;
+                        shared_local_rows[operation.target_function][capture.target_local_slot] = 1;
                     }
                 }
             }
+            std::pmr::vector<std::span<const std::uint8_t>> shared_locals{scratch};
+            shared_locals.reserve(shared_local_rows.size());
+            for (const auto& row : shared_local_rows) shared_locals.emplace_back(row);
             CheckedRegionInlineStats region_stats;
-            const auto region_rewrites = fold_checked_region_inlines(tables.functions_, &region_stats, shared_locals, cancelled, scratch);
+            const auto region_rewrites = fold_checked_region_inlines(
+                tables.functions_, &region_stats, shared_locals, cancelled, scratch, rewritten_callers);
             if (cancellation_requested()) return {};
             if (region_rewrites && !validate_rewritten_slots("region")) return {};
             if (const char* diagnostic_path = std::getenv("VJ_REGION_INLINE_DIAGNOSTIC_FILE");
@@ -1194,11 +1322,27 @@ private:
                 timing.finish("cpp.admission.region-rewrite");
                 optimized_rewrites = true;
             }
-            if (optimized_rewrites) {
+            if (profile && profile->event)
+                profile->event(profile->context, "artifact.optimized.rewrite-pass",
+                    std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - optimized_rewrite_started).count());
+            if (optimized_rewrites || optimized_input_is_admitted) {
+                const auto optimized_recheck_started = profile && profile->event
+                    ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 functions = admit_program_functions(tables, error, &admitted_types,
                     &admitted_layouts, profile ? profile->event : nullptr,
-                    profile ? profile->context : nullptr);
+                    profile ? profile->context : nullptr, scratch, candidate_memory,
+                    can_reuse_function_admission ? reusable_functions : nullptr,
+                    can_reuse_function_admission
+                        ? std::span<const std::uint8_t>{rewritten_callers.data(), rewritten_callers.size()}
+                        : std::span<const std::uint8_t>{},
+                    can_reuse_function_admission ? reusable_types : nullptr,
+                    can_reuse_function_admission ? reusable_functions : nullptr);
                 if (!functions) return {};
+                if (profile && profile->event)
+                    profile->event(profile->context, "artifact.optimized.recheck",
+                        std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - optimized_recheck_started).count());
                 timing.finish("cpp.admission.optimized-recheck");
             }
         }
@@ -1217,21 +1361,32 @@ private:
             if (body.value_type_roots.empty()) body.value_type_roots.assign(admitted_types.values[index].begin(), admitted_types.values[index].end());
             if (body.local_type_roots.empty()) body.local_type_roots.assign(admitted_types.locals[index].begin(), admitted_types.locals[index].end());
         }
-        CheckedSourceProgram program;
+        CheckedSourceProgram program{candidate_memory};
         if (cancellation_requested()) return {};
         program.owned_ = std::move(tables);
         program.layout_plan_ = std::move(admitted_layouts);
         program.admitted_types_ = std::move(admitted_types);
-        // The admission result is no longer consumed after publication. Move
-        // the immutable function table into its shared owner instead of
-        // copying every instruction/resource a second time on the startup
-        // critical path. Keep its dense scalar facts intact so later image
-        // republish can still use the authenticated precomputed graph; only
-        // the smaller storage-fact vectors are copied from that immutable view.
-        program.admitted_functions_ = std::make_shared<const std::vector<Function>>(std::move(*functions));
-        program.admitted_storage_types_.reserve(program.admitted_functions_->size());
-        for (const auto& function : *program.admitted_functions_)
-            program.admitted_storage_types_.push_back(function.value_types);
+        // Retain every candidate Function graph allocation under its owner.
+        // Ordinary publication keeps its established move path. Admission's
+        // temporary candidate graph is still separately owned and may use
+        // ordinary allocation; this clone establishes retained-table quota.
+        AdmittedFunctionRows admitted_rows{
+            ComponentCandidateAllocator<Function>{candidate_memory}};
+        admitted_rows.reserve(functions->size());
+        if (candidate_memory) {
+            for (auto& function : *functions) {
+                if (candidate_function_uses_memory(function, candidate_memory))
+                    admitted_rows.push_back(std::move(function));
+                else
+                    admitted_rows.push_back(clone_candidate_function(function, candidate_memory));
+            }
+        } else {
+            for (auto& function : *functions) admitted_rows.push_back(std::move(function));
+        }
+        program.admitted_functions_ = component_candidate_make_shared<AdmittedFunctionRows>(
+            candidate_memory, std::move(admitted_rows));
+        program.admitted_storage_types_ = extract_cfg_storage_types(
+            *program.admitted_functions_, program.candidate_memory_owner_);
         program.precomputed_value_layouts_ = std::move(precomputed_value_layouts);
         program.precomputed_frame_baseline_ = std::move(precomputed_frame_baseline);
         program.precomputed_execution_image_ = std::move(precomputed_execution_image);
@@ -1240,14 +1395,19 @@ private:
         program.source_function_catalog_ = std::move(source_function_catalog);
         program.compilation_graph_ = std::move(graph_owner);
         program.source_generation_ = std::move(source_generation);
-        if (storage_sources && !storage_sources->empty()) {
-            program.executable_body_jobs_ = std::make_shared<CheckedExecutableBodyJobRegistry>();
-            if (!program.linked_metadata_ || !storage_bases || storage_bases->size()!=storage_sources->size() ||
-                !storage_type_remaps || storage_type_remaps->size()!=storage_sources->size()) { error = "storage publication requires locked placement facts"; return {}; }
-            std::unordered_set<const CheckedSourceProgram*> seen;
-            std::map<std::array<std::uint8_t,32>,CheckedModuleOwner> admitted_modules;
+        if (!storage_sources.empty()) {
+            program.storage_sources_ = StorageSources{
+                ComponentCandidateAllocator<StorageSource>{candidate_memory}};
+            program.storage_bases_ = StorageRelocationBases{
+                ComponentCandidateAllocator<CheckedProgramTablesLinker::FunctionRelocationBases>{candidate_memory}};
+            program.executable_body_jobs_ = component_candidate_make_shared<CheckedExecutableBodyJobRegistry>(
+                candidate_memory, candidate_memory);
+            if (!program.linked_metadata_ || storage_bases.size()!=storage_sources.size() ||
+                !storage_type_remaps || storage_type_remaps->size()!=storage_sources.size()) { error = "storage publication requires locked placement facts"; return {}; }
+            std::pmr::unordered_set<const CheckedSourceProgram*> seen{scratch};
+            std::pmr::map<std::array<std::uint8_t,32>,CheckedModuleOwner> admitted_modules{scratch};
             CheckedProgramTablesLinker::FunctionRelocationBases bases;
-            for (const auto& source : *storage_sources) {
+            for (const auto& source : storage_sources) {
                 if (!source.program || !source.program->body_owner_complete() || !source.layout ||
                     !source.program->storage_sources_.empty() ||
                     !seen.insert(source.program.get()).second || source.layout->body_order().empty() ||
@@ -1259,7 +1419,7 @@ private:
                     error = "retained storage layout differs from the exact linked body placement"; return {};
                 }
                 const auto index=program.storage_bases_.size();
-                if ((*storage_bases)[index].function!=bases.function) { error="storage function base differs from its binding rows"; return {}; }
+                if (storage_bases[index].function!=bases.function) { error="storage function base differs from its binding rows"; return {}; }
                 const auto& type_remap=(*storage_type_remaps)[index];
                 if (type_remap.size()!=source.program->checked_types().nodes().size() ||
                     std::any_of(type_remap.begin(),type_remap.end(),[&](auto node) {
@@ -1295,7 +1455,16 @@ private:
                     (admitted_layout && admitted_layout->body_order()!=source.layout->body_order())) {
                     error="retained storage reassigns its sealed source or artifact identities"; return {};
                 }
-                program.storage_bases_.push_back((*storage_bases)[index]);
+                auto retained_bases = storage_bases[index];
+                if (retained_bases.global_map) {
+                    auto retained_global_map = component_candidate_make_shared<
+                        CheckedProgramTablesLinker::CandidateGlobalMap>(candidate_memory,
+                        ComponentCandidateAllocator<std::uint32_t>{candidate_memory});
+                    retained_global_map->assign(retained_bases.global_map->begin(),
+                        retained_bases.global_map->end());
+                    retained_bases.global_map = std::move(retained_global_map);
+                }
+                program.storage_bases_.push_back(std::move(retained_bases));
                 bases.function += static_cast<std::uint32_t>(source.layout->body_order().size());
             }
             if (bases.function != program.functions().size()) { error = "retained storage does not cover the checked closure"; return {}; }
@@ -1304,7 +1473,7 @@ private:
             if (admitted_modules.size()!=program.linked_metadata_->module_owners().size()) {
                 error="linked storage has module generations without retained owners";return {};
             }
-            program.storage_sources_ = *storage_sources;
+            program.storage_sources_.assign(storage_sources.begin(), storage_sources.end());
             program.storage_type_remaps_ = std::move(storage_type_remaps);
             for (const auto& package : program.linked_metadata_->packages())
                 if (!program.executable_body_jobs_->register_generation(package,package.digest,error)) return {};
@@ -1314,7 +1483,8 @@ private:
         program.product_entry_admitted_ = program.owned_.entry_ < program.admitted_functions_->size() &&
             !(*program.admitted_functions_)[program.owned_.entry_].closure_code &&
             (*program.admitted_functions_)[program.owned_.entry_].parameters.empty();
-        return std::make_shared<const CheckedSourceProgram>(std::move(program));
+        return component_candidate_make_shared<CheckedSourceProgram>(
+            candidate_memory, std::move(program));
     }
 public:
     // Public publication always constructs verification graphs from canonical
@@ -1362,7 +1532,8 @@ public:
         baseline->type_words.resize(bodies.size());
         baseline->shared_locals.resize(bodies.size());
         for (std::size_t index = 0; index < bodies.size(); ++index) {
-            baseline->type_words[index] = admitted_types_.values[index];
+            baseline->type_words[index].assign(admitted_types_.values[index].begin(),
+                admitted_types_.values[index].end());
             baseline->type_words[index].insert(baseline->type_words[index].end(),
                 admitted_types_.locals[index].begin(), admitted_types_.locals[index].end());
             baseline->shared_locals[index].assign(bodies[index].descriptor.local_count, 0);
@@ -1405,8 +1576,18 @@ public:
     // Exact program-local type words derived during complete CFG admission.
     // Runtime binding must translate them through its own type catalogue.
     [[nodiscard]] const CheckedTypeTransferResult& admitted_types() const noexcept { return admitted_types_; }
-    [[nodiscard]] std::vector<Function> admitted_functions_snapshot() const {
-        return admitted_functions_ ? *admitted_functions_ : std::vector<Function>{};
+    [[nodiscard]] AdmittedFunctionRows admitted_functions_snapshot(
+        std::shared_ptr<ComponentCandidateMemory> memory = {}) const {
+        AdmittedFunctionRows snapshot{ComponentCandidateAllocator<Function>{std::move(memory)}};
+        if (admitted_functions_) {
+            snapshot.reserve(admitted_functions_->size());
+            for (const auto& function : *admitted_functions_)
+                snapshot.push_back(clone_candidate_function(function, snapshot.get_allocator().memory()));
+        }
+        return snapshot;
+    }
+    [[nodiscard]] const AdmittedFunctionRows& admitted_function_rows() const noexcept {
+        return *admitted_functions_;
     }
     [[nodiscard]] std::size_t function_count() const noexcept {
         std::lock_guard guard(*materialized_body_mutex_);
@@ -1428,6 +1609,14 @@ public:
         std::lock_guard guard(*materialized_body_mutex_);
         return {owned_.global_types_.begin(), owned_.global_types_.end()};
     }
+    [[nodiscard]] bool same_global_types(const CheckedSourceProgram& other) const {
+        if (materialized_body_mutex_ == other.materialized_body_mutex_) {
+            std::lock_guard guard(*materialized_body_mutex_);
+            return owned_.global_types_ == other.owned_.global_types_;
+        }
+        std::scoped_lock guard(*materialized_body_mutex_, *other.materialized_body_mutex_);
+        return owned_.global_types_ == other.owned_.global_types_;
+    }
     [[nodiscard]] std::vector<std::string> literal_strings_snapshot() const {
         std::lock_guard guard(*materialized_body_mutex_);
         const auto strings = owned_.literals_.strings();
@@ -1442,6 +1631,12 @@ public:
     [[nodiscard]] std::vector<std::uint32_t> initializers_snapshot() const {
         std::lock_guard guard(*materialized_body_mutex_);
         return {owned_.initializers_.begin(), owned_.initializers_.end()};
+    }
+    // Published initializer rows are immutable. Candidate derivation retains
+    // this source owner while consuming the view, avoiding an unbudgeted
+    // snapshot copy on the compiler worker.
+    [[nodiscard]] std::span<const std::uint32_t> initializers_view() const noexcept {
+        return owned_.initializers_;
     }
     [[nodiscard]] std::uint32_t entry_function() const noexcept {
         std::lock_guard guard(*materialized_body_mutex_);
@@ -1474,8 +1669,12 @@ public:
         std::span<const std::uint32_t> values, std::span<const std::uint32_t> locals) const {
         std::lock_guard guard(*admitted_types_mutex_);
         if (function >= admitted_types_.values.size() || function >= admitted_types_.locals.size()) return false;
-        std::vector<std::uint32_t> prepared_values(values.begin(), values.end());
-        std::vector<std::uint32_t> prepared_locals(locals.begin(), locals.end());
+        CheckedTypeTransferResult::Row prepared_values{
+            admitted_types_.values[function].get_allocator()};
+        CheckedTypeTransferResult::Row prepared_locals{
+            admitted_types_.locals[function].get_allocator()};
+        prepared_values.assign(values.begin(), values.end());
+        prepared_locals.assign(locals.begin(), locals.end());
         admitted_types_.values[function].swap(prepared_values);
         admitted_types_.locals[function].swap(prepared_locals);
         return true;
@@ -1515,29 +1714,49 @@ private:
             error = "deferred body resources are incoherent";
             return false;
         }
-        auto relocated = body;
+        auto relocated = candidate_memory_owner_
+            ? body.clone_into(candidate_memory_owner_)
+            : body;
+        // These bases and their appends are one source-generation transaction;
+        // different components can publish into the same owner concurrently.
         const auto literal_base = owned_.literals_.strings().size();
         const auto capture_base = owned_.captures_.size();
-        std::vector<VjCppScalarCfgCapture> prepared_captures;
-        std::vector<std::uint32_t> prepared_capture_types;
+        CheckedProgramTables::CandidateVector<VjCppScalarCfgCapture> prepared_captures{
+            ComponentCandidateAllocator<VjCppScalarCfgCapture>{candidate_memory_owner_}};
+        CheckedProgramTables::CandidateVector<std::uint32_t> prepared_capture_types{
+            ComponentCandidateAllocator<std::uint32_t>{candidate_memory_owner_}};
         if (resources.captures) {
             if (capture_base > UINT32_MAX || resources.captures->size() > UINT32_MAX - capture_base) {
                 error = "deferred capture table exceeds its identity limit";
                 return false;
             }
-            prepared_captures = *resources.captures;
+            prepared_captures.assign(resources.captures->begin(), resources.captures->end());
             const auto capture_type_roots = resources.capture_type_roots();
             prepared_capture_types.assign(capture_type_roots.begin(), capture_type_roots.end());
         }
+        if (resources.captures) {
+            if (relocated.local_type_roots.size() < relocated.descriptor.local_count)
+                relocated.local_type_roots.resize(relocated.descriptor.local_count, 0);
+            for (std::size_t i = 0; i < prepared_captures.size(); ++i) {
+                const auto& capture = prepared_captures[i];
+                if (capture.target_local_slot < relocated.descriptor.local_count &&
+                    capture.target_local_slot < relocated.local_type_roots.size() &&
+                    !relocated.local_type_roots[capture.target_local_slot] &&
+                    i < prepared_capture_types.size())
+                    relocated.local_type_roots[capture.target_local_slot] = prepared_capture_types[i];
+            }
+        }
         for (auto& instruction : relocated.instructions) {
-            if (!resources_relocated && instruction.opcode == VJ_CPP_OPCODE_STRING_CONSTANT) {
+            if (!resources_relocated && resources.literals &&
+                instruction.opcode == VJ_CPP_OPCODE_STRING_CONSTANT) {
                 if (instruction.immediate < 0 || static_cast<std::uint64_t>(instruction.immediate) > UINT32_MAX ||
                     literal_base > static_cast<std::size_t>(INT64_MAX) - static_cast<std::uint64_t>(instruction.immediate)) {
                     error = "deferred body literal identity is invalid";
                     return false;
                 }
                 instruction.immediate += static_cast<std::int64_t>(literal_base);
-            } else if (!resources_relocated && instruction.opcode == VJ_CPP_OPCODE_MAKE_CLOSURE) {
+            } else if (!resources_relocated && resources.captures &&
+                instruction.opcode == VJ_CPP_OPCODE_MAKE_CLOSURE) {
                 if (capture_base > UINT32_MAX - instruction.reserved) {
                     error = "deferred body capture identity overflows";
                     return false;
@@ -1559,7 +1778,9 @@ private:
         }
         // Refresh compact scalar facts before the body transaction commits.
         // Full CFG validation stays at the canonical admission boundary.
-        std::vector<ScalarType> prepared_storage(relocated.descriptor.value_count, ScalarType::Void);
+        CheckedStorageTypeRow prepared_storage(
+            relocated.descriptor.value_count, ScalarType::Void,
+            ComponentCandidateAllocator<ScalarType>{candidate_memory_owner_});
         const auto storage = [&](std::uint32_t value, std::uint32_t type) {
             if (value == UINT32_MAX) return true;
             if (value >= prepared_storage.size() || type > VJ_CPP_SCALAR_NULLABLE_HANDLE) {
@@ -1571,11 +1792,17 @@ private:
             if (!storage(parameter.value, parameter.scalar_type)) return false;
         for (const auto& instruction : relocated.instructions)
             if (!storage(instruction.result, instruction.result_type)) return false;
-        auto snapshot = std::make_shared<const CheckedFunctionTables>(relocated);
+        auto snapshot = candidate_memory_owner_
+            ? component_candidate_make_shared<CheckedFunctionTables>(candidate_memory_owner_,
+                relocated.clone_into(candidate_memory_owner_))
+            : std::make_shared<const CheckedFunctionTables>(relocated);
         std::lock_guard facts_guard(*admitted_types_mutex_);
         const bool indexed_roots = function < admitted_types_.values.size() &&
             function < admitted_types_.locals.size();
-        std::vector<std::uint32_t> prepared_values, prepared_locals;
+        CheckedTypeTransferResult::Row prepared_values{
+            admitted_types_.values[function].get_allocator()};
+        CheckedTypeTransferResult::Row prepared_locals{
+            admitted_types_.locals[function].get_allocator()};
         if (indexed_roots) {
             prepared_values.assign(relocated.value_type_roots.begin(), relocated.value_type_roots.end());
             prepared_locals.assign(relocated.local_type_roots.begin(), relocated.local_type_roots.end());
@@ -1607,7 +1834,7 @@ public:
         return publish_materialized_body_impl(function,body,resources,error,resources_relocated,std::move(references),{});
     }
     // Scalar argument facts only. Canonical tables are the sole retained CFG.
-    [[nodiscard]] const std::vector<std::vector<ScalarType>>& admitted_storage_types() const noexcept {
+    [[nodiscard]] const CheckedStorageTypeRows& admitted_storage_types() const noexcept {
         return admitted_storage_types_;
     }
     [[nodiscard]] std::span<const CheckedFunctionTables> functions() const noexcept { return owned_.functions_; }
@@ -1659,7 +1886,7 @@ public:
         auto admitted = admit_program_functions(owned_, error, &admitted_types,
             &admitted_layouts);
         if (!admitted) return false;
-        auto storage = extract_cfg_storage_types(*admitted);
+        auto storage = extract_cfg_storage_types(*admitted, candidate_memory_owner_);
         admitted_types_ = std::move(admitted_types);
         layout_plan_ = std::move(admitted_layouts);
         admitted_storage_types_ = std::move(storage);
@@ -2047,8 +2274,36 @@ public:
     // tables. Linking and semantic publication are one transaction: callers
     // cannot expose a partially relocated catalogue to the runtime.
     struct ExecutionOrder final {
+        using InitializerVector = std::vector<CheckedFunctionId,
+            ComponentCandidateAllocator<CheckedFunctionId>>;
         CheckedFunctionId entry;
-        std::vector<CheckedFunctionId> initializers;
+        InitializerVector initializers;
+
+        ExecutionOrder() = default;
+        ExecutionOrder(CheckedFunctionId selected_entry,
+            std::vector<CheckedFunctionId> selected_initializers = {},
+            std::shared_ptr<ComponentCandidateMemory> memory = {})
+            : entry(selected_entry), initializers(ComponentCandidateAllocator<CheckedFunctionId>{std::move(memory)}) {
+            initializers.assign(std::make_move_iterator(selected_initializers.begin()),
+                std::make_move_iterator(selected_initializers.end()));
+        }
+
+        template<class Allocator>
+        ExecutionOrder(CheckedFunctionId selected_entry,
+            std::vector<CheckedFunctionId, Allocator> selected_initializers,
+            std::shared_ptr<ComponentCandidateMemory> memory)
+            : entry(selected_entry), initializers(ComponentCandidateAllocator<CheckedFunctionId>{std::move(memory)}) {
+            initializers.assign(std::make_move_iterator(selected_initializers.begin()),
+                std::make_move_iterator(selected_initializers.end()));
+        }
+
+        [[nodiscard]] bool matches_initializers(std::span<const CheckedFunctionId> rows) const noexcept {
+            return initializers.size() == rows.size() &&
+                std::equal(initializers.begin(), initializers.end(), rows.begin());
+        }
+        friend bool operator==(const ExecutionOrder& left, const ExecutionOrder& right) noexcept {
+            return left.entry == right.entry && left.matches_initializers(right.initializers);
+        }
     };
     struct SourceConstructionPlan final {
         struct PackageConstructionPlan final {
@@ -2088,6 +2343,9 @@ public:
         const ExecutionOrder* execution_order = nullptr,
         std::shared_ptr<const CheckedModuleInitializationBinding> initialization = {},
         std::shared_ptr<ComponentCandidateMemory> candidate_memory = {}) {
+        auto* scratch = candidate_memory
+            ? static_cast<std::pmr::memory_resource*>(candidate_memory.get())
+            : std::pmr::get_default_resource();
         if (metadata.module_initialization()) {
             if (initialization && initialization!=metadata.module_initialization()) {
                 error="linked publication cannot replace retained initialization authority";return {};
@@ -2106,7 +2364,7 @@ public:
             const auto& graph=initialization->graph();
             const auto schedule=graph.schedule(initialization->root(),error);
             if (!schedule || !execution_order || execution_order->entry!=initialization->entry() ||
-                execution_order->initializers!=*schedule) {
+                !execution_order->matches_initializers(std::span<const CheckedFunctionId>{*schedule})) {
                 if (error.empty()) error="linked execution order differs from its storage-bound module graph";
                 return {};
             }
@@ -2123,7 +2381,7 @@ public:
         // Retained graph capabilities authenticate complete membership even
         // when their selected root tables omit dormant initializers. Raw inputs
         // still establish membership from their actual initializer rows.
-        std::unordered_set<CheckedFunctionId,CheckedFunctionIdHash> initializer_authority;
+        std::pmr::unordered_set<CheckedFunctionId,CheckedFunctionIdHash> initializer_authority{scratch};
         if (initialization) {
             const auto add=[&](const CheckedFunctionId& id) {
                 if (!metadata.contains_body(id) || !initializer_authority.insert(id).second) {
@@ -2162,8 +2420,13 @@ public:
             }
         }
         ProfileCursor timing(profile);
-        std::vector<CheckedProgramTablesLinker::StorageInput> linker_packages(packages.begin(), packages.end());
-        std::vector<const CheckedSourceProgram*> owner_pointers;
+        std::pmr::vector<CheckedProgramTablesLinker::StorageInput> linker_packages{scratch};
+        linker_packages.assign(packages.begin(), packages.end());
+        std::pmr::vector<const CheckedSourceProgram*> owner_pointers{scratch};
+        std::pmr::vector<StorageSource> ordered_storage_sources{scratch};
+        std::span<const StorageSource> storage_sources_view;
+        const bool has_storage_sources = storage_sources != nullptr;
+        if (has_storage_sources) storage_sources_view = *storage_sources;
         if (storage_sources) {
             owner_pointers.reserve(storage_sources->size());
             for (const auto& source : *storage_sources) {
@@ -2176,36 +2439,36 @@ public:
         }
         if (storage_sources) {
             if (storage_sources->size() != packages.size()) { error = "retained storage input count differs"; return {}; }
-            auto ordered = std::make_shared<std::vector<StorageSource>>(); ordered->reserve(packages.size());
+            ordered_storage_sources.reserve(packages.size());
             for (const auto& input : packages) {
-                const auto found = std::find_if(storage_sources->begin(),storage_sources->end(),
+                const auto found = std::find_if(storage_sources_view.begin(),storage_sources_view.end(),
                     [&](const auto& source) { return source.program && &source.program->owned_tables()==input.tables; });
-                if (found==storage_sources->end() || !found->layout ||
+                if (found==storage_sources_view.end() || !found->layout ||
                     !std::equal(input.function_identities.begin(),input.function_identities.end(),
                         found->layout->body_order().begin(),found->layout->body_order().end())) {
                     error = "retained storage binding rows differ from the linker input"; return {};
                 }
-                ordered->push_back(*found);
+                ordered_storage_sources.push_back(*found);
             }
-            storage_sources = std::move(ordered);
+            storage_sources_view = ordered_storage_sources;
         }
         // Normalization may drop intermediate output owners. Original inputs
         // must survive every borrowed lock, table and metadata row in this transaction.
         [[maybe_unused]] const auto input_lifetimes=storage_sources;
-        PublicationSet publication(std::move(owner_pointers));
-        std::vector<Function> precomputed_functions;
-        CheckedTypeTransferResult precomputed_types;
+        PublicationSet publication(std::move(owner_pointers), scratch);
+        FunctionRows precomputed_functions{ComponentCandidateAllocator<Function>{candidate_memory}};
+        CheckedTypeTransferResult precomputed_types{candidate_memory};
         // A raw pair of certificate pointers is not a capability.  Only skip
         // the package-body verifier when every pointer is exactly the
         // immutable owner supplied in storage_sources.  Otherwise the linker
         // receives no precomputed certificates and the conservative full
         // admission path remains active.
-        bool has_package_certificates = !packages.empty() && storage_sources != nullptr;
+        bool has_package_certificates = !packages.empty() && has_storage_sources;
         if (has_package_certificates) {
             for (auto& package : linker_packages) {
-                const auto found = std::find_if(storage_sources->begin(), storage_sources->end(),
+                const auto found = std::find_if(storage_sources_view.begin(), storage_sources_view.end(),
                     [&](const StorageSource& source) { return source.program && &source.program->owned_tables() == package.tables; });
-                has_package_certificates = has_package_certificates && found != storage_sources->end() &&
+                has_package_certificates = has_package_certificates && found != storage_sources_view.end() &&
                     package.tables &&
                     found->program && found->program->body_owner_complete() &&
                     found->program->admitted_storage_types().size() == package.tables->functions_.size() &&
@@ -2222,39 +2485,53 @@ public:
                 package.admitted_types = nullptr;
             }
         }
-        auto type_remaps = storage_sources ? std::make_shared<StorageTypeRemaps>() : nullptr;
-        std::vector<std::vector<std::uint32_t>> global_maps;
+        auto type_remaps = has_storage_sources
+            ? component_candidate_make_shared<StorageTypeRemaps>(candidate_memory,
+                ComponentCandidateAllocator<CheckedTypeGraphRemapRow>{candidate_memory})
+            : nullptr;
+        CheckedProgramTablesLinker::CandidateGlobalMaps global_maps{
+            ComponentCandidateAllocator<CheckedProgramTablesLinker::CandidateGlobalMap>{candidate_memory}};
         auto linked = CheckedProgramTablesLinker::link_closure(linker_packages, metadata, error,
             has_package_certificates ? &precomputed_functions : nullptr,
             has_package_certificates ? &precomputed_types : nullptr, type_remaps.get(), &global_maps,
             candidate_memory);
-        std::shared_ptr<const std::vector<CheckedProgramTablesLinker::FunctionRelocationBases>> staged_bases;
-        if (linked && storage_sources) {
-            auto staged=std::make_shared<std::vector<CheckedProgramTablesLinker::FunctionRelocationBases>>();
-            staged->reserve(packages.size()); CheckedProgramTablesLinker::FunctionRelocationBases base;
+        StorageRelocationBases staged_bases{
+            ComponentCandidateAllocator<CheckedProgramTablesLinker::FunctionRelocationBases>{candidate_memory}};
+        StorageSources normalized_storage_sources{
+            ComponentCandidateAllocator<StorageSource>{candidate_memory}};
+        bool storage_sources_normalized = false;
+        if (linked && has_storage_sources) {
+            StorageRelocationBases staged{
+                ComponentCandidateAllocator<CheckedProgramTablesLinker::FunctionRelocationBases>{candidate_memory}};
+            staged.reserve(packages.size()); CheckedProgramTablesLinker::FunctionRelocationBases base;
             for (std::size_t index = 0; index < packages.size(); ++index) {
                 const auto& input = packages[index];
                 auto placement = base;
                 if (index >= global_maps.size() || global_maps[index].size() != input.tables->globals_.size()) {
                     error = "retained storage has incomplete global placement facts"; return {};
                 }
-                placement.global_map = std::make_shared<const std::vector<std::uint32_t>>(std::move(global_maps[index]));
-                staged->push_back(std::move(placement));
+                placement.global_map = component_candidate_make_shared<
+                    CheckedProgramTablesLinker::CandidateGlobalMap>(candidate_memory,
+                    std::move(global_maps[index]));
+                staged.push_back(std::move(placement));
                 base.function+=static_cast<std::uint32_t>(input.tables->functions_.size());
                 base.global+=static_cast<std::uint32_t>(input.tables->globals_.size());
                 base.capture+=static_cast<std::uint32_t>(input.tables->captures_.size());
                 base.literal+=input.tables->literals_.strings().size();
             }
-            if (std::all_of(storage_sources->begin(),storage_sources->end(),[](const auto& source) {
+            if (std::all_of(storage_sources_view.begin(),storage_sources_view.end(),[](const auto& source) {
                     return source.program->storage_sources_.empty();
                 })) {
                 staged_bases=std::move(staged);
             } else {
                 // Canonical tables were linked from the authenticated inputs.
                 // Normalize only compiler provenance, never link their tables again.
-                auto leaves=std::make_shared<std::vector<StorageSource>>();
-                auto leaf_bases=std::make_shared<std::vector<CheckedProgramTablesLinker::FunctionRelocationBases>>();
-                auto leaf_remaps=std::make_shared<StorageTypeRemaps>();
+                StorageSources leaves{
+                    ComponentCandidateAllocator<StorageSource>{candidate_memory}};
+                StorageRelocationBases leaf_bases{
+                    ComponentCandidateAllocator<CheckedProgramTablesLinker::FunctionRelocationBases>{candidate_memory}};
+                auto leaf_remaps=component_candidate_make_shared<StorageTypeRemaps>(candidate_memory,
+                    ComponentCandidateAllocator<CheckedTypeGraphRemapRow>{candidate_memory});
                 const auto compose_bases=[&](const auto& parent,const auto& child,
                                              auto& result) {
                     if (child.function>UINT32_MAX-parent.function ||
@@ -2264,7 +2541,9 @@ public:
                     }
                     result.function=parent.function+child.function;
                     if (parent.global_map && child.global_map) {
-                        auto map = std::make_shared<std::vector<std::uint32_t>>();
+                        auto map = component_candidate_make_shared<
+                            CheckedProgramTablesLinker::CandidateGlobalMap>(candidate_memory,
+                            ComponentCandidateAllocator<std::uint32_t>{candidate_memory});
                         map->reserve(child.global_map->size());
                         for (const auto local : *child.global_map) {
                             if (local >= parent.global_map->size()) {
@@ -2280,13 +2559,16 @@ public:
                     result.literal=parent.literal+child.literal;
                     return true;
                 };
-                for (std::size_t input=0;input<storage_sources->size();++input) {
-                    const auto& source=(*storage_sources)[input];
+                for (std::size_t input=0;input<storage_sources_view.size();++input) {
+                    const auto& source=storage_sources_view[input];
                     const auto& owner=*source.program;
                     const auto& parent_map=(*type_remaps)[input];
                     if (owner.storage_sources_.empty()) {
-                        leaves->push_back(source); leaf_bases->push_back((*staged)[input]);
-                        leaf_remaps->push_back(std::move((*type_remaps)[input]));
+                        leaves.push_back(source); leaf_bases.push_back(staged[input]);
+                        CheckedTypeGraphRemapRow retained_remap(
+                            (*type_remaps)[input].begin(), (*type_remaps)[input].end(),
+                            ComponentCandidateAllocator<std::uint32_t>{candidate_memory});
+                        leaf_remaps->push_back(std::move(retained_remap));
                         continue;
                     }
                     if (owner.storage_bases_.size()!=owner.storage_sources_.size() ||
@@ -2300,8 +2582,9 @@ public:
                             error="nested storage leaf is not normalized"; return {};
                         }
                         CheckedProgramTablesLinker::FunctionRelocationBases combined;
-                        if (!compose_bases((*staged)[input],owner.storage_bases_[child],combined)) return {};
-                        std::vector<std::uint32_t> composed;
+                        if (!compose_bases(staged[input],owner.storage_bases_[child],combined)) return {};
+                        CheckedTypeGraphRemapRow composed{
+                            ComponentCandidateAllocator<std::uint32_t>{candidate_memory}};
                         const auto& child_map=(*owner.storage_type_remaps_)[child];
                         composed.reserve(child_map.size());
                         for (const auto raw : child_map) {
@@ -2310,12 +2593,13 @@ public:
                             }
                             composed.push_back(parent_map[raw]);
                         }
-                        leaves->push_back(leaf); leaf_bases->push_back(combined);
+                        leaves.push_back(leaf); leaf_bases.push_back(combined);
                         leaf_remaps->push_back(std::move(composed));
                     }
                 }
-                storage_sources=std::move(leaves);
                 staged_bases=std::move(leaf_bases);
+                normalized_storage_sources=std::move(leaves);
+                storage_sources_normalized = true;
                 type_remaps=std::move(leaf_remaps);
             }
         }
@@ -2327,15 +2611,18 @@ public:
             error = "linked package publication requires at least one package";
             return {};
         }
-        auto mutable_metadata = std::make_shared<CheckedLinkedProgramMetadata>(std::move(candidate_memory));
+        auto mutable_metadata = component_candidate_make_shared<CheckedLinkedProgramMetadata>(
+            candidate_memory, candidate_memory);
         mutable_metadata->module_initialization_=initialization;
-        std::vector<CheckedFunctionId> binding_order; binding_order.reserve(linked->functions_.size());
+        std::pmr::vector<CheckedFunctionId> binding_order{scratch};
+        binding_order.reserve(linked->functions_.size());
         for (const auto& input : packages)
             binding_order.insert(binding_order.end(), input.function_identities.begin(), input.function_identities.end());
         if (execution_order) {
             const auto entry=std::find(binding_order.begin(),binding_order.end(),execution_order->entry);
             if (entry==binding_order.end()) {error="linked execution entry has no owned callable";return {};}
-            std::unordered_set<std::uint32_t> available(linked->initializers_.begin(),linked->initializers_.end());
+            std::pmr::unordered_set<std::uint32_t> available{scratch};
+            available.insert(linked->initializers_.begin(), linked->initializers_.end());
             if (initialization) {
                 available.clear();
                 for (std::uint32_t row=0;row<binding_order.size();++row)
@@ -2370,7 +2657,7 @@ public:
             if (!mutable_metadata->add_package(package,error)) return {};
         for (const auto& owner : metadata.module_owners())
             if (!mutable_metadata->add_module_owner(owner,error)) return {};
-        std::unordered_map<CheckedFunctionId,std::uint32_t,CheckedFunctionIdHash> slots;
+        std::pmr::unordered_map<CheckedFunctionId,std::uint32_t,CheckedFunctionIdHash> slots{scratch};
         slots.reserve(binding_order.size());
         for (std::uint32_t slot=0;slot<binding_order.size();++slot) {
             if (!mutable_metadata->add_body(binding_order[slot],error)) return {};
@@ -2384,11 +2671,20 @@ public:
             if (!mutable_metadata->add_relocation(reference,error)) return {};
         }
         auto metadata_owner = std::move(mutable_metadata);
+        const auto retained_storage_span = storage_sources_normalized
+            ? std::span<const StorageSource>{normalized_storage_sources.data(), normalized_storage_sources.size()}
+            : (!storage_sources_view.empty()
+                ? storage_sources_view
+                : std::span<const StorageSource>{});
         auto published = publish_tables_internal(std::move(*linked), error, profile, tier,
             has_package_certificates ? &precomputed_types : nullptr,
             has_package_certificates ? &precomputed_functions : nullptr,
-            {}, {}, {}, std::move(metadata_owner), std::move(storage_sources),
-            {}, {}, {}, {}, std::move(staged_bases), std::move(type_remaps));
+            {}, {}, {}, std::move(metadata_owner),
+            retained_storage_span,
+            {}, {}, {}, {},
+            std::span<const CheckedProgramTablesLinker::FunctionRelocationBases>{
+                staged_bases.data(), staged_bases.size()},
+            std::move(type_remaps), {}, scratch, candidate_memory);
         timing.finish("cpp.admission.linked-publication");
         return published;
     }
@@ -3029,21 +3325,22 @@ private:
     mutable std::shared_ptr<const StorageUnitCatalog> storage_unit_catalog_;
     mutable std::shared_ptr<const SourceUnitBase> source_unit_base_;
     mutable CheckedProgramTables owned_;
-    std::shared_ptr<std::mutex> materialized_body_mutex_ = std::make_shared<std::mutex>();
-    mutable std::vector<MaterializedBody> materialized_body_snapshots_;
+    std::shared_ptr<ComponentCandidateMemory> candidate_memory_owner_;
+    std::shared_ptr<std::mutex> materialized_body_mutex_;
+    mutable MaterializedBodyRows materialized_body_snapshots_;
     mutable CheckedAggregateLayoutPlan layout_plan_;
     mutable CheckedTypeTransferResult admitted_types_;
-    std::shared_ptr<const std::vector<Function>> admitted_functions_;
-    std::shared_ptr<std::mutex> admitted_types_mutex_ = std::make_shared<std::mutex>();
+    std::shared_ptr<AdmittedFunctionRows> admitted_functions_;
+    std::shared_ptr<std::mutex> admitted_types_mutex_;
     mutable std::shared_ptr<const std::vector<CheckedFunctionId>> construction_references_;
     std::shared_ptr<const CheckedLinkedProgram> external_closure_;
-    mutable std::vector<std::vector<ScalarType>> admitted_storage_types_;
+    mutable CheckedStorageTypeRows admitted_storage_types_;
     mutable std::shared_ptr<const std::vector<ValueLayout>> precomputed_value_layouts_;
     std::shared_ptr<const FrameBaseline> precomputed_frame_baseline_;
     mutable std::shared_ptr<const ExecutionImage> precomputed_execution_image_;
     std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata_;
-    std::vector<StorageSource> storage_sources_;
-    std::vector<CheckedProgramTablesLinker::FunctionRelocationBases> storage_bases_;
+    StorageSources storage_sources_;
+    StorageRelocationBases storage_bases_;
     std::shared_ptr<const StorageTypeRemaps> storage_type_remaps_;
     std::vector<SourceFunctionOrigin> source_function_origins_;
     std::vector<const Symbol*> source_global_origins_;
@@ -3053,13 +3350,29 @@ private:
     std::shared_ptr<CheckedExecutionInstances> lowering_instances_;
     std::shared_ptr<const LoweringContext> lowering_context_;
     std::shared_ptr<CheckedExecutableBodyJobRegistry> executable_body_jobs_;
-    std::shared_ptr<std::mutex> deferred_body_jobs_mutex_ = std::make_shared<std::mutex>();
-    mutable std::unordered_map<std::uint32_t,
+    std::shared_ptr<std::mutex> deferred_body_jobs_mutex_;
+    mutable std::pmr::unordered_map<std::uint32_t,
         std::shared_ptr<CheckedExecutableBodyJobRegistry::LoweringJob>> deferred_body_jobs_;
     bool execution_admitted_ = false;
     bool product_entry_admitted_ = false;
-    mutable std::shared_ptr<std::atomic<std::uint8_t>> body_owner_state_ =
-        std::make_shared<std::atomic<std::uint8_t>>(0);
+    mutable std::shared_ptr<std::atomic<std::uint8_t>> body_owner_state_;
 };
+
+inline CheckedSourceProgram::CheckedSourceProgram()
+    : CheckedSourceProgram(std::shared_ptr<ComponentCandidateMemory>{}) {}
+
+inline CheckedSourceProgram::CheckedSourceProgram(
+    std::shared_ptr<ComponentCandidateMemory> memory)
+    : candidate_memory_owner_(std::move(memory)),
+      materialized_body_mutex_(component_candidate_make_shared<std::mutex>(candidate_memory_owner_)),
+      materialized_body_snapshots_(ComponentCandidateAllocator<MaterializedBody>{candidate_memory_owner_}),
+      admitted_types_mutex_(component_candidate_make_shared<std::mutex>(candidate_memory_owner_)),
+      deferred_body_jobs_mutex_(component_candidate_make_shared<std::mutex>(candidate_memory_owner_)),
+      deferred_body_jobs_(candidate_memory_owner_
+          ? static_cast<std::pmr::memory_resource*>(candidate_memory_owner_.get())
+          : std::pmr::get_default_resource()),
+      body_owner_state_(component_candidate_make_shared<std::atomic<std::uint8_t>>(
+          candidate_memory_owner_, std::uint8_t{0})) {}
+
 } // namespace vj::engine::cpp
 #endif

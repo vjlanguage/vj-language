@@ -174,6 +174,14 @@ std::optional<PublishedDependency> load_graph_dependencies(
         const auto& bodies=loaded->linked_metadata->body_order();
         const auto entry=loaded->program->entry_function();
         if (entry>=bodies.size()) {error="checked provider has no logical program entry";return {};}
+        if (paths.size()==1 && loaded->component && loaded->component->linked_program()) {
+            crypto_hash_sha256_update(&hash, loaded->storage_generation.data(), loaded->storage_generation.size());
+            read_phase.finish();
+            CheckedProgramArtifact::Digest generation{};
+            crypto_hash_sha256_final(&hash, generation.data());
+            return PublishedDependency{loaded->program, loaded->linked_metadata,
+                loaded->component->linked_program(), generation};
+        }
         if (!primary) {
             primary=loaded->linked_metadata->primary_package();
             execution_order=CheckedSourceProgram::ExecutionOrder{bodies[entry],{}};
@@ -217,7 +225,8 @@ std::optional<PublishedDependency> load_graph_dependencies(
     if (!admitted_graph) return {};
     auto schedule=admitted_graph->schedule(*initialization_root,error);
     if (!schedule) return {};
-    execution_order->initializers=std::move(*schedule);
+    execution_order->initializers.assign(std::make_move_iterator(schedule->begin()),
+        std::make_move_iterator(schedule->end()));
     compose_phase.finish();
     StartupPhaseTimer link_phase(trace, trace_context,
         "cpp.lowering.dependencies.link-storage");
@@ -497,6 +506,7 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_gra
         "cpp.lowering.dependencies");
     auto dependency = load_graph_dependencies(graph, executable_path, lowering_error,
         startup_trace_event, startup_trace_context);
+    dependency_phase.finish();
     if (!lowering_error.empty()) {
         set_error(error_buffer, error_buffer_size, lowering_error); return {};
     }

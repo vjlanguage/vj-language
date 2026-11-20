@@ -16,6 +16,10 @@ public:
         SqliteStorageConfig storage{};
         SqliteCleanupQueue* cleanup = nullptr;
     };
+    struct WriteStep {
+        std::string sql;
+        std::vector<SqliteValue> parameters;
+    };
     struct Request {
         std::uint64_t id;
         Operation operation;
@@ -32,6 +36,7 @@ public:
         bool profile = false;
         std::chrono::steady_clock::time_point profile_submitted{};
         std::chrono::steady_clock::time_point profile_acquired{};
+        std::vector<WriteStep> batch;
     };
     struct Completion {
         std::uint64_t id;
@@ -51,10 +56,13 @@ public:
         std::chrono::steady_clock::time_point profile_acquired{};
         std::chrono::steady_clock::time_point profile_worker_started{};
         std::chrono::steady_clock::time_point profile_worker_finished{};
+        std::chrono::steady_clock::time_point profile_completion_published{};
     };
     SqliteWorkerQueue(std::size_t workers, std::size_t capacity,
-        void (*notify)(void*) noexcept = nullptr, void* context = nullptr)
-        : queue_(workers, capacity, notify, context) {}
+        void (*notify)(void*) noexcept = nullptr, void* context = nullptr,
+        bool profile_completion_publication = false)
+        : queue_(workers, capacity, notify, context,
+            profile_completion_publication ? mark_completion_published : nullptr) {}
     bool submit(Request& request, SqliteError& error) {
         error = {};
         const bool valid_open = request.operation == Operation::Open && request.open &&
@@ -65,7 +73,10 @@ public:
         const bool control = request.operation==Operation::Begin || request.operation==Operation::Commit || request.operation==Operation::Rollback;
         const bool valid_sql = (statement || (control && request.sql.empty() && request.parameters.empty())) &&
             request.lease && !request.open;
-        if ((!valid_open && !valid_sql) || !queue_.submit(request)) {
+        const bool valid_batch = request.batch.empty() ||
+            (request.operation == Operation::Execute && !request.transaction &&
+             request.sql.empty() && request.parameters.empty() && !request.classify_writes);
+        if ((!valid_open && !valid_sql) || !valid_batch || !queue_.submit(request)) {
             error = {5, "SQLite worker admission rejected"}; return false;
         }
         return true;
@@ -75,6 +86,10 @@ public:
     auto pending_results() { return queue_.pending_results(); }
     void stop() noexcept { queue_.stop(); }
 private:
+    static void mark_completion_published(Completion& completion) noexcept {
+        if (completion.profile_worker_finished != std::chrono::steady_clock::time_point{})
+            completion.profile_completion_published = std::chrono::steady_clock::now();
+    }
     struct Perform {
         Completion operator()(Request&& request) const noexcept {
             Completion result{};
@@ -120,6 +135,21 @@ private:
                         result.parked_read.emplace(std::move(request));
                     }
                 }
+                else if (!request.batch.empty()) {
+                    if (result.lease->control(SqliteTransactionControl::BeginImmediate, result.error)) {
+                        for (const auto& step : request.batch) {
+                            if (cancellation && cancellation->load(std::memory_order_relaxed)) {
+                                result.error = {9, "SQLite batch cancelled"};
+                                break;
+                            }
+                            if (!result.lease->execute(step.sql, step.parameters, result.error)) break;
+                        }
+                        if (!result.error.code && cancellation && cancellation->load(std::memory_order_relaxed))
+                            result.error = {9, "SQLite batch cancelled"};
+                        if (!result.error.code && result.lease->control(SqliteTransactionControl::Commit, result.error))
+                            result.affected = 0;
+                    }
+                }
                 else if(request.operation==Operation::Execute)
                     result.affected = result.lease->execute(request.sql, request.parameters, result.error);
                 else {
@@ -131,6 +161,15 @@ private:
                 result.error.code = 7; result.error.message.clear();
             } catch (...) {
                 result.error.code = 1; result.error.message.clear();
+            }
+            if (!request.batch.empty() && result.error.code) {
+                try {
+                    SqliteError cleanup;
+                    if (result.lease->transaction_active())
+                        (void)result.lease->control(SqliteTransactionControl::Rollback, cleanup);
+                } catch (...) {
+                    // An active lease is retired by the pool cleanup owner.
+                }
             }
             // The callback must be gone before lease retirement can begin.
             if (needs_writer) {

@@ -40,16 +40,33 @@ bool count_entries(yyjson_val* input, std::size_t& entries, unsigned depth, std:
 void quote(std::string_view value, std::string& output) {
     constexpr char hex[] = "0123456789abcdef";
     output.push_back('"');
-    for (unsigned char c : value) {
+    std::size_t span_begin = 0;
+    for (std::size_t index = 0; index < value.size(); ++index) {
+        const auto c = static_cast<unsigned char>(value[index]);
+        std::string_view escape;
         switch (c) {
-        case '"': output += "\\\""; break; case '\\': output += "\\\\"; break;
-        case '\b': output += "\\b"; break; case '\f': output += "\\f"; break;
-        case '\n': output += "\\n"; break; case '\r': output += "\\r"; break; case '\t': output += "\\t"; break;
-        default:
-            if (c < 0x20) { output += "\\u00"; output.push_back(hex[c >> 4]); output.push_back(hex[c & 15]); }
-            else output.push_back(static_cast<char>(c));
+        case '"': escape = "\\\""; break;
+        case '\\': escape = "\\\\"; break;
+        case '\b': escape = "\\b"; break;
+        case '\f': escape = "\\f"; break;
+        case '\n': escape = "\\n"; break;
+        case '\r': escape = "\\r"; break;
+        case '\t': escape = "\\t"; break;
+        default: break;
+        }
+        if (!escape.empty()) {
+            if (span_begin < index) output.append(value.data() + span_begin, index - span_begin);
+            output.append(escape);
+            span_begin = index + 1;
+        } else if (c < 0x20) {
+            if (span_begin < index) output.append(value.data() + span_begin, index - span_begin);
+            output.append("\\u00");
+            output.push_back(hex[c >> 4]);
+            output.push_back(hex[c & 15]);
+            span_begin = index + 1;
         }
     }
+    if (span_begin < value.size()) output.append(value.data() + span_begin, value.size() - span_begin);
     output.push_back('"');
 }
 }

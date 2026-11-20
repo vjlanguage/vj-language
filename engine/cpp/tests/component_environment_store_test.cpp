@@ -72,7 +72,8 @@ int main() {
     Fixture f;
     assert(f.code->closure_sites().size()==3);
     assert(f.code->closure_sites()[0].captures[0].type_word==f.word(2));
-    assert(f.code->functions()[0].closure_indices[6]==0 && f.code->functions()[0].closure_indices[7]==1);
+    assert(f.code->functions()[0].site_indices->by_instruction[6]==0 &&
+        f.code->functions()[0].site_indices->by_instruction[7]==1);
     auto& env=*f.domain->environments;
     const auto cell=*env.cell(f.word(2),f.error);
     assert(!env.borrow_cell(cell,[](auto,auto&){return true;},f.error));

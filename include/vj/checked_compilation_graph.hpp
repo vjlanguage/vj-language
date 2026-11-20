@@ -187,6 +187,8 @@ public:
                 }
                 dependency_budget -= store->dependencies.size();
                 std::unordered_set<std::string_view> dependency_paths;
+                std::vector<Edge> dependencies;
+                dependencies.reserve(store->dependencies.size());
                 for (const auto& dependency : store->dependencies) {
                     const auto path=store->bindings->module_paths.find(dependency.module);
                     const auto* owner=path==store->bindings->module_paths.end() || !loader || !loader->cache
@@ -199,17 +201,25 @@ public:
                         generation!=dependency.generation) {
                         error="external checked dependency lacks its canonical generation";return {};
                     }
-                    if (owner==surface || external_identities.contains(owner) ||
-                        (owner->semantic_analyzer && identities.contains(owner->semantic_analyzer))) continue;
-                    if (graph.nodes_.size()>=std::numeric_limits<ModuleId>::max()) {
-                        error="compilation graph module identity space is exhausted";return {};
-                    }
+                    if (owner==surface) { error="external checked dependency references its own owner";return {}; }
                     const bool external=module_is_authenticated_executable_owner(owner);
-                    const auto id=static_cast<ModuleId>(graph.nodes_.size());
-                    if (external) external_identities.emplace(owner,id);
-                    else identities.emplace(owner->semantic_analyzer,id);
-                    graph.nodes_.push_back({external?nullptr:owner->semantic_analyzer,owner,{},external});
+                    ModuleId id;
+                    const auto external_found=external_identities.find(owner);
+                    const auto source_found=owner->semantic_analyzer ? identities.find(owner->semantic_analyzer) : identities.end();
+                    if (external && external_found!=external_identities.end()) id=external_found->second;
+                    else if (!external && source_found!=identities.end()) id=source_found->second;
+                    else {
+                        if (graph.nodes_.size()>=std::numeric_limits<ModuleId>::max()) {
+                            error="compilation graph module identity space is exhausted";return {};
+                        }
+                        id=static_cast<ModuleId>(graph.nodes_.size());
+                        if (external) external_identities.emplace(owner,id);
+                        else identities.emplace(owner->semantic_analyzer,id);
+                        graph.nodes_.push_back({external?nullptr:owner->semantic_analyzer,owner,{},external});
+                    }
+                    dependencies.push_back({nullptr,id});
                 }
+                graph.nodes_[cursor].imports=std::move(dependencies);
                 for (std::size_t i=0; surface && i<surface->symbol_count; ++i) {
                     const auto& exported=surface->symbols[i];
                     const auto* binding=exported.is_function?exported.checked_binding:nullptr;

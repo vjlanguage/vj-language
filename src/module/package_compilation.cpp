@@ -936,9 +936,9 @@ bool PackageTypedProduct::compute_identity(VJModuleLoader* loader, std::string_v
                 reserved_standard = true;
             }
         }
-        // Reserved concrete providers retain their linked namespace. Named
-        // declared dependencies also publish construction declarations below.
-        if (module.external && !named) continue;
+        // Reserved std templates keep the same namespace when instantiated
+        // from an installed provider as when compiled from source.
+        if (module.external && !named && !reserved_standard) continue;
         const auto location = named ? root : (reserved_standard ? std::string("std") : module.canonical_path);
         const auto key = std::string(named ? "manifest:" : (reserved_standard ? "reserved:" : "source:")) + location;
         auto [found, inserted] = staged_by_location.try_emplace(key);

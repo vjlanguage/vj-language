@@ -39,6 +39,8 @@ class DatabaseTaskService final {
         std::optional<std::chrono::steady_clock::time_point> read_parked_at;
         std::chrono::nanoseconds read_wait_remaining{};
         bool read_wait_for_admission = false;
+        std::optional<std::chrono::steady_clock::time_point> admission_started;
+        std::optional<std::chrono::steady_clock::time_point> admission_retry_at;
     };
     using Jobs=std::map<std::uint64_t,Job>;
     static std::size_t checked_file_connections(std::size_t count) {
@@ -414,6 +416,13 @@ private:
         return job.writable_query || job.operation == I::DbBegin ||
             job.operation == I::DbExecute || job.operation == I::DbExecuteOrNull;
     }
+    bool admission_wait_expired(Job& job) const noexcept {
+        const auto now=std::chrono::steady_clock::now();
+        if(!job.admission_started)job.admission_started=now;
+        const bool expired=now-*job.admission_started>=std::chrono::milliseconds(storage_.busy_timeout_milliseconds);
+        if(!expired)job.admission_retry_at=now+std::chrono::milliseconds(1);
+        return expired;
+    }
     void retain_retirement(Job& job, std::string& error) {
         if (job.retirement) return;
         auto record = std::make_shared<DatabaseTransactionRetirement>();
@@ -597,6 +606,10 @@ private:
                     state.read_parked_at.reset();
                     }
                 }
+                if(state.admission_retry_at) {
+                    if(std::chrono::steady_clock::now()<*state.admission_retry_at)continue;
+                    state.admission_retry_at.reset();
+                }
                 if(state.transaction) {
                     auto& transaction=*state.transaction;
                     if(transaction.status==Transaction::Status::Done) {finish(current,"Transaction has ended",Outcome::TransactionRetired);continue;}
@@ -608,7 +621,10 @@ private:
                         if (!retirement->execution_intent)
                             retirement->execution_intent = state.database->request_execution_intent_accepted(*retirement->writer, error);
                         if (!retirement->execution_intent) {
-                            if (error.code == 5) continue;
+                            if (error.code == 5) {
+                                if(admission_wait_expired(state))finish(current,"SQLite writer admission timed out",Outcome::NoLease);
+                                continue;
+                            }
                             retire(transaction); finish(current,error.message.c_str(),Outcome::NoLease); continue;
                         }
                         const auto intent = retirement->execution_intent->poll();
@@ -636,7 +652,10 @@ private:
                             if (!state.retirement->execution_intent)
                                 state.retirement->execution_intent = state.database->request_execution_intent_accepted(*state.retirement->writer, error);
                             if (!state.retirement->execution_intent) {
-                                if (error.code == 5) continue;
+                                if (error.code == 5) {
+                                    if(admission_wait_expired(state))finish(current,"SQLite writer admission timed out",Outcome::NoLease);
+                                    continue;
+                                }
                                 finish(current,error.message.c_str(),Outcome::NoLease); continue;
                             }
                             const auto intent = state.retirement->execution_intent->poll();
@@ -657,13 +676,21 @@ private:
                     if(!request.lease) {
                         // A preference rejection only declines the bypass. Its
                         // blocker may retire before a second status snapshot.
-                        if(preferred && error.code==5)continue;
+                        if(preferred && error.code==5) {
+                            if(admission_wait_expired(state))finish(current,"SQLite pool admission timed out",Outcome::NoLease);
+                            continue;
+                        }
                         const auto status=state.database->status();
-                        if(error.code==5 && (status.leased!=0 || status.cleanup_pending!=0 ||
-                            status.writer_reserved || status.writer_execution_pending || writer_operation(state)))continue;
+                        if(error.retryable_admission || (error.code==5 && (status.leased!=0 || status.cleanup_pending!=0 ||
+                            status.writer_reserved || status.writer_execution_pending || writer_operation(state)))) {
+                            if(admission_wait_expired(state))finish(current,"SQLite pool admission timed out",Outcome::NoLease);
+                            continue;
+                        }
                         finish(current,status.cleanup_error?status.cleanup_error->message.c_str():
                             error.message.empty()?"SQLite pool has no usable connection":error.message.c_str(),Outcome::NoLease);continue;
                     }
+                    state.admission_started.reset();
+                    state.admission_retry_at.reset();
                 }
                 request.classify_writes = query_operation(state.operation) && !state.transaction && !writer_operation(state);
                 if(state.read_work && request.lease && !state.read_receipt) {
@@ -714,7 +741,7 @@ private:
         try {
             bool parked=false;
             for(const auto& [id,state]:jobs_) {
-                (void)id;if(state.read_parked_at && !state.read_cleanup_pending) {parked=true;break;}
+                (void)id;if((state.read_parked_at && !state.read_cleanup_pending) || state.admission_retry_at) {parked=true;break;}
             }
             if(parked)loop_.arm_wakeup(this,std::chrono::milliseconds(1));
             else loop_.cancel_wakeup(this);
@@ -722,7 +749,8 @@ private:
             record_failure("Database retry wakeup admission failed");
             for(auto job=jobs_.begin();job!=jobs_.end();) {
                 auto current=job++;
-                if(current->second.read_parked_at)finish(current,"Database retry wakeup admission failed",Outcome::DispatchFailed);
+                if(current->second.read_parked_at || current->second.admission_retry_at)
+                    finish(current,"Database retry wakeup admission failed",Outcome::DispatchFailed);
             }
         }
         return preferred_accepted;

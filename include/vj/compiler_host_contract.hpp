@@ -253,6 +253,7 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::DbOpen, "_vjDbOpen", vj_db_host_module, T::DbDatabaseTask, {T::String}, P::SourceIntrinsic},
         {I::DbQuery, "_vjDbQuery", vj_db_host_module, T::DbRowsTask, {T::DbDatabase, T::String, T::DbSqlValues}, P::SourceIntrinsic},
         {I::DbQueryOrNull, "_vjDbQueryOrNull", vj_db_host_module, T::DbNullableRowsTask, {T::DbDatabase, T::String, T::DbSqlValues}, P::SourceIntrinsic},
+        {I::DbExecuteBatchOrNull, "_vjDbExecuteBatchOrNull", vj_db_host_module, T::NullableIntTask, {T::DbDatabase, T::StringArray, T::DbRows}, P::SourceIntrinsic},
         {I::DbExecuteOrNull, "_vjDbExecuteOrNull", vj_db_host_module, T::NullableIntTask, {T::DbDatabase, T::String, T::DbSqlValues}, P::SourceIntrinsic},
         {I::DbExecuteTransactionOrNull, "_vjDbExecuteTransactionOrNull", vj_db_host_module, T::NullableIntTask, {T::DbTransaction, T::String, T::DbSqlValues}, P::SourceIntrinsic},
         {I::DbExecute, "_vjDbExecute", vj_db_host_module, T::IntTask, {T::DbDatabase, T::String, T::DbSqlValues}, P::SourceIntrinsic},

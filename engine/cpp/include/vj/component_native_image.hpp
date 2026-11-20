@@ -1,5 +1,6 @@
 #pragma once
 
+#include "vj/component_candidate_allocator.hpp"
 #include <cstdint>
 #include <vector>
 
@@ -30,9 +31,21 @@ struct ComponentNativeImageRelocation {
 };
 
 struct ComponentNativeImageFunction {
-    std::vector<std::uint8_t> code;
-    std::vector<ComponentNativeImageCfiStep> cfi;
-    std::vector<ComponentNativeImageRelocation> relocations;
+    using Code = std::vector<std::uint8_t, ComponentCandidateAllocator<std::uint8_t>>;
+    using Cfi = std::vector<ComponentNativeImageCfiStep,
+        ComponentCandidateAllocator<ComponentNativeImageCfiStep>>;
+    using Relocations = std::vector<ComponentNativeImageRelocation,
+        ComponentCandidateAllocator<ComponentNativeImageRelocation>>;
+
+    Code code;
+    Cfi cfi;
+    Relocations relocations;
+
+    explicit ComponentNativeImageFunction(
+        std::shared_ptr<ComponentCandidateMemory> memory = {})
+        : code(ComponentCandidateAllocator<std::uint8_t>{memory}),
+          cfi(ComponentCandidateAllocator<ComponentNativeImageCfiStep>{memory}),
+          relocations(ComponentCandidateAllocator<ComponentNativeImageRelocation>{std::move(memory)}) {}
 };
 
 struct ComponentNativeImage {
@@ -41,7 +54,12 @@ struct ComponentNativeImage {
     // older serialized images must never be loaded under the new patch ABI.
     static constexpr std::uint32_t current_emitter_version = 6;
     std::uint32_t emitter_version = current_emitter_version;
-    std::vector<ComponentNativeImageFunction> functions;
+    using Functions = std::vector<ComponentNativeImageFunction,
+        ComponentCandidateAllocator<ComponentNativeImageFunction>>;
+    Functions functions;
+
+    explicit ComponentNativeImage(std::shared_ptr<ComponentCandidateMemory> memory = {})
+        : functions(ComponentCandidateAllocator<ComponentNativeImageFunction>{std::move(memory)}) {}
 };
 
 } // namespace vj::engine::cpp

@@ -20,8 +20,9 @@ public:
     explicit CheckedCfgBackedges(std::shared_ptr<ComponentCandidateMemory> memory = {})
         : successors_(ComponentCandidateAllocator<std::uint8_t>{memory}),
           resume_successors_(ComponentCandidateAllocator<std::uint8_t>{std::move(memory)}) {}
+    template<class Index>
     static CheckedCfgBackedges derive(std::span<const VjCppScalarCfgBlock> blocks,
-                                      std::span<const std::size_t> indices,
+                                      std::span<const Index> indices,
                                       std::uint32_t entry,
                                       std::shared_ptr<ComponentCandidateMemory> memory = {}) {
         CheckedCfgBackedges result(std::move(memory));
@@ -85,6 +86,14 @@ public:
             }
         }
         return result;
+    }
+    template<class Index,std::size_t BlockCount,std::size_t IndexCount>
+    static CheckedCfgBackedges derive(const std::array<VjCppScalarCfgBlock,BlockCount>& blocks,
+                                      const std::array<Index,IndexCount>& indices,
+                                      std::uint32_t entry,
+                                      std::shared_ptr<ComponentCandidateMemory> memory = {}) {
+        return derive(std::span<const VjCppScalarCfgBlock>(blocks),
+            std::span<const Index>(indices),entry,std::move(memory));
     }
 
     [[nodiscard]] bool observes(const VjCppScalarCfgBlock& block,std::size_t index,

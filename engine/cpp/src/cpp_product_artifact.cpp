@@ -30,6 +30,33 @@ bool write_component_artifact(
     return written;
 }
 
+std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> canonical_component(
+    const vj::engine::cpp::CheckedComponentProgram& component,
+    const vj::engine::cpp::CheckedSourceProgram& program, std::string& error) {
+    using namespace vj::engine::cpp;
+    auto units = CheckedStorageUnitCapture::capture(component, {}, error);
+    if (!units) return {};
+    const auto primary = component.primary_package_unit()
+        ? std::optional{component.primary_package_unit()->identity()} : std::nullopt;
+    std::optional<CheckedSourceProgram::ExecutionOrder> order;
+    if (const auto& closure = component.linked_program()) {
+        const auto entry = closure->function_identity(program.entry_function());
+        if (!entry) { error = "artifact entry has no logical owner"; return {}; }
+        order = CheckedSourceProgram::ExecutionOrder{*entry, {}};
+        for (const auto row : program.initializers_snapshot()) {
+            const auto id = closure->function_identity(row);
+            if (!id) { error = "artifact initializer has no logical owner"; return {}; }
+            order->initializers.push_back(*id);
+        }
+    }
+    const auto& initialization = program.module_initialization();
+    auto linked = CheckedStorageUnit::link(*units, error, primary, order ? &*order : nullptr,
+        initialization ? &initialization->graph() : nullptr,
+        initialization ? &initialization->root() : nullptr);
+    if (!linked) return {};
+    return CheckedComponentProgram::freeze(std::move(linked), 16 * 1024 * 1024, error);
+}
+
 } // namespace
 
 // Keep the artifact admission translation unit sensitive to its inline codec
@@ -54,9 +81,14 @@ bool vj_cpp_product_write_artifact(
         set_error(error_buffer, error_buffer_size, error); return false;
     }
     if (aot_package) {
-        // AOT and feedback-driven promotion derive the same checked
-        // generation; only its publication and lifetime differ.
-        auto optimized = CheckedOptimizedGeneration::derive(component, 16 * 1024 * 1024, error);
+        // The native image and persisted tables must share the canonical
+        // complete-unit layout. Canonicalize before deriving either artifact
+        // so code generation cannot bind to the pre-link function ordering.
+        auto canonical = canonical_component(*component, program, error);
+        if (!canonical) {
+            set_error(error_buffer, error_buffer_size, error); return false;
+        }
+        auto optimized = CheckedOptimizedGeneration::derive(canonical, 16 * 1024 * 1024, error);
         if (!optimized) {
             set_error(error_buffer, error_buffer_size, error); return false;
         }
@@ -70,34 +102,11 @@ bool vj_cpp_product_write_artifact(
     // Capture the original checked owners before any optimization changes
     // instruction placement. The new complete-unit publication owns all data
     // and bodies independently of compiler leaves and their private jobs.
-    auto units = CheckedStorageUnitCapture::capture(*component, {}, error);
-    if (!units) {
+    auto canonicalized = canonical_component(*component, program, error);
+    if (!canonicalized) {
         set_error(error_buffer, error_buffer_size, error); return false;
     }
-    const auto primary = component->primary_package_unit()
-        ? std::optional{component->primary_package_unit()->identity()} : std::nullopt;
-    std::optional<CheckedSourceProgram::ExecutionOrder> order;
-    if (const auto& closure=component->linked_program()) {
-        const auto entry=closure->function_identity(program.entry_function());
-        if (!entry) {set_error(error_buffer,error_buffer_size,"artifact source entry has no logical owner");return false;}
-        order=CheckedSourceProgram::ExecutionOrder{*entry,{}};
-        for (const auto row:program.initializers_snapshot()) {
-            const auto id=closure->function_identity(row);
-            if (!id) {set_error(error_buffer,error_buffer_size,"artifact initializer has no logical owner");return false;}
-            order->initializers.push_back(*id);
-        }
-    }
-    const auto& initialization=program.module_initialization();
-    auto canonical = CheckedStorageUnit::link(*units,error,primary,order?&*order:nullptr,
-        initialization?&initialization->graph():nullptr,initialization?&initialization->root():nullptr);
-    if (!canonical) {
-        set_error(error_buffer, error_buffer_size, error); return false;
-    }
-    auto canonical_component = CheckedComponentProgram::freeze(canonical, 16 * 1024 * 1024, error);
-    if (!canonical_component) {
-        set_error(error_buffer, error_buffer_size, error); return false;
-    }
-    component = std::move(canonical_component);
+    component = std::move(canonicalized);
     // Ordinary checked packages retain the typed-slot program and promote
     // native code through feedback after launch. Only explicit AOT packages
     // persist a complete native catalog; carrying one in every ordinary

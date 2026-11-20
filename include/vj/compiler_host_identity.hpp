@@ -108,6 +108,7 @@ enum class VJCompilerHostIdentity : std::uint32_t {
     Assert = 96,
     FsCommitFileAsync = 99,
     StringHostAllAsciiIn = 100,
+    DbExecuteBatchOrNull = 101,
 
 
 };

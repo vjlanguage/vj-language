@@ -2,13 +2,20 @@
 
 #include "vj/component_baseline_code.hpp"
 #include "vj/component_trace_plan.hpp"
+#include "vj/component_request_tier_ledger.hpp"
+#include "vj/checked_optimized_generation.hpp"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <mutex>
 #include <memory>
 #include <new>
+#include <exception>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <future>
 #include <vector>
 
@@ -19,6 +26,8 @@ namespace vj::engine::cpp {
 // and lifecycle contract; a tier is only a code artifact.
 class ComponentExecutionTiers final {
 public:
+    using PromotionEventRecorder = std::shared_ptr<ComponentAsyncJitTicket> (*)(
+        void*, ComponentTierPromotionEvent, std::uint32_t) noexcept;
     // Tier thresholds are deliberately distinct.  A baseline promotion is
     // cheap enough to sample early, while JIT and trace construction are
     // materially more expensive and must require sustained feedback.  This
@@ -34,11 +43,14 @@ public:
     static constexpr std::uint32_t jit_promotion_threshold = 32;
     // JIT publication and optimized execution are separate admission events.
     // Keep the optimizing tier above the JIT threshold so a freshly published
-    // JIT is not mislabeled as optimized in the same activation. The 64-sample
-    // post-publication window is retained until a matched workload proves a
-    // smaller window safe; publication, generation checks and checked fallback
-    // remain unchanged.
-    static constexpr std::uint32_t optimized_promotion_threshold = 64;
+    // JIT is not selected as optimized in the same activation. Current Blog
+    // profile evidence showed a 60-entry mutation handler missing the old
+    // 64-sample gate, while a 64-entry detail handler had only two optimized
+    // entries after asynchronous publication. A 48-sample post-publication
+    // window is the smallest measured candidate that admits the former while
+    // preserving separate JIT and optimized feedback boundaries. Publication,
+    // generation checks and checked fallback remain unchanged.
+    static constexpr std::uint32_t optimized_promotion_threshold = 48;
     // Trace specialization is admitted after the generic optimizing tier has
     // had a publication window. Keeping trace strictly above the optimized
     // threshold gives source/program lanes observable optimized execution;
@@ -69,32 +81,99 @@ public:
     };
 
 private:
+    struct AsyncContinuationFeedbackLineage final {
+        std::mutex mutex;
+        std::weak_ptr<const ComponentExecutionTiers> latest;
+        std::atomic<std::uint64_t> latest_owner_id{0};
+    };
+
+    inline static std::atomic<std::uint64_t> next_diagnostic_owner_id_{1};
     std::shared_ptr<const CheckedComponentProgram> program_;
+    const std::uint64_t diagnostic_owner_id_;
+    // Immutable membership comes from the admitted program, not a runtime
+    // selector. Only these roots may use an already-published baseline before
+    // product feedback is enabled.
+    std::vector<std::uint8_t, ComponentCandidateAllocator<std::uint8_t>> initializer_membership_;
     // Published code and traces are retained by this checked-program
     // generation. Readers pin the generation and use raw dispatch pointers,
     // avoiding atomic shared_ptr reference-count locks on the hot path.
-    mutable std::vector<std::shared_ptr<const ComponentBaselineCode>> retained_catalogs_;
-    mutable std::vector<std::shared_ptr<const ComponentTracePlan>> retained_traces_;
+    mutable std::vector<std::shared_ptr<const ComponentBaselineCode>,
+        ComponentCandidateAllocator<std::shared_ptr<const ComponentBaselineCode>>> retained_catalogs_;
+    mutable std::vector<std::shared_ptr<const ComponentTracePlan>,
+        ComponentCandidateAllocator<std::shared_ptr<const ComponentTracePlan>>> retained_traces_;
     mutable std::atomic<const ComponentBaselineCode*> native_baseline_owner_{nullptr};
     mutable std::atomic<const ComponentBaselineCode*> native_optimized_owner_{nullptr};
     mutable std::atomic<const ComponentBaselineCode*> native_baseline_dispatch_{nullptr};
     mutable std::atomic<const ComponentBaselineCode*> native_optimized_dispatch_{nullptr};
-    enum class BackgroundResult : std::uint8_t { Settled, Retryable };
+    enum class BackgroundResult : std::uint8_t { Settled, Retryable, NoRegion };
     enum class TraceScheduleResult : std::uint8_t { Rejected, Busy, Submitted, Existing };
+    struct BackgroundTaskState final {
+        mutable std::mutex mutex;
+        mutable std::condition_variable ready;
+        std::atomic<bool> settled{false};
+        std::atomic<BackgroundResult> result{BackgroundResult::Settled};
+        std::exception_ptr failure;
+
+        void complete(BackgroundResult value) noexcept {
+            {
+                std::lock_guard lock(mutex);
+                result.store(value, std::memory_order_relaxed);
+                settled.store(true, std::memory_order_release);
+            }
+            ready.notify_all();
+        }
+        void reject(std::exception_ptr value) noexcept {
+            {
+                std::lock_guard lock(mutex);
+                failure = std::move(value);
+                settled.store(true, std::memory_order_release);
+            }
+            ready.notify_all();
+        }
+        [[nodiscard]] std::future_status wait_for(std::chrono::steady_clock::duration timeout) const {
+            if (settled.load(std::memory_order_acquire)) return std::future_status::ready;
+            std::unique_lock lock(mutex);
+            return ready.wait_for(lock, timeout, [this] {
+                return settled.load(std::memory_order_acquire);
+            }) ? std::future_status::ready : std::future_status::timeout;
+        }
+        void wait() const {
+            if (settled.load(std::memory_order_acquire)) return;
+            std::unique_lock lock(mutex);
+            ready.wait(lock, [this] { return settled.load(std::memory_order_acquire); });
+        }
+        [[nodiscard]] BackgroundResult get() const {
+            wait();
+            std::exception_ptr error;
+            {
+                std::lock_guard lock(mutex);
+                error = failure;
+            }
+            if (error) std::rethrow_exception(error);
+            return result.load(std::memory_order_acquire);
+        }
+    };
 
     // Optimizing entries are versions inside the single native catalog.
-    mutable std::vector<std::shared_future<BackgroundResult>> jit_tasks_;
+    using BackgroundTask = std::shared_ptr<BackgroundTaskState>;
+    mutable std::vector<BackgroundTask, ComponentCandidateAllocator<BackgroundTask>> jit_tasks_;
     // Attempt owners prevent plan-address reuse while a completed task is cached.
-    mutable std::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>> jit_attempt_plans_;
-    mutable std::shared_future<BackgroundResult> baseline_task_;
+    mutable std::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>, ComponentCandidateAllocator<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>>> jit_attempt_plans_;
+    mutable BackgroundTask baseline_task_;
     // Shared owners pin immutable traces for the tier generation. Hot dispatch
     // only needs the publication state, so it reads this raw pointer instead
     // of entering libc++'s atomic shared_ptr reference-count lock path.
-    mutable std::unique_ptr<std::atomic<const ComponentTracePlan*>[]> trace_dispatch_;
-    mutable std::vector<std::shared_future<BackgroundResult>> trace_tasks_;
+    mutable std::shared_ptr<std::atomic<const ComponentTracePlan*>[]> trace_dispatch_;
+    mutable std::vector<BackgroundTask, ComponentCandidateAllocator<BackgroundTask>> trace_tasks_;
     // A trace request that crosses its feedback threshold while the single
     // compiler slot is occupied must survive until that slot drains.
-    mutable std::unique_ptr<std::atomic<bool>[]> trace_pending_;
+    mutable std::shared_ptr<std::atomic<bool>[]> trace_pending_;
+    mutable std::shared_ptr<std::atomic<std::uint64_t>[]> trace_pending_resume_sites_;
+    // Promotion is checked on every hot invocation. Keep a per-generation
+    // admission bit so an active or terminal trace request does not reacquire
+    // trace_mutex_ on every invocation. Retryable completion clears the bit
+    // after the task state is ready, allowing the next owner boundary to retry.
+    mutable std::shared_ptr<std::atomic<bool>[]> trace_scheduled_;
     VjCppStartupTraceEventFn trace_ = nullptr;
     void* trace_context_ = nullptr;
     mutable std::mutex baseline_mutex_;
@@ -103,6 +182,7 @@ private:
     mutable std::mutex jit_mutex_;
     // Task admission cannot wait for a worker holding the code catalog lock.
     mutable std::mutex jit_tasks_mutex_;
+    mutable std::mutex jit_pending_mutex_;
     // Serializes the final check-and-publish step with retirement. Compilation
     // itself remains outside this lock; only publication is serialized.
     mutable std::mutex publication_mutex_;
@@ -110,22 +190,31 @@ private:
     mutable bool optimized_attempted_ = false;
     // Entry samples plus completed execution-budget samples, not literal
     // invocation statistics. Remainders make feedback independent of quantum.
-    std::unique_ptr<std::atomic<std::uint32_t>[]> invocations_;
-    std::unique_ptr<std::atomic<std::uint32_t>[]> work_remainders_;
-    std::unique_ptr<std::atomic<std::uint32_t>[]> trace_backedges_;
-    std::unique_ptr<std::atomic<std::uint32_t>[]> trace_async_continuations_;
-    std::unique_ptr<std::atomic<bool>[]> promotion_reported_;
-    std::unique_ptr<std::atomic<bool>[]> jit_published_;
-    std::unique_ptr<std::atomic<const CheckedComponentProgram::FunctionPlan*>[]> jit_published_plans_;
+    std::shared_ptr<std::atomic<std::uint32_t>[]> invocations_;
+    std::shared_ptr<std::atomic<std::uint32_t>[]> work_remainders_;
+    std::shared_ptr<std::atomic<std::uint32_t>[]> trace_backedges_;
+    std::shared_ptr<std::atomic<std::uint32_t>[]> trace_async_continuations_;
+    // Async continuation heat is indexed by the await-result instruction in
+    // each function. Counters are allocated only for functions that actually
+    // resume; checked resume positions remain the dispatch key.
+    mutable std::shared_ptr<std::atomic<std::atomic<std::uint32_t>*>[]> trace_async_site_counters_;
+    mutable std::vector<std::shared_ptr<std::atomic<std::uint32_t>[]>,
+        ComponentCandidateAllocator<std::shared_ptr<std::atomic<std::uint32_t>[]>>> retained_trace_async_site_counters_;
+    mutable std::mutex trace_async_site_mutex_;
+    std::shared_ptr<std::atomic<bool>[]> promotion_reported_;
+    std::shared_ptr<std::atomic<bool>[]> jit_published_;
+    std::shared_ptr<std::atomic<const CheckedComponentProgram::FunctionPlan*>[]> jit_published_plans_;
     // Once a JIT task is admitted, scheduler boundaries use this guard and
     // avoid contending on jit_tasks_mutex_ until a retryable failure clears it.
-    std::unique_ptr<std::atomic<bool>[]> jit_scheduled_;
+    std::shared_ptr<std::atomic<bool>[]> jit_scheduled_;
     // A hot function can cross the JIT threshold while the single compiler
     // slot is occupied by another function or by baseline publication. Keep
     // that request durable and drain it after the current job releases the
     // slot instead of waiting for another user invocation.
-    std::unique_ptr<std::atomic<bool>[]> jit_pending_;
+    std::shared_ptr<std::atomic<bool>[]> jit_pending_;
+    std::shared_ptr<std::shared_ptr<ComponentAsyncJitTicket>[]> jit_pending_tickets_;
     std::size_t invocation_count_ = 0;
+    static constexpr std::uint64_t no_trace_resume_site = UINT64_MAX;
     mutable std::atomic<bool> promotion_enabled_{false};
     // Durable checked feedback for the runtime's whole-program promoter.
     // It remains set until this tier owner retires; transient submission
@@ -137,6 +226,10 @@ private:
     // promotion or publication. Lifetime and eligibility are separate
     // concerns, as in mature JIT epoch invalidation.
     mutable std::atomic<bool> retired_{false};
+    // All generations in a replacement chain share this tiny forwarding slot.
+    // Old admitted frames can send late checked-resume heat directly to the
+    // newest live generation without pinning intermediate generations.
+    mutable std::shared_ptr<AsyncContinuationFeedbackLineage> async_feedback_lineage_;
     // Monotonic publication epoch used by resumable cursors to refresh tier
     // selection only when an immutable artifact or generation state changes.
     mutable std::atomic<std::uint64_t> publication_epoch_{1};
@@ -159,8 +252,23 @@ private:
         std::shared_ptr<const ComponentBaselineCode> native_baseline,
         VjCppStartupTraceEventFn trace, void* trace_context, bool aot_package)
         : program_(std::move(program)),
+          diagnostic_owner_id_(next_diagnostic_owner_id_.fetch_add(1,std::memory_order_relaxed)),
+          initializer_membership_(ComponentCandidateAllocator<std::uint8_t>{program_->candidate_memory_owner()}),
+          retained_catalogs_(ComponentCandidateAllocator<std::shared_ptr<const ComponentBaselineCode>>{program_->candidate_memory_owner()}),
+          retained_traces_(ComponentCandidateAllocator<std::shared_ptr<const ComponentTracePlan>>{program_->candidate_memory_owner()}),
+          jit_tasks_(ComponentCandidateAllocator<BackgroundTask>{program_->candidate_memory_owner()}),
+          jit_attempt_plans_(ComponentCandidateAllocator<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>>{program_->candidate_memory_owner()}),
+          trace_tasks_(ComponentCandidateAllocator<BackgroundTask>{program_->candidate_memory_owner()}),
           trace_(trace), trace_context_(trace_context),
-          invocation_count_(program_->functions().size()), aot_package_(aot_package) {
+          retained_trace_async_site_counters_(ComponentCandidateAllocator<
+              std::shared_ptr<std::atomic<std::uint32_t>[]>>{program_->candidate_memory_owner()}),
+          invocation_count_(program_->functions().size()),
+          async_feedback_lineage_(component_candidate_make_shared<AsyncContinuationFeedbackLineage>(
+              program_->candidate_memory_owner())), aot_package_(aot_package) {
+        initializer_membership_.resize(invocation_count_,0);
+        for (const auto function : program_->source()->initializers_view()) {
+            if (function < initializer_membership_.size()) initializer_membership_[function]=1;
+        }
         if (native_baseline) {
             const auto* initial_catalog = native_baseline.get();
             retained_catalogs_.push_back(std::move(native_baseline));
@@ -188,23 +296,32 @@ private:
         jit_tasks_.resize(invocation_count_);
         jit_attempt_plans_.resize(invocation_count_);
         if (invocation_count_) {
-            trace_dispatch_ = std::make_unique<std::atomic<const ComponentTracePlan*>[]>(invocation_count_);
-            invocations_ = std::make_unique<std::atomic<std::uint32_t>[]>(invocation_count_);
-            work_remainders_ = std::make_unique<std::atomic<std::uint32_t>[]>(invocation_count_);
-            trace_backedges_ = std::make_unique<std::atomic<std::uint32_t>[]>(invocation_count_);
-            trace_async_continuations_ = std::make_unique<std::atomic<std::uint32_t>[]>(invocation_count_);
-            promotion_reported_ = std::make_unique<std::atomic<bool>[]>(invocation_count_);
-            jit_published_ = std::make_unique<std::atomic<bool>[]>(invocation_count_);
-            jit_published_plans_ = std::make_unique<std::atomic<const CheckedComponentProgram::FunctionPlan*>[]>(invocation_count_);
-            jit_scheduled_ = std::make_unique<std::atomic<bool>[]>(invocation_count_);
-            jit_pending_ = std::make_unique<std::atomic<bool>[]>(invocation_count_);
-            trace_pending_ = std::make_unique<std::atomic<bool>[]>(invocation_count_);
+            trace_dispatch_ = std::allocate_shared<std::atomic<const ComponentTracePlan*>[]>(ComponentCandidateAllocator<std::atomic<const ComponentTracePlan*>>{program_->candidate_memory_owner()}, invocation_count_);
+            invocations_ = std::allocate_shared<std::atomic<std::uint32_t>[]>(ComponentCandidateAllocator<std::atomic<std::uint32_t>>{program_->candidate_memory_owner()}, invocation_count_);
+            work_remainders_ = std::allocate_shared<std::atomic<std::uint32_t>[]>(ComponentCandidateAllocator<std::atomic<std::uint32_t>>{program_->candidate_memory_owner()}, invocation_count_);
+            trace_backedges_ = std::allocate_shared<std::atomic<std::uint32_t>[]>(ComponentCandidateAllocator<std::atomic<std::uint32_t>>{program_->candidate_memory_owner()}, invocation_count_);
+            trace_async_continuations_ = std::allocate_shared<std::atomic<std::uint32_t>[]>(ComponentCandidateAllocator<std::atomic<std::uint32_t>>{program_->candidate_memory_owner()}, invocation_count_);
+            trace_async_site_counters_ = std::allocate_shared<
+                std::atomic<std::atomic<std::uint32_t>*>[]>(
+                ComponentCandidateAllocator<std::atomic<std::atomic<std::uint32_t>*>>{
+                    program_->candidate_memory_owner()}, invocation_count_);
+            promotion_reported_ = std::allocate_shared<std::atomic<bool>[]>(ComponentCandidateAllocator<std::atomic<bool>>{program_->candidate_memory_owner()}, invocation_count_);
+            jit_published_ = std::allocate_shared<std::atomic<bool>[]>(ComponentCandidateAllocator<std::atomic<bool>>{program_->candidate_memory_owner()}, invocation_count_);
+            jit_published_plans_ = std::allocate_shared<std::atomic<const CheckedComponentProgram::FunctionPlan*>[]>(ComponentCandidateAllocator<std::atomic<const CheckedComponentProgram::FunctionPlan*>>{program_->candidate_memory_owner()}, invocation_count_);
+            jit_scheduled_ = std::allocate_shared<std::atomic<bool>[]>(ComponentCandidateAllocator<std::atomic<bool>>{program_->candidate_memory_owner()}, invocation_count_);
+            jit_pending_ = std::allocate_shared<std::atomic<bool>[]>(ComponentCandidateAllocator<std::atomic<bool>>{program_->candidate_memory_owner()}, invocation_count_);
+            jit_pending_tickets_ = std::allocate_shared<std::shared_ptr<ComponentAsyncJitTicket>[]>(ComponentCandidateAllocator<std::shared_ptr<ComponentAsyncJitTicket>>{program_->candidate_memory_owner()}, invocation_count_);
+            trace_pending_ = std::allocate_shared<std::atomic<bool>[]>(ComponentCandidateAllocator<std::atomic<bool>>{program_->candidate_memory_owner()}, invocation_count_);
+            trace_pending_resume_sites_ = std::allocate_shared<std::atomic<std::uint64_t>[]>(
+                ComponentCandidateAllocator<std::atomic<std::uint64_t>>{program_->candidate_memory_owner()}, invocation_count_);
+            trace_scheduled_ = std::allocate_shared<std::atomic<bool>[]>(ComponentCandidateAllocator<std::atomic<bool>>{program_->candidate_memory_owner()}, invocation_count_);
             for (std::size_t index = 0; index < invocation_count_; ++index) {
                 trace_dispatch_[index].store(nullptr, std::memory_order_relaxed);
                 invocations_[index].store(0, std::memory_order_relaxed);
                 work_remainders_[index].store(0, std::memory_order_relaxed);
                 trace_backedges_[index].store(0, std::memory_order_relaxed);
                 trace_async_continuations_[index].store(0, std::memory_order_relaxed);
+                trace_async_site_counters_[index].store(nullptr, std::memory_order_relaxed);
             }
             for (std::size_t index = 0; index < invocation_count_; ++index)
                 promotion_reported_[index].store(false, std::memory_order_relaxed);
@@ -216,8 +333,12 @@ private:
                 jit_scheduled_[index].store(false, std::memory_order_relaxed);
             for (std::size_t index = 0; index < invocation_count_; ++index)
                 jit_pending_[index].store(false, std::memory_order_relaxed);
-            for (std::size_t index = 0; index < invocation_count_; ++index)
+            for (std::size_t index = 0; index < invocation_count_; ++index) {
                 trace_pending_[index].store(false, std::memory_order_relaxed);
+                trace_pending_resume_sites_[index].store(no_trace_resume_site, std::memory_order_relaxed);
+            }
+            for (std::size_t index = 0; index < invocation_count_; ++index)
+                trace_scheduled_[index].store(false, std::memory_order_relaxed);
         }
     }
 
@@ -226,6 +347,29 @@ private:
     }
     void report_function(const char* phase, std::uint32_t function) const noexcept {
         if (!trace_ || !phase) return;
+        const char* aggregate = nullptr;
+        if (std::strcmp(phase, "cpp.component-tier.jit-published") == 0)
+            aggregate = "cpp.component-tier.jit-published.function.total";
+        else if (std::strcmp(phase, "cpp.component-tier.jit-scheduled-to-published") == 0)
+            aggregate = "cpp.component-tier.jit-scheduled-to-published.function.total";
+        else if (std::strcmp(phase, "cpp.component-tier.jit-feedback-threshold") == 0)
+            aggregate = "cpp.component-tier.jit-feedback-threshold.function.total";
+        else if (std::strcmp(phase, "cpp.component-tier.optimized-feedback-threshold") == 0)
+            aggregate = "cpp.component-tier.optimized-feedback-threshold.function.total";
+        else if (std::strcmp(phase, "cpp.component-tier.native-optimized-published") == 0)
+            aggregate = "cpp.component-tier.native-optimized-published.function.total";
+        else if (std::strcmp(phase, "cpp.component-tier.native-promotion") == 0)
+            aggregate = "cpp.component-tier.native-promotion.function.total";
+        else if (std::strcmp(phase, "cpp.component-tier.trace-published") == 0)
+            aggregate = "cpp.component-tier.trace-published.function.total";
+        else if (std::strcmp(phase, "cpp.component-tier.trace-feedback-threshold") == 0)
+            aggregate = "cpp.component-tier.trace-feedback-threshold.function.total";
+        else if (std::strcmp(phase, "cpp.component-tier.trace-backedge-threshold") == 0)
+            aggregate = "cpp.component-tier.trace-backedge-threshold.function.total";
+        else if (std::strcmp(phase, "cpp.component-tier.trace-async-resume-threshold") == 0 ||
+                 std::strcmp(phase, "cpp.component-tier.trace-async-resume-site-threshold") == 0)
+            aggregate = "cpp.component-tier.trace-async-resume-threshold.function.total";
+        if (aggregate) trace_(trace_context_, aggregate, 0.0);
         try {
             std::string event = phase;
             event += ".function.";
@@ -239,19 +383,77 @@ private:
             // Diagnostics must not make optional tier publication fail.
         }
     }
-    void report_jit_failure(std::uint32_t function, const std::string& error) const noexcept {
-        const char* category = "unknown";
-        if (error.find("baseline") != std::string::npos) category = "baseline-unavailable";
-        else if (error.find("profitable") != std::string::npos) category = "no-profitable-version";
-        else if (error.find("assembler") != std::string::npos || error.find("encoding") != std::string::npos)
-            category = "encoder-rejected";
-        else if (error.find("outside") != std::string::npos || error.find("generation") != std::string::npos)
-            category = "identity-rejected";
-        else if (error.find("retired") != std::string::npos) category = "retired-owner";
+    void report_threshold_value(const char* phase, std::uint32_t threshold) const noexcept {
+        if (!trace_ || !phase) return;
         try {
+            std::string event = phase;
+            event += ".value.";
+            event += std::to_string(threshold);
+            trace_(trace_context_, event.c_str(), 0.0);
+        } catch (...) {
+            // Diagnostics must not make optional tier publication fail.
+        }
+    }
+    void report_trace_build_rejection(ComponentTracePlan::BuildStatus status) const noexcept {
+        switch (status) {
+            case ComponentTracePlan::BuildStatus::AsyncBody:
+                report("cpp.component-tier.trace-build-rejected.async-body");
+                break;
+            case ComponentTracePlan::BuildStatus::NoBlocks:
+                report("cpp.component-tier.trace-build-rejected.no-blocks");
+                break;
+            case ComponentTracePlan::BuildStatus::NoRegion:
+                report("cpp.component-tier.trace-build-rejected.no-region");
+                break;
+            case ComponentTracePlan::BuildStatus::Unavailable:
+                report("cpp.component-tier.trace-build-rejected.unavailable");
+                break;
+            case ComponentTracePlan::BuildStatus::Ready:
+                break;
+        }
+    }
+    static ComponentJitFailureCategory jit_failure_category(std::string_view error) noexcept {
+        return component_jit_failure_category(error);
+    }
+    void report_jit_failure(std::uint32_t function, const std::string& error,
+                            bool ticketless) const noexcept {
+        const auto category = component_jit_failure_category_name(jit_failure_category(error));
+        try {
+            if (ticketless) report("cpp.component-tier.jit-ticketless-failed");
             std::string phase = "cpp.component-tier.jit-failed.";
             phase += category;
             report_function(phase.c_str(), function);
+            phase += ".function.total";
+            report(phase.c_str());
+            report("cpp.component-tier.jit-failed.function.total");
+        } catch (...) {
+            // Failure diagnostics are advisory and cannot affect fallback.
+        }
+        if (jit_failure_category(error) == ComponentJitFailureCategory::Unknown) {
+            try {
+                constexpr char hex[] = "0123456789abcdef";
+                constexpr std::size_t max_detail_bytes = 384;
+                std::string detail = "cpp.component-tier.jit-failed.detail.";
+                const auto count = std::min(error.size(), max_detail_bytes);
+                detail.reserve(detail.size() + count * 2 + 1);
+                for (std::size_t i = 0; i < count; ++i) {
+                    const auto byte = static_cast<unsigned char>(error[i]);
+                    detail.push_back(hex[byte >> 4]);
+                    detail.push_back(hex[byte & 0x0f]);
+                }
+                if (count < error.size()) detail += "00";
+                report(detail.c_str());
+            } catch (...) {
+                // Failure diagnostics are advisory and cannot affect fallback.
+            }
+        }
+    }
+    void report_native_baseline_failure(std::string_view error) const noexcept {
+        const auto category = component_jit_failure_category_name(jit_failure_category(error));
+        try {
+            std::string phase = "cpp.component-tier.native-baseline-failed.";
+            phase += category;
+            report(phase.c_str());
         } catch (...) {
             // Failure diagnostics are advisory and cannot affect fallback.
         }
@@ -267,29 +469,86 @@ private:
         background_jobs_.fetch_sub(1, std::memory_order_acq_rel);
         report("cpp.component-tier.background-job-released");
     }
+    template<class Operation>
+    void submit_background_task(const BackgroundTask& state, Operation&& operation) const {
+        auto* pool = program_->compiler_pool();
+        if (!pool) throw std::bad_alloc{};
+        auto memory = program_->candidate_memory_owner();
+        pool->submit_task([state, operation = std::forward<Operation>(operation)]() mutable {
+            try { state->complete(operation()); }
+            catch (...) { state->reject(std::current_exception()); }
+        }, std::move(memory));
+    }
     // Called only under the task's admission mutex. Keep running and terminal
     // tasks for lifetime/drain and no-profit suppression; reap only completed
     // retryable work. Never wait for a compiler on the invoking thread.
-    static bool task_blocks_retry(std::shared_future<BackgroundResult>& task) noexcept {
-        if (!task.valid()) return false;
+    static bool task_blocks_retry(BackgroundTask& task) noexcept {
+        if (!task) return false;
         try {
-            if (task.wait_for(std::chrono::seconds(0)) != std::future_status::ready ||
-                task.get() != BackgroundResult::Retryable) return true;
+            if (task->wait_for(std::chrono::seconds(0)) != std::future_status::ready ||
+                task->get() != BackgroundResult::Retryable) return true;
             task = {};
             return false;
         } catch (...) { return true; }
     }
 
+    static std::uint64_t pack_trace_resume_site(
+        const ComponentTracePlan::HotAsyncResumeSite& site) noexcept {
+        return (static_cast<std::uint64_t>(site.block_id) << 32) | site.first_instruction;
+    }
+    static ComponentTracePlan::HotAsyncResumeSite unpack_trace_resume_site(
+        std::uint64_t packed) noexcept {
+        return {static_cast<std::uint32_t>(packed >> 32), static_cast<std::uint32_t>(packed)};
+    }
+    bool ensure_async_site_counters(std::uint32_t function, std::size_t instruction_count,
+                                    std::atomic<std::uint32_t>*& counters) const noexcept {
+        counters = nullptr;
+        if (function >= invocation_count_ || instruction_count == 0 || !trace_async_site_counters_)
+            return false;
+        counters = trace_async_site_counters_[function].load(std::memory_order_acquire);
+        if (counters) return true;
+        try {
+            std::lock_guard lock(trace_async_site_mutex_);
+            counters = trace_async_site_counters_[function].load(std::memory_order_relaxed);
+            if (counters) return true;
+            auto owner = std::allocate_shared<std::atomic<std::uint32_t>[]>(
+                ComponentCandidateAllocator<std::atomic<std::uint32_t>>{
+                    program_->candidate_memory_owner()}, instruction_count);
+            for (std::size_t index = 0; index < instruction_count; ++index)
+                owner[index].store(0, std::memory_order_relaxed);
+            counters = owner.get();
+            retained_trace_async_site_counters_.push_back(std::move(owner));
+            trace_async_site_counters_[function].store(counters, std::memory_order_release);
+            return true;
+        } catch (...) {
+            counters = nullptr;
+            report("cpp.component-tier.trace-async-site-counters-unavailable");
+            return false;
+        }
+    }
+
     void drain_pending_jit() const noexcept {
-        if (retired_.load(std::memory_order_acquire) || !jit_pending_) return;
+        if (!jit_pending_) return;
         std::uint32_t selected = UINT32_MAX;
         std::uint32_t selected_score = 0;
         for (std::uint32_t function = 0; function < invocation_count_; ++function) {
-            if (!jit_pending_[function].load(std::memory_order_acquire) ||
-                !jit_candidate(function) ||
-                (jit_published_plans_ && program_->is_current_function_plan(function,
-                    jit_published_plans_[function].load(std::memory_order_acquire))))
+            if (!jit_pending_[function].load(std::memory_order_acquire)) continue;
+            const bool retired = retired_.load(std::memory_order_acquire);
+            const bool published = jit_published_plans_ && program_->is_current_function_plan(
+                function, jit_published_plans_[function].load(std::memory_order_acquire));
+            if (retired || published || !jit_candidate(function)) {
+                std::shared_ptr<ComponentAsyncJitTicket> stale;
+                {
+                    std::lock_guard lock(jit_pending_mutex_);
+                    if (jit_pending_[function].exchange(false, std::memory_order_acq_rel))
+                        stale = std::move(jit_pending_tickets_[function]);
+                }
+                if (stale) {
+                    if (retired) stale->mark_retired();
+                    else stale->mark_superseded();
+                }
                 continue;
+            }
             // Prefer durable work over a short entry-only helper. This is only
             // queue ordering; admission and publication remain per-function
             // authenticated operations in the same checked generation.
@@ -300,21 +559,37 @@ private:
             }
         }
         if (selected == UINT32_MAX) return;
-        jit_pending_[selected].store(false, std::memory_order_release);
-        if (!schedule_jit(selected))
-            jit_pending_[selected].store(true, std::memory_order_release);
+        std::shared_ptr<ComponentAsyncJitTicket> ticket;
+        {
+            std::lock_guard lock(jit_pending_mutex_);
+            if (!jit_pending_[selected].exchange(false, std::memory_order_acq_rel)) return;
+            ticket = std::move(jit_pending_tickets_[selected]);
+        }
+        (void)schedule_jit(selected, std::move(ticket));
     }
-    void drain_pending_trace() const noexcept {
+    void drain_pending_trace(std::uint32_t skip_function = UINT32_MAX) const noexcept {
         if (retired_.load(std::memory_order_acquire) || !trace_pending_) return;
         // Scan each function once. An active retryable candidate is left
         // queued while later candidates still get a chance in this same
         // owner boundary; a busy slot stops the pass without recursion.
         for (std::uint32_t function = 0; function < invocation_count_; ++function) {
-            if (!trace_pending_[function].load(std::memory_order_acquire) ||
-                has_trace(function) || !promotion_enabled_.load(std::memory_order_acquire))
+            if (function == skip_function ||
+                !trace_pending_[function].exchange(false, std::memory_order_acq_rel))
                 continue;
-            trace_pending_[function].store(false, std::memory_order_release);
-            const auto result = schedule_trace_result(function);
+            if (has_trace(function) || !promotion_enabled_.load(std::memory_order_acquire)) {
+                if (trace_pending_resume_sites_)
+                    trace_pending_resume_sites_[function].store(no_trace_resume_site,
+                        std::memory_order_release);
+                continue;
+            }
+            const auto packed_site = trace_pending_resume_sites_
+                ? trace_pending_resume_sites_[function].load(std::memory_order_acquire)
+                : no_trace_resume_site;
+            const auto hot_site = packed_site == no_trace_resume_site
+                ? std::optional<ComponentTracePlan::HotAsyncResumeSite>{}
+                : std::optional<ComponentTracePlan::HotAsyncResumeSite>{
+                    unpack_trace_resume_site(packed_site)};
+            const auto result = schedule_trace_result(function, hot_site);
             if (result == TraceScheduleResult::Busy) {
                 trace_pending_[function].store(true, std::memory_order_release);
                 return;
@@ -327,8 +602,8 @@ private:
                 bool active = false;
                 {
                     std::lock_guard lock(trace_mutex_);
-                    active = trace_tasks_[function].valid() &&
-                        trace_tasks_[function].wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+                    active = static_cast<bool>(trace_tasks_[function]) &&
+                        trace_tasks_[function]->wait_for(std::chrono::seconds(0)) != std::future_status::ready;
                 }
                 if (active) {
                     trace_pending_[function].store(true, std::memory_order_release);
@@ -344,17 +619,17 @@ private:
         }
     }
     void reap_baseline_retry() const noexcept {
-        if (baseline_task_.valid() && !task_blocks_retry(baseline_task_))
+        if (baseline_task_ && !task_blocks_retry(baseline_task_))
             baseline_attempted_ = false;
     }
     bool baseline_can_retry() const noexcept {
         std::lock_guard lock(baseline_mutex_);
         if (retired_.load(std::memory_order_acquire)) return false;
         if (!baseline_attempted_) return true;
-        if (baseline_task_.valid()) {
+        if (baseline_task_) {
             try {
-                if (baseline_task_.wait_for(std::chrono::seconds(0)) != std::future_status::ready ||
-                    baseline_task_.get() == BackgroundResult::Retryable) return true;
+                if (baseline_task_->wait_for(std::chrono::seconds(0)) != std::future_status::ready ||
+                    baseline_task_->get() == BackgroundResult::Retryable) return true;
             } catch (...) { return false; }
         }
         // A task may publish between the failed prerequisite check and ready
@@ -377,25 +652,25 @@ public:
         retire();
         // A hot-tier worker may reap a completed baseline task. Snapshot each
         // future under its admission mutex, then drain without that mutex.
-        std::shared_future<BackgroundResult> task;
+        BackgroundTask task;
         {
             std::lock_guard lock(baseline_mutex_);
             task = baseline_task_;
         }
-        if (task.valid()) task.wait();
+        if (task) task->wait();
         for (std::size_t function = 0; function < invocation_count_; ++function) {
             {
                 std::lock_guard lock(jit_tasks_mutex_);
                 task = jit_tasks_[function];
             }
-            if (task.valid()) task.wait();
+            if (task) task->wait();
         }
         for (std::size_t function = 0; function < invocation_count_; ++function) {
             {
                 std::lock_guard lock(trace_mutex_);
                 task = trace_tasks_[function];
             }
-            if (task.valid()) task.wait();
+            if (task) task->wait();
         }
     }
 
@@ -414,6 +689,25 @@ public:
             return {};
         }
         try {
+            const auto memory = program->candidate_memory_owner();
+            if (memory) {
+                void* storage = memory->allocate(sizeof(ComponentExecutionTiers), alignof(ComponentExecutionTiers));
+                ComponentExecutionTiers* tiers = nullptr;
+                try {
+                    tiers = ::new (storage) ComponentExecutionTiers(std::move(program),
+                        std::move(native_baseline), trace, trace_context, aot_package);
+                } catch (...) {
+                    memory->deallocate(storage, sizeof(ComponentExecutionTiers), alignof(ComponentExecutionTiers));
+                    throw;
+                }
+                const auto destroy = [memory](const ComponentExecutionTiers* value) noexcept {
+                    auto* mutable_value = const_cast<ComponentExecutionTiers*>(value);
+                    std::destroy_at(mutable_value);
+                    memory->deallocate(mutable_value, sizeof(ComponentExecutionTiers), alignof(ComponentExecutionTiers));
+                };
+                return std::shared_ptr<const ComponentExecutionTiers>(tiers, destroy,
+                    ComponentCandidateAllocator<std::byte>{memory});
+            }
             return std::shared_ptr<const ComponentExecutionTiers>(
                 new ComponentExecutionTiers(std::move(program), std::move(native_baseline),
                                             trace, trace_context, aot_package));
@@ -424,6 +718,111 @@ public:
     }
 
     const std::shared_ptr<const CheckedComponentProgram>& program() const noexcept { return program_; }
+    std::uint64_t diagnostic_owner_id() const noexcept { return diagnostic_owner_id_; }
+    // Candidate generations retain the same checked function binding order.
+    // Preserve only async-resume heat; traces are always rebuilt from the
+    // candidate's own checked program and plans.
+    bool inherit_async_continuation_feedback(const ComponentExecutionTiers& previous,
+        const CheckedOptimizedGeneration::ClosureMap& map) const noexcept {
+        if (map.original() != previous.program_.get() || map.candidate() != program_.get() ||
+            invocation_count_ != previous.invocation_count_ || !trace_async_continuations_ ||
+            !previous.trace_async_continuations_)
+            return false;
+        if (!map.current()) return false;
+        for (std::size_t function = 0; function < invocation_count_; ++function) {
+            const auto observations = previous.trace_async_continuations_[function].load(
+                std::memory_order_relaxed);
+            if (observations != 0)
+                trace_async_continuations_[function].store(
+                    std::min(observations, trace_async_continuation_threshold - 1),
+                    std::memory_order_relaxed);
+            if (!previous.trace_async_site_counters_ || !trace_async_site_counters_ ||
+                !program_->candidate_memory_owner()) continue;
+            auto* previous_counters = previous.trace_async_site_counters_[function].load(
+                std::memory_order_acquire);
+            if (!previous_counters) continue;
+            const auto old_plan = previous.program_->current_function_plan(
+                static_cast<std::uint32_t>(function));
+            const auto new_plan = program_->current_function_plan(static_cast<std::uint32_t>(function));
+            if (!old_plan || !new_plan || !map.authorizes_function_plan(
+                    *program_,static_cast<std::uint32_t>(function),new_plan.get()) ||
+                !old_plan->body_owner || !new_plan->body_owner) continue;
+            const auto& old_body = *old_plan->body_owner;
+            const auto& new_body = *new_plan->body_owner;
+            bool same_resume_sites = true;
+            std::size_t old_suspend_count = 0;
+            std::size_t new_suspend_count = 0;
+            for (const auto& block : old_body.blocks) {
+                if (block.terminator.kind != VJ_CPP_TERMINATOR_SUSPEND) continue;
+                ++old_suspend_count;
+                if (block.terminator.first_block >= old_plan->block_indices.size() ||
+                    block.terminator.first_block >= new_plan->block_indices.size()) {
+                    same_resume_sites = false;
+                    break;
+                }
+                const auto old_resume_index = old_plan->block_indices[block.terminator.first_block];
+                const auto new_resume_index = new_plan->block_indices[block.terminator.first_block];
+                if (old_resume_index >= old_body.blocks.size() || new_resume_index >= new_body.blocks.size()) {
+                    same_resume_sites = false;
+                    break;
+                }
+                const auto& old_resume = old_body.blocks[old_resume_index];
+                const auto& new_resume = new_body.blocks[new_resume_index];
+                const auto new_suspend = std::find_if(new_body.blocks.begin(), new_body.blocks.end(),
+                    [&](const auto& candidate) {
+                        return candidate.id == block.id &&
+                            candidate.terminator.kind == VJ_CPP_TERMINATOR_SUSPEND &&
+                            candidate.terminator.first_block == block.terminator.first_block;
+                    });
+                if (new_suspend == new_body.blocks.end() || old_resume.id != new_resume.id ||
+                    old_resume.first_instruction != new_resume.first_instruction) {
+                    same_resume_sites = false;
+                    break;
+                }
+            }
+            for (const auto& block : new_body.blocks)
+                if (block.terminator.kind == VJ_CPP_TERMINATOR_SUSPEND) ++new_suspend_count;
+            if (!same_resume_sites || old_suspend_count != new_suspend_count ||
+                new_body.instructions.empty()) continue;
+            std::atomic<std::uint32_t>* candidate_counters = nullptr;
+            if (!ensure_async_site_counters(static_cast<std::uint32_t>(function),
+                    new_body.instructions.size(), candidate_counters) || !candidate_counters)
+                continue;
+            for (const auto& block : old_body.blocks) {
+                if (block.terminator.kind != VJ_CPP_TERMINATOR_SUSPEND ||
+                    block.terminator.first_block >= old_plan->block_indices.size()) continue;
+                const auto resume_index = old_plan->block_indices[block.terminator.first_block];
+                if (resume_index >= old_body.blocks.size()) continue;
+                const auto resume_instruction = old_body.blocks[resume_index].first_instruction;
+                if (resume_instruction >= old_body.instructions.size() ||
+                    resume_instruction >= new_body.instructions.size()) continue;
+                const auto site_observations = previous_counters[resume_instruction].load(
+                    std::memory_order_relaxed);
+                if (site_observations != 0)
+                    candidate_counters[resume_instruction].store(
+                        std::min(site_observations, trace_async_continuation_threshold - 1),
+                        std::memory_order_relaxed);
+            }
+        }
+        async_feedback_lineage_ = previous.async_feedback_lineage_;
+        return true;
+    }
+    bool forward_async_continuation_feedback_to(
+        const std::shared_ptr<const ComponentExecutionTiers>& successor,
+        const CheckedOptimizedGeneration::ClosureMap& map) const noexcept {
+        if (!successor || map.original() != program_.get() ||
+            map.candidate() != successor->program_.get() ||
+            invocation_count_ != successor->invocation_count_ || !successor->trace_async_continuations_ ||
+            !map.current())
+            return false;
+        {
+            std::lock_guard lock(async_feedback_lineage_->mutex);
+            async_feedback_lineage_->latest = successor;
+            async_feedback_lineage_->latest_owner_id.store(
+                successor->diagnostic_owner_id(), std::memory_order_release);
+        }
+        return true;
+    }
     // Start the existing optional publisher while the admitted runtime is
     // finishing initialization. Packaged catalogs are already available;
     // unsuccessful admission leaves checked execution as the fallback.
@@ -552,54 +951,112 @@ public:
         return true;
     }
 
+    void queue_pending_jit(std::uint32_t function,
+            std::shared_ptr<ComponentAsyncJitTicket> ticket) const noexcept {
+        if (!jit_pending_ || function >= invocation_count_) {
+            if (ticket) ticket->mark_superseded();
+            return;
+        }
+        std::lock_guard lock(jit_pending_mutex_);
+        auto& pending = jit_pending_tickets_[function];
+        if (ticket) {
+            if (pending) ticket->mark_superseded();
+            else pending = std::move(ticket);
+        }
+        jit_pending_[function].store(true, std::memory_order_release);
+    }
+
     // JIT promotion is feedback-driven background work. Reaching the hot
     // threshold must not turn the first hot request into a synchronous
     // compiler pause; callers continue on the interpreter or baseline until
     // this immutable catalog is published.
-    bool schedule_jit(std::uint32_t function) const noexcept {
-        if (retired_.load(std::memory_order_acquire)) return false;
-        if (function >= invocation_count_ || !jit_published_) return false;
+    bool schedule_jit(std::uint32_t function,
+            std::shared_ptr<ComponentAsyncJitTicket> ticket = {}) const noexcept {
+        if (retired_.load(std::memory_order_acquire)) {
+            if (ticket) ticket->mark_retired();
+            return false;
+        }
+        if (function >= invocation_count_ || !jit_published_) {
+            if (ticket) ticket->mark_superseded();
+            return false;
+        }
         auto requested = program_->current_function_plan(function);
-        if (requested && jit_published_plans_[function].load(std::memory_order_acquire) == requested.get()) return true;
+        if (requested && jit_published_plans_[function].load(std::memory_order_acquire) == requested.get()) {
+            if (ticket) ticket->mark_superseded();
+            return true;
+        }
         if (jit_scheduled_ && jit_scheduled_[function].load(std::memory_order_acquire)) {
-            if (jit_pending_) jit_pending_[function].store(true, std::memory_order_release);
+            queue_pending_jit(function, std::move(ticket));
             return false;
         }
         std::lock_guard lock(jit_tasks_mutex_);
         requested = program_->current_function_plan(function);
-        if (requested && jit_published_plans_[function].load(std::memory_order_acquire) == requested.get()) return true;
+        if (requested && jit_published_plans_[function].load(std::memory_order_acquire) == requested.get()) {
+            if (ticket) ticket->mark_superseded();
+            return true;
+        }
         auto& task = jit_tasks_[function];
-        if (task.valid()) {
+        if (task) {
             try {
-                if (task.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
-                if (task.get() != BackgroundResult::Retryable &&
-                    jit_attempt_plans_[function].get() == requested.get()) return false;
+                if (task->wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                    queue_pending_jit(function, std::move(ticket));
+                    return false;
+                }
+                if (task->get() != BackgroundResult::Retryable &&
+                    jit_attempt_plans_[function].get() == requested.get()) {
+                    if (ticket) ticket->mark_superseded();
+                    return false;
+                }
                 task = {};
-            } catch (...) { return false; }
+            } catch (...) {
+                if (ticket) ticket->mark_superseded();
+                return false;
+            }
         }
         if (!reserve_background_job()) {
-            if (jit_pending_) jit_pending_[function].store(true, std::memory_order_release);
+            queue_pending_jit(function, std::move(ticket));
             return false;
         }
-        if (jit_pending_) jit_pending_[function].store(false, std::memory_order_release);
         if (jit_scheduled_ && jit_scheduled_[function].exchange(true, std::memory_order_acq_rel)) {
             release_background_job();
+            queue_pending_jit(function, std::move(ticket));
             return false;
         }
         try {
             jit_attempt_plans_[function] = requested;
             const auto queued_at = std::chrono::steady_clock::now();
-            jit_tasks_[function] = std::async(std::launch::async, [this, function, queued_at, requested]() mutable {
+            auto task_ticket = ticket;
+            auto state = component_candidate_make_shared<BackgroundTaskState>(
+                program_->candidate_memory_owner());
+            jit_tasks_[function] = state;
+            auto operation = [this, function, queued_at, requested,
+                              task_ticket=std::move(task_ticket)]() mutable {
                 auto outcome = BackgroundResult::Settled;
+                report("cpp.component-tier.jit-task-attempt");
+                if (task_ticket) task_ticket->mark_running();
+                else report("cpp.component-tier.jit-ticketless-attempt");
+                std::chrono::steady_clock::time_point compile_started{};
+                const auto report_failed_compile_duration = [&]() noexcept {
+                    if (compile_started == std::chrono::steady_clock::time_point{}) return;
+                    const auto elapsed = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - compile_started).count();
+                    report("cpp.component-tier.jit-compile-failed-duration", elapsed);
+                    compile_started = {};
+                };
                 try {
                     if (retired_.load(std::memory_order_acquire)) {
+                        if (task_ticket) task_ticket->mark_retired();
+                        else report("cpp.component-tier.jit-ticketless-retired");
+                        report("cpp.component-tier.jit-task-retired");
                         release_background_job();
                         return BackgroundResult::Settled;
                     }
-                    const auto compile_started = std::chrono::steady_clock::now();
+                    compile_started = std::chrono::steady_clock::now();
                     const auto queue_delay = std::chrono::duration<double, std::milli>(
                         compile_started - queued_at).count();
                     report("cpp.component-tier.jit-queue-delay", queue_delay);
+                    if (task_ticket && task_ticket->request_attributed)
+                        report("cpp.component-tier.jit-request-ticket");
                     // Private compilation and checked retirement publication
                     // upgrade the existing catalog; no second memory owner.
                     std::lock_guard catalog_guard(jit_mutex_);
@@ -621,8 +1078,9 @@ public:
                         compile_error = "function plan changed during compilation";
                     }
                     std::lock_guard publication_lock(publication_mutex_);
+                    bool publication_retryable = false;
                     if (version && !retired_.load(std::memory_order_acquire) &&
-                        catalog->publish_version(function,version)) {
+                        catalog->publish_version(function,version,&publication_retryable)) {
                         // The JIT version is the ordinary package's
                         // optimizing version. Publish the same immutable
                         // catalog as the optimized tier so source/program
@@ -641,21 +1099,46 @@ public:
                         jit_published_plans_[function].store(version_plan, std::memory_order_release);
                         jit_published_[function].store(true, std::memory_order_release);
                         publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
+                        const auto published_at = std::chrono::steady_clock::now();
+                        const auto schedule_to_published = std::chrono::duration<double, std::milli>(
+                            published_at - queued_at).count();
                         report("cpp.component-tier.jit-published", elapsed);
                         report_function("cpp.component-tier.jit-published", function);
+                        report("cpp.component-tier.jit-scheduled-to-published", schedule_to_published);
+                        report_function("cpp.component-tier.jit-scheduled-to-published", function);
+                        if (task_ticket) task_ticket->mark_published();
+                        else report("cpp.component-tier.jit-ticketless-published");
                     } else {
+                        if (publication_retryable) {
+                            outcome = BackgroundResult::Retryable;
+                            compile_error = "allocation";
+                        }
                         if (version && !program_->is_current_function_plan(function, version_plan))
                             outcome = BackgroundResult::Retryable;
+                        report_failed_compile_duration();
                         report("cpp.component-tier.jit-failed");
-                        report_jit_failure(function, compile_error);
+                        report_jit_failure(function, compile_error, !task_ticket);
+                        if (task_ticket) task_ticket->mark_failure(
+                            jit_failure_category(compile_error), outcome == BackgroundResult::Retryable);
                     }
                 } catch (const std::bad_alloc&) {
                     outcome = BackgroundResult::Retryable;
+                    report_failed_compile_duration();
                     report("cpp.component-tier.jit-failed");
-                    report_jit_failure(function, "allocation");
+                    report_jit_failure(function, "allocation", !task_ticket);
+                    if (task_ticket) task_ticket->mark_failure(ComponentJitFailureCategory::Allocation, true);
+                } catch (const std::exception& compile_error) {
+                    report_failed_compile_duration();
+                    report("cpp.component-tier.jit-failed");
+                    const auto& detail = compile_error.what();
+                    report_jit_failure(function, detail, !task_ticket);
+                    if (task_ticket) task_ticket->mark_failure(jit_failure_category(detail), false);
                 } catch (...) {
+                    report_failed_compile_duration();
                     report("cpp.component-tier.jit-failed");
-                    report_jit_failure(function, "unknown");
+                    report("cpp.component-tier.jit-failed.non-standard-exception");
+                    report_jit_failure(function, "non-standard exception", !task_ticket);
+                    if (task_ticket) task_ticket->mark_failure(ComponentJitFailureCategory::Unknown, false);
                 }
                 if (jit_scheduled_)
                     jit_scheduled_[function].store(false, std::memory_order_release);
@@ -663,9 +1146,14 @@ public:
                 drain_pending_jit();
                 drain_pending_trace();
                 return outcome;
-            }).share();
+            };
+            submit_background_task(state, std::move(operation));
             return false;
         } catch (...) {
+            report("cpp.component-tier.jit-submit-failed");
+            if (ticket) ticket->mark_failure(ComponentJitFailureCategory::Submission, false);
+            else report("cpp.component-tier.jit-ticketless-submit-failed");
+            jit_tasks_[function].reset();
             if (jit_scheduled_) jit_scheduled_[function].store(false, std::memory_order_release);
             release_background_job();
             drain_pending_jit();
@@ -709,16 +1197,15 @@ public:
                 error = "trace owner was retired during compilation";
                 return false;
             }
+            if (retained_traces_.size() == retained_traces_.capacity())
+                retained_traces_.reserve(retained_traces_.empty() ? 1 : retained_traces_.size() * 2);
             if (!catalog->publish_version(function,std::move(version))) {
                 error="trace version differs from its native catalog"; return false;
-            }
-            if (catalog->removed_scalar_loads(function) && !jit_published_[function].exchange(true,std::memory_order_acq_rel)) {
-                publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
-                report("cpp.component-tier.jit-published");report_function("cpp.component-tier.jit-published",function);
             }
             const auto* published_trace = trace.get();
             retained_traces_.push_back(std::move(trace));
             trace_dispatch_[function].store(published_trace, std::memory_order_release);
+            publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
             report("cpp.component-tier.trace-published");
             report_function("cpp.component-tier.trace-published", function);
             return true;
@@ -737,11 +1224,18 @@ public:
         std::lock_guard lock(baseline_mutex_);
         if (native_baseline_dispatch_.load(std::memory_order_relaxed)) return true;
         reap_baseline_retry();
-        if (baseline_attempted_) return false;
+        if (baseline_attempted_) {
+            error = "native baseline was not published after an attempt";
+            return false;
+        }
         baseline_attempted_ = true;
         try {
             auto baseline = ComponentBaselineCode::compile(program_, error, trace_, trace_context_);
-            if (!baseline) return false;
+            if (!baseline) {
+                report("cpp.component-tier.native-baseline-failed");
+                report_native_baseline_failure(error);
+                return false;
+            }
             std::lock_guard publication_lock(publication_mutex_);
             if (retired_.load(std::memory_order_acquire)) {
                 error = "baseline owner was retired during compilation";
@@ -757,10 +1251,16 @@ public:
         } catch (const std::bad_alloc& exception) {
             baseline_attempted_ = false;
             error = exception.what();
+            report("cpp.component-tier.native-baseline-failed");
+            report_native_baseline_failure(error);
         } catch (const std::exception& exception) {
             error = exception.what();
+            report("cpp.component-tier.native-baseline-failed");
+            report_native_baseline_failure(error);
         } catch (...) {
             error = "component native baseline preparation failed";
+            report("cpp.component-tier.native-baseline-failed");
+            report_native_baseline_failure(error);
         }
         return false;
     }
@@ -775,11 +1275,14 @@ public:
         std::lock_guard lock(baseline_mutex_);
         if (native_baseline_dispatch_.load(std::memory_order_relaxed)) return true;
         reap_baseline_retry();
-        if (baseline_task_.valid() || baseline_attempted_) return false;
+        if (baseline_task_ || baseline_attempted_) return false;
         if (!reserve_background_job()) return false;
         baseline_attempted_ = true;
         try {
-            baseline_task_ = std::async(std::launch::async, [this] {
+            auto state = component_candidate_make_shared<BackgroundTaskState>(
+                program_->candidate_memory_owner());
+            baseline_task_ = state;
+            auto operation = [this] {
                 auto outcome = BackgroundResult::Settled;
                 bool published = false;
                 try {
@@ -806,13 +1309,20 @@ public:
                         const auto elapsed = std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - started).count();
                         report("cpp.component-tier.native-baseline-failed", elapsed);
+                        report_native_baseline_failure(baseline ? "retired owner" : compile_error);
                     }
                 } catch (const std::bad_alloc&) {
                     outcome = BackgroundResult::Retryable;
                     report("cpp.component-tier.native-baseline-failed");
+                    report_native_baseline_failure("allocation");
+                } catch (const std::exception& exception) {
+                    report("cpp.component-tier.native-baseline-failed");
+                    report_native_baseline_failure(exception.what());
                 } catch (...) {
                     // Baseline publication is optional; the typed-slot tier
                     // remains the correctness fallback.
+                    report("cpp.component-tier.native-baseline-failed");
+                    report_native_baseline_failure("unknown");
                 }
                 // Baseline publication is a dependency edge for optimizing
                 // compilation.  Wake hot functions here so a JIT task that
@@ -829,9 +1339,11 @@ public:
                 drain_pending_jit();
                 drain_pending_trace();
                 return outcome;
-            }).share();
+            };
+            submit_background_task(state, std::move(operation));
             return false;
         } catch (...) {
+            baseline_task_.reset();
             baseline_attempted_ = false;
             release_background_job();
             return false;
@@ -842,14 +1354,65 @@ public:
     // request or scheduler thread after feedback crosses the threshold; the
     // typed-slot interpreter and any published baseline remain valid while
     // this immutable plan is built and atomically installed.
-    TraceScheduleResult schedule_trace_result(std::uint32_t function) const noexcept {
-        if (retired_.load(std::memory_order_acquire)) return TraceScheduleResult::Rejected;
-        if (function >= invocation_count_) return TraceScheduleResult::Rejected;
-        if (has_trace(function)) return TraceScheduleResult::Existing;
+    TraceScheduleResult schedule_trace_result(std::uint32_t function,
+        std::optional<ComponentTracePlan::HotAsyncResumeSite> hot_async_resume = {}) const noexcept {
+        report("cpp.component-tier.trace-schedule-attempt");
+        const auto finish = [this](TraceScheduleResult result) noexcept {
+            switch (result) {
+                case TraceScheduleResult::Rejected:
+                    report("cpp.component-tier.trace-schedule-rejected");
+                    break;
+                case TraceScheduleResult::Busy:
+                    report("cpp.component-tier.trace-schedule-busy");
+                    break;
+                case TraceScheduleResult::Submitted:
+                    report("cpp.component-tier.trace-schedule-submitted");
+                    break;
+                case TraceScheduleResult::Existing:
+                    report("cpp.component-tier.trace-schedule-existing");
+                    break;
+            }
+            return result;
+        };
+        if (retired_.load(std::memory_order_acquire)) return finish(TraceScheduleResult::Rejected);
+        if (function >= invocation_count_) return finish(TraceScheduleResult::Rejected);
+        const auto minimum_region_instructions = hot_async_resume
+            ? ComponentTracePlan::minimum_async_resume_region_instructions
+            : ComponentTracePlan::minimum_region_instructions;
+        if (trace_scheduled_) trace_scheduled_[function].store(true, std::memory_order_release);
+        if (has_trace(function)) return finish(TraceScheduleResult::Existing);
         std::unique_lock lock(trace_mutex_);
-        if (has_trace(function) ||
-            task_blocks_retry(trace_tasks_[function])) return TraceScheduleResult::Rejected;
+        if (has_trace(function))
+            return finish(TraceScheduleResult::Existing);
+        auto& previous_task = trace_tasks_[function];
+        if (previous_task) {
+            if (previous_task->wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                if (hot_async_resume) {
+                    if (trace_pending_resume_sites_)
+                        trace_pending_resume_sites_[function].store(
+                            pack_trace_resume_site(*hot_async_resume), std::memory_order_release);
+                    if (trace_pending_)
+                        trace_pending_[function].store(true, std::memory_order_release);
+                    return finish(TraceScheduleResult::Busy);
+                }
+                return finish(TraceScheduleResult::Rejected);
+            }
+            BackgroundResult previous_result = BackgroundResult::Settled;
+            try {
+                previous_result = previous_task->get();
+            } catch (...) {
+                return finish(TraceScheduleResult::Rejected);
+            }
+            const bool site_specific_retry = hot_async_resume &&
+                previous_result == BackgroundResult::NoRegion;
+            if (previous_result != BackgroundResult::Retryable && !site_specific_retry)
+                return finish(TraceScheduleResult::Rejected);
+            previous_task.reset();
+        }
         if (!reserve_background_job()) {
+            if (hot_async_resume && trace_pending_resume_sites_)
+                trace_pending_resume_sites_[function].store(
+                    pack_trace_resume_site(*hot_async_resume), std::memory_order_release);
             if (trace_pending_) trace_pending_[function].store(true, std::memory_order_release);
             // The worker may have completed its drain just before the pending
             // bit became visible. Re-run the drain only after releasing this
@@ -857,25 +1420,40 @@ public:
             lock.unlock();
             if (background_jobs_.load(std::memory_order_acquire) == 0)
                 drain_pending_trace();
-            return TraceScheduleResult::Busy;
+            return finish(TraceScheduleResult::Busy);
         }
         if (trace_pending_) trace_pending_[function].store(false, std::memory_order_release);
+        if (trace_pending_resume_sites_)
+            trace_pending_resume_sites_[function].store(no_trace_resume_site, std::memory_order_release);
         try {
-            trace_tasks_[function] = std::async(std::launch::async, [this, function] {
+            auto state = component_candidate_make_shared<BackgroundTaskState>(
+                program_->candidate_memory_owner());
+            trace_tasks_[function] = state;
+            auto operation = [this, function, hot_async_resume, minimum_region_instructions] {
                 auto outcome = BackgroundResult::Settled;
                 try {
                     if (retired_.load(std::memory_order_acquire)) {
+                        report("cpp.component-tier.trace-compile-cancelled");
                         release_background_job();
                         return BackgroundResult::Settled;
                     }
+                    bool compile_published = false;
+                    bool compile_cancelled = false;
                     const auto started = std::chrono::steady_clock::now();
                     std::string build_error;
                     ComponentTracePlan::BuildStatus status;
-                    auto plan = ComponentTracePlan::build(program_, function, build_error,&status);
+                    auto plan = ComponentTracePlan::build(
+                        program_, function, build_error, &status, minimum_region_instructions,
+                        hot_async_resume ? &*hot_async_resume : nullptr);
                     report("cpp.component-trace.plan-built",
                            std::chrono::duration<double, std::milli>(
                                std::chrono::steady_clock::now() - started).count());
-                    if(!plan)report_function(ComponentTracePlan::rejection_phase(status),function);
+                    if (!plan) {
+                        report_function(ComponentTracePlan::rejection_phase(status), function);
+                        report_trace_build_rejection(status);
+                        if (status == ComponentTracePlan::BuildStatus::NoRegion)
+                            outcome = BackgroundResult::NoRegion;
+                    }
                     const bool admitted=plan && prepare_native_baseline(build_error);
                     if(plan && !admitted)report_function("cpp.component-tier.trace-baseline-unavailable",function);
                     if (plan && !admitted && baseline_can_retry()) outcome = BackgroundResult::Retryable;
@@ -885,45 +1463,100 @@ public:
                     if(admitted && !version)report_function("cpp.component-tier.trace-code-unavailable",function);
                     std::lock_guard publication_lock(publication_mutex_);
                     if (version && !retired_.load(std::memory_order_acquire) &&
-                        catalog->publish_version(function,std::move(version))) {
+                        retained_traces_.size() == retained_traces_.capacity())
+                        retained_traces_.reserve(retained_traces_.empty() ? 1 : retained_traces_.size() * 2);
+                    bool publication_retryable = false;
+                    if (version && !retired_.load(std::memory_order_acquire) &&
+                        catalog->publish_version(function,std::move(version),&publication_retryable)) {
                         const auto elapsed = std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - started).count();
-                        if (catalog->removed_scalar_loads(function) && !jit_published_[function].exchange(true,std::memory_order_acq_rel)) {
-                            publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
-                            report("cpp.component-tier.jit-published", elapsed);report_function("cpp.component-tier.jit-published",function);
-                        }
                         const auto* published_trace = plan.get();
                         retained_traces_.push_back(std::move(plan));
                         trace_dispatch_[function].store(published_trace, std::memory_order_release);
                         publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
                         report("cpp.component-tier.trace-published", elapsed);
                         report_function("cpp.component-tier.trace-published", function);
+                        compile_published = true;
+                    } else if (retired_.load(std::memory_order_acquire)) {
+                        compile_cancelled = true;
+                    } else if (publication_retryable) {
+                        outcome = BackgroundResult::Retryable;
                     }
+                    if (compile_published)
+                        report("cpp.component-tier.trace-compile-published");
+                    else if (compile_cancelled)
+                        report("cpp.component-tier.trace-compile-cancelled");
+                    else if (outcome == BackgroundResult::Retryable)
+                        report("cpp.component-tier.trace-compile-retryable");
+                    else if (outcome == BackgroundResult::NoRegion)
+                        report("cpp.component-tier.trace-compile-no-region");
+                    else
+                        report("cpp.component-tier.trace-compile-rejected");
                 } catch (const std::bad_alloc&) {
                     outcome = BackgroundResult::Retryable;
+                    report("cpp.component-tier.trace-compile-retryable");
                 } catch (...) {
                     // A failed optional trace leaves the interpreter and
                     // native tiers as the valid execution owners.
+                    report("cpp.component-tier.trace-compile-rejected");
                 }
                 release_background_job();
                 drain_pending_jit();
-                drain_pending_trace();
+                drain_pending_trace(outcome == BackgroundResult::NoRegion ? function : UINT32_MAX);
                 return outcome;
-            }).share();
-            return TraceScheduleResult::Submitted;
+            };
+            auto* pool = program_->compiler_pool();
+            if (!pool) throw std::bad_alloc{};
+            auto memory = program_->candidate_memory_owner();
+            pool->submit_task([state, operation = std::move(operation), this, function,
+                               hot_async_resume]() mutable {
+                try {
+                    const auto outcome = operation();
+                    state->complete(outcome);
+                    if (outcome == BackgroundResult::NoRegion && trace_pending_ &&
+                        trace_pending_[function].load(std::memory_order_acquire))
+                        drain_pending_trace();
+                    if (outcome == BackgroundResult::Retryable) {
+                        if (hot_async_resume && trace_pending_resume_sites_)
+                            trace_pending_resume_sites_[function].store(
+                                pack_trace_resume_site(*hot_async_resume), std::memory_order_release);
+                        if (trace_pending_) trace_pending_[function].store(true, std::memory_order_release);
+                        if (trace_scheduled_)
+                            trace_scheduled_[function].store(false, std::memory_order_release);
+                    }
+                } catch (...) {
+                    state->reject(std::current_exception());
+                }
+            }, std::move(memory));
+            return finish(TraceScheduleResult::Submitted);
         } catch (...) {
+            trace_tasks_[function].reset();
+            if (hot_async_resume && trace_pending_resume_sites_)
+                trace_pending_resume_sites_[function].store(
+                    pack_trace_resume_site(*hot_async_resume), std::memory_order_release);
             if (trace_pending_) trace_pending_[function].store(true, std::memory_order_release);
+            if (trace_scheduled_) trace_scheduled_[function].store(false, std::memory_order_release);
             lock.unlock();
             release_background_job();
             // Keep the request durable for the next owner boundary. Do not
             // drain recursively from an allocation failure: repeated async
             // creation failures must not form an unbounded retry chain.
-            return TraceScheduleResult::Rejected;
+            return finish(TraceScheduleResult::Rejected);
         }
     }
 
-    bool schedule_trace(std::uint32_t function) const noexcept {
-        return schedule_trace_result(function) == TraceScheduleResult::Existing;
+    bool schedule_trace(std::uint32_t function,
+        std::optional<ComponentTracePlan::HotAsyncResumeSite> hot_async_resume = {}) const noexcept {
+        if (function < invocation_count_ && trace_scheduled_) {
+            if (has_trace(function)) return true;
+            if (trace_scheduled_[function].load(std::memory_order_acquire) && !hot_async_resume)
+                return false;
+            if (trace_scheduled_[function].exchange(true, std::memory_order_acq_rel))
+                return hot_async_resume
+                    ? schedule_trace_result(function, hot_async_resume) == TraceScheduleResult::Existing
+                    : has_trace(function);
+        }
+        return schedule_trace_result(function, hot_async_resume) == TraceScheduleResult::Existing;
     }
 
     bool prepare_native_optimized(std::string& error) const noexcept {
@@ -988,6 +1621,14 @@ public:
         promotion_enabled_.store(false, std::memory_order_release);
         native_baseline_dispatch_.store(nullptr, std::memory_order_release);
         native_optimized_dispatch_.store(nullptr, std::memory_order_release);
+        if (jit_pending_) {
+            std::lock_guard pending_lock(jit_pending_mutex_);
+            for (std::size_t function = 0; function < invocation_count_; ++function) {
+                jit_pending_[function].store(false, std::memory_order_release);
+                auto ticket = std::move(jit_pending_tickets_[function]);
+                if (ticket) ticket->mark_retired();
+            }
+        }
         for (std::size_t function = 0; function < invocation_count_; ++function) {
             if (jit_published_) jit_published_[function].store(false, std::memory_order_release);
             if (trace_pending_) trace_pending_[function].store(false, std::memory_order_release);
@@ -1025,28 +1666,33 @@ private:
             promotion_enabled_.load(std::memory_order_acquire) &&
             function < invocation_count_ && invocations_;
     }
-    std::uint32_t record_feedback(std::uint32_t function, std::uint64_t samples) const noexcept {
+    std::uint32_t record_feedback(std::uint32_t function, std::uint64_t samples,
+                                  PromotionEventRecorder recorder = nullptr,
+                                  void* recorder_context = nullptr) const noexcept {
         auto& count = invocations_[function];
         auto previous = count.load(std::memory_order_relaxed);
         std::uint32_t next;
-        do {
+        while (previous < trace_promotion_threshold) {
             // Feedback is deliberately saturating. Once a function has
             // crossed the trace boundary, later work must remain hot without
             // wrapping the counter when `trace_promotion_threshold -
             // previous` would underflow.
-            if (previous >= trace_promotion_threshold) {
-                next = previous;
-            } else {
-                const auto room = static_cast<std::uint64_t>(trace_promotion_threshold - previous);
-                next = previous + static_cast<std::uint32_t>(std::min(samples, room));
-            }
-        } while (!count.compare_exchange_weak(previous, next,
-                     std::memory_order_relaxed, std::memory_order_relaxed));
+            const auto room = static_cast<std::uint64_t>(trace_promotion_threshold - previous);
+            next = previous + static_cast<std::uint32_t>(std::min(samples, room));
+            if (count.compare_exchange_weak(previous, next,
+                    std::memory_order_relaxed, std::memory_order_relaxed)) break;
+        }
+        // Saturated feedback can no longer change admission or tier selection.
+        // Avoid issuing a same-value atomic CAS on every later activation.
+        if (previous >= trace_promotion_threshold) return previous;
         if (previous < native_promotion_threshold && next >= native_promotion_threshold &&
-            trace_ && promotion_reported_ &&
+            promotion_reported_ &&
             !promotion_reported_[function].exchange(true, std::memory_order_acq_rel)) {
-            report("cpp.component-tier.native-promotion");
-            report_function("cpp.component-tier.native-promotion", function);
+            if (recorder) (void)recorder(recorder_context, ComponentTierPromotionEvent::NativePromotion, function);
+            if (trace_) {
+                report("cpp.component-tier.native-promotion");
+                report_function("cpp.component-tier.native-promotion", function);
+            }
         }
         // A single long-lived activation can cross the JIT threshold without
         // reaching another invocation boundary (for example, a cancellable
@@ -1060,9 +1706,12 @@ private:
         // race; keep JIT feedback/promotion for source/program lanes while
         // retaining the independent trace tier for AOT.
         if (!aot_package_ && previous < jit_promotion_threshold && next >= jit_promotion_threshold) {
+            auto ticket = recorder ? recorder(recorder_context,
+                ComponentTierPromotionEvent::JitFeedbackThreshold, function) :
+                std::shared_ptr<ComponentAsyncJitTicket>{};
             report("cpp.component-tier.jit-feedback-threshold");
             report_function("cpp.component-tier.jit-feedback-threshold", function);
-            (void)schedule_jit(function);
+            (void)schedule_jit(function, std::move(ticket));
         }
         // The feedback counter is the durable promotion boundary for trace
         // specialization as well. Trigger compilation at the crossing so a
@@ -1070,11 +1719,17 @@ private:
         // discover that it is hot; execution remains on checked/native code
         // until the immutable trace publishes.
         if (previous < trace_promotion_threshold && next >= trace_promotion_threshold) {
+            if (recorder) (void)recorder(recorder_context, ComponentTierPromotionEvent::TraceFeedbackThreshold, function);
             report("cpp.component-tier.trace-feedback-threshold");
+            report_threshold_value("cpp.component-tier.trace-feedback-threshold",
+                                   trace_promotion_threshold);
             report_function("cpp.component-tier.trace-feedback-threshold", function);
             (void)schedule_trace(function);
         }
         if (previous < optimized_promotion_threshold && next >= optimized_promotion_threshold) {
+            if (recorder) (void)recorder(recorder_context, ComponentTierPromotionEvent::OptimizedFeedbackThreshold, function);
+            report("cpp.component-tier.optimized-feedback-threshold");
+            report_function("cpp.component-tier.optimized-feedback-threshold", function);
             if(!aot_package_)optimized_generation_hot_.store(true,std::memory_order_release);
             feedback_epoch_.fetch_add(1, std::memory_order_acq_rel);
         }
@@ -1082,6 +1737,33 @@ private:
     }
 
 public:
+    // Do not compile, record feedback, or enable JIT/trace here. The admitted
+    // initializer may use only the existing baseline owner, whose ordinary
+    // checked cursor, effect, root, cancellation, and handoff contracts apply.
+    [[nodiscard]] bool published_initializer_baseline(std::uint32_t function,
+            const CheckedFunctionTables& body) const noexcept {
+        if (retired_.load(std::memory_order_acquire) ||
+            promotion_enabled_.load(std::memory_order_acquire) ||
+            function >= initializer_membership_.size() || !initializer_membership_[function] ||
+            !native_baseline_dispatch_.load(std::memory_order_acquire)) return false;
+        // Admit literal-to-global initializers only. String allocation uses
+        // the existing bounded operation helper and hands off to checked
+        // execution when allocation cannot complete under the native borrow.
+        // Reads, host effects and control flow remain on checked execution.
+        if (body.instructions.size()!=2 || body.blocks.size()!=1 ||
+            body.blocks[0].first_instruction!=0 || body.blocks[0].instruction_count!=2 ||
+            body.blocks[0].terminator.kind!=VJ_CPP_TERMINATOR_RETURN ||
+            body.blocks[0].terminator.result_type!=VJ_CPP_SCALAR_VOID) return false;
+        const auto& literal=body.instructions[0];
+        const auto& store=body.instructions[1];
+        const bool integer=literal.opcode==VJ_CPP_OPCODE_INT_CONSTANT &&
+            literal.result_type==VJ_CPP_SCALAR_INT;
+        const bool string=literal.opcode==VJ_CPP_OPCODE_STRING_CONSTANT &&
+            literal.result_type==VJ_CPP_SCALAR_STRING;
+        return (integer || string) && store.opcode==VJ_CPP_OPCODE_STORE_GLOBAL &&
+            store.result_type==literal.result_type && store.left==literal.result;
+    }
+
     [[nodiscard]] bool optimized_generation_hot() const noexcept {
         return !retired_.load(std::memory_order_acquire) &&
             optimized_generation_hot_.load(std::memory_order_acquire);
@@ -1096,9 +1778,11 @@ public:
     // boundaries. When the catalog is absent, the normal hot threshold still
     // controls compilation admission.
     bool promote_native_for_invocation(std::uint32_t function,
-                                       bool allow_published_cold = false) const noexcept {
+                                       bool allow_published_cold = false,
+                                       PromotionEventRecorder recorder = nullptr,
+                                       void* recorder_context = nullptr) const noexcept {
         if (!accepts_feedback(function)) return false;
-        const auto previous = record_feedback(function, 1);
+        const auto previous = record_feedback(function, 1, recorder, recorder_context);
         // A checked AOT catalog is already available. Hotness justifies new
         // compilation; it must not withhold code paid for at package build.
         // Source/program generations must cross the feedback threshold before
@@ -1114,7 +1798,9 @@ public:
     // Includes completed checked/native work charged to this frame. Division
     // before addition keeps even UINT64_MAX inputs free from overflow.
     void observe_execution(std::uint32_t function, std::uint64_t budget,
-                           bool entry_already_sampled = false) const noexcept {
+                           bool entry_already_sampled = false,
+                           PromotionEventRecorder recorder = nullptr,
+                           void* recorder_context = nullptr) const noexcept {
         if (!budget || !accepts_feedback(function) || !work_remainders_) return;
         auto& remainder = work_remainders_[function];
         auto previous = remainder.load(std::memory_order_relaxed);
@@ -1124,14 +1810,33 @@ public:
         } while (!remainder.compare_exchange_weak(previous, total % work_feedback_quantum,
                      std::memory_order_relaxed, std::memory_order_relaxed));
         const auto samples = budget / work_feedback_quantum + total / work_feedback_quantum;
-        if (samples) (void)record_feedback(function, samples);
-        else if (!entry_already_sampled) (void)record_feedback(function, 1);
+        if (samples) (void)record_feedback(function, samples, recorder, recorder_context);
+        else if (!entry_already_sampled) (void)record_feedback(function, 1, recorder, recorder_context);
     }
 
+private:
+    // These counters are only queried against their admission thresholds. A
+    // successful crossing is the only state change that can affect tiering;
+    // keeping the threshold value avoids an atomic read-modify-write on every
+    // later loop edge or async resume.
+    static bool increment_until_threshold(std::atomic<std::uint32_t>& counter,
+                                          std::uint32_t threshold) noexcept {
+        auto observed = counter.load(std::memory_order_relaxed);
+        while (observed < threshold) {
+            const auto next = observed + 1;
+            if (counter.compare_exchange_weak(observed, next,
+                    std::memory_order_relaxed, std::memory_order_relaxed))
+                return next == threshold;
+        }
+        return false;
+    }
+
+public:
     // Backedge feedback is advisory optimization data only. The trace builder
     // still proves the immutable checked region before publication, and every
     // failed or retired candidate falls back to checked execution.
-    void observe_backedge(std::uint32_t function) const noexcept {
+    void observe_backedge(std::uint32_t function, PromotionEventRecorder recorder = nullptr,
+                          void* recorder_context = nullptr) const noexcept {
         if (!accepts_feedback(function) || !trace_backedges_) return;
         // A synchronous loop backedge is also durable execution feedback.
         // Previously record_feedback() ran only after the native activation
@@ -1147,19 +1852,12 @@ public:
         // and the immutable publication contract is unchanged.
         if (invocations_[function].load(std::memory_order_relaxed) <
             trace_promotion_threshold)
-            (void)record_feedback(function, 1);
-        auto& count = trace_backedges_[function];
-        auto previous = count.load(std::memory_order_relaxed);
-        std::uint32_t next = previous;
-        do {
-            next = previous == UINT32_MAX ? previous : previous + 1;
-        } while (previous != next &&
-                 !count.compare_exchange_weak(previous, next,
-                     std::memory_order_relaxed, std::memory_order_relaxed));
-        const auto observed = count.load(std::memory_order_relaxed);
-        if ((previous < trace_backedge_threshold && next >= trace_backedge_threshold) ||
-            (observed >= trace_backedge_threshold && previous < trace_backedge_threshold)) {
+            (void)record_feedback(function, 1, recorder, recorder_context);
+        if (increment_until_threshold(trace_backedges_[function], trace_backedge_threshold)) {
+            if (recorder) (void)recorder(recorder_context, ComponentTierPromotionEvent::TraceBackedgeThreshold, function);
             report("cpp.component-tier.trace-backedge-threshold");
+            report_threshold_value("cpp.component-tier.trace-backedge-threshold",
+                                   trace_backedge_threshold);
             report_function("cpp.component-tier.trace-backedge-threshold", function);
             (void)schedule_trace(function);
         }
@@ -1169,22 +1867,83 @@ public:
     // scalar CFG branch. It is still durable hot-work feedback: the trace
     // builder must prove the immutable region before publication, and all
     // execution remains on checked/native fallback until then.
-    void observe_async_continuation(std::uint32_t function) const noexcept {
-        if (!accepts_feedback(function) || !trace_async_continuations_) return;
-        auto& count = trace_async_continuations_[function];
-        auto previous = count.load(std::memory_order_relaxed);
-        std::uint32_t next = previous;
-        do {
-            next = previous == UINT32_MAX ? previous : previous + 1;
-        } while (previous != next &&
-                 !count.compare_exchange_weak(previous, next,
-                     std::memory_order_relaxed, std::memory_order_relaxed));
-        const auto observed = count.load(std::memory_order_relaxed);
-        if ((previous < trace_async_continuation_threshold && next >= trace_async_continuation_threshold) ||
-            (observed >= trace_async_continuation_threshold && previous < trace_async_continuation_threshold)) {
+    void observe_async_continuation(std::uint32_t function,
+                                    PromotionEventRecorder recorder = nullptr,
+                                    void* recorder_context = nullptr) const noexcept {
+        // Existing scheduler slots pin this checked generation across
+        // candidate publication, so their continuations may still execute
+        // here. Keep local heat for those frames and also forward it so new
+        // jobs can promote in the latest generation.
+        if (accepts_feedback(function) && trace_async_continuations_ &&
+            increment_until_threshold(trace_async_continuations_[function],
+                                      trace_async_continuation_threshold)) {
+            if (recorder) (void)recorder(recorder_context,
+                ComponentTierPromotionEvent::TraceAsyncResumeThreshold, function);
             report("cpp.component-tier.trace-async-resume-threshold");
+            report_threshold_value("cpp.component-tier.trace-async-resume-threshold",
+                                   trace_async_continuation_threshold);
             report_function("cpp.component-tier.trace-async-resume-threshold", function);
             (void)schedule_trace(function);
+        }
+        if (async_feedback_lineage_) {
+            const auto latest_owner_id = async_feedback_lineage_->latest_owner_id.load(
+                std::memory_order_acquire);
+            if (latest_owner_id != 0 && latest_owner_id != diagnostic_owner_id_) {
+                std::shared_ptr<const ComponentExecutionTiers> latest;
+                {
+                    std::lock_guard lock(async_feedback_lineage_->mutex);
+                    latest = async_feedback_lineage_->latest.lock();
+                }
+                if (latest) {
+                    latest->observe_async_continuation(function, recorder, recorder_context);
+                    return;
+                }
+            }
+        }
+    }
+
+    void observe_async_continuation(std::uint32_t function, std::uint32_t resume_block,
+                                    std::uint32_t await_result_instruction,
+                                    std::size_t function_instruction_count,
+                                    PromotionEventRecorder recorder = nullptr,
+                                    void* recorder_context = nullptr) const noexcept {
+        if (accepts_feedback(function) && trace_async_continuations_) {
+            (void)increment_until_threshold(trace_async_continuations_[function],
+                trace_async_continuation_threshold);
+            std::atomic<std::uint32_t>* site_counters = nullptr;
+            if (await_result_instruction < function_instruction_count &&
+                await_result_instruction != UINT32_MAX &&
+                ensure_async_site_counters(function, function_instruction_count, site_counters) &&
+                site_counters && increment_until_threshold(site_counters[await_result_instruction],
+                    trace_async_continuation_threshold)) {
+                if (recorder) (void)recorder(recorder_context,
+                    ComponentTierPromotionEvent::TraceAsyncResumeThreshold, function);
+                report("cpp.component-tier.trace-async-resume-site-threshold");
+                report_threshold_value("cpp.component-tier.trace-async-resume-threshold",
+                    trace_async_continuation_threshold);
+                report_function("cpp.component-tier.trace-async-resume-site-threshold", function);
+                if (await_result_instruction + 1U != UINT32_MAX) {
+                    const ComponentTracePlan::HotAsyncResumeSite hot_site{
+                        resume_block, await_result_instruction + 1U};
+                    (void)schedule_trace(function, hot_site);
+                }
+            }
+        }
+        if (async_feedback_lineage_) {
+            const auto latest_owner_id = async_feedback_lineage_->latest_owner_id.load(
+                std::memory_order_acquire);
+            if (latest_owner_id != 0 && latest_owner_id != diagnostic_owner_id_) {
+                std::shared_ptr<const ComponentExecutionTiers> latest;
+                {
+                    std::lock_guard lock(async_feedback_lineage_->mutex);
+                    latest = async_feedback_lineage_->latest.lock();
+                }
+                if (latest) {
+                    latest->observe_async_continuation(function, resume_block,
+                        await_result_instruction, function_instruction_count, recorder, recorder_context);
+                    return;
+                }
+            }
         }
     }
 
@@ -1235,10 +1994,20 @@ public:
              (!trace_async_continuations_ || trace_async_continuations_[function].load(std::memory_order_relaxed) <
                  trace_async_continuation_threshold)))
             return false;
-        if (!has_trace(function)) {
-            (void)schedule_trace(function);
-        }
+        if (!has_trace(function)) (void)schedule_trace(function);
         return has_trace(function);
+    }
+
+    bool promote_trace_for_cursor(std::uint32_t function, std::uint32_t block,
+                                  std::uint32_t instruction) const noexcept {
+        if (!promote_trace_for_invocation(function)) return false;
+        const auto* plan = trace_for(function);
+        if (!plan) return false;
+        return std::any_of(plan->regions().begin(), plan->regions().end(),
+            [&](const auto& region) {
+                return region.block_id == block && instruction >= region.first_instruction &&
+                    instruction - region.first_instruction < region.instruction_count;
+            });
     }
 };
 

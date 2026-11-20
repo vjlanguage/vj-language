@@ -20,10 +20,13 @@ class NativeWorkerQueue final {
     static_assert(std::is_nothrow_invocable_r_v<Completion, Perform, Request&&>);
     static_assert(std::is_nothrow_default_constructible_v<Perform>);
 public:
+    using CompletionPublished = void (*)(Completion&) noexcept;
     NativeWorkerQueue(std::size_t workers, std::size_t capacity,
-        void (*notify)(void*) noexcept = nullptr, void* notify_context = nullptr)
+        void (*notify)(void*) noexcept = nullptr, void* notify_context = nullptr,
+        CompletionPublished completion_published = nullptr)
         : requests_(checked_capacity(workers, capacity)), completions_(capacity),
-          notify_(notify), notify_context_(notify_context) {
+          notify_(notify), notify_context_(notify_context),
+          completion_published_(completion_published) {
         threads_.reserve(workers);
         try {
             for (std::size_t i = 0; i < workers; ++i)
@@ -93,8 +96,10 @@ private:
             Completion result = Perform{}(std::move(*request));
             {
                 std::lock_guard lock(mutex_);
-                completions_[(completion_head_ + completion_count_) % completions_.size()].emplace(std::move(result));
+                auto& slot = completions_[(completion_head_ + completion_count_) % completions_.size()];
+                slot.emplace(std::move(result));
                 ++completion_count_;
+                if (completion_published_) completion_published_(*slot);
             }
             finished_.notify_one();
             if (notify_) notify_(notify_context_);
@@ -110,6 +115,7 @@ private:
     bool closing_ = false;
     void (*notify_)(void*) noexcept;
     void* notify_context_;
+    CompletionPublished completion_published_;
 
 };
 }

@@ -92,7 +92,8 @@ public:
         if (!literals_ || operation.kind()!=Kind::Literal) {
             error="literal demand requires an admitted literal operation"; return {};
         }
-        return literals_->allocation_entries(operation.function(),operation.result_shape(),operation.literal(),error);
+        return literals_->allocation_entries(operation.frame()->owner()->graph(),operation.function(),
+            operation.instruction(),operation.result_shape(),operation.literal(),error);
     }
     ComponentAggregateExecutor(std::shared_ptr<const CheckedComponentProgram> program,
         std::shared_ptr<ComponentHeap> heap, std::shared_ptr<const ComponentReferenceOwner> references,
@@ -281,8 +282,8 @@ private:
         } scratch{output_,arguments_};
         auto& output = output_;
         if (kind == Kind::Literal) {
-            const auto word = literals_->load(operation.function(), result_shape,
-                operation.literal(), error);
+            const auto word = literals_->load(operation.frame()->owner()->graph(),operation.function(),
+                operation.instruction(),result_shape,operation.literal(),error);
             if (!word) return false;
             output = {*word};
         } else {

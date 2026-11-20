@@ -101,25 +101,32 @@ public:
         // by every reusable job, even when the ordinary product path used one
         // or two frames. reserve_record() grows this vector only when a push
         // genuinely needs another record.
-        const auto retained = retained_words_;
         const auto required=std::max(segment_words_,required_words);
-        if(!segments_.empty() && !records_.empty()){
+        std::size_t next_segment=0;
+        if(!records_.empty()){
             const auto& top=records_.back();
             const auto remaining=segments_[top.segment].capacity-(top.offset+top.words);
             if(remaining>=required)return true;
-            const auto next_segment = top.segment + 1;
-            if(next_segment < segments_.size() && segments_[next_segment].capacity >= required)
-                return true;
-        } else if(!segments_.empty() && segments_.back().capacity >= required) {
+            next_segment=top.segment+1;
+        }
+        if(next_segment<segments_.size() && segments_[next_segment].capacity>=required) {
             return true;
         }
-        if (retained>=limit_) return true;
-        const auto capacity=std::min(required,limit_-retained);
+        // Only the prefix through the active top can contain live frames.
+        // Replace an undersized spare at the exact next depth; appending after
+        // it makes the prepared segment unreachable by the next push.
+        std::size_t retained_prefix=0;
+        for(std::size_t i=0;i<next_segment;++i)retained_prefix+=segments_[i].capacity;
+        if(retained_prefix>=limit_) return true;
+        const auto capacity=std::min(required,limit_-retained_prefix);
         if(!capacity)return true;
-        if(segments_.size()==segments_.capacity())segments_.reserve(segments_.size()+1);
+        // Allocate and reserve before retiring the spare suffix so an
+        // allocation failure leaves all live and retained storage unchanged.
         auto data=std::make_unique<std::uint64_t[]>(capacity);
+        if(segments_.capacity()<next_segment+1)segments_.reserve(next_segment+1);
+        segments_.resize(next_segment);
         segments_.push_back({std::move(data),capacity});
-        retained_words_+=capacity;
+        retained_words_=retained_prefix+capacity;
         return true;
     }
     // Admission check for a synchronous native handoff while a caller's

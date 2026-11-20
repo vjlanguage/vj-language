@@ -683,6 +683,14 @@ enum class VJSemanticPackAggregateValidation : uint8_t {
     MISMATCH = 3,
 };
 
+/** Classify a failed pack load before the caller chooses its admission path. */
+enum class VJSemanticPackLoadOutcome : uint8_t {
+    LOADED = 0,
+    INVALID_ARTIFACT = 1,
+    REJECTED = 2,
+    UNRESOLVED_ENTRY_IMPORT = 3,
+};
+
 /** Authenticate the semantic-pack payload, then classify its referenced
  * aggregate independently from compiler-input compatibility. */
 VJSemanticPackAggregateValidation module_semantic_pack_validate_aggregate(
@@ -718,7 +726,10 @@ bool module_semantic_pack_load_for_entry(
     VJModuleLoader* loader, TypeContext* type_ctx, const char* pack_path,
     const char* expected_compile_input_fingerprint, const char* entry_path,
     const ASTProgram* entry_ast, const char* package_root = nullptr,
-    const char* expected_program = nullptr);
+    const char* expected_program = nullptr,
+    VJSemanticPackLoadOutcome* outcome = nullptr,
+    const VJSemanticPackKind* expected_kind = nullptr,
+    const std::vector<std::string>* additional_imports = nullptr);
 
 /**
  * @brief Get the canonical CLI entry path for the current loader-owned root identity.

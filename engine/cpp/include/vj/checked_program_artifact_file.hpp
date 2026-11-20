@@ -303,12 +303,14 @@ private:
     } mapped;
     std::unique_ptr<std::uint8_t[]> storage;
     std::span<const std::uint8_t> bytes;
-    if (trusted_content_digest) {
-        // This branch is reserved for the package-owned adjacent artifact:
-        // publication writes a complete temporary inode and atomically renames
-        // it, and no VJ writer mutates that inode in place afterward. A caller
-        // that cannot uphold that immutability contract takes the copy path
-        // below, which remains safe under truncation.
+    if (trusted_content_digest || admitted_file) {
+        // These inputs are bound to immutable published inodes: package-owned
+        // content is selected by its trusted digest, while semantic providers
+        // are selected by their admitted exact-file fingerprint. VJ writers
+        // publish through a complete temporary inode and atomic rename, so a
+        // reader can map the opened generation without copying it. Inputs
+        // lacking either identity keep the copy path, which remains safe under
+        // in-place truncation.
         const int mapped_fd = ::open(filename, O_RDONLY | O_CLOEXEC);
         if (mapped_fd < 0) { error = "cannot open checked artifact"; return std::nullopt; }
         mapped.fd = mapped_fd;

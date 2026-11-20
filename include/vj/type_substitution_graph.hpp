@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vj/type.hpp"
+#include <memory_resource>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -23,11 +24,11 @@ public:
     bool failed() const noexcept { return failed_; }
     // Capture existing mappings and the transitive materialized output closure.
     // No substitution, source mutation or arena allocation occurs here.
-    bool capture_resolutions(std::unordered_map<const Type*, const Type*>& output) const;
+    bool capture_resolutions(std::pmr::unordered_map<const Type*, const Type*>& output) const;
 
 private:
     bool prepare(Type* root);
-    bool edges(Type* type, std::vector<Type*>& children, bool& changed, std::size_t edge_budget) const;
+    bool edges(Type* type, std::pmr::vector<Type*>& children, bool& changed, std::size_t edge_budget) const;
     Type* replacement(Type* variable) const;
     Type* resolve_impl(Type* type, size_t depth);
     Type* failure();

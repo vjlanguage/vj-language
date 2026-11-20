@@ -7,9 +7,14 @@
 
 namespace vj::engine::cpp {
 
+using CheckedTypeGraphRemapRow = std::vector<std::uint32_t,
+    ComponentCandidateAllocator<std::uint32_t>>;
+using CheckedTypeGraphRemaps = std::vector<CheckedTypeGraphRemapRow,
+    ComponentCandidateAllocator<CheckedTypeGraphRemapRow>>;
+
 struct CheckedTypeGraphLinkResult final {
     CheckedTypeGraph graph;
-    std::vector<std::vector<std::uint32_t>> remaps;
+    CheckedTypeGraphRemaps remaps;
 };
 
 // Rebase package-local type words into one owned graph. The operation keeps
@@ -18,21 +23,29 @@ struct CheckedTypeGraphLinkResult final {
 class CheckedTypeGraphLinker final {
 public:
     static std::optional<CheckedTypeGraphLinkResult> link(
-        std::span<const CheckedTypeGraph* const> inputs, std::string& error) {
+        std::span<const CheckedTypeGraph* const> inputs, std::string& error,
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {}) {
         error.clear();
         if (inputs.empty()) { error = "type graph link requires at least one package"; return std::nullopt; }
-        std::vector<CheckedTypeNode> nodes;
-        std::vector<std::uint32_t> roots;
-        std::vector<std::vector<std::uint32_t>> remaps;
-        using StableNominalKey = std::tuple<std::string, std::string, std::size_t>;
-        std::map<StableNominalKey, std::uint32_t> stable_nominals;
+        CheckedTypeGraph::OwnedNodeVector nodes{
+            ComponentCandidateAllocator<CheckedTypeNode>{candidate_memory}};
+        CheckedTypeGraph::OwnedRootVector roots{
+            ComponentCandidateAllocator<std::uint32_t>{candidate_memory}};
+        CheckedTypeGraphRemaps remaps{
+            ComponentCandidateAllocator<CheckedTypeGraphRemapRow>{candidate_memory}};
+        using StableNominalKey = std::tuple<std::pmr::string, std::pmr::string, std::size_t>;
+        auto* resource = candidate_memory
+            ? static_cast<std::pmr::memory_resource*>(candidate_memory.get())
+            : std::pmr::get_default_resource();
+        std::pmr::map<StableNominalKey, std::uint32_t> stable_nominals{resource};
         for (const auto* input : inputs) {
             if (!input) { error = "type graph link contains an invalid package graph"; return std::nullopt; }
             for (const auto& node : input->nodes())
                 if (node.nominal_declaration_id && node.has_declaration_offset &&
                     !node.defining_module.empty() && !node.name.empty())
-                    stable_nominals.emplace(
-                        StableNominalKey{node.defining_module, node.name, node.declaration_offset}, 0);
+                    stable_nominals.emplace(StableNominalKey{
+                        std::pmr::string{node.defining_module, resource},
+                        std::pmr::string{node.name, resource}, node.declaration_offset}, 0);
         }
         std::uint32_t stable_id = 0;
         for (auto& [key, id] : stable_nominals) id = ++stable_id;
@@ -42,18 +55,21 @@ public:
                 error = "type graph link contains an invalid package graph"; return std::nullopt;
             }
             const auto base = static_cast<std::uint32_t>(nodes.size());
-            std::vector<std::uint32_t> remap(input->nodes().size());
+            CheckedTypeGraphRemapRow remap(input->nodes().size(),
+                ComponentCandidateAllocator<std::uint32_t>{candidate_memory});
             for (std::size_t index = 0; index < input->nodes().size(); ++index)
                 remap[index] = base + static_cast<std::uint32_t>(index);
             for (const auto& source : input->nodes()) {
-                auto node = source;
+                CheckedTypeNode node{resource};
+                node = source;
                 // Authenticated source declarations use a stable identity
                 // across packages. Package-local IDs are only a fallback for
                 // records without declaration provenance; rebasing those IDs
                 // keeps unrelated internal records isolated.
                 if (node.nominal_declaration_id) {
                     if (node.has_declaration_offset && !node.defining_module.empty() && !node.name.empty()) {
-                        const StableNominalKey key{node.defining_module, node.name, node.declaration_offset};
+                        const StableNominalKey key{std::pmr::string{node.defining_module, resource},
+                            std::pmr::string{node.name, resource}, node.declaration_offset};
                         const auto found = stable_nominals.find(key);
                         if (found == stable_nominals.end()) {
                             error = "type graph link lost a stable nominal declaration"; return std::nullopt;
@@ -92,7 +108,16 @@ public:
             }
             nominal_base += package_nominal_max;
         }
-        auto graph = CheckedTypeGraph::admit_owned(std::move(nodes), std::move(roots), error);
+        std::optional<CheckedTypeGraph> graph;
+        if (candidate_memory) {
+            graph = CheckedTypeGraph::admit_owned(std::move(nodes), std::move(roots), candidate_memory, error);
+        } else {
+            std::vector<CheckedTypeNode> ordinary_nodes;
+            ordinary_nodes.reserve(nodes.size());
+            for (auto& node : nodes) ordinary_nodes.push_back(std::move(node));
+            graph = CheckedTypeGraph::admit_owned(std::move(ordinary_nodes),
+                std::vector<std::uint32_t>{roots.begin(), roots.end()}, error);
+        }
         if (!graph) return std::nullopt;
 
         return CheckedTypeGraphLinkResult{std::move(*graph), std::move(remaps)};

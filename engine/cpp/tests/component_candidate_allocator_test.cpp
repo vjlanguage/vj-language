@@ -1,6 +1,10 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include "vj/component_candidate_allocator.hpp"
 #include "vj/checked_executable_body_jobs.hpp"
 #include "vj/checked_component_program.hpp"
+#include "support/isolated_module_runner.hpp"
 #include <cassert>
 #include <atomic>
 #include <memory>
@@ -15,7 +19,7 @@ using namespace vj::engine::cpp;
 using Vector = std::vector<int, ComponentCandidateAllocator<int>>;
 static_assert(std::is_nothrow_move_assignable_v<Vector>);
 
-int main() {
+static void allocator_move_copy_and_lifetime() {
     auto first = std::make_shared<ComponentCandidateMemory>(1024);
     auto second = std::make_shared<ComponentCandidateMemory>(1024);
     std::weak_ptr<ComponentCandidateMemory> first_lifetime = first;
@@ -43,6 +47,9 @@ int main() {
     }
     assert(first_lifetime.expired() && second->reserved_bytes() == 0);
 
+}
+
+static void external_reservation_transfer_and_limit() {
     ComponentCandidateMemory external(64);
     {
         auto stack = external.reserve_external(48);
@@ -58,6 +65,9 @@ int main() {
     }
     assert(external.peak_reserved_bytes() == 48);
 
+}
+
+static void candidate_string_and_capture_resource_ownership() {
     auto diagnostic_memory = std::make_shared<ComponentCandidateMemory>(256);
     {
         ComponentCandidateString diagnostic{ComponentCandidateAllocator<char>{diagnostic_memory}};
@@ -80,7 +90,7 @@ int main() {
         auto roots = std::make_shared<CheckedExecutableBodyResources::CandidateCaptureTypeRoots>(
             ComponentCandidateAllocator<std::uint32_t>{capture_memory});
         roots->push_back(17);
-        auto captures = std::make_shared<const std::vector<VjCppScalarCfgCapture>>(1);
+        auto captures = std::make_shared<const CheckedExecutableBodyResources::CandidateCaptures>(1);
         CheckedExecutableBodyResources relocated{{}, captures, {}, roots};
         assert(relocated.coherent() && relocated.capture_type_roots().size() == 1 &&
             relocated.capture_type_roots()[0] == 17 && capture_memory->reserved_bytes() > 0);
@@ -90,6 +100,9 @@ int main() {
     }
     assert(capture_memory->reserved_bytes() == 0);
 
+}
+
+static void compiler_pool_submissions_and_memory_limits() {
     constexpr std::size_t compiler_stack = 8U * 1024U * 1024U;
     auto pool_memory = std::make_shared<ComponentCandidateMemory>(2U * compiler_stack);
     {
@@ -116,6 +129,68 @@ int main() {
         while (!async.ready()) std::this_thread::yield();
         const auto async_result = async.get();
         assert(!async.valid() && async_result.error == "async complete");
+
+        struct CallbackOwner final {
+            std::atomic<bool> callback_started{false};
+            std::atomic<bool> release_callback{false};
+            std::atomic<bool> callback_completed{false};
+            int sentinel = 73;
+        };
+        auto callback_owner = std::make_shared<CallbackOwner>();
+        std::weak_ptr<CallbackOwner> callback_lifetime = callback_owner;
+        const auto notify_after_ready = [](void* context) noexcept {
+            auto* owner = static_cast<CallbackOwner*>(context);
+            owner->callback_started.store(true, std::memory_order_release);
+            while (!owner->release_callback.load(std::memory_order_acquire)) std::this_thread::yield();
+            assert(owner->sentinel == 73);
+            owner->callback_completed.store(true, std::memory_order_release);
+        };
+        auto callback_job = pool.submit_async(
+            [owner = callback_owner] {
+                assert(owner->sentinel == 73);
+                return CheckedExecutableBodyJobRegistry::Result{};
+            }, {}, CheckedComponentProgram::CompilerPool::WorkKind::Compiler,
+            notify_after_ready, callback_owner.get());
+        callback_owner.reset();
+        const auto callback_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!callback_job.ready() && std::chrono::steady_clock::now() < callback_deadline)
+            std::this_thread::yield();
+        assert(callback_job.ready());
+        auto observed_callback_owner = callback_lifetime.lock();
+        while (observed_callback_owner &&
+               !observed_callback_owner->callback_started.load(std::memory_order_acquire) &&
+               std::chrono::steady_clock::now() < callback_deadline) {
+            observed_callback_owner = callback_lifetime.lock();
+            std::this_thread::yield();
+        }
+        assert(observed_callback_owner &&
+            observed_callback_owner->callback_started.load(std::memory_order_acquire));
+        observed_callback_owner.reset();
+        std::atomic<bool> get_returned{false};
+        std::thread consumer([&] {
+            (void)callback_job.get();
+            get_returned.store(true, std::memory_order_release);
+        });
+        while (!get_returned.load(std::memory_order_acquire) &&
+               std::chrono::steady_clock::now() < callback_deadline)
+            std::this_thread::yield();
+        const bool get_returned_before_callback = get_returned.load(std::memory_order_acquire);
+        assert(!callback_lifetime.expired());
+        if (auto owner = callback_lifetime.lock())
+            owner->release_callback.store(true, std::memory_order_release);
+        for (;;) {
+            auto owner = callback_lifetime.lock();
+            if (!owner) break;
+            if (owner->callback_completed.load(std::memory_order_acquire)) break;
+            assert(std::chrono::steady_clock::now() < callback_deadline);
+            std::this_thread::yield();
+        }
+        consumer.join();
+        assert(get_returned_before_callback);
+        while (!callback_lifetime.expired() && std::chrono::steady_clock::now() < callback_deadline)
+            std::this_thread::yield();
+        assert(callback_lifetime.expired());
+
         bool exception_propagated = false;
         try {
             (void)pool.submit([]() -> CheckedExecutableBodyJobRegistry::Result {
@@ -144,4 +219,17 @@ int main() {
         saturated_pool_memory->deallocate(hold, remaining, alignof(std::max_align_t));
     }
     assert(saturated_pool_memory->reserved_bytes() == 0);
+}
+
+int main(int argc, char** argv) {
+    vj::test::IsolatedModuleRunner modules;
+    const int configured = modules.configure(argc, argv, "candidate allocator");
+    if (configured != 0) return configured;
+    modules.run("allocator_move_copy_and_lifetime", allocator_move_copy_and_lifetime);
+    modules.run("external_reservation_transfer_and_limit", external_reservation_transfer_and_limit);
+    modules.run("candidate_string_and_capture_resource_ownership",
+        candidate_string_and_capture_resource_ownership);
+    modules.run("compiler_pool_submissions_and_memory_limits",
+        compiler_pool_submissions_and_memory_limits);
+    return modules.finish();
 }

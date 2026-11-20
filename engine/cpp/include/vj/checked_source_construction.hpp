@@ -64,6 +64,12 @@ inline std::optional<CheckedModuleOwner> checked_construction_module_owner(
     return owner;
 }
 
+inline bool checked_construction_is_reserved_standard_package(
+    const vj::PackageTypedProduct::PackageProduct& package) noexcept {
+    return package.name == "std" && package.canonical_location == "std" &&
+        !package.manifest;
+}
+
 // Both checked declaration producers enter this same construction boundary.
 inline bool checked_construction_declaration(
     const vj::semantic::CheckedCompilationGraph& graph, const vj::PackageTypedProduct& product,
@@ -215,12 +221,13 @@ CheckedSourceProgram::admit_construction_catalog(
                     declaration->module_index < product.modules().size() &&
                     product.modules()[declaration->module_index].canonical_path.rfind(
                         "/__vj_intrinsic__/", 0) == 0;
-                const bool runtime_stdlib_provider = declaration &&
-                    declaration->module_index < product.modules().size() &&
-                    product.modules()[declaration->module_index].canonical_path.find(
-                        "/cpp-runtime/stdlib/") != std::string::npos;
+                const auto* source_package = declaration &&
+                    declaration->package_index < product.packages().size()
+                    ? &product.packages()[declaration->package_index] : nullptr;
+                const bool standard_library_provider = source_package &&
+                    checked_construction_is_reserved_standard_package(*source_package);
                 if (!declaration || (!product.modules()[declaration->module_index].external &&
-                                     !intrinsic_provider && !runtime_stdlib_provider) ||
+                                     !intrinsic_provider && !standard_library_provider) ||
                     row>=catalog->external_->function_signature_indices().size()) {
                     error="constructed declaration collides with an unrelated provider body";
                     if (std::getenv("VJ_TRACE_PROVIDER_COLLISION")) {
@@ -266,7 +273,11 @@ CheckedSourceProgram::admit_construction_catalog(
         if (catalog->external_) {
             const auto& binding=catalog->external_->module_initialization();
             if (!binding) {error="ordinary provider has no admitted module graph";return {};}
-            rows=binding->graph().modules();
+            for (const auto& row:binding->graph().modules()) {
+                rows.push_back({row.owner,
+                    {row.dependencies.begin(),row.dependencies.end()},
+                    {row.initializers.begin(),row.initializers.end()}});
+            }
             for (const auto& row:rows) for (const auto& id:row.initializers)
                 authority.push_back({id,row.owner});
         }
@@ -429,7 +440,7 @@ CheckedSourceProgram::plan_admitted_graph(
     plan.order.entry=catalog->functions()[instances->entry];
     const auto schedule=catalog->initialization_->schedule(catalog->initialization_root_,error);
     if (!schedule) return {};
-    plan.order.initializers=*schedule;
+    plan.order.initializers.assign(schedule->begin(),schedule->end());
     const auto module_of=[&](const Symbol* binding)->std::optional<std::size_t> {
         const auto* d=binding?product.declaration(binding->declaration):nullptr;
         if (!d || !checked_construction_declaration(graph,product,*d,error)) {
@@ -677,7 +688,7 @@ inline std::shared_ptr<const CheckedSourceProgram> CheckedSourceProgram::publish
         error="source publication omits a sealed package construction unit";return {};
     }
     const auto schedule=catalog->initialization_->schedule(catalog->initialization_root_,error);
-    if (!schedule || plan.order.initializers!=*schedule) {
+    if (!schedule || !plan.order.matches_initializers(std::span<const CheckedFunctionId>{*schedule})) {
         if (error.empty()) error="source publication changes its derived module schedule";
         return {};
     }

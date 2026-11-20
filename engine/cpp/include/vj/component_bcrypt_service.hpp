@@ -97,11 +97,22 @@ public:
     }
     std::optional<VjValue> submit(std::string_view password, std::string_view hash, std::string& error) {
         error.clear();
-        if (thread_ != std::this_thread::get_id() || stopping_ || password.size() > 72 || password.find('\0') != std::string_view::npos ||
-            hash.size() != 60) { error = "bcrypt submission requires valid native inputs"; return {}; }
-        auto job = std::make_unique<Job>();
-        job->request.emplace(Request{std::string(password), std::string(hash)});
+        if (thread_ != std::this_thread::get_id() || stopping_ || password.size() > 72 ||
+            password.find('\0') != std::string_view::npos) {
+            error = "bcrypt submission requires valid native inputs"; return {};
+        }
+        std::unique_ptr<Job> job;
+        if (hash.size() == 60) {
+            job = std::make_unique<Job>();
+            job->request.emplace(Request{std::string(password), std::string(hash)});
+        }
         auto publication = operations_->issue(task_word_, {}, 0, std::make_shared<Lease>(), error); if (!publication) return {};
+        if (!job) {
+            if (!publication->ticket.post(false)) {
+                error = "bcrypt verification could not publish its result"; return {};
+            }
+            return publication->task;
+        }
         job->ticket.emplace(std::move(publication->ticket));
         { std::lock_guard lock(pool_->mutex); pool_->jobs.push_back(std::move(job)); } pool_->changed.notify_one(); return publication->task;
     }
