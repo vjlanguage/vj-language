@@ -67,7 +67,11 @@ while IFS= read -r binary; do
         fi
     fi
     roots+=("$root")
-done < <(find "$repo_root/zig-out/targets" -type f -path '*/bin/vj' -perm -111 -print 2>/dev/null)
+# Only the canonical host root is eligible for implicit runtime selection:
+# zig-out/targets/<target>/<configuration>/bin/vj. Isolated experiment builds
+# live below zig-out/targets/vj-release-*/targets/<target>/<configuration>
+# and must be selected explicitly by their owning acquisition.
+done < <(find "$repo_root/zig-out/targets" -mindepth 4 -maxdepth 4 -type f -path '*/bin/vj' -perm -111 -print 2>/dev/null)
 
 if [[ "${#roots[@]}" -eq 0 ]]; then
     if [[ -n "$artifact_configuration" ]]; then

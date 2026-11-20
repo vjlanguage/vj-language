@@ -8,7 +8,7 @@ release_targets=(linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64)
 # macOS arm64. The package channel selects this explicit set; never infer a
 # target set from whichever stage directories happen to exist on the host.
 release_candidate_targets=(linux-x86_64 linux-aarch64 macos-aarch64)
-release_production_targets=(linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64)
+release_production_targets=(linux-x86_64 linux-aarch64 macos-aarch64)
 # Formal release bundles expose the one supported product entrypoint. Auxiliary
 # tools remain on their explicit maintainer/developer install lanes and must not
 # become hidden release dependencies.

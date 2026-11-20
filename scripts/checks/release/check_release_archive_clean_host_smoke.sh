@@ -26,6 +26,11 @@ test -n "$bundle_name"
 tar -C "$smoke_root" -xzf "$archive_path"
 bundle_root="$smoke_root/$bundle_name"
 test -x "$bundle_root/bin/vj"
+if [ ! -f "$bundle_root/VERSION" ]; then
+    echo "clean-host archive smoke is missing VERSION" >&2
+    exit 1
+fi
+release_identity="$(tr -d '\r\n' < "$bundle_root/VERSION")"
 test ! -e "$bundle_root/libexec/vj-toolchain"
 if find "$bundle_root" -type f \( -name zig -o -name zig.exe \) -print -quit | grep -q .; then
     echo "clean-host archive smoke found a bundled Zig executable" >&2
@@ -48,7 +53,11 @@ EOF
 
 (
     cd "$smoke_root"
-    run_release_tool "$bundle_root/bin/vj" --version >/dev/null
+    reported_version="$(run_release_tool "$bundle_root/bin/vj" --version)"
+    if [ -z "$release_identity" ] || [ "${reported_version%%$'\n'*}" != "vjlanguage $release_identity" ]; then
+        echo "clean-host archive CLI version does not match VERSION ($release_identity)" >&2
+        exit 1
+    fi
     run_release_tool "$bundle_root/bin/vj" --help >/dev/null
     if run_release_tool "$bundle_root/bin/vj" __vj_cli_contract_unknown_command__ >/dev/null 2>&1; then
         echo "release CLI accepted an unknown command" >&2

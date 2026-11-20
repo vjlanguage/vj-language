@@ -155,12 +155,17 @@ def main() -> None:
             if args.action == "stage":
                 if not args.version or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-" for c in args.version):
                     raise ValueError("unsafe release version")
+                for entry in entries:
+                    binary = Path(entry["contentRoot"]) / "bin/vj"
+                    actual = command([str(binary), "--version"]).strip()
+                    if actual != f"vjlanguage {args.version}":
+                        raise ValueError(f"release version does not match {entry['target']} CLI: {actual}")
                 destinations = [args.destination / f"vj-{args.version}-{entry['target']}" for entry in entries]
                 if any(path.exists() or path.is_symlink() for path in destinations):
                     raise ValueError("selected stage destinations must be fresh")
                 for entry, destination in zip(entries, destinations):
                     info = entry["identity"]
-                    stage(Path(entry["contentRoot"]), destination, info["executionSolution"], info["startupPolicy"], entry["target"], entry["sourceLayout"], build_input=entry)
+                    stage(Path(entry["contentRoot"]), destination, info["executionSolution"], entry["target"], entry["sourceLayout"], build_input=entry)
             print("Selected runtime inputs verified; formal release acceptance remains pending")
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Selected C++ release input rejected: {error}\n")

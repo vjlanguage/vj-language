@@ -112,6 +112,32 @@ class ReleaseInputTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         inputs.read_receipt(root / inputs.RECEIPT)
 
+    def test_stage_selected_input_uses_runtime_stage_contract(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, info = self.fixture(temporary)
+            def cli_command(args):
+                return 'vjlanguage v1.0.0-rc.1\n' if args[-1] == '--version' else json.dumps(info)
+            with patch.object(inputs, 'native_target'), patch.object(inputs, 'command', side_effect=cli_command):
+                inputs.write_receipt(root, 'release', info)
+                mapping = Path(temporary) / 'inputs.json'
+                inputs.capture(mapping, [root / inputs.RECEIPT])
+                destination = Path(temporary) / 'stage'
+                argv = ['cpp_release_inputs.py', 'stage', '--inputs', str(mapping),
+                        '--destination', str(destination), '--version', 'v1.0.0-rc.1', 'macos-aarch64']
+                with patch.object(sys, 'argv', argv), patch.object(inputs, 'stage') as stage:
+                    inputs.main()
+                args, kwargs = stage.call_args
+                self.assertEqual(args, (root, destination / 'vj-v1.0.0-rc.1-macos-aarch64',
+                                        'component-runtime', 'macos-aarch64', 'release'))
+                self.assertEqual(kwargs['build_input']['identity'], info)
+
+                argv[argv.index('v1.0.0-rc.1')] = 'v1.0.0-ga1'
+                with patch.object(sys, 'argv', argv), patch.object(inputs, 'stage') as stage:
+                    with self.assertRaises(SystemExit) as rejected:
+                        inputs.main()
+                    self.assertEqual(rejected.exception.code, 1)
+                    stage.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

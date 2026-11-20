@@ -15,8 +15,8 @@ import sys
 
 
 EXPECTED_GA_ROWS: tuple[tuple[str, str, str], ...] = (
-    ("Linux x86_64", "release-linux-x86_64", "x86_64-linux-gnu"),
-    ("Linux ARM64", "release-linux-aarch64", "aarch64-linux-gnu"),
+    ("Linux x86_64", "release-linux-x86_64", "x86_64-linux-gnu.2.35"),
+    ("Linux ARM64", "release-linux-aarch64", "aarch64-linux-gnu.2.35"),
     ("macOS x86_64", "release-macos-x86_64", "x86_64-macos.10.15.0"),
     ("macOS ARM64", "release-macos-aarch64", "aarch64-macos.11.0.0"),
 )

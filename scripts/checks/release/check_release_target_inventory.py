@@ -18,8 +18,8 @@ import sys
 
 
 EXPECTED_CROSS_TARGETS: tuple[tuple[str, str], ...] = (
-    ("linux-x86_64", "x86_64-linux-gnu"),
-    ("linux-aarch64", "aarch64-linux-gnu"),
+    ("linux-x86_64", "x86_64-linux-gnu.2.35"),
+    ("linux-aarch64", "aarch64-linux-gnu.2.35"),
     ("macos-x86_64", "x86_64-macos.10.15.0"),
     ("macos-aarch64", "aarch64-macos.11.0.0"),
 )
@@ -37,8 +37,8 @@ REQUIRED_DOC_LINES: tuple[str, ...] = (
     "All release-line targets build the same canonical `src/main.cpp`-backed `vj` executable through `install-vj-release`",
     "Run `make check-release-target-inventory` after editing this table, `build.zig`, or the release wrappers so the documented inventory stays locked to the real build graph.",
     "| `release-all` | `make release-all` | aggregate of all GA release triples |",
-    "| `release-linux-x86_64` | `make release-linux` | `x86_64-linux-gnu` |",
-    "| `release-linux-aarch64` | `make release-linux-arm` | `aarch64-linux-gnu` |",
+    "| `release-linux-x86_64` | `make release-linux` | `x86_64-linux-gnu.2.35` |",
+    "| `release-linux-aarch64` | `make release-linux-arm` | `aarch64-linux-gnu.2.35` |",
     "| `release-macos-x86_64` | `make release-macos` | `x86_64-macos.10.15.0` |",
     "| `release-macos-aarch64` | `make release-macos-arm` | `aarch64-macos.11.0.0` |",
 )
@@ -110,8 +110,8 @@ def main() -> int:
             missing.append(f"missing cross-target inventory row in build.zig: {name} / {triple}")
 
     required_full_rows = (
-        "| `release-linux-x86_64` | `make release-linux` | `x86_64-linux-gnu` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-x86_64 -Dtarget=x86_64-linux-gnu install-vj-release` | `zig-out/linux-x86_64/` | `zig-out/linux-x86_64/bin/vj` | `src/main.cpp` |",
-        "| `release-linux-aarch64` | `make release-linux-arm` | `aarch64-linux-gnu` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-aarch64 -Dtarget=aarch64-linux-gnu install-vj-release` | `zig-out/linux-aarch64/` | `zig-out/linux-aarch64/bin/vj` | `src/main.cpp` |",
+        "| `release-linux-x86_64` | `make release-linux` | `x86_64-linux-gnu.2.35` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-x86_64 -Dtarget=x86_64-linux-gnu.2.35 install-vj-release` | `zig-out/linux-x86_64/` | `zig-out/linux-x86_64/bin/vj` | `src/main.cpp` |",
+        "| `release-linux-aarch64` | `make release-linux-arm` | `aarch64-linux-gnu.2.35` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-aarch64 -Dtarget=aarch64-linux-gnu.2.35 install-vj-release` | `zig-out/linux-aarch64/` | `zig-out/linux-aarch64/bin/vj` | `src/main.cpp` |",
         "| `release-macos-x86_64` | `make release-macos` | `x86_64-macos.10.15.0` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=macos-x86_64 -Dtarget=x86_64-macos.10.15.0 install-vj-release` | `zig-out/macos-x86_64/` | `zig-out/macos-x86_64/bin/vj` | `src/main.cpp` |",
         "| `release-macos-aarch64` | `make release-macos-arm` | `aarch64-macos.11.0.0` | native host and cross-host runs use `zig build -Doptimize=ReleaseFast -Drelease_subpath=macos-aarch64 -Dtarget=aarch64-macos.11.0.0 install-vj-release` | `zig-out/macos-aarch64/` | `zig-out/macos-aarch64/bin/vj` | `src/main.cpp` |",
     )
@@ -134,6 +134,21 @@ def main() -> int:
             missing.append(
                 "cross_targets array drifted from expected release inventory: "
                 + ", ".join(f"{name}:{triple}" for name, triple in found_targets)
+            )
+        candidate_targets = tuple(re.findall(
+            r'\.name = "([^"]+)", \.triple = "[^"]+", \.arch = [^,]+, \.os = \.[^,]+, \.candidate = (true|false)',
+            match.group("body"),
+        ))
+        expected_candidate_targets = (
+            ("linux-x86_64", "true"),
+            ("linux-aarch64", "true"),
+            ("macos-x86_64", "false"),
+            ("macos-aarch64", "true"),
+        )
+        if candidate_targets != expected_candidate_targets:
+            missing.append(
+                "candidate target set drifted from the declared three-target matrix: "
+                + ", ".join(f"{name}={enabled}" for name, enabled in candidate_targets)
             )
 
     if missing:

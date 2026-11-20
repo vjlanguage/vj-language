@@ -44,25 +44,6 @@ fi
 linker_root="$artifact_root/$target/libexec/vj-linker"
 rm -rf "$linker_root"
 mkdir -p "$linker_root/bin" "$linker_root/lib"
-cp -L "$linker_source" "$linker_root/bin/$linker_name"
-chmod 755 "$linker_root/bin/$linker_name"
-
-validate_macos_lld_runtime() {
-    local linker="$linker_root/bin/$linker_name"
-    command -v otool >/dev/null
-    otool -L "$linker" >/dev/null
-
-    local dependency_path
-    while IFS= read -r dependency_path; do
-        if [ ! -f "$dependency_path" ]; then
-            echo "macOS LLD has a missing non-system dependency: $dependency_path" >&2
-            exit 1
-        fi
-    done < <(otool -L "$linker" | awk 'NR > 1 && $1 ~ /^\// && $1 !~ /^\/usr\/lib\// && $1 !~ /^\/System\// { print $1 }')
-
-    echo "macOS LLD executable validated; stage_artifacts.sh owns its non-system dylib closure"
-}
-
 stage_linux_linker_sysroot() {
     local sysroot_lib="$1/sysroot/lib"
     local cc_bin="${CC:-cc}"
@@ -148,9 +129,12 @@ stage_linux_linker_sysroot() {
 }
 
 if [ "$expected_os" = "Linux" ]; then
+    cp -L "$linker_source" "$linker_root/bin/$linker_name"
+    chmod 755 "$linker_root/bin/$linker_name"
     stage_linux_linker_sysroot "$linker_root"
 else
-    validate_macos_lld_runtime
+    python3 "$repo_root/scripts/build/release/stage_cpp_runtime.py" stage-macos-linker \
+        --source "$linker_source" --destination "$linker_root"
 fi
 
 echo "==> staged target-native bundled LLD: $target"

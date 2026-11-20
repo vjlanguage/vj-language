@@ -291,13 +291,14 @@ for target in "${targets[@]}"; do
             exit 1
         fi
     done
-    for library in "${release_static_libraries[@]}"; do
+    # macOS system Bash treats empty arrays as unset under nounset.
+    for library in ${release_static_libraries[@]+"${release_static_libraries[@]}"}; do
         if [ ! -f "$raw_root/lib/$library" ]; then
             echo "release target $target is missing runtime library $raw_root/lib/$library" >&2
             exit 1
         fi
     done
-    for archive in "${release_private_link_archives[@]}"; do
+    for archive in ${release_private_link_archives[@]+"${release_private_link_archives[@]}"}; do
         if [ ! -f "$raw_root/lib/$archive" ]; then
             echo "release target $target is missing private linker archive $raw_root/lib/$archive" >&2
             exit 1
@@ -338,10 +339,10 @@ for target in "${targets[@]}"; do
     done
     cp -R "$raw_root/libexec/vj-linker" "$bundle_root/libexec/vj-linker"
     mkdir -p "$bundle_root/libexec/vj-linker/sysroot/lib"
-    for library in "${release_static_libraries[@]}"; do
+    for library in ${release_static_libraries[@]+"${release_static_libraries[@]}"}; do
         cp "$raw_root/lib/$library" "$bundle_root/lib/$library"
     done
-    for archive in "${release_private_link_archives[@]}"; do
+    for archive in ${release_private_link_archives[@]+"${release_private_link_archives[@]}"}; do
         cp "$raw_root/lib/$archive" "$bundle_root/libexec/vj-linker/sysroot/lib/$archive"
     done
     stage_target_vendor_link_archives "$target" "$bundle_root"
@@ -415,7 +416,7 @@ for target in "${targets[@]}"; do
     python3 "$repo_root/scripts/checks/release/check_release_cli_module_boundary.py" "$bundle_root"
     python3 "$repo_root/scripts/checks/release/check_release_linker_runtime_dedup.py" "$bundle_root"
     bash "$repo_root/scripts/build/tooling/write_optional_module_manifest.sh" \
-        "$bundle_root" "${optional_backend_libraries[@]}"
+        "$bundle_root" ${optional_backend_libraries[@]+"${optional_backend_libraries[@]}"}
     (
         cd "$stage_root"
         find "$bundle_name" -type f -print | LC_ALL=C sort > "$bundle_root/MANIFEST"

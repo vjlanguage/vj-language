@@ -14,10 +14,12 @@ REQUIRED_BUILD_LINES = (
 REQUIRED_GUIDE_LINES = (
     "- `bin/vj` is the sole stable primary CLI and owns the unified checked-program runtime.",
     "- Every extracted archive must preserve successful `vj --version`, `vj --help`, `vj run <program.vj>`, and `vj build <program.vj> -o <output>` behavior. The build output is a checked `VJCP` program package and is executed with `vj run <output>`; an unknown command must still fail.",
+    "- The first line of `vj --version` must identify the release declared by the archive's `VERSION` file.",
     "- The GA archive gate covers the shipped `vj` command, ordinary source execution, and checked `VJCP` build/run. Workflow-control and optional network-plugin selectors are not part of this package contract; they must not be represented as shipped archive capabilities until they have a current unified-runtime implementation and dedicated evidence.",
 )
 REQUIRED_SMOKE_LINES = (
-    'run_release_tool "$bundle_root/bin/vj" --version >/dev/null',
+    'reported_version="$(run_release_tool "$bundle_root/bin/vj" --version)"',
+    '${reported_version%%$\'\\n\'*}" != "vjlanguage $release_identity"',
     'run_release_tool "$bundle_root/bin/vj" --help >/dev/null',
     'run_release_tool "$bundle_root/bin/vj" __vj_cli_contract_unknown_command__ >/dev/null 2>&1',
     'run_release_tool "$bundle_root/bin/vj" run app.vj >/dev/null',

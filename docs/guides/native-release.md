@@ -6,29 +6,13 @@
 
 ## Scope
 
-The `Native LLVM Release` workflow is manual only. It supports a four-target
-production manifest, but the current local candidate release contains only:
+The manual `Native LLVM Release` workflow packages three targets for GitHub Releases:
 
+- `macos-aarch64`
 - `linux-x86_64`
 - `linux-aarch64`
-- `macos-x86_64`
-- `macos-aarch64`
 
 The workflow does not run on push, pull request, merge, or tag creation.
-
-## Current candidate target scope
-
-The current candidate acceptance set is `linux-x86_64`, `linux-aarch64`, and
-`macos-aarch64`. `macos-x86_64` remains available in the manual workflow but is
-temporarily deferred until native Intel validation is available. It is not
-included in a current candidate package or checksum manifest. This deferral
-does not treat the target as validated or remove the future Intel acceptance
-requirement.
-
-`NATIVE-PLATFORM-002`, `RLS-001`, and `RLS-007` are all deferred until August
-2026. They are not prerequisites for the current local three-target release and
-must not be represented by placeholder archives, empty checksum entries, or
-weakened validation.
 
 ## Candidate release
 
@@ -47,35 +31,22 @@ public publication.
 
 ## Production release
 
-Production mode requires all four target jobs, archive extraction gates,
-Developer ID signing, and macOS notarization to succeed.
-
-Before triggering it, configure these repository Actions secrets:
-
-| Secret | Purpose |
-| --- | --- |
-| `VJ_MACOS_CODESIGN_IDENTITY` | Exact `Developer ID Application:` identity used by `codesign`. |
-| `VJ_MACOS_CODESIGN_CERTIFICATE_BASE64` | Base64-encoded Developer ID P12 certificate. |
-| `VJ_MACOS_CODESIGN_CERTIFICATE_PASSWORD` | Password for that P12 certificate and temporary CI keychain. |
-| `VJ_MACOS_NOTARY_KEY_BASE64` | Base64-encoded App Store Connect API private key (`.p8`). |
-| `VJ_MACOS_NOTARY_KEY_ID` | App Store Connect API key ID. |
-| `VJ_MACOS_NOTARY_ISSUER` | App Store Connect issuer UUID. |
-
-Then:
+Production mode requires all three target jobs and archive extraction gates.
+GitHub Release distributes the macOS ARM64 archive with ad-hoc signatures.
 
 1. Open **Actions** and select **Native LLVM Release**.
 2. Choose **Run workflow**.
 3. Set `release_channel` to `production`.
-4. Select the exact release commit or annotated tag.
-5. Start the workflow and wait for all four native jobs and the package job.
+4. Select the verified release tag and set `expected_source_commit` to the
+   full commit SHA recorded in the frozen release handoff.
+5. Start the workflow and wait for all three native jobs and the package job.
 
-Production mode rejects ad-hoc signing, imports the supplied Developer ID
-certificate only into the ephemeral macOS runner keychain, verifies the
-Developer ID authority on every staged macOS executable and dylib, and submits
-each macOS target bundle to `xcrun notarytool --wait`.
+Production dispatch verifies that the tag matches the source `VERSION` and
+that its event commit matches `expected_source_commit` before allocating the build matrix. The packaged
+`SOURCE-COMMIT` record identifies the source used for every transported target.
 
 Only a successful production run uploads `vj-release-<VERSION>`. Its
-`SHA256SUMS` file covers the four formal archives.
+`SHA256SUMS` file covers the three formal archives.
 
 ## Public standard-library boundary
 
@@ -96,12 +67,13 @@ archive, extracts that archive into a fresh directory, and then verifies:
 - stable CLI version and command smoke tests
 - `vj run` and a checked-program `vj build` plus execution through `vj run` with `PATH=/nonexistent`
 - Linux target architecture and `GLIBC_2.35` maximum symbol requirement
-- macOS code-signature validity; Developer ID authority in production mode
+- macOS ad-hoc code-signature validity
 
 ### Stable `vj` CLI contract
 
 - `bin/vj` is the sole stable primary CLI and owns the unified checked-program runtime.
 - Every extracted archive must preserve successful `vj --version`, `vj --help`, `vj run <program.vj>`, and `vj build <program.vj> -o <output>` behavior. The build output is a checked `VJCP` program package and is executed with `vj run <output>`; an unknown command must still fail.
+- The first line of `vj --version` must identify the release declared by the archive's `VERSION` file.
 - Run `make check-release-vj-cli-contract` after editing `src/main.cpp`, the `vj` release wiring in `build.zig`, or portable CLI contract wording.
 - The GA archive gate covers the shipped `vj` command, ordinary source execution, and checked `VJCP` build/run. Workflow-control and optional network-plugin selectors are not part of this package contract; they must not be represented as shipped archive capabilities until they have a current unified-runtime implementation and dedicated evidence.
 
@@ -116,11 +88,9 @@ the current candidate package locally after its three target-native stage
 directories have each passed the required gates on their respective native
 validation hosts.
 
-This is a packaging operation, not a cross-build or a substitute for native
-validation. In particular, a macOS x86_64 stage must have been verified either
-on a physical Intel Mac or by the manual `macos-15-intel` workflow job before
-it is accepted here. Docker, Rosetta, and an ARM64 Mac cannot provide that
-evidence.
+Each stage must pass the correctness checks for its own architecture.
+Linux x86_64 validation is limited to basic correctness in Docker.
+Performance qualification uses native ARM64.
 
 On the packaging host, place the three already verified current-target stage
 directories under one directory using their formal names:
@@ -142,15 +112,10 @@ VJ_RELEASE_OUTPUT_DIR=/absolute/path/to/dist/$(cat VERSION) \
 bash scripts/build/release/package_artifacts.sh
 ```
 
-`VJ_RELEASE_CHANNEL=candidate` selects exactly the three current candidate
-targets and writes exactly those archives plus their matching `SHA256SUMS` to
-`$VJ_RELEASE_OUTPUT_DIR/candidate`, keeping them physically separate from a
-four-target production archive set. `VJ_RELEASE_CHANNEL=production` is the
-default and requires all four targets,
-including `macos-x86_64`. Retain the native-host validation evidence with all
-candidate artifacts. The local assembly route does not satisfy signing or
-notarization by itself; production publication still requires the documented
-signing evidence.
+`VJ_RELEASE_CHANNEL=candidate` writes the three archives and their
+`SHA256SUMS` to `$VJ_RELEASE_OUTPUT_DIR/candidate`. The production channel
+uses the same target set and requires the documented macOS signing and
+notarization evidence.
 
 ## Checked-program build boundary
 

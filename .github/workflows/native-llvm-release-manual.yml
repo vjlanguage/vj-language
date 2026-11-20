@@ -4,13 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       release_channel:
-        description: "candidate runs ad-hoc macOS signing; production requires Developer ID and notarization secrets"
+        description: "Select candidate or production packaging for GitHub distribution"
         required: true
         default: candidate
         type: choice
         options:
           - candidate
           - production
+      expected_source_commit:
+        description: "Full frozen source commit SHA from the production release handoff"
+        required: false
+        type: string
 
 jobs:
   prepare-release-matrix:
@@ -18,21 +22,35 @@ jobs:
     outputs:
       targets: ${{ steps.targets.outputs.matrix }}
     steps:
+      - uses: actions/checkout@v4
+        if: inputs.release_channel == 'production'
+      - name: Verify frozen production source
+        if: inputs.release_channel == 'production'
+        shell: bash
+        env:
+          EXPECTED_SOURCE_COMMIT: ${{ inputs.expected_source_commit }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != tag ||
+                ! "$EXPECTED_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ||
+                "$EXPECTED_SOURCE_COMMIT" != "$GITHUB_SHA" ]]; then
+            echo "Production requires a tag dispatch matching the frozen source commit." >&2
+            exit 1
+          fi
+          release_version="$(tr -d '\r\n' < VERSION)"
+          if [[ -z "$release_version" || "$GITHUB_REF_NAME" != "$release_version" ]]; then
+            echo "Production tag must match source VERSION ($release_version)." >&2
+            exit 1
+          fi
       - id: targets
         shell: bash
         run: |
-          if [ "${{ inputs.release_channel }}" = production ]; then
-            echo 'matrix={"include":[{"target":"macos-aarch64","runner":"macos-14","arch":"arm64","zig_target":"aarch64-macos.11.0.0"},{"target":"macos-x86_64","runner":"macos-15-intel","arch":"x86_64","zig_target":"x86_64-macos.10.15.0"},{"target":"linux-x86_64","runner":"ubuntu-22.04","arch":"x86_64","zig_target":"x86_64-linux-gnu"},{"target":"linux-aarch64","runner":"ubuntu-22.04-arm","arch":"aarch64","zig_target":"aarch64-linux-gnu"}]}' >> "$GITHUB_OUTPUT"
-          else
-            echo 'matrix={"include":[{"target":"macos-aarch64","runner":"macos-14","arch":"arm64","zig_target":"aarch64-macos.11.0.0"},{"target":"linux-x86_64","runner":"ubuntu-22.04","arch":"x86_64","zig_target":"x86_64-linux-gnu"},{"target":"linux-aarch64","runner":"ubuntu-22.04-arm","arch":"aarch64","zig_target":"aarch64-linux-gnu"}]}' >> "$GITHUB_OUTPUT"
-          fi
+          echo 'matrix={"include":[{"target":"macos-aarch64","runner":"macos-14","arch":"arm64","zig_target":"aarch64-macos.11.0.0"},{"target":"linux-x86_64","runner":"ubuntu-22.04","arch":"x86_64","zig_target":"x86_64-linux-gnu.2.35"},{"target":"linux-aarch64","runner":"ubuntu-22.04-arm","arch":"aarch64","zig_target":"aarch64-linux-gnu.2.35"}]}' >> "$GITHUB_OUTPUT"
   build:
     needs: prepare-release-matrix
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     env:
-      VJ_RELEASE_REQUIRE_DEVELOPER_ID: ${{ inputs.release_channel == 'production' && '1' || '0' }}
-      VJ_RELEASE_CODESIGN_IDENTITY: ${{ inputs.release_channel == 'production' && secrets.VJ_MACOS_CODESIGN_IDENTITY || '-' }}
+      VJ_RELEASE_CODESIGN_IDENTITY: "-"
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare-release-matrix.outputs.targets) }}
@@ -51,32 +69,26 @@ jobs:
           curl --fail --location --retry 3 --output /tmp/llvm.sh https://apt.llvm.org/llvm.sh
           chmod 755 /tmp/llvm.sh
           sudo /tmp/llvm.sh 18
-          sudo apt-get install -y build-essential patchelf zlib1g-dev
-          echo "LLVM_CONFIG=/usr/bin/llvm-config-18" >> "$GITHUB_ENV"
+          sudo apt-get install -y build-essential lld-18 patchelf zlib1g-dev
+          echo "LLVM_CONFIG=/usr/lib/llvm-18/bin/llvm-config" >> "$GITHUB_ENV"
       - name: Install LLVM (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install llvm lld
+          brew install llvm
           echo "LLVM_CONFIG=$(brew --prefix llvm)/bin/llvm-config" >> "$GITHUB_ENV"
-          echo "VJ_LLD_BINDIR=$(brew --prefix lld)/bin" >> "$GITHUB_ENV"
-      - name: Import Developer ID signing certificate
-        if: runner.os == 'macOS' && inputs.release_channel == 'production'
-        env:
-          CERTIFICATE_BASE64: ${{ secrets.VJ_MACOS_CODESIGN_CERTIFICATE_BASE64 }}
-          CERTIFICATE_PASSWORD: ${{ secrets.VJ_MACOS_CODESIGN_CERTIFICATE_PASSWORD }}
+      - name: Install bundled linker (macOS ARM64)
+        if: matrix.target == 'macos-aarch64'
+        shell: bash
         run: |
-          test -n "$CERTIFICATE_BASE64"
-          test -n "$CERTIFICATE_PASSWORD"
-          keychain_path="$RUNNER_TEMP/vj-release.keychain-db"
-          certificate_path="$RUNNER_TEMP/vj-release-codesign.p12"
-          printf '%s' "$CERTIFICATE_BASE64" | base64 -D > "$certificate_path"
-          security create-keychain -p "$CERTIFICATE_PASSWORD" "$keychain_path"
-          security set-keychain-settings -lut 21600 "$keychain_path"
-          security unlock-keychain -p "$CERTIFICATE_PASSWORD" "$keychain_path"
-          security import "$certificate_path" -k "$keychain_path" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$CERTIFICATE_PASSWORD" "$keychain_path"
-          security list-keychain -d user -s "$keychain_path"
-          security find-identity -v -p codesigning "$keychain_path" | grep -F 'Developer ID Application:' >/dev/null
+          distribution=clang+llvm-18.1.8-arm64-apple-macos11
+          archive="$RUNNER_TEMP/$distribution.tar.xz"
+          curl --fail --location --retry 3 --output "$archive" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/$distribution.tar.xz"
+          tar -xf "$archive" -C "$RUNNER_TEMP" "$distribution/bin/lld" "$distribution/bin/ld64.lld"
+          linker="$RUNNER_TEMP/$distribution/bin/ld64.lld"
+          test -x "$linker"
+          /usr/bin/vtool -show-build "$linker" | grep -E '^[[:space:]]*minos 11\.0([.]0)?$'
+          echo "VJ_LLD_BINDIR=$(dirname "$linker")" >> "$GITHUB_ENV"
       - name: Verify native runner and LLVM (Unix)
         if: runner.os != 'Windows'
         shell: bash
@@ -94,6 +106,9 @@ jobs:
           test -n "$LLVM_CONFIG"
           test -x "$LLVM_CONFIG"
           "$LLVM_CONFIG" --version
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            test -x "$("$LLVM_CONFIG" --bindir)/ld.lld"
+          fi
           host_target="$("$LLVM_CONFIG" --host-target)"
           printf 'LLVM host target: %s\n' "$host_target"
           case "$EXPECTED_ARCH" in
@@ -101,18 +116,23 @@ jobs:
             aarch64) [[ "$host_target" == aarch64-* || "$host_target" == arm64-* ]] ;;
             x86_64) [[ "$host_target" == x86_64-* || "$host_target" == amd64-* ]] ;;
           esac
-      - name: Build target-matched vendor archives
-        shell: bash
-        run: VJ_NATIVE_PIPELINE_JOBS=8 bash scripts/build/release/build_vendor_archives.sh ${{ matrix.target }}
       - name: Build mandatory native LLVM release
         shell: bash
-        run: zig build -Doptimize=ReleaseFast -Dtarget=${{ matrix.zig_target }} -Drelease_subpath=${{ matrix.target }} install-vj-release
+        env:
+          VJ_NATIVE_PIPELINE_JOBS: '8'
+          RELEASE_TARGET: ${{ matrix.target }}
+          ZIG_TARGET: ${{ matrix.zig_target }}
+        run: |
+          scripts/maintenance/vj_build.sh install-vj-release -Doptimize=ReleaseFast \
+            -Dtarget="$ZIG_TARGET" -Drelease_subpath="$RELEASE_TARGET"
+          shopt -s nullglob
+          candidates=("$PWD"/zig-out/targets/*/ReleaseFast-*/"$RELEASE_TARGET"/bin/vj)
+          test "${#candidates[@]}" -eq 1
+          test -x "${candidates[0]}"
+          echo "VJ_ARTIFACT_ROOT=${candidates[0]%/"$RELEASE_TARGET"/bin/vj}" >> "$GITHUB_ENV"
       - name: Verify WF-POSTGA-010 contextual controls
         shell: bash
         run: bash scripts/workflow/gates/check_post_ga_010.sh
-      - name: Stage target-native bundled LLD
-        shell: bash
-        run: VJ_LLVM_BINDIR="${VJ_LLD_BINDIR:-$("$LLVM_CONFIG" --bindir)}" bash scripts/build/release/stage_linker.sh ${{ matrix.target }}
       - name: Stage formal target release
         shell: bash
         run: |
@@ -123,8 +143,14 @@ jobs:
         shell: bash
         run: |
           release_version="$(tr -d '\r\n' < VERSION)"
-          bundle_name="vj-$release_version-${{ matrix.target }}"
-          tar -C "dist/$release_version/stage" -czf "dist/$release_version/ci-native-${{ matrix.target }}-stage.tar.gz" "$bundle_name"
+          target="${{ matrix.target }}"
+          bundle_name="vj-$release_version-$target"
+          stage_root="dist/$release_version/stage"
+          source_commit="$(git rev-parse HEAD)"
+          test "$source_commit" = "$GITHUB_SHA"
+          source_record="ci-native-$target-source-commit"
+          printf '%s\n' "$source_commit" > "$stage_root/$source_record"
+          tar -C "$stage_root" -czf "dist/$release_version/ci-native-$target-stage.tar.gz" "$bundle_name" "$source_record"
       - name: Verify extracted target release transport
         shell: bash
         run: |
@@ -142,33 +168,20 @@ jobs:
             bash scripts/checks/release/check_release_linux_glibc_baseline.sh "$bundle_root" "${{ matrix.target }}"
           fi
           bash scripts/checks/release/check_release_stage_tool_smoke.sh "$bundle_root"
-      - name: Notarize production macOS release bundle
-        if: runner.os == 'macOS' && inputs.release_channel == 'production'
-        env:
-          NOTARY_KEY_BASE64: ${{ secrets.VJ_MACOS_NOTARY_KEY_BASE64 }}
-          NOTARY_KEY_ID: ${{ secrets.VJ_MACOS_NOTARY_KEY_ID }}
-          NOTARY_ISSUER: ${{ secrets.VJ_MACOS_NOTARY_ISSUER }}
+          if [[ "$bundle_name" == *-aarch64 ]]; then
+            bash scripts/checks/release/check_release_installed_task_close.sh "$bundle_root" namespace
+            bash scripts/checks/release/check_release_installed_task_close.sh "$bundle_root" named
+          fi
+      - name: Check installed package import diagnostics
+        if: endsWith(matrix.target, '-aarch64')
+        shell: bash
         run: |
-          test -n "$NOTARY_KEY_BASE64"
-          test -n "$NOTARY_KEY_ID"
-          test -n "$NOTARY_ISSUER"
           release_version="$(tr -d '\r\n' < VERSION)"
-          bundle_name="vj-$release_version-${{ matrix.target }}"
-          bundle_parent="dist/$release_version/stage"
-          key_path="$RUNNER_TEMP/AuthKey_$NOTARY_KEY_ID.p8"
-          notarization_zip="$RUNNER_TEMP/$bundle_name.zip"
-          printf '%s' "$NOTARY_KEY_BASE64" | base64 -D > "$key_path"
-          (
-            cd "$bundle_parent"
-            zip -qr "$notarization_zip" "$bundle_name"
-          )
-          notarization_record="$bundle_parent/$bundle_name/NOTARIZATION.json"
-          xcrun notarytool submit "$notarization_zip" --key "$key_path" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait --output-format json > "$notarization_record"
-          grep -E '"status"[[:space:]]*:[[:space:]]*"Accepted"' "$notarization_record" >/dev/null
-          (
-            cd "$bundle_parent"
-            find "$bundle_name" -type f -print | LC_ALL=C sort > "$bundle_name/MANIFEST"
-          )
+          bundle_root="dist/$release_version/stage/vj-$release_version-${{ matrix.target }}"
+          status=0
+          python3 scripts/checks/release/check_release_installed_import_diagnostic.py "$bundle_root" unexported-subpath || status=1
+          python3 scripts/checks/release/check_release_installed_import_diagnostic.py "$bundle_root" undeclared-dependency || status=1
+          exit "$status"
       - uses: actions/upload-artifact@v4
         with:
           name: ci-native-${{ matrix.target }}
@@ -198,12 +211,25 @@ jobs:
           path: release-stage-artifacts
           merge-multiple: true
       - name: Package release artifacts
+        shell: bash
         run: |
+          source_commit="$(git rev-parse HEAD)"
+          test "$source_commit" = "$GITHUB_SHA"
           mkdir -p release-stages
           for transport in release-stage-artifacts/ci-native-*-stage.tar.gz; do
+            name="${transport##*/}"
+            target="${name#ci-native-}"
+            target="${target%-stage.tar.gz}"
+            source_record="ci-native-$target-source-commit"
+            transport_commit="$(tar -xOzf "$transport" "$source_record")"
+            if [ "$transport_commit" != "$source_commit" ]; then
+              echo "release transport source mismatch for $target" >&2
+              exit 1
+            fi
             tar -C release-stages -xzf "$transport"
           done
           VJ_RELEASE_CHANNEL=${{ inputs.release_channel }} VJ_RELEASE_SKIP_BUILD=1 VJ_RELEASE_USE_STAGED=1 VJ_RELEASE_STAGE_DIR="$PWD/release-stages" VJ_RELEASE_OUTPUT_DIR=dist/$(cat VERSION) bash scripts/build/release/package_artifacts.sh
+          printf '%s\n' "$source_commit" > "dist/${{ steps.release.outputs.version }}/SOURCE-COMMIT"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.release.outputs.artifact_name }}

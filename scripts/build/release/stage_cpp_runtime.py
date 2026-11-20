@@ -133,6 +133,52 @@ def resolve_load(name: str, source: Path, metadata: Image) -> Path:
     return expand_loader(name, source).resolve(strict=True)
 
 
+def stage_macos_linker(source: Path, destination: Path) -> None:
+    """Resolve LLD's Mach-O loads against the original toolchain installation."""
+    executable = Path("bin/ld64.lld")
+    sources = {executable: source.resolve(strict=True)}
+    images: dict[Path, Image] = {}
+    dependencies: dict[Path, dict[str, Path]] = {}
+    pending = [executable]
+    while pending:
+        path = pending.pop()
+        if path in images:
+            continue
+        current = sources[path]
+        metadata = image(current)
+        images[path] = metadata
+        dependencies[path] = {}
+        for load in metadata.loads:
+            if system_load(load):
+                continue
+            dependency = resolve_load(load, current, metadata)
+            staged = Path("lib") / Path(load).name
+            if sources.setdefault(staged, dependency) != dependency:
+                raise ValueError(f"conflicting linker dependency basename: {staged.name}")
+            dependencies[path][load] = staged
+            pending.append(staged)
+    for path, current in sources.items():
+        output = destination / path
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(current, output)
+        metadata = images[path]
+        edits = ["/usr/bin/install_name_tool"]
+        for load, staged in dependencies[path].items():
+            relative = os.path.relpath(destination / staged, output.parent)
+            edits.extend(["-change", load, "@loader_path/" + relative])
+        if metadata.identifier:
+            edits.extend(["-id", "@rpath/" + output.name])
+        for rpath in dict.fromkeys(metadata.rpaths):
+            edits.extend(["-delete_rpath", rpath])
+        if path != executable:
+            edits.extend(["-add_rpath", "@loader_path/../../../lib"])
+        if len(edits) > 1:
+            command([*edits, str(output)])
+        command(["/usr/bin/codesign", "--force", "--sign", "-", str(output)])
+        command(["/usr/bin/codesign", "--verify", "--strict", str(output)])
+    command([str(destination / executable), "--version"])
+
+
 def stage(root: Path, destination: Path, solution: str,
           target: str, layout: str, build_input: BuildInputEntry | None = None) -> None:
     native_target(target)
@@ -315,10 +361,16 @@ def main() -> None:
     create.add_argument("--layout", choices=("installed", "release"), required=True)
     verify = subparsers.add_parser("check")
     verify.add_argument("--root", type=Path, required=True)
+    linker = subparsers.add_parser("stage-macos-linker")
+    linker.add_argument("--source", type=Path, required=True)
+    linker.add_argument("--destination", type=Path, required=True)
     args = parser.parse_args()
     try:
         if args.action == "stage":
             stage(args.root, args.destination, args.solution, args.target, args.layout)
+        elif args.action == "stage-macos-linker":
+            stage_macos_linker(args.source, args.destination)
+            return
         else:
             check(args.root)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:

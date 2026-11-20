@@ -325,11 +325,11 @@ Version is defined in:
 
 The canonical Stage 9 CLI release identity lives in `include/vj/version.hpp`.
 
-For the current release family, the first line of `$VJ_ARTIFACT_ROOT/bin/vj --version` must be exactly `vjlanguage v1.0.0-beta.1`.
+The first line of `$VJ_ARTIFACT_ROOT/bin/vj --version` must match `VJ_CLI_VERSION_LINE`; `VERSION`, `VJ_VERSION_STRING`, and `VJ_RELEASE_TAG` must identify the same release, and a tag at `HEAD` must match it.
 
-`src/main.cpp` and `src/repl/repl.cpp` must both consume that same header instead of hardcoding independent version text.
+`src/main.cpp` reads the CLI identity from that header.
 
-Run `make check-release-cli-version-identity` after editing `include/vj/version.hpp`, `src/main.cpp`, `src/repl/repl.cpp`, or release-identity wording so the built CLI output stays tied to one C++ owner.
+Run `make check-release-cli-version-identity` after editing `include/vj/version.hpp`, `src/main.cpp`, or release-identity wording so the built CLI output stays tied to one C++ owner.
 
 ## Auxiliary Tool Version Identity
 
@@ -2701,8 +2701,8 @@ The GA release line supports the following platform matrix:
 
 | Platform | Release target | Zig target triple |
 | --- | --- | --- |
-| Linux x86_64 | `release-linux-x86_64` | `x86_64-linux-gnu` |
-| Linux ARM64 | `release-linux-aarch64` | `aarch64-linux-gnu` |
+| Linux x86_64 | `release-linux-x86_64` | `x86_64-linux-gnu.2.35` |
+| Linux ARM64 | `release-linux-aarch64` | `aarch64-linux-gnu.2.35` |
 | macOS x86_64 | `release-macos-x86_64` | `x86_64-macos.10.15.0` |
 | macOS ARM64 | `release-macos-aarch64` | `aarch64-macos.11.0.0` |
 
@@ -2721,8 +2721,8 @@ All release-line targets build the same canonical `src/main.cpp`-backed `vj` exe
 | Release target | Make wrapper | Zig target triple | Build path | Output subpath | Shipped executable | Canonical source |
 | --- | --- | --- | --- | --- | --- | --- |
 | `release-all` | `make release-all` | aggregate of all GA release triples | loops over every cross-target and runs `zig build -Doptimize=ReleaseFast -Drelease_subpath=<target-name> [-Dtarget=<triple>] install-vj-release` | `zig-out/<target-name>/` per target | `vj` or `vj.exe` per target OS | `src/main.cpp` |
-| `release-linux-x86_64` | `make release-linux` | `x86_64-linux-gnu` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-x86_64 -Dtarget=x86_64-linux-gnu install-vj-release` | `zig-out/linux-x86_64/` | `zig-out/linux-x86_64/bin/vj` | `src/main.cpp` |
-| `release-linux-aarch64` | `make release-linux-arm` | `aarch64-linux-gnu` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-aarch64 -Dtarget=aarch64-linux-gnu install-vj-release` | `zig-out/linux-aarch64/` | `zig-out/linux-aarch64/bin/vj` | `src/main.cpp` |
+| `release-linux-x86_64` | `make release-linux` | `x86_64-linux-gnu.2.35` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-x86_64 -Dtarget=x86_64-linux-gnu.2.35 install-vj-release` | `zig-out/linux-x86_64/` | `zig-out/linux-x86_64/bin/vj` | `src/main.cpp` |
+| `release-linux-aarch64` | `make release-linux-arm` | `aarch64-linux-gnu.2.35` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=linux-aarch64 -Dtarget=aarch64-linux-gnu.2.35 install-vj-release` | `zig-out/linux-aarch64/` | `zig-out/linux-aarch64/bin/vj` | `src/main.cpp` |
 | `release-macos-x86_64` | `make release-macos` | `x86_64-macos.10.15.0` | `zig build -Doptimize=ReleaseFast -Drelease_subpath=macos-x86_64 -Dtarget=x86_64-macos.10.15.0 install-vj-release` | `zig-out/macos-x86_64/` | `zig-out/macos-x86_64/bin/vj` | `src/main.cpp` |
 | `release-macos-aarch64` | `make release-macos-arm` | `aarch64-macos.11.0.0` | native host and cross-host runs use `zig build -Doptimize=ReleaseFast -Drelease_subpath=macos-aarch64 -Dtarget=aarch64-macos.11.0.0 install-vj-release` | `zig-out/macos-aarch64/` | `zig-out/macos-aarch64/bin/vj` | `src/main.cpp` |
 
@@ -4200,7 +4200,7 @@ Run `make check-release-archive-naming` after editing this section, release-uplo
 
 Support scope and verification scope are separate. The GA matrix above stays unchanged, but the current validation host does not natively verify every target.
 
-Native-host-verified means the maintainer host OS/arch already matches the release target OS/arch. macOS wrappers still add their versioned `-Dtarget=<triple>` so native archives retain the declared deployment target.
+Native-host-verified means the maintainer host OS/arch already matches the release target OS/arch. Every release wrapper passes its full target triple, including macOS deployment versions and the Linux glibc baseline.
 
 Cross-built on the host SDK family means the maintainer host OS family matches but the CPU arch differs, so the artifact is still not native-host verification evidence even if it can reuse the same SDK family.
 
@@ -5407,7 +5407,7 @@ following local gates passed:
 - `npm --prefix vscode-vj run compile:all`
 - `npm --prefix vscode-vj run test`
 - `make check-vjblog-release-artifacts`
-- release package channel and notarization contract checks
+- release package channel and macOS ad-hoc signing contract checks
 
 The explicit candidate package flow also completed for exactly these targets:
 `linux-x86_64`, `linux-aarch64`, and `macos-aarch64`. It produced the three

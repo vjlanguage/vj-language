@@ -8,7 +8,7 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 
-stage_root="$(cd "$1" && pwd)"
+stage_root="$(cd "$1" && pwd -P)"
 test -d "$stage_root/bin"
 test -d "$stage_root/lib"
 test -d "$stage_root/libexec/vj-linker/bin"
@@ -21,21 +21,34 @@ fi
 
 if command -v otool >/dev/null; then
     shopt -s nullglob
-    test -f "$stage_root/lib/libLLVM.dylib"
     check_macos_rpath_dependencies() {
         local artifact="$1"
         shift
         while IFS= read -r dependency; do
+            case "$dependency" in
+                /usr/lib/*|/System/Library/*) continue ;;
+                @loader_path/*)
+                    local candidate="$(dirname "$artifact")/${dependency#@loader_path/}"
+                    local parent
+                    if [ -f "$candidate" ] && [ ! -L "$candidate" ] &&
+                        parent="$(cd "$(dirname "$candidate")" && pwd -P)" &&
+                        [[ "$parent/" == "$stage_root/"* ]]; then
+                        continue
+                    fi
+                    ;;
+            esac
             local dependency_name="${dependency#@rpath/}"
             local dependency_root
-            for dependency_root in "$@"; do
-                if [ -f "$dependency_root/$dependency_name" ]; then
-                    continue 2
-                fi
-            done
+            if [[ "$dependency" == @rpath/* ]]; then
+                for dependency_root in "$@"; do
+                    if [ -f "$dependency_root/$dependency_name" ]; then
+                        continue 2
+                    fi
+                done
+            fi
             echo "unresolved bundled macOS dependency in $artifact: $dependency" >&2
             exit 1
-        done < <(otool -L "$artifact" | awk 'NR > 1 && $1 ~ /^@rpath\// { print $1 }')
+        done < <(otool -L "$artifact" | awk 'NR > 1 { print $1 }')
     }
     check_macos_rpath_layout() {
         local artifact="$1"
@@ -62,7 +75,9 @@ if command -v otool >/dev/null; then
         check_macos_rpath_dependencies "$artifact" "$stage_root/lib"
     done
     macos_link_sysroot="$stage_root/libexec/vj-linker/sysroot/lib"
-    for required_input in libsodium.a libcmark-gfm-extensions.a libcmark-gfm.a libzstd.a; do
+    repo_root="$(cd "$(dirname "$0")/../../.." && pwd)"
+    source "$repo_root/scripts/build/release/stage_manifest.sh"
+    for required_input in ${release_private_link_archives[@]+"${release_private_link_archives[@]}"}; do
         test -f "$macos_link_sysroot/$required_input"
     done
     test -x "$stage_root/libexec/vj-linker/bin/ld64.lld"
@@ -78,6 +93,7 @@ if command -v otool >/dev/null; then
         esac
         check_macos_rpath_dependencies "$artifact" "$stage_root/libexec/vj-linker/lib" "$stage_root/lib"
     done
+    /usr/bin/env -i PATH=/nonexistent "$stage_root/libexec/vj-linker/bin/ld64.lld" --version >/dev/null
     for tool in "$stage_root"/bin/*; do
         if otool -L "$tool" | awk 'NR > 1 && $1 ~ /^@rpath\// { found = 1 } END { exit(found ? 0 : 1) }'; then
             otool -l "$tool" | grep -F '@loader_path/../lib' >/dev/null

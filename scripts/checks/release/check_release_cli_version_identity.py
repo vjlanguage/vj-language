@@ -3,9 +3,9 @@
 Lock the Stage 9 `vj --version` output to the declared release identity.
 
 This check keeps the C++ CLI owner explicit: `include/vj/version.hpp` defines the
-current release identity, `src/main.cpp` and `src/repl/repl.cpp` must consume
-that same source, and the built `vj` binary must print the same first-line
-identity through `--version`.
+current release identity, `VERSION` mirrors it, `src/main.cpp` consumes that
+source, and the built `vj` binary prints the same first-line identity through
+`--version`. Every tag at HEAD must also match that identity.
 """
 
 from __future__ import annotations
@@ -29,33 +29,60 @@ def extract_macro(text: str, name: str) -> str | None:
     return match.group(1) if match else None
 
 
+def identity_failures(
+    version_file: str,
+    version_header: str,
+    current_tags: tuple[str, ...] | list[str] = (),
+    binary_line: str | None = None,
+) -> list[str]:
+    tag = version_file.strip()
+    version = extract_macro(version_header, "VJ_VERSION_STRING")
+    release_tag = extract_macro(version_header, "VJ_RELEASE_TAG")
+    cli_line = extract_macro(version_header, "VJ_CLI_VERSION_LINE")
+    expected_cli_line = f"vjlanguage {tag}" if tag.startswith("v") else ""
+    failures: list[str] = []
+
+    if not tag.startswith("v") or not version or tag[1:] != version:
+        failures.append("VERSION must match VJ_VERSION_STRING as v<version>")
+    if release_tag != tag:
+        failures.append("VJ_RELEASE_TAG must match VERSION")
+    if cli_line != expected_cli_line:
+        failures.append("VJ_CLI_VERSION_LINE must match VERSION")
+    if any(current_tag != tag for current_tag in current_tags):
+        failures.append("every tag at HEAD must match VERSION and VJ_RELEASE_TAG")
+    if binary_line is not None and binary_line != expected_cli_line:
+        failures.append("built CLI version must match VERSION and VJ_RELEASE_TAG")
+    return failures
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[3]
     version_header = repo_root / "include/vj/version.hpp"
+    version_file = repo_root / "VERSION"
     main_cpp = repo_root / "src/main.cpp"
-    repl_cpp = repo_root / "src/repl/repl.cpp"
     release_doc = repo_root / "docs/project/RELEASE.md"
     contributing_doc = repo_root / "docs/CONTRIBUTING.md"
     cli_binary = Path(os.environ["VJ_ARTIFACT_ROOT"]) / "bin/vj"
 
     version_text = version_header.read_text(encoding="utf-8", errors="ignore")
+    version_file_text = version_file.read_text(encoding="utf-8", errors="ignore")
     main_text = main_cpp.read_text(encoding="utf-8", errors="ignore")
-    repl_text = repl_cpp.read_text(encoding="utf-8", errors="ignore")
     release_text = release_doc.read_text(encoding="utf-8", errors="ignore")
     contributing_text = contributing_doc.read_text(encoding="utf-8", errors="ignore")
 
     failures: list[str] = []
 
-    version_string = extract_macro(version_text, "VJ_VERSION_STRING")
-    cli_line = extract_macro(version_text, "VJ_CLI_VERSION_LINE")
-    release_tag = extract_macro(version_text, "VJ_RELEASE_TAG")
-
-    if version_string != "1.0.0-beta.1":
-        failures.append("include/vj/version.hpp must define VJ_VERSION_STRING as 1.0.0-beta.1")
-    if cli_line != "vjlanguage v1.0.0-beta.1":
-        failures.append("include/vj/version.hpp must define VJ_CLI_VERSION_LINE as vjlanguage v1.0.0-beta.1")
-    if release_tag != "v1.0.0-beta.1":
-        failures.append("include/vj/version.hpp must define VJ_RELEASE_TAG as v1.0.0-beta.1")
+    tag_result = subprocess.run(
+        ["git", "tag", "--points-at", "HEAD"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    print(f"tag_query_exit={tag_result.returncode}")
+    if tag_result.returncode != 0:
+        failures.append("could not determine tags at HEAD")
+    current_tags = tuple(tag_result.stdout.splitlines()) if tag_result.returncode == 0 else ()
 
     required_main_lines = (
         '#include "vj/version.hpp"',
@@ -66,21 +93,12 @@ def main() -> int:
         if line not in main_text:
             failures.append(f"missing src/main.cpp CLI version owner line: {line}")
 
-    required_repl_lines = (
-        '#include "vj/version.hpp"',
-        'printf(VJ_CLI_VERSION_LINE "\\n");',
-        'printf("   ╚╝ ╚╝╚╝  ═╩═ ╩ ╩╝╚╝╚═╝╚═╝╩ ╩╚═╝╚═╝\\\\033[0m v%s\\n", VJ_VERSION_STRING);',
-    )
-    for line in required_repl_lines:
-        print(f"required_repl={line}")
-        if line not in repl_text:
-            failures.append(f"missing src/repl/repl.cpp CLI version owner line: {line}")
-
     required_release_lines = (
         "## CLI Version Identity",
         "The canonical Stage 9 CLI release identity lives in `include/vj/version.hpp`.",
-        "For the current release family, the first line of `$VJ_ARTIFACT_ROOT/bin/vj --version` must be exactly `vjlanguage v1.0.0-beta.1`.",
-        "Run `make check-release-cli-version-identity` after editing `include/vj/version.hpp`, `src/main.cpp`, `src/repl/repl.cpp`, or release-identity wording so the built CLI output stays tied to one C++ owner.",
+        "The first line of `$VJ_ARTIFACT_ROOT/bin/vj --version` must match `VJ_CLI_VERSION_LINE`; `VERSION`, `VJ_VERSION_STRING`, and `VJ_RELEASE_TAG` must identify the same release, and a tag at `HEAD` must match it.",
+        "`src/main.cpp` reads the CLI identity from that header.",
+        "Run `make check-release-cli-version-identity` after editing `include/vj/version.hpp`, `src/main.cpp`, or release-identity wording so the built CLI output stays tied to one C++ owner.",
     )
     for line in required_release_lines:
         print(f"required_release={line}")
@@ -88,14 +106,15 @@ def main() -> int:
             failures.append(f"missing release CLI version-identity line: {line}")
 
     required_contributing_lines = (
-        "- Run `make check-release-cli-version-identity` after editing `include/vj/version.hpp`, `src/main.cpp`, `src/repl/repl.cpp`, or contributor-facing claims about the shipped CLI version identity.",
-        "- Treat `docs/project/RELEASE.md#cli-version-identity` as the canonical owner for the current Stage 9 `vj --version` release identity, and keep the built CLI first line synchronized with `include/vj/version.hpp` instead of hardcoding version text in `src/main.cpp` or `src/repl/repl.cpp`.",
+        "- Run `make check-release-cli-version-identity` after editing `include/vj/version.hpp`, `src/main.cpp`, or contributor-facing claims about the shipped CLI version identity.",
+        "- Treat `docs/project/RELEASE.md#cli-version-identity` as the canonical owner for the current Stage 9 `vj --version` release identity; keep `VERSION`, `include/vj/version.hpp`, the built CLI first line, and any tag at `HEAD` synchronized instead of hardcoding version text in `src/main.cpp`.",
     )
     for line in required_contributing_lines:
         print(f"required_contributing={line}")
         if line not in contributing_text:
             failures.append(f"missing contributing CLI version-identity line: {line}")
 
+    binary_line = None
     if not cli_binary.exists():
         failures.append("missing built CLI for version-identity check: $VJ_ARTIFACT_ROOT/bin/vj")
     else:
@@ -112,10 +131,9 @@ def main() -> int:
         else:
             first_line = result.stdout.splitlines()[0] if result.stdout.splitlines() else ""
             print(f"binary_first_line={first_line}")
-            if first_line != "vjlanguage v1.0.0-beta.1":
-                failures.append(
-                    f"built CLI first version line mismatch: expected 'vjlanguage v1.0.0-beta.1', got '{first_line}'"
-                )
+            binary_line = first_line
+
+    failures.extend(identity_failures(version_file_text, version_text, current_tags, binary_line))
 
     if failures:
         return fail(failures)

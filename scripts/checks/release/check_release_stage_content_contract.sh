@@ -77,6 +77,10 @@ done
 for metadata in "${release_metadata[@]}"; do
     test -f "$stage_root/$metadata" || fail "missing release metadata $metadata"
 done
+release_identity="$(tr -d '\r\n' < "$stage_root/VERSION")"
+if [ -z "$release_identity" ] || [ "$bundle_name" != "vj-$release_identity-$release_target" ]; then
+    fail "bundle directory name does not match VERSION ($release_identity)"
+fi
 test -f "$stage_root/RUNTIME-DEPENDENCIES.txt" || fail "missing runtime dependency inventory"
 if [ -e "$stage_root/include/vj/net_backend_libhv_impl.hpp" ]; then
     fail "retired libhv implementation header is shipped"

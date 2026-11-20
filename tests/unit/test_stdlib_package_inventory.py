@@ -1,8 +1,11 @@
 """The installed checked package covers every publicly shipped module."""
 import importlib.util
+import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
@@ -12,6 +15,41 @@ SPEC.loader.exec_module(MODULE)
 
 
 class StdlibInventoryTests(unittest.TestCase):
+    def test_build_uses_its_own_package_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / "vj"
+            binary.touch(mode=0o755)
+            stdlib = root / "std"
+            stdlib.mkdir()
+            output = root / "output"
+            output.mkdir()
+            calls = []
+
+            def build(command, *, cwd, env, check):
+                self.assertEqual(env["VJ_PACKAGE_ALL_FUNCTIONS"], "1")
+                self.assertNotIn("VJ_STDLIB_SEMANTIC_PACK_FINGERPRINT", env)
+                if not calls:
+                    self.assertNotIn("VJ_BYTECODE_AGGREGATE_OUTPUT", env)
+                    self.assertNotIn("VJ_STDLIB_SEMANTIC_PACK", env)
+                else:
+                    self.assertTrue(env["VJ_BYTECODE_AGGREGATE_OUTPUT"].endswith("/stdlib.vjp"))
+                    self.assertTrue(env["VJ_STDLIB_SEMANTIC_PACK"].endswith("/stdlib.vjsi"))
+                calls.append(command)
+                Path(command[command.index("-o") + 1]).write_bytes(b"fixture")
+
+            args = ["build_stdlib_package.py", "--binary", str(binary),
+                    "--stdlib-root", str(stdlib), "--output-root", str(output)]
+            with mock.patch.object(sys, "argv", args), mock.patch.dict(os.environ, {
+                    "VJ_BYTECODE_AGGREGATE_OUTPUT": "stale.vjp", "VJ_STDLIB_SEMANTIC_PACK": "stale.vjsi",
+                    "VJ_STDLIB_SEMANTIC_PACK_FINGERPRINT": "stale"}), \
+                    mock.patch.object(MODULE, "public_modules", return_value=("bytes",)), \
+                    mock.patch.object(MODULE.subprocess, "run", side_effect=build):
+                MODULE.main()
+            self.assertEqual(len(calls), 2)
+            self.assertTrue((output / "stdlib/stdlib.vjp").is_file())
+            self.assertTrue((output / "stdlib/stdlib.vjsi").is_file())
+
     def test_current_public_modules_include_previously_missing_bytes(self):
         modules = MODULE.public_modules(ROOT / "engine/stdlib/std")
         self.assertIn("bytes", modules)

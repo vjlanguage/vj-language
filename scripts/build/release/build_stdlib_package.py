@@ -82,6 +82,11 @@ def main() -> None:
         semantic = temporary_root / "stdlib.vjsi"
         environment = os.environ.copy()
         environment["VJ_PACKAGE_ALL_FUNCTIONS"] = "1"
+        # Package outputs from an enclosing invocation are not inputs to this
+        # build. The semantic-pack step receives its own aggregate below.
+        for key in ("VJ_BYTECODE_AGGREGATE_OUTPUT", "VJ_STDLIB_SEMANTIC_PACK",
+                    "VJ_STDLIB_SEMANTIC_PACK_FINGERPRINT"):
+            environment.pop(key, None)
         # Always give the producer the executable-owned stdlib root when the
         # installed bundle is complete.  The semantic loader otherwise falls
         # back to the current working directory and can admit a second

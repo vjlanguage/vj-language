@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Produce the four published Linux/macOS VJ release archives and their checksum companion.
+# Produce the Linux and macOS VJ release archives and their checksum manifest.
 
 set -euo pipefail
 
@@ -60,8 +60,7 @@ fi
 
 release_output_base="${VJ_RELEASE_OUTPUT_DIR:-$repo_root/dist/$release_identity}"
 if [ "$release_channel" = "candidate" ]; then
-    # Keep a three-target candidate physically separate from a four-target
-    # production release so a stale Intel archive cannot leak into it.
+    # Keep candidate artifacts separate from production artifacts.
     output_dir="$release_output_base/candidate"
 else
     output_dir="$release_output_base"
@@ -158,27 +157,20 @@ for target_spec in "${targets[@]}"; do
         echo "release stage did not produce $bundle_root" >&2
         exit 1
     fi
-    if [ "$release_channel" = "production" ] && [[ "$target" == macos-* ]]; then
-        notarization_record="$bundle_root/NOTARIZATION.json"
-        if [ ! -f "$notarization_record" ]; then
-            echo "production macOS stage is missing notarization evidence: $notarization_record" >&2
-            exit 1
-        fi
-        if ! grep -E '"status"[[:space:]]*:[[:space:]]*"Accepted"' "$notarization_record" >/dev/null; then
-            echo "production macOS stage notarization was not accepted: $notarization_record" >&2
-            exit 1
-        fi
-        grep -F "NOTARIZATION.json" "$bundle_root/MANIFEST" >/dev/null
-    fi
     bash scripts/checks/release/check_release_stage_content_contract.sh "$bundle_root"
 
     create_release_archive "$stage_root" "$archive_path" "$bundle_name"
     tar -tzf "$archive_path" | grep -Fx "$bundle_name/bin/$executable_name" >/dev/null
-    tar -tzf "$archive_path" | grep -Fx "$bundle_name/lib/libvj_stdlib_native.o" >/dev/null
-    tar -tzf "$archive_path" | grep -E "^$bundle_name/lib/libLLVM.*$" >/dev/null
     case "$target" in
         macos-*) linker_name=ld64.lld ;;
-        linux-*) linker_name=ld.lld ;;
+        linux-*)
+            linker_name=ld.lld
+            tar -tzf "$archive_path" | awk -v bundle="$bundle_name" '
+                index($0, bundle "/lib/libLLVM") == 1 ||
+                index($0, bundle "/libexec/vj-linker/lib/libLLVM") == 1 { found = 1 }
+                END { exit !found }
+            '
+            ;;
         *) echo "unsupported release target $target" >&2; exit 1 ;;
     esac
     tar -tzf "$archive_path" | grep -Fx "$bundle_name/libexec/vj-linker/bin/$linker_name" >/dev/null

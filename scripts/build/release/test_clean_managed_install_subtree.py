@@ -39,6 +39,17 @@ def main() -> None:
         result = run(isolated, "cpp-runtime/stdlib")
         assert result.returncode == 0, result.stderr
         assert not stale_isolated.exists()
+        nested = (Path(temporary) / "zig-out" / "targets" /
+                  "vj-release-segmentfix.A1b2C3" / "targets" / "host" / "ReleaseFast" / "macos-aarch64")
+        stale_nested = nested / "cpp-runtime" / "stdlib"
+        stale_nested.mkdir(parents=True)
+        result = run(nested, "cpp-runtime/stdlib")
+        assert result.returncode == 0, result.stderr
+        assert not stale_nested.exists()
+        unsafe_nested = (Path(temporary) / "zig-out" / "targets" /
+                         "unowned" / "targets" / "host" / "ReleaseFast")
+        (unsafe_nested / "cpp-runtime" / "stdlib").mkdir(parents=True)
+        assert run(unsafe_nested, "cpp-runtime/stdlib").returncode != 0
         result = run(base, "../outside")
         assert result.returncode != 0
         import shutil
@@ -47,13 +58,19 @@ def main() -> None:
         (base / "cpp-runtime" / "stdlib").write_text("not a directory\n")
         result = run(base, "cpp-runtime/stdlib")
         assert result.returncode != 0
-
         (base / "cpp-runtime" / "stdlib").unlink()
         target = Path(temporary) / "outside-stdlib"
         target.mkdir()
         (base / "cpp-runtime" / "stdlib").symlink_to(target, target_is_directory=True)
         result = run(base, "cpp-runtime/stdlib")
         assert result.returncode != 0
+        (base / "cpp-runtime" / "stdlib").unlink()
+        (base / "cpp-runtime").rmdir()
+        (target / "stdlib").mkdir()
+        (base / "cpp-runtime").symlink_to(target, target_is_directory=True)
+        result = run(base, "cpp-runtime/stdlib")
+        assert result.returncode != 0
+        assert (target / "stdlib").is_dir()
 
 
 if __name__ == "__main__":

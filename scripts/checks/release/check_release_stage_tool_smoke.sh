@@ -27,13 +27,16 @@ run_release_tool() {
         VJ_WORKFLOW_BACKEND_TRACE_FILE="${VJ_WORKFLOW_BACKEND_TRACE_FILE:-}" "$@"
 }
 
-for tool in vj; do
-    if [ ! -x "$stage_root/bin/$tool" ]; then
-        echo "release stage is missing executable $stage_root/bin/$tool" >&2
-        exit 1
-    fi
-    run_release_tool "$stage_root/bin/$tool" --version >/dev/null
-done
+if [ ! -x "$stage_root/bin/vj" ] || [ ! -f "$stage_root/VERSION" ]; then
+    echo "release stage is missing bin/vj or VERSION" >&2
+    exit 1
+fi
+release_identity="$(tr -d '\r\n' < "$stage_root/VERSION")"
+reported_version="$(run_release_tool "$stage_root/bin/vj" --version)"
+if [ -z "$release_identity" ] || [ "${reported_version%%$'\n'*}" != "vjlanguage $release_identity" ]; then
+    echo "release stage CLI version does not match VERSION ($release_identity)" >&2
+    exit 1
+fi
 if [ -e "$stage_root/bin/vjpm" ]; then
     echo "release stage must not include developer-only vjpm" >&2
     exit 1

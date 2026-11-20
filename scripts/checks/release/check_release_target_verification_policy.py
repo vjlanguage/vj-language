@@ -21,8 +21,8 @@ import sys
 
 
 EXPECTED_CROSS_TARGETS: tuple[tuple[str, str, str, str], ...] = (
-    ("linux-x86_64", "x86_64-linux-gnu", "linux", "x86_64"),
-    ("linux-aarch64", "aarch64-linux-gnu", "linux", "aarch64"),
+    ("linux-x86_64", "x86_64-linux-gnu.2.35", "linux", "x86_64"),
+    ("linux-aarch64", "aarch64-linux-gnu.2.35", "linux", "aarch64"),
     ("macos-x86_64", "x86_64-macos.10.15.0", "macos", "x86_64"),
     ("macos-aarch64", "aarch64-macos.11.0.0", "macos", "aarch64"),
 )
@@ -121,12 +121,8 @@ def main() -> int:
 
     required_build_lines = (
         "const cross_targets = [_]CrossTarget{",
-        (
-            "const host_matches = target.result.cpu.arch == ct.arch and target.result.os.tag == ct.os;",
-            "const host_matches = context.base.target.result.cpu.arch == ct.arch and",
-        ),
+        "const candidate_target_enabled = ct.candidate;",
         'release_cmd.addArg(b.fmt("-Drelease_subpath={s}", .{ct.name}));',
-        "if (!host_matches or ct.os == .macos) {",
         'release_cmd.addArg(b.fmt("-Dtarget={s}", .{ct.triple}));',
     )
     for line in required_build_lines:
@@ -137,9 +133,6 @@ def main() -> int:
             found = line in build_text
         if not found:
             failures.append(f"missing build.zig verification anchor: {line}")
-
-    if re.search(r"const host_matches = .*?ct\.name", build_text):
-        failures.append("host_matches calculation unexpectedly drifted to name-based matching")
 
     required_make_line = "check-release-target-verification:"
     print(f"required_make={required_make_line}")
@@ -157,7 +150,7 @@ def main() -> int:
 
     required_doc_lines = (
         "## Release Verification Ownership",
-        "Native-host-verified means the maintainer host OS/arch already matches the release target OS/arch. macOS wrappers still add their versioned `-Dtarget=<triple>` so native archives retain the declared deployment target.",
+        "Native-host-verified means the maintainer host OS/arch already matches the release target OS/arch. Every release wrapper passes its full target triple, including macOS deployment versions and the Linux glibc baseline.",
         "Cross-built on the host SDK family means the maintainer host OS family matches but the CPU arch differs, so the artifact is still not native-host verification evidence even if it can reuse the same SDK family.",
         "Cross-target requiring external SDK/toolchains means the maintainer host OS family differs from the release target OS family, so the wrapper adds `-Dtarget=<triple>` and the artifact stays cross-built evidence until a matching host or target SDK/toolchain validates it.",
         f"Current validation host: `{host_label}`.",
@@ -172,7 +165,7 @@ def main() -> int:
         if line not in release_doc_text:
             failures.append(f"missing release verification doc line: {line}")
 
-    build_target_rows = re.findall(r'\.name = "([^"]+)", \.triple = "([^"]+)", \.arch = \.([^,]+), \.os = \.([^ }\n]+)', build_text)
+    build_target_rows = re.findall(r'\.name = "([^"]+)", \.triple = "([^"]+)", \.arch = \.([^,]+), \.os = \.([^, }\n]+)', build_text)
     if build_target_rows:
         normalized = tuple((name, triple, os_name, arch) for name, triple, arch, os_name in build_target_rows)
         expected = tuple((name, triple, os_name, arch) for name, triple, os_name, arch in EXPECTED_CROSS_TARGETS)
