@@ -1,0 +1,56 @@
+.markdown-workspace,
+.markdown-preview {
+  min-width: 0;
+}
+
+.markdown-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.markdown-media {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+  max-height: 19rem;
+  overflow: auto;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.markdown-media button {
+  min-width: 0;
+  margin: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.markdown-media img {
+  display: block;
+  width: 100%;
+  height: 4.5rem;
+  margin-bottom: 0.45rem;
+  border-radius: 0.25rem;
+  object-fit: cover;
+}
+
+.markdown-editor-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.markdown-preview {
+  max-height: 390px;
+  overflow: auto;
+  padding: 1rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+}
+
+@media (max-width: 900px) {
+  .markdown-editor-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

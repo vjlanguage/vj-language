@@ -1,3 +1,4 @@
+import { narrowMediaImage, narrowMediaQuery, styledMediaImage } from "./mediaImages";
 import type { ReactElement } from "react";
 
 const allowedTags = new Set([
@@ -25,8 +26,12 @@ function safeUrl(value: string, kind: "href" | "src") {
     if (normalized.startsWith("http://") || normalized.startsWith("https://") || normalized.startsWith("mailto:") || normalized.startsWith("/") || normalized.startsWith("#")) return value;
     return null;
   }
-  if (normalized.startsWith("http://") || normalized.startsWith("https://") || normalized.startsWith("/media/uploads/") || normalized.startsWith("#")) return value;
+  if (normalized.startsWith("http://") || normalized.startsWith("https://") || isUploadedMediaPath(normalized) || normalized.startsWith("#")) return value;
   return null;
+}
+
+export function isUploadedMediaPath(path: string): boolean {
+  return path.startsWith("/media/uploads/") || path.startsWith("/media/oss/");
 }
 
 function sanitizeElement(element: Element) {
@@ -54,17 +59,37 @@ function sanitizeElement(element: Element) {
   if (tagName === "img") {
     element.setAttribute("loading", "lazy");
     element.setAttribute("decoding", "async");
+    const src = element.getAttribute("src");
+    const narrow = src && narrowMediaImage(src);
+    if (src && narrow) {
+      element.setAttribute("src", styledMediaImage(src, "article"));
+    }
+    if (narrow && element.parentElement?.tagName !== "PICTURE") {
+      const picture = document.createElement("picture");
+      const source = document.createElement("source");
+      source.media = narrowMediaQuery;
+      source.srcset = narrow;
+      element.replaceWith(picture);
+      picture.append(source, element);
+    }
   }
 }
 
-export function sanitizeTrustedHtml(html: string) {
+export function sanitizeTrustedHtml(html: string, openLinksInNewTab = false) {
   if (typeof document === "undefined") return "";
   const template = document.createElement("template");
   template.innerHTML = html;
   for (const element of Array.from(template.content.querySelectorAll("*"))) sanitizeElement(element);
+  if (openLinksInNewTab) {
+    for (const link of template.content.querySelectorAll("a[href]")) {
+      if (link.getAttribute("href")?.startsWith("#")) continue;
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
+    }
+  }
   return template.innerHTML;
 }
 
-export function SafeHtml({ html, className }: { html: string; className?: string }): ReactElement {
-  return <div className={className} dangerouslySetInnerHTML={{ __html: sanitizeTrustedHtml(html) }} />;
+export function SafeHtml({ html, className, openLinksInNewTab }: { html: string; className?: string; openLinksInNewTab?: boolean }): ReactElement {
+  return <div className={className} dangerouslySetInnerHTML={{ __html: sanitizeTrustedHtml(html, openLinksInNewTab) }} />;
 }

@@ -35,11 +35,14 @@ export interface Post {
   cover_storage_path: string;
   cover_alt_text: string;
   cover_mime_type: string;
+  cover_caption: string;
   updated_at: string;
   body_html: string;
   created_at: string;
   cover_original_name: string;
   cover_size_bytes: string;
+  seo_title: string;
+  seo_description: string;
   categories: TaxonomyItem[];
   tags: TaxonomyItem[];
 }
@@ -57,6 +60,7 @@ export interface Page {
   cover_storage_path: string;
   cover_alt_text: string;
   cover_mime_type: string;
+  cover_caption: string;
   seo_title: string;
   seo_description: string;
   created_at: string;
@@ -111,6 +115,31 @@ export interface ArchivePost {
 
 export interface ArchiveIndexPayload {
   items: ArchivePeriod[];
+}
+
+export interface TaxonomyDirectoryPayload {
+  items: TaxonomyItem[];
+  page: string;
+  page_size: string;
+  total_items: string;
+  total_pages: string;
+}
+
+export interface TaxonomyPostsPayload {
+  term: TaxonomyItem;
+  items: ArchivePost[];
+  page: string;
+  page_size: string;
+  total_items: string;
+  total_pages: string;
+}
+
+export interface ArchiveDirectoryPayload {
+  items: ArchivePeriod[];
+  page: string;
+  page_size: string;
+  total_items: string;
+  total_pages: string;
 }
 
 export interface ArchivePayload {

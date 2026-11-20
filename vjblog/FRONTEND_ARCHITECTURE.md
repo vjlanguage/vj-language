@@ -31,19 +31,23 @@ presentation, and the rich-text display allowlist. The VJ HTTP layer owns SQLite
 content visibility, authorization, media policy, Markdown rendering/storage,
 and migrations.
 
-The client sends `Authorization: Bearer` access tokens and omits cookie
-credentials. A Web Worker holds the short-lived access token and rotating
-opaque refresh token; neither token is written to cookies, localStorage,
-sessionStorage, URLs, or ordinary React state.
+Protected resource calls send `Authorization: Bearer` using a short-lived
+access token held in a Web Worker. In the same-origin deployment, a Secure,
+HttpOnly refresh cookie scoped to `/api/auth` restores the session after
+reload. Preserve the public Host header when proxying requests. In
+separate-origin deployments the Worker holds both tokens in memory for the
+lifetime of the page. See the [authentication contract](API_CONTRACT.md#authentication-contract-apiauth).
 
 ## Development
 
 ```bash
-npm --prefix vjblog run build:api
-make vjblog-native-full
+npm --prefix vjblog/client ci
+make vjblog-dev
 ```
 
-The launcher starts the API on port `3101` and Vite on port `5173`. Set
+The launcher builds the native API, prepares the development database, and
+starts the API on port `3101`, the scheduled publication worker, and Vite on
+port `5173`. Set
 `VJBLOG_PORT`, `VJBLOG_CLIENT_PORT`, `VJBLOG_ROOT`, or `VJBLOG_API_URL` to
 override local defaults.
 

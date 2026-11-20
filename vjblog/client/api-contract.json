@@ -18,16 +18,16 @@
     },
     "Post": {
       "type": "object",
-      "required": ["id", "slug", "title", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "updated_at", "body_html", "created_at", "cover_original_name", "cover_size_bytes", "categories", "tags"],
+      "required": ["id", "slug", "title", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "cover_caption", "updated_at", "body_html", "created_at", "cover_original_name", "cover_size_bytes", "seo_title", "seo_description", "categories", "tags"],
       "properties": {
-        "id": { "type": "string" }, "slug": { "type": "string" }, "title": { "type": "string" }, "excerpt": { "type": "string" }, "published_at": { "type": "string" }, "author_username": { "type": "string" }, "author_display_name": { "type": "string" }, "cover_media_id": { "type": "string" }, "cover_storage_path": { "type": "string" }, "cover_alt_text": { "type": "string" }, "cover_mime_type": { "type": "string" }, "updated_at": { "type": "string" }, "body_html": { "type": "string" }, "created_at": { "type": "string" }, "cover_original_name": { "type": "string" }, "cover_size_bytes": { "type": "string" }, "categories": { "type": "array", "items": { "$ref": "#/schemas/TaxonomyItem" } }, "tags": { "type": "array", "items": { "$ref": "#/schemas/TaxonomyItem" } }
+        "id": { "type": "string" }, "slug": { "type": "string" }, "title": { "type": "string" }, "excerpt": { "type": "string" }, "published_at": { "type": "string" }, "author_username": { "type": "string" }, "author_display_name": { "type": "string" }, "cover_media_id": { "type": "string" }, "cover_storage_path": { "type": "string" }, "cover_alt_text": { "type": "string" }, "cover_mime_type": { "type": "string" }, "cover_caption": { "type": "string" }, "updated_at": { "type": "string" }, "body_html": { "type": "string" }, "created_at": { "type": "string" }, "cover_original_name": { "type": "string" }, "cover_size_bytes": { "type": "string" }, "seo_title": { "type": "string" }, "seo_description": { "type": "string" }, "categories": { "type": "array", "items": { "$ref": "#/schemas/TaxonomyItem" } }, "tags": { "type": "array", "items": { "$ref": "#/schemas/TaxonomyItem" } }
       }
     },
     "Page": {
       "type": "object",
-      "required": ["id", "title", "slug", "excerpt", "body_html", "show_in_nav", "nav_order", "nav_label", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "seo_title", "seo_description", "created_at", "updated_at"],
+      "required": ["id", "title", "slug", "excerpt", "body_html", "show_in_nav", "nav_order", "nav_label", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "cover_caption", "seo_title", "seo_description", "created_at", "updated_at"],
       "properties": {
-        "id": { "type": "string" }, "title": { "type": "string" }, "slug": { "type": "string" }, "excerpt": { "type": "string" }, "body_html": { "type": "string" }, "show_in_nav": { "type": "string" }, "nav_order": { "type": "string" }, "nav_label": { "type": "string" }, "cover_media_id": { "type": "string" }, "cover_storage_path": { "type": "string" }, "cover_alt_text": { "type": "string" }, "cover_mime_type": { "type": "string" }, "seo_title": { "type": "string" }, "seo_description": { "type": "string" }, "created_at": { "type": "string" }, "updated_at": { "type": "string" }
+        "id": { "type": "string" }, "title": { "type": "string" }, "slug": { "type": "string" }, "excerpt": { "type": "string" }, "body_html": { "type": "string" }, "show_in_nav": { "type": "string" }, "nav_order": { "type": "string" }, "nav_label": { "type": "string" }, "cover_media_id": { "type": "string" }, "cover_storage_path": { "type": "string" }, "cover_alt_text": { "type": "string" }, "cover_mime_type": { "type": "string" }, "cover_caption": { "type": "string" }, "seo_title": { "type": "string" }, "seo_description": { "type": "string" }, "created_at": { "type": "string" }, "updated_at": { "type": "string" }
       }
     },
     "PostsPayload": {
@@ -57,6 +57,21 @@
       "type": "object",
       "required": ["items"],
       "properties": { "items": { "type": "array", "items": { "$ref": "#/schemas/ArchivePeriod" } } }
+    },
+    "TaxonomyDirectoryPayload": {
+      "type": "object",
+      "required": ["items", "page", "page_size", "total_items", "total_pages"],
+      "properties": { "items": { "type": "array", "items": { "$ref": "#/schemas/TaxonomyItem" } }, "page": { "type": "string" }, "page_size": { "type": "string" }, "total_items": { "type": "string" }, "total_pages": { "type": "string" } }
+    },
+    "TaxonomyPostsPayload": {
+      "type": "object",
+      "required": ["term", "items", "page", "page_size", "total_items", "total_pages"],
+      "properties": { "term": { "$ref": "#/schemas/TaxonomyItem" }, "items": { "type": "array", "items": { "$ref": "#/schemas/ArchivePost" } }, "page": { "type": "string" }, "page_size": { "type": "string" }, "total_items": { "type": "string" }, "total_pages": { "type": "string" } }
+    },
+    "ArchiveDirectoryPayload": {
+      "type": "object",
+      "required": ["items", "page", "page_size", "total_items", "total_pages"],
+      "properties": { "items": { "type": "array", "items": { "$ref": "#/schemas/ArchivePeriod" } }, "page": { "type": "string" }, "page_size": { "type": "string" }, "total_items": { "type": "string" }, "total_pages": { "type": "string" } }
     },
     "ArchivePayload": {
       "type": "object",

@@ -1,7 +1,11 @@
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
-import { extname, join, normalize, relative, resolve } from "node:path";
-import { createServer } from "node:http";
+import { readFile, stat } from "node:fs/promises";
+import { extname, join, relative, resolve } from "node:path";
+import { createServer, request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { pipeline } from "node:stream/promises";
+import { serveUpload } from "./serve-upload.mjs";
+import { articleRoute, discoveryPaths, getPublicMetadata, hasPublicMetadata, legacyRedirectTarget, publicOrigin, withArticleMetadata } from "./public-ingress.mjs";
 import { loadPackageEnv } from "../../scripts/env-file.mjs";
 
 const packageRoot = resolve(import.meta.dirname, "../..");
@@ -9,6 +13,10 @@ loadPackageEnv(packageRoot);
 
 const clientRoot = resolve(process.env.VJBLOG_CLIENT_DIST ?? "dist");
 const apiOrigin = process.env.VJBLOG_API_URL ?? "http://127.0.0.1:3101";
+const dataRoot = process.env.VJBLOG_ROOT;
+const ossOrigin = process.env.VJBLOG_OSS_WORKER_URL ||
+  (process.env.VJBLOG_OSS_BUCKET?.trim() ? `http://127.0.0.1:${process.env.VJBLOG_OSS_PORT || 3102}` : undefined);
+const canonicalOrigin = publicOrigin(process.env);
 const port = Number(process.env.VJBLOG_CLIENT_PORT ?? 4173);
 
 const contentTypes = {
@@ -21,35 +29,21 @@ const contentTypes = {
 };
 
 function isApiPath(pathname) {
-  return pathname === "/health" || pathname === "/api" || pathname.startsWith("/api/");
+  return pathname === "/health" || pathname === "/api" || pathname.startsWith("/api/") || discoveryPaths.test(pathname);
 }
 
-function copyResponseHeaders(upstream, response) {
-  const setCookies = typeof upstream.headers.getSetCookie === "function"
-    ? upstream.headers.getSetCookie()
-    : [];
-  for (const [name, value] of upstream.headers) {
-    if (name.toLowerCase() !== "set-cookie") response.setHeader(name, value);
-  }
-  if (setCookies.length > 0) response.setHeader("set-cookie", setCookies);
-}
-
-async function proxyApi(request, response) {
-  const target = new URL(request.url, apiOrigin);
-  const headers = new Headers(request.headers);
-  headers.delete("host");
-  headers.delete("connection");
-  const body = ["GET", "HEAD"].includes(request.method ?? "GET")
-    ? undefined
-    : request;
-  const upstream = await fetch(target, { method: request.method, headers, body, duplex: body ? "half" : undefined });
-  copyResponseHeaders(upstream, response);
-  response.writeHead(upstream.status, upstream.statusText);
-  if (request.method === "HEAD") {
-    response.end();
-    return;
-  }
-  response.end(Buffer.from(await upstream.arrayBuffer()));
+async function proxyRequest(request, response, origin) {
+  const target = new URL(request.url, origin);
+  const { connection, ...headers } = request.headers;
+  const send = target.protocol === "https:" ? httpsRequest : httpRequest;
+  const upstream = await new Promise((resolve, reject) => {
+    const outgoing = send(target, { method: request.method, headers }, resolve);
+    outgoing.on("error", reject);
+    request.pipe(outgoing);
+  });
+  const { connection: upstreamConnection, ...responseHeaders } = upstream.headers;
+  response.writeHead(upstream.statusCode ?? 502, responseHeaders);
+  await pipeline(upstream, response);
 }
 
 async function fileForPath(pathname) {
@@ -66,15 +60,32 @@ async function fileForPath(pathname) {
 }
 
 async function serveStatic(request, response) {
-  const pathname = new URL(request.url, "http://same-origin").pathname;
+  const url = new URL(request.url, "http://same-origin");
+  const { pathname } = url;
   let filename = await fileForPath(pathname);
-  if (!filename && !extname(pathname)) filename = await fileForPath("/index.html");
+  if (!filename && (request.method === "GET" || request.method === "HEAD")) {
+    const target = await legacyRedirectTarget(pathname, apiOrigin);
+    if (target) {
+      response.writeHead(301, { Location: target, "Cache-Control": "no-cache" }).end();
+      return;
+    }
+  }
+  if (!filename && (!extname(pathname) || articleRoute.test(pathname))) filename = await fileForPath("/index.html");
   if (!filename) {
     response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
     response.end("Not found");
     return;
   }
   response.setHeader("content-type", contentTypes[extname(filename)] ?? "application/octet-stream");
+  if ((request.method === "GET" || request.method === "HEAD") &&
+      filename === resolve(clientRoot, "index.html") && hasPublicMetadata(pathname)) {
+    const article = await getPublicMetadata(url, apiOrigin);
+    response.statusCode = article.status;
+    response.setHeader("Cache-Control", "no-cache");
+    if (request.method === "HEAD") response.end();
+    else response.end(withArticleMetadata(await readFile(filename, "utf8"), article, canonicalOrigin));
+    return;
+  }
   if (request.method === "HEAD") {
     response.end();
     return;
@@ -84,8 +95,12 @@ async function serveStatic(request, response) {
 
 const server = createServer(async (request, response) => {
   try {
-    if (isApiPath(new URL(request.url, "http://same-origin").pathname)) {
-      await proxyApi(request, response);
+    const pathname = new URL(request.url, "http://same-origin").pathname;
+    if (serveUpload(dataRoot, pathname, request, response)) return;
+    if (isApiPath(pathname)) {
+      await proxyRequest(request, response, apiOrigin);
+    } else if (ossOrigin && pathname.startsWith("/media/oss/")) {
+      await proxyRequest(request, response, ossOrigin);
     } else {
       await serveStatic(request, response);
     }

@@ -6,13 +6,36 @@ type WorkerRequest = {
   path?: string;
   method?: "POST" | "PATCH" | "DELETE";
   body?: unknown;
+  multipart?: [string, FormDataEntryValue][];
 };
 
 type WorkerError = { status: number; code: string; message: string };
+type TokenResponse = { access_token?: unknown; refresh_token?: unknown; user?: { id?: unknown } };
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? "";
+const browserAuth = new URL(apiBaseUrl || "/", self.location.href).origin === self.location.origin;
+const sessionEvents = browserAuth ? new BroadcastChannel("vjblog-browser-session") : null;
 let accessToken = "";
 let refreshToken = "";
+let refreshInFlight: Promise<TokenResponse> | null = null;
+let userId = "";
+let sessionVersion = 0;
+let requiresLogin = false;
+
+function endSession() {
+  sessionVersion += 1;
+  accessToken = "";
+  refreshToken = "";
+  userId = "";
+  requiresLogin = true;
+  self.postMessage({ type: "signedOut" });
+}
+
+sessionEvents?.addEventListener("message", (event: MessageEvent<{ type: string; userId?: string }>) => {
+  if (event.data.type === "signedOut" || (userId && event.data.type === "signedIn" && event.data.userId !== userId)) {
+    endSession();
+  }
+});
 
 function errorValue(status: number, payload: unknown, fallback: string): WorkerError {
   const body = payload as { error?: unknown; message?: unknown } | null;
@@ -23,104 +46,144 @@ function errorValue(status: number, payload: unknown, fallback: string): WorkerE
   };
 }
 
-async function readResponse(response: Response): Promise<unknown> {
-  try { return await response.json(); } catch { return null; }
-}
-
-async function fetchJson(path: string, init: RequestInit = {}): Promise<unknown> {
-  const response = await fetch(`${apiBaseUrl}${path}`, {
-    ...init,
-    credentials: "omit",
-    cache: "no-store",
-  });
-  const payload = await readResponse(response);
+async function fetchJson(path: string, init: RequestInit): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}${path}`, { credentials: "omit", cache: "no-store", ...init });
+  } catch {
+    throw errorValue(0, null, "The VJ Blog API is unavailable.");
+  }
+  const payload = await response.json().catch(() => null);
   if (!response.ok) throw errorValue(response.status, payload, `VJ Blog API returned ${response.status}`);
   return payload;
 }
 
-async function refreshAccess(): Promise<void> {
-  if (!refreshToken) throw errorValue(401, { error: "refresh_invalid", message: "Authentication required." }, "Authentication required.");
-  try {
-    const payload = await fetchJson("/api/auth/refresh", {
-      method: "POST",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: refreshToken }),
-    }) as { access_token?: unknown; refresh_token?: unknown };
-    if (typeof payload.access_token !== "string" || typeof payload.refresh_token !== "string") {
-      throw errorValue(503, null, "Authentication is temporarily unavailable.");
-    }
-    accessToken = payload.access_token;
-    refreshToken = payload.refresh_token;
-  } catch (reason) {
-    accessToken = "";
-    refreshToken = "";
-    throw reason;
+function authMutation(path: string, body: object): Promise<unknown> {
+  const headers: Record<string, string> = { Accept: "application/json", "Content-Type": "application/json" };
+  if (browserAuth) headers["X-VJBlog-Auth"] = "browser";
+  const send = () => fetchJson(path, {
+    method: "POST",
+    credentials: browserAuth ? "same-origin" : "omit",
+    headers,
+    body: JSON.stringify(body),
+  });
+  if (browserAuth) return navigator.locks.request("vjblog-refresh-cookie", send);
+  return send();
+}
+
+function receiveTokens(payload: TokenResponse): void {
+  if (typeof payload?.access_token !== "string" || typeof payload.user?.id !== "string" || (!browserAuth && typeof payload.refresh_token !== "string")) {
+    throw errorValue(503, null, "Authentication is temporarily unavailable.");
   }
+  accessToken = payload.access_token;
+  userId = payload.user.id;
+  if (typeof payload.refresh_token === "string") refreshToken = payload.refresh_token;
+}
+
+function sessionChanged(): WorkerError {
+  return errorValue(401, { error: "session_changed" }, "The browser session changed. Sign in again.");
+}
+
+function refreshAccess(): Promise<TokenResponse> {
+  if (requiresLogin || (!browserAuth && !refreshToken)) return Promise.reject(sessionChanged());
+  const version = sessionVersion;
+  const expectedUser = userId;
+  refreshInFlight ??= authMutation(browserAuth ? "/api/auth/restore" : "/api/auth/refresh", browserAuth ? { expected_user_id: expectedUser } : { refresh_token: refreshToken })
+    .then((response) => {
+      if (version !== sessionVersion) throw sessionChanged();
+      const payload = response as TokenResponse;
+      if (expectedUser && payload?.user?.id !== expectedUser) throw sessionChanged();
+      receiveTokens(payload);
+      return payload;
+    })
+    .catch((failure: WorkerError) => {
+      if (version === sessionVersion && failure.code === "session_changed") endSession();
+      throw failure;
+    })
+    .finally(() => { refreshInFlight = null; });
+  return refreshInFlight;
 }
 
 async function authorizedFetch(path: string, method = "GET", body?: unknown): Promise<unknown> {
+  const version = sessionVersion;
   if (!accessToken) await refreshAccess();
-  const init: RequestInit = {
+  if (version !== sessionVersion) throw sessionChanged();
+  const sentToken = accessToken;
+  const multipart = body instanceof FormData;
+  const send = (token: string) => fetchJson(path, {
     method,
-    headers: { Accept: "application/json", ...(body === undefined || body instanceof FormData ? {} : { "Content-Type": "application/json" }), Authorization: `Bearer ${accessToken}` },
-    body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
-  };
+    headers: {
+      Accept: "application/json",
+      ...(body === undefined || multipart ? {} : { "Content-Type": "application/json" }),
+      Authorization: `Bearer ${token}`,
+    },
+    body: body === undefined ? undefined : multipart ? body : JSON.stringify(body),
+  });
   try {
-    const response = await fetch(`${apiBaseUrl}${path}`, { ...init, credentials: "omit", cache: "no-store" });
-    const payload = await readResponse(response);
-    if (response.ok) return payload;
-    if (response.status === 401 && (payload as { error?: unknown } | null)?.error === "access_expired") {
-      await refreshAccess();
-      const retry = await fetch(`${apiBaseUrl}${path}`, { ...init, headers: { ...init.headers, Authorization: `Bearer ${accessToken}` }, credentials: "omit", cache: "no-store" });
-      const retryPayload = await readResponse(retry);
-      if (retry.ok) return retryPayload;
-      throw errorValue(retry.status, retryPayload, `VJ Blog API returned ${retry.status}`);
-    }
-    throw errorValue(response.status, payload, `VJ Blog API returned ${response.status}`);
+    const result = await send(sentToken);
+    if (version !== sessionVersion) throw sessionChanged();
+    return result;
   } catch (reason) {
-    if (typeof reason === "object" && reason !== null && "status" in reason) throw reason;
-    throw errorValue(0, null, "The VJ Blog API is unavailable.");
+    const failure = reason as WorkerError;
+    if (version !== sessionVersion) throw sessionChanged();
+    if (failure.status !== 401 || failure.code !== "access_expired") throw reason;
+    if (!accessToken || accessToken === sentToken) await refreshAccess();
+    if (version !== sessionVersion) throw sessionChanged();
+    const result = await send(accessToken);
+    if (version !== sessionVersion) throw sessionChanged();
+    return result;
   }
 }
 
 async function handle(message: WorkerRequest): Promise<unknown> {
   if (message.type === "login") {
-    const payload = await fetchJson("/api/auth/login", {
-      method: "POST",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
-      body: JSON.stringify({ username: message.username ?? "", password: message.password ?? "" }),
-    }) as { access_token?: unknown; refresh_token?: unknown; user?: unknown };
-    if (typeof payload.access_token !== "string" || typeof payload.refresh_token !== "string") {
-      throw errorValue(503, null, "Authentication is temporarily unavailable.");
-    }
-    accessToken = payload.access_token;
-    refreshToken = payload.refresh_token;
+    const payload = await authMutation("/api/auth/login", {
+      username: message.username ?? "",
+      password: message.password ?? "",
+    }) as TokenResponse;
+    receiveTokens(payload);
+    sessionVersion += 1;
+    requiresLogin = false;
+    sessionEvents?.postMessage({ type: "signedIn", userId });
     return { authenticated: true, user: payload.user };
   }
   if (message.type === "session") {
-    if (!accessToken && !refreshToken) return { authenticated: false };
+    const version = sessionVersion;
     try {
-      return await authorizedFetch("/api/auth/session");
+      if (!accessToken) {
+        const payload = await refreshAccess();
+        return { authenticated: true, user: payload.user };
+      }
+      const payload = await authorizedFetch("/api/auth/session") as { user: unknown };
+      return { authenticated: true, user: payload.user };
     } catch (reason) {
-      const failure = reason as WorkerError;
-      if (failure.status === 401) {
+      if ((reason as WorkerError).status !== 401) throw reason;
+      if (version === sessionVersion) {
         accessToken = "";
         refreshToken = "";
-        return { authenticated: false };
       }
-      throw reason;
+      return { authenticated: false };
     }
   }
   if (message.type === "logout") {
-    try {
-      if (refreshToken) await fetchJson("/api/auth/logout", { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: refreshToken }) });
-    } finally {
-      accessToken = "";
-      refreshToken = "";
+    if (!requiresLogin && (browserAuth || refreshToken)) {
+      try {
+        await authMutation("/api/auth/logout", browserAuth ? { expected_user_id: userId } : { refresh_token: refreshToken });
+        sessionEvents?.postMessage({ type: "signedOut" });
+      } catch (reason) {
+        if ((reason as WorkerError).code !== "session_changed") throw reason;
+      }
     }
+    endSession();
     return { ok: true };
   }
-  return authorizedFetch(message.path ?? "", message.method ?? "GET", message.body);
+  let body = message.body;
+  if (message.multipart) {
+    const form = new FormData();
+    for (const [key, value] of message.multipart) form.append(key, value);
+    body = form;
+  }
+  return authorizedFetch(message.path ?? "", message.method ?? "GET", body);
 }
 
 self.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
