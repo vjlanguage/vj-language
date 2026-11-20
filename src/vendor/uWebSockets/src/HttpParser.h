@@ -409,12 +409,12 @@ private:
                 postPaddedBuffer += 2;
 
                 /* Trim trailing whitespace (SP, HTAB) */
-                while (headers->value.length() && headers->value.back() < 33) {
+                while (headers->value.length() && (headers->value.back() == ' ' || headers->value.back() == '\t')) {
                     headers->value.remove_suffix(1);
                 }
 
                 /* Trim initial whitespace (SP, HTAB) */
-                while (headers->value.length() && headers->value.front() < 33) {
+                while (headers->value.length() && (headers->value.front() == ' ' || headers->value.front() == '\t')) {
                     headers->value.remove_prefix(1);
                 }
                 

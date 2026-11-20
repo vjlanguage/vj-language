@@ -20,8 +20,8 @@ int main() {
 			std::cout << key << ": " << value << std::endl;
 		}
 
-        /* Since we did proper whitespace trimming this thing is there, but empty */
-        assert(httpRequest->getHeader("utf8").data());
+        /* Trim only HTTP whitespace, preserving bytes in the field value. */
+        assert(httpRequest->getHeader("utf8") == "\xd1\x82\xd0\xb5\xd1\x81\xd1\x82");
 
         /* Return ok */
         return s;
