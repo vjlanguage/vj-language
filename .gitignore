@@ -212,3 +212,30 @@ Desktop.ini
 # VJ binary feedback and semantic interface artifacts
 *.vjfb
 *.vjsi
+
+# Local VJBlog runtime database and compiled program output
+**/data/vjblog.db
+/vjblog/api.vjp
+/vjblog/api.vjp.manifest
+
+# Root-level diagnostic command captures
+/jitfix*.stdout
+/jitfix*.stderr
+/retry*.stdout
+/retry*.stderr
+
+# Local experiment metrics and storage-maintenance records.
+/docs/plan/metrics/
+/docs/completed/*cleanup-*.json
+/docs/completed/expired-experiments-*/
+/docs/completed/git-compression-*/
+/docs/completed/storage-*-reset-*.json
+/docs/completed/storage-reset-*.json
+/docs/completed/storage-*-cleanup-*.json
+/docs/completed/storage-final-reset-*/
+/docs/completed/storage-latest-compression-*.jsonl
+
+# Local release bundles and debugging notes
+/vj-v*-linux-aarch64.tar.gz
+/vj-v*-linux-x86_64.tar.gz
+/.planning/debug/p2-program-oom.md
