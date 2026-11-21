@@ -1,0 +1,15 @@
+[Unit]
+Description=Publish scheduled posts and reclaim VJ Blog OSS media
+
+[Service]
+Type=oneshot
+User=vjblog
+Group=vjblog
+UMask=0077
+RuntimeDirectory=vjblog-oss-worker
+RuntimeDirectoryMode=0700
+Environment=VJBLOG_OSS_SCRATCH_DIR=/run/vjblog-oss-worker
+WorkingDirectory=/opt/vjblog
+EnvironmentFile=/etc/vjblog/api.env
+Environment=VJBLOG_WORKER_INTERVAL_MS=0
+ExecStart=/opt/vjblog/vjblog worker

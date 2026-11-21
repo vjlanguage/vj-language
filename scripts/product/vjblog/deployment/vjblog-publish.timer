@@ -1,0 +1,9 @@
+[Unit]
+Description=Run VJ Blog publication and OSS cleanup
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target

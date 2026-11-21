@@ -1,0 +1,11 @@
+[Unit]
+Description=VJ Blog database migration
+
+[Service]
+Type=oneshot
+User=vjblog
+Group=vjblog
+UMask=0077
+WorkingDirectory=/opt/vjblog
+EnvironmentFile=/etc/vjblog/api.env
+ExecStart=/opt/vjblog/vjblog migrate

@@ -1,0 +1,24 @@
+[Unit]
+Description=VJ Blog
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vjblog
+Group=vjblog
+UMask=0077
+RuntimeDirectory=vjblog-oss-api
+RuntimeDirectoryMode=0700
+Environment=VJBLOG_OSS_SCRATCH_DIR=/run/vjblog-oss-api
+WorkingDirectory=/opt/vjblog
+EnvironmentFile=/etc/vjblog/api.env
+Environment=VJBLOG_HOST=127.0.0.1
+Environment=VJBLOG_PORT=3101
+Environment=VJBLOG_CLIENT_DIST=/opt/vjblog/client/dist
+Environment=VJBLOG_OSS_IMAGE_STYLES_FILE=/opt/vjblog/config/oss-image-styles.json
+ExecStart=/opt/vjblog/runtime/bin/vj-run --no-env /opt/vjblog/.vjbuild/api.vjp
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
