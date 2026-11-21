@@ -1343,23 +1343,10 @@ This lane only closes the explicit zero-exception list itself; documented auxili
 
 ## Historical Stage 9 Canonical Non-Release Tool Entrypoint Boundary Proof
 
-**Historical snapshot only.** This preserved Stage 9 driver-ownership proof
-does not define the current portable-release payload. The current bundle
-contains `vj`, `vjc`, `vjbuild`, `vjfmt`, and `vjdoc`; only `vjpm` and test-only
-entrypoints remain outside that payload. Use the release-artifact layout and
-the current portable-release plans above for present release decisions.
-
-Use this section as the single owner for the Stage 9 product child `verify documented non-release tool entrypoints are still intentionally outside the release-line exception list`.
-
-The canonical closure proof for that child is `make check-release-final-candidate-non-release-tool-entrypoints`.
-
-That aggregate lane must rerun `make check-release-aux-tools`, `make check-release-install-binary-inventory`, and `make check-release-aux-tools-stage9-disposition` so the documented non-release tool entrypoints, shipped-bundle exclusion, public-install boundary, and Stage 9 source/dev-only classification all stay on the same current final-candidate story instead of drifting into implied release-line exceptions.
-
-Documented non-release tool entrypoints are exactly `src/tools/vjc.cpp`, `src/tools/vjbuild.cpp`, `src/tools/vjfmt.cpp`, `src/package/vjpm.cpp`, `src/docgen/docgen_main.cpp`, and `src/tools/test_runner.cpp`; they remain dedicated auxiliary/test entrypoints rather than shipped `vj` / `release-*` driver exceptions.
-
-Run `make check-release-final-candidate-non-release-tool-entrypoints` after editing `docs/project/RELEASE.md`, `docs/CONTRIBUTING.md`, `build.zig`, `src/tools/vjc.cpp`, `src/tools/vjbuild.cpp`, `src/tools/vjfmt.cpp`, `src/package/vjpm.cpp`, `src/docgen/docgen_main.cpp`, `src/tools/test_runner.cpp`, `Makefile`, or contributor-facing wording about non-release tool entrypoints so this final-candidate boundary stays executable.
-
-This lane closes the documented non-release tool entrypoint boundary itself; the explicit zero-exception shipped release-line list above remains the separate closure proof for shipped `vj` / `release-*` behavior.
+The [VJ executable inventory](../design/vj-executable-ownership-2026-11-21.md)
+defines the active compiler, developer tool, and deployment runner targets.
+`make check-release-final-candidate-non-release-tool-entrypoints` runs the
+developer tool release-boundary and public executable inventory checks.
 
 ## Canonical Final-Candidate CLI Driver Truth Proof
 
@@ -3980,12 +3967,11 @@ At Stage 9, treat the shipped artifact bundle structure as fixed and repeatable 
 
 The aggregate repeatability lane is `make check-release-artifact-bundle-repeatability`.
 
-That aggregate lane must keep these four focused checks green together before the GA gate may treat bundle structure repeatability as closed:
+That aggregate lane must keep these three focused checks green together before the GA gate may treat bundle structure repeatability as closed:
 
 - `make check-release-install-binary-inventory`
 - `make check-release-bundle-layout`
-- `make check-release-aux-tools-public-install-contract`
-- `make check-release-aux-tools-stage9-disposition`
+- `make check-release-aux-tools`
 
 Treat this section together with `Public Install Binary Inventory`, `Release Artifact Layout`, `Auxiliary Tool Public Install Contract`, and `Auxiliary Tool Stage 9 Distribution Decision` as the canonical owner for the Stage 9 bundle repeatability claim.
 
@@ -4042,9 +4028,6 @@ The aggregate artifact-contract lane is `make check-release-artifact-contract`.
 That aggregate lane must keep these focused checks green together before the Stage 9 product queue may treat the release-artifact-and-checksum child as closed:
 
 - `make check-release-artifact-layout`
-- `make check-release-install-binary-inventory`
-- `make check-release-aux-tools-public-install-contract`
-- `make check-release-aux-tools-stage9-disposition`
 - `make check-release-artifact-bundle-repeatability`
 - `make check-release-archive-naming`
 - `make check-release-checksum-manifest`
@@ -4059,7 +4042,7 @@ At Stage 9, no auxiliary tool is part of the supported public install contract.
 
 Public install/discovery claims stop at the shipped `vj` or `vj.exe` bundle path; do not tell users to expect `vjc`, `vjpm`, `vjbuild`, `vjfmt`, `vjdoc`, or the test runner on PATH, inside unpacked target bundles, or inside any supported public install flow.
 
-Those auxiliary tools remain maintainer/developer-only surfaces on the separate repo-backed install lane (`zig build -Dinstall_aux_tools=true` and `make release-aux-tools-validate`), which is not a public install contract and does not widen the supported Stage 9 user-facing install/discovery promise.
+Developer tools are installed through the repository with `make aux-tools`. See [VJ executable ownership](../design/vj-executable-ownership-2026-11-21.md) for the current build targets.
 
 If a future change promotes any auxiliary tool into the public install contract, close that tool's shipped-artifact, install-location, discovery, upgrade, uninstall, and verification rules in the same change before claiming public support.
 
@@ -4067,27 +4050,14 @@ Run `make check-release-aux-tools-public-install-contract` after editing this se
 
 ## Auxiliary Tool Default Install Location And Discovery
 
-At Stage 9, the opt-in maintainer/developer auxiliary-tool lane installs `vjc`, `vjpm`, `vjbuild`, `vjfmt`, and `vjdoc` into `$VJ_ARTIFACT_ROOT/bin/` on the current native maintainer machine.
-
-The canonical discovery mechanism for that lane is direct execution by explicit path from the repository root (`$VJ_ARTIFACT_ROOT/bin/vjpm`, `$VJ_ARTIFACT_ROOT/bin/vjc`, `$VJ_ARTIFACT_ROOT/bin/vjbuild`, `$VJ_ARTIFACT_ROOT/bin/vjfmt`, and `$VJ_ARTIFACT_ROOT/bin/vjdoc`), not PATH mutation and not public bundle discovery.
-
-Treat temporary PATH exports for those tools as maintainer convenience only; they are not part of the Stage 9 supported install/discovery contract and must not replace the explicit `$VJ_ARTIFACT_ROOT/bin/` proof path in docs or validation.
-
-If a future change moves any auxiliary tool out of `$VJ_ARTIFACT_ROOT/bin/` or changes its discovery mechanism, update `build.zig`, `scripts/build/tooling/release_aux_tools_validate.sh`, this section, and the focused checker in the same change before claiming that new contract.
-
-Run `make check-release-aux-tools-default-location` after editing this section, `build.zig`, or `scripts/build/tooling/release_aux_tools_validate.sh` so the Stage 9 auxiliary-tool location/discovery contract stays executable.
+`make aux-tools` builds `vjfmt`, `vjpm`, `vjls`, and `vjdoc` for the
+host and installs them in the guarded build's `$VJ_ARTIFACT_ROOT/bin/`.
+Use that directory to invoke the tools explicitly.
 
 ## Auxiliary Tool Install And Discovery Closure Lane
 
-Use this section as the single release-governance owner for the Stage 9 product parent `Decide where auxiliary tools (`vjc`, `vjbuild`, `vjpm`, `vjfmt`, `vjdoc`) are installed and how users discover them`.
-
-The canonical closure proof for that parent is `make check-release-aux-tools-install-discovery`.
-
-That aggregate lane must rerun `make check-release-aux-tools-public-install-contract` and `make check-release-aux-tools-default-location` together so the current Stage 9 auxiliary-tool install/discovery story keeps one maintained contract: no auxiliary tool is part of the public install surface, and every intentionally excluded auxiliary tool still installs only to `$VJ_ARTIFACT_ROOT/bin/` and is proven there by direct-path discovery on the maintainer lane instead of through shipped bundles, PATH assumptions, or public release claims.
-
-Treat `Auxiliary Tool Public Install Contract` and `Auxiliary Tool Default Install Location And Discovery` as downstream focused owners for the two child lanes. This aggregate lane closes only the exact Stage 9 product parent about where auxiliary tools are installed and how they are discovered.
-
-Run `make check-release-aux-tools-install-discovery` after editing these sections, `build.zig`, `scripts/build/tooling/release_aux_tools_validate.sh`, or contributor-facing claims about auxiliary-tool install/discovery boundaries.
+`make check-release-aux-tool-discoverability` checks the release boundary and
+builds the current developer tools before checking their installed versions.
 
 ## Canonical Public Install/Upgrade/Version/Changelog Workflow Proof
 
@@ -4103,60 +4073,23 @@ Run `make check-release-public-install-upgrade-version-changelog` after editing 
 
 ## Auxiliary Tool Release-Bundle Policy
 
-Stage 9 target-specific release bundles intentionally exclude auxiliary tool binaries.
+General VJ target bundles ship the canonical `vj` or `vj.exe` CLI with the
+documented runtime assets and metadata. The developer tools are installed
+through the repository build. The standalone Linux `vj-run` is a separate
+target for checked-program deployments such as VJ Blog.
 
-Published `vj-<version>-<target>` archives and the underlying `zig-out/<target>/` release outputs ship only the canonical `vj` or `vj.exe` release-line executable, plus the already-documented bundle-root docs and metadata files.
-
-Do not add `vjc`, `vjpm`, `vjbuild`, `vjfmt`, `vjdoc`, or the test runner to `install-vj-release`, any `release-*` wrapper, any published `vj-<version>-<target>` archive, or any target bundle root.
-
-`zig build -Dinstall_aux_tools=true` remains an opt-in maintainer/developer install lane for dedicated tool entrypoints outside the release line; it is not release-bundle evidence and does not widen the GA shipped-bundle contract.
-
-This section fixes only the Stage 9 bundle-inclusion decision. The separate public install/discovery contract for auxiliary tools remains tracked under `docs/stages/stage9-product-release-todo.md`.
-
-Run `make check-release-aux-tools` after editing this section, `build.zig`, or contributor-facing release-bundle claims so the auxiliary-tool boundary stays explicit.
+Run `make check-release-aux-tools` after changing developer tool installation
+or target release wiring.
 
 ## Auxiliary Tool Maintainer Install And Proof Lane
 
-Use `make release-aux-tools-validate` as the canonical maintainer/developer Stage 9 install/proof lane for auxiliary tools that are intentionally excluded from shipped `release-*` bundles.
-
-This lane is intentionally separate from release-bundle evidence: it proves only that the opt-in auxiliary-tool install path still builds and exposes the dedicated tool entrypoints under `$VJ_ARTIFACT_ROOT/bin/` on the current maintainer machine.
-
-The exact command order is:
-
-1. `make check-release-aux-tools`, `make check-release-aux-tools-install-lane`, and `make check-release-aux-tools-default-location` to keep the bundle-exclusion contract, maintainer-path discovery rule, and this maintainer-only install lane executable before any tool-install claim is made.
-2. `zig build -Dinstall_aux_tools=true` to install the opt-in auxiliary-tool set into the default native output lane.
-3. Verify `$VJ_ARTIFACT_ROOT/bin/vj`, `$VJ_ARTIFACT_ROOT/bin/vjpm`, `$VJ_ARTIFACT_ROOT/bin/vjc`, `$VJ_ARTIFACT_ROOT/bin/vjbuild`, `$VJ_ARTIFACT_ROOT/bin/vjfmt`, and `$VJ_ARTIFACT_ROOT/bin/vjdoc` exist, while `$VJ_ARTIFACT_ROOT/bin/test_runner` and `$VJ_ARTIFACT_ROOT/bin/test_test_runner` remain absent from this install lane.
-4. `$VJ_ARTIFACT_ROOT/bin/vjpm --version`.
-5. `$VJ_ARTIFACT_ROOT/bin/vjc --help`.
-6. `$VJ_ARTIFACT_ROOT/bin/vjbuild --version`.
-7. `$VJ_ARTIFACT_ROOT/bin/vjfmt --help`.
-8. `$VJ_ARTIFACT_ROOT/bin/vjdoc --version`.
-
-Treat `scripts/build/tooling/release_aux_tools_validate.sh` plus `make release-aux-tools-validate` as the canonical owner for this maintainer/developer auxiliary-tool proof sequence; if the lane changes, update that script, this section, and the focused checker in the same change.
-
-Run `make check-release-aux-tools-install-lane` after editing this section, `scripts/build/tooling/release_aux_tools_validate.sh`, the auxiliary-tool install/proof order, or the `make release-aux-tools-validate` entrypoint so the maintainer-facing lane stays exact.
+Run `make release-aux-tools-validate` to build the developer tools and compare
+their installed versions with the VJ release tag.
 
 ## Auxiliary Tool Discoverability Closure Lane
 
-At Stage 9, treat `auxiliary tool discoverability is documented` as closed only when one focused proof lane keeps the public auxiliary-tool install/discovery exclusion, the no-separate-artifact decision, the maintainer-only default install/discovery rule, the maintainer install/proof lane, and the dedicated `vjc` / `vjpm` / `vjbuild` / `vjfmt` / `vjdoc` proof commands green together.
-
-The aggregate auxiliary-tool discoverability lane is `make check-release-aux-tool-discoverability`.
-
-That aggregate lane must keep these focused checks green together before the Stage 9 product queue may treat auxiliary-tool discoverability as closed:
-
-- `make check-release-aux-tools-public-install-contract`
-- `make check-release-aux-tools-stage9-disposition`
-- `make check-release-aux-tools-default-location`
-- `make check-release-aux-tools-install-lane`
-- `make check-release-vjc-tool-contract`
-- `make check-release-vjpm-tool-contract`
-- `make check-release-vjbuild-tool-contract`
-- `make check-release-vjfmt-tool-contract`
-- `make check-release-vjdoc-tool-contract`
-
-Treat this section together with `Auxiliary Tool Public Install Contract`, `Auxiliary Tool Default Install Location And Discovery`, `Auxiliary Tool Maintainer Install And Proof Lane`, and `Auxiliary Tool Stage 9 Distribution Decision` as the canonical owner for the Stage 9 auxiliary-tool discoverability acceptance lane.
-
-Run `make check-release-aux-tool-discoverability` after editing auxiliary-tool install/discovery docs, `build.zig`, `scripts/build/tooling/release_aux_tools_validate.sh`, or contributor-facing claims about dedicated tool discovery/proof so the Stage 9 auxiliary-tool discoverability lane stays executable instead of depending on scattered child checks.
+Run `make check-release-aux-tool-discoverability` to check the release build
+wiring and the installed developer tools together.
 
 ## Auxiliary Tool Stage 9 Distribution Decision
 

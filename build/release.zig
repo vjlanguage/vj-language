@@ -93,6 +93,8 @@ pub fn addSteps(context: *const Context) void {
             // on the builder image and changes the artifact identity.
             release_cmd.addArg(b.fmt("-Dtarget={s}", .{ct.triple}));
             release_cmd.addArg(b.fmt("-Drelease_subpath={s}", .{ct.name}));
+            if (context.base.strip) |strip|
+                release_cmd.addArg(if (strip) "-Dstrip=true" else "-Dstrip=false");
             release_cmd.addArg("install-vj-release");
             release_cmd.setCwd(b.path("."));
             // Nested target builds must not inherit the outer build's Zig

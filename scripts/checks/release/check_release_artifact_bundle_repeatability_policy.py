@@ -18,11 +18,10 @@ REQUIRED_RELEASE_LINES: tuple[str, ...] = (
     "## Artifact Bundle Structure Repeatability",
     "At Stage 9, treat the shipped artifact bundle structure as fixed and repeatable only when one focused proof lane keeps the public-binary inventory, target-bundle layout, auxiliary-tool public-install boundary, and auxiliary-tool no-separate-artifact decision green together.",
     "The aggregate repeatability lane is `make check-release-artifact-bundle-repeatability`.",
-    "That aggregate lane must keep these four focused checks green together before the GA gate may treat bundle structure repeatability as closed:",
+    "That aggregate lane must keep these three focused checks green together before the GA gate may treat bundle structure repeatability as closed:",
     "- `make check-release-install-binary-inventory`",
     "- `make check-release-bundle-layout`",
-    "- `make check-release-aux-tools-public-install-contract`",
-    "- `make check-release-aux-tools-stage9-disposition`",
+    "- `make check-release-aux-tools`",
     "Treat this section together with `Public Install Binary Inventory`, `Release Artifact Layout`, `Auxiliary Tool Public Install Contract`, and `Auxiliary Tool Stage 9 Distribution Decision` as the canonical owner for the Stage 9 bundle repeatability claim.",
     "Run `make check-release-artifact-bundle-repeatability` after editing release bundle/install docs, `build.zig`, auxiliary-tool distribution claims, or the native release validation entrypoint so the Stage 9 artifact bundle repeatability lane stays executable instead of depending on scattered child checks.",
 )
@@ -37,8 +36,7 @@ REQUIRED_MAKE_LINES: tuple[str, ...] = (
     "\t@python3 scripts/checks/release/check_release_artifact_bundle_repeatability_policy.py",
     "\t@$(MAKE) check-release-install-binary-inventory",
     "\t@$(MAKE) check-release-bundle-layout",
-    "\t@$(MAKE) check-release-aux-tools-public-install-contract",
-    "\t@$(MAKE) check-release-aux-tools-stage9-disposition",
+    "\t@$(MAKE) check-release-aux-tools",
 )
 
 

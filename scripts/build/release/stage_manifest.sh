@@ -80,6 +80,7 @@ release_public_stdlib_files=(
     std/httpRouter.vj
     std/httpRouterTypes.vj
     std/httpTypes.vj
+    std/https.vj
     std/io.vj
     std/json.vj
     std/jsonValue.vj

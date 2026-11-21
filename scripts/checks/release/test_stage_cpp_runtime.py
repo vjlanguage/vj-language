@@ -128,7 +128,7 @@ Load command 2
                 with self.assertRaisesRegex(ValueError, "build configuration differs"):
                     runtime.check(destination)
 
-    def test_final_alias_uses_one_signed_image(self):
+    def test_stage_installs_one_signed_cli(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "source"
             destination = Path(temporary) / "stage"
@@ -149,8 +149,8 @@ Load command 2
                  patch.object(runtime, "image", return_value=runtime.Image((), (), None)), \
                  patch.object(runtime, "command", side_effect=simulate):
                 runtime.stage(root, destination, "component-runtime", "macos-aarch64", "installed")
-                self.assertEqual((destination / "bin/vj").read_bytes(),
-                                 (destination / "bin/vj-compiler").read_bytes())
+                self.assertEqual((destination / "bin/vj").read_bytes(), b"originalvj")
+                self.assertEqual([path.name for path in (destination / "bin").iterdir()], ["vj"])
                 runtime.check(destination)
                 os.mkfifo(destination / "undeclared.pipe")
                 with self.assertRaisesRegex(ValueError, "unsupported filesystem"):

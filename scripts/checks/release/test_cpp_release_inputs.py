@@ -44,7 +44,6 @@ class ReleaseInputTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'already exists'):
                     inputs.capture(mapping, [receipt])
                 (root / 'bin/vj').write_bytes(b'changed')
-                (root / 'bin/vj-compiler').write_bytes(b'changed')
                 with self.assertRaisesRegex(ValueError, 'bytes or declarations changed'):
                     inputs.load_map(mapping, ['macos-aarch64'])
 

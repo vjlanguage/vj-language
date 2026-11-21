@@ -30,10 +30,6 @@ REQUIRED_CONTRIBUTING_LINES: tuple[str, ...] = (
 REQUIRED_BUILD_LINES: tuple[object, ...] = (
     'default_canonical_release_cli_driver = "src/main.cpp"',
     'b.option(bool, "install_aux_tools",',
-    (
-        '"Install opt-in vjpm/vjc/vjbuild/vjfmt/vjdoc tool binaries on default zig build") orelse false;',
-        '"Install opt-in vjpm/vjc/vjbuild/vjfmt/vjdoc tool binaries on default zig build") orelse false,',
-    ),
     'const install_vj_release_step = b.step("install-vj-release",',
     ('.dest_sub_path = b.fmt("{s}/bin/{s}", .{ sub, vj_exe_name }),',
      'b.fmt("{s}/bin/{s}", .{ sub, command_name })'),

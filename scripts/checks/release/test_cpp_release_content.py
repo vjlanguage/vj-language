@@ -32,7 +32,7 @@ class ContentContractTest(unittest.TestCase):
                         files = contract["files"]
                         providers = [r for r in files if r["role"] == "compiler-provider"]
                         self.assertEqual(providers, [])
-                        self.assertEqual(len(files), 2 + len(content.STDLIB_FILES) + len(providers))
+                        self.assertEqual(len(files), 1 + len(content.STDLIB_FILES) + len(providers))
                         self.assertEqual(len({r["destination"] for r in files}), len(files))
                         with tempfile.TemporaryDirectory() as temporary:
                             root = Path(temporary)
@@ -47,9 +47,9 @@ class ContentContractTest(unittest.TestCase):
                   for p in (ROOT / "engine/stdlib").rglob("*.vj")}
         self.assertEqual(expected, actual)
 
-    def test_missing_extra_escape_permissions_and_cli_mismatch(self):
+    def test_missing_extra_escape_permissions(self):
         contract = content.content_contract("component-runtime", "macos-aarch64", "installed")
-        for failure in ("missing", "extra", "escape", "permissions", "cli-mismatch", "stdlib-link"):
+        for failure in ("missing", "extra", "escape", "permissions", "stdlib-link"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary) / "product"
                 self.fixture(root, contract)
@@ -64,8 +64,6 @@ class ContentContractTest(unittest.TestCase):
                     (root / "bin/vj-server").symlink_to(outside)
                 elif failure == "permissions":
                     (root / "bin/vj").chmod(0o600)
-                elif failure == "cli-mismatch":
-                    (root / "bin/vj-compiler").write_text("different CLI")
                 else:
                     (root / "cpp-runtime/stdlib/std/link.vj").symlink_to("db.vj")
                 with self.assertRaises((ValueError, OSError)):

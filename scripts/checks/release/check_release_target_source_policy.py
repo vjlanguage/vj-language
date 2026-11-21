@@ -28,8 +28,7 @@ REQUIRED_BUILD_SNIPPETS: tuple[object, ...] = (
     'const release_all_step = b.step(\n        "release-all",',
     'release_cmd.addArg(b.fmt("-Drelease_subpath={s}", .{ct.name}));',
     'release_cmd.addArg("install-vj-release");',
-    'if (options.install_on_default and',
-    '(context.base.install_aux_tools or context.base.release_subpath != null))',
+    'if (base.install_aux_tools and base.release_subpath == null)',
 )
 
 FORBIDDEN_MAIN_EXE_SNIPPETS: tuple[str, ...] = (

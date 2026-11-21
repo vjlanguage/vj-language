@@ -49,7 +49,7 @@ TARGETS = ("linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-aarch64")
 STDLIB_FILES = (
     "bytes.vj", "clock.vj", "crypto.vj", "cryptoTypes.vj", "datetime.vj",
     "db.vj", "dbTypes.vj", "env.vj", "fs.vj", "fsTypes.vj", "http.vj",
-    "httpRouter.vj", "httpRouterTypes.vj", "httpTypes.vj", "io.vj",
+    "httpRouter.vj", "httpRouterTypes.vj", "httpTypes.vj", "https.vj", "io.vj",
     "gc.vj", "json.vj", "jsonValue.vj", "markdown.vj", "result.vj", "string.vj", "task.vj", "url.vj",
 )
 
@@ -58,8 +58,8 @@ def content_contract(solution: str, target: str, layout: str) -> ContentContract
         raise ValueError("unsupported C++ solution or release target")
     if layout not in ("installed", "release"):
         raise ValueError("layout must be installed or release")
-    files: list[FileDeclaration] = [{"source": f"bin/{name}", "destination": f"bin/{name}",
-              "role": "executable"} for name in ("vj", "vj-compiler")]
+    files: list[FileDeclaration] = [{"source": "bin/vj", "destination": "bin/vj",
+                                    "role": "executable"}]
     files.extend({"source": f"cpp-runtime/stdlib/std/{name}",
                   "destination": f"cpp-runtime/stdlib/std/{name}", "role": "stdlib"}
                  for name in STDLIB_FILES)
@@ -85,10 +85,6 @@ def inspect_content(root: Union[str, Path], contract: ContentContract) -> Conten
                 digest.update(block)
         observed.append({**record, "bytes": source.stat().st_size,
                          "sha256": digest.hexdigest()})
-    executables = {record["source"]: record["sha256"] for record in observed
-                   if record["role"] == "executable"}
-    if executables["bin/vj"] != executables["bin/vj-compiler"]:
-        raise ValueError("vj and vj-compiler must install the same selected CLI image")
     stdlib = root / "cpp-runtime/stdlib"
     actual = set()
     for path in stdlib.rglob("*"):

@@ -117,7 +117,6 @@ policy_checks=(
     "check-release-shipped-artifact-smoke"
     "check-release-install-modes"
     "check-release-install-binary-inventory"
-    "check-release-aux-tools-public-install-contract"
     "check-release-unpack-and-run"
     "check-release-ga-naming-scope"
     "check-release-package-manager-install"

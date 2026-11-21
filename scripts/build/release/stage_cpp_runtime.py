@@ -245,14 +245,10 @@ def stage(root: Path, destination: Path, solution: str,
                 edits.extend(["-delete_rpath", rpath])
             if len(edits) > 1:
                 command([*edits, str(output)])
-            signing_identity = "org.vj.cpp.compiler" if path in ("bin/vj", "bin/vj-compiler") else "org.vj.cpp." + output.name
+            signing_identity = "org.vj.cpp.compiler" if path == "bin/vj" else "org.vj.cpp." + output.name
             command(["/usr/bin/codesign", "--force", "--sign", "-",
                      "--identifier", signing_identity, str(output)])
             command(["/usr/bin/codesign", "--verify", "--strict", str(output)])
-        # Both commands install one CLI image. Independent signing can produce
-        # different signature bytes, so publish the finalized compiler image
-        # under both command names, just as the build owner does.
-        shutil.copy2(destination / "bin/vj-compiler", destination / "bin/vj")
         for path, source in sources.items():
             if digest(source) != source_hashes[path]:
                 raise ValueError("source changed during stage creation: " + path)
