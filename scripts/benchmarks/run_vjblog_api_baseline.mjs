@@ -271,8 +271,8 @@ function databaseState(database, profile, finalItems) {
       state.renderedPosts = finalItems.map(item => ({ ...db.prepare("SELECT CAST(id AS TEXT) AS id, body_source, body_html FROM posts WHERE id=?").get(Number(item.id)) }));
       for (const item of state.renderedPosts) assert.ok(item.body_source.length > 0 && item.body_html.length > 0, "Post edit must preserve Markdown source and render HTML");
       const revisions = db.prepare(`SELECT post_id,title,slug,excerpt,body_source,body_html,status,cover_media_id,
-        seo_title,seo_description,published_at,category_ids_csv,tag_ids_csv,editor_user_id,editor_username,editor_display_name
-        FROM post_revisions WHERE post_id>=30000 AND post_id<95536 ORDER BY post_id,title,slug,body_source`).all();
+        seo_title,seo_description,published_at,category_ids_csv,tag_ids_csv,editor_user_id,editor_username,editor_display_name,previous_status
+        FROM post_revisions WHERE post_id>=30000 AND post_id<95536 ORDER BY post_id,title,slug,body_source,id`).all();
       state.revisionCount = revisions.length;
       state.revisionSemanticSha256 = sha(JSON.stringify(revisions));
     }

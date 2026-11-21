@@ -181,6 +181,9 @@ export function configuration(environment) {
 export function validateFixtureManifest(value, profile, seedBytes) {
   assert.equal(value.schema, "vj.fixed-blog-fixture/v1"); assert.equal(value.profile, profile);
   assert.equal(seedBytes.length, value.seed.bytes); assert.equal(sha(seedBytes), value.seed.sha256);
+  assert.ok(value.metadataContract === undefined || value.metadataContract === "site-v2");
+  assert.ok(value.publicResponseContract === undefined ||
+    (profile === "public-read" && value.publicResponseContract === "cms-v2"));
   if (profile === "public-read" || profile === "public-search") assert.equal(value.authentication, null);
   else {
     const credentials = profile === "admin-read" ? adminReadCredentials() : mutationCredentials;
@@ -253,17 +256,25 @@ export function descriptor(profile, index, client, version) {
   return { path: paths[index % paths.length], method: "GET", body: "" };
 }
 
-export function validateResponse(profile, spec, response) {
+export function validateResponse(profile, spec, response, metadataContract, publicResponseContract) {
   validateFixtureHeaders(spec.path, response.rawHeaders);
   if (profile === "category-edit") validateMutationBody(spec, response.body, response.statusCode);
   else if (profile === "post-edit") validatePostMutationBody(spec, response.body, response.statusCode, { requireEditVersion: true });
   else if (profile === "admin-read") validateAdminReadResponse(spec.path, response.body, response.statusCode);
-  else validateFixtureResponse(spec.path, response.body, response.statusCode);
+  else validateFixtureResponse(spec.path, response.body, response.statusCode, metadataContract, publicResponseContract);
 }
 
 export async function replayResponses(report) {
   let count = 0; const committedStates = [];
+  const manifestBytes = await readFile(report.configuration.fixtureManifest);
+  const manifest = JSON.parse(manifestBytes);
+  const manifestDigest = sha(manifestBytes);
   for (const row of report.results) {
+    assert.equal(row.fixture.manifestSha256, manifestDigest, "Retained fixture manifest differs");
+    assert.equal(row.profile, manifest.profile);
+    assert.equal(row.fixture.sourceSeedSha256, manifest.seed.sha256);
+    for (const key of ["metadataContract", "publicResponseContract"])
+      assert.equal(row.fixture[key], manifest[key], `Retained fixture contract differs: ${key}`);
     assert.ok(profiles.includes(row.profile) && lanes.includes(row.lane) && ["correctness", "performance"].includes(row.mode));
     const raw = await readFile(row.responseEvidence.path);
     assert.equal(sha(raw), row.responseEvidence.sha256, "Retained response bytes differ");
@@ -282,7 +293,7 @@ export async function replayResponses(report) {
       if (["category-edit", "post-edit"].includes(row.profile)) assert.equal(sample.index, sample.client + (sample.version - 1) * row.concurrency);
       const spec = descriptor(row.profile, sample.index, sample.client, sample.version);
       assert.equal(sample.path, spec.path); assert.equal(sample.method, spec.method); assert.equal(sample.requestBody, spec.body);
-      validateResponse(row.profile, spec, sample); count++;
+      validateResponse(row.profile, spec, sample, row.fixture.metadataContract, row.fixture.publicResponseContract); count++;
       if (writes && sample.version > finalVersions[sample.client]) {
         finalVersions[sample.client] = sample.version;
         finalItems[sample.client] = row.profile === "post-edit" ? spec.expected.persistence : spec.expected.item;
@@ -452,7 +463,7 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
       config.profile === "public-search" ? 1 : 3;
     for (let index = 0; index < qualificationCount; index++) {
       const spec = descriptor(config.profile, index, index, 0);
-      validateResponse(config.profile, spec, await request(port, spec, agent, authorization));
+      validateResponse(config.profile, spec, await request(port, spec, agent, authorization), fixedFixture.metadataContract, fixedFixture.publicResponseContract);
     }
     const allPathsReadyMs = milliseconds(started); let warmupRequests = 0;
     if (config.preloadMs > 0) {
@@ -466,7 +477,7 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
       const preloadRequests = Math.max(config.requests, qualificationCount);
       for (let index = 0; index < preloadRequests; index++) {
         const spec = descriptor(config.profile, index, index % concurrency, 0);
-        validateResponse(config.profile, spec, await request(port, spec, agent, authorization)); warmupRequests++;
+        validateResponse(config.profile, spec, await request(port, spec, agent, authorization), fixedFixture.metadataContract, fixedFixture.publicResponseContract); warmupRequests++;
       }
       const remaining = config.preloadMs - milliseconds(warmupStarted); if (remaining > 0) await pause(remaining);
     }
@@ -492,7 +503,7 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
           samples.push({ index, client, version, path: spec.path, method: spec.method, requestBody: spec.body,
             statusCode: response.statusCode, body: response.body, rawHeaders: response.rawHeaders,
             ...(config.mode === "performance" ? { requestStartedFromLoadMs, latencyMs: response.latencyMs } : {}) });
-          validateResponse(config.profile, spec, response);
+          validateResponse(config.profile, spec, response, fixedFixture.metadataContract, fixedFixture.publicResponseContract);
           firstLoadResponseMs ??= milliseconds(started, response.completedAtNs);
           if (writeProfile) finalItems[client] = config.profile === "post-edit" ? spec.expected.persistence : spec.expected.item;
         } catch (error) { failure = error; }
@@ -570,7 +581,7 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
       requests: config.requests, validatedResponseBodies: samples.length, validatedResponseHeaders: samples.length, equivalenceValidated: true,
       readiness: { response: { statusCode: readiness.response.statusCode, body: readiness.response.body, rawHeaders: readiness.response.rawHeaders }, attempts: readiness.attempts },
       warmupRequests, promotionPreloadMs: config.preloadMs, childPid: child.pid, port, shutdown, sqlite,
-      fixture: { manifestSha256: sha(await readFile(config.fixtureManifest)), sourceSeedSha256: fixedFixture.seed.sha256, seedSha256, databaseArchive, beforeShutdown, afterShutdown },
+      fixture: { manifestSha256: sha(await readFile(config.fixtureManifest)), metadataContract: fixedFixture.metadataContract, publicResponseContract: fixedFixture.publicResponseContract, sourceSeedSha256: fixedFixture.seed.sha256, seedSha256, databaseArchive, beforeShutdown, afterShutdown },
       ...(parseHttpProfile(stderr) ? { httpTransportProfile: parseHttpProfile(stderr) } : {}),
       ...(httpSpanEvidence ? { httpSpanEvidence } : {}),
       ...(databaseAsyncProfile ? { databaseAsyncProfile } : {}),

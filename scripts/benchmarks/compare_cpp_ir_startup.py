@@ -57,10 +57,7 @@ def metric_value(row: dict, metric: str) -> float:
 def build_identity(artifact_root: Path) -> dict:
     binary = artifact_root / "bin/vj"
     if not binary.is_file():
-        compiler = artifact_root / "bin/vj-compiler"
-        if not compiler.is_file():
-            raise FileNotFoundError(f"missing product binary under {artifact_root}")
-        binary = compiler
+        raise FileNotFoundError(f"missing product binary under {artifact_root}")
     build_info = json.loads(subprocess.check_output(
         [str(binary), "build-info"], cwd=ROOT, text=True,
     ))

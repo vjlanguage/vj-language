@@ -168,6 +168,8 @@ export function registerPostMutationHandlers(app, { readOne, write, transaction,
     let post;
     try {
       post = await withTransaction(async lease => {
+        const prior = await lease.get("SELECT status FROM posts WHERE id = ?", [id]);
+        if (!prior) return null;
         const updated = await lease.get(`UPDATE posts SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?,
           status = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, published_at = ?,
           updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds'))
@@ -181,12 +183,12 @@ export function registerPostMutationHandlers(app, { readOne, write, transaction,
         const revision = await lease.run(`INSERT INTO post_revisions
           (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id,
            seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv,
-           editor_user_id, editor_username, editor_display_name)
+           editor_user_id, editor_username, editor_display_name, previous_status)
           SELECT p.id, p.title, p.slug, p.excerpt, p.body_source, p.body_html, p.status, COALESCE(p.cover_media_id, 0),
            p.seo_title, p.seo_description, COALESCE(p.published_at, ''),
            COALESCE((SELECT group_concat(category_id) FROM post_categories WHERE post_id = p.id), ''),
            COALESCE((SELECT group_concat(tag_id) FROM post_tags WHERE post_id = p.id), ''),
-           u.id, u.username, u.display_name FROM posts p JOIN users u ON u.id = ? WHERE p.id = ?`, [user.id, id]);
+           u.id, u.username, u.display_name, ? FROM posts p JOIN users u ON u.id = ? WHERE p.id = ?`, [prior.status, user.id, id]);
         if (revision.changes !== 1) throw new Error("The post revision could not be saved.");
         return updated;
       });

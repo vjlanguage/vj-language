@@ -32,7 +32,7 @@ before(() => {
       status TEXT NOT NULL DEFAULT 'draft', cover_media_id INTEGER NOT NULL DEFAULT 0, seo_title TEXT NOT NULL DEFAULT '',
       seo_description TEXT NOT NULL DEFAULT '', published_at TEXT NOT NULL DEFAULT '', category_ids_csv TEXT NOT NULL DEFAULT '',
       tag_ids_csv TEXT NOT NULL DEFAULT '', editor_user_id INTEGER NOT NULL DEFAULT 0, editor_username TEXT NOT NULL DEFAULT '',
-      editor_display_name TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      editor_display_name TEXT NOT NULL DEFAULT '', previous_status TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     INSERT INTO users VALUES (1, 'admin', 'Administrator');
     INSERT INTO users VALUES (2, 'editor', 'Editor');
@@ -115,6 +115,7 @@ test("post create validates normalized records and writes content, taxonomy, and
 });
 
 test("post update replaces taxonomy and delete detaches all associations", async () => {
+  database.prepare("UPDATE posts SET status = 'published' WHERE id = 9").run();
   const updated = await call("patch", "/api/v1/admin/posts/:id", { id: "9", body: { ...postForm, title: "Updated", slug: "updated", status: "draft", category_ids: [8], tag_ids: [] } });
   const version = database.prepare("SELECT updated_at FROM posts WHERE id = 9").get().updated_at;
   assert.match(version, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/);
@@ -124,7 +125,8 @@ test("post update replaces taxonomy and delete detaches all associations", async
   });
   assert.equal(stale.statusCode, 409);
   assert.equal(stale.body.error, "content_conflict");
-  assert.equal(database.prepare("SELECT COUNT(*) AS count FROM post_revisions WHERE post_id = 9").get().count, 1);
+  const revisions = database.prepare("SELECT previous_status FROM post_revisions WHERE post_id = 9").all();
+  assert.deepEqual(revisions.map(row => row.previous_status), ["published"]);
   assert.equal(database.prepare("SELECT published_at FROM posts WHERE id = 9").get().published_at, null);
   assert.deepEqual((await call("delete", "/api/v1/admin/posts/:id", { id: "invalid" })).body,
     { error: "not_found", message: "Post not found." });

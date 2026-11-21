@@ -20,7 +20,7 @@ func jsonHeaders() -> [Header] {
 }
 
 async func health(_request: Request, _parameters: [PathParameter]) -> Response {
-    return Response { status: 200, headers: jsonHeaders(), body: "{\"status\":\"ok\"}" };
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: jsonHeaders(), body: "{\"status\":\"ok\"}" };
 }
 
 async func item(_request: Request, parameters: [PathParameter]) -> Response {
@@ -29,12 +29,13 @@ async func item(_request: Request, parameters: [PathParameter]) -> Response {
         JsonField { key: "id", value: JsonValue::String(id) },
         JsonField { key: "status", value: JsonValue::String("ok") },
     ]);
-    return Response { status: 200, headers: jsonHeaders(), body: json.stringifyValue(payload) };
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: jsonHeaders(), body: json.stringifyValue(payload) };
 }
 
 async func echo(request: Request, _parameters: [PathParameter]) -> Response {
     if !json.isValid(request.body) {
         return Response {
+            filePath: "", removeFileAfterOpen: false,
             status: 400,
             headers: [Header { name: "content-type", value: "application/json" }],
             body: "{\"error\":\"invalid_request\"}",
@@ -49,7 +50,7 @@ async func echo(request: Request, _parameters: [PathParameter]) -> Response {
         JsonField { key: "echo", value: JsonValue::String(name) },
         JsonField { key: "status", value: JsonValue::String("ok") },
     ]);
-    return Response { status: 200, headers: jsonHeaders(), body: json.stringifyValue(payload) };
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: jsonHeaders(), body: json.stringifyValue(payload) };
 }
 
 func benchmarkPort() -> int {

@@ -144,7 +144,7 @@ func aggregate(value: JsonValue) -> JsonValue {
 }
 
 func response(status: int, body: string) -> Response {
-    return Response { status: status, body: body, headers: [
+    return Response { filePath: "", removeFileAfterOpen: false, status: status, body: body, headers: [
         Header { name: "content-type", value: "application/json; charset=utf-8" },
         Header { name: "cache-control", value: "no-store" },
         Header { name: "x-content-type-options", value: "nosniff" },

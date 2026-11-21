@@ -25,6 +25,12 @@ const metadata = {
   site_description: "Escapes: \\ / < > &", site_about_url: "/about",
   site_github_url: "", site_x_url: "",
 };
+const siteMetadata = {
+  ...metadata,
+  site_footer_text: "Built with the VJ Language for a real publishing workflow.",
+  site_logo_storage_path: "", site_logo_alt_text: "", site_favicon_storage_path: "",
+  home_page_slug: "", public_theme: "default",
+};
 
 // Literal public-contract expectations, independent of either server's query
 // and serialization implementation. Keep identifiers as public JSON strings.
@@ -89,7 +95,7 @@ export function validateFixtureHeaders(path, rawHeaders) {
     `API does not expose framework header: ${path}`);
 }
 
-export function validateFixtureResponse(path, body, status = 200) {
+export function validateFixtureResponse(path, body, status = 200, metadataContract, publicResponseContract) {
   validateFixtureStatus(path, status);
   const secondPage = path === "/api/posts?limit=1&page=2" || path === "/api/posts?limit=1&page=99";
   const missingPost = isMissingPostFixture(path);
@@ -139,7 +145,7 @@ export function validateFixtureResponse(path, body, status = 200) {
   } } : missingPost ? { error: "not_found", message: "Post not found." }
     : missingPage ? { error: "not_found", message: "Page not found." } : secondPage ? {
     items: [posts.items[1]], page: "2", page_size: "1", total_items: "2", total_pages: "2",
-  } : path === "/api/posts" ? posts : path === "/api/metadata" ? metadata :
+  } : path === "/api/posts" ? posts : path === "/api/metadata" ? (metadataContract === "site-v2" ? siteMetadata : metadata) :
   path === "/api/archive" ? { items: [
     { year: "2020", month: "02", post_count: "1", label: "2020-02" },
     { year: "2020", month: "01", post_count: "1", label: "2020-01" },
@@ -169,7 +175,10 @@ export function validateFixtureResponse(path, body, status = 200) {
     status: "ok", app: { name: "vjblog", env: "development", status: "ok" },
     database: { status: "ok", connected: true, schema_ready: true },
   };
-  assert.deepStrictEqual(actual, expected, `Populated response contract: ${path}`);
+  const currentExpected = publicResponseContract === "cms-v2" && path === "/api/posts"
+    ? { ...expected, items: expected.items.map(item => ({ ...item, cover_intrinsic_width: "" })) }
+    : expected;
+  assert.deepStrictEqual(actual, currentExpected, `Populated response contract: ${path}`);
 }
 
 export async function seedResponseFixture(databasePath) {
