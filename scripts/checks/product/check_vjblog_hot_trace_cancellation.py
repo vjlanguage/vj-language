@@ -119,8 +119,10 @@ def run_lane(binary: Path, evidence: Path, lane: str, post_publication_ms: int,
         raise RuntimeError(f"{lane} migration failed: {result.returncode}")
     database = runtime / "data" / "vjblog.db"
     with sqlite3.connect(database) as db:
-        db.execute("UPDATE posts SET status='scheduled', published_at='2000-01-01 00:00:00' WHERE slug='hello-vjblog'")
-        db.commit()
+        db.execute("UPDATE posts SET published_at='2999-01-01 00:00:00' WHERE status='scheduled'")
+        changed = db.execute("UPDATE posts SET status='scheduled', published_at='2000-01-01 00:00:00' WHERE slug='hello-vjblog'")
+        if changed.rowcount != 1:
+            raise RuntimeError("Migration did not create the worker fixture post")
     program = root / f"{lane}.vjp"
     command = [str(binary), "run", str(package / "worker.vj")]
     if lane != "source":
@@ -141,11 +143,29 @@ def run_lane(binary: Path, evidence: Path, lane: str, post_publication_ms: int,
     with (root / "stdout").open("w") as stdout, (root / "stderr").open("w") as stderr:
         process = subprocess.Popen(command, env=env, stdout=stdout, stderr=stderr)
     try:
+        output_offset = 0
+        output_pending = b""
+
+        def advance_fixture() -> None:
+            nonlocal output_offset, output_pending
+            events, output_offset, output_pending = read_trace_updates(
+                root / "stdout", output_offset, output_pending)
+            for event in events:
+                if event.get("status") != "ok" or event.get("published_count") != 1:
+                    raise RuntimeError(f"{lane} did not publish the scheduled fixture")
+                with sqlite3.connect(database, timeout=2) as db:
+                    changed = db.execute(
+                        "UPDATE posts SET status='scheduled', published_at='2000-01-01 00:00:00' "
+                        "WHERE slug='hello-vjblog' AND status='published'")
+                    if changed.rowcount != 1:
+                        raise RuntimeError(f"{lane} fixture publication was not committed")
+
         published = None
         trace_offset = 0
         trace_pending = b""
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
+            advance_fixture()
             events, trace_offset, trace_pending = read_trace_updates(trace, trace_offset, trace_pending)
             for event in events:
                 if is_trace_publication(event):
@@ -162,6 +182,7 @@ def run_lane(binary: Path, evidence: Path, lane: str, post_publication_ms: int,
         if published:
             post_publish_deadline = time.monotonic() + post_publication_ms / 1000.0
             while time.monotonic() < post_publish_deadline:
+                advance_fixture()
                 if process.poll() is not None:
                     raise RuntimeError(f"{lane} exited after trace publication: {process.returncode}")
                 time.sleep(0.05)
@@ -220,11 +241,23 @@ def run_lane(binary: Path, evidence: Path, lane: str, post_publication_ms: int,
                 "orphanCompletions": orphan_completions,
                 "accountingValid": trace_accounting_valid,
             }
-        passed = process.returncode == 0 and not forced and trace_accounting_valid and worker_trace["valid"]
+        publications, _, _ = read_trace_updates(root / "stdout", 0, b"")
+        publications_valid = bool(publications) and all(
+            event.get("status") == "ok" and event.get("published_count") == 1
+            for event in publications)
+        with sqlite3.connect(database) as db:
+            revisions = db.execute(
+                "SELECT count(*) FROM post_revisions r JOIN posts p ON p.id=r.post_id "
+                "WHERE p.slug='hello-vjblog' AND r.editor_display_name='Scheduled publisher'"
+            ).fetchone()[0]
+        passed = (process.returncode == 0 and not forced and published is not None and
+                  trace_accounting_valid and worker_trace["valid"] and
+                  publications_valid and revisions == len(publications))
         result = {"status": "passed" if passed else "failed",
                   "lane": lane, "pid": process.pid, "exit": process.returncode,
                   "forced": forced, "tracePublished": published, "elapsedMs": elapsed,
                   "postPublicationWindowMs": post_publication_ms,
+                  "observedPublications": len(publications), "committedRevisions": revisions,
                   "traceExecution": trace_execution,
                   "workerTraceExecution": worker_trace,
                   "traceSha256": digest(trace), "costSha256": digest(cost) if cost.exists() else None,

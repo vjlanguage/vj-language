@@ -578,6 +578,13 @@ class TierProfileOracleTests(unittest.TestCase):
         unmatched = MODULE.scheduler_ready_queue_attribution(
             profile, {"incomplete": True, "entries": []})
         self.assertEqual(unmatched["unmatchedRequestEvents"], 1)
+        evicted = MODULE.scheduler_ready_queue_attribution(
+            profile, {"incomplete": False, "droppedEntries": 1, "entries": []})
+        self.assertEqual(evicted["unmatchedRequestEvents"], 1)
+        with self.assertRaisesRegex(MODULE.CheckFailure, "retained request transfer identity"):
+            MODULE.scheduler_ready_queue_attribution(
+                profile, {"incomplete": False, "droppedEntries": 1,
+                          "entries": [{"request": 71, "owner": 9, "slot": 3, "generation": 5}]})
 
     def test_optional_profile_counters_keep_absence_distinct_from_zero(self):
         self.assertIsNone(MODULE.optional_profile_count({}, "nativeTraceAttempts"))
@@ -1199,6 +1206,14 @@ class TierProfileOracleTests(unittest.TestCase):
         }
         jit_events = self.verify()["asyncJitCompilationAttribution"]
         self.assertEqual(jit_events["entries"][0]["failureCategories"], {"allocation": 1})
+        jit = self.profile["asyncJitCompilationAttribution"]
+        ticket = jit["entries"][0]
+        ticket["request"] = 40
+        with self.assertRaisesRegex(MODULE.CheckFailure, "attribution loss"):
+            self.verify()
+        jit["schema"] = "vj.async-jit-request-events/v2"
+        self.assertEqual(self.verify()["asyncJitCompilationAttribution"]["entries"][0]["request"], 40)
+        ticket["request"] = 41
         self.profile["asyncJitCompilationAttribution"]["pendingEntries"] = 1
         with self.assertRaisesRegex(MODULE.CheckFailure, "pending-entry count"):
             self.verify()
@@ -1371,6 +1386,36 @@ class InputArchiveTests(unittest.TestCase):
 
 
 class ProcessDiagnosticModeTests(unittest.TestCase):
+    def test_processes_receive_and_retire_independent_home_and_temporary_roots(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+             patch.dict(MODULE.os.environ, {
+                 "HOME": "/host/home",
+                 "TMPDIR": "/host/tmp",
+                 "XDG_CACHE_HOME": "/host/cache",
+             }):
+            roots = []
+            for name in ("first", "second"):
+                directory = Path(temporary) / name
+                with MODULE.Process(directory, [sys.executable, "-c", "pass"], {}) as process:
+                    home = Path(process.environment["HOME"])
+                    temp = Path(process.environment["TMPDIR"])
+                    self.assertEqual(home.parent, temp.parent)
+                    self.assertEqual(home.parent.parent, directory)
+                    self.assertTrue(home.is_dir())
+                    self.assertTrue(temp.is_dir())
+                    self.assertEqual(Path(process.environment["XDG_CACHE_HOME"]), home / ".cache")
+                    roots.append((home, temp, process.isolation_root))
+                    process.finish(10)
+
+                self.assertIsNone(process.isolation_root)
+                self.assertFalse(home.parent.exists())
+                evidence = MODULE.strict_json((directory / "command.json").read_bytes())
+                self.assertEqual(evidence["environment"]["HOME"], str(home))
+                self.assertEqual(evidence["environment"]["TMPDIR"], str(temp))
+
+            self.assertEqual(len({root[0] for root in roots}), 2)
+            self.assertEqual(len({root[1] for root in roots}), 2)
+
     def test_blog_process_environment_rejects_legacy_stdlib_root(self):
         with tempfile.TemporaryDirectory() as temporary:
             package_root = Path(temporary)

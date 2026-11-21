@@ -37,6 +37,39 @@ SQL
 backup_output="$(bash "$repo_root/scripts/product/vjblog/vjblog_backup.sh" "$runtime_root" "$backup_parent")"
 backup_dir="${backup_output#vjblog_backup=}"
 
+broken_backup="$work_root/broken-backup"
+mkdir "$broken_backup"
+cp "$backup_dir/vjblog.db" "$broken_backup/vjblog.db"
+printf 'invalid archive' > "$broken_backup/runtime-files.tar"
+printf '{}\n' > "$broken_backup/oss-content.json"
+if bash "$repo_root/scripts/product/vjblog/vjblog_backup.sh" --resume-oss "$broken_backup"; then
+    echo "Backup resume accepted a corrupt runtime archive" >&2
+    exit 1
+fi
+test ! -e "$broken_backup/oss-backup-report.json"
+test ! -e "$broken_backup/oss-backup-id"
+
+broken_database_backup="$work_root/broken-database-backup"
+mkdir "$broken_database_backup"
+cp "$backup_dir/runtime-files.tar" "$broken_database_backup/runtime-files.tar"
+printf '{}\n' > "$broken_database_backup/oss-content.json"
+printf 'invalid database' > "$broken_database_backup/vjblog.db"
+if bash "$repo_root/scripts/product/vjblog/vjblog_backup.sh" --resume-oss "$broken_database_backup"; then
+    echo "Backup resume accepted a corrupt database" >&2
+    exit 1
+fi
+test ! -e "$broken_database_backup/oss-backup-report.json"
+test ! -e "$broken_database_backup/oss-backup-id"
+
+sqlite3 "$runtime_root/data/vjblog.db" "UPDATE site_settings SET value='current' WHERE key='operations_recovery_probe';"
+printf 'current-media' > "$runtime_root/media/uploads/operations-recovery.txt"
+if bash "$repo_root/scripts/product/vjblog/vjblog_restore.sh" "$broken_backup" "$runtime_root"; then
+    echo "Restore accepted a corrupt runtime archive" >&2
+    exit 1
+fi
+test "$(sqlite3 "$runtime_root/data/vjblog.db" "SELECT value FROM site_settings WHERE key='operations_recovery_probe';")" = "current"
+test "$(cat "$runtime_root/media/uploads/operations-recovery.txt")" = "current-media"
+
 rm -f "$runtime_root/data/vjblog.db" "$runtime_root/media/uploads/operations-recovery.txt"
 bash "$repo_root/scripts/product/vjblog/vjblog_restore.sh" "$backup_dir" "$runtime_root"
 

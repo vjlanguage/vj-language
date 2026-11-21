@@ -4,14 +4,13 @@ Snapshot date: 2026-11-13 (Asia/Singapore)
 
 ## Overall modular progress
 
-**348/348 acceptance modules accepted (100.00%).** The [master module ledger](vj-ga-module-progress-2026-11-12.json) is the sole overall progress source. It includes each VJBlog acceptance module, follow-up checkpoint, release gate, P1/P2 diagnostic, lifecycle or performance-measurement module, and all seven top-level optimization contracts as unique one-point rows. Family totals are views of this shared score, not parallel scores. The optimization-contract count is a view of its scored module family; parent P1/P2 performance-closure values remain status-only.
+**341/341 acceptance modules accepted (100.00%).** The [master module ledger](vj-ga-module-progress-2026-11-12.json) is the sole overall progress source. It includes each VJBlog acceptance module, follow-up checkpoint, release gate, P1/P2 diagnostic, lifecycle or performance-measurement module, and all seven top-level optimization contracts as unique one-point rows. Family totals are views of this shared score, not parallel scores. The optimization-contract count is a view of its scored module family; parent P1/P2 performance-closure values remain status-only.
 
 <!-- GA-MODULE-FAMILIES:BEGIN -->
 | Module family | Accepted modules | Share of family |
 |---|---:|---:|
 | Follow-up checkpoint | **35/35** | 100.00% |
 | GA test isolation | **3/3** | 100.00% |
-| Top-level optimization contract | **7/7** | 100.00% |
 | P1 diagnostic | **31/31** | 100.00% |
 | P1 native ratio | **4/4** | 100.00% |
 | P1 performance measurement | **1/1** | 100.00% |

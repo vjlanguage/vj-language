@@ -15,7 +15,9 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 LEDGER = ROOT / "docs/plan/vj-ga-module-progress-2026-11-12.json"
-FROZEN_MODULE_CATALOG_SIZE = 348
+FROZEN_MODULE_CATALOG_SIZE = 341
+FROZEN_ROLLUP_CATALOG_SIZE = 7
+FROZEN_CATALOG_ENTRY_COUNT = FROZEN_MODULE_CATALOG_SIZE + FROZEN_ROLLUP_CATALOG_SIZE
 FOLLOWUP = ROOT / "docs/plan/metrics/vj-followup-granular-checkpoints-20261103.json"
 RELEASE_GATES = ROOT / "docs/plan/vj-ga-cumulative-verified-progress-20261103.json"
 CURRENT_RELEASE_INVENTORY = ROOT / "docs/plan/metrics/vj-ga-release-readiness-inventory-20261103-rc1.json"
@@ -38,7 +40,6 @@ FAMILY_LABELS = {
     "vjblog-ga": "VJBlog acceptance",
     "followup-checkpoint": "Follow-up checkpoint",
     "release-gate": "Release gate",
-    "optimization-contract": "Top-level optimization contract",
     "p1-diagnostic": "P1 diagnostic",
     "p2-diagnostic": "P2 diagnostic",
     "p2-lifecycle": "P2 lifecycle",
@@ -87,7 +88,6 @@ def _remaining_modules_score_block(ledger: dict[str, object]) -> str:
         family_totals.get("followup-checkpoint", 0),
         family_totals.get("release-gate", 0),
         diagnostic_total,
-        family_totals.get("optimization-contract", 0),
     ))
     other_module_text = (
         f", and {other_module_total} other independently scoped modules"
@@ -95,7 +95,7 @@ def _remaining_modules_score_block(ledger: dict[str, object]) -> str:
     )
     return "\n".join((
         SCORE_BLOCK_START,
-        f"The [master GA module ledger](vj-ga-module-progress-2026-11-12.json) is the only overall scoring source. Its {overall.get('total')} unique one-point module IDs cover {family_totals.get('vjblog-ga')} VJBlog acceptance modules, {family_totals.get('followup-checkpoint')} follow-up checkpoints, {family_totals.get('release-gate')} release-gate modules, {diagnostic_total} P1/P2/P3 diagnostic, lifecycle, memory and performance-measurement modules, {family_totals.get('optimization-contract')} top-level optimization contracts{other_module_text}. Every independently accepted module adds exactly one cumulative point; later producer builds do not revoke prior scoped passes. Current progress is **{overall.get('passed')}/{overall.get('total')} ({overall.get('percent'):.2f}%)**, with {overall.get('remaining')} modules open. Family counts are views of this shared score, not parallel scores. P1/P2 parent closure values remain status-only and add no points.",
+        f"The [master GA module ledger](vj-ga-module-progress-2026-11-12.json) is the only overall scoring source. Its {overall.get('total')} unique atomic module IDs cover {family_totals.get('vjblog-ga')} VJBlog acceptance modules, {family_totals.get('followup-checkpoint')} follow-up checkpoints, {family_totals.get('release-gate')} release-gate modules, {diagnostic_total} P1/P2/P3 diagnostic, lifecycle, memory and performance-measurement modules{other_module_text}. The seven P1-P7 optimization contracts are status-only rollups outside the module denominator and do not add points. Every accepted atomic module adds exactly one cumulative point; later producer builds do not revoke prior scoped passes. Current module progress is **{overall.get('passed')}/{overall.get('total')} ({overall.get('percent'):.2f}%)**, with {overall.get('remaining')} atomic modules open. Family counts are views of this shared score, not parallel scores.",
         SCORE_BLOCK_END,
     ))
 
@@ -822,6 +822,8 @@ def _source_catalog_errors(ledger: dict[str, object]) -> list[str]:
     family_ids: dict[str, set[str]] = {}
     for module in modules:
         family_ids.setdefault(module.get("family", ""), set()).add(module.get("moduleId", ""))
+    if "optimization-contract" in family_ids:
+        errors.append("P1-P7 parent contracts must not appear in the atomic module catalog")
 
     try:
         from scripts.checks.product.vjblog import run_ga_module as vjblog_runner
@@ -966,9 +968,26 @@ def _source_catalog_errors(ledger: dict[str, object]) -> list[str]:
     if stale_overall_claim in json.dumps(release, ensure_ascii=False):
         errors.append("release-gate family source still labels its subtotal as overall GA progress")
 
-    optimization_ids = family_ids.get("optimization-contract", set())
-    if len(optimization_ids) != 7 or any(not ident.startswith("optimization:") for ident in optimization_ids):
-        errors.append("all seven optimization contracts must be one-point module rows")
+    optimization_rollups = ledger.get("rollups", {})
+    expected_optimization_ids = {
+        "optimization:p1-typed-slot-native-baseline",
+        "optimization:p2-source-program-promotion",
+        "optimization:p3-trace-specialization",
+        "optimization:p4-p95-latency-jitter",
+        "optimization:p5-source-cold-startup",
+        "optimization:p6-tier-statistics-consistency",
+        "optimization:p7-unified-env",
+    }
+    if set(optimization_rollups) != expected_optimization_ids:
+        errors.append("the seven P1-P7 contracts must remain status-only rollups")
+    for ident, rollup in optimization_rollups.items():
+        if (rollup.get("moduleId") != ident
+                or rollup.get("family") != "optimization-contract"
+                or rollup.get("scoreIncrement") != 0
+                or rollup.get("scoredSeparately", False)):
+            errors.append(f"{ident}: P1-P7 rollups cannot be atomic modules or add points")
+        if not any(rollup.get(key) for key in ("evidence", "receipt", "statusSource")):
+            errors.append(f"{ident}: rollup has no evidence reference")
     errors.extend(_trace_lifecycle_receipt_errors(modules))
 
     historical = json.loads(HISTORICAL_SCORE.read_text(encoding="utf-8"))
@@ -981,12 +1000,23 @@ def validate_ledger(
     ledger: dict[str, object], *, check_sources: bool = True, check_views: bool = True
 ) -> tuple[list[str], dict[str, object]]:
     modules = ledger.get("modules", [])
+    rollups = ledger.get("rollups", {})
     errors: list[str] = []
     ids = [item.get("moduleId") for item in modules]
     if not modules or any(not ident for ident in ids):
         errors.append("module catalog is empty or contains a missing ID")
     if len(ids) != len(set(ids)):
         errors.append("module IDs are not unique")
+    if not isinstance(rollups, dict):
+        errors.append("rollup catalog must be an object keyed by rollup ID")
+        rollups = {}
+    rollup_ids = [item.get("moduleId") for item in rollups.values()]
+    if any(not ident for ident in rollup_ids) or len(rollup_ids) != len(set(rollup_ids)):
+        errors.append("rollup catalog contains a missing or duplicate ID")
+    if set(ids).intersection(rollup_ids):
+        errors.append("a scoring module is also catalogued as a rollup")
+    if any(key != item.get("moduleId") for key, item in rollups.items()):
+        errors.append("rollup keys must match their IDs")
     errors.extend(_shared_module_evidence_errors(modules))
     errors.extend(_shared_test_selector_errors(modules))
     errors.extend(_test_module_receipt_errors(modules))
@@ -1050,11 +1080,11 @@ def validate_ledger(
 
     if "diagnosticSubmodules" in ledger:
         errors.append("diagnostic modules must be rows in the single score catalog")
-    for name, rollup in ledger.get("rollups", {}).items():
-        if rollup.get("scoredSeparately", False):
-            errors.append(f"{name}: rollups cannot create a second score")
+    for name, rollup in rollups.items():
+        if rollup.get("scoredSeparately", False) or rollup.get("scoreIncrement") != 0:
+            errors.append(f"{name}: rollups cannot create a score")
 
-    if ledger.get("schema") != "vj.ga.modular-progress.v1":
+    if ledger.get("schema") != "vj.ga.modular-progress.v2":
         errors.append("unsupported master module ledger schema")
     if not isinstance(modules, list) or any(not isinstance(item, dict) for item in modules):
         errors.append("module catalog rows must be objects")
@@ -1063,8 +1093,15 @@ def validate_ledger(
             errors.append(
                 "frozen GA module catalog size changed: "
                 f"expected {FROZEN_MODULE_CATALOG_SIZE}, found {len(modules)}; "
-                "do not widen the scored acceptance boundary while modularizing"
+                "do not widen the atomic acceptance boundary while modularizing"
             )
+        if len(rollups) != FROZEN_ROLLUP_CATALOG_SIZE:
+            errors.append(
+                "frozen P1-P7 rollup catalog size changed: "
+                f"expected {FROZEN_ROLLUP_CATALOG_SIZE}, found {len(rollups)}"
+            )
+        if len(modules) + len(rollups) != FROZEN_CATALOG_ENTRY_COUNT:
+            errors.append("frozen GA catalog entry count changed")
         errors.extend(_source_catalog_errors(ledger))
     if check_views:
         errors.extend(_score_view_errors(ledger))
@@ -1093,8 +1130,8 @@ def recompute_summaries(ledger: dict[str, object]) -> None:
         family = module.get("family", "")
         family_counts[family] += 1
         if str(module.get("status", "")).startswith(ACCEPTED_PREFIX):
-            accepted += 1
-            family_passed[family] += 1
+            accepted += int(module.get("scoreIncrement", 0))
+            family_passed[family] += int(module.get("scoreIncrement", 0))
 
     summaries = ledger.setdefault("families", {})
     for family, total in family_counts.items():

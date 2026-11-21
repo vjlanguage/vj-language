@@ -306,6 +306,15 @@ class ProfileSchemaCapabilityTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "request and unattributed traceAttempts"):
             CHECKER.reconcile_request_trace_attribution(record, "profile")
 
+        attribution = record["requestTierEventAttribution"]
+        evicted = attribution["entries"].pop()
+        evicted["traceAttempts"] = 1
+        attribution.update(evicted=evicted, droppedEntries=1)
+        CHECKER.reconcile_request_trace_attribution(record, "profile")
+        attribution["evictedAggregateIncomplete"] = True
+        with self.assertRaisesRegex(SystemExit, "incomplete request trace retention"):
+            CHECKER.reconcile_request_trace_attribution(record, "profile")
+
     def test_async_jit_ticket_and_ticketless_lifecycle_reconcile(self) -> None:
         observation = {
             "profileSchema": "vj-component-cost/v39",

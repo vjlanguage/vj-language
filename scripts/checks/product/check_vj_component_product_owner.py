@@ -23,6 +23,7 @@ def main() -> int:
         'engine/cpp/src/cpp_product_runner.cpp',
         'engine/cpp/src/cpp_product_compile.cpp',
         'engine/cpp/src/cpp_product_artifact.cpp',
+        'engine/cpp/src/cpp_product_artifact_reader.cpp',
     )
     for marker in required:
         if marker not in runtime:
@@ -119,6 +120,8 @@ def main() -> int:
         ROOT / "engine/cpp/src/cpp_product_compile.cpp",
         ROOT / "engine/cpp/src/cpp_product_runner.cpp",
         ROOT / "engine/cpp/src/cpp_product_artifact.cpp",
+        ROOT / "engine/cpp/src/cpp_product_artifact_reader.cpp",
+        ROOT / "engine/cpp/src/vj_run_main.cpp",
         ROOT / "engine/cpp/include/vj/cpp_product_runner.h",
     )
     for path in product_sources:

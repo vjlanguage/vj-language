@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 from contextlib import closing
-import datetime as dt
 import json
 from pathlib import Path
 import signal
@@ -14,6 +13,8 @@ import sys
 import time
 
 from check_vj_service_correctness import GROUP_OWNER_PATH, Process, REPOSITORY_ROOT as ROOT, digest, json_equal, require, strict_json, write_json
+
+from vjblog_worker_raw_contract import require_publication_clock
 
 
 class AcquisitionInterrupted(BaseException):
@@ -28,7 +29,8 @@ def interrupted(number: int, _frame: object) -> None:
 
 def inputs(binary: Path) -> dict[str, str]:
     paths = {binary, Path(sys.executable).resolve(), Path(__file__).resolve(), GROUP_OWNER_PATH,
-             ROOT / "scripts/checks/product/check_vj_service_correctness.py", ROOT / "vj.json",
+             ROOT / "scripts/checks/product/check_vj_service_correctness.py",
+             ROOT / "scripts/checks/product/vjblog_worker_raw_contract.py", ROOT / "vj.json",
              binary.parent.parent / "CPP-BUILD.json"}
     for root in (ROOT / "vjblog", binary.parent.parent / "stdlib", binary.parent.parent / "cpp-runtime/stdlib"):
         paths.update(path for path in root.rglob("*") if path.is_file() and
@@ -43,9 +45,12 @@ def inputs(binary: Path) -> dict[str, str]:
 def snapshot(path: Path) -> dict:
     with closing(sqlite3.connect(path)) as db:
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
-        return {"schema": db.execute("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall(),
-                "rows": {table: db.execute('SELECT * FROM "' + table.replace('"', '""') + '" ORDER BY rowid').fetchall()
-                         for table in tables}}
+        state = {"schema": db.execute("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall(),
+                 "rows": {table: db.execute('SELECT * FROM "' + table.replace('"', '""') + '" ORDER BY rowid').fetchall()
+                          for table in tables}}
+        if "posts" in tables:
+            state["postColumns"] = [column[0] for column in db.execute("SELECT * FROM posts LIMIT 0").description]
+        return state
 
 
 def exclusive(path: Path) -> None:
@@ -129,16 +134,15 @@ def main() -> None:
             for table in before["rows"]:
                 if table != "posts":
                     require(after["rows"][table] == before["rows"][table], "worker changed non-publication table " + table)
-            with closing(sqlite3.connect(database)) as db:
-                columns = [row[1] for row in db.execute("PRAGMA table_info(posts)")]
+            columns = before["postColumns"]
+            require(columns == after["postColumns"], "worker changed post columns")
             old_posts = [dict(zip(columns, row)) for row in before["rows"]["posts"]]
             new_posts = [dict(zip(columns, row)) for row in after["rows"]["posts"]]
             require(len(old_posts) == len(new_posts), "worker changed post population")
             for old, new in zip(old_posts, new_posts):
                 if old["id"] == 1:
                     require(new["status"] == "published" and new["published_at"] == "2000-01-01 00:00:00", "due publication failed")
-                    stamp = dt.datetime.strptime(new["updated_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc).timestamp()
-                    require(int(started) <= stamp <= int(finished), "publication timestamp outside actual run")
+                    require_publication_clock(new["updated_at"], started, finished)
                     old = {**old, "published_at": new["published_at"], "updated_at": new["updated_at"]}
                 require(old == new, "worker changed unrelated post data")
             exclusive(database)

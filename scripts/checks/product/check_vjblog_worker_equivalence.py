@@ -34,19 +34,25 @@ def make_seed(original: Path, target: Path) -> None:
     shutil.copyfile(original, target)
     require(digest(original) == digest(target), "seed copy differs")
     with closing(sqlite3.connect(target)) as db:
-        require([row[1] for row in db.execute("PRAGMA table_info(posts)")] ==
-                ["id", "title", "slug", "excerpt", "body_source", "body_html", "status", "cover_media_id",
-                 "seo_title", "seo_description", "author_id", "published_at", "created_at", "updated_at"], "seed schema changed")
         db.execute("UPDATE posts SET status='scheduled',published_at='2000-01-01 00:00:00' WHERE id=1")
         db.execute("UPDATE posts SET status='scheduled',published_at='2999-01-01 00:00:00' WHERE id=2")
-        base = list(db.execute("SELECT * FROM posts WHERE id=1").fetchone())
         for identity, status, published_at in ((3, "scheduled", None), (4, "draft", "2000-01-01 00:00:00"),
                                                (5, "archived", "2000-01-01 00:00:00"),
                                                (6, "published", "2000-01-01 00:00:00"),
                                                (7, "scheduled", "2000-01-01 00:00:00")):
-            row = base.copy()
-            row[0], row[2], row[6], row[11] = identity, "worker-case-" + str(identity), status, published_at
-            db.execute("INSERT INTO posts VALUES(" + ",".join("?" for _ in row) + ")", row)
+            inserted = db.execute(
+                """
+                INSERT INTO posts (
+                    id, title, slug, excerpt, body_source, body_html, status, cover_media_id,
+                    seo_title, seo_description, author_id, published_at, created_at, updated_at
+                )
+                SELECT ?, title, ?, excerpt, body_source, body_html, ?, cover_media_id,
+                       seo_title, seo_description, author_id, ?, created_at, updated_at
+                FROM posts WHERE id = 1
+                """,
+                (identity, f"worker-case-{identity}", status, published_at),
+            )
+            require(inserted.rowcount == 1, "seed post 1 is missing")
         db.commit()
 
 
@@ -100,7 +106,8 @@ def acquire_owner(owner: str, directory: Path, program: Path, binary: Path, node
                         if outputs and not released:
                             require(json_equal(outputs, [result(2)]), "first loop result differs")
                             timing["firstPublicationMs"] = (time.monotonic() - case_started_monotonic) * 1000
-                            canonical_state(before, snapshot(database), {1, 7}, started, time.time())
+                            canonical_state(before, snapshot(database), {1, 7}, started, time.time(),
+                                            publication_batches=(2,))
                             with closing(sqlite3.connect(database)) as db:
                                 db.execute("UPDATE posts SET published_at='2000-01-01 00:00:00' WHERE id=2")
                                 db.commit()
@@ -143,7 +150,9 @@ def acquire_owner(owner: str, directory: Path, program: Path, binary: Path, node
             normalized = after
         else:
             published = {1, 7} if case == "once" else {1, 2, 7} if case == "loop" else set()
-            normalized = canonical_state(before, after, published, started, stopped, released=case == "loop")
+            batches = (2,) if case == "once" else (2, 1) if case == "loop" else ()
+            normalized = canonical_state(before, after, published, started, stopped,
+                                         released=case == "loop", publication_batches=batches)
         after_files = inventory(runtime)
         require(after_files == before_files, "unexpected owned file/directory effects")
         exclusive(database)

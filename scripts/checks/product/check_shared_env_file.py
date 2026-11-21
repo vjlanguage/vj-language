@@ -51,14 +51,23 @@ def free_port() -> int:
         return int(probe.getsockname()[1])
 
 
-def check_express_env_file(binary: Path, environment: dict[str, str], directory: Path) -> None:
+def check_express_env_file(binary: Path, environment: dict[str, str], directory: Path,
+                           *, aot: bool = False) -> None:
     """Exercise .env loading through the ordinary Express-shaped HTTP path."""
+    environment = dict(environment)
+    environment.pop("BENCHMARK_PORT", None)
+    environment.pop("VJ_ENV_FILE", None)
     port = free_port()
     env_path = directory / "express.env"
     env_path.write_text(f"BENCHMARK_PORT={port}\n", encoding="utf-8")
+    entry = ROOT / "benchmarks/http/vjExpressBenchmarkServer.vj"
+    if aot:
+        artifact = directory / "express.vjp"
+        checked([str(binary), "build", str(entry), "--emit", "program", "--aot", "-o", str(artifact)],
+                environment)
+        entry = artifact
     process = subprocess.Popen(
-        [str(binary), "run", "--env-file", str(env_path),
-         str(ROOT / "benchmarks/http/vjExpressBenchmarkServer.vj")],
+        [str(binary), "run", "--env-file", str(env_path), str(entry)],
         cwd=ROOT, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, start_new_session=True,
     )
@@ -93,7 +102,8 @@ def check_express_env_file(binary: Path, environment: dict[str, str], directory:
         assert process.returncode == 0, process.stderr.read()
 
 
-def check_vjblog_api_env_file(binary: Path, environment: dict[str, str], directory: Path) -> None:
+def check_vjblog_api_env_file(binary: Path, environment: dict[str, str], directory: Path,
+                             *, aot: bool = False) -> None:
     """Exercise .env values through the real VJ Blog migration and API entry."""
     root = directory / "blog-api-root"
     port = free_port()
@@ -119,8 +129,14 @@ def check_vjblog_api_env_file(binary: Path, environment: dict[str, str], directo
             "SELECT COUNT(*) FROM vjblog_schema_migrations WHERE id = 1 AND version = 1"
         ).fetchone()[0] == 1
 
+    entry = ROOT / "vjblog/api.vj"
+    if aot:
+        artifact = directory / "blog-api.vjp"
+        checked([str(binary), "build", str(entry), "--emit", "program", "--aot", "-o", str(artifact)],
+                api_environment)
+        entry = artifact
     process = subprocess.Popen(
-        [str(binary), "run", "--env-file", str(env_path), str(ROOT / "vjblog/api.vj")],
+        [str(binary), "run", "--env-file", str(env_path), str(entry)],
         cwd=ROOT, env=api_environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, start_new_session=True,
     )
@@ -185,8 +201,15 @@ def check_cpp_env_loader(environment: dict[str, str], directory: Path, fixture: 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--http-aot", choices=("express", "blog"))
     args = parser.parse_args()
     binary = args.binary.resolve()
+    if args.http_aot:
+        check = {"express": check_express_env_file, "blog": check_vjblog_api_env_file}[args.http_aot]
+        with tempfile.TemporaryDirectory(prefix=f"vj-env-{args.http_aot}-aot-") as temporary:
+            check(binary, os.environ.copy(), Path(temporary), aot=True)
+        print(f"shared env: {args.http_aot} AOT HTTP PASS")
+        return
     fixture = ROOT / "tests/fixtures/env/portable.env"
     assert parse_env(fixture.read_text(encoding="utf-8")) == EXPECTED
     try:

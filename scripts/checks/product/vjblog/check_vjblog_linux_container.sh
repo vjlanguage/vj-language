@@ -24,7 +24,7 @@ manifest_hash() {
 }
 
 printf '%s\n' '== macOS client build =='
-rsync -a --delete --exclude 'client/node_modules/' --exclude 'client/dist/' \
+rsync -a --delete --exclude 'node_modules/' --exclude 'client/dist/' \
     --exclude 'client/.cache/' --exclude '.vjbuild/' --exclude 'data/' \
     --exclude 'media/uploads/' --exclude 'media/derived/' \
     --exclude '.env' --exclude '.env.*' \
@@ -43,11 +43,12 @@ printf 'vjblog_macos_client_dist_sha256=%s\n' "$macos_hash"
 # loader, and installs its own dependencies. Vite and the same-origin server
 # import that loader from the package sibling directory.
 rm -rf "$host_client_root/node_modules"
-mkdir -p "$linux_package_root/client" "$linux_package_root/scripts"
+mkdir -p "$linux_package_root/client" "$linux_package_root/scripts" "$linux_package_root/config"
 rsync -a --delete --exclude 'node_modules/' --exclude 'dist/' \
     --exclude '.cache/' --exclude '.env' --exclude '.env.*' \
     "$host_client_root/" "$linux_package_root/client/"
 cp "$host_package_root/scripts/env-file.mjs" "$linux_package_root/scripts/env-file.mjs"
+cp "$host_package_root/config/oss-image-styles.json" "$linux_package_root/config/oss-image-styles.json"
 
 printf '%s\n' '== Linux container client build ==' 
 linux_output="$(docker run --rm \

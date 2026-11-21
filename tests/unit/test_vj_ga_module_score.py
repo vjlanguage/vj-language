@@ -31,10 +31,14 @@ from scripts.checks.product import check_vj_ga_module_score as score_checker
 
 
 def ledger_for(*modules: dict[str, object]) -> dict[str, object]:
-    accepted = sum(str(module["status"]).startswith("accepted") for module in modules)
+    accepted = sum(
+        int(module.get("scoreIncrement", 0))
+        for module in modules
+        if str(module["status"]).startswith("accepted")
+    )
     total = len(modules)
     return {
-        "schema": "vj.ga.modular-progress.v1",
+        "schema": "vj.ga.modular-progress.v2",
         "modules": list(modules),
         "families": {
             "test": {"passed": accepted, "total": total},
@@ -45,7 +49,7 @@ def ledger_for(*modules: dict[str, object]) -> dict[str, object]:
             "percent": round(100 * accepted / total, 2) if total else 0,
             "remaining": total - accepted,
         },
-        "rollups": {"test": {"scoredSeparately": False}},
+        "rollups": {},
     }
 
 
@@ -80,6 +84,27 @@ class VjGaModuleScoreTest(unittest.TestCase):
         errors, result = validate_ledger(ledger, check_sources=False, check_views=False)
         self.assertEqual(errors, [])
         self.assertEqual((result["accepted"], result["total"], result["percent"]), (2, 2, 100.0))
+
+    def test_parent_rollup_status_never_adds_a_module_point(self) -> None:
+        ledger = ledger_for(self.module("test:first", "accepted"))
+        ledger["rollups"] = {
+            "optimization:p1-example": {
+                "moduleId": "optimization:p1-example",
+                "family": "optimization-contract",
+                "status": "accepted-scoped",
+                "scoreIncrement": 0,
+                "scoredSeparately": False,
+                "evidence": "parent-integration.json",
+            },
+        }
+
+        errors, result = validate_ledger(ledger, check_sources=False, check_views=False)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            (result["accepted"], result["total"], result["percent"]),
+            (1, 1, 100.0),
+        )
 
     def test_score_view_has_only_one_progress_total(self) -> None:
         ledger = ledger_for(
@@ -465,9 +490,16 @@ class VjGaModuleScoreTest(unittest.TestCase):
 
     def test_family_rollup_cannot_create_a_second_score(self) -> None:
         ledger = ledger_for(self.module("test:one", "accepted"))
-        ledger["rollups"]["test"]["scoredSeparately"] = True
+        ledger["rollups"]["optimization:p1-example"] = {
+            "moduleId": "optimization:p1-example",
+            "family": "optimization-contract",
+            "status": "accepted-scoped",
+            "scoreIncrement": 0,
+            "scoredSeparately": True,
+            "evidence": "parent-integration.json",
+        }
         errors, _ = validate_ledger(ledger, check_sources=False, check_views=False)
-        self.assertIn("test: rollups cannot create a second score", errors)
+        self.assertIn("optimization:p1-example: rollups cannot create a score", errors)
 
     def test_percentage_must_reconcile_with_unique_module_rows(self) -> None:
         ledger = ledger_for(self.module("test:one", "accepted"))

@@ -232,6 +232,14 @@ def reconcile_request_trace_attribution(record: JSON, path: str) -> None:
     unattributed = attribution.get("unattributed")
     require(isinstance(entries, list) and isinstance(unattributed, dict),
             f"malformed request trace attribution in {path}")
+    evicted = attribution.get("evicted")
+    require(not attribution.get("incomplete", False) and
+            not attribution.get("evictedAggregateIncomplete", False) and
+            (isinstance(evicted, dict) or
+             (evicted is None and attribution.get("droppedEntries", 0) == 0)),
+            f"incomplete request trace retention in {path}")
+    if evicted is not None:
+        entries = [*entries, dict(evicted, traceExitReasonsKnown=True)]
     trace = record.get("tiers", {}).get("trace")
     accounting = record.get("tiers", {}).get("accounting")
     require(isinstance(trace, dict) and isinstance(accounting, dict),

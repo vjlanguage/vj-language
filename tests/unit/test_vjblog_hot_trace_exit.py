@@ -89,8 +89,9 @@ class HotTraceExitTest(unittest.TestCase):
             with patch.object(checker, "snapshot_package", return_value=evidence / "package"), \
                  patch.object(checker.subprocess, "run", return_value=MagicMock(returncode=0)), \
                  patch.object(checker.subprocess, "Popen", return_value=process), \
-                 patch.object(checker.sqlite3, "connect"), \
+                 patch.object(checker.sqlite3, "connect") as connect, \
                  patch.object(checker.time, "monotonic", side_effect=[0.0, RuntimeError("clock failure")]):
+                connect.return_value.__enter__.return_value.execute.return_value.rowcount = 1
                 with self.assertRaisesRegex(RuntimeError, "clock failure"):
                     checker.run_lane(evidence / "producer/bin/vj", evidence, "source", 0)
             process.terminate.assert_called_once()
@@ -127,7 +128,7 @@ class HotTraceExitTest(unittest.TestCase):
             row["sourcePathHex"] = str(owner).encode().hex()
             self.assertTrue(checker.worker_trace_activity({"functions": [row]}, package)["valid"])
 
-    def test_deadline_uses_worker_execution_when_live_event_is_missing(self):
+    def test_deadline_rejects_worker_execution_without_live_publication(self):
         with tempfile.TemporaryDirectory() as temporary:
             evidence = Path(temporary)
             package = evidence / "source/package"
@@ -137,6 +138,7 @@ class HotTraceExitTest(unittest.TestCase):
             def start_worker(*args, **kwargs):
                 root = evidence / "source"
                 (root / "trace.jsonl").write_text('{}\n')
+                (root / "stdout").write_text('{"status":"ok","published_count":1}\n')
                 (root / "cost.json").write_text(json.dumps({
                     "execution": {"nativeTraceAttempts": 1, "nativeTraceCompletedInstructions": 2,
                                   "nativeTraceExits": 1, "nativeTraceExitReasons": {"0": 1},
@@ -150,12 +152,16 @@ class HotTraceExitTest(unittest.TestCase):
             with patch.object(checker, "snapshot_package", return_value=package), \
                  patch.object(checker.subprocess, "run", return_value=MagicMock(returncode=0)), \
                  patch.object(checker.subprocess, "Popen", side_effect=start_worker), \
-                 patch.object(checker.sqlite3, "connect"), \
+                 patch.object(checker.sqlite3, "connect") as connect, \
                  patch.object(checker, "digest", return_value="digest"), \
                  patch.object(checker.time, "monotonic", side_effect=[0.0, 0.0, 100.0, 100.0]):
+                execute = connect.return_value.__enter__.return_value.execute
+                execute.return_value.rowcount = 1
+                execute.return_value.fetchone.return_value = (1,)
                 result = checker.run_lane(evidence / "producer/bin/vj", evidence, "source", 0)
             self.assertIsNone(result["tracePublished"])
-            self.assertEqual(result["status"], "passed")
+            self.assertTrue(result["workerTraceExecution"]["valid"])
+            self.assertEqual(result["status"], "failed")
 
 
 if __name__ == "__main__":

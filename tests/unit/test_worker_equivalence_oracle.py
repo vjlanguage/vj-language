@@ -48,7 +48,11 @@ class WorkerOracleTests(unittest.TestCase):
         for identity in range(1, 8):
             rows.append([identity, "title", "slug" + str(identity), "", "body", "html", "scheduled",
                          None, "", "", 1, "2000-01-01 00:00:00", "2025-01-01 00:00:00", "2025-01-01 00:00:00"])
-        return {"schema": [["table", "posts", "posts", "CREATE TABLE posts(...)"]], "rows": {"posts": rows, "users": [[1, "admin"]]}}
+        columns = ["id", "title", "slug", "excerpt", "body_source", "body_html", "status",
+                   "cover_media_id", "seo_title", "seo_description", "author_id", "published_at",
+                   "created_at", "updated_at"]
+        return {"schema": [["table", "posts", "posts", "CREATE TABLE posts(...)"]],
+                "postColumns": columns, "rows": {"posts": rows, "users": [[1, "admin"]]}}
 
     def test_clock_normalization_requires_the_actual_commit_window(self):
         before = self.fixture()
@@ -61,6 +65,16 @@ class WorkerOracleTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             worker.canonical_state(before, after, {1}, stamp + 10, stamp + 11)
 
+    def test_millisecond_clock_requires_the_actual_commit_window(self):
+        before = self.fixture()
+        after = copy.deepcopy(before)
+        after["rows"]["posts"][0][6] = "published"
+        after["rows"]["posts"][0][13] = "2026-10-19 00:00:00.500"
+        stamp = 1792368000
+        worker.canonical_state(before, after, {1}, stamp + .4, stamp + .6)
+        with self.assertRaisesRegex(RuntimeError, "unvalidated publication timestamp"):
+            worker.canonical_state(before, after, {1}, stamp + .6, stamp + .7)
+
     def test_unrelated_row_table_schema_and_population_changes_reject(self):
         before = self.fixture()
         for change in (lambda state: state["rows"]["posts"][2].__setitem__(6, "published"),
@@ -71,6 +85,45 @@ class WorkerOracleTests(unittest.TestCase):
             change(after)
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 worker.canonical_state(before, after, set(), 0, 1)
+
+    def test_reordered_columns_preserve_unrelated_private_flag(self):
+        before = self.fixture()
+        before["postColumns"].insert(0, "is_private")
+        for row in before["rows"]["posts"]:
+            row.insert(0, 0)
+        after = copy.deepcopy(before)
+        post = after["rows"]["posts"][0]
+        post[before["postColumns"].index("status")] = "published"
+        post[before["postColumns"].index("updated_at")] = "2026-10-19 00:00:00"
+        stamp = 1792368000
+        worker.canonical_state(before, after, {1}, stamp, stamp + 1)
+        post[0] = 1
+        with self.assertRaisesRegex(RuntimeError, "unexpected post effect: 1"):
+            worker.canonical_state(before, after, {1}, stamp, stamp + 1)
+
+    def test_publication_history_rejects_unexpected_revision_and_run_effects(self):
+        before = self.fixture()
+        before["rows"].update(post_revisions=[], publication_runs=[], post_categories=[[1, 4]], post_tags=[[1, 8]])
+        after = copy.deepcopy(before)
+        stamp = 1792368000
+        clock = "2026-10-19 00:00:00"
+        after["rows"]["posts"][0][6] = "published"
+        after["rows"]["posts"][0][13] = clock
+        after["rows"]["post_revisions"] = [
+            [1, 1, "title", "slug1", "", "body", "html", "published", 0, "", "",
+             "2000-01-01 00:00:00", "4", "8", 0, "", "Scheduled publisher", clock, None]
+        ]
+        after["rows"]["publication_runs"] = [[1, "ok", 1, "", clock]]
+        worker.canonical_state(before, after, {1}, stamp, stamp + 1, publication_batches=(1,))
+        for table, column, value, message in (
+            ("post_revisions", 16, "Unexpected editor", "unexpected publication revision effect"),
+            ("publication_runs", 2, 2, "unexpected publication run effect"),
+            ("publication_runs", 4, "2026-10-19 00:00:09", "unvalidated publication timestamp"),
+        ):
+            tampered = copy.deepcopy(after)
+            tampered["rows"][table][0][column] = value
+            with self.subTest(table=table, column=column), self.assertRaisesRegex(RuntimeError, message):
+                worker.canonical_state(before, tampered, {1}, stamp, stamp + 1, publication_batches=(1,))
 
     def test_unknown_stdout_and_boolean_count_do_not_pass(self):
         with tempfile.TemporaryDirectory() as temporary:

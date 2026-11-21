@@ -1,7 +1,7 @@
 # Remaining VJ GA Follow-up Modules
 
 <!-- GA-MODULE-CURRENT-SCORE:BEGIN -->
-The [master GA module ledger](vj-ga-module-progress-2026-11-12.json) is the only overall scoring source. Its 348 unique one-point module IDs cover 44 VJBlog acceptance modules, 35 follow-up checkpoints, 25 release-gate modules, 223 P1/P2/P3 diagnostic, lifecycle, memory and performance-measurement modules, 7 top-level optimization contracts, and 14 other independently scoped modules. Every independently accepted module adds exactly one cumulative point; later producer builds do not revoke prior scoped passes. Current progress is **348/348 (100.00%)**, with 0 modules open. Family counts are views of this shared score, not parallel scores. P1/P2 parent closure values remain status-only and add no points.
+The [master GA module ledger](vj-ga-module-progress-2026-11-12.json) is the only overall scoring source. Its 341 unique atomic module IDs cover 44 VJBlog acceptance modules, 35 follow-up checkpoints, 25 release-gate modules, 223 P1/P2/P3 diagnostic, lifecycle, memory and performance-measurement modules, and 14 other independently scoped modules. The seven P1-P7 optimization contracts are status-only rollups outside the module denominator and do not add points. Every accepted atomic module adds exactly one cumulative point; later producer builds do not revoke prior scoped passes. Current module progress is **341/341 (100.00%)**, with 0 atomic modules open. Family counts are views of this shared score, not parallel scores.
 <!-- GA-MODULE-CURRENT-SCORE:END -->
 
 Accepted cumulative release gates apply to the producers and targets recorded in their evidence. The frozen release candidate has its own qualification inventory.
@@ -16,7 +16,7 @@ Accepted cumulative release gates apply to the producers and targets recorded in
 - Candidate phase acquisition modules identify one lane and one workload. Blog API, migration, and worker remain together only because they share that Blog module's database; do not award one score point for an aggregate multi-lane profile.
 - Bind every performance result to the exact producer, workload, target triple, OS/ABI, and configuration. Use native ARM64 for performance qualification. x86 results are correctness-only.
 - Preserve failed acquisitions and their inputs. Do not rerun a completed module merely to refresh its point or overwrite its evidence.
-- Keep each top-level optimization contract as its own module with its full acceptance boundary. Child diagnostic and checkpoint modules do not automatically close that contract.
+- Keep the seven P1–P7 optimization contracts in the master ledger's status-only `rollups` catalog, outside the atomic module denominator. Their full acceptance boundaries determine goal closure but add no points; child modules do not automatically close a parent contract.
 
 ## Registry check
 

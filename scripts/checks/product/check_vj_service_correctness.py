@@ -57,7 +57,7 @@ def expected_service_response_counts(diagnostic_tiers: bool) -> dict[str, int]:
     hot_requests = 32 if diagnostic_tiers else 0
     return {
         "expressValidatedResponses": 8 + hot_requests,
-        "blogValidatedResponses": 101 + hot_requests,
+        "blogValidatedResponses": 107 + hot_requests,
     }
 
 
@@ -111,6 +111,9 @@ def scheduler_ready_queue_attribution(profile: JSON,
             (entry["request"], entry["owner"], entry["slot"], entry["generation"])
             for entry in request_transfer["entries"]
         }
+    retained_requests = {identity[0] for identity in transfer_identities}
+    dropped_transfers = request_transfer.get("droppedEntries", 0) if request_transfer is not None else 0
+    unmatched_identities = set()
     normalized: list[dict[str, JSON]] = []
     unmatched = 0
     for event_index, item in enumerate(entries):
@@ -139,10 +142,10 @@ def scheduler_ready_queue_attribution(profile: JSON,
                 "inconsistent scheduler ready-queue event")
         require(type(dequeued) is bool, "malformed scheduler ready-queue unlink kind")
         request_identity = (request, owner, request_slot, request_generation)
-        if not transfer_incomplete:
-            require(request_identity in transfer_identities,
-                    "scheduler ready-queue event has no matching request transfer")
-        elif request_identity not in transfer_identities:
+        if request_identity not in transfer_identities:
+            require(request not in retained_requests,
+                    "scheduler ready-queue event disagrees with retained request transfer identity")
+            unmatched_identities.add(request_identity)
             unmatched += 1
         normalized.append({
             "eventIndex": event_index, "request": request, "requestOwner": owner, "requestSlot": request_slot,
@@ -151,6 +154,8 @@ def scheduler_ready_queue_attribution(profile: JSON,
             "unlinkedAtNs": unlinked, "waitNs": wait, "enqueueDepth": enqueue_depth,
             "unlinkDepth": unlink_depth, "dequeued": dequeued,
         })
+    require(transfer_incomplete or len(unmatched_identities) <= dropped_transfers,
+            "scheduler ready-queue event has no matching request transfer")
     return {"schema": raw["schema"], "incomplete": incomplete, "capacity": capacity,
             "droppedEvents": dropped, "unmatchedRequestEvents": unmatched,
             "entries": normalized}
@@ -1407,9 +1412,10 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
             else ["promotionEvents"])
     if profile.get("schema") in {"vj-component-cost/v31", "vj-component-cost/v32", "vj-component-cost/v33", "vj-component-cost/v34", "vj-component-cost/v35", "vj-component-cost/v36", "vj-component-cost/v37", "vj-component-cost/v38", "vj-component-cost/v39", "vj-component-cost/v41", "vj-component-cost/v42", "vj-component-cost/v43", "vj-component-cost/v44", "vj-component-cost/v45", "vj-component-cost/v46", "vj-component-cost/v47", "vj-component-cost/v48", "vj-component-cost/v49", "vj-component-cost/v50", "vj-component-cost/v40"}:
         raw_jit = profile.get("asyncJitCompilationAttribution")
-        require(isinstance(raw_jit, dict) and
-                raw_jit.get("schema") == "vj.async-jit-request-events/v1",
+        require(isinstance(raw_jit, dict) and raw_jit.get("schema") in {
+                    "vj.async-jit-request-events/v1", "vj.async-jit-request-events/v2"},
                 "missing async JIT request attribution")
+        jit_requires_retained_identity = raw_jit["schema"] == "vj.async-jit-request-events/v1"
         jit_incomplete = raw_jit.get("incomplete")
         require(type(jit_incomplete) is bool, "malformed async JIT attribution completeness")
         jit_capacity = count(raw_jit.get("capacity"))
@@ -1448,7 +1454,7 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
                 require(request > 0 and owner > 0 and generation > 0,
                         "invalid async JIT request identity")
                 identity = (request, owner, slot, generation)
-                if identity not in tier_identities:
+                if jit_requires_retained_identity and identity not in tier_identities:
                     jit_has_loss = True
             function = count(item.get("function"))
             key = (request or 0, owner, slot, generation, function)
@@ -1593,6 +1599,7 @@ class Process:
         self.forced = False
         self.closed = False
         self.process = None
+        self.isolation_root: Path | None = None
         with ExitStack() as initialization:
             self.stdout = initialization.enter_context((directory / "stdout").open("wb"))
             self.stderr = initialization.enter_context((directory / "stderr").open("wb"))
@@ -1634,6 +1641,19 @@ class Process:
             if gc_stress:
                 require(len(command) > 1 and command[1] == "run", "GC stress requires a product run")
                 env["VJ_COMPONENT_GC_STRESS"] = "1"
+            isolation_root = Path(tempfile.mkdtemp(prefix="process-environment-", dir=directory))
+            home = isolation_root / "home"
+            temporary = isolation_root / "tmp"
+            xdg_directories = {
+                "XDG_CACHE_HOME": home / ".cache",
+                "XDG_CONFIG_HOME": home / ".config",
+                "XDG_DATA_HOME": home / ".local" / "share",
+            }
+            for path in (home, temporary, *xdg_directories.values()):
+                path.mkdir(parents=True, exist_ok=True)
+            env.update({"HOME": str(home), "TMPDIR": str(temporary),
+                        **{name: str(path) for name, path in xdg_directories.items()}})
+            self.isolation_root = isolation_root
             self.environment = env
             try:
                 try:
@@ -1651,6 +1671,8 @@ class Process:
             except BaseException:
                 if self.process is not None:
                     _group_owner.retire(self.process)
+                shutil.rmtree(isolation_root)
+                self.isolation_root = None
                 raise
 
 
@@ -1692,6 +1714,12 @@ class Process:
             if self.closed:
                 self.stdout.close()
                 self.stderr.close()
+                if self.isolation_root is not None:
+                    try:
+                        shutil.rmtree(self.isolation_root)
+                        self.isolation_root = None
+                    except OSError as cleanup_error:
+                        retirement_error = retirement_error or repr(cleanup_error)
             write_json(self.directory / "exit.json", {
                 "exit": code, "expectedExit": expected_exit, "forced": self.forced,
                 "childReaped": reaped, "processGroupExited": group_exited,
@@ -2114,6 +2142,19 @@ def await_metric(process: Process, metric: str, after: int, expected: int | None
         time.sleep(0.001)
 
 
+def purge_blog_post(client: Client, database: Path, token: str, identity: str) -> None:
+    path = "/api/v1/admin/posts/" + str(identity)
+    current = client.expect("GET", path, 200,
+                            lambda value: bool(value["post"]["updated_at"]), token=token)
+    trashed = client.expect("POST", path + "/trash", 200,
+                            lambda value: value["post"]["status"] == "trash",
+                            data={"expected_updated_at": current["post"]["updated_at"]}, token=token)
+    client.expect("DELETE", path, 200,
+                  lambda value: json_equal(value, {"ok": True, "id": str(identity)}),
+                  data={"expected_updated_at": trashed["post"]["updated_at"]}, token=token,
+                  effect=lambda: rows(database, "SELECT id FROM posts WHERE id=?", (identity,)) == [])
+
+
 def blocked_write_contract(client: Client, database: Path, token: str) -> None:
     """Cancel actual post creation after a required query parks behind an external lock."""
     process = client.process
@@ -2213,10 +2254,9 @@ def blocked_write_contract(client: Client, database: Path, token: str) -> None:
                             lambda value: str(value["post"]["id"]).isdigit(), data=recovery, token=token,
                             effect=lambda: rows(database, "SELECT status FROM posts WHERE slug=?", (recovery["slug"],)) == [("draft",)])
     identity = created["post"]["id"]
-    client.expect("DELETE", "/api/v1/admin/posts/" + identity, 200,
-                  lambda value: json_equal(value, {"ok": True, "id": identity}), token=token,
-                  effect=lambda: rows(database, "SELECT id FROM posts WHERE slug IN (?,?)",
-                                      (request["slug"], recovery["slug"])) == [])
+    purge_blog_post(client, database, token, identity)
+    require(rows(database, "SELECT id FROM posts WHERE slug IN (?,?)",
+                 (request["slug"], recovery["slug"])) == [], "cancelled or recovery post remains")
     record["status"] = "passed"
     write_json(target, record)
 
@@ -2436,9 +2476,7 @@ def _blog_contract_with_runtime(binary: Path, programs: dict[str, Path], directo
                 "revisionActorMatchesAuthenticatedPrincipal": revision_rows == [(editor_id, "fixture-editor")],
             },
         })
-        client.expect("DELETE", "/api/v1/admin/posts/" + editor_post_id, 200,
-                      lambda value: json_equal(value, {"ok": True, "id": editor_post_id}), token=token,
-                      effect=lambda: rows(database, "SELECT id FROM posts WHERE id=?", (editor_post_id,)) == [])
+        purge_blog_post(client, database, token, editor_post_id)
         parts = token.split(".")
         forged = ".".join([parts[0], parts[1], ("A" if parts[2][0] != "A" else "B") + parts[2][1:]])
         client.expect("GET", "/api/auth/session", 401, lambda value: value["error"] == "unauthorized", token=forged)
@@ -2501,8 +2539,7 @@ def _blog_contract_with_runtime(binary: Path, programs: dict[str, Path], directo
                       [("published", post["body_source"], html)])
         client.expect("GET", "/api/posts/correctness-post", 200,
                       lambda value: value["post"]["body_html"] == html and value["post"]["id"] == post_id)
-        client.expect("DELETE", "/api/v1/admin/posts/" + post_id, 200, lambda value: json_equal(value, {"ok": True, "id": post_id}), token=token,
-                      effect=lambda: rows(database, "SELECT id FROM posts WHERE id=?", (post_id,)) == [])
+        purge_blog_post(client, database, token, post_id)
         for kind in ["categories", "tags"]:
             slug = "correctness-" + kind
             created = client.expect("POST", "/api/v1/admin/" + kind, 201,
@@ -2528,10 +2565,19 @@ def _blog_contract_with_runtime(binary: Path, programs: dict[str, Path], directo
                       data={**page, "title": "Updated page", "slug": "correctness-page-updated", "status": "published"}, token=token)
         client.expect("GET", "/api/pages/correctness-page-updated", 200,
                       lambda value: value["page"]["slug"] == "correctness-page-updated")
-        client.expect("GET", "/api/v1/admin/pages/" + page_id, 200,
-                      lambda value: str(value["page"]["id"]) == page_id, token=token)
-        client.expect("DELETE", "/api/v1/admin/pages/" + page_id, 200,
+        page_path = "/api/v1/admin/pages/" + page_id
+        current_page = client.expect("GET", page_path, 200,
+                                     lambda value: str(value["page"]["id"]) == page_id, token=token)
+        client.expect("POST", page_path + "/trash", 200,
+                      lambda value: value["id"] == page_id,
+                      data={"expected_updated_at": current_page["page"]["updated_at"]}, token=token)
+        trashed_pages = client.expect("GET", "/api/v1/admin/pages?status=trash", 200,
+                                      lambda value: any(str(item["id"]) == page_id and item["status"] == "trash"
+                                                        for item in value["items"]), token=token)
+        trashed_page = next(item for item in trashed_pages["items"] if str(item["id"]) == page_id)
+        client.expect("DELETE", page_path, 200,
                       lambda value: json_equal(value, {"ok": True, "id": page_id}), token=token,
+                      data={"expected_updated_at": trashed_page["updated_at"]},
                       effect=lambda: rows(database, "SELECT id FROM pages WHERE id=?", (page_id,)) == [])
         settings = {"site_title": "Correctness site", "site_tagline": "Listener", "site_description": "Validated settings",
                     "site_footer_text": "", "site_about_url": "/about", "site_github_url": "", "site_x_url": "",

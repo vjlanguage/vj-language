@@ -1,7 +1,7 @@
 # VJ Follow-up: Granular Checkpoints
 
 <!-- GA-MODULE-FOLLOWUP-SCORE:BEGIN -->
-Current snapshot: 2026-11-19. Follow-up modules accepted: **35/35 (100.00%)**. 0 modules remain open: none.
+Current snapshot: 2026-11-21. Follow-up modules accepted: **35/35 (100.00%)**. 0 modules remain open: none.
 Each checkpoint is one row in the master GA module ledger and contributes one point when accepted. This family view is derived from those rows and is not a second overall score.
 <!-- GA-MODULE-FOLLOWUP-SCORE:END -->
 The 2026-11-06 and 2026-11-11 values below are dated historical snapshots.

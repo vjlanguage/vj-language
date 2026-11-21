@@ -2,7 +2,7 @@
 
 ## Overall modular progress
 
-**348/348 acceptance modules accepted (100.00%).** The
+**341/341 acceptance modules accepted (100.00%).** The
 [master module ledger](vj-ga-module-progress-2026-11-12.json) records
 one point per accepted module. Its optimization contract rows link to their
 producer- and workload-scoped acceptance evidence.
@@ -12,7 +12,6 @@ producer- and workload-scoped acceptance evidence.
 |---|---:|---:|
 | Follow-up checkpoint | **35/35** | 100.00% |
 | GA test isolation | **3/3** | 100.00% |
-| Top-level optimization contract | **7/7** | 100.00% |
 | P1 diagnostic | **31/31** | 100.00% |
 | P1 native ratio | **4/4** | 100.00% |
 | P1 performance measurement | **1/1** | 100.00% |

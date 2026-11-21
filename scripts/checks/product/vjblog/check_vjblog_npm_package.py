@@ -14,19 +14,34 @@ PACKAGE_ROOT = ROOT / "vjblog"
 
 REQUIRED = {
     "package.json",
+    "npm-shrinkwrap.json",
     "vj.json",
     "api.vj",
     "client/package.json",
     "client/package-lock.json",
     "client/src/App.tsx",
+    "client/src/AdminPluginControls.tsx",
+    "client/src/MarkdownEditor.tsx",
+    "client/src/MediaImagePicker.tsx",
     "client/src/api.ts",
     "client/src/api.generated.ts",
+    "client/src/mediaImages.ts",
     "client/src/styles.css",
     "API_CONTRACT.md",
     "OPERATIONS.md",
     "config/env.example",
+    "config/oss-image-styles.json",
     "scripts/build-api.mjs",
+    "scripts/check-oss-image-styles.mjs",
+    "scripts/check-public-ingress.mjs",
+    "scripts/content-export.mjs",
+    "scripts/oss-credentials.mjs",
+    "scripts/oss-media-worker.mjs",
     "scripts/start-api.mjs",
+    "scripts/wxr-preflight.py",
+    "scripts/wxr-transfer-media.mjs",
+    "src/api/pluginRoutes.vj",
+    "src/services/ossMediaStorage.vj",
 }
 
 FORBIDDEN_PREFIXES = (
@@ -97,12 +112,14 @@ def main() -> int:
         return fail("package.json must expose the explicit npm build:api contract")
     if scripts.get("start") != "node scripts/start-api.mjs":
         return fail("package.json must expose the checked-package npm start contract")
+    if scripts.get("check:oss-image-styles") != "node scripts/check-oss-image-styles.mjs":
+        return fail("package.json must expose the OSS image style diagnostic")
     start_launcher = (PACKAGE_ROOT / "scripts/start-api.mjs").read_text(encoding="utf-8")
     if '["run", apiBinary' not in start_launcher or "VJ_BIN" not in start_launcher:
         return fail("npm start must execute the checked package through the ordinary vj run path")
 
     print(f"[PASS] npm package inventory contains {len(files)} source files")
-    print("[PASS] client lockfile and React source are included")
+    print("[PASS] server and client lockfiles, React source, and OSS style configuration are included")
     print("[PASS] runtime data, node_modules, and client build output are excluded")
     print("[PASS] npm starter docs and environment template require explicit JWT keys")
     return 0
