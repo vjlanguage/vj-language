@@ -18905,6 +18905,7 @@ struct sqlite3 {
 #define DBFLAG_VacuumInto     0x0008  /* Currently running VACUUM INTO */
 #define DBFLAG_SchemaKnownOk  0x0010  /* Schema is known to be valid */
 #define DBFLAG_InternalFunc   0x0020  /* Allow use of internal functions */
+#define DBFLAG_AlterConstraintProbe 0x0080
 #define DBFLAG_EncodingFixed  0x0040  /* No longer possible to change enc. */
 
 /*
@@ -20916,6 +20917,7 @@ struct Parse {
   bft hasCompound :1;  /* Need to invoke convertCompoundSelectToSubquery() */
   bft bReturning :1;   /* Coding a RETURNING trigger */
   bft bHasExists :1;   /* Has a correlated "EXISTS (SELECT ....)" expression */
+  bft alterConstraintProbe :1;
   bft colNamesSet :1;  /* TRUE after OP_ColumnName has been issued to pVdbe */
   bft bHasWith :1;     /* True if statement contains WITH */
   bft okConstFactor:1; /* OK to factor out constants */
@@ -105131,7 +105133,14 @@ case OP_VFilter: {   /* jump, ncycle */
   for(i = 0; i<nArg; i++){
     apArg[i] = &pArgc[i+1];
   }
-  rc = pModule->xFilter(pVCur, iQuery, pOp->p4.z, nArg, apArg);
+  if( pOp->p5 ){
+    u32 savedProbe = db->mDbFlags & DBFLAG_AlterConstraintProbe;
+    db->mDbFlags |= DBFLAG_AlterConstraintProbe;
+    rc = pModule->xFilter(pVCur, iQuery, pOp->p4.z, nArg, apArg);
+    db->mDbFlags = (db->mDbFlags & ~DBFLAG_AlterConstraintProbe) | savedProbe;
+  }else{
+    rc = pModule->xFilter(pVCur, iQuery, pOp->p4.z, nArg, apArg);
+  }
   sqlite3VtabImportErrmsg(p, pVtab);
   if( rc ) goto abort_due_to_error;
   res = pModule->xEof(pVCur);
@@ -121005,6 +121014,9 @@ SQLITE_PRIVATE void sqlite3AlterFinishAddColumn(Parse *pParse, Token *pColDef){
      || (pCol->notNull && (pCol->colFlags & COLFLAG_GENERATED)!=0)
      || (pTab->tabFlags & TF_Strict)!=0
     ){
+      /* Keep the internal constraint probe out of the result metadata. */
+      pParse->colNamesSet = 1;
+      pParse->alterConstraintProbe = 1;
       sqlite3NestedParse(pParse,
         "SELECT CASE WHEN quick_check GLOB 'CHECK*'"
         " THEN raise(ABORT,'CHECK constraint failed')"
@@ -121018,6 +121030,7 @@ SQLITE_PRIVATE void sqlite3AlterFinishAddColumn(Parse *pParse, Token *pColDef){
         " OR quick_check GLOB 'non-* value in*'",
         zTab, zDb
       );
+      pParse->alterConstraintProbe = 0;
     }
   }
 }
@@ -145235,10 +145248,13 @@ SQLITE_PRIVATE void sqlite3Pragma(
   int iDb;               /* Database index for <database> */
   int rc;                      /* return value form SQLITE_FCNTL_PRAGMA */
   sqlite3 *db = pParse->db;    /* The database connection */
+  const int alterConstraintProbe = (db->mDbFlags & DBFLAG_AlterConstraintProbe)!=0;
   Db *pDb;                     /* The specific database being pragmaed */
   Vdbe *v = sqlite3GetVdbe(pParse);  /* Prepared statement */
   const PragmaName *pPragma;   /* The pragma */
 
+  /* The marker applies to this preparation, before any pragma callbacks. */
+  db->mDbFlags &= ~DBFLAG_AlterConstraintProbe;
   if( v==0 ) return;
   sqlite3VdbeRunOnlyOnce(v);
   pParse->nMem = 2;
@@ -145266,7 +145282,8 @@ SQLITE_PRIVATE void sqlite3Pragma(
 
   assert( pId2 );
   zDb = pId2->n>0 ? pDb->zDbSName : 0;
-  if( sqlite3AuthCheck(pParse, SQLITE_PRAGMA, zLeft, zRight, zDb) ){
+  if( !(alterConstraintProbe && sqlite3StrICmp(zLeft, "quick_check")==0)
+      && sqlite3AuthCheck(pParse, SQLITE_PRAGMA, zLeft, zRight, zDb) ){
     goto pragma_out;
   }
 
@@ -165549,6 +165566,7 @@ SQLITE_PRIVATE Bitmask sqlite3WhereCodeOneLoopStart(
                       pLoop->u.vtab.idxStr,
                       pLoop->u.vtab.needFree ? P4_DYNAMIC : P4_STATIC);
     VdbeCoverage(v);
+    sqlite3VdbeChangeP5(v, pParse->alterConstraintProbe);
     pLoop->u.vtab.needFree = 0;
     /* An OOM inside of AddOp4(OP_VFilter) instruction above might have freed
     ** the u.vtab.idxStr.  NULL it out to prevent a use-after-free */
