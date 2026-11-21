@@ -79,6 +79,11 @@ int main(int argc, char** argv) {
         for (double duration : {3.5, 5.5})
             vj::runtime::startup_trace_event(&parent,
                 "cpp.component-tier.trace-published", duration);
+        for (const char* phase : {"cpp.component-tier.native-baseline-published",
+                                 "cpp.component-tier.native-optimized-published"}) {
+            vj::runtime::startup_trace_event(&parent, phase, 0.0);
+            vj::runtime::startup_trace_event(&parent, phase, 0.0);
+        }
         // Dynamic phase identities must not reopen an unbounded per-call
         // writer after the fixed aggregation table is full.
         // Exercise the failure mode that previously produced a multi-gigabyte
@@ -324,6 +329,9 @@ int main(int argc, char** argv) {
         bool runtime_count_recorded = false;
         bool provider_recorded = false;
         bool jit_duration_summary_recorded = false;
+        unsigned jit_intervals = 0;
+        unsigned tier_publication_timeline_records = 0;
+        unsigned jit_failed_intervals = 0;
         bool advance_duration_summary_recorded = false;
         bool jit_publication_duration_summary_recorded = false;
         bool jit_failed_duration_summary_recorded = false;
@@ -355,6 +363,16 @@ int main(int argc, char** argv) {
                 runtime_count_recorded = true;
             if (line.find(std::string("cpp.package.checked-provider.admitted.") + std::string(64, 'c')) != std::string::npos)
                 provider_recorded = true;
+            if (line.find("\"phase\":\"cpp.component-tier.jit-compile-interval\"") != std::string::npos)
+                ++jit_intervals;
+            if (line.find("\"kind\":\"tier-publication-boundary\"") != std::string::npos) {
+                assert(integer_field(line, "last_observed_unix_us") > 0);
+                const bool jit = line.find("cpp.component-tier.jit-published") != std::string::npos;
+                assert(integer_field(line, "count") == (jit ? 1 : 2));
+                ++tier_publication_timeline_records;
+            }
+            if (line.find("\"phase\":\"cpp.component-tier.jit-compile-failed-interval\"") != std::string::npos)
+                ++jit_failed_intervals;
             if (line.find("\"kind\":\"duration-summary\"") != std::string::npos &&
                 line.find("\"phase\":\"cpp.component-tier.jit-compile-duration\"") != std::string::npos) {
                 assert(integer_field(line, "sample_count") == 3);
@@ -433,7 +451,7 @@ int main(int argc, char** argv) {
         // growth cannot restore per-event output.
         // The dedicated bounded no-region function table adds at most one
         // record per retained function plus its repeat/overflow summaries.
-        assert(input.eof() && records < 390 && phase_overflow);
+        assert(input.eof() && records < 398 && phase_overflow);
         assert(semantic_provenance_recorded);
         assert(runtime_owner_recorded && runtime_count_recorded);
         assert(provider_recorded);
@@ -441,6 +459,8 @@ int main(int argc, char** argv) {
         assert(baseline_repeat_records == 2 && baseline_repeat_count == 150002);
         assert(overflow_count >= 99900);
         assert(advance_duration_summary_recorded && jit_publication_duration_summary_recorded);
+        assert(jit_intervals == 3 && jit_failed_intervals == 2);
+        assert(tier_publication_timeline_records == 4);
         assert(jit_duration_summary_recorded && jit_failed_duration_summary_recorded &&
                trace_duration_summary_recorded && trace_compile_duration_summary_recorded &&
                source_cold_duration_summaries == 7);

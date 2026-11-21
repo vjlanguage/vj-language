@@ -452,7 +452,7 @@ int main(int argc, char** argv) {
         const auto unattributed=output.find("\"unattributed\":",events);
         require(unattributed!=std::string::npos && output.find("\"checkedNativeCallFallbacks\":1,\"checkedNativeCallFallbackReasons\":{\"4\":1}",unattributed)!=std::string::npos);
         require(output.find("\"checkedNativeCallFallbackReasons\":{\"2\":1},\"promotionEvents\":{\"nativePromotion\":0,\"jitFeedbackThreshold\":1,\"optimizedFeedbackThreshold\":0,\"traceFeedbackThreshold\":0,\"traceBackedgeThreshold\":0,\"traceAsyncResumeThreshold\":0}}],\"unattributed\":")!=std::string::npos);
-        require(output.find("\"evictedAggregateIncomplete\":false,\"processPromotionEvents\":{\"nativePromotion\":0,\"jitFeedbackThreshold\":1,\"optimizedFeedbackThreshold\":0,\"traceFeedbackThreshold\":0,\"traceBackedgeThreshold\":1,\"traceAsyncResumeThreshold\":0}},\"asyncJitCompilationAttribution\":{\"schema\":\"vj.async-jit-request-events/v1\",\"incomplete\":false,\"capacity\":256,\"droppedEntries\":0,\"pendingEntries\":0,\"entries\":[{\"request\":17,\"owner\":7,\"slot\":4,\"generation\":2,\"function\":9,\"attempts\":1,\"failures\":1,\"state\":\"retryable-failure\",\"overflow\":false,\"failureCategories\":{\"allocation\":1}}]},\"schedulerReadyQueueAttribution\":{\"schema\":\"vj.scheduler-ready-queue/v1\",\"incomplete\":false,\"capacity\":2048,\"droppedEvents\":0,\"entries\":[]},\"requestParameterTransfer\":")!=std::string::npos);
+        require(output.find("\"evictedAggregateIncomplete\":false,\"processPromotionEvents\":{\"nativePromotion\":0,\"jitFeedbackThreshold\":1,\"optimizedFeedbackThreshold\":0,\"traceFeedbackThreshold\":0,\"traceBackedgeThreshold\":1,\"traceAsyncResumeThreshold\":0}},\"asyncJitCompilationAttribution\":{\"schema\":\"vj.async-jit-request-events/v2\",\"incomplete\":false,\"capacity\":256,\"droppedEntries\":0,\"pendingEntries\":0,\"entries\":[{\"request\":17,\"owner\":7,\"slot\":4,\"generation\":2,\"function\":9,\"attempts\":1,\"failures\":1,\"state\":\"retryable-failure\",\"overflow\":false,\"failureCategories\":{\"allocation\":1}}]},\"schedulerReadyQueueAttribution\":{\"schema\":\"vj.scheduler-ready-queue/v1\",\"incomplete\":false,\"capacity\":2048,\"droppedEvents\":0,\"entries\":[]},\"requestParameterTransfer\":")!=std::string::npos);
         require(output.find("\"databaseCalls\":1,\"databaseQueueNs\":100,\"databaseAcquireNs\":200,\"databaseWorkerNs\":300,\"databaseQueuePublishNs\":350,\"databasePublishToCoordinatorDrainNs\":360,\"databaseCoordinatorToOwnerDrainNs\":15,\"databasePublishToDrainNs\":375,\"databaseOwnerAcceptNs\":400,\"abortDatabaseCalls\":1,\"abortDatabaseQueueNs\":100,\"abortDatabaseAcquireNs\":200,\"abortDatabaseWorkerNs\":300,\"abortDatabaseQueuePublishNs\":350,\"abortDatabasePublishToCoordinatorDrainNs\":360,\"abortDatabaseCoordinatorToOwnerDrainNs\":15,\"abortDatabasePublishToDrainNs\":375,\"abortDatabaseOwnerAcceptNs\":400") != std::string::npos);
         require(output.find("\"databaseDrainAttribution\":{\"nonWakeDrain\":{\"calls\":1,\"latePublications\":0,\"splitSamples\":0,\"publishToBoundaryNs\":375") != std::string::npos);
         require(output.find("\"wakeCallbackSamples\":0,\"lateWakePublications\":0,\"publishToWakeCallbackNs\":0,\"wakeCallbackToHandlerNs\":0") != std::string::npos);
@@ -474,6 +474,12 @@ int main(int argc, char** argv) {
                     Profile::RequestTierLedger::Scope scope(events, identity);
                     require(events.record_opcode_event(0, request == 1 ? 7 : 1, false));
                     require(events.record_promotion_event(vj::engine::cpp::ComponentTierPromotionEvent::NativePromotion));
+                    if (request == 1) {
+                        auto ticket = events.register_async_jit_ticket(0);
+                        require(bool(ticket));
+                        ticket->mark_running();
+                        ticket->mark_published();
+                    }
                 }
                 events.retire(identity);
             }
@@ -482,10 +488,11 @@ int main(int argc, char** argv) {
         require(std::fseek(eviction_file, 0, SEEK_SET) == 0);
         std::string eviction_output;
         while (auto count = std::fread(buffer, 1, sizeof(buffer), eviction_file)) eviction_output.append(buffer, count);
-        require(eviction_output.find("\"incomplete\":true,\"capacity\":256,\"droppedEntries\":1") != std::string::npos);
+        require(eviction_output.find("\"schema\":\"vj.request-tier-events/v1\",\"incomplete\":false,\"capacity\":256,\"droppedEntries\":1") != std::string::npos);
         const auto evicted_at = eviction_output.find("\"evicted\":{");
         require(evicted_at != std::string::npos && eviction_output.find("\"opcodeAttempts\":[7,0,0,0]", evicted_at) != std::string::npos);
         require(eviction_output.find("\"evictedAggregateIncomplete\":false") != std::string::npos);
+        require(eviction_output.find("\"schema\":\"vj.async-jit-request-events/v2\",\"incomplete\":false,\"capacity\":256,\"droppedEntries\":0,\"pendingEntries\":0,\"entries\":[{\"request\":1,\"owner\":7,\"slot\":4,\"generation\":1") != std::string::npos);
         require(std::fclose(eviction_file) == 0);
     });
     run_test_module("scheduler_ready_queue_slot_attribution", [] {

@@ -31,7 +31,8 @@ int main() {
     Record request("Request", 3, {{"method", &text}, {"path", &text}, {"query", &text},
         {"headers", &headers}, {"body", &text}, {"bodyBytes", &bytes}, {"multipartParts", &parts},
         {"multipartError", &optional}, {"remoteAddress", &text}, {"isSecure", &boolean}});
-    Record response("Response", 4, {{"status", &integer}, {"headers", &headers}, {"body", &text}});
+    Record response("Response", 4, {{"status", &integer}, {"headers", &headers}, {"body", &text},
+        {"filePath", &text}, {"removeFileAfterOpen", &boolean}});
     Record config("ServerConfig", 5, {{"host", &text}, {"port", &integer}, {"maxRequestBodyBytes", &integer}});
     const IRType* roots[]{&request.type, &response.type, &config.type};
     std::string error; std::unordered_map<const IRType*, std::uint32_t> ids;
@@ -75,7 +76,8 @@ int main() {
     auto binary = values.inspect_record_field(*native_request, request_layout, 5, error); assert(binary);
     assert(values.bytes_view(*binary, error)->size() == 3 && (*values.bytes_view(*binary, error))[1] == 0);
     auto header_values = values.inspect_record_field(*native_request, request_layout, 3, error); assert(header_values);
-    const VjValue reply_fields[]{VjValue{VJ_VALUE_INT,0,201}, *header_values, *body};
+    const VjValue reply_fields[]{VjValue{VJ_VALUE_INT,0,201}, *header_values, *body,
+        *values.make_string("", error), {VJ_VALUE_BOOL, 0, 0}};
     auto reply = values.make_record(response_layout, reply_fields, error); assert(reply);
     auto output = responses->read(values, *reply, error); assert(output);
     assert(output->status == 201 && output->body == input.body_text && output->headers == input.headers);

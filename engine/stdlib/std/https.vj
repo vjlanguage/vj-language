@@ -1,0 +1,36 @@
+import bytes from "std.bytes"
+import { Header } from "std.http"
+import json from "std.json"
+import { JsonField, JsonValue } from "std.jsonValue"
+import { transfer as runtimeTransfer } from "intrinsic.https"
+
+/// Transfer one HTTPS request with certificate verification and no redirects.
+/// Use absolute, precreated regular file paths. Empty body paths omit the
+/// upload or discard the response body. Output files are restricted to mode 0600.
+/// The response body limit applies in
+/// either case. The maximum upload and response sizes are 64 MiB.
+/// A positive deadline must leave time for the entire transfer. Use zero
+/// when the caller imposes no deadline. The native timeout still applies.
+/// On true, metadata contains a string status and lowercase response headers.
+/// Repeated header values are joined with a comma. HTTP errors are valid responses.
+/// On false, discard the response files.
+export func transfer(method: string, url: string, headers: [Header], requestBodyPath: string,
+    responseBodyPath: string, responseMetadataPath: string, maxBodyBytes: int, deadlineUnixSeconds: int) -> Task<bool> {
+    mut encodedHeaders: [JsonValue] = []
+    for header in headers {
+        encodedHeaders.append(JsonValue::Object([
+            JsonField { key: "name", value: JsonValue::String(header.name) },
+            JsonField { key: "value", value: JsonValue::String(header.value) },
+        ]))
+    }
+    let options = JsonValue::Object([
+        JsonField { key: "method", value: JsonValue::String(method) },
+        JsonField { key: "url", value: JsonValue::String(url) },
+        JsonField { key: "headers", value: JsonValue::Array(encodedHeaders) },
+        JsonField { key: "requestBodyPath", value: JsonValue::String(requestBodyPath) },
+        JsonField { key: "responseBodyPath", value: JsonValue::String(responseBodyPath) },
+        JsonField { key: "maxBodyBytes", value: JsonValue::Integer(maxBodyBytes) },
+        JsonField { key: "deadlineUnixSeconds", value: JsonValue::Integer(deadlineUnixSeconds) },
+    ])
+    return runtimeTransfer(responseMetadataPath, bytes.fromString(json.stringifyValue(options)))
+}

@@ -422,11 +422,6 @@ public:
         if (index >= async_jit_ticket_size_) std::terminate();
         return async_jit_tickets_[index];
     }
-    bool retains_request_identity(Identity identity) const noexcept {
-        check_thread();
-        return find_transfer(identity) != nullptr;
-    }
-
     class Scope final {
         ComponentRequestTierLedger& ledger_;
         Identity identity_;

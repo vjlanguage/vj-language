@@ -22,6 +22,7 @@ inline constexpr std::uint32_t vj_markdown_host_module = 18;
 inline constexpr std::uint32_t vj_fs_async_host_module = 19;
 inline constexpr std::uint32_t vj_http_router_host_module = 21;
 inline constexpr std::uint32_t vj_gc_host_module = 22;
+inline constexpr std::uint32_t vj_https_host_module = 24;
 inline constexpr std::uint32_t vj_core_host_module = 2;
 
 // Compiler capabilities carry exact module ownership. Names are not authority.
@@ -43,6 +44,7 @@ inline constexpr const char* vj_compiler_host_source_owner(std::uint32_t module)
     case vj_fs_async_host_module: return "std.fs";
     case vj_http_router_host_module: return "std.httpRouter";
     case vj_gc_host_module: return "std.gc";
+    case vj_https_host_module: return "std.https";
     default: return nullptr;
     }
 }
@@ -242,14 +244,19 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::FsWriteBytes, "_vjFsWriteBytes", vj_fs_host_module, T::Bool, {T::String, T::Bytes}, P::SourceIntrinsic},
         {I::FsWriteBytesNew, "_vjFsWriteBytesNew", vj_fs_host_module, T::Bool, {T::String, T::Bytes}, P::SourceIntrinsic},
         {I::FsRemoveFile, "_vjFsRemoveFile", vj_fs_host_module, T::Bool, {T::String}, P::SourceIntrinsic},
+        {I::FsReadText, "_vjFsReadText", vj_fs_host_module, T::String, {T::String}, P::SourceIntrinsic},
         {I::FsExistsAsync, "_vjFsExistsAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, P::SourceIntrinsic},
         {I::FsIsFileAsync, "_vjFsIsFileAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, P::SourceIntrinsic},
         {I::FsIsDirectoryAsync, "_vjFsIsDirectoryAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, P::SourceIntrinsic},
         {I::FsCreateDirectoryAsync, "_vjFsCreateDirectoryAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, P::SourceIntrinsic},
         {I::FsWriteBytesAsync, "_vjFsWriteBytesAsync", vj_fs_async_host_module, T::BoolTask, {T::String, T::Bytes}, P::SourceIntrinsic},
+        {I::FsWritePrivateBytesAsync, "_vjFsWritePrivateBytesAsync", vj_fs_async_host_module, T::BoolTask, {T::String, T::Bytes}, P::SourceIntrinsic},
         {I::FsWriteBytesNewAsync, "_vjFsWriteBytesNewAsync", vj_fs_async_host_module, T::BoolTask, {T::String, T::Bytes}, P::SourceIntrinsic},
         {I::FsRemoveFileAsync, "_vjFsRemoveFileAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, P::SourceIntrinsic},
+        {I::FsTryLockAsync, "_vjFsTryLockAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, P::SourceIntrinsic},
+        {I::FsUnlockAsync, "_vjFsUnlockAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, P::SourceIntrinsic},
         {I::FsCommitFileAsync, "_vjFsCommitFileAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, P::SourceIntrinsic},
+        {I::HttpsTransfer, "_vjHttpsTransfer", vj_https_host_module, T::BoolTask, {T::String, T::Bytes}, P::SourceIntrinsic},
         {I::DbOpen, "_vjDbOpen", vj_db_host_module, T::DbDatabaseTask, {T::String}, P::SourceIntrinsic},
         {I::DbQuery, "_vjDbQuery", vj_db_host_module, T::DbRowsTask, {T::DbDatabase, T::String, T::DbSqlValues}, P::SourceIntrinsic},
         {I::DbQueryOrNull, "_vjDbQueryOrNull", vj_db_host_module, T::DbNullableRowsTask, {T::DbDatabase, T::String, T::DbSqlValues}, P::SourceIntrinsic},
@@ -270,6 +277,7 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::CryptoLoadVerificationKey, "_vjCryptoLoadVerificationKey", vj_crypto_host_module, T::CryptoVerificationKey, {T::String}, P::SourceIntrinsic},
         {I::CryptoSignEd25519, "_vjCryptoSignEd25519", vj_crypto_host_module, T::String, {T::CryptoSigningKey, T::String}, P::SourceIntrinsic},
         {I::CryptoVerifyEd25519, "_vjCryptoVerifyEd25519", vj_crypto_host_module, T::Bool, {T::CryptoVerificationKey, T::String, T::String}, P::SourceIntrinsic},
+        {I::CryptoHmacSha256, "_vjCryptoHmacSha256", vj_crypto_host_module, T::Bytes, {T::Bytes, T::Bytes}, P::SourceIntrinsic},
         {I::CryptoSha256Hex, "_vjCryptoSha256Hex", vj_crypto_host_module, T::String, {T::String}, P::SourceIntrinsic},
         {I::CryptoRandomToken, "_vjCryptoRandomToken", vj_crypto_host_module, T::String, {T::Int}, P::SourceIntrinsic},
         {I::CryptoUuid, "_vjCryptoUuid", vj_crypto_host_module, T::String, {}, P::SourceIntrinsic},

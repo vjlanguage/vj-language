@@ -5,6 +5,7 @@
 #include "support/isolated_module_runner.hpp"
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstdlib>
 #include <cstdint>
 #include <fstream>
@@ -55,7 +56,8 @@ void allocation_limit_preserves_accounting() {
     try { (void)memory.allocate(33); }
     catch (const ComponentCandidateMemory::LimitExceeded& failure) {
         limited = failure.requested_bytes() == 33 && failure.reserved_bytes() == 32 &&
-            failure.limit_bytes() == 64 && failure.function_index() == UINT32_MAX;
+            failure.owner_reserved_bytes() == 32 && failure.limit_bytes() == 64 &&
+            failure.function_index() == UINT32_MAX;
     }
     assert(limited && memory.reserved_bytes() == 32);
     memory.deallocate(allocation, 32, 64);
@@ -154,6 +156,56 @@ void concurrent_allocations_keep_accounting_bounded() {
     assert(memory.reserved_bytes() == 0 && memory.peak_reserved_bytes() <= 256);
 }
 
+void mandatory_admission_reclaims_optional_scratch() {
+    ComponentCandidateMemory memory(64);
+    auto checked_state = memory.reserve_external(48);
+    std::atomic<bool> scratch_ready{false};
+    std::atomic<bool> optional_admission_denied{false};
+    std::thread compiler([&] {
+        auto scratch = memory.reserve_optional_external(16);
+        scratch_ready.store(true, std::memory_order_release);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (memory.core_admission_waiters() == 0) {
+            assert(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::yield();
+        }
+        try {
+            auto extra = memory.reserve_optional_external(1);
+            assert(false && "optional scratch must yield to checked-state admission");
+        } catch (const ComponentCandidateMemory::LimitExceeded&) {
+            optional_admission_denied.store(true, std::memory_order_release);
+        }
+        scratch.reset();
+    });
+    while (!scratch_ready.load(std::memory_order_acquire)) std::this_thread::yield();
+    auto checked_plan = memory.reserve_external(16);
+    compiler.join();
+    assert(optional_admission_denied.load(std::memory_order_acquire));
+    assert(memory.optional_reserved_bytes() == 0);
+    assert(memory.budget_reserved_bytes() == 64);
+    checked_plan.reset();
+    checked_state.reset();
+    assert(memory.budget_reserved_bytes() == 0);
+}
+
+void mandatory_admission_never_waits_on_own_optional_scratch() {
+    ComponentCandidateMemory memory(64);
+    auto checked_state = memory.reserve_external(48);
+    auto scratch = memory.reserve_optional_external(16);
+    bool limited = false;
+    try { (void)memory.reserve_external(1); }
+    catch (const ComponentCandidateMemory::LimitExceeded& failure) {
+        limited = failure.requested_bytes() == 1 && failure.reserved_bytes() == 64 &&
+            failure.limit_bytes() == 64;
+    }
+    assert(limited && memory.core_admission_waiters() == 0);
+    scratch.reset();
+    auto checked_plan = memory.reserve_external(16);
+    checked_plan.reset();
+    checked_state.reset();
+    assert(memory.budget_reserved_bytes() == 0);
+}
+
 
 constexpr vj::test::IsolatedModule modules[] = {
     {"module_outputs_have_distinct_owners", module_outputs_have_distinct_owners},
@@ -164,6 +216,8 @@ constexpr vj::test::IsolatedModule modules[] = {
     {"child_owner_creation_respects_parent_budget", child_owner_creation_respects_parent_budget},
     {"upstream_failure_rolls_back_live_reservation", upstream_failure_rolls_back_live_reservation},
     {"concurrent_allocations_keep_accounting_bounded", concurrent_allocations_keep_accounting_bounded},
+    {"mandatory_admission_reclaims_optional_scratch", mandatory_admission_reclaims_optional_scratch},
+    {"mandatory_admission_never_waits_on_own_optional_scratch", mandatory_admission_never_waits_on_own_optional_scratch},
 };
 
 } // namespace

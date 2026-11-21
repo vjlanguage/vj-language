@@ -109,6 +109,12 @@ enum class VJCompilerHostIdentity : std::uint32_t {
     FsCommitFileAsync = 99,
     StringHostAllAsciiIn = 100,
     DbExecuteBatchOrNull = 101,
+    FsReadText = 102,
+    CryptoHmacSha256 = 104,
+    FsWritePrivateBytesAsync = 106,
+    FsTryLockAsync = 107,
+    FsUnlockAsync = 108,
+    HttpsTransfer = 105,
 
 
 };

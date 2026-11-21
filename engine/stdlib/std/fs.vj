@@ -11,6 +11,7 @@ import {
     writeBytes as runtimeWriteBytes,
     writeBytesNew as runtimeWriteBytesNew,
     removeFile as runtimeRemoveFile,
+    readText as runtimeReadText,
 } from "intrinsic.fs"
 
 import { FileMetadata } from "std.fsTypes"
@@ -76,8 +77,13 @@ export func removeFile(path: string) -> bool {
     return runtimeRemoveFile(path)
 }
 
+/// Read a regular UTF-8 text file, propagating filesystem failures.
+export func readText(path: string) -> string {
+    return runtimeReadText(path)
+}
+
 /// Awaitable filesystem operations execute on the bounded native worker service.
-import { existsAsync as runtimeExistsAsync, isFileAsync as runtimeIsFileAsync, isDirectoryAsync as runtimeIsDirectoryAsync, createDirectoryAsync as runtimeCreateDirectoryAsync, writeBytesAsync as runtimeWriteBytesAsync, writeBytesNewAsync as runtimeWriteBytesNewAsync, removeFileAsync as runtimeRemoveFileAsync, commitFileAsync as runtimeCommitFileAsync } from "intrinsic.fsAsync"
+import { existsAsync as runtimeExistsAsync, isFileAsync as runtimeIsFileAsync, isDirectoryAsync as runtimeIsDirectoryAsync, createDirectoryAsync as runtimeCreateDirectoryAsync, writeBytesAsync as runtimeWriteBytesAsync, writePrivateBytesAsync as runtimeWritePrivateBytesAsync, writeBytesNewAsync as runtimeWriteBytesNewAsync, removeFileAsync as runtimeRemoveFileAsync, commitFileAsync as runtimeCommitFileAsync, tryLockAsync as runtimeTryLockAsync, unlockAsync as runtimeUnlockAsync } from "intrinsic.fsAsync"
 
 export func existsAsync(path: string) -> Task<bool> {
     return runtimeExistsAsync(path)
@@ -99,6 +105,11 @@ export func writeBytesAsync(path: string, contents: Bytes) -> Task<bool> {
     return runtimeWriteBytesAsync(path, contents)
 }
 
+/// Atomically replace a file with owner-only read and write permissions.
+export func writePrivateBytesAsync(path: string, contents: Bytes) -> Task<bool> {
+    return runtimeWritePrivateBytesAsync(path, contents)
+}
+
 export func writeBytesNewAsync(path: string, contents: Bytes) -> Task<bool> {
     return runtimeWriteBytesNewAsync(path, contents)
 }
@@ -110,4 +121,14 @@ export func removeFileAsync(path: string) -> Task<bool> {
 /// Mark a scope-owned newly-created file as durable after its host-side commit.
 export func commitFileAsync(path: string) -> Task<bool> {
     return runtimeCommitFileAsync(path)
+}
+
+/// Try to acquire an exclusive advisory lock without waiting. The execution scope owns the lock.
+export func tryLockAsync(path: string) -> Task<bool> {
+    return runtimeTryLockAsync(path)
+}
+
+/// Release the current scope's lock. Keep the lock file in place so processes share one inode.
+export func unlockAsync(path: string) -> Task<bool> {
+    return runtimeUnlockAsync(path)
 }

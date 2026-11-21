@@ -2,6 +2,8 @@
 #include "vj/process_shutdown.hpp"
 #include <cassert>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <sys/socket.h>
@@ -292,7 +294,72 @@ void test_idle_drain() {
     transport.run();
     assert(completed);
 }
+void test_head_representation_length() {
+    HostLoop loop;
+    std::string error;
+    HttpTransport transport(loop, [&](auto id, auto) {
+        assert(!transport.respond(id, {200, {{"Content-Length", " -1"}}, ""}, error));
+        assert(!transport.respond(id, {200, {{"Content-Length", "42"}, {"content-length", "43"}}, ""}, error));
+        assert(transport.respond(id, {200, {{"content-length", "42"}}, ""}, error));
+        transport.close();
+    }, [](auto) {});
+    assert(transport.listen("127.0.0.1", 0, 1024, error));
+    const auto port = transport.port();
+    std::string response;
+    std::thread client([&] {
+        const int socket = connect_to(port);
+        send_all(socket, "HEAD / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        response = receive(socket);
+        ::close(socket);
+    });
+    transport.run();
+    client.join();
+    assert(response.find("Content-Length: 42\r\n") != std::string::npos);
+    assert(response.find("content-length: 42") == std::string::npos);
+    assert(response.ends_with("\r\n\r\n"));
+}
+void test_file_response(const std::string& method) {
+    auto path = (std::filesystem::temp_directory_path() / "vj-http-response.XXXXXX").string();
+    const int fd = mkstemp(path.data());
+    assert(fd >= 0);
+    ::close(fd);
+    std::string binary(8 * 1024 * 1024 + 17, '\0');
+    for (std::size_t i = 0; i < binary.size(); ++i) binary[i] = static_cast<char>(i % 253);
+    {
+        std::ofstream file(path, std::ios::binary);
+        file.write(binary.data(), static_cast<std::streamsize>(binary.size()));
+        assert(file);
+    }
+    HostLoop loop;
+    std::string error;
+    bool drained = false;
+    HttpTransport transport(loop, [&](auto id, auto) {
+        transport.drain([&] { drained = true; });
+        assert(transport.respond(id, {200, {{"Content-Type", "application/octet-stream"}}, "", path, true}, error));
+        assert(!std::filesystem::exists(path));
+    }, [](auto) { assert(false); });
+    assert(transport.listen("127.0.0.1", 0, 1024, error));
+    const auto port = transport.port();
+    std::string response;
+    std::thread client([&] {
+        const int socket = connect_to(port);
+        send_all(socket, method + " / HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n");
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        response = receive(socket);
+        ::close(socket);
+    });
+    transport.run();
+    client.join();
+    assert(drained);
+    const auto delimiter = response.find("\r\n\r\n");
+    assert(delimiter != std::string::npos);
+    assert(response.find("Content-Length: " + std::to_string(binary.size())) < delimiter);
+    assert(response.substr(delimiter + 4) == (method == "HEAD" ? std::string{} : binary));
+}
 int main() {
+    test_head_representation_length();
+    test_file_response("GET");
+    test_file_response("HEAD");
     test_idle_drain();
     test_drain_preserves_bodyless_headers(200);
     test_drain_preserves_bodyless_headers(204);

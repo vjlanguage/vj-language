@@ -102,6 +102,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func loadVerificationKey(publicKeyHex: string) -> VerificationKey { return _vjCryptoLoadVerificationKey(publicKeyHex); }\n"
         "export func signEd25519(key: SigningKey, message: string) -> string { return _vjCryptoSignEd25519(key, message); }\n"
         "export func verifyEd25519(key: VerificationKey, message: string, signature: string) -> bool { return _vjCryptoVerifyEd25519(key, message, signature); }\n"
+        "export func hmacSha256(key: Bytes, message: Bytes) -> Bytes { return _vjCryptoHmacSha256(key, message); }\n"
         "export func sha256Hex(message: string) -> string { return _vjCryptoSha256Hex(message); }\n"
         "export func randomToken(byteCount: int) -> string { return _vjCryptoRandomToken(byteCount); }\n"
         "export func uuid() -> string { return _vjCryptoUuid(); }\n"
@@ -126,14 +127,19 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func executeDatabaseTransaction(transaction: Transaction, sql: string, parameters: [SqlValue]) -> Task<int> { return _vjDbExecuteTransaction(transaction, sql, parameters); }\n"
         "export func commitDatabaseTransaction(transaction: Transaction) -> Task<void> { return _vjDbCommit(transaction); }\n"
         "export func rollbackDatabaseTransaction(transaction: Transaction) -> Task<void> { return _vjDbRollback(transaction); }\n";
+    static constexpr char https_source[] =
+        "export func transfer(metadata: string, options: Bytes) -> Task<bool> { return _vjHttpsTransfer(metadata, options); }\n";
     static constexpr char fs_async_source[] =
         "export func existsAsync(path: string) -> Task<bool> { return _vjFsExistsAsync(path); }\n"
         "export func isFileAsync(path: string) -> Task<bool> { return _vjFsIsFileAsync(path); }\n"
         "export func isDirectoryAsync(path: string) -> Task<bool> { return _vjFsIsDirectoryAsync(path); }\n"
         "export func createDirectoryAsync(path: string) -> Task<bool> { return _vjFsCreateDirectoryAsync(path); }\n"
         "export func writeBytesAsync(path: string, contents: Bytes) -> Task<bool> { return _vjFsWriteBytesAsync(path, contents); }\n"
+        "export func writePrivateBytesAsync(path: string, contents: Bytes) -> Task<bool> { return _vjFsWritePrivateBytesAsync(path, contents); }\n"
         "export func writeBytesNewAsync(path: string, contents: Bytes) -> Task<bool> { return _vjFsWriteBytesNewAsync(path, contents); }\n"
         "export func removeFileAsync(path: string) -> Task<bool> { return _vjFsRemoveFileAsync(path); }\n"
+        "export func tryLockAsync(path: string) -> Task<bool> { return _vjFsTryLockAsync(path); }\n"
+        "export func unlockAsync(path: string) -> Task<bool> { return _vjFsUnlockAsync(path); }\n"
         "export func commitFileAsync(path: string) -> Task<bool> { return _vjFsCommitFileAsync(path); }\n";
     static constexpr char fs_source[] =
         "import { FileMetadata } from \"std.fsTypes\";\n"
@@ -148,7 +154,8 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func createDirectory(path: string) -> bool { return _vjFsCreateDirectory(path); }\n"
         "export func writeBytes(path: string, contents: Bytes) -> bool { return _vjFsWriteBytes(path, contents); }\n"
         "export func writeBytesNew(path: string, contents: Bytes) -> bool { return _vjFsWriteBytesNew(path, contents); }\n"
-        "export func removeFile(path: string) -> bool { return _vjFsRemoveFile(path); }\n";
+        "export func removeFile(path: string) -> bool { return _vjFsRemoveFile(path); }\n"
+        "export func readText(path: string) -> string { return _vjFsReadText(path); }\n";
     static constexpr char bytes_source[] =
         "export func fromString(value: string) -> Bytes { return _vjBytesFromString(value); }\n"
         "export func length(value: Bytes) -> int { return _vjBytesLength(value); }\n"
@@ -223,6 +230,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"loadVerificationKey", VJCompilerHostIdentity::CryptoLoadVerificationKey},
         {"signEd25519", VJCompilerHostIdentity::CryptoSignEd25519},
         {"verifyEd25519", VJCompilerHostIdentity::CryptoVerifyEd25519},
+        {"hmacSha256", VJCompilerHostIdentity::CryptoHmacSha256},
         {"sha256Hex", VJCompilerHostIdentity::CryptoSha256Hex},
         {"randomToken", VJCompilerHostIdentity::CryptoRandomToken},
         {"uuid", VJCompilerHostIdentity::CryptoUuid},
@@ -248,14 +256,20 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"commitDatabaseTransaction", VJCompilerHostIdentity::DbCommit},
         {"rollbackDatabaseTransaction", VJCompilerHostIdentity::DbRollback},
     };
+    static constexpr VJIntrinsicFunction https_functions[] = {
+        {"transfer", VJCompilerHostIdentity::HttpsTransfer},
+    };
     static constexpr VJIntrinsicFunction fs_async_functions[] = {
         {"existsAsync", VJCompilerHostIdentity::FsExistsAsync},
         {"isFileAsync", VJCompilerHostIdentity::FsIsFileAsync},
         {"isDirectoryAsync", VJCompilerHostIdentity::FsIsDirectoryAsync},
         {"createDirectoryAsync", VJCompilerHostIdentity::FsCreateDirectoryAsync},
         {"writeBytesAsync", VJCompilerHostIdentity::FsWriteBytesAsync},
+        {"writePrivateBytesAsync", VJCompilerHostIdentity::FsWritePrivateBytesAsync},
         {"writeBytesNewAsync", VJCompilerHostIdentity::FsWriteBytesNewAsync},
         {"removeFileAsync", VJCompilerHostIdentity::FsRemoveFileAsync},
+        {"tryLockAsync", VJCompilerHostIdentity::FsTryLockAsync},
+        {"unlockAsync", VJCompilerHostIdentity::FsUnlockAsync},
         {"commitFileAsync", VJCompilerHostIdentity::FsCommitFileAsync},
     };
     static constexpr VJIntrinsicFunction fs_functions[] = {
@@ -271,6 +285,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"writeBytes", VJCompilerHostIdentity::FsWriteBytes},
         {"writeBytesNew", VJCompilerHostIdentity::FsWriteBytesNew},
         {"removeFile", VJCompilerHostIdentity::FsRemoveFile},
+        {"readText", VJCompilerHostIdentity::FsReadText},
     };
     static constexpr VJIntrinsicFunction bytes_functions[] = {
         {"fromString", VJCompilerHostIdentity::BytesFromString},
@@ -318,6 +333,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"intrinsic.crypto", "/__vj_intrinsic__/crypto.vj", "std.crypto", crypto_source, sizeof(crypto_source) - 1, crypto_functions, std::size(crypto_functions)},
         {"intrinsic.db", "/__vj_intrinsic__/db.vj", "std.db", db_source, sizeof(db_source) - 1, db_functions, std::size(db_functions)},
         {"intrinsic.fsAsync", "/__vj_intrinsic__/fsAsync.vj", "std.fs", fs_async_source, sizeof(fs_async_source) - 1, fs_async_functions, std::size(fs_async_functions)},
+        {"intrinsic.https", "/__vj_intrinsic__/https.vj", "std.https", https_source, sizeof(https_source) - 1, https_functions, std::size(https_functions)},
         {"intrinsic.fs", "/__vj_intrinsic__/fs.vj", "std.fs", fs_source, sizeof(fs_source) - 1, fs_functions, std::size(fs_functions)},
         {"intrinsic.bytes", "/__vj_intrinsic__/bytes.vj", "std.bytes", bytes_source, sizeof(bytes_source) - 1, bytes_functions, std::size(bytes_functions)},
         {"intrinsic.string", "/__vj_intrinsic__/string.vj", "std.string", string_source, sizeof(string_source) - 1, string_functions, std::size(string_functions)},

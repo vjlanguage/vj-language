@@ -34,7 +34,7 @@ inline bool plain_host_supported(VJCompilerHostIdentity identity) noexcept {
     switch (identity) {
     case I::CryptoLoadSigningKey: case I::CryptoLoadVerificationKey:
     case I::CryptoSignEd25519: case I::CryptoVerifyEd25519:
-    case I::CryptoSha256Hex: case I::CryptoRandomToken: case I::CryptoUuid:
+    case I::CryptoHmacSha256: case I::CryptoSha256Hex: case I::CryptoRandomToken: case I::CryptoUuid:
     case I::CryptoBase64UrlEncode: case I::CryptoBase64UrlDecode:
     case I::CryptoEd25519KeypairHex: return true;
     default: return false;

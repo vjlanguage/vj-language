@@ -20,7 +20,7 @@ func requestHeader(request: Request, name: string) -> string {
 
 async func delayedSuccess(_request: Request, _parameters: [PathParameter]) -> Response {
     await clock.sleep(5);
-    return Response { status: 200, headers: [], body: "ASYNC_OK" };
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "ASYNC_OK" };
 }
 
 async func delayedFailure(_request: Request, _parameters: [PathParameter]) -> Response {
@@ -34,6 +34,7 @@ async func delayedParam(request: Request, parameters: [PathParameter]) -> Respon
     let id = httpRouter.parameter(parameters, "id");
     let afterAwait = requestHeader(request, "X-Request-ID");
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: 201,
         headers: [
             Header { name: "X-Before-Await", value: beforeAwait },
@@ -52,7 +53,7 @@ async func allocationPressure(_request: Request, _parameters: [PathParameter]) -
         i = i + 1;
     }
     let report = "0:" + string.fromInt(garbage.length);
-    return Response { status: 200, headers: [], body: report };
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: report };
 }
 
 async func main() -> void {

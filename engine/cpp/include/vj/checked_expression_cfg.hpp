@@ -273,7 +273,8 @@ public:
         const RecordLayouts* layouts,
         const LambdaIdentities* lambdas, std::vector<VjCppScalarCfgCapture, CaptureAllocator>* captures,
         const HostTypes* host_types = nullptr, const TypeIdentities* type_identities = nullptr,
-        const VariantPayloads* variant_payloads = nullptr, std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr) {
+        const VariantPayloads* variant_payloads = nullptr, std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr,
+        const GlobalIdentities* initialized_string_literals = nullptr) {
         error.clear();
         CheckedExpressionCfgImpl producer(error);
         producer.instance_types_ = instance_types;
@@ -288,6 +289,7 @@ public:
             error = "direct CFG global initializer lacks a checked storage identity"; return std::nullopt;
         }
         producer.instance_types_ = instance_types;
+        producer.initialized_string_literals_ = initialized_string_literals;
         producer.globals_ = &globals; producer.functions_ = functions; producer.host_types_ = host_types;
         producer.type_identities_ = type_identities; producer.variant_payloads_ = variant_payloads;
         producer.literals_ = literals;
@@ -3654,6 +3656,41 @@ private:
                     return emit(negate);
                 }
                 const bool string_concat = binary_operation == ASTTokenKind::PLUS && *type == VJ_CPP_SCALAR_STRING;
+                if (string_concat && *left_type == VJ_CPP_SCALAR_STRING && typed_body_ && literals_) {
+                    std::pmr::string joined{resource_for(memory_)};
+                    const auto visit_literal_tree = [&](auto&& self, ExpressionUse part, size_t part_depth,
+                                                        std::pmr::string* output) -> bool {
+                        const auto* fact = typed_structure(part);
+                        if (!fact || part_depth > 512 || !fact->conversion_chain_complete ||
+                            !fact->conversions.empty() ||
+                            value_type(resolve_type(fact->checked_type)) != VJ_CPP_SCALAR_STRING)
+                            return false;
+                        if (fact->kind == EXPR_STRING && fact->has_literal_value) {
+                            if (output) output->append(fact->string_value);
+                            return true;
+                        }
+                        if (fact->kind == EXPR_IDENTIFIER && initialized_string_literals_) {
+                            const auto found = initialized_string_literals_->find(binding_for(part));
+                            if (found == initialized_string_literals_->end()) return false;
+                            if (output) output->append(literals_->strings()[found->second]);
+                            return true;
+                        }
+                        return fact->kind == EXPR_BINARY && fact->operation == ASTTokenKind::PLUS &&
+                            fact->operand_expression_indices.size() == 2 &&
+                            self(self, typed_operand(part, 0), part_depth + 1, output) &&
+                            self(self, typed_operand(part, 1), part_depth + 1, output);
+                    };
+                    if (visit_literal_tree(visit_literal_tree, left_operand, depth + 1, nullptr) &&
+                        visit_literal_tree(visit_literal_tree, right_operand, depth + 1, nullptr)) {
+                        (void)visit_literal_tree(visit_literal_tree, left_operand, depth + 1, &joined);
+                        (void)visit_literal_tree(visit_literal_tree, right_operand, depth + 1, &joined);
+                        const auto literal = literals_->append(joined, error_);
+                        if (!literal) return std::nullopt;
+                        instruction.opcode = VJ_CPP_OPCODE_STRING_CONSTANT;
+                        instruction.immediate = static_cast<std::int64_t>(*literal);
+                        return emit(instruction);
+                    }
+                }
                 if (*left_type == VJ_CPP_SCALAR_STRING && (string_concat || ((equal || unequal) && *type == VJ_CPP_SCALAR_BOOL))) {
                     const auto left = lower_left(depth + 1); if (!left) return std::nullopt;
                     const auto right = lower_right(depth + 1); if (!right) return std::nullopt;
@@ -4013,6 +4050,7 @@ private:
     std::pmr::unordered_map<std::uint32_t, const Type*> value_source_types_;
     const FunctionIdentities* functions_ = nullptr;
     const GlobalIdentities* globals_ = nullptr;
+    const GlobalIdentities* initialized_string_literals_ = nullptr;
     const HostTypes* host_types_ = nullptr;
     const TypeIdentities* type_identities_ = nullptr;
     const VariantPayloads* variant_payloads_ = nullptr;

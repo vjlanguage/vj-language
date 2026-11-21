@@ -6,14 +6,14 @@ import { ServerConfig, Request, Response, serve } from "std.http"
 
 async func respond(request: Request, database: Database, root: string) -> Response {
     if request.path == "/health" {
-        return Response { status: 200, headers: [], body: "ready" }
+        return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "ready" }
     }
     let admitted = await fs.createDirectoryAsync(root + "/admitted")
-    if !admitted { return Response { status: 500, headers: [], body: "admission-marker-failed" } }
+    if !admitted { return Response { filePath: "", removeFileAfterOpen: false, status: 500, headers: [], body: "admission-marker-failed" } }
     let rows = await db.query(database,
         "WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n<5000000) SELECT 'checked' FROM (SELECT sum(n) AS total FROM numbers) WHERE total=12500002500000", [])
-    if rows.length != 1 { return Response { status: 500, headers: [], body: "query-result-failed" } }
-    return Response { status: 200, headers: [], body: "query-complete" }
+    if rows.length != 1 { return Response { filePath: "", removeFileAfterOpen: false, status: 500, headers: [], body: "query-result-failed" } }
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "query-complete" }
 }
 
 async func main() -> int {

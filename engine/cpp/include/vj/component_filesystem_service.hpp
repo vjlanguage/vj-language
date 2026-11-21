@@ -2,11 +2,15 @@
 
 #include "vj/component_native_operations.hpp"
 #include "vj/native_filesystem.hpp"
+#include "vj/native_https.hpp"
 #include "vj/compiler_host_contract.hpp"
 #include <atomic>
 #include <deque>
 #include <map>
 #include <algorithm>
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/file.h>
+#endif
 
 namespace vj::engine::cpp {
 
@@ -23,10 +27,21 @@ class ComponentFilesystemService final {
     };
     using Operations = ComponentNativeOperations<bool, Lease>;
     struct Request { NativeFilesystemOperation operation; std::string path; std::vector<std::uint8_t> bytes; };
+    struct FileLock {
+        int descriptor = -1;
+        FileLock() = default;
+        FileLock(const FileLock&) = delete;
+        ~FileLock() {
+#if defined(__unix__) || defined(__APPLE__)
+            if (descriptor >= 0) ::close(descriptor);
+#endif
+        }
+    };
     struct Job {
         std::unique_ptr<Request> request;
         std::optional<Operations::Ticket> ticket;
         ComponentTaskStore::Scope scope;
+        std::vector<std::weak_ptr<FileLock>> required_locks;
         ~Job() { request.reset(); ticket.reset(); }
     };
     struct NativePool {
@@ -36,6 +51,8 @@ class ComponentFilesystemService final {
         std::deque<std::unique_ptr<Job>> jobs;
         std::map<ComponentTaskStore::Scope, std::vector<std::string>,
             std::owner_less<ComponentTaskStore::Scope>> owned_files;
+        std::map<ComponentTaskStore::Scope, std::map<std::string, std::shared_ptr<FileLock>>,
+            std::owner_less<ComponentTaskStore::Scope>> owned_locks;
         std::vector<std::weak_ptr<ComponentTaskStore::CancellationScope>> cancelled_scopes;
         bool stopping = false;
         std::atomic<std::int32_t> failure{0};
@@ -61,6 +78,33 @@ class ComponentFilesystemService final {
         if (thread_ != std::this_thread::get_id()) { error = "filesystem service requires its execution owner"; return false; }
         return true;
     }
+    static bool update_lock(NativePool& pool, const Job& job) {
+        const auto& request = *job.request;
+        const auto path = (pool.cwd / request.path).lexically_normal().string();
+        if (request.operation == NativeFilesystemOperation::Unlock) {
+            std::lock_guard guard(pool.mutex);
+            const auto owner = pool.owned_locks.find(job.scope);
+            if (owner == pool.owned_locks.end()) return false;
+            const bool erased = owner->second.erase(path) != 0;
+            if (owner->second.empty()) pool.owned_locks.erase(owner);
+            return erased;
+        }
+#if defined(__unix__) || defined(__APPLE__)
+        auto lock = std::make_shared<FileLock>();
+        lock->descriptor = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+        if (lock->descriptor < 0) return false;
+        struct stat attributes{};
+        if (::fstat(lock->descriptor, &attributes) != 0 || !S_ISREG(attributes.st_mode) ||
+            ::flock(lock->descriptor, LOCK_EX | LOCK_NB) != 0) return false;
+        std::lock_guard guard(pool.mutex);
+        const auto cancelled = std::any_of(pool.cancelled_scopes.begin(), pool.cancelled_scopes.end(),
+            [&](const auto& candidate) { return job.scope && candidate.lock() == job.scope; });
+        if (cancelled || job.ticket->cancellation_requested() == true) return false;
+        return pool.owned_locks[job.scope].emplace(path, std::move(lock)).second;
+#else
+        return false;
+#endif
+    }
     static void work(const std::shared_ptr<NativePool>& pool) noexcept {
         for (;;) {
             std::unique_ptr<Job> job;
@@ -77,7 +121,21 @@ class ComponentFilesystemService final {
             bool value = false; std::int32_t failure = 0;
             try {
                 const auto& request = *job->request;
-                if (request.operation == NativeFilesystemOperation::CommitFile) {
+                if (request.operation == NativeFilesystemOperation::HttpsTransfer) {
+                    std::vector<std::shared_ptr<FileLock>> active_locks;
+                    active_locks.reserve(job->required_locks.size());
+                    for (const auto& required : job->required_locks) {
+                        auto lock = required.lock();
+                        if (!lock) break;
+                        active_locks.push_back(std::move(lock));
+                    }
+                    if (active_locks.size() == job->required_locks.size())
+                        value = native_https_transfer(request.path, request.bytes,
+                            [&] { return ticket.cancellation_requested() == true; });
+                } else if (request.operation == NativeFilesystemOperation::TryLock ||
+                           request.operation == NativeFilesystemOperation::Unlock) {
+                    value = update_lock(*pool, *job);
+                } else if (request.operation == NativeFilesystemOperation::CommitFile) {
                     std::lock_guard lock(pool->mutex);
                     const auto found = pool->owned_files.find(job->scope);
                     if (found != pool->owned_files.end()) {
@@ -149,9 +207,13 @@ public:
         case I::FsIsDirectoryAsync: return O::IsDirectory;
         case I::FsCreateDirectoryAsync: return O::CreateDirectory;
         case I::FsWriteBytesAsync: return O::WriteBytes;
+        case I::FsWritePrivateBytesAsync: return O::WritePrivateBytes;
         case I::FsWriteBytesNewAsync: return O::WriteBytesNew;
         case I::FsRemoveFileAsync: return O::RemoveFile;
+        case I::FsTryLockAsync: return O::TryLock;
+        case I::FsUnlockAsync: return O::Unlock;
         case I::FsCommitFileAsync: return O::CommitFile;
+        case I::HttpsTransfer: return O::HttpsTransfer;
         default: return {};
         }
     }
@@ -179,11 +241,15 @@ public:
         return operations_->admission_available(error);
     }
     std::optional<VjValue> submit(VJCompilerHostIdentity identity, std::string_view path,
-        std::span<const std::uint8_t> bytes, std::string& error) {
+        std::span<const std::uint8_t> bytes, std::string& error,
+        const ComponentFilesystemService* lock_owner = nullptr) {
         if (!enter(error)) return {};
         const auto selected = operation(identity);
         if (!selected || stopping_ || path.empty() || path.find('\0') != std::string_view::npos ||
-            ((!(*selected == NativeFilesystemOperation::WriteBytes || *selected == NativeFilesystemOperation::WriteBytesNew)) && !bytes.empty())) {
+            (!bytes.empty() && *selected != NativeFilesystemOperation::WriteBytes &&
+             *selected != NativeFilesystemOperation::WriteBytesNew &&
+             *selected != NativeFilesystemOperation::WritePrivateBytes &&
+             *selected != NativeFilesystemOperation::HttpsTransfer)) {
             error = "filesystem submission requires its open admitted operation and native path"; return {};
         }
         const auto cwd_bytes = pool_->cwd.native().size();
@@ -196,6 +262,15 @@ public:
         job->request = std::make_unique<Request>(Request{*selected, std::string(path), {bytes.begin(), bytes.end()}});
         job->scope = operations_->current_scope(error);
         if (!error.empty()) return {};
+        if (lock_owner) {
+            // Pin these locks only while a transfer is active. Cancellation
+            // can release the lock immediately while the job is still queued.
+            std::lock_guard guard(lock_owner->pool_->mutex);
+            const auto owner = lock_owner->pool_->owned_locks.find(job->scope);
+            if (owner != lock_owner->pool_->owned_locks.end()) {
+                for (const auto& [_, lock] : owner->second) job->required_locks.push_back(lock);
+            }
+        }
         auto lease = std::make_shared<Lease>(budget_, path.size() + bytes.size() + cwd_bytes);
         auto publication = operations_->issue(task_word_, {}, 0, lease, error);
         if (!publication) return {};
@@ -213,6 +288,7 @@ public:
             const auto already_cancelled = std::any_of(pool_->cancelled_scopes.begin(), pool_->cancelled_scopes.end(),
                 [&](const auto& cancelled) { return cancelled.lock() == scope; });
             if (!already_cancelled) pool_->cancelled_scopes.push_back(scope);
+            pool_->owned_locks.erase(scope);
             const auto found = pool_->owned_files.find(scope);
             if (found == pool_->owned_files.end()) return true;
             paths = std::move(found->second);
@@ -229,6 +305,7 @@ public:
         if (!scope || thread_ != std::this_thread::get_id()) return;
         std::lock_guard lock(pool_->mutex);
         pool_->owned_files.erase(scope);
+        pool_->owned_locks.erase(scope);
     }
     bool set_wakeup(std::shared_ptr<NativeCompletionWake> wake, std::string& error) {
         return enter(error) && operations_->set_wakeup(std::move(wake), error);

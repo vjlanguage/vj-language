@@ -1234,7 +1234,43 @@ static void run_checker_error_and_utility_tests(void) {
     RUN_TEST(type_is_logical_test);
 }
 
-int main(void) {
+TEST(function_recheck_removes_only_owned_call_fact) {
+    Arena arena;
+    arena_init(&arena, 4096);
+    TypeContext types;
+    type_context_init(&types, &arena);
+    auto* symbols = symbol_table_create();
+    TypeChecker checker;
+    ASSERT_TRUE(type_checker_init(&checker, &types, symbols, &arena));
+    auto* program = parse_source("func first() -> void {} func second() -> void {}", &arena);
+    ASSERT_TRUE(program && program->decl_count == 2);
+    const auto* first = &program->declarations[0]->as.func;
+    const auto* second = &program->declarations[1]->as.func;
+    const auto loc = make_loc(1, 1, 0);
+    const auto* expression = ast_identifier(&arena, "call", 4, loc);
+    std::vector<CheckedCallFact> facts{
+        {expression, first, nullptr, nullptr},
+        {expression, second, nullptr, nullptr},
+    };
+    std::unordered_set<CheckedCallFactKey, CheckedCallFactKeyHash> keys{
+        {expression, first}, {expression, second},
+    };
+    type_checker_set_checked_call_facts(&checker, &facts, &keys);
+    ASSERT_TRUE(type_check_func_decl(&checker, first, loc));
+    ASSERT_EQ(facts.size(), 1u);
+    ASSERT_EQ(facts.front().caller, second);
+    ASSERT_EQ(keys.size(), 1u);
+    ASSERT_TRUE(keys.contains({expression, second}));
+    type_checker_destroy(&checker);
+    symbol_table_destroy(symbols);
+    type_context_destroy(&types);
+    arena_destroy_contents(&arena);
+    return true;
+}
+
+int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "function_recheck_removes_only_owned_call_fact") == 0)
+        return test_function_recheck_removes_only_owned_call_fact() ? 0 : 1;
     printf("Running Type Checker Tests\n");
     printf("==========================\n\n");
 
@@ -1245,6 +1281,7 @@ int main(void) {
     run_checker_parsed_and_utility_tests();
     run_checker_contract_tests();
     run_checker_error_and_utility_tests();
+    RUN_TEST(function_recheck_removes_only_owned_call_fact);
 
     printf("\n==========================\n");
     printf("Tests passed: %d\n", tests_passed);

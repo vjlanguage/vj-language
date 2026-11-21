@@ -1023,7 +1023,7 @@ std::size_t ComponentBaselineCode::code_bytes() const noexcept {
     }
     return total;
 }
-bool ComponentBaselineCode::ensure_compiled(std::uint32_t function, std::string& error) const {
+bool ComponentBaselineCode::ensure_compiled(std::uint32_t function, std::string& error) const try {
     error.clear();
     if (function >= program_->functions().size()) {
         error = "component baseline function is outside its generation"; return false;
@@ -1115,12 +1115,55 @@ bool ComponentBaselineCode::ensure_compiled(std::uint32_t function, std::string&
     }
     CandidateCodeHolder candidate_code(program_->candidate_memory_owner());
     auto& code = candidate_code.get();
-    if (native_code_error(code.init(storage_->memory->environment()), "baseline assembler initialization", error)) return false;
+    const auto report_candidate_allocation_failure = [&]() noexcept {
+        if (!storage_->trace) return;
+        const char* phase = "cpp.component-baseline.candidate-allocation-unattributed";
+        switch (candidate_code.allocation_failure()) {
+        case CandidateCodeHolder::AllocationFailure::CandidateQuota:
+            phase = "cpp.component-baseline.candidate-allocation-quota";
+            break;
+        case CandidateCodeHolder::AllocationFailure::SystemAllocator:
+            phase = "cpp.component-baseline.candidate-allocation-system";
+            break;
+        case CandidateCodeHolder::AllocationFailure::RequestOverflow:
+            phase = "cpp.component-baseline.candidate-allocation-overflow";
+            break;
+        case CandidateCodeHolder::AllocationFailure::Reservation:
+            phase = "cpp.component-baseline.candidate-allocation-reservation";
+            break;
+        case CandidateCodeHolder::AllocationFailure::None:
+            break;
+        }
+        try {
+            storage_->trace(storage_->trace_context, phase,
+                static_cast<double>(candidate_code.failed_allocation_bytes()));
+        } catch (...) {
+            // Allocation attribution is diagnostic only. Reporting it must
+            // not turn a recoverable native-code allocation failure into a
+            // process-terminating exception on a compiler worker.
+        }
+    };
+    bool initialized = false;
+    try {
+        initialized = !native_code_error(
+            code.init(storage_->memory->environment()), "baseline assembler initialization", error);
+    } catch (const std::bad_alloc&) {
+        report_candidate_allocation_failure();
+        throw;
+    }
+    if (!initialized) return false;
     ArmComponentEmitter emitter(code, error, function, false, nullptr,
         program_->candidate_memory_owner());
     const auto body_owner=plan_owner->body_owner;
     if(!body_owner){error="component baseline has no executable body";return false;}
-    const auto range = emitter.emit(*body_owner, *plan_owner);
+    const auto range = [&] {
+        try {
+            return emitter.emit(*body_owner, *plan_owner);
+        } catch (const std::bad_alloc&) {
+            report_candidate_allocation_failure();
+            throw;
+        }
+    }();
     if (!error.empty()) return false;
     if (storage_->trace) {
         const auto phase = std::string("cpp.component-baseline.eligibility.") +
@@ -1147,11 +1190,43 @@ bool ComponentBaselineCode::ensure_compiled(std::uint32_t function, std::string&
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
     }
     return true;
+} catch (const std::bad_alloc&) {
+    // Baseline native code is optional: no native instruction has run yet, so
+    // the caller can resume the same authenticated checked cursor. Keep this
+    // at the compiler owner so every entry path gets the same fallback rather
+    // than relying on event-loop and scheduler callers to catch allocation
+    // failures independently.
+    error.clear();
+    if (storage_ && storage_->trace) {
+        try {
+            storage_->trace(storage_->trace_context,
+                "cpp.component-baseline.compile-allocation-fallback", 0.0);
+        } catch (...) {
+            // A diagnostic must not turn an optional-tier allocation failure
+            // into a process-terminating exception.
+        }
+    }
+    try {
+        error = "allocation";
+    } catch (...) {
+        error.clear();
+    }
+    return false;
 }
 bool ComponentBaselineCode::run(std::uint32_t function, ComponentNativeFrame& frame,
     ComponentNativeCursor& cursor, ComponentNativeControl& control, std::string& error,
     ComponentNativeEntryTier tier,const CheckedComponentProgram::FunctionPlan& active_plan) const {
-    if (!ensure_compiled(function, error)) return false;
+    try {
+        if (!ensure_compiled(function, error)) return false;
+    } catch (const std::bad_alloc&) {
+        // Lazy native compilation is optional. No native instruction has run,
+        // so the owning scheduler can resume the unchanged checked cursor.
+        error.clear();
+        control.exit = ComponentNativeExit::Handoff;
+        control.reserved = static_cast<std::uint32_t>(ComponentNativeHandoffReason::BaselineUnavailable);
+        control.trace_suffix = 0;
+        return true;
+    }
     const auto& slot = storage_->functions[function];
     const auto* version = tier == ComponentNativeEntryTier::Trace
         ? slot.trace_version.load(std::memory_order_acquire)

@@ -6,6 +6,7 @@ import {
     loadVerificationKey as hostLoadVerificationKey,
     randomToken as hostRandomToken,
     sha256Hex as hostSha256Hex,
+    hmacSha256 as hostHmacSha256,
     signEd25519 as hostSignEd25519,
     uuid as hostUuid,
     verifyEd25519 as hostVerifyEd25519,
@@ -32,6 +33,11 @@ export func signEd25519(key: SigningKey, message: string) -> string {
 /// Verify a UTF-8 message and unpadded base64url Ed25519 signature.
 export func verifyEd25519(key: VerificationKey, message: string, signature: string) -> bool {
     return hostVerifyEd25519(key, message, signature)
+}
+
+/// Compute a binary HMAC-SHA256 tag with an arbitrary-length key.
+export func hmacSha256(key: Bytes, message: Bytes) -> Bytes {
+    return hostHmacSha256(key, message)
 }
 
 /// Return the lowercase hexadecimal SHA-256 digest of UTF-8 text.

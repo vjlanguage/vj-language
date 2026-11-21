@@ -199,7 +199,7 @@ int main(int argc, char** argv) {
         const auto output=read_output(file.get());
         VJ_TEST_REQUIRE(output.find("\"request\":17,\"owner\":7,\"slot\":4,\"generation\":2")!=std::string::npos);
         VJ_TEST_REQUIRE(output.find("\"databaseCalls\":1,\"databaseQueueNs\":101,\"databaseAcquireNs\":202,\"databaseWorkerNs\":303,\"databaseQueuePublishNs\":350,\"databasePublishToCoordinatorDrainNs\":360,\"databaseCoordinatorToOwnerDrainNs\":15,\"databasePublishToDrainNs\":375,\"databaseOwnerAcceptNs\":404")!=std::string::npos);
-        VJ_TEST_REQUIRE(output.find("\"wakeHandler\":{\"calls\":1,\"latePublications\":0,\"splitSamples\":1,\"publishToBoundaryNs\":20,\"boundaryToCoordinatorNs\":30,\"wakeCallbackSamples\":1,\"lateWakePublications\":0,\"publishToWakeCallbackNs\":11,\"wakeCallbackToHandlerNs\":9}")!=std::string::npos);
+        VJ_TEST_REQUIRE(output.find("\"wakeHandler\":{\"calls\":1,\"latePublications\":0,\"splitSamples\":1,\"publishToBoundaryNs\":20,\"boundaryToCoordinatorNs\":30,\"wakeCallbackSamples\":1,\"lateWakePublications\":0,\"publishToWakeCallbackNs\":11,\"wakeCallbackToHandlerNs\":9,\"nativeWakeBlockerTypes\":{\"none\":1,\"socket\":0,\"shutdown\":0,\"semiSocket\":0,\"callback\":0}}")!=std::string::npos);
         VJ_TEST_REQUIRE(output.find("\"abortDatabasePublishToCoordinatorDrainNs\":360,\"abortDatabaseCoordinatorToOwnerDrainNs\":15,\"abortDatabasePublishToDrainNs\":375,\"abortDatabaseOwnerAcceptNs\":404")!=std::string::npos);
     });
     run_test_module("profile_timing_and_serialization", [] {
@@ -371,7 +371,7 @@ int main(int argc, char** argv) {
         VJ_TEST_REQUIRE(inline_output.find("\"schema\":\"vj-component-cost/v50\"")!=std::string::npos);
         VJ_TEST_REQUIRE(inline_output.find("\"evictedAggregateIncomplete\":false")!=std::string::npos);
         VJ_TEST_REQUIRE(inline_output.find("\"processPromotionEvents\":{")!=std::string::npos);
-        VJ_TEST_REQUIRE(inline_output.find("}},\"asyncJitCompilationAttribution\":{\"schema\":\"vj.async-jit-request-events/v1\"")!=std::string::npos);
+        VJ_TEST_REQUIRE(inline_output.find("}},\"asyncJitCompilationAttribution\":{\"schema\":\"vj.async-jit-request-events/v2\"")!=std::string::npos);
         VJ_TEST_REQUIRE(inline_output.find("}}},\"requestParameterTransfer\":{")==std::string::npos);
         VJ_TEST_REQUIRE(inline_output.find("\"candidateGeneration\":{\"submitted\":")!=std::string::npos);
         VJ_TEST_REQUIRE(inline_output.ends_with("\"quotaBytes\":0}}}\n"));

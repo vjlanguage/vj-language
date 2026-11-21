@@ -8,11 +8,38 @@
 #include <vector>
 
 namespace vj::engine::cpp {
+inline std::array<std::uint8_t, crypto_auth_hmacsha256_BYTES> crypto_hmac_sha256(
+    std::span<const std::uint8_t> key, std::span<const std::uint8_t> message) {
+    crypto_auth_hmacsha256_state state{};
+    std::array<std::uint8_t, crypto_auth_hmacsha256_BYTES> tag{};
+    crypto_auth_hmacsha256_init(&state, key.data(), key.size());
+    crypto_auth_hmacsha256_update(&state, message.data(), message.size());
+    crypto_auth_hmacsha256_final(&state, tag.data());
+    sodium_memzero(&state, sizeof(state));
+    return tag;
+}
+
 inline VjStatus call_crypto_scalar(ValueStore& values, VJCompilerHostIdentity operation,
     std::uint32_t result_type, std::span<const VjValue> arguments,
     VjValue& result, std::string& error) {
     error.clear();
     using I=VJCompilerHostIdentity;
+    if (operation == I::CryptoHmacSha256) {
+        if (result_type != static_cast<std::uint32_t>(VJCompilerHostType::Bytes) || arguments.size() != 2) {
+            error = "HMAC-SHA256 signature mismatch";
+            return VJ_STATUS_FAILED;
+        }
+        const auto key = values.bytes_view(arguments[0], error);
+        if (!key) return VJ_STATUS_FAILED;
+        const auto message = values.bytes_view(arguments[1], error);
+        if (!message) return VJ_STATUS_FAILED;
+        auto tag = crypto_hmac_sha256(*key, *message);
+        const auto value = values.make_bytes(tag, error);
+        sodium_memzero(tag.data(), tag.size());
+        if (!value) return VJ_STATUS_FAILED;
+        result = *value;
+        return VJ_STATUS_OK;
+    }
     const bool decode=operation==I::CryptoBase64UrlDecode;
     const auto expected=decode?VJCompilerHostType::NullableString:VJCompilerHostType::String;
     if ((operation!=I::CryptoSha256Hex && operation!=I::CryptoRandomToken &&

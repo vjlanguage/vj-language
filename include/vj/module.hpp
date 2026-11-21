@@ -729,7 +729,8 @@ bool module_semantic_pack_load_for_entry(
     const char* expected_program = nullptr,
     VJSemanticPackLoadOutcome* outcome = nullptr,
     const VJSemanticPackKind* expected_kind = nullptr,
-    const std::vector<std::string>* additional_imports = nullptr);
+    const std::vector<std::string>* additional_imports = nullptr,
+    const vj::PackageCompilationSession* discovered_package = nullptr);
 
 /**
  * @brief Get the canonical CLI entry path for the current loader-owned root identity.

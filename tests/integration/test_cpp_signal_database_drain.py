@@ -14,9 +14,8 @@ import time
 repo = Path(__file__).resolve().parents[2]
 artifact = Path(os.environ["VJ_ARTIFACT_ROOT"]).resolve()
 binary = artifact / "bin/vj"
-compiler = artifact / "bin/vj-compiler"
 records = []
-identity = hashlib.sha256(compiler.read_bytes()).hexdigest()
+identity = hashlib.sha256(binary.read_bytes()).hexdigest()
 with socket.socket() as preflight:
     preflight.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     preflight.bind(("127.0.0.1", 19475))
@@ -92,7 +91,7 @@ for abort in [False, True]:
                 if reader and reader.is_alive():
                     connection.close()
                     reader.join(16)
-assert hashlib.sha256(compiler.read_bytes()).hexdigest() == identity
+assert hashlib.sha256(binary.read_bytes()).hexdigest() == identity
 output = repo / "docs/plan/evidence/cpp-signal-database-drain-debug-2026-10-02.json"
 output.write_text(json.dumps(dict(status="Debug lifecycle acceptance only", compilerSha256=identity,
     fixtureSha256=hashlib.sha256((repo / "tests/fixtures/cppSignalDatabaseDrain.vj").read_bytes()).hexdigest(),

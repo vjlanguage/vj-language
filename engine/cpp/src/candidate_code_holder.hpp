@@ -3,7 +3,9 @@
 #include "vj/component_candidate_memory.hpp"
 
 #include <asmjit/core.h>
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -14,26 +16,59 @@
 namespace vj::engine::cpp {
 
 class CandidateCodeHolder final {
+public:
+    enum class AllocationFailure : std::uint8_t {
+        None,
+        CandidateQuota,
+        SystemAllocator,
+        RequestOverflow,
+        Reservation
+    };
+
+private:
     struct alignas(std::max_align_t) AllocationLease {
         ComponentCandidateMemory::ExternalReservation reservation;
     };
 
     struct AllocatorContext {
         std::shared_ptr<ComponentCandidateMemory> memory;
+        std::atomic<AllocationFailure> failure{AllocationFailure::None};
+        std::atomic<std::size_t> failed_bytes{0};
+
+        void record_failure(AllocationFailure value, std::size_t bytes) noexcept {
+            auto expected = AllocationFailure::None;
+            if (failure.compare_exchange_strong(expected, value,
+                    std::memory_order_acq_rel, std::memory_order_relaxed))
+                failed_bytes.store(bytes, std::memory_order_release);
+        }
     };
 
     static void* allocate(void* opaque, std::size_t bytes) noexcept {
         auto& context = *static_cast<AllocatorContext*>(opaque);
-        if (!context.memory) return std::malloc(bytes);
-        if (bytes > std::numeric_limits<std::size_t>::max() - sizeof(AllocationLease)) return nullptr;
+        if (!context.memory) {
+            void* storage = std::malloc(bytes);
+            if (!storage) context.record_failure(AllocationFailure::SystemAllocator, bytes);
+            return storage;
+        }
+        if (bytes > std::numeric_limits<std::size_t>::max() - sizeof(AllocationLease)) {
+            context.record_failure(AllocationFailure::RequestOverflow, bytes);
+            return nullptr;
+        }
         const auto total = sizeof(AllocationLease) + bytes;
         try {
-            auto reservation = context.memory->reserve_external(total);
+            auto reservation = context.memory->reserve_optional_external(total);
             void* storage = std::malloc(total);
-            if (!storage) return nullptr;
+            if (!storage) {
+                context.record_failure(AllocationFailure::SystemAllocator, total);
+                return nullptr;
+            }
             auto* lease = new (storage) AllocationLease{std::move(reservation)};
             return lease + 1;
+        } catch (const ComponentCandidateMemory::LimitExceeded&) {
+            context.record_failure(AllocationFailure::CandidateQuota, total);
+            return nullptr;
         } catch (...) {
+            context.record_failure(AllocationFailure::Reservation, total);
             return nullptr;
         }
     }
@@ -73,6 +108,12 @@ public:
 
     [[nodiscard]] asmjit::CodeHolder& get() noexcept { return code_; }
     [[nodiscard]] const asmjit::CodeHolder& get() const noexcept { return code_; }
+    [[nodiscard]] AllocationFailure allocation_failure() const noexcept {
+        return allocator_.failure.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] std::size_t failed_allocation_bytes() const noexcept {
+        return allocator_.failed_bytes.load(std::memory_order_acquire);
+    }
 };
 
 } // namespace vj::engine::cpp

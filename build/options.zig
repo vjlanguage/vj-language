@@ -25,6 +25,7 @@ pub const Options = struct {
     install_aux_tools: bool,
     install_profiler_backend: bool,
     release_subpath: ?[]const u8,
+    strip: ?bool,
     require_llvm: bool,
     enable_llvm: bool,
     native_pipeline_trace: bool,
@@ -64,9 +65,10 @@ pub fn parse(b: *std.Build, target_os: std.Target.Os.Tag) Options {
         .use_third_party_all = b.option(bool, "use_third_party_all", "Build Phase 2 third-party PoC targets (fmt/spdlog/CLI11)") orelse false,
         .enable_parser_stats = b.option(bool, "enable_parser_stats", "Enable parser statistics tracking (development builds)") orelse false,
         .install_bench_tools = b.option(bool, "install_bench_tools", "Install benchmark and profiling tool binaries on default zig build") orelse false,
-        .install_aux_tools = b.option(bool, "install_aux_tools", "Install opt-in vjpm/vjc/vjbuild/vjfmt/vjdoc tool binaries on default zig build") orelse false,
+        .install_aux_tools = b.option(bool, "install_aux_tools", "Install opt-in developer tools on default zig build") orelse false,
         .install_profiler_backend = b.option(bool, "install_profiler_backend", "Install the optional native profiler backend") orelse false,
         .release_subpath = release_subpath,
+        .strip = b.option(bool, "strip", "Strip symbols from vj and vj-run (default: true for release, false for Debug)"),
         // A release only requires LLVM when its target has a qualified native
         // emitter.  Linux currently ships the checked typed-slot runtime with
         // an explicit native/AOT capability fallback, so cross-target package

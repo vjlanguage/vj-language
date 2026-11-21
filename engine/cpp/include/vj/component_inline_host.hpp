@@ -41,8 +41,13 @@ inline constexpr bool component_inline_host_operation_supported(
     std::uint32_t module, std::uint32_t function, std::uint32_t opcode) noexcept {
     return component_inline_host_module_supported(module) ||
         (module == vj_fs_async_host_module && opcode == VJ_CPP_OPCODE_CALL_HOST &&
-         function >= static_cast<std::uint32_t>(VJCompilerHostIdentity::FsExistsAsync) &&
-         function <= static_cast<std::uint32_t>(VJCompilerHostIdentity::FsCommitFileAsync)) ||
+         ((function >= static_cast<std::uint32_t>(VJCompilerHostIdentity::FsExistsAsync) &&
+           function <= static_cast<std::uint32_t>(VJCompilerHostIdentity::FsCommitFileAsync)) ||
+          function == static_cast<std::uint32_t>(VJCompilerHostIdentity::FsWritePrivateBytesAsync) ||
+          function == static_cast<std::uint32_t>(VJCompilerHostIdentity::FsTryLockAsync) ||
+          function == static_cast<std::uint32_t>(VJCompilerHostIdentity::FsUnlockAsync))) ||
+        (module == vj_https_host_module && opcode == VJ_CPP_OPCODE_CALL_HOST &&
+         function == static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpsTransfer)) ||
         (module == vj_environment_host_module &&
          function == static_cast<std::uint32_t>(VJCompilerHostIdentity::EnvironmentGet) &&
          opcode == VJ_CPP_OPCODE_CALL_HOST) ||

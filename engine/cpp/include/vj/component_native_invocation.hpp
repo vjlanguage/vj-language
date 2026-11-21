@@ -48,7 +48,7 @@ enum class ComponentNativeHandoffReason : std::uint32_t {
     RecordProjection = 5, OperationHelperMissing = 6, HostHelperMissing = 7,
     UnsupportedInstruction = 8, Capacity = 9, HostDeferred = 10,
     IndirectCall = 11, ClosureDeferred = 12, GlobalDeferred = 13, PlanMismatch = 14,
-    TraceBudget = 15
+    TraceBudget = 15, BaselineUnavailable = 16
 };
 struct ComponentNativeControl {
     std::uint64_t remaining;

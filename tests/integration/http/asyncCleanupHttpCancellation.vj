@@ -12,30 +12,30 @@ import { Header, Request, Response, ServerConfig } from "std.httpTypes";
 async func cancelable(request: Request, _parameters: [PathParameter]) -> Response {
     let path = env.get("VJ_CLEANUP_PATH");
     let nestedPath = env.get("VJ_CLEANUP_NESTED_PATH");
-    if path == "" || nestedPath == "" { return Response { status: 500, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"error\":\"missing_path\"}" }; }
+    if path == "" || nestedPath == "" { return Response { filePath: "", removeFileAfterOpen: false, status: 500, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"error\":\"missing_path\"}" }; }
     defer {
         let removed = await fs.removeFileAsync(path);
         if !removed { io.print("cleanup-failed"); }
     }
     if !await fs.writeBytesNewAsync(path, bytes.fromString(request.body)) {
-        return Response { status: 409, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"error\":\"write_failed\"}" };
+        return Response { filePath: "", removeFileAfterOpen: false, status: 409, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"error\":\"write_failed\"}" };
     }
     if request.body == "{\"status\":\"early\"}" {
-        return Response { status: 202, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: request.body };
+        return Response { filePath: "", removeFileAfterOpen: false, status: 202, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: request.body };
     }
     defer {
         let removed = await fs.removeFileAsync(nestedPath);
         if !removed { io.print("cleanup-failed"); }
     }
     if !await fs.writeBytesNewAsync(nestedPath, bytes.fromString(request.body)) {
-        return Response { status: 409, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"error\":\"nested_write_failed\"}" };
+        return Response { filePath: "", removeFileAfterOpen: false, status: 409, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"error\":\"nested_write_failed\"}" };
     }
     io.print("cleanup-owner-ready");
     if request.body == "{\"status\":\"complete\"}" {
-        return Response { status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: request.body };
+        return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: request.body };
     }
     await clock.sleep(60000);
-    return Response { status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: json.stringifyValue(json.parseValue(request.body)) };
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: json.stringifyValue(json.parseValue(request.body)) };
 }
 
 async func main() -> void {

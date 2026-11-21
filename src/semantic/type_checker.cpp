@@ -5827,7 +5827,7 @@ static void clear_checked_function_publication(TypeChecker* checker, const ASTFu
         const ASTFuncDecl* owner;
         bool enabled;
         std::chrono::steady_clock::time_point started;
-        size_t scanned = 0, remaining = 0, rebuilt = 0;
+        size_t scanned = 0, remaining = 0, removed = 0;
         bool complete = false;
         ~ResetCost() {
             if (!enabled) return;
@@ -5835,27 +5835,25 @@ static void clear_checked_function_publication(TypeChecker* checker, const ASTFu
                 std::chrono::steady_clock::now() - started).count();
             fprintf(stderr,
                 "[semantic-call-reset-cost] source=%s function=%.*s scanned=%zu remaining=%zu "
-                "rebuilt=%zu elapsed_ns=%lld complete=%d\n",
+                "removed=%zu elapsed_ns=%lld complete=%d\n",
                 checker->source_path ? checker->source_path : "<unknown>",
                 static_cast<int>(owner->name ? owner->name_length : 0), owner->name ? owner->name : "",
-                scanned, remaining, rebuilt, static_cast<long long>(elapsed), complete ? 1 : 0);
+                scanned, remaining, removed, static_cast<long long>(elapsed), complete ? 1 : 0);
         }
     } cost{checker, owner, observe, observe ? std::chrono::steady_clock::now()
                                           : std::chrono::steady_clock::time_point{}};
     if (checker->checked_call_facts) {
         auto& calls = *checker->checked_call_facts;
         cost.scanned = calls.size();
+        auto* keys = checker->checked_call_fact_keys;
         calls.erase(std::remove_if(calls.begin(), calls.end(),
-            [owner](const CheckedCallFact& fact) { return fact.caller == owner; }), calls.end());
+            [owner, keys](const CheckedCallFact& fact) {
+                if (fact.caller != owner) return false;
+                if (keys) keys->erase(CheckedCallFactKey{fact.expression, fact.caller});
+                return true;
+            }), calls.end());
         cost.remaining = calls.size();
-        if (checker->checked_call_fact_keys) {
-            checker->checked_call_fact_keys->clear();
-            for (const auto& fact : calls) {
-                checker->checked_call_fact_keys->emplace(
-                    CheckedCallFactKey{fact.expression, fact.caller});
-                ++cost.rebuilt;
-            }
-        }
+        cost.removed = cost.scanned - cost.remaining;
     }
     if (checker->checked_body_summaries) {
         (*checker->checked_body_summaries)[owner] = CheckedBodySummary{};

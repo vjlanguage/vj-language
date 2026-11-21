@@ -10,9 +10,9 @@
 #include "vj/checked_cfg_host_admission.hpp"
 #include "vj/checked_cfg_type_transfer.hpp"
 #include "vj/startup_trace_event.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <iterator>
 #include <memory_resource>
 #include <span>
 
@@ -26,14 +26,14 @@ template<class FunctionAllocator>
     std::shared_ptr<ComponentCandidateMemory> memory = {}) {
     CheckedStorageTypeRows result{ComponentCandidateAllocator<CheckedStorageTypeRow>{memory}};
     result.reserve(functions.size());
+    const ComponentCandidateAllocator<ScalarType> row_allocator{memory};
+    const bool transfer_rows = !memory && std::all_of(functions.begin(), functions.end(),
+        [&](const Function& function) { return function.value_types.get_allocator() == row_allocator; });
     for (auto& function : functions) {
-        CheckedStorageTypeRow row{ComponentCandidateAllocator<ScalarType>{memory}};
-        if (memory) row.assign(function.value_types.begin(), function.value_types.end());
-        else {
-            auto moved = std::move(function.value_types);
-            row.assign(std::make_move_iterator(moved.begin()), std::make_move_iterator(moved.end()));
-        }
-        result.push_back(std::move(row));
+        if (transfer_rows)
+            result.emplace_back(std::move(function.value_types), row_allocator);
+        else
+            result.emplace_back(function.value_types.begin(), function.value_types.end(), row_allocator);
     }
     return result;
 }
@@ -41,17 +41,20 @@ template<class FunctionAllocator>
 [[nodiscard]] inline bool can_reuse_admitted_program_body(
     const CheckedFunctionTables& body, std::size_t index, std::size_t function_count,
     const FunctionRows* reusable_functions,
-    std::span<const std::uint8_t> rewritten_functions) noexcept {
+    std::span<const std::uint8_t> rewritten_functions,
+    const CheckedStorageTypeRows* reusable_storage = nullptr) noexcept {
     if (!reusable_functions || reusable_functions->size() != function_count ||
         rewritten_functions.size() != function_count || index >= function_count ||
         rewritten_functions[index]) return false;
     const auto& admitted = (*reusable_functions)[index];
+    const auto value_type_count = reusable_storage && reusable_storage->size() == function_count
+        ? (*reusable_storage)[index].size() : admitted.value_types.size();
     return admitted.body_materialized &&
         body.descriptor.entry_block != VJ_CPP_LAZY_FUNCTION_ENTRY &&
         body.descriptor.entry_block == admitted.entry_block &&
         admitted.value_count == body.descriptor.value_count &&
         admitted.local_count == body.descriptor.local_count &&
-        admitted.value_types.size() == body.descriptor.value_count &&
+        value_type_count == body.descriptor.value_count &&
         admitted.local_types.size() == body.descriptor.local_count;
 }
 
@@ -85,7 +88,8 @@ template <bool image_restore>
     const FunctionRows* reusable_functions = nullptr,
     std::span<const std::uint8_t> rewritten_functions = {},
     const CheckedTypeTransferResult* reusable_types = nullptr,
-    const FunctionRows* prior_functions = nullptr) {
+    const FunctionRows* prior_functions = nullptr,
+    const CheckedStorageTypeRows* reusable_storage = nullptr) {
     if (candidate_memory) scratch = candidate_memory.get();
     const auto emit = [&](const char* phase, const auto started) noexcept {
         if (trace) trace(trace_context, phase, std::chrono::duration<double, std::milli>(
@@ -121,12 +125,20 @@ template <bool image_restore>
         // relocated canonical tables. Artifact publication always builds here.
         functions = std::move(*precomputed_functions);
     } else {
+        Clock::duration cloned_rows{};
+        Clock::duration rebuilt_rows{};
         functions.reserve(tables.functions_.size());
         for (std::size_t index = 0; index < tables.functions_.size(); ++index) {
             const auto& body = tables.functions_[index];
+            const auto row_started = trace && reusable_functions ? Clock::now() : Clock::time_point{};
             if (can_reuse_admitted_program_body(body, index, tables.functions_.size(),
-                    reusable_functions, rewritten_functions)) {
+                    reusable_functions, rewritten_functions, reusable_storage)) {
                 functions.push_back(clone_candidate_function((*reusable_functions)[index], candidate_memory));
+                if (reusable_storage && reusable_storage->size() == tables.functions_.size()) {
+                    const auto& storage = (*reusable_storage)[index];
+                    functions.back().value_types.assign(storage.begin(), storage.end());
+                }
+                if (trace) cloned_rows += Clock::now() - row_started;
                 continue;
             }
             const auto view = body.view();
@@ -154,8 +166,17 @@ template <bool image_restore>
             // validation runs when the deferred body is materialized.
             function->value_types = std::move(value_types);
             functions.push_back(std::move(*function));
+            if (trace && reusable_functions) rebuilt_rows += Clock::now() - row_started;
+        }
+        if (trace && reusable_functions) {
+            using Milliseconds = std::chrono::duration<double, std::milli>;
+            trace(trace_context, "cpp.admission.function-row-clone", Milliseconds(cloned_rows).count());
+            trace(trace_context, "cpp.admission.function-row-rebuild", Milliseconds(rebuilt_rows).count());
         }
     }
+    emit(reuse_live_functions ? "cpp.admission.functions-moved" :
+        (reusable_functions ? "cpp.admission.functions-row-reuse" :
+            "cpp.admission.functions-rebuilt"), phase_started);
     emit("cpp.admission.functions", phase_started);
     phase_started = trace ? Clock::now() : Clock::time_point{};
     // Structural admission knows lazy parameters, while the canonical source
@@ -193,7 +214,7 @@ template <bool image_restore>
     {
         for (std::size_t index = 0; index < functions.size(); ++index) {
             if (can_reuse_admitted_program_body(tables.functions_[index], index,
-                    tables.functions_.size(), reusable_functions, rewritten_functions)) continue;
+                    tables.functions_.size(), reusable_functions, rewritten_functions, reusable_storage)) continue;
             if (!admit_cfg_program_body(functions[index], index, functions.size(),
                     [&](std::size_t i) -> const Function& { return functions[i]; },
                     tables.globals_.size(), [&](std::size_t i) {
@@ -265,10 +286,11 @@ template <bool image_restore>
     const FunctionRows* reusable_functions = nullptr,
     std::span<const std::uint8_t> rewritten_functions = {},
     const CheckedTypeTransferResult* reusable_types = nullptr,
-    const FunctionRows* prior_functions = nullptr) {
+    const FunctionRows* prior_functions = nullptr,
+    const CheckedStorageTypeRows* reusable_storage = nullptr) {
     return admit_program_functions_mode<false>(tables, error, admitted_types, admitted_layouts,
         trace, trace_context, nullptr, nullptr, scratch, std::move(candidate_memory),
-        reusable_functions, rewritten_functions, reusable_types, prior_functions);
+        reusable_functions, rewritten_functions, reusable_types, prior_functions, reusable_storage);
 }
 
 // Product launch has a zero-argument entry contract. Complete callable graphs

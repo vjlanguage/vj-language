@@ -3496,7 +3496,7 @@ static void test_direct_checked_filesystem_binding() {
 }
 
 static void test_direct_checked_http_dispatch() {
-    const char* source = "import { Request, Response } from \"std.httpTypes\"; func main() -> func(Request) -> Task<Response> { return handle; } async func child(request: Request) -> Response { return Response { status: 200, headers: request.headers, body: request.path }; } async func handle(request: Request) -> Response { return await child(request); }";
+    const char* source = "import { Request, Response } from \"std.httpTypes\"; func main() -> func(Request) -> Task<Response> { return handle; } async func child(request: Request) -> Response { return Response { filePath: \"\", removeFileAfterOpen: false, status: 200, headers: request.headers, body: request.path }; } async func handle(request: Request) -> Response { return await child(request); }";
     auto* arena = arena_create(4096); TypeContext types{};
     assert(arena && type_context_init(&types, arena)); bool parse_error = false;
     auto* ast = test_parse_program_llstar(source, arena, &parse_error); assert(ast && !parse_error);
@@ -3570,7 +3570,7 @@ static void test_direct_checked_http_dispatch() {
 }
 
 static void test_direct_checked_http_request() {
-    const char* source = "import { Request, Response } from \"std.httpTypes\"; func main(request: Request) -> Response { return Response { status: 200, headers: request.headers, body: request.path }; }";
+    const char* source = "import { Request, Response } from \"std.httpTypes\"; func main(request: Request) -> Response { return Response { filePath: \"\", removeFileAfterOpen: false, status: 200, headers: request.headers, body: request.path }; }";
     auto* arena = arena_create(4096); TypeContext types{};
     assert(arena && type_context_init(&types, arena)); bool parse_error = false;
     auto* program = test_parse_program_llstar(source, arena, &parse_error); assert(program && !parse_error);
@@ -3612,7 +3612,7 @@ static void test_direct_checked_http_request() {
 }
 
 static void test_direct_checked_http_response() {
-    const char* source = "import { Response, Header } from \"std.httpTypes\"; func main() -> Response { return Response { status: 201, headers: [Header { name: \"content-type\", value: \"text/plain\" }], body: \"hello\" }; }";
+    const char* source = "import { Response, Header } from \"std.httpTypes\"; func main() -> Response { return Response { filePath: \"\", removeFileAfterOpen: false, status: 201, headers: [Header { name: \"content-type\", value: \"text/plain\" }], body: \"hello\" }; }";
     auto* arena = arena_create(4096); TypeContext types{};
     assert(arena && type_context_init(&types, arena)); bool parse_error = false;
     auto* program = test_parse_program_llstar(source, arena, &parse_error); assert(program && !parse_error);

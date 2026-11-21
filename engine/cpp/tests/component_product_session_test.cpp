@@ -1844,6 +1844,15 @@ static void optimized_admission_reuses_only_unchanged_admitted_bodies() {
     reusable[0].body_materialized = true;
     reusable[0].value_types.clear();
     VJ_TEST_REQUIRE(!can_reuse_admitted_program_body(body, 0, 1, &reusable, rewritten));
+    CheckedStorageTypeRows storage;
+    storage.emplace_back();
+    storage[0].resize(2);
+    VJ_TEST_REQUIRE(can_reuse_admitted_program_body(body, 0, 1, &reusable, rewritten, &storage));
+    rewritten[0] = 1;
+    VJ_TEST_REQUIRE(!can_reuse_admitted_program_body(body, 0, 1, &reusable, rewritten, &storage));
+    rewritten[0] = 0;
+    storage[0].pop_back();
+    VJ_TEST_REQUIRE(!can_reuse_admitted_program_body(body, 0, 1, &reusable, rewritten, &storage));
     reusable[0].value_types.resize(2);
     reusable[0].local_types.clear();
     VJ_TEST_REQUIRE(!can_reuse_admitted_program_body(body, 0, 1, &reusable, rewritten));
@@ -2251,8 +2260,11 @@ static void compact_storage_extraction_is_transactional() {
         expected[0].begin(), expected[0].end()) &&
         std::equal(functions[1].value_types.begin(), functions[1].value_types.end(),
             expected[1].begin(), expected[1].end()));
+    const auto* first_storage = functions[0].value_types.data();
+    const auto* second_storage = functions[1].value_types.data();
     const auto extracted=extract_cfg_storage_types(functions);
     VJ_TEST_REQUIRE(extracted.size()==expected.size());
+    VJ_TEST_REQUIRE(extracted[0].data() == first_storage && extracted[1].data() == second_storage);
     for(std::size_t i=0;i<expected.size();++i)
         VJ_TEST_REQUIRE(extracted[i].size()==expected[i].size() &&
             std::equal(extracted[i].begin(),extracted[i].end(),expected[i].begin()));
@@ -4072,29 +4084,38 @@ static void source_feedback_publishes_optimized_catalog_through_sync_jit() {
         ComponentExecutionTiers::jit_promotion_threshold) *
         ComponentExecutionTiers::work_feedback_quantum);
     VJ_TEST_REQUIRE(tiers->jit_candidate(0));
+    const auto before_catalog = tiers->publication_epoch();
+    const auto unrelated_epoch = tiers->function_tier_epoch(2);
     VJ_TEST_REQUIRE(tiers->prepare_jit(0, error) && error.empty());
+    VJ_TEST_REQUIRE(tiers->publication_epoch() > before_catalog);
     VJ_TEST_REQUIRE(tiers->jit_for(0));
     const auto first_plan = program->function_plan(0, error);
     VJ_TEST_REQUIRE(first_plan && program->invalidate_function_plan_if_body_shape_mismatch(0, 0));
     const auto replacement_plan = program->function_plan(0, error);
     VJ_TEST_REQUIRE(replacement_plan && replacement_plan != first_plan);
-    const auto prior_publication = tiers->publication_epoch();
+    const auto prior_publication = tiers->function_tier_epoch(0);
+    const auto global_epoch = tiers->publication_epoch();
     VJ_TEST_REQUIRE(tiers->prepare_jit(0, error) && error.empty());
-    VJ_TEST_REQUIRE(tiers->publication_epoch() > prior_publication);
+    VJ_TEST_REQUIRE(tiers->function_tier_epoch(0) > prior_publication);
+    VJ_TEST_REQUIRE(tiers->publication_epoch() == global_epoch);
+    VJ_TEST_REQUIRE(tiers->function_tier_epoch(2) == unrelated_epoch);
 
     // The same checked feedback state must make the ordinary package
     // eligible for optimized execution after its second threshold.  This
     // assertion catches a split compiler publication path where prepare_jit
     // publishes only the JIT bit and leaves native_optimized_ empty.
-    const auto feedback_epoch_before_optimized = tiers->feedback_epoch();
+    const auto feedback_epoch_before_optimized = tiers->function_tier_epoch(0);
     tiers->observe_execution(0, static_cast<std::uint64_t>(
         ComponentExecutionTiers::optimized_promotion_threshold -
         ComponentExecutionTiers::jit_promotion_threshold) *
         ComponentExecutionTiers::work_feedback_quantum);
-    VJ_TEST_REQUIRE(tiers->feedback_epoch() != feedback_epoch_before_optimized);
+    VJ_TEST_REQUIRE(tiers->function_tier_epoch(0) != feedback_epoch_before_optimized);
+    VJ_TEST_REQUIRE(tiers->function_tier_epoch(2) == unrelated_epoch);
+    VJ_TEST_REQUIRE(tiers->publication_epoch() == global_epoch);
     VJ_TEST_REQUIRE(tiers->promote_optimized_for_invocation(0));
     VJ_TEST_REQUIRE(tiers->has(ComponentExecutionTiers::Kind::NativeOptimized));
     tiers->retire();
+    VJ_TEST_REQUIRE(tiers->publication_epoch() > global_epoch);
     VJ_TEST_REQUIRE(!tiers->promote_optimized_for_invocation(0));
     std::cout << "source/program feedback publishes optimized catalog through synchronous JIT path passed\n";
 }
@@ -4127,13 +4148,13 @@ static void source_feedback_publishes_optimized_catalog_through_async_jit() {
     VJ_TEST_REQUIRE(first_plan && program->invalidate_function_plan_if_body_shape_mismatch(0, 0));
     const auto replacement_plan = program->function_plan(0, error);
     VJ_TEST_REQUIRE(replacement_plan && replacement_plan != first_plan);
-    const auto prior_publication = tiers->publication_epoch();
+    const auto prior_publication = tiers->function_tier_epoch(0);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (tiers->publication_epoch() == prior_publication && std::chrono::steady_clock::now() < deadline) {
+    while (tiers->function_tier_epoch(0) == prior_publication && std::chrono::steady_clock::now() < deadline) {
         (void)tiers->schedule_jit(0);
         std::this_thread::yield();
     }
-    VJ_TEST_REQUIRE(tiers->publication_epoch() > prior_publication);
+    VJ_TEST_REQUIRE(tiers->function_tier_epoch(0) > prior_publication);
     tiers->observe_execution(0, static_cast<std::uint64_t>(
         ComponentExecutionTiers::optimized_promotion_threshold -
         ComponentExecutionTiers::jit_promotion_threshold) *
@@ -6814,6 +6835,54 @@ static void native_trace_small_quantum_recovers_through_checked_loop() {
         <<" result="<<submitted->synchronous_result->at(0)<<'\n';
 }
 
+static void trace_budget_yield_can_be_cancelled() {
+    std::string error;
+    constexpr std::uint32_t function = 4;
+    auto runtime = ComponentJobRuntime::create(
+        counter_program(false, CounterInitializerFailure::None, false, false, true), 8, 4096, error);
+    VJ_TEST_REQUIRE(runtime);
+    const auto tiers = runtime->tiers();
+    VJ_TEST_REQUIRE(await_test_baseline(tiers, error));
+    VJ_TEST_REQUIRE(tiers->prepare_trace(function, error));
+    tiers->enable_native_promotion();
+    for (unsigned n = 0; n <= ComponentExecutionTiers::trace_promotion_threshold; ++n)
+        (void)tiers->promote_native_for_invocation(function);
+#if defined(__aarch64__) || defined(__arm64__)
+    VJ_TEST_REQUIRE(tiers->prepare_jit(function, error));
+    VJ_TEST_REQUIRE(tiers->promote_optimized_for_invocation(function));
+#endif
+    auto file = std::unique_ptr<std::FILE, decltype(&std::fclose)>(std::tmpfile(), std::fclose);
+    VJ_TEST_REQUIRE(file);
+    ComponentCostProfile profile(file.get(), attribution_test_clock, 1);
+    profile.bind(runtime->program()->source()->function_names());
+    ComponentJobScheduler scheduler(runtime->program(), runtime->references(), runtime->roots(),
+        runtime->tasks(), 8, 4096, 128, runtime->environments(), runtime->roots(),
+        runtime->module(), nullptr, &profile);
+    const std::array<std::uint64_t, 1> input{42};
+    const std::array<std::span<const std::uint64_t>, 1> arguments{input};
+    auto submitted = scheduler.submit_synchronous_root(function, arguments, error, tiers, runtime->operations());
+    VJ_TEST_REQUIRE(submitted);
+    auto job = scheduler.pop(error);
+    VJ_TEST_REQUIRE(job && *job == submitted->id);
+    auto step = scheduler.advance(*job, 1, error);
+    VJ_TEST_REQUIRE(step && step->boundary && step->boundary->action == ComponentJobFrames::Action::Yield);
+    VJ_TEST_REQUIRE(scheduler.cancel(*job, error));
+    VJ_TEST_REQUIRE(submitted->synchronous_result->empty());
+    VJ_TEST_REQUIRE(!scheduler.pop(error) && error.empty());
+    VJ_TEST_REQUIRE(scheduler.shutdown(error));
+    profile.close();
+    VJ_TEST_REQUIRE(std::fseek(file.get(), 0, SEEK_SET) == 0);
+    std::string report;
+    char buffer[4096];
+    while (const auto count = std::fread(buffer, 1, sizeof(buffer), file.get()))
+        report.append(buffer, count);
+    VJ_TEST_REQUIRE(!std::ferror(file.get()));
+    VJ_TEST_REQUIRE(report.find("\"nativeTraceAttempts\":1,") != std::string::npos);
+    VJ_TEST_REQUIRE(report.find("\"nativeTraceExits\":1,") != std::string::npos);
+    VJ_TEST_REQUIRE(report.find("\"nativeTraceExitReasons\":{\"0\":1}") != std::string::npos);
+    std::cout << "trace budget handoff cancelled without returning or requeueing the activation\n";
+}
+
 static void trace_plan_mismatch_deoptimizes_to_checked_result() {
     std::string error;
     constexpr std::uint32_t function = 4;
@@ -8563,7 +8632,7 @@ static void candidate_scheduler_publication_keeps_existing_roots(){
         for(std::uint32_t index=0;
             index<ComponentExecutionTiers::trace_async_continuation_threshold-2;++index)
             source_tiers->observe_async_continuation(4);
-        VJ_TEST_REQUIRE(candidate_tiers->inherit_async_continuation_feedback(*source_tiers,*map));
+        VJ_TEST_REQUIRE(candidate_tiers->inherit_generation_feedback(*source_tiers,*map));
         VJ_TEST_REQUIRE(source_tiers->forward_async_continuation_feedback_to(candidate_tiers,*map));
         candidate_tiers->enable_native_promotion();
         auto second_memory=std::make_shared<ComponentCandidateMemory>(1024*1024);
@@ -8575,7 +8644,7 @@ static void candidate_scheduler_publication_keeps_existing_roots(){
         VJ_TEST_REQUIRE(second_map);
         auto latest_tiers=ComponentExecutionTiers::create(
             second_derivation->program(),{},error,candidate_trace,&threshold);
-        VJ_TEST_REQUIRE(latest_tiers && latest_tiers->inherit_async_continuation_feedback(
+        VJ_TEST_REQUIRE(latest_tiers && latest_tiers->inherit_generation_feedback(
             *candidate_tiers,*second_map));
         VJ_TEST_REQUIRE(candidate_tiers->forward_async_continuation_feedback_to(
             latest_tiers,*second_map));
@@ -15365,8 +15434,13 @@ static void closure_map_keeps_non_closure_candidate_plans_lazy() {
     for(std::uint32_t function=0;function<candidate->functions().size();++function)
         VJ_TEST_REQUIRE(!candidate->current_function_plan(function));
     auto original_tiers=ComponentExecutionTiers::create(original,{},error);VJ_TEST_REQUIRE(original_tiers);
+    original_tiers->enable_native_promotion();
+    original_tiers->observe_execution(0,
+        (ComponentExecutionTiers::jit_promotion_threshold-1U)*ComponentExecutionTiers::work_feedback_quantum,
+        true);
+    VJ_TEST_REQUIRE(!original_tiers->jit_candidate(0));
     auto candidate_tiers=ComponentExecutionTiers::create(candidate,{},error);VJ_TEST_REQUIRE(candidate_tiers);
-    VJ_TEST_REQUIRE(candidate_tiers->inherit_async_continuation_feedback(*original_tiers,*mapping));
+    VJ_TEST_REQUIRE(candidate_tiers->inherit_generation_feedback(*original_tiers,*mapping));
     VJ_TEST_REQUIRE(original_tiers->forward_async_continuation_feedback_to(candidate_tiers,*mapping));
     for(std::uint32_t function=0;function<candidate->functions().size();++function)
         VJ_TEST_REQUIRE(!candidate->current_function_plan(function));
@@ -15377,6 +15451,9 @@ static void closure_map_keeps_non_closure_candidate_plans_lazy() {
     const auto plan=candidate->function_plan(0,error);VJ_TEST_REQUIRE(plan);
     VJ_TEST_REQUIRE(mapping->authorizes_function_plan(*candidate,0,plan.get()));
     VJ_TEST_REQUIRE(mapping->current());
+    candidate_tiers->enable_native_promotion();
+    candidate_tiers->observe_execution(0,ComponentExecutionTiers::work_feedback_quantum,true);
+    VJ_TEST_REQUIRE(candidate_tiers->jit_candidate(0));
 }
 
 static void closure_map_admits_only_candidate_closure_callers() {
@@ -15435,9 +15512,16 @@ static void closure_map_admits_only_candidate_closure_callers() {
 
     auto mapping=CheckedOptimizedGeneration::prepare_closure_map(
         original,candidate,error,{},memory);VJ_TEST_REQUIRE(mapping && mapping->current());
-    const auto candidate_plan=candidate->current_function_plan(0);VJ_TEST_REQUIRE(candidate_plan);
     VJ_TEST_REQUIRE(candidate->closure_sites().size()==1 && candidate->closure_sites()[0].published &&
         candidate->closure_sites()[0].target_identity);
+    VJ_TEST_REQUIRE(!candidate->current_function_plan(0));
+    VJ_TEST_REQUIRE(!candidate->current_function_plan(1));
+    VJ_TEST_REQUIRE(!candidate->current_function_plan(2));
+    VJ_TEST_REQUIRE(candidate->ensure_function_plan(0,error));
+    const auto candidate_plan=candidate->function_plan(0,error);VJ_TEST_REQUIRE(candidate_plan);
+    VJ_TEST_REQUIRE(mapping->authorizes_function_plan(*candidate,0,candidate_plan.get()));
+    VJ_TEST_REQUIRE(mapping->original_site(*candidate,0,*candidate_plan)==std::optional<std::size_t>{0});
+    VJ_TEST_REQUIRE(mapping->current());
     VJ_TEST_REQUIRE(!candidate->current_function_plan(1));
     VJ_TEST_REQUIRE(!candidate->current_function_plan(2));
 }
@@ -15589,6 +15673,7 @@ int main(int argc,char** argv){
     run_test_module("trace_admission_status_resets_across_builder_calls", [] { trace_admission_status_resets_across_builder_calls(); });
     run_test_module("native_trace_small_quantum_recovers_through_checked_loop", [] { native_trace_small_quantum_recovers_through_checked_loop(); });
     run_test_module("trace_plan_mismatch_deoptimizes_to_checked_result", [] { trace_plan_mismatch_deoptimizes_to_checked_result(); });
+    run_test_module("trace_budget_yield_can_be_cancelled", [] { trace_budget_yield_can_be_cancelled(); });
     run_test_module("trace_compilation_cancellation_prevents_retired_publication", [] { trace_compilation_cancellation_prevents_retired_publication(); });
     run_test_module("native_code_capacity_status_is_typed", [] { native_code_capacity_status_is_typed(); });
     run_test_module("tier_attribution_records_actual_entry_and_committed_trace", [] { tier_attribution_records_actual_entry_and_committed_trace(); });

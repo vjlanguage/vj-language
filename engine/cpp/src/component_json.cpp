@@ -97,6 +97,7 @@ std::unique_ptr<ComponentJson> ComponentJson::bind(std::shared_ptr<ComponentHeap
         nodes[value].defining_module.empty() || nodes[value].defining_module != nodes[field].defining_module ||
         !nodes[value].has_declaration_offset || !nodes[field].has_declaration_offset ||
         heap->shapes()->layouts()[value].kind != ValueLayoutKind::Variant ||
+        heap->shapes()->layouts()[value].words != 2 ||
         heap->shapes()->layouts()[field].kind != ValueLayoutKind::Record) {
         error = "component JSON requires checked nominal data layouts"; return {};
     }
@@ -140,7 +141,7 @@ bool ComponentJson::parse(std::string_view text, ValueConstruction& output, std:
         if (!document && failure.code == YYJSON_READ_ERROR_MEMORY_ALLOCATION) {
             error = "JSON parsing allocation failed"; return false;
         }
-        std::vector<std::uint64_t> pending(heap_->shapes()->layouts()[value_].words);
+        std::array<std::uint64_t, 2> pending{};
         if (document) { if (!decode(yyjson_doc_get_root(document.get()), pending, 0, error)) return false; }
         else pending[0] = std::bit_cast<std::uint64_t>(tags_[0]);
         return output.write_unchecked(pending, error);
@@ -172,7 +173,7 @@ ComponentJson::BoundedParseResult ComponentJson::parse_bounded(
             error.clear();
             return BoundedParseResult::InsufficientCapacity;
         }
-        std::vector<std::uint64_t> pending(heap_->shapes()->layouts()[value_].words);
+        std::array<std::uint64_t, 2> pending{};
         if (document) {
             if (!decode(yyjson_doc_get_root(document.get()), pending, 0, error))
                 return BoundedParseResult::Failed;

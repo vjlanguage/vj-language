@@ -17,6 +17,8 @@ struct HttpTransportResponse {
     unsigned status = 200;
     std::vector<std::pair<std::string, std::string>> headers;
     std::string body;
+    std::string file_path;
+    bool remove_file_after_open = false;
 };
 // One owner thread runs sockets and dispatches callbacks. Requests and pending
 // output own their bytes; no parser or response pointer crosses this boundary.

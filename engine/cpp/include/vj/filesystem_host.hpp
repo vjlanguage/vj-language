@@ -110,6 +110,7 @@ public:
         case I::FsWriteBytes: operation = O::WriteBytes; break;
         case I::FsWriteBytesNew: operation = O::WriteBytesNew; break;
         case I::FsRemoveFile: operation = O::RemoveFile; break;
+        case I::FsReadText: operation = O::ReadText; break;
         default: error = "Filesystem operation is unsupported"; return VJ_STATUS_FAILED;
         }
         std::span<const std::uint8_t> contents;

@@ -111,7 +111,7 @@ fn recipeFlags(b: *std.Build, command: *std.Build.Step.Run, module: *std.Build.M
         .ReleaseSafe => command.addArgs(&.{ "-O2", "-D_FORTIFY_SOURCE=2" }),
         .ReleaseSmall => command.addArgs(&.{ "-Oz", "-DNDEBUG" }),
     }
-    if (module.strip orelse false) command.addArg("-g0");
+    if (module.strip) |strip| command.addArg(if (strip) "-g0" else "-g");
     boolFlag(command, module.pic, "-fPIC", "-fno-PIC");
     boolFlag(command, module.omit_frame_pointer, "-fomit-frame-pointer", "-fno-omit-frame-pointer");
     boolFlag(command, module.red_zone, "-mred-zone", "-mno-red-zone");

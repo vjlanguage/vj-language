@@ -174,10 +174,8 @@ pub fn finish(b: *std.Build, configured: *std.Build.Step.Compile, toolchain: ?To
     // so leaving them in the Mach-O string table makes otherwise equivalent
     // rebuilds acquire a different producer SHA. Public symbols and runtime
     // behavior are unchanged; Debug keeps symbols for diagnostics.
-    switch (configured.root_module.optimize orelse .Debug) {
-        .ReleaseFast, .ReleaseSafe, .ReleaseSmall => command.addArgs(&.{ "-Xlinker", "-S", "-Xlinker", "-x" }),
-        .Debug => {},
-    }
+    if (configured.root_module.strip orelse ((configured.root_module.optimize orelse .Debug) != .Debug))
+        command.addArgs(&.{ "-Xlinker", "-S", "-Xlinker", "-x" });
     command.addFileInput(.{ .cwd_relative = driver });
     command.addFileInput(.{ .cwd_relative = linker });
     command.addFileInput(tools.sdk_identity);

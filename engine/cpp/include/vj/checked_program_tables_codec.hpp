@@ -332,19 +332,24 @@ private:
         bool valid = true;
         std::size_t position = 0;
         const auto size = [&] { return expected ? position : bytes.size(); };
-        const auto byte = [&](std::uint8_t value) {
-            if (expected) {
-                if (position >= expected->size() || (*expected)[position] != value) *matches = false;
-                ++position;
-            } else bytes.push_back(value);
-        };
         const auto number = [&](auto value) {
             using T = decltype(value); constexpr unsigned width = sizeof(T);
             static_assert(width == 4 || width == 8);
             if (!valid || size() > limits.bytes || width > limits.bytes - size()) { valid = false; return false; }
             const auto bits = static_cast<std::make_unsigned_t<T>>(value);
             if (expected) {
-                for (unsigned i = 0; i < width; ++i) byte(static_cast<std::uint8_t>(bits >> (8 * i)));
+                if (position > expected->size() || width > expected->size() - position) {
+                    *matches = false;
+                } else if constexpr (std::endian::native == std::endian::little) {
+                    std::make_unsigned_t<T> wire{};
+                    std::memcpy(&wire, expected->data() + position, width);
+                    if (wire != bits) *matches = false;
+                } else {
+                    for (unsigned i = 0; i < width; ++i)
+                        if ((*expected)[position + i] != static_cast<std::uint8_t>(bits >> (8 * i)))
+                            *matches = false;
+                }
+                position += width;
             } else {
                 const auto offset = bytes.size();
                 bytes.resize(offset + width);

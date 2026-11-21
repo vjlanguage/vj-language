@@ -338,6 +338,11 @@ public:
     [[nodiscard]] VJModule* definition_owner(std::string_view canonical_path) const noexcept;
     /** Identify the root source analyzer for package-wide owner admission. */
     [[nodiscard]] bool is_entry_path(const char* path) const noexcept;
+    [[nodiscard]] bool owns_completed_discovery(const VJModuleLoader* loader,
+                                                const ASTProgram* entry) const noexcept {
+        return discovery_complete_ && loader_ == loader && entry &&
+            !modules_.empty() && modules_.front().program == entry;
+    }
     /** Rebind semantic edges and imported symbols after interface hydration. */
     void rebind_definition_owners(SemanticAnalyzer* root) noexcept;
     /** Return the canonical package path for a discovered module. */
@@ -414,6 +419,7 @@ private:
     // this table avoids rebuilding a binary module/name key for every lookup.
     std::vector<std::unordered_map<std::string, std::vector<std::size_t>>>
         export_records_by_module_;
+    bool discovery_complete_ = false;
     bool admission_active_ = false;
     bool admission_sealed_ = false;
     // A failed semantic admission may have mutated loader-owned AST and

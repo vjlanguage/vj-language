@@ -9,6 +9,7 @@ struct Arena;
 #include <cstddef>
 #include <cstdint>
 #include <array>
+#include <span>
 #include <cstdio>
 #include <memory>
 #include <optional>
@@ -43,7 +44,7 @@ bool vj_cpp_product_write_artifact(
     const vj::engine::cpp::CheckedSourceProgram& program,
     const char* entry_source_path, const char* executable_path,
     const char* output_path, char* error_buffer, std::size_t error_buffer_size,
-    bool aot_package = false);
+    bool aot_package = false, bool executable = false);
 
 // Freeze a freshly compiled source program once for the current process. The
 // returned component is the execution owner; the optional native image is
@@ -72,7 +73,19 @@ std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> vj_cpp_product_r
     void* startup_trace_context = nullptr,
     bool* aot_package = nullptr,
     std::shared_ptr<const vj::engine::cpp::ComponentNativeImage>* native_image = nullptr,
-    const std::array<std::uint8_t, 32>* trusted_artifact_digest = nullptr);
+    const std::array<std::uint8_t, 32>* trusted_artifact_digest = nullptr,
+    std::span<const std::uint8_t> embedded_program = {});
+
+// A deployment runner supplies the producer identity bound into its build.
+std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> vj_cpp_product_read_paired_artifact(
+    const char* input_path, const std::array<std::uint8_t, 32>& paired_producer,
+    std::string& entry_source_path, char* error_buffer, std::size_t error_buffer_size,
+    VjCppStartupTraceEventFn startup_trace_event = nullptr,
+    void* startup_trace_context = nullptr,
+    bool* aot_package = nullptr,
+    std::shared_ptr<const vj::engine::cpp::ComponentNativeImage>* native_image = nullptr,
+    const std::array<std::uint8_t, 32>* trusted_artifact_digest = nullptr,
+    std::span<const std::uint8_t> embedded_program = {});
 
 // One serialized owner thread creates, drives, closes and destroys the session.
 // Trace context, when provided, outlives the session. Creation admits/binds code

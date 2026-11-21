@@ -125,6 +125,23 @@ private:
         const auto body=std::atomic_load_explicit(&owner.functions_[function].certificate->body,std::memory_order_acquire);
         return body && plan->body_owner.get()==body.get();
     }
+    [[nodiscard]] static bool closure_site_instruction_is_active(const CheckedComponentProgram& owner,
+        std::size_t index,const std::shared_ptr<const CheckedFunctionTables>& body) noexcept {
+        if(!body || index>=owner.closure_sites().size())return false;
+        const auto& site=owner.closure_sites()[index];
+        if(site.caller>=owner.functions_.size() || site.instruction>=body->instructions.size())return false;
+        return body->instructions[site.instruction].opcode==VJ_CPP_OPCODE_MAKE_CLOSURE;
+    }
+    [[nodiscard]] static bool closure_site_matches_body(const CheckedComponentProgram& owner,
+        std::size_t index,const std::shared_ptr<const CheckedFunctionTables>& body) noexcept {
+        if(!closure_site_instruction_is_active(owner,index,body))return false;
+        const auto& site=owner.closure_sites()[index];
+        const auto& instruction=body->instructions[site.instruction];
+        const auto& function=owner.functions_[site.caller];
+        return instruction.target_function==site.target && function.site_indices &&
+            site.instruction<function.site_indices->by_instruction.size() &&
+            function.site_indices->by_instruction[site.instruction]==index;
+    }
     [[nodiscard]] static bool source_materialization_matches_private_job(
         const CheckedComponentProgram& component,std::uint32_t function,
         const CheckedFunctionTables* expected) {
@@ -277,15 +294,15 @@ public:
         std::shared_ptr<ComponentCandidateMemory> memory_;
         std::shared_ptr<const CheckedComponentProgram> original_,candidate_;
         std::pmr::vector<std::size_t> original_sites_;
-        std::pmr::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>> candidate_plans_;
-        std::pmr::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>> original_plans_;
+        std::pmr::vector<std::weak_ptr<const CheckedFunctionTables>> candidate_bodies_;
+        std::pmr::vector<std::weak_ptr<const CheckedFunctionTables>> original_bodies_;
         std::uint64_t original_plan_epoch_=UINT64_MAX,candidate_plan_epoch_=UINT64_MAX;
         std::size_t original_site_count_=0,candidate_site_count_=0;
         explicit ClosureMap(std::shared_ptr<ComponentCandidateMemory> memory)
             :memory_(std::move(memory)),
              original_sites_(memory_ ? memory_.get() : std::pmr::new_delete_resource()),
-             candidate_plans_(memory_ ? memory_.get() : std::pmr::new_delete_resource()),
-             original_plans_(memory_ ? memory_.get() : std::pmr::new_delete_resource()) {}
+             candidate_bodies_(memory_ ? memory_.get() : std::pmr::new_delete_resource()),
+             original_bodies_(memory_ ? memory_.get() : std::pmr::new_delete_resource()) {}
         [[nodiscard]] static std::shared_ptr<ClosureMap> create(
             std::shared_ptr<ComponentCandidateMemory> memory) {
             void* storage = memory
@@ -301,14 +318,28 @@ public:
                 value, destroy, ComponentCandidateAllocator<std::byte>(std::move(memory)));
         }
     public:
-        // A live frame must use the exact plan pinned by this map. Site
-        // numbers are meaningful only in their own checked program.
+        enum class FunctionPlanFailureReason : std::uint8_t {
+            None, WrongCandidate, FunctionOutOfRange, Materialization,
+            CandidateQuota, Allocation, Unauthorized
+        };
+        struct FunctionPlanFailure final {
+            FunctionPlanFailureReason reason=FunctionPlanFailureReason::None;
+            std::uint32_t function=UINT32_MAX;
+            std::size_t requestedBytes=0,reservedBytes=0,limitBytes=0;
+        };
+        // A live frame must belong to the checked body admitted by this map.
+        // Site numbers are meaningful only in their own checked program.
         [[nodiscard]] std::optional<std::size_t> original_site(
             const CheckedComponentProgram& candidate,std::size_t site,
             const CheckedComponentProgram::FunctionPlan& plan) const noexcept {
             if(candidate_.get()!=&candidate || site>=original_sites_.size() ||
-                site>=candidate_plans_.size() || candidate_plans_[site].get()!=&plan ||
+                site>=candidate_bodies_.size() ||
                 original_sites_[site]==no_original_site) return {};
+            const auto body=candidate_bodies_[site].lock();
+            if(!body || plan.body_owner.get()!=body.get() ||
+               !closure_site_matches_body(candidate,site,body) ||
+               candidate.closure_sites()[site].instruction>=plan.site_indices.size() ||
+               plan.site_indices[candidate.closure_sites()[site].instruction]!=site)return {};
             return original_sites_[site];
         }
         [[nodiscard]] const CheckedComponentProgram* original() const noexcept {return original_.get();}
@@ -318,13 +349,48 @@ public:
         }
         [[nodiscard]] std::shared_ptr<const CheckedComponentProgram::FunctionPlan> function_plan(
             const CheckedComponentProgram& candidate,std::uint32_t function) const noexcept {
-            if(candidate_.get()!=&candidate || function>=candidate_->functions().size())return {};
+            return function_plan(candidate,function,nullptr);
+        }
+        [[nodiscard]] std::shared_ptr<const CheckedComponentProgram::FunctionPlan> function_plan(
+            const CheckedComponentProgram& candidate,std::uint32_t function,
+            FunctionPlanFailure* failure) const noexcept {
+            if(failure)*failure={};
+            if(candidate_.get()!=&candidate){
+                if(failure)failure->reason=FunctionPlanFailureReason::WrongCandidate;
+                return {};
+            }
+            if(function>=candidate_->functions().size()){
+                if(failure){failure->reason=FunctionPlanFailureReason::FunctionOutOfRange;failure->function=function;}
+                return {};
+            }
             try {
                 std::string error;
                 auto plan=candidate.function_plan(function,error);
-                return authorizes_function_plan(candidate,function,plan.get()) ? plan :
-                    std::shared_ptr<const CheckedComponentProgram::FunctionPlan>{};
-            } catch (...) { return {}; }
+                if(!plan){
+                    if(failure){failure->reason=FunctionPlanFailureReason::Materialization;failure->function=function;}
+                    return {};
+                }
+                if(!authorizes_function_plan(candidate,function,plan.get())){
+                    if(failure){failure->reason=FunctionPlanFailureReason::Unauthorized;failure->function=function;}
+                    return {};
+                }
+                return plan;
+            } catch (const ComponentCandidateMemory::LimitExceeded& exceeded) {
+                if(failure){
+                    failure->reason=FunctionPlanFailureReason::CandidateQuota;
+                    failure->function=exceeded.function_index()==UINT32_MAX?function:exceeded.function_index();
+                    failure->requestedBytes=exceeded.requested_bytes();
+                    failure->reservedBytes=exceeded.reserved_bytes();
+                    failure->limitBytes=exceeded.limit_bytes();
+                }
+                return {};
+            } catch (const std::bad_alloc&) {
+                if(failure){failure->reason=FunctionPlanFailureReason::Allocation;failure->function=function;}
+                return {};
+            } catch (...) {
+                if(failure){failure->reason=FunctionPlanFailureReason::Materialization;failure->function=function;}
+                return {};
+            }
         }
         [[nodiscard]] bool authorizes_function_plan(const CheckedComponentProgram& candidate,
             std::uint32_t function,const CheckedComponentProgram::FunctionPlan* plan) const noexcept {
@@ -334,26 +400,23 @@ public:
         // This is only a snapshot check. Publication must synchronize it
         // with invalidation; existing frames may still use their pinned plan.
         [[nodiscard]] bool current_exact() const noexcept {
-            if(original_sites_.size()!=candidate_plans_.size() || original_sites_.size()!=original_plans_.size() ||
-               candidate_plans_.size()!=candidate_site_count_)return false;
+            if(original_sites_.size()!=candidate_bodies_.size() || original_sites_.size()!=original_bodies_.size() ||
+               candidate_bodies_.size()!=candidate_site_count_)return false;
             if(original_->closure_sites().size()!=original_site_count_ ||
                candidate_->closure_sites().size()!=candidate_site_count_)return false;
             for(std::size_t i=0;i<original_sites_.size();++i){
-                if(i>=candidate_->closure_sites().size() || !candidate_plans_[i])return false;
-                const auto& target=candidate_->closure_sites()[i];
-                const auto* target_plan=candidate_plans_[i].get();
-                if(!candidate_->is_current_function_plan(target.caller,target_plan) ||
-                   !current_plan_and_body(*candidate_,target.caller,target_plan) || !target_plan->body_owner)return false;
-                const bool active=target.instruction<target_plan->body_owner->instructions.size() &&
-                    target_plan->body_owner->instructions[target.instruction].opcode==VJ_CPP_OPCODE_MAKE_CLOSURE;
+                const auto candidate_body=candidate_bodies_[i].lock();
+                if(!candidate_body || candidate_->executable_body(candidate_->closure_sites()[i].caller).get()!=candidate_body.get())return false;
                 if(original_sites_[i]==no_original_site){
-                    if(original_plans_[i] || active)return false;
+                    if(!original_bodies_[i].expired() ||
+                       closure_site_instruction_is_active(*candidate_,i,candidate_body))return false;
                     continue;
                 }
-                if(original_sites_[i]>=original_->closure_sites().size() || !original_plans_[i])return false;
-                const auto& source=original_->closure_sites()[original_sites_[i]];
-                if(!active || !original_->is_current_function_plan(source.caller,original_plans_[i].get()) ||
-                   !current_plan_and_body(*original_,source.caller,original_plans_[i].get()))return false;
+                if(!closure_site_matches_body(*candidate_,i,candidate_body) ||
+                   original_sites_[i]>=original_->closure_sites().size())return false;
+                const auto original_body=original_bodies_[i].lock();
+                if(!original_body || !closure_site_matches_body(*original_,original_sites_[i],original_body) ||
+                   original_->executable_body(original_->closure_sites()[original_sites_[i]].caller).get()!=original_body.get())return false;
             }
             return true;
         }
@@ -432,12 +495,15 @@ public:
                 if(caller>=program.functions_.size()){
                     error="candidate closure caller is outside its function bindings";return false;
                 }
-                const auto plan=program.function_plan(caller,error,allocation_memory);
-                if(!plan)return false;
-                if(!plan->body_owner){error="candidate closure map has no admitted closure body";return false;}
-                for(std::uint32_t instruction=0;instruction<plan->body_owner->instructions.size();++instruction){
-                    if(plan->body_owner->instructions[instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE)continue;
-                    if(instruction>=plan->site_indices.size() || plan->site_indices[instruction]==UINT32_MAX){
+                auto body=program.executable_body(caller);
+                if(!body && !program.materialize_deferred_body(caller,error))return false;
+                if(!body)body=program.executable_body(caller);
+                if(!body){error="candidate closure map has no admitted closure body";return false;}
+                for(std::uint32_t instruction=0;instruction<body->instructions.size();++instruction){
+                    if(body->instructions[instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE)continue;
+                    const auto& function=program.functions_[caller];
+                    if(!function.site_indices || instruction>=function.site_indices->by_instruction.size() ||
+                       function.site_indices->by_instruction[instruction]==UINT32_MAX){
                         error="candidate closure opcode has no admitted site index";return false;
                     }
                     if(cancelled()){error="candidate closure map cancelled";return false;}
@@ -457,6 +523,11 @@ public:
                 }
                 candidate_callers.push_back(site.caller);
             }
+            for(std::uint32_t caller=0;caller<candidate->call_site_instruction_kinds_.size();++caller){
+                const auto& kinds=candidate->call_site_instruction_kinds_[caller];
+                if(std::find(kinds.begin(),kinds.end(),std::uint8_t{2})!=kinds.end())
+                    candidate_callers.push_back(caller);
+            }
             std::ranges::sort(candidate_callers);
             candidate_callers.erase(std::unique(candidate_callers.begin(),candidate_callers.end()),candidate_callers.end());
         }
@@ -464,15 +535,18 @@ public:
             DerivationTimer timer(phases?&phases->candidate_closure_plans_ms:nullptr);
             for(const auto caller:candidate_callers){
                 if(cancelled()){error="candidate closure map cancelled";return {};}
-                const auto plan=candidate->function_plan(caller,error,candidate->candidate_memory_owner());
-                if(!plan)return {};
-                if(!plan->body_owner){error="candidate closure map has no admitted closure body";return {};}
-                for(std::uint32_t instruction=0;instruction<plan->body_owner->instructions.size();++instruction){
-                    if(plan->body_owner->instructions[instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE)continue;
-                    if(instruction>=plan->site_indices.size() || plan->site_indices[instruction]==UINT32_MAX){
+                auto body=candidate->executable_body(caller);
+                if(!body && !candidate->materialize_deferred_body(caller,error))return {};
+                if(!body)body=candidate->executable_body(caller);
+                if(!body){error="candidate closure map has no admitted closure body";return {};}
+                for(std::uint32_t instruction=0;instruction<body->instructions.size();++instruction){
+                    if(body->instructions[instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE)continue;
+                    const auto& function=candidate->functions_[caller];
+                    if(!function.site_indices || instruction>=function.site_indices->by_instruction.size() ||
+                       function.site_indices->by_instruction[instruction]==UINT32_MAX){
                         error="candidate closure opcode has no admitted site index";return {};
                     }
-                    const auto index=plan->site_indices[instruction];
+                    const auto index=function.site_indices->by_instruction[instruction];
                     if(index>=candidate->closure_sites().size()){
                         error="candidate closure site index is outside its catalogue";return {};
                     }
@@ -484,7 +558,7 @@ public:
                     const auto& site=candidate->closure_sites()[index];
                     if(site.caller!=caller || site.instruction!=instruction || !site.published ||
                        !site.target_identity){
-                        error="candidate closure site was not admitted by its caller plan";return {};
+                        error="candidate closure site was not admitted by its checked body";return {};
                     }
                 }
             }
@@ -493,24 +567,22 @@ public:
         for(std::size_t index=0;index<candidate->closure_sites().size();++index){
             if(cancelled()){error="candidate closure map cancelled";return {};}
             const auto& site=candidate->closure_sites()[index];
-            const auto plan=candidate->current_function_plan(site.caller);
-            if(!plan || !plan->body_owner || site.instruction>=plan->body_owner->instructions.size() ||
-               plan->body_owner->instructions[site.instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE)continue;
-            if(site.instruction>=plan->site_indices.size() || plan->site_indices[site.instruction]!=index){
-                error="candidate closure site differs from its admitted caller plan";return {};
+            if(site.caller>=candidate->functions_.size())continue;
+            const auto body=candidate->executable_body(site.caller);
+            if(!closure_site_instruction_is_active(*candidate,index,body))continue;
+            if(!closure_site_matches_body(*candidate,index,body)){
+                error="candidate closure site differs from its admitted body";return {};
             }
             if(!site.published || !site.target_identity){
-                error="candidate closure site was not admitted by its caller plan";return {};
+                error="candidate closure site was not admitted by its checked body";return {};
             }
             candidate_callers.push_back(site.caller);
         }
         std::ranges::sort(candidate_callers);
         candidate_callers.erase(std::unique(candidate_callers.begin(),candidate_callers.end()),candidate_callers.end());
-        // Original-generation lazy caches survive this map and later
-        // promotion attempts. Charge them to that generation's persistent
-        // promotion owner, not to the caller's scratch owner for this map.
-        // Candidate caches and the temporary closure index remain charged to
-        // the candidate-work owner passed by the caller.
+        // Original call-site metadata survives this map and later promotion
+        // attempts. Charge it to the generation's persistent owner, not the
+        // caller's scratch owner for this map.
         const auto original_cache_memory=original->promotion_memory_owner();
         {
             DerivationTimer timer(phases?&phases->original_site_materialization_ms:nullptr);
@@ -541,8 +613,8 @@ public:
             result->candidate_site_count_=result->candidate_->closure_sites().size();
         }
         result->original_sites_.assign(target_sites.size(),ClosureMap::no_original_site);
-        result->candidate_plans_.resize(target_sites.size());
-        result->original_plans_.resize(target_sites.size());
+        result->candidate_bodies_.resize(target_sites.size());
+        result->original_bodies_.resize(target_sites.size());
         std::size_t comparisons=0;
         constexpr std::size_t maximum_comparisons=1048576;
         {
@@ -550,13 +622,14 @@ public:
         for(std::size_t i=0;i<target_sites.size();++i){
             if(cancellation.stop_requested()){error="candidate closure map cancelled";return {};}
             const auto& target=target_sites[i];
-            auto plan=result->function_plan(*result->candidate_,target.caller);
-            if(!plan || !plan->body_owner){error="candidate closure site has no admitted caller plan";return {};}
-            result->candidate_plans_[i]=plan;
-            if(target.instruction>=plan->body_owner->instructions.size() ||
-               plan->body_owner->instructions[target.instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE)continue;
-            if(target.instruction>=plan->site_indices.size() || plan->site_indices[target.instruction]!=i){
-                if(error.empty())error="candidate closure site differs from its pinned plan";return {};
+            if(target.caller>=result->candidate_->functions_.size()){
+                error="candidate closure caller is outside its function bindings";return {};
+            }
+            const auto candidate_body=result->candidate_->executable_body(target.caller);
+            result->candidate_bodies_[i]=candidate_body;
+            if(!closure_site_instruction_is_active(*result->candidate_,i,candidate_body))continue;
+            if(!closure_site_matches_body(*result->candidate_,i,candidate_body)){
+                error="candidate closure site differs from its admitted body";return {};
             }
             if(!target.published || !target.target_identity){
                 error="candidate closure site lacks checked identity (index="+std::to_string(i)+
@@ -583,15 +656,15 @@ public:
             }
             if(!match){error="candidate closure site has no compatible original storage site";return {};}
             const auto& matched=source_sites[*match];
-            auto original_plan=result->original_->function_plan(
-                matched.caller,error,original_cache_memory);
-            if(!original_plan || !original_plan->body_owner || matched.instruction>=original_plan->site_indices.size() ||
-                original_plan->body_owner->instructions[matched.instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE ||
-                original_plan->site_indices[matched.instruction]!=*match){
-                if(error.empty())error="original closure site differs from its pinned plan";return {};
+            if(matched.caller>=result->original_->functions_.size()){
+                error="original closure caller is outside its function bindings";return {};
+            }
+            const auto original_body=result->original_->executable_body(matched.caller);
+            if(!closure_site_matches_body(*result->original_,*match,original_body)){
+                error="original closure site differs from its admitted body";return {};
             }
             result->original_sites_[i]=*match;
-            result->original_plans_[i]=std::move(original_plan);
+            result->original_bodies_[i]=original_body;
         }
         }
         if(cancellation.stop_requested()){error="candidate closure map cancelled";return {};}

@@ -3,21 +3,15 @@ const std = @import("std");
 pub const ToolEntrypoints = struct {
     docgen: []const u8,
     package_manager: []const u8,
-    standalone_compiler: []const u8,
-    project_builder: []const u8,
     formatter: []const u8,
     language_server: []const u8,
-    test_runner: []const u8,
 };
 
 pub const default_tool_entrypoints: ToolEntrypoints = .{
     .docgen = "src/docgen/docgen_main.cpp",
     .package_manager = "src/package/vjpm.cpp",
-    .standalone_compiler = "src/tools/vjc.cpp",
-    .project_builder = "src/tools/vjbuild.cpp",
     .formatter = "src/tools/vjfmt.cpp",
     .language_server = "src/lsp/vjls_main.cpp",
-    .test_runner = "src/tools/test_runner.cpp",
 };
 
 pub const default_canonical_release_cli_driver = "src/main.cpp";
@@ -55,6 +49,7 @@ pub const BuildContext = struct {
     install_aux_tools: bool,
     install_profiler_backend: bool,
     release_subpath: ?[]const u8,
+    strip: ?bool,
     tsan_runtime_path: ?[]const u8,
     require_llvm: bool,
     enable_llvm: bool,

@@ -4,11 +4,15 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <condition_variable>
 #include <limits>
 #include <memory>
 #include <memory_resource>
+#include <mutex>
 #include <new>
+#include <thread>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 
 namespace vj::engine::cpp {
@@ -22,6 +26,11 @@ class ComponentCandidateMemory final : public std::pmr::memory_resource {
         const std::size_t limit;
         std::atomic<std::size_t> reserved{0};
         std::atomic<std::size_t> peak{0};
+        std::mutex admission_mutex;
+        std::condition_variable optional_released;
+        std::size_t optional_reserved = 0;
+        std::size_t core_waiters = 0;
+        std::unordered_map<std::thread::id, std::size_t> optional_by_thread;
     };
 
 public:
@@ -37,33 +46,43 @@ public:
         friend class ComponentCandidateMemory;
         ComponentCandidateMemory* owner_ = nullptr;
         std::size_t bytes_ = 0;
-        ExternalReservation(ComponentCandidateMemory* owner, std::size_t bytes) noexcept
-            : owner_(owner), bytes_(bytes) {}
+        bool optional_ = false;
+        std::thread::id optional_thread_{};
+        ExternalReservation(ComponentCandidateMemory* owner, std::size_t bytes,
+            bool optional = false, std::thread::id optional_thread = {}) noexcept
+            : owner_(owner), bytes_(bytes), optional_(optional),
+              optional_thread_(optional_thread) {}
     public:
         ExternalReservation() noexcept = default;
         ExternalReservation(const ExternalReservation&) = delete;
         ExternalReservation& operator=(const ExternalReservation&) = delete;
         ExternalReservation(ExternalReservation&& other) noexcept
             : owner_(std::exchange(other.owner_, nullptr)),
-              bytes_(std::exchange(other.bytes_, 0)) {}
+              bytes_(std::exchange(other.bytes_, 0)),
+              optional_(std::exchange(other.optional_, false)),
+              optional_thread_(std::exchange(other.optional_thread_, std::thread::id{})) {}
         ExternalReservation& operator=(ExternalReservation&& other) noexcept {
             if (this == &other) return *this;
             reset();
             owner_ = std::exchange(other.owner_, nullptr);
             bytes_ = std::exchange(other.bytes_, 0);
+            optional_ = std::exchange(other.optional_, false);
+            optional_thread_ = std::exchange(other.optional_thread_, std::thread::id{});
             return *this;
         }
         ~ExternalReservation() { reset(); }
         void reset() noexcept {
             if (!owner_) return;
-            owner_->release_external(bytes_);
+            if (bytes_ != 0) owner_->release_external(bytes_, optional_, optional_thread_);
             owner_ = nullptr;
             bytes_ = 0;
+            optional_ = false;
+            optional_thread_ = {};
         }
         [[nodiscard]] std::size_t bytes() const noexcept { return bytes_; }
         void resize(std::size_t bytes) {
             if (!owner_) return;
-            owner_->resize_external(bytes_, bytes);
+            owner_->resize_external(bytes_, bytes, optional_, optional_thread_);
             bytes_ = bytes;
         }
     };
@@ -71,16 +90,20 @@ public:
     class LimitExceeded final : public std::bad_alloc {
         std::size_t requested_bytes_;
         std::size_t reserved_bytes_;
+        std::size_t owner_reserved_bytes_;
         std::size_t limit_bytes_;
         std::uint32_t function_index_ = UINT32_MAX;
     public:
-        LimitExceeded(std::size_t requested_bytes,std::size_t reserved_bytes,std::size_t limit_bytes) noexcept
-            :requested_bytes_(requested_bytes),reserved_bytes_(reserved_bytes),limit_bytes_(limit_bytes){}
+        LimitExceeded(std::size_t requested_bytes,std::size_t reserved_bytes,
+            std::size_t owner_reserved_bytes,std::size_t limit_bytes) noexcept
+            :requested_bytes_(requested_bytes),reserved_bytes_(reserved_bytes),
+             owner_reserved_bytes_(owner_reserved_bytes),limit_bytes_(limit_bytes){}
         [[nodiscard]] const char* what() const noexcept override {
             return "candidate allocation budget exceeded";
         }
         [[nodiscard]] std::size_t requested_bytes() const noexcept { return requested_bytes_; }
         [[nodiscard]] std::size_t reserved_bytes() const noexcept { return reserved_bytes_; }
+        [[nodiscard]] std::size_t owner_reserved_bytes() const noexcept { return owner_reserved_bytes_; }
         [[nodiscard]] std::size_t limit_bytes() const noexcept { return limit_bytes_; }
         [[nodiscard]] std::uint32_t function_index() const noexcept { return function_index_; }
         void set_function_index(std::uint32_t function_index) noexcept { function_index_ = function_index; }
@@ -107,6 +130,14 @@ public:
     [[nodiscard]] std::size_t budget_peak_reserved_bytes() const noexcept {
         return budget_->peak.load(std::memory_order_acquire);
     }
+    [[nodiscard]] std::size_t optional_reserved_bytes() const {
+        std::lock_guard lock(budget_->admission_mutex);
+        return budget_->optional_reserved;
+    }
+    [[nodiscard]] std::size_t core_admission_waiters() const {
+        std::lock_guard lock(budget_->admission_mutex);
+        return budget_->core_waiters;
+    }
 
     // Charge an OS/platform resource that the memory_resource cannot allocate
     // itself (for example a pthread stack) against the same candidate quota.
@@ -114,6 +145,15 @@ public:
     [[nodiscard]] ExternalReservation reserve_external(std::size_t bytes) {
         reserve(bytes);
         return ExternalReservation{this, bytes};
+    }
+
+    // Temporary native-code emission may be abandoned when checked runtime
+    // admission needs the same bounded budget. Core allocations wait only for
+    // these scoped scratch leases, then retry once against the unchanged cap.
+    [[nodiscard]] ExternalReservation reserve_optional_external(std::size_t bytes) {
+        const auto thread = std::this_thread::get_id();
+        reserve_optional(bytes, thread);
+        return ExternalReservation{this, bytes, true, thread};
     }
 
     ComponentCandidateMemory(ChildOwnerToken, std::shared_ptr<Budget> budget,
@@ -124,11 +164,11 @@ public:
           parent_(std::move(parent)) {}
 
 private:
-    void reserve(std::size_t bytes) {
+    bool try_reserve(std::size_t bytes) {
         auto current = budget_->reserved.load(std::memory_order_relaxed);
         for (;;) {
             if (bytes > limit_ || current > limit_ - bytes)
-                throw LimitExceeded(bytes,current,limit_);
+                return false;
             if (budget_->reserved.compare_exchange_weak(current, current + bytes,
                     std::memory_order_acq_rel, std::memory_order_relaxed)) break;
         }
@@ -140,16 +180,73 @@ private:
         auto peak = budget_->peak.load(std::memory_order_relaxed);
         while (peak < total && !budget_->peak.compare_exchange_weak(peak, total,
                 std::memory_order_relaxed, std::memory_order_relaxed)) {}
+        return true;
     }
 
-    void release_external(std::size_t bytes) noexcept {
+    [[noreturn]] void throw_limit(std::size_t bytes) const {
+        throw LimitExceeded(bytes,budget_->reserved.load(std::memory_order_acquire),
+            owner_reserved_.load(std::memory_order_acquire),limit_);
+    }
+
+    void reserve(std::size_t bytes) {
+        if (try_reserve(bytes)) return;
+        std::unique_lock lock(budget_->admission_mutex);
+        const auto current_thread = budget_->optional_by_thread.find(std::this_thread::get_id());
+        if (current_thread != budget_->optional_by_thread.end() && current_thread->second != 0)
+            throw_limit(bytes);
+        if (budget_->optional_reserved == 0) {
+            if (try_reserve(bytes)) return;
+            throw_limit(bytes);
+        }
+        ++budget_->core_waiters;
+        budget_->optional_released.wait(lock, [&] { return budget_->optional_reserved == 0; });
+        const bool reserved = try_reserve(bytes);
+        --budget_->core_waiters;
+        lock.unlock();
+        budget_->optional_released.notify_all();
+        if (!reserved) throw_limit(bytes);
+    }
+
+    void reserve_optional(std::size_t bytes, std::thread::id thread) {
+        std::lock_guard lock(budget_->admission_mutex);
+        if (budget_->core_waiters != 0) throw_limit(bytes);
+        auto [thread_reservation, inserted] = budget_->optional_by_thread.try_emplace(thread, 0);
+        if (!try_reserve(bytes)) {
+            if (inserted) budget_->optional_by_thread.erase(thread_reservation);
+            throw_limit(bytes);
+        }
+        thread_reservation->second += bytes;
+        budget_->optional_reserved += bytes;
+    }
+
+    void release_external(std::size_t bytes, bool optional = false,
+        std::thread::id optional_thread = {}) noexcept {
+        if (optional) {
+            std::lock_guard lock(budget_->admission_mutex);
+            if (budget_->optional_reserved < bytes) std::terminate();
+            const auto thread_reservation = budget_->optional_by_thread.find(optional_thread);
+            if (thread_reservation == budget_->optional_by_thread.end() ||
+                thread_reservation->second < bytes) std::terminate();
+            thread_reservation->second -= bytes;
+            if (thread_reservation->second == 0) budget_->optional_by_thread.erase(thread_reservation);
+            budget_->optional_reserved -= bytes;
+            owner_reserved_.fetch_sub(bytes, std::memory_order_release);
+            budget_->reserved.fetch_sub(bytes, std::memory_order_release);
+            if (budget_->optional_reserved == 0) budget_->optional_released.notify_all();
+            return;
+        }
         owner_reserved_.fetch_sub(bytes, std::memory_order_release);
         budget_->reserved.fetch_sub(bytes, std::memory_order_release);
     }
 
-    void resize_external(std::size_t current_bytes, std::size_t new_bytes) {
-        if (new_bytes > current_bytes) reserve(new_bytes - current_bytes);
-        else if (new_bytes < current_bytes) release_external(current_bytes - new_bytes);
+    void resize_external(std::size_t current_bytes, std::size_t new_bytes, bool optional = false,
+        std::thread::id optional_thread = {}) {
+        if (new_bytes > current_bytes) {
+            if (optional) reserve_optional(new_bytes - current_bytes, optional_thread);
+            else reserve(new_bytes - current_bytes);
+        } else if (new_bytes < current_bytes) {
+            release_external(current_bytes - new_bytes, optional);
+        }
     }
 
     void* do_allocate(std::size_t bytes, std::size_t alignment) override {

@@ -253,10 +253,9 @@ struct CheckedTypedBody final {
         result->statement_structures = summary.statement_structures;
         if (timing) timing->structure_copy_ms += std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - statement_structure_copy_started).count();
-        result->cleanup_regions.clear();
         const auto statement_structure_index_started = std::chrono::steady_clock::now();
-        result->statement_structure_index.reserve(result->statement_structures.size());
-        result->lambda_structure_index.reserve(result->expression_structures.size());
+        if (!summary.lambda_bodies.empty())
+            result->lambda_structure_index.reserve(summary.lambda_bodies.size());
         for (std::size_t index = 0; index < result->statement_structures.size(); ++index) {
             const auto* statement = result->statement_structures[index].statement;
             if (!statement || !summary.statement_ids.contains(statement) ||

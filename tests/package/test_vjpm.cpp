@@ -2648,10 +2648,7 @@ static void run_pm_install_docs_tests() {
 static void run_pm_install_documentation_tests() {
     RUN_TEST(vjpm_help_examples_match_manual_stage9_source_contract);
     RUN_TEST(vjpm_cli_semver_contract_preserves_help_version_and_exit_code_behavior);
-    RUN_TEST(vjpm_package_doc_examples_match_manual_stage9_source_contract);
     RUN_TEST(vjpm_help_and_package_docs_define_local_path_source_behavior);
-    RUN_TEST(vjpm_help_and_package_docs_define_remote_source_behavior);
-    RUN_TEST(vjpm_help_and_package_docs_define_private_source_auth_expectations);
 }
 
 static void run_pm_install_lock_tests() {

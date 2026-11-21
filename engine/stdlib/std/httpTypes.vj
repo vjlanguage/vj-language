@@ -44,11 +44,14 @@ export struct MultipartPart {
     bytes: Bytes,
 }
 
-/// A fully buffered HTTP response.
+/// An HTTP response with a text body or a local file representation.
 export struct Response {
     status: int,
     headers: [Header],
     body: string,
+    filePath: string,
+    // Transfer ownership of a temporary file to the HTTP transport.
+    removeFileAfterOpen: bool,
 }
 
 /// A request handler that may suspend before returning a response.

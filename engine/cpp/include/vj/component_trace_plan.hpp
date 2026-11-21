@@ -65,11 +65,17 @@ public:
         default:return "cpp.component-tier.trace-rejected.unavailable";
         }
     }
+    struct RegionDiagnostic {
+        std::uint32_t longest_safe_run = 0;
+        std::uint32_t longest_resume_run = 0;
+    };
     static std::shared_ptr<const ComponentTracePlan> build(
         std::shared_ptr<const CheckedComponentProgram> program, std::uint32_t function,
         std::string& error, BuildStatus* status = nullptr,
         std::uint32_t minimum_required = minimum_region_instructions,
-        const HotAsyncResumeSite* hot_async_resume = nullptr) {
+        const HotAsyncResumeSite* hot_async_resume = nullptr,
+        RegionDiagnostic* diagnostic = nullptr) {
+        if (diagnostic) *diagnostic = {};
         if(status)*status=BuildStatus::Unavailable;
         error.clear();
         if (!program) { error="trace requires its checked owner"; return {}; }
@@ -274,6 +280,9 @@ public:
             std::size_t run_start = 0;
             std::size_t run_length = 0;
             const auto append_run = [&](std::size_t first, std::size_t length) {
+                if (diagnostic)
+                    diagnostic->longest_safe_run = std::max(diagnostic->longest_safe_run,
+                        static_cast<std::uint32_t>(length));
                 const auto end = first + length;
                 const bool contains_hot_resume = hot_async_resume &&
                     block.id == hot_async_resume->block_id &&
@@ -289,6 +298,9 @@ public:
                 if (prefix_length >= minimum_required)
                     append_region(block.id, block_index, first, prefix_length);
                 const auto hot_length = end - hot_first;
+                if (diagnostic)
+                    diagnostic->longest_resume_run = std::max(diagnostic->longest_resume_run,
+                        static_cast<std::uint32_t>(hot_length));
                 if (hot_length >= minimum_required) {
                     append_region(block.id, block_index, hot_first, hot_length);
                     hot_async_region_found = true;

@@ -191,6 +191,7 @@ async func dispatch(router: Router, request: Request) -> Response {
         let decoded = routeParameters(route, pathParts)
         if !decoded.valid {
             return Response {
+                filePath: "", removeFileAfterOpen: false,
                 status: 400,
                 headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
                 body: "bad request",
@@ -201,12 +202,14 @@ async func dispatch(router: Router, request: Request) -> Response {
 
     if matchRouteIndex(router.pathIndex, "*", request.path) >= 0 {
         return Response {
+            filePath: "", removeFileAfterOpen: false,
             status: 405,
             headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
             body: "method not allowed",
         }
     }
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: 404,
         headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
         body: "not found",

@@ -1,7 +1,7 @@
 import { ServerConfig, Request, Response, serve } from "std.http"
 
 async func respond(request: Request) -> Response {
-    return Response { status: 200, headers: [], body: request.body }
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: request.body }
 }
 
 func main() -> int {

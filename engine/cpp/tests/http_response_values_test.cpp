@@ -2,9 +2,10 @@
 #include <cassert>
 using namespace vj::engine::cpp;
 int main() {
-    IRType text{}, integer{}, header{}, headers{}, response{};
+    IRType text{}, integer{}, boolean{}, header{}, headers{}, response{};
     text.kind = IR_TYPE_STRING;
     integer.kind = IR_TYPE_I64;
+    boolean.kind = IR_TYPE_I1;
     header.kind = response.kind = IR_TYPE_STRUCT;
     header.name = const_cast<char*>("Header"); header.name_length = 6;
     response.name = const_cast<char*>("Response"); response.name_length = 8;
@@ -17,11 +18,12 @@ int main() {
     header.struct_type.field_types = header_types;
     header.struct_type.field_count = 2;
     headers.kind = IR_TYPE_ARRAY; headers.array.element_type = &header;
-    char* response_names[] = {const_cast<char*>("body"), const_cast<char*>("headers"), const_cast<char*>("status")};
-    IRType* response_types[] = {&text, &headers, &integer};
+    char* response_names[] = {const_cast<char*>("body"), const_cast<char*>("headers"), const_cast<char*>("status"),
+        const_cast<char*>("filePath"), const_cast<char*>("removeFileAfterOpen")};
+    IRType* response_types[] = {&text, &headers, &integer, &text, &boolean};
     response.struct_type.field_names = response_names;
     response.struct_type.field_types = response_types;
-    response.struct_type.field_count = 3;
+    response.struct_type.field_count = 5;
     IRCompilerHostNominal anchor{static_cast<std::uint32_t>(VJCompilerHostType::HttpResponse), &response};
     IRModule module{};
     module.compiler_host_nominals = &anchor;
@@ -54,22 +56,24 @@ int main() {
     const VjValue duplicate_fields[] = {field, field};
     const auto list = *values.make_typed_array(headers_layout, duplicate_fields, error);
     const auto body = *values.make_string(std::string("a\0b", 3), error);
-    const VjValue fields[] = {body, list, {VJ_VALUE_INT, 0, 201}};
+    const VjValue fields[] = {body, list, {VJ_VALUE_INT, 0, 201}, *values.make_string("", error), {VJ_VALUE_BOOL, 0, 0}};
     auto source = *values.make_record(response_layout, fields, error);
     const auto allocations = values.allocation_count();
     const auto output = contract->read(values, source, error);
     assert(output && output->status == 201 && output->body == std::string("a\0b", 3));
+    assert(output->file_path.empty() && !output->remove_file_after_open);
     assert(output->headers.size() == 2 && output->headers[0].first == "X-Example");
     assert(values.allocation_count() == allocations);
     assert(!values.inspect_array_element(list, 2, error));
-    assert(!values.inspect_record_field(source, response_layout, 3, error));
+    assert(!values.inspect_record_field(source, response_layout, 5, error));
     auto copied = *values.record_get(source, response_layout, 1, error);
     assert(copied.payload == list.payload);
     assert(values.array_append(copied, field, error));
     assert(*values.array_length(list, error) == 2);
     ValueStore foreign;
     assert(!contract->read(foreign, source, error));
-    const ValueType same_shape[] = {{ValueKind::String}, {ValueKind::Array, headers_layout}, {ValueKind::Int}};
+    const ValueType same_shape[] = {{ValueKind::String}, {ValueKind::Array, headers_layout}, {ValueKind::Int},
+        {ValueKind::String}, {ValueKind::Bool}};
     const auto wrong_layout = *values.register_record_layout(same_shape, error);
     const auto wrong_record = *values.make_record(wrong_layout, fields, error);
     assert(!contract->read(values, wrong_record, error));

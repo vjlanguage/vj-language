@@ -50,6 +50,7 @@ public:
         }
         return true;
     }
+#ifndef VJ_CHECKED_ARTIFACT_RUNNER
     bool initialize(std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> source,
         const char* path,char* buffer,std::size_t size,bool standalone,VjCppSqliteProfile storage,std::FILE* output,bool aot_package){
         if(!source || !path || !*path || !output || !vj::engine::cpp::sqlite_storage_policy(storage)){
@@ -64,6 +65,7 @@ public:
             {storage,kProductSqliteBusyTimeoutMs},output,path,startup_trace_event,startup_trace_context,aot_package);
         set_error(buffer,size,error);return static_cast<bool>(execution_);
     }
+#endif
     bool initialize_component(std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> program,
         const char* path,char* buffer,std::size_t size,bool standalone,VjCppSqliteProfile storage,
         std::FILE* output,bool aot_package,
@@ -111,6 +113,7 @@ const ComponentProductResult* vj_cpp_product_result_value(const VjCppProductResu
     set_error(buffer,size,{});return &*result->value;
 }
 
+#ifndef VJ_CHECKED_ARTIFACT_RUNNER
 VjCppProductSessionOwner vj_cpp_product_session_create(
     std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> checked_program,
     const char* entry_source_path,char* buffer,std::size_t size,
@@ -121,6 +124,7 @@ VjCppProductSessionOwner vj_cpp_product_session_create(
 }catch(const std::bad_alloc&){set_error(buffer,size,"C++ session allocation failed");return {};}
 catch(const std::exception& exception){set_error(buffer,size,exception.what());return {};}
 catch(...){set_error(buffer,size,"unexpected C++ session creation exception");return {};}
+#endif
 
 VjCppProductSessionOwner vj_cpp_product_session_create_component(
     std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> checked_program,
@@ -159,6 +163,7 @@ int vj_cpp_product_session_close(VjCppProductSession* session,char* buffer,std::
 }catch(const std::exception& exception){set_error(buffer,size,exception.what());return 1;}
 catch(...){set_error(buffer,size,"unexpected C++ session close exception");return 1;}
 
+#ifndef VJ_CHECKED_ARTIFACT_RUNNER
 VjCppProductResultOwner vj_cpp_product_run(
     std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> program,const char* path,
     char* buffer,std::size_t size,VjCppStartupTraceEventFn trace,void* context,bool standalone,VjCppSqliteProfile storage,bool aot_package){
@@ -175,6 +180,7 @@ VjCppProductResultOwner vj_cpp_product_run(
     if(status){set_error(buffer,size,shutdown_error);return {};}
     return result;
 }
+#endif
 
 VjCppProductResultOwner vj_cpp_product_run_component(
     std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> program,const char* path,

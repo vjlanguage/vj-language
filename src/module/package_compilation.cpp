@@ -1684,6 +1684,7 @@ bool PackageCompilationSession::visit_imports(
 }
 
 bool PackageCompilationSession::discover(const char* entry_path, ASTProgram* entry_program) {
+    discovery_complete_ = false;
     PackageTraceTimer total_timer(startup_trace_event_, startup_trace_context_,
                                   "cpp.package-discovery.total");
     if (admission_failed_) {
@@ -1838,6 +1839,7 @@ bool PackageCompilationSession::discover(const char* entry_path, ASTProgram* ent
     }
     pending_paths_.clear();
     restore_loader_policy();
+    discovery_complete_ = true;
     return true;
 }
 

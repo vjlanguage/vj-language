@@ -18,20 +18,20 @@ func total(limit: int) -> int {
 
 async func work(request: Request, _parameters: [PathParameter]) -> Response {
     if !json.isValid(request.body) {
-        return Response { status: 400, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"error\":\"invalid_limit\"}" };
+        return Response { filePath: "", removeFileAfterOpen: false, status: 400, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"error\":\"invalid_limit\"}" };
     }
     let limit = match json.parseValue(request.body) { JsonValue::Integer(value) => value, _ => -1, };
     if limit < 0 || limit > 1000000000 {
-        return Response { status: 400, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"error\":\"invalid_limit\"}" };
+        return Response { filePath: "", removeFileAfterOpen: false, status: 400, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"error\":\"invalid_limit\"}" };
     }
     io.print("work-started:" + request.body);
     let sum = total(limit);
     io.print("work-finished:" + request.body);
-    return Response { status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: json.stringifyValue(JsonValue::Integer(sum)) };
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: json.stringifyValue(JsonValue::Integer(sum)) };
 }
 
 async func health(_request: Request, _parameters: [PathParameter]) -> Response {
-    return Response { status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"status\":\"ok\"}" };
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"status\":\"ok\"}" };
 }
 
 async func main() -> void {

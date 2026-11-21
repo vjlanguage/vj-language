@@ -380,6 +380,16 @@ bool is_priority_profile_phase(const char* phase) {
         "artifact.complete-unit.storage-link.relocations",
         "artifact.complete-unit.storage-link.publication",
         "artifact.complete-unit.optimized-publish",
+        "artifact.optimized.baseline-republish.metadata-host",
+        "artifact.optimized.baseline-republish.functions",
+        "artifact.optimized.baseline-republish.functions-moved",
+        "artifact.optimized.baseline-republish.functions-row-reuse",
+        "artifact.optimized.baseline-republish.functions-rebuilt",
+        "artifact.optimized.baseline-republish.capture-layout",
+        "artifact.optimized.baseline-republish.bodies",
+        "artifact.optimized.baseline-republish.anchors",
+        "artifact.optimized.baseline-republish.aggregate-host",
+        "artifact.optimized.baseline-republish.type-transfer",
         "artifact.linked-metadata-decode",
         "artifact.complete-unit.tables-reencode",
         "artifact.complete-unit.tables-encode",
@@ -532,14 +542,58 @@ void write_phase_record(StartupTraceState* state, const char* phase, double dura
         write_record(state, record, static_cast<std::size_t>(size));
 }
 
+constexpr std::array tier_publication_phases{
+    "cpp.component-tier.native-baseline-published",
+    "cpp.component-tier.jit-published",
+    "cpp.component-tier.native-optimized-published",
+    "cpp.component-tier.trace-published",
+};
+
+void flush_tier_publication_boundaries(StartupTraceState* state) {
+    for (std::size_t index = 0; index < tier_publication_phases.size(); ++index) {
+        const auto& publication = state->tier_publications[index];
+        if (publication.count == 0) continue;
+        char record[512];
+        const int size = std::snprintf(record, sizeof(record),
+            "{\"schema\":\"vj.startup.v1\",\"kind\":\"tier-publication-boundary\","
+            "\"publication_phase\":\"%s\",\"count\":%llu,\"last_observed_unix_us\":%lld,"
+            "\"trace_pid\":%ld,\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
+            tier_publication_phases[index], static_cast<unsigned long long>(publication.count),
+            static_cast<long long>(publication.last_unix_us), trace_process_id(),
+            static_cast<long long>(wall_unix_microseconds()),
+            static_cast<long long>(process_entry_unix_microseconds()));
+        if (size > 0 && static_cast<std::size_t>(size) < sizeof(record))
+            write_record(state, record, static_cast<std::size_t>(size));
+    }
+}
+
 void write_event(StartupTraceState* state, const char* phase, double duration_ms) {
     if (!state || !state->output || !phase) {
         return;
+    }
+    if (runtime_diagnostic_config().http_profile_set &&
+        (std::strcmp(phase, "cpp.component-gc.collect.begin") == 0 ||
+         std::strcmp(phase, "cpp.component-gc.collect.complete") == 0)) {
+        write_phase_record(state, phase, duration_ms);
+        return;
+    }
+    for (std::size_t index = 0; index < tier_publication_phases.size(); ++index) {
+        if (std::strcmp(phase, tier_publication_phases[index]) == 0) {
+            auto* owner = state;
+            while (owner->parent && owner->parent->output == state->output)
+                owner = owner->parent;
+            auto& publication = owner->tier_publications[index];
+            if (publication.count != UINT64_MAX) ++publication.count;
+            publication.last_unix_us = wall_unix_microseconds();
+            break;
+        }
     }
     // Semantic provenance records carry identities and encoded paths that
     // cannot fit in the fixed repeated-phase table. Preserve each record
     // under the trace's existing byte and event limits.
     constexpr const char* provenance_prefixes[] = {
+        "cpp.component-tier.trace-longest-safe-run.value.",
+        "cpp.component-tier.trace-longest-resume-run.value.",
         "cpp.package.checked-provider.admitted.",
         "cpp.semantic-function.owner.",
         "cpp.semantic-function.declaration.",
@@ -559,6 +613,12 @@ void write_event(StartupTraceState* state, const char* phase, double duration_ms
     }
     if (auto* bucket = duration_profile_bucket(state, phase)) {
         record_duration_profile(*bucket, duration_ms);
+        // Separate timeline observations from the duration accounting phases.
+        if (std::strcmp(phase, "cpp.component-tier.jit-compile-duration") == 0) {
+            write_phase_record(state, "cpp.component-tier.jit-compile-interval", duration_ms);
+        } else if (std::strcmp(phase, "cpp.component-tier.jit-compile-failed-duration") == 0) {
+            write_phase_record(state, "cpp.component-tier.jit-compile-failed-interval", duration_ms);
+        }
         return;
     }
     bool first_jit_failure_function = false;
@@ -1262,6 +1322,7 @@ void startup_trace_close(StartupTraceState* state) {
         flush_trace_no_region_function_phases(state);
         flush_phase_overflow(state);
         write_event(state, "startup.end", 0.0);
+        flush_tier_publication_boundaries(state);
         std::fclose(state->output);
     }
     state->output = nullptr;

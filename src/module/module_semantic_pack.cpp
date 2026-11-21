@@ -1,5 +1,6 @@
 #include "vj/checked_artifact_format.hpp"
 #include "vj/module.hpp"
+#include "vj/package_compilation.hpp"
 #include "module_internal.hpp"
 #include "package_manifest.hpp"
 #include "package_resolver.hpp"
@@ -2266,7 +2267,8 @@ bool module_semantic_pack_load_for_entry(
     const char* expected_compile_input_fingerprint, const char* entry_path,
     const ASTProgram* entry_ast, const char* package_root, const char* expected_program,
     VJSemanticPackLoadOutcome* outcome, const VJSemanticPackKind* expected_kind,
-    const std::vector<std::string>* additional_imports) {
+    const std::vector<std::string>* additional_imports,
+    const vj::PackageCompilationSession* discovered_package) {
     if (outcome) *outcome = VJSemanticPackLoadOutcome::REJECTED;
     if (!loader || loader->read_only_view || !loader->cache || !loader->arena || !type_ctx || !pack_path ||
         !expected_compile_input_fingerprint ||
@@ -2582,6 +2584,7 @@ bool module_semantic_pack_load_for_entry(
     double selection_resolution_ms = 0.0;
     size_t selection_resolution_count = 0;
     size_t selection_direct_hits = 0;
+    size_t selection_discovery_hits = 0;
     // A source entry with an authenticated, empty import closure cannot reach
     // any dependency module, so retain the authenticated index but defer all
     // module/type hydration. For a non-empty closure, both application packs
@@ -2637,6 +2640,11 @@ bool module_semantic_pack_load_for_entry(
         selected.assign(module_index.size(), false);
         auto& by_path = selection_indexes.modules_by_path;
         auto& direct_selection_paths = selection_indexes.direct_paths;
+        const auto* discovered_entry = discovered_package && !package_root &&
+            kind == VJSemanticPackKind::INSTALLED_DEPENDENCIES &&
+            discovered_package->owns_completed_discovery(owning_loader, entry_ast) &&
+            discovered_package->is_entry_path(entry_path)
+            ? discovered_package->modules().front().canonical_path.c_str() : nullptr;
         std::unordered_map<std::string, std::string> resolved_selection_paths;
         resolved_selection_paths.reserve(entry_import_paths.size());
         auto resolve_selection_path = [&](const std::string& import_path,
@@ -2663,6 +2671,15 @@ bool module_semantic_pack_load_for_entry(
                 memcpy(resolved_path, direct->second.c_str(), direct->second.size() + 1);
                 ++selection_direct_hits;
                 return true;
+            }
+            if (discovered_entry) {
+                if (const auto* path = discovered_package->lookup_module_path(import_path.c_str(), discovered_entry)) {
+                    const auto size = std::strlen(path);
+                    if (size >= resolved_path_size) return false;
+                    std::memcpy(resolved_path, path, size + 1);
+                    ++selection_discovery_hits;
+                    return true;
+                }
             }
             const auto cached = resolved_selection_paths.find(cache_key);
             if (cached != resolved_selection_paths.end()) {
@@ -2762,8 +2779,14 @@ bool module_semantic_pack_load_for_entry(
             if (selected[current]) continue;
             selected[current] = true;
             for (const auto& dependency : module_index[current].dependencies) {
-                std::string resolved_path;
-                if (!resolve_identity(loader, dependency.module, &resolved_path)) return false;
+                // The authenticated index already resolved each represented
+                // identity using this loader and rejected conflicting paths.
+                const auto indexed = identity_paths.find(dependency.module);
+                std::string external_path;
+                if (indexed == identity_paths.end() &&
+                    !resolve_identity(loader, dependency.module, &external_path)) return false;
+                const auto& resolved_path = indexed == identity_paths.end()
+                    ? external_path : indexed->second;
                 const auto found = by_path.find(resolved_path);
                 if (found == by_path.end()) {
                     if (vj_intrinsic_module_by_virtual_path(resolved_path.c_str())) continue;
@@ -3581,11 +3604,11 @@ bool module_semantic_pack_load_for_entry(
                 "type_references=%zu declarations=%zu "
                     "synthesis_ms=%.3f metadata_checks=%zu "
                     "metadata_ms=%.3f selection_resolves=%zu selection_ms=%.3f "
-                    "selection_direct_hits=%zu modules=%zu\n",
+                    "selection_direct_hits=%zu modules=%zu selection_discovery_hits=%zu\n",
                 type_count, materialized_type_count, type_references.size(),
                     synthesized_declaration_count, synthesized_declaration_ms,
                 source_metadata_checks, source_metadata_ms, selection_resolution_count,
-                selection_resolution_ms, selection_direct_hits, modules.size());
+                selection_resolution_ms, selection_direct_hits, modules.size(), selection_discovery_hits);
     }
     if (!in.ok) {
         if (debug_enabled()) fprintf(stderr, "[semantic-pack] malformed selected module payload at %zu/%zu\n", in.at, in.size);

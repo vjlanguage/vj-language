@@ -274,7 +274,7 @@ private:
     std::array<std::uint64_t,65536> native_linear_reject_opcodes_{};
     std::array<char,256> native_linear_last_failure_{};
     std::array<std::uint64_t,256> native_handoff_opcodes_{};
-    std::array<std::uint64_t,16> native_handoff_reasons_{};
+    std::array<std::uint64_t,17> native_handoff_reasons_{};
     std::array<std::uint64_t,65536> native_host_handoff_identities_{};
     std::array<std::uint64_t,65536> native_direct_handoff_targets_{};
     // Diagnostic-only checked execution attribution by immutable opcode.
@@ -1794,10 +1794,8 @@ public:
             if(state==ComponentAsyncJitState::Pending || state==ComponentAsyncJitState::Running)
                 ++async_jit_pending;
             if(ticket.overflow.load(std::memory_order_acquire))async_jit_incomplete=true;
-            if(ticket.request_attributed && !request_tiers_.retains_request_identity(ticket.identity))
-                async_jit_incomplete=true;
         }
-        if(std::fprintf(file_,"}},\"asyncJitCompilationAttribution\":{\"schema\":\"vj.async-jit-request-events/v1\",\"incomplete\":%s,\"capacity\":%zu,\"droppedEntries\":%llu,\"pendingEntries\":%zu,\"entries\":[",
+        if(std::fprintf(file_,"}},\"asyncJitCompilationAttribution\":{\"schema\":\"vj.async-jit-request-events/v2\",\"incomplete\":%s,\"capacity\":%zu,\"droppedEntries\":%llu,\"pendingEntries\":%zu,\"entries\":[",
              async_jit_incomplete?"true":"false",request_tiers_.transfer_capacity(),
              static_cast<unsigned long long>(request_tiers_.dropped_async_jit_tickets()),async_jit_pending)<0)std::terminate();
         for(std::size_t i=0;i<request_tiers_.async_jit_ticket_size();++i){

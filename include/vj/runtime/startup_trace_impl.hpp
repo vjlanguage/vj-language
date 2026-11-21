@@ -35,6 +35,11 @@ inline constexpr std::array kStartupTraceDurationPhases = {
 };
 
 struct StartupTraceState {
+    struct TierPublication {
+        std::uint64_t count = 0;
+        std::int64_t last_unix_us = 0;
+    };
+    std::array<TierPublication, 4> tier_publications{};
     struct AggregatedPhase {
         char phase[96] = {};
         std::uint64_t repeats = 0;

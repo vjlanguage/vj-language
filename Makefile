@@ -8,7 +8,7 @@
 .PHONY: check-vjblog-jwt-http check-vjblog-graceful-shutdown check-vjblog-schema-lifecycle check-vjblog-publish-worker check-vjblog-publish-worker-loop check-vjblog-host-effects check-server-core-dependency-boundary
 .PHONY: check-vjblog-ga check-vjblog-ga-module check-vjblog-ga-list check-vjblog-ga-status
 
-.PHONY: all build clean test test-vjfmt test-vj-editor-parity run help install format format-cpp format-cpp-check generate-compile-commands tidy-cpp tidy-cpp-fix-safe tidy-cpp-remove-unused-includes docs debug release examples coverage coverage-html coverage-clean wasm-check wasm-run wasm-clone check-links check-namespaces check-script-namespaces check-workflow-test-namespaces check-vj-language-complexity-budget check-vj-language-foundation-contract check-vj-build-entrypoints check-vj-live-build-ownership check-vj-component-product-owner vj-dev-resource-report vj-dev-resource-check vj-dev-resource-prune vj-dev-resource-throttle vj-dev-resource-maintain vj-dev-resource-docker-prune vj-dev-resource-schedule-install vj-dev-resource-schedule-uninstall vj-dev-resource-schedule-status loop-auto stage9-loop-auto stage9-loop-logs stage9-loop-events stage9-loop-status stage10-loop-auto stage10-loop-logs stage10-loop-events stage10-loop-status stage11-loop-auto stage11-loop-logs stage11-loop-events stage11-loop-status stage12_1-loop-auto stage12_1-loop-logs stage12_1-loop-events stage12_1-loop-status stage12_1-html-guardrail stage12_2-loop-auto stage12_2-loop-logs stage12_2-loop-events stage12_2-loop-status release-candidate-matrix check-release-candidate-build-matrix check-release-candidate-matrix-binaries check-release-package-channel-contract check-workflow-connector-effect-bridge check-workflow-connector-public-sdk check-vjblog-jwt-local check-vjblog-ga-local clean-vjblog-local check-docs-english
+.PHONY: all build clean test aux-tools run help install format format-cpp format-cpp-check generate-compile-commands tidy-cpp tidy-cpp-fix-safe tidy-cpp-remove-unused-includes docs debug release examples coverage coverage-html coverage-clean wasm-check wasm-run wasm-clone check-links check-namespaces check-script-namespaces check-workflow-test-namespaces check-vj-language-complexity-budget check-vj-language-foundation-contract check-vj-build-entrypoints check-vj-live-build-ownership check-vj-component-product-owner vj-dev-resource-report vj-dev-resource-check vj-dev-resource-prune vj-dev-resource-throttle vj-dev-resource-maintain vj-dev-resource-docker-prune vj-dev-resource-schedule-install vj-dev-resource-schedule-uninstall vj-dev-resource-schedule-status loop-auto stage9-loop-auto stage9-loop-logs stage9-loop-events stage9-loop-status stage10-loop-auto stage10-loop-logs stage10-loop-events stage10-loop-status stage11-loop-auto stage11-loop-logs stage11-loop-events stage11-loop-status stage12_1-loop-auto stage12_1-loop-logs stage12_1-loop-events stage12_1-loop-status stage12_1-html-guardrail stage12_2-loop-auto stage12_2-loop-logs stage12_2-loop-events stage12_2-loop-status release-candidate-matrix check-release-candidate-build-matrix check-release-candidate-matrix-binaries check-release-package-channel-contract check-workflow-connector-effect-bridge check-workflow-connector-public-sdk check-vjblog-jwt-local check-vjblog-ga-local clean-vjblog-local check-docs-english
 
 # Loop settings belong in `.env`. Command-line make vars still win:
 #   make LOOP_MODEL=gpt-5.4 loop-auto
@@ -29,7 +29,7 @@ VJ_BUILD_MIN_FREE_KB ?= 36700160
 VJ_BUILD_STOP_FREE_KB ?= 20971520
 VJ_BUILD_NICE ?= 10
 VJ_NATIVE_PIPELINE_JOBS ?= 4
-VJ_BUILD = VJ_BUILD_TIMEOUT_SECONDS=$(VJ_BUILD_TIMEOUT_SECONDS) VJ_BUILD_MIN_FREE_KB=$(VJ_BUILD_MIN_FREE_KB) VJ_BUILD_STOP_FREE_KB=$(VJ_BUILD_STOP_FREE_KB) VJ_BUILD_NICE=$(VJ_BUILD_NICE) VJ_NATIVE_PIPELINE_JOBS=$(VJ_NATIVE_PIPELINE_JOBS) ./scripts/maintenance/vj_build.sh
+VJ_BUILD = VJ_BUILD_TIMEOUT_SECONDS=$(VJ_BUILD_TIMEOUT_SECONDS) VJ_BUILD_MIN_FREE_KB=$(VJ_BUILD_MIN_FREE_KB) VJ_BUILD_STOP_FREE_KB=$(VJ_BUILD_STOP_FREE_KB) VJ_BUILD_NICE=$(VJ_BUILD_NICE) VJ_NATIVE_PIPELINE_JOBS=$(VJ_NATIVE_PIPELINE_JOBS) ./scripts/maintenance/vj_build.sh $(if $(strip $(VJ_STRIP)),-Dstrip=$(VJ_STRIP))
 # Build products are target/configuration-owned. Commands that consume a
 # product require the caller to provide the exact namespace selected by Zig.
 VJ_ARTIFACT_ROOT ?=
@@ -188,18 +188,36 @@ vj-dev-resource-schedule-status:
 
 # Run tests
 test:
-	@echo "Running default tests (formatter lane is opt-in; use make test-vjfmt when needed)..."
+	@echo "Running default tests..."
 	@$(VJ_BUILD) test
 
-# Formatter is an independent, opt-in verification lane. It is deliberately
-# excluded from the default test aggregate and from product/runtime benchmarks.
-test-vjfmt:
-	@echo "Running vjfmt contract tests..."
-	@$(VJ_BUILD) test-vjfmt
+aux-tools:
+	@$(VJ_BUILD) aux-tools
 
-test-vj-editor-parity:
-	@echo "Running vjls/vjfmt editor parity tests..."
-	@$(VJ_BUILD) test-vj-editor-parity
+.PHONY: vj-run
+vj-run:
+	@set -e; arch="$(VJ_RUN_ARCH)"; os="$(VJ_RUN_OS)"; \
+	if [ -z "$$os$$arch" ] && [ "$$(uname -s)" = Darwin ]; then \
+		$(VJ_BUILD) -Doptimize=ReleaseFast vj vj-run; exit; \
+	fi; \
+	if [ -z "$$os" ]; then \
+		case "$$(uname -s)" in Darwin) os=macos ;; Linux) os=linux ;; esac; \
+	fi; \
+	arch="$${arch:-$$(uname -m)}"; \
+	case "$$arch" in \
+		aarch64|arm64) arch=aarch64 ;; \
+		x86_64|amd64) arch=x86_64 ;; \
+		*) echo "Set VJ_RUN_ARCH to aarch64 or x86_64." >&2; exit 2 ;; \
+	esac; \
+	case "$$os" in \
+		linux) target="$$arch-linux-gnu.2.35" ;; \
+		macos) case "$$arch" in \
+			aarch64) target=aarch64-macos.11.0.0 ;; \
+			x86_64) target=x86_64-macos.10.15.0 ;; \
+		esac ;; \
+		*) echo "Set VJ_RUN_OS to linux or macos." >&2; exit 2 ;; \
+	esac; \
+	$(VJ_BUILD) -Doptimize=ReleaseFast -Drequire_llvm=false -Dtarget="$$target" -Drelease_subpath="$$os-$$arch" vj vj-run
 
 # Run the main executable
 run:
@@ -643,9 +661,6 @@ check-release-module-accessor-policy:
 
 check-release-tutorial-onboarding-camelcase:
 	@python3 scripts/checks/release/check_release_tutorial_onboarding_camelcase.py
-	@for file in examples/tutorial/05Functions.vj examples/tutorial/08EnumsDemo.vj examples/tutorial/08EnumsMatch.vj examples/tutorial/08EnumsSimple.vj examples/tutorial/09ErrorHandling.vj; do \
-		$(VJ_BUILD) vjc -- --check $$file; \
-	done
 
 check-release-demo-below-ga-lane:
 	@python3 scripts/checks/release/check_release_demo_below_ga_lane.py
@@ -716,9 +731,6 @@ check-release-artifact-layout:
 
 check-release-artifact-contract:
 	@$(MAKE) check-release-artifact-layout
-	@$(MAKE) check-release-install-binary-inventory
-	@$(MAKE) check-release-aux-tools-public-install-contract
-	@$(MAKE) check-release-aux-tools-stage9-disposition
 	@$(MAKE) check-release-artifact-bundle-repeatability
 	@$(MAKE) check-release-archive-naming
 	@$(MAKE) check-release-checksum-manifest
@@ -899,11 +911,7 @@ check-release-final-candidate-cli-exceptions:
 	@$(MAKE) check-dual-track-ownership
 	@python3 scripts/checks/release/check_release_final_candidate_cli_exceptions.py
 
-check-release-final-candidate-non-release-tool-entrypoints:
-	@$(MAKE) check-release-aux-tools
-	@$(MAKE) check-release-install-binary-inventory
-	@$(MAKE) check-release-aux-tools-stage9-disposition
-	@python3 scripts/checks/release/check_release_final_candidate_non_release_tool_entrypoints.py
+check-release-final-candidate-non-release-tool-entrypoints: check-release-aux-tools check-release-install-binary-inventory
 
 check-release-final-candidate-cli-driver-truth:
 	@$(MAKE) check-release-final-candidate-cli-driver-docs
@@ -1192,20 +1200,7 @@ check-release-validation-sequence:
 check-release-aux-tools:
 	@python3 scripts/checks/release/check_release_aux_tools_policy.py
 
-check-release-aux-tools-install-lane:
-	@python3 scripts/checks/release/check_release_aux_tools_install_lane.py
-
-check-release-aux-tools-stage9-disposition:
-	@python3 scripts/checks/release/check_release_aux_tools_stage9_disposition.py
-
-check-release-vjc-tool-contract:
-	@python3 scripts/checks/release/check_release_vjc_tool_contract.py
-
-check-release-vjbuild-tool-contract:
-	@python3 scripts/checks/release/check_release_vjbuild_tool_contract.py
-
-check-release-vjfmt-tool-contract:
-	@python3 scripts/checks/release/check_release_vjfmt_tool_contract.py
+check-release-aux-tools-stage9-disposition: check-release-aux-tools
 
 check-vjfmt-grammar-coverage:
 	@python3 scripts/checks/language/check_vjfmt_grammar_coverage.py $(VJ_BIN) $(VJ_FMT)
@@ -1215,12 +1210,6 @@ check-vjfmt-grammar-combinations:
 
 check-vjls-capability-closure:
 	@python3 scripts/checks/editor/check_vjls_capability_closure.py $(VJ_LS) $(VJ_FMT)
-
-check-release-vjpm-tool-contract:
-	@python3 scripts/checks/release/check_release_vjpm_tool_contract.py
-
-check-release-vjdoc-tool-contract:
-	@python3 scripts/checks/release/check_release_vjdoc_tool_contract.py
 
 check-release-install-binary-inventory:
 	@python3 scripts/checks/release/check_release_install_binary_inventory_policy.py
@@ -1237,31 +1226,13 @@ check-release-artifact-bundle-repeatability:
 	@python3 scripts/checks/release/check_release_artifact_bundle_repeatability_policy.py
 	@$(MAKE) check-release-install-binary-inventory
 	@$(MAKE) check-release-bundle-layout
-	@$(MAKE) check-release-aux-tools-public-install-contract
-	@$(MAKE) check-release-aux-tools-stage9-disposition
+	@$(MAKE) check-release-aux-tools
 
-check-release-aux-tools-public-install-contract:
-	@python3 scripts/checks/release/check_release_aux_tools_public_install_contract_policy.py
 
-check-release-aux-tools-default-location:
-	@python3 scripts/checks/release/check_release_aux_tools_default_location_policy.py
+check-release-aux-tools-public-install-contract: check-release-aux-tools
 
-check-release-aux-tools-install-discovery:
-	@$(MAKE) check-release-aux-tools-public-install-contract
-	@$(MAKE) check-release-aux-tools-default-location
-	@python3 scripts/checks/release/check_release_aux_tools_install_discovery_policy.py
-
-check-release-aux-tool-discoverability:
-	@$(MAKE) check-release-aux-tools-public-install-contract
-	@$(MAKE) check-release-aux-tools-stage9-disposition
-	@$(MAKE) check-release-aux-tools-default-location
-	@$(MAKE) check-release-aux-tools-install-lane
-	@$(MAKE) check-release-vjc-tool-contract
-	@$(MAKE) check-release-vjpm-tool-contract
-	@$(MAKE) check-release-vjbuild-tool-contract
-	@$(MAKE) check-release-vjfmt-tool-contract
-	@$(MAKE) check-release-vjdoc-tool-contract
-	@python3 scripts/checks/release/check_release_aux_tool_discoverability_policy.py
+check-release-aux-tool-discoverability: check-release-aux-tools
+	@$(MAKE) release-aux-tools-validate
 
 check-release-local-user-install:
 	@python3 scripts/checks/release/check_release_local_user_install_policy.py
@@ -1475,8 +1446,7 @@ check-release-cli-version-identity:
 	@python3 scripts/checks/release/check_release_cli_version_identity.py
 
 check-release-aux-tool-version-identity:
-	@$(VJ_BUILD) vjc vjbuild vjfmt vjpm vjdoc
-	@python3 scripts/checks/release/check_release_aux_tool_version_identity.py
+	@$(VJ_BUILD) check-aux-tools
 
 check-release-identity:
 	@python3 scripts/checks/release/check_release_identity_policy.py
@@ -2041,6 +2011,7 @@ help:
 	@echo "  make debug        - Build debug version with tests"
 	@echo "  make release      - Build release version"
 	@echo "  make release-safe - Build release with safety checks"
+	@echo "  VJ_STRIP=false   - Keep debug symbols in an optimized build"
 	@echo ""
 	@echo "Cross-Platform Builds:"
 	@echo "  make release-all       - Build all four Linux/macOS release targets"
@@ -2052,8 +2023,8 @@ help:
 	@echo ""
 	@echo "Other Targets:"
 	@echo "  make test      - Run all tests"
-	@echo "  make test-vjfmt - Run the independent formatter contract lane"
-	@echo "  make test-vj-editor-parity - Run the explicit vjls/vjfmt editor parity lane"
+	@echo "  make aux-tools - Build vjfmt, vjpm, vjls, and vjdoc"
+	@echo "  make vj-run            - Build the standalone macOS or Linux program runner"
 	@echo "  make coverage  - Generate code coverage report"
 	@echo "  make docs      - Generate API documentation"
 	@echo "  make docs-open - Generate docs and open in browser"

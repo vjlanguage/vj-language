@@ -7,6 +7,7 @@ const platform = @import("build/platform.zig");
 const standalone_tests = @import("build/tests/standalone.zig");
 const runtime = @import("build/runtime.zig");
 const build_context = @import("build/context.zig");
+const tools = @import("build/tools.zig");
 const artifact_layout = @import("build/artifact_layout.zig");
 
 fn prepareZigLibcxxOverlay(b: *std.Build) void {
@@ -140,9 +141,17 @@ pub fn build(b: *std.Build) void {
     const native_linux_direct = b.graph.host.result.os.tag == .linux and
         b.graph.host.result.cpu.arch == .x86_64 and target.result.os.tag == .linux and
         target.result.cpu.arch == .x86_64;
-    const option_fingerprint = b.fmt("{x}", .{std.hash.Wyhash.hash(0, b.fmt("{s}{s}{s}{s}{s}", .{
-        option_identity,                                         direct_compiler_identity, direct_ar_identity, direct_ranlib_identity,
+    const strip_identity = if (options.strip) |strip|
+        if (strip) ";strip=true" else ";strip=false"
+    else
+        "";
+    const option_fingerprint = b.fmt("{x}", .{std.hash.Wyhash.hash(0, b.fmt("{s}{s}{s}{s}{s}{s}", .{
+        option_identity,
+        direct_compiler_identity,
+        direct_ar_identity,
+        direct_ranlib_identity,
         if (native_linux_direct) ";native_linux_direct" else "",
+        strip_identity,
     }))});
 
     const c_flags = compiler_core.getPlatformFlags(target.result);
@@ -207,6 +216,7 @@ pub fn build(b: *std.Build) void {
         .install_aux_tools = install_aux_tools,
         .install_profiler_backend = options.install_profiler_backend,
         .release_subpath = release_subpath,
+        .strip = options.strip,
         .tsan_runtime_path = options.tsan_runtime_path,
         .require_llvm = require_llvm,
         .enable_llvm = enable_llvm,
@@ -225,6 +235,7 @@ pub fn build(b: *std.Build) void {
     };
 
     const result = runtime.addSteps(&.{ .base = &base_context });
+    _ = tools.addAuxiliarySteps(&.{ .base = &base_context, .vj_core = result.vj_core });
     const run_step = b.step("run", "Run the checked C++ product");
     const run = result.exe.run(b);
     if (b.args) |args| run.addArgs(args);

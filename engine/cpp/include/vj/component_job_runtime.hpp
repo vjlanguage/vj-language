@@ -845,7 +845,7 @@ public:
         try{
             auto candidate_tiers=ComponentExecutionTiers::create(derivation->program(),{},error,trace_,trace_context_);
             if(!candidate_tiers)return false;
-            if(!candidate_tiers->inherit_async_continuation_feedback(*tiers_,*map) ||
+            if(!candidate_tiers->inherit_generation_feedback(*tiers_,*map) ||
                !tiers_->forward_async_continuation_feedback_to(candidate_tiers,*map)){
                 error="optimized candidate cannot inherit async continuation feedback";return false;
             }

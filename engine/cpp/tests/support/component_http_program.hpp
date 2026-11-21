@@ -47,7 +47,8 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
         http_record({3, 3, 3, 6, 3, 4, 8, 5, 3, 1},                // 9 Request
             {"method", "path", "query", "headers", "body", "bodyBytes",
              "multipartParts", "multipartError", "remoteAddress", "isSecure"}),
-        http_record({2, 6, 3}, {"status", "headers", "body"}),     // 10 Response
+        http_record({2, 6, 3, 3, 1},
+            {"status", "headers", "body", "filePath", "removeFileAfterOpen"}),     // 10 Response
         http_record({3, 2, 2}, {"host", "port", "maxRequestBodyBytes"}), // 11 Config
         http_record({3, 5, 5, 5, 4},                                 // 12 Part
             {"fieldName", "fileName", "contentType", "text", "bytes"}),
@@ -98,7 +99,7 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
     VJ_TEST_REQUIRE(tables.literals_.append("ok", error) == 0);
 
     auto& handler = tables.functions_[1];
-    handler.descriptor.value_count = has_helper ? 8 : 6;
+    handler.descriptor.value_count = 10;
     handler.descriptor.local_count = 1;
     handler.descriptor.result_type = VJ_CPP_SCALAR_HANDLE;
     handler.descriptor.asynchronous = 1;
@@ -122,11 +123,15 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
         handler.instructions.push_back({.opcode = VJ_CPP_OPCODE_CALL_DIRECT, .result = 7,
             .result_type = VJ_CPP_SCALAR_INT, .left = 6, .target_function = 2});
     }
+    handler.instructions.push_back({.opcode = VJ_CPP_OPCODE_STRING_CONSTANT, .result = 8,
+        .result_type = VJ_CPP_SCALAR_STRING, .immediate = *tables.literals_.append("", error)});
+    handler.instructions.push_back({.opcode = VJ_CPP_OPCODE_BOOL_CONSTANT, .result = 9,
+        .result_type = VJ_CPP_SCALAR_BOOL, .immediate = 0});
     handler.instructions.push_back({.opcode = VJ_CPP_OPCODE_RECORD_PRIMITIVE, .result = 4,
             .result_type = VJ_CPP_SCALAR_HANDLE,
             .local_slot = *plan->layout(10), .immediate = 1,
-            .first_call_argument = 2, .call_argument_count = 3});
-    handler.call_arguments = {{0}, {5}, {has_helper ? 7u : 3u}, {1}, {2}};
+            .first_call_argument = 2, .call_argument_count = 5});
+    handler.call_arguments = {{0}, {5}, {has_helper ? 7u : 3u}, {1}, {2}, {8}, {9}};
     handler.blocks = {{.instruction_count = static_cast<std::uint32_t>(handler.instructions.size()),
         .terminator = {.kind = VJ_CPP_TERMINATOR_RETURN, .value = 4,
             .result_type = VJ_CPP_SCALAR_HANDLE}}};

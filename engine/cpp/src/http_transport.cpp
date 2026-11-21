@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
@@ -50,6 +52,12 @@ void finish_bodyless_response(uWS::HttpResponse<false>* response,
     // length. HEAD/304 carry that length without writing representation bytes.
     response->overrideWriteOffset(representation_length.value_or(0));
     response->endWithoutBody(representation_length, close);
+}
+bool header_name_is(std::string_view name, std::string_view lower) {
+    return name.size() == lower.size() &&
+        std::equal(name.begin(), name.end(), lower.begin(), [](unsigned char a, unsigned char b) {
+            return std::tolower(a) == b;
+        });
 }
 bool valid_header(const std::pair<std::string, std::string>& header) {
     if (header.first.empty()) return false;
@@ -213,6 +221,8 @@ struct HttpTransport::Impl {
         uWS::HttpResponse<false>* response;
         HttpTransportRequest request;
         std::string output;
+        std::unique_ptr<std::ifstream> file;
+        std::size_t file_length = 0;
         std::uint64_t profile_request_id_hash = 0;
         std::chrono::steady_clock::time_point started{};
         std::chrono::steady_clock::time_point dispatched_at{};
@@ -279,11 +289,13 @@ struct HttpTransport::Impl {
             }
         }
         connection->response = nullptr;
+        connection->file.reset();
         connections.erase(connection->id);
         finish_drain();
     }
     bool write(const std::shared_ptr<Connection>& connection, std::uint64_t offset) {
         if (!connection->response) return false;
+        if (connection->file) return write_file(connection, offset);
         if (offset > connection->output.size()) {
             connection->response->close();
             return false;
@@ -296,6 +308,31 @@ struct HttpTransport::Impl {
             discard(connection);
         }
         return accepted;
+    }
+    bool write_file(const std::shared_ptr<Connection>& connection, std::uint64_t offset) {
+        if (offset > connection->file_length) {
+            connection->response->close();
+            return false;
+        }
+        std::array<char, 65536> chunk;
+        auto& file = *connection->file;
+        file.seekg(static_cast<std::streamoff>(offset));
+        for (;;) {
+            const auto size = std::min(chunk.size(), connection->file_length - static_cast<std::size_t>(offset));
+            if (!file || (size != 0 && !file.read(chunk.data(), static_cast<std::streamsize>(size)))) {
+                connection->response->close();
+                return false;
+            }
+            const auto [accepted, complete] = connection->response->tryEnd(
+                std::string_view(chunk.data(), size), connection->file_length);
+            if (complete) {
+                connection->response_completed = true;
+                discard(connection);
+                return accepted;
+            }
+            if (!accepted) return false;
+            offset += size;
+        }
     }
     void dispatch(const std::shared_ptr<Connection>& connection) {
         if (!connection->response || stopping || connection->dispatched) return;
@@ -458,7 +495,19 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
         error = "HTTP final response status is invalid";
         return false;
     }
+    auto connection = found->second;
+    std::optional<std::size_t> head_length;
     for (const auto& header : response.headers) {
+        if (header_name_is(header.first, "content-length") && connection->head &&
+            response.status != 204 && response.file_path.empty() && response.body.empty() && !head_length) {
+            std::size_t length = 0;
+            const auto* end = header.second.data() + header.second.size();
+            const auto parsed = std::from_chars(header.second.data(), end, length);
+            if (parsed.ec == std::errc{} && parsed.ptr == end) {
+                head_length = length;
+                continue;
+            }
+        }
         if (!valid_header(header)) {
             error = "HTTP response header or framing ownership is invalid (name=" +
                 header.first + ", value-bytes=" + std::to_string(header.second.size()) + ")";
@@ -467,7 +516,6 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
     }
     if (vj::runtime::startup_trace_process_enabled())
         vj::runtime::startup_trace_process_metric("cpp.http.response.ready", id);
-    auto connection = found->second;
     if (impl_->profile) connection->response_ready_at = std::chrono::steady_clock::now();
     if (impl_->profile) {
         for (const auto& [name, value] : response.headers) {
@@ -488,15 +536,42 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
             }
         }
     }
+    if (!response.file_path.empty()) {
+        if (!response.body.empty() || response.file_path.find('\0') != std::string::npos) {
+            error = "HTTP file response requires a valid file path and empty text body";
+            return false;
+        }
+        std::error_code file_error;
+        const std::filesystem::path path(response.file_path);
+        if (std::filesystem::is_regular_file(path, file_error)) {
+            auto file = std::make_unique<std::ifstream>(path, std::ios::binary | std::ios::ate);
+            const auto length = file->tellg();
+            if (length >= 0 && static_cast<std::uintmax_t>(length) <= SIZE_MAX && file->seekg(0)) {
+                if (response.remove_file_after_open && !std::filesystem::remove(path, file_error)) {
+                    error = "HTTP temporary file could not be removed after opening";
+                    return false;
+                }
+                connection->file_length = static_cast<std::size_t>(length);
+                connection->file = std::move(file);
+            }
+        }
+        if (!connection->file) {
+            response.status = 404;
+            response.headers = {{"content-type", "text/plain; charset=utf-8"}};
+            response.body = "not found";
+        }
+    }
     connection->output = std::move(response.body);
     connection->writing = true;
     const bool bodyless = response.status == 204 || response.status == 304 || connection->head;
     const auto length = response.status == 204 ? std::optional<std::size_t>{}
-        : std::optional<std::size_t>{connection->output.size()};
+        : std::optional<std::size_t>{head_length.value_or(connection->file ? connection->file_length : connection->output.size())};
     connection->response->cork([&] {
         connection->response->writeStatus(std::to_string(response.status));
-        for (const auto& [name, value] : response.headers)
+        for (const auto& [name, value] : response.headers) {
+            if (head_length && header_name_is(name, "content-length")) continue;
             connection->response->writeHeader(name, value);
+        }
         if (bodyless) {
             // HEAD reports the representation length; 204 never carries framing.
             finish_bodyless_response(connection->response, length);

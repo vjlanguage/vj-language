@@ -12,6 +12,7 @@ using enum ASTExprType;
 #include "vj/docgen.hpp"
 #include "vj/arena.hpp"
 #include "vj/ast.hpp"
+#include "vj/module.hpp"
 #include "vj/preprocessor.hpp"
 
 #include "vj/parser/parser_session.hpp"
@@ -524,13 +525,19 @@ VjDocComment* vj_doc_extract_preceding(Arena* arena, const char* source, size_t 
             }
             p--;
         }
-    } else if (p >= start + 2 && p[-2] == '/' && p[-1] == '/' && p[0] == '/') {
+    } else {
         // Line comment - find all preceding /// lines
         const char* end = p + 1;
         // Find line start
         const char* line_start = p;
         while (line_start > start && line_start[-1] != '\n') {
             line_start--;
+        }
+        while (line_start < end && (*line_start == ' ' || *line_start == '\t')) {
+            line_start++;
+        }
+        if (end - line_start < 3 || !starts_with(line_start, "///")) {
+            return nullptr;
         }
 
         // Go backwards collecting /// lines
@@ -837,6 +844,13 @@ VjDocModule* vj_doc_extract_from_ast(VjDocProject* project, ASTProgram* program,
 
     for (size_t i = 0; i < program->decl_count; i++) {
         ASTDecl* decl = program->declarations[i];
+        const auto location = decl->location;
+        if (decl->type == DECL_EXPORT) {
+            const auto* exported = decl->as.export_decl;
+            if (!exported || exported->kind != EXPORT_DECLARATION) continue;
+            decl = exported->as.decl.declaration;
+            if (!decl) continue;
+        }
         VjDocItem* item = nullptr;
 
         switch (decl->type) {
@@ -867,7 +881,7 @@ VjDocModule* vj_doc_extract_from_ast(VjDocProject* project, ASTProgram* program,
             if (source) {
                 // Calculate offset - approximate using line number
                 size_t offset = 0;
-                size_t line = decl->location.line;
+                size_t line = location.line;
                 const char* p = source;
                 while (*p && line > 1) {
                     if (*p == '\n') {
@@ -880,7 +894,7 @@ VjDocModule* vj_doc_extract_from_ast(VjDocProject* project, ASTProgram* program,
             }
 
             item->source_file = module->path;
-            item->line = decl->location.line;
+            item->line = location.line;
 
             // Build qualified name
             char qname[512];

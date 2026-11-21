@@ -238,11 +238,12 @@ private:
 }
 
 [[nodiscard]] inline bool write_checked_artifact_file(
-    const char* filename, std::span<const std::uint8_t> bytes, std::string& error) {
+    const char* filename, std::span<const std::uint8_t> bytes, std::string& error,
+    bool executable = false, bool (*finalize)(const char*, const char*, std::string&) = nullptr) {
     error.clear();
     if (!filename || !*filename) { error = "invalid checked artifact output path"; return false; }
 #ifdef _WIN32
-    (void)filename; (void)bytes;
+    (void)filename; (void)bytes; (void)executable; (void)finalize;
     error = "atomic checked artifact publication is not implemented on Windows";
     return false;
 #else
@@ -261,9 +262,11 @@ private:
         if (count <= 0) { error = "cannot write checked artifact"; return false; }
         offset += static_cast<std::size_t>(count);
     }
+    if (executable && ::fchmod(fd, 0755) != 0) { error = "cannot set standalone executable mode"; return false; }
     if (::fsync(fd) != 0) { error = "cannot synchronize staged checked artifact"; return false; }
     const int closed = ::close(fd); staged.fd = -1;
     if (closed != 0) { error = "cannot close staged checked artifact"; return false; }
+    if (finalize && !finalize(temporary.c_str(), filename, error)) return false;
     if (::rename(temporary.c_str(), filename) != 0) { error = "cannot publish checked artifact"; return false; }
     return true;
 #endif

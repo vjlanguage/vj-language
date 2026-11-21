@@ -2,13 +2,13 @@ import { ServerConfig, Header, Request, Response, Handler, serve, rateLimitConsu
 import * as bytes from "std.bytes"
 
 async func respond(request: Request, status: int) -> Response {
-    if request.method != "POST" { return Response { status: 405, headers: [], body: "method" } }
-    if request.path != "/checked" { return Response { status: 404, headers: [], body: "path" } }
-    if request.query != "a=1" { return Response { status: 400, headers: [], body: "query" } }
-    if bytes.len(request.bodyBytes) != 3 { return Response { status: 400, headers: [], body: "bytes" } }
+    if request.method != "POST" { return Response { filePath: "", removeFileAfterOpen: false, status: 405, headers: [], body: "method" } }
+    if request.path != "/checked" { return Response { filePath: "", removeFileAfterOpen: false, status: 404, headers: [], body: "path" } }
+    if request.query != "a=1" { return Response { filePath: "", removeFileAfterOpen: false, status: 400, headers: [], body: "query" } }
+    if bytes.len(request.bodyBytes) != 3 { return Response { filePath: "", removeFileAfterOpen: false, status: 400, headers: [], body: "bytes" } }
     let quota = rateLimitConsume("source", request.remoteAddress, 60000, 2)
-    if !quota.allowed { return Response { status: 429, headers: [], body: "limited" } }
-    return Response { status: status, headers: [Header { name: "Content-Type", value: "application/octet-stream" }], body: request.body }
+    if !quota.allowed { return Response { filePath: "", removeFileAfterOpen: false, status: 429, headers: [], body: "limited" } }
+    return Response { filePath: "", removeFileAfterOpen: false, status: status, headers: [Header { name: "Content-Type", value: "application/octet-stream" }], body: request.body }
 }
 
 func makeHandler(status: int) -> Handler {

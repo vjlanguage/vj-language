@@ -921,15 +921,29 @@ public:
             error = "optimized publication requires an admitted source program";
             return {};
         }
-        const auto reusable_type_facts = admitted_types_snapshot();
         {
             CheckedProgramTables tables;
+            CheckedTypeTransferResult reusable_type_facts;
+            CheckedStorageTypeRows reusable_storage{
+                ComponentCandidateAllocator<CheckedStorageTypeRow>{candidate_memory}};
+            std::shared_ptr<const AdmittedFunctionRows> reusable_functions;
             {
                 std::pmr::vector<const CheckedSourceProgram*> owners{scratch};
                 owners.push_back(this);
                 for (const auto& source : storage_sources_)
                     if (source.program) owners.push_back(source.program.get());
                 const PublicationSet publication(std::move(owners), scratch);
+                // The type facts and function rows describe the same publication.
+                reusable_type_facts = admitted_types_;
+                if (admitted_functions_ && admitted_storage_types_.size() == admitted_functions_->size()) {
+                    reusable_storage.reserve(admitted_storage_types_.size());
+                    for (const auto& storage : admitted_storage_types_) {
+                        auto& row = reusable_storage.emplace_back(
+                            ComponentCandidateAllocator<ScalarType>{candidate_memory});
+                        row.assign(storage.begin(), storage.end());
+                    }
+                }
+                reusable_functions = admitted_functions_;
                 tables = candidate_memory
                     ? owned_.clone_function_rows_into(candidate_memory)
                     : owned_;
@@ -939,7 +953,7 @@ public:
                 lowering_context_, source_function_catalog_, compilation_graph_, source_generation_, {}, {}, cancelled, scratch,
                 // The copy was taken under this generation's publication
                 // locks. Admit only the rewritten output, not this same input again.
-                candidate_memory, true, admitted_functions_.get(), &reusable_type_facts);
+                candidate_memory, true, reusable_functions.get(), &reusable_type_facts, &reusable_storage);
             if (!optimized) return {};
             timing.finish("artifact.optimized.publish-pass");
             if (!linked_metadata_ || linked_metadata_->body_order().size() != optimized->functions().size()) {
@@ -999,6 +1013,17 @@ public:
             // baseline publication instead of deep-cloning the whole program.
             auto admitted_types = std::move(optimized->admitted_types_);
             auto admitted_functions = std::move(*optimized->admitted_functions_);
+            // Ordinary publication transfers scalar facts into separate storage
+            // rows. Rejoin the two parts of this private graph before passing
+            // it to admission, which requires dense per-function scalar facts.
+            if (optimized->admitted_storage_types_.size() == admitted_functions.size()) {
+                for (std::size_t index = 0; index < admitted_functions.size(); ++index) {
+                    auto& function = admitted_functions[index];
+                    auto& storage = optimized->admitted_storage_types_[index];
+                    if (function.value_types.empty() && storage.size() == function.value_count)
+                        function.value_types = std::move(storage);
+                }
+            }
             const bool complete_canonical_bodies = std::all_of(
                 optimized->owned_.functions_.begin(), optimized->owned_.functions_.end(),
                 [](const auto& body) {
@@ -1009,7 +1034,30 @@ public:
             // declarations. Optimized source publication may legitimately
             // preserve those declarations, so re-admit that generation using
             // the source path until artifact publication materializes bodies.
-            auto published = publish_tables_internal(std::move(optimized->owned_), error, profile,
+            struct RepublishProfile {
+                const LoweringProfile* parent;
+                static void event(void* context, const char* phase, double duration) {
+                    const auto* parent = static_cast<RepublishProfile*>(context)->parent;
+                    constexpr std::string_view prefix = "cpp.admission.";
+                    const std::string_view name{phase};
+                    if (name.starts_with(prefix)) {
+                        const auto scoped = std::string{"artifact.optimized.baseline-republish."} +
+                            std::string{name.substr(prefix.size())};
+                        parent->event(parent->context, scoped.c_str(), duration);
+                    } else {
+                        parent->event(parent->context, phase, duration);
+                    }
+                }
+                static void counter(void* context, const char* key, unsigned long long value) {
+                    const auto* parent = static_cast<RepublishProfile*>(context)->parent;
+                    parent->counter(parent->context, key, value);
+                }
+            } republish_context{profile};
+            const LoweringProfile republish_profile{
+                profile && profile->event ? RepublishProfile::event : nullptr, &republish_context,
+                profile && profile->counter ? RepublishProfile::counter : nullptr};
+            auto published = publish_tables_internal(std::move(optimized->owned_), error,
+                profile ? &republish_profile : nullptr,
                 PublicationTier::Baseline,
                 complete_canonical_bodies ? &admitted_types : nullptr,
                 complete_canonical_bodies ? &admitted_functions : nullptr, {}, {}, {},
@@ -1103,7 +1151,8 @@ private:
         // PublicationView. Optimized output still receives complete admission.
         bool reuse_admitted_input = false,
         const FunctionRows* reusable_functions = nullptr,
-        const CheckedTypeTransferResult* reusable_types = nullptr) {
+        const CheckedTypeTransferResult* reusable_types = nullptr,
+        const CheckedStorageTypeRows* reusable_storage = nullptr) {
         ProfileCursor timing(profile);
         error.clear();
         const auto cancellation_requested = [&] {
@@ -1198,6 +1247,7 @@ private:
             if (can_reuse_function_admission) rewritten_callers.resize(tables.functions_.size(), 0);
             const auto validate_rewritten_slots = [&](const char* stage) {
                 for (std::size_t function = 0; function < tables.functions_.size(); ++function) {
+                    if (can_reuse_function_admission && !rewritten_callers[function]) continue;
                     const auto& body = tables.functions_[function];
                     const auto valid = [&](std::uint32_t value) {
                         return value == UINT32_MAX || value < body.descriptor.value_count;
@@ -1337,7 +1387,8 @@ private:
                         ? std::span<const std::uint8_t>{rewritten_callers.data(), rewritten_callers.size()}
                         : std::span<const std::uint8_t>{},
                     can_reuse_function_admission ? reusable_types : nullptr,
-                    can_reuse_function_admission ? reusable_functions : nullptr);
+                    can_reuse_function_admission ? reusable_functions : nullptr,
+                    can_reuse_function_admission ? reusable_storage : nullptr);
                 if (!functions) return {};
                 if (profile && profile->event)
                     profile->event(profile->context, "artifact.optimized.recheck",
@@ -2360,22 +2411,13 @@ public:
             }
         }
         if (initialization) {
-            if (!initialization->matches_metadata(metadata,error)) return {};
+            if (!initialization->matches_metadata(metadata,error,scratch)) return {};
             const auto& graph=initialization->graph();
             const auto schedule=graph.schedule(initialization->root(),error);
             if (!schedule || !execution_order || execution_order->entry!=initialization->entry() ||
                 !execution_order->matches_initializers(std::span<const CheckedFunctionId>{*schedule})) {
                 if (error.empty()) error="linked execution order differs from its storage-bound module graph";
                 return {};
-            }
-            if (graph.modules().size()!=metadata.module_owners().size()) {
-                error="linked module graph differs from the complete metadata catalog";return {};
-            }
-            for (const auto& row:graph.modules()) {
-                const auto* owner=metadata.module_owner(row.owner.identity);
-                if (!owner || *owner!=row.owner) {
-                    error="linked module graph changes its admitted module generation";return {};
-                }
             }
         }
         // Retained graph capabilities authenticate complete membership even
@@ -2618,9 +2660,13 @@ public:
         binding_order.reserve(linked->functions_.size());
         for (const auto& input : packages)
             binding_order.insert(binding_order.end(), input.function_identities.begin(), input.function_identities.end());
+        std::pmr::unordered_map<CheckedFunctionId,std::uint32_t,CheckedFunctionIdHash> slots{scratch};
+        slots.reserve(binding_order.size());
+        for (std::uint32_t slot=0;slot<binding_order.size();++slot)
+            slots.emplace(binding_order[slot],slot);
         if (execution_order) {
-            const auto entry=std::find(binding_order.begin(),binding_order.end(),execution_order->entry);
-            if (entry==binding_order.end()) {error="linked execution entry has no owned callable";return {};}
+            const auto entry=slots.find(execution_order->entry);
+            if (entry==slots.end()) {error="linked execution entry has no owned callable";return {};}
             std::pmr::unordered_set<std::uint32_t> available{scratch};
             available.insert(linked->initializers_.begin(), linked->initializers_.end());
             if (initialization) {
@@ -2630,15 +2676,14 @@ public:
             }
             CheckedProgramTables::CandidateVector<std::uint32_t> schedule;
             for (const auto& id:execution_order->initializers) {
-                const auto found=std::find(binding_order.begin(),binding_order.end(),id);
-                const auto row=static_cast<std::uint32_t>(found-binding_order.begin());
-                if (found==binding_order.end() || available.erase(row)!=1) {
+                const auto found=slots.find(id);
+                if (found==slots.end() || available.erase(found->second)!=1) {
                     error="linked initializer schedule changes its owned declaration set";return {};
                 }
-                schedule.push_back(row);
+                schedule.push_back(found->second);
             }
             if (!available.empty() && !initialization) {error="linked initializer schedule omits an owned declaration";return {};}
-            linked->entry_=static_cast<std::uint32_t>(entry-binding_order.begin());
+            linked->entry_=entry->second;
             linked->initializers_ = std::move(schedule);
         }
         const auto primary = metadata.primary_package();
@@ -2657,12 +2702,8 @@ public:
             if (!mutable_metadata->add_package(package,error)) return {};
         for (const auto& owner : metadata.module_owners())
             if (!mutable_metadata->add_module_owner(owner,error)) return {};
-        std::pmr::unordered_map<CheckedFunctionId,std::uint32_t,CheckedFunctionIdHash> slots{scratch};
-        slots.reserve(binding_order.size());
-        for (std::uint32_t slot=0;slot<binding_order.size();++slot) {
-            if (!mutable_metadata->add_body(binding_order[slot],error)) return {};
-            slots.emplace(binding_order[slot],slot);
-        }
+        for (const auto& id:binding_order)
+            if (!mutable_metadata->add_body(id,error)) return {};
         mutable_metadata->set_primary_package(*primary,metadata.primary_function_count());
         for (const auto& item : metadata.exports())
             if (!mutable_metadata->add_export(item,error)) return {};
@@ -3242,6 +3283,7 @@ private:
         if (initializer_indices.size()!=globals.size()) {
             error = "initializer construction differs from its global declaration inventory"; return std::nullopt;
         }
+        CheckedCandidateExpressionCfg::GlobalIdentities initialized_string_literals;
         for (std::size_t global_index=0;global_index<globals.size();++global_index) {
             const auto* global=globals[global_index];
             auto& construction=*instances->global_initializers[initializer_indices[global_index]];
@@ -3257,7 +3299,8 @@ private:
                 &lowering_context->record_layouts, &lowering_context->global_lambdas,
                 &result.owned_.captures_, &lowering_context->host_types,
                 &lowering_context->type_identities, &lowering_context->variant_payloads,
-                &result.owned_.capture_types_, unit ? lowering_context->initializer_views[global_index].get() : &construction.types);
+                &result.owned_.capture_types_, unit ? lowering_context->initializer_views[global_index].get() : &construction.types,
+                &initialized_string_literals);
             if (!initializer || result.owned_.functions_.size() >= UINT32_MAX) return std::nullopt;
             const auto type = CheckedExpressionCfg::storage_type(global->type, &lowering_context->record_layouts);
             if (!type) { error = "direct source global storage type is unsupported"; return std::nullopt; }
@@ -3273,6 +3316,19 @@ private:
             if (!publish_signature(&initializer_signature,
                     std::string("<initialize:") + (global->name ? global->name : "<unnamed>") + ">")) {
                 error = "direct source initializer lacks an owned signature identity"; return std::nullopt;
+            }
+            // Only completed immutable initializers in this construction unit
+            // can supply a literal to a later initializer.
+            if (global->declaration->type == ASTDeclType::DECL_VARIABLE &&
+                global->declaration->as.var.binding_kind == ASTBindingKind::AST_BINDING_CONST &&
+                initializer->blocks.size() == 1 && initializer->instructions.size() == 2) {
+                const auto& literal = initializer->instructions[0];
+                const auto& store = initializer->instructions[1];
+                if (literal.opcode == VJ_CPP_OPCODE_STRING_CONSTANT &&
+                    store.opcode == VJ_CPP_OPCODE_STORE_GLOBAL && store.left == literal.result &&
+                    literal.immediate >= 0 &&
+                    static_cast<std::size_t>(literal.immediate) < result.owned_.literals_.strings().size())
+                    initialized_string_literals.emplace(global, static_cast<std::uint32_t>(literal.immediate));
             }
             result.owned_.functions_.push_back(std::move(*initializer));
             result.source_function_origins_.push_back({global->declaration, SourceFunctionOrigin::Kind::Initializer, nullptr, false, {}, SIZE_MAX, UINT32_MAX});

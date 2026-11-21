@@ -31,15 +31,17 @@ inline constexpr VJFunctionEffectMask vj_std_fs_function_effect_for_trusted_expo
     if (exported_name == "existsAsync" || exported_name == "isFileAsync" ||
         exported_name == "isDirectoryAsync" || exported_name == "createDirectoryAsync" ||
         exported_name == "writeBytesAsync" || exported_name == "writeBytesNewAsync" ||
-        exported_name == "removeFileAsync") {
+        exported_name == "writePrivateBytesAsync" || exported_name == "removeFileAsync" ||
+        exported_name == "tryLockAsync" || exported_name == "unlockAsync") {
         const bool mutating = exported_name == "createDirectoryAsync" ||
             exported_name == "writeBytesAsync" || exported_name == "writeBytesNewAsync" ||
-            exported_name == "removeFileAsync";
+            exported_name == "writePrivateBytesAsync" || exported_name == "removeFileAsync" ||
+            exported_name == "tryLockAsync" || exported_name == "unlockAsync";
         return VJ_FUNCTION_EFFECT_ASYNC | VJ_FUNCTION_EFFECT_UNSAFE_NATIVE |
             (mutating ? VJ_FUNCTION_EFFECT_MUTATING : 0);
     }
     if (exported_name == "exists" || exported_name == "existsResult" ||
-        exported_name == "read" || exported_name == "readChecked" ||
+        exported_name == "read" || exported_name == "readText" || exported_name == "readChecked" ||
         exported_name == "readResult" ||
         exported_name == "readAsync" || exported_name == "writeAsync" ||
         exported_name == "listDirAsync" ||

@@ -27,7 +27,6 @@ fn configureMacOsSdkInputs(
     const framework_dir = b.fmt("{s}/System/Library/Frameworks", .{sdk_root});
     artifact.root_module.addSystemFrameworkPath(.{ .cwd_relative = framework_dir });
     artifact.root_module.addFrameworkPath(.{ .cwd_relative = framework_dir });
-    artifact.root_module.addLibraryPath(.{ .cwd_relative = b.fmt("{s}/usr/lib", .{sdk_root}) });
     b.allocator.free(result.stdout);
 }
 
@@ -42,11 +41,8 @@ pub const Options = struct {
     extra_sources: []const []const u8 = &.{},
     extra_include_paths: []const []const u8 = &.{},
     add_revision_macro: bool = false,
-    install_on_default: bool = true,
     add_docgen_sources: bool = false,
     add_arena_sources: bool = false,
-    add_bytecode_sources: bool = false,
-    add_native_loader_source: bool = false,
     add_yyjson_source: bool = false,
 };
 
@@ -91,28 +87,6 @@ pub fn addCoreTool(context: *const Context, options: Options) Artifact {
         // library.
         compiler_core.addCompilerCoreArenaOnly(b, executable, context.base.cpp_flags);
     }
-    if (options.add_bytecode_sources) {
-        // Standalone compiler tools own bytecode emission and must include the
-        // C++20 bytecode container plus serialization facade explicitly. The
-        // shared runtime keeps these symbols private to its image.
-        compiler_core.addCompilerCoreBytecodeRuntime(
-            b,
-            executable,
-            context.base.cpp_flags,
-            true,
-            false,
-        );
-    }
-    if (options.add_native_loader_source) {
-        // Native compiler APIs are resolved through the optional LLVM backend
-        // loader. The loader is deliberately private inside libvj_core, so a
-        // standalone compiler must own this entrypoint at its executable
-        // boundary.
-        executable.root_module.addCSourceFile(.{
-            .file = b.path("src/codegen/native_codegen_backend_loader.cpp"),
-            .flags = context.base.cpp_flags,
-        });
-    }
     if (options.add_yyjson_source) {
         executable.root_module.addCSourceFile(.{
             .file = b.path("src/vendor/yyjson/src/yyjson.c"),
@@ -144,37 +118,108 @@ pub fn addCoreTool(context: *const Context, options: Options) Artifact {
         executable.root_module.addRPathSpecial(release_rpath);
     }
 
-    const install = if (context.base.release_subpath) |sub| blk: {
-        break :blk b.addInstallArtifact(executable, .{
-            .dest_dir = .{ .override = .prefix },
-            .dest_sub_path = b.fmt("{s}/bin/{s}", .{ sub, options.name }),
-        });
-    } else b.addInstallArtifact(executable, .{});
-    if (options.install_on_default and
-        (context.base.install_aux_tools or context.base.release_subpath != null))
-    {
-        b.getInstallStep().dependOn(&install.step);
-    }
-    return .{ .executable = executable, .install = install };
+    return .{ .executable = executable, .install = b.addInstallArtifact(executable, .{}) };
 }
 
 pub fn addLanguageServer(context: *const Context) Artifact {
-    return addCoreTool(context, .{
+    const tool = addCoreTool(context, .{
         .name = "vjls",
-        .source_path = "src/lsp/vjls_main.cpp",
-        .extra_sources = &.{"src/format/formatter.cpp"},
+        .source_path = context.base.tool_entrypoints.language_server,
+        .extra_sources = &.{
+            "src/format/formatter.cpp",
+            "src/workflow/compiler/workflow_compiler.cpp",
+            "src/workflow/ir/workflow_ir.cpp",
+        },
         .extra_include_paths = &.{"src/vendor/yyjson/src"},
         .add_revision_macro = true,
-        .install_on_default = false,
         .add_arena_sources = true,
         .add_yyjson_source = true,
     });
+    const base = context.base;
+    compiler_core.linkThirdPartyCrypto(base.build, tool.executable, base.target.result, base.cpp_flags, base.use_libsodium, .{
+        .skip_crypto_c = true,
+        .skip_project_crypto_cpp = true,
+        .skip_modern_uuid = true,
+        .skip_mbedtls = true,
+    });
+    return tool;
 }
 
 pub fn addDocumentationGenerator(context: *const Context) Artifact {
     return addCoreTool(context, .{
         .name = "vjdoc",
-        .source_path = "src/docgen/docgen_main.cpp",
+        .source_path = context.base.tool_entrypoints.docgen,
         .add_docgen_sources = true,
     });
+}
+
+fn addToolStep(b: *std.Build, name: []const u8, description: []const u8, tool: Artifact) void {
+    const step = b.step(name, description);
+    if (b.args) |args| {
+        const run = b.addRunArtifact(tool.executable);
+        run.addArgs(args);
+        run.step.dependOn(&tool.install.step);
+        step.dependOn(&run.step);
+    } else {
+        step.dependOn(&tool.install.step);
+    }
+}
+
+pub const Auxiliary = struct {
+    vjls: *std.Build.Step.InstallArtifact,
+    vjpm: *std.Build.Step.InstallArtifact,
+    vjfmt: *std.Build.Step.InstallArtifact,
+};
+
+fn addPackageTool(base: *const build_context.BuildContext, name: []const u8, source: []const u8) Artifact {
+    const b = base.build;
+    const executable = b.addExecutable(.{
+        .name = name,
+        .root_module = b.createModule(.{ .target = base.target, .optimize = base.optimize }),
+    });
+    executable.root_module.addCSourceFiles(.{
+        .files = &.{ source, "src/package/package.cpp" },
+        .flags = base.cpp_flags,
+    });
+    executable.root_module.linkSystemLibrary("c++", .{});
+    executable.root_module.link_libc = true;
+    executable.root_module.addIncludePath(b.path("include"));
+    compiler_core.addCompilerCoreUtils(b, executable, base.c_flags, base.cpp_flags, false, false, false);
+    compiler_core.addCompilerCorePlatform(b, executable, base.cpp_flags);
+    return .{ .executable = executable, .install = b.addInstallArtifact(executable, .{}) };
+}
+
+pub fn addAuxiliarySteps(context: *const Context) Auxiliary {
+    const base = context.base;
+    const b = base.build;
+    const vjpm = addPackageTool(base, "vjpm", base.tool_entrypoints.package_manager);
+    addToolStep(b, "vjpm", "Build the VJ package manager", vjpm);
+    const package_tests = addPackageTool(base, "test-vjpm", "tests/package/test_vjpm.cpp");
+    const run_package_tests = b.addRunArtifact(package_tests.executable);
+    run_package_tests.setEnvironmentVariable("VJ_ARTIFACT_ROOT", b.install_prefix);
+    run_package_tests.step.dependOn(&vjpm.install.step);
+    b.step("test-vjpm", "Run the VJ package manager tests").dependOn(&run_package_tests.step);
+
+    const vjfmt = addCoreTool(context, .{
+        .name = "vjfmt",
+        .source_path = base.tool_entrypoints.formatter,
+        .extra_sources = &.{"src/format/formatter.cpp"},
+    });
+    addToolStep(b, "vjfmt", "Build the VJ formatter", vjfmt);
+    const vjls = addLanguageServer(context);
+    const vjdoc = addDocumentationGenerator(context);
+    addToolStep(b, "vjls", "Build the native VJ language server", vjls);
+    addToolStep(b, "vjdoc", "Build the VJ documentation generator", vjdoc);
+    const auxiliary = b.step("aux-tools", "Install the developer and maintainer tools");
+    for ([_]Artifact{ vjfmt, vjpm, vjls, vjdoc }) |tool| {
+        auxiliary.dependOn(&tool.install.step);
+    }
+    const version_check = b.addSystemCommand(&.{ "python3", "scripts/checks/release/check_release_aux_tool_version_identity.py" });
+    version_check.setEnvironmentVariable("VJ_ARTIFACT_ROOT", b.install_prefix);
+    version_check.step.dependOn(auxiliary);
+    b.step("check-aux-tools", "Check the developer and maintainer tool versions").dependOn(&version_check.step);
+    if (base.install_aux_tools and base.release_subpath == null) {
+        b.getInstallStep().dependOn(auxiliary);
+    }
+    return .{ .vjpm = vjpm.install, .vjfmt = vjfmt.install, .vjls = vjls.install };
 }

@@ -2435,12 +2435,27 @@ private:
         if (!result) { error = "call-site owner retired before materialization"; return false; }
         const auto allocation_memory = requested_memory ? requested_memory : result->candidate_memory_;
         const auto bodies = stable_bodies ? std::span<const CheckedFunctionTables>(*stable_bodies) : source->functions();
-        // Planning is the demand boundary; body lookup never returns a lazy
-        // declaration or performs allocating metadata copies.
-        const auto caller_plan = result->function_plan(selected_caller, error, allocation_memory);
-        if (!caller_plan) return false;
-        const auto& caller_owner = caller_plan->body_owner;
+        // Closure metadata depends on the checked body and stable site index,
+        // not on a frame or operation plan. Keep those plans demand-driven
+        // until the caller actually executes.
+        auto caller_owner = result->executable_body(selected_caller);
+        if (!caller_owner && !result->materialize_deferred_body(selected_caller, error)) return false;
+        if (!caller_owner) caller_owner = result->executable_body(selected_caller);
         if (!caller_owner) { error = "call-site caller has no executable body"; return false; }
+        if (selected_instruction >= caller_owner->instructions.size()) {
+            error = "requested call-site instruction is outside its admitted body";
+            return false;
+        }
+        const auto& requested_call = caller_owner->instructions[selected_instruction];
+        std::shared_ptr<const FunctionPlan> caller_plan;
+        if (requested_call.opcode != VJ_CPP_OPCODE_MAKE_CLOSURE) {
+            caller_plan = result->function_plan(selected_caller, error, allocation_memory);
+            if (!caller_plan) return false;
+            if (caller_plan->body_owner.get() != caller_owner.get()) {
+                error = "call-site plan differs from its admitted caller body";
+                return false;
+            }
+        }
         // Source-owned lazy declarations retain only parameter facts. Once a
         // caller is materialized, its body roots are authoritative for the
         // complete local frame and may include locals introduced by the body.
@@ -2514,7 +2529,7 @@ private:
                 selected_instruction < result->call_site_instruction_kinds_[selected_caller].size() &&
                 result->call_site_instruction_kinds_[selected_caller][selected_instruction] != 0;
         }
-        if (selected_instruction >= caller_owner->instructions.size() || !admitted_call) {
+        if (!admitted_call) {
             error = "requested call-site instruction is not an admitted call";
             return false;
         }
@@ -3746,6 +3761,13 @@ public:
     }
     [[nodiscard]] bool materialize_deferred_body(std::uint32_t function,
         std::string& error) const {
+#ifdef VJ_CHECKED_ARTIFACT_RUNNER
+        const std::lock_guard guard(deferred_body_mutex_);
+        const auto found = deferred_bodies_.find(function);
+        if (found != deferred_bodies_.end() && found->second.succeeded()) return true;
+        error = "checked artifact does not contain the requested function body";
+        return false;
+#else
         const auto materialize_started = std::chrono::steady_clock::now();
         // Keep the deferred-body trace attributable to a concrete admitted
         // function.  A phase-only aggregate cannot distinguish a genuine
@@ -4045,6 +4067,7 @@ public:
             std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - materialize_started).count());
         return true;
+#endif
     }
     // A body capability exists only after complete CFG publication. Lookup
     // retains its owner without allocating or starting lowering; checked lazy

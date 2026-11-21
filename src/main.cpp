@@ -1,6 +1,7 @@
 #include "vj/arena.hpp"
 #include "vj/ast.hpp"
 #include "vj/cpp_product_runner.h"
+#include "vj/standalone_program.hpp"
 #include "vj/checked_program_artifact.hpp"
 #include "vj/lexer.hpp"
 #include "vj/module.hpp"
@@ -220,7 +221,7 @@ struct Frontend final {
                     loader, types, pack_path, fingerprint, path.c_str(), program,
                     nullptr, nullptr, &load_outcome,
                     !explicit_pack && !application_pack ? &expected_kind : nullptr,
-                    additional_imports)) {
+                    additional_imports, additional_imports ? package_session.get() : nullptr)) {
                 if (application_pack && !explicit_pack) {
                     // An adjacent application pack is a rebuildable
                     // product cache. Source, dependency, or compiler
@@ -431,6 +432,7 @@ static std::string resolve_adjacent_application_semantic_pack(const char* source
 void help() {
     std::puts(VJ_CLI_VERSION_LINE "\nUsage: vj run <file.vj|program.vjp> [-- arguments]\n"
         "       vj build <file.vj> --emit program -o <program.vjp>\n"
+        "       vj build <file.vj> --emit executable [--aot] -o <binary> (Linux or macOS)\n"
         "       vj build <entry.vj> --emit semantic-interface -o <interfaces.vjsi>\n"
         "       vj build <entry.vj> --emit semantic-pack -o <stdlib.vjsi>\n"
         "       vj check <file.vj>\n       vj lex <file.vj>\n"
@@ -850,6 +852,41 @@ bool read_checked_package_manifest(const std::string& artifact, const std::strin
 } // namespace
 
 int main(int argc, char** argv) try {
+#if defined(__linux__) || defined(__APPLE__)
+    const auto self = vj::standalone::self_path();
+    std::string standalone_error;
+    const auto embedded = vj::standalone::read(self.c_str(), standalone_error);
+    if (!standalone_error.empty()) {
+        std::fprintf(stderr, "Error: %s\n", standalone_error.c_str());
+        return 1;
+    }
+    if (embedded) {
+        const char* executable_path = vj_platform_get_exe_path();
+        const char* configured_env = std::getenv("VJ_ENV_FILE");
+        const auto env_path = configured_env ? std::filesystem::path(configured_env)
+            : vj::runtime::entry_env_file(executable_path ? executable_path : argv[0]);
+        if (!vj::runtime::load_env_file(env_path, configured_env != nullptr, standalone_error)) {
+            std::fprintf(stderr, "Error: %s\n", standalone_error.c_str());
+            return 1;
+        }
+        Trace trace;
+        const auto hook = trace.state.output ? Trace::event : nullptr;
+        char error[1024]{};
+        std::string entry;
+        bool aot = false;
+        std::shared_ptr<const vj::engine::cpp::ComponentNativeImage> native;
+        auto program = vj_cpp_product_read_artifact(self.c_str(), self.c_str(),
+            entry, error, sizeof(error), hook, &trace, &aot, &native, nullptr, *embedded);
+        if (program) {
+            vj_process_args_set(argc, argv);
+            if (const auto status = vj_cpp_product_run_process(std::move(program), entry.c_str(),
+                    error, sizeof(error), hook, &trace, true, VjCppSqliteProfile::RollbackFull,
+                    aot, std::move(native))) return *status;
+        }
+        std::fprintf(stderr, "Error: %s\n", error);
+        return 1;
+    }
+#endif
     if (argc < 2 || std::strcmp(argv[1], "help") == 0 || std::strcmp(argv[1], "--help") == 0 ||
         std::strcmp(argv[1], "-h") == 0) { help(); return 0; }
     if (std::strcmp(argv[1], "version") == 0 || std::strcmp(argv[1], "--version") == 0 ||
@@ -885,10 +922,11 @@ int main(int argc, char** argv) try {
         else if (command == "build" && std::strcmp(argument, "--emit") == 0 && index + 1 < argc) {
             emit = argv[++index];
             if (std::strcmp(emit, "program") != 0 &&
+                std::strcmp(emit, "executable") != 0 &&
                 std::strcmp(emit, "semantic-pack") != 0 &&
                 std::strcmp(emit, "semantic-interface") != 0) {
                 std::fprintf(stderr,
-                    "Error: build output must be a checked program, semantic interface, or semantic pack\n");
+                    "Error: build output must be program, executable, semantic-interface, or semantic-pack\n");
                 return 1;
             }
         } else if (command == "build" && std::strcmp(argument, "--run") == 0) run_after = true;
@@ -911,8 +949,20 @@ int main(int argc, char** argv) try {
         else { std::fprintf(stderr, "Error: one entry source is required; use imports for dependencies\n"); return 1; }
     }
     if (!input) { help(); return 1; }
-    if (aot_package && command == "build" && std::strcmp(emit, "program") != 0) {
-        std::fprintf(stderr, "Error: --aot requires --emit program\n"); return 1;
+    const bool executable_output = command == "build" && std::strcmp(emit, "executable") == 0;
+    if (aot_package && command == "build" && std::strcmp(emit, "program") != 0 && !executable_output) {
+        std::fprintf(stderr, "Error: --aot requires --emit program or --emit executable\n"); return 1;
+    }
+    if (executable_output) {
+#if !defined(__linux__) && !defined(__APPLE__)
+        std::fprintf(stderr, "Error: standalone executable emission requires a Linux or macOS build\n");
+        return 1;
+#endif
+        std::error_code same_file;
+        if (!output || std::filesystem::equivalent(input, output, same_file) || run_after) {
+            std::fprintf(stderr, "Error: --emit executable requires a separate -o path; launch that file directly\n");
+            return 1;
+        }
     }
     if(!no_env && (command=="run" || run_after || env_file)){
         std::string error;
@@ -1035,7 +1085,11 @@ int main(int argc, char** argv) try {
         if (!output) output = default_output.c_str();
         auto program = vj_cpp_product_compile(frontend.analyzer, "main", executable, error, sizeof(error), trace_hook, trace_context);
         if (!program || !vj_cpp_product_write_artifact(*program, frontend.path.c_str(), executable,
-                output, error, sizeof(error), aot_package)) { std::fprintf(stderr, "Error: %s\n", error); return 1; }
+                output, error, sizeof(error), aot_package, executable_output)) { std::fprintf(stderr, "Error: %s\n", error); return 1; }
+        if (executable_output) {
+            std::printf("=== Build Succeeded ===\n  Executable: %s\n", output);
+            return 0;
+        }
         auto* loader = frontend.analyzer
             ? static_cast<VJModuleLoader*>(frontend.analyzer->module_loader) : nullptr;
         std::string manifest_error;

@@ -123,7 +123,7 @@ private:
         std::uint32_t trace_cursor_block=UINT32_MAX;
         std::uint32_t trace_cursor_instruction=UINT32_MAX;
         std::uint64_t tier_epoch=0;
-        std::uint64_t feedback_epoch=0;
+        std::uint64_t function_tier_epoch=0;
         std::optional<Boundary> pending;
         bool allocation_retry=false;
         std::optional<Waiting> waiting;
@@ -4072,7 +4072,8 @@ public:
         if(control.exit==ComponentNativeExit::Continue)
             return ComponentNativeHelperStatus::CallActivation;
         if(control.exit==ComponentNativeExit::Handoff &&
-            control.reserved==static_cast<std::uint32_t>(ComponentNativeHandoffReason::PlanMismatch)){
+            (control.reserved==static_cast<std::uint32_t>(ComponentNativeHandoffReason::PlanMismatch) ||
+             control.reserved==static_cast<std::uint32_t>(ComponentNativeHandoffReason::BaselineUnavailable))){
             if(cost_profile_)cost_profile_->record_deoptimization();
             execution.native_fallback.deoptimize();
             execution.use_native=execution.use_jit=execution.use_optimized=execution.use_trace=false;
@@ -4739,22 +4740,23 @@ public:
                     trace_instruction = function.blocks[block_index].first_non_phi;
             }
             const auto epoch = tiers_owner_->publication_epoch();
-            const auto feedback_epoch = tiers_owner_->feedback_epoch();
+            const auto function_tier_epoch = tiers_owner_->function_tier_epoch(cursor.function);
             const bool trace_selection_changed =
                 !cursor.trace_promotion_checked ||
                 cursor.tier_epoch != epoch ||
-                cursor.feedback_epoch != feedback_epoch ||
+                cursor.function_tier_epoch != function_tier_epoch ||
                 cursor.trace_promotion_native != cursor.use_native ||
                 cursor.trace_cursor_block != cursor.block ||
                 cursor.trace_cursor_instruction != trace_instruction;
-            if (cursor.tier_epoch != epoch || cursor.feedback_epoch != feedback_epoch) {
+            if (cursor.tier_epoch != epoch || cursor.function_tier_epoch != function_tier_epoch ||
+                cursor.trace_promotion_native != cursor.use_native) {
                 cursor.use_optimized = cursor.use_native &&
                     tiers_owner_->has(ComponentExecutionTiers::Kind::NativeOptimized) &&
                     tiers_owner_->promote_optimized_for_invocation(cursor.function);
                 cursor.use_jit = cursor.use_native && !cursor.use_optimized &&
                     tiers_owner_->promote_jit_for_invocation(cursor.function);
                 cursor.tier_epoch = epoch;
-                cursor.feedback_epoch = feedback_epoch;
+                cursor.function_tier_epoch = function_tier_epoch;
             }
             if (trace_selection_changed) {
                 cursor.use_trace = cursor.use_native &&
@@ -5302,7 +5304,8 @@ public:
                             retry_optimized_after_trace_budget = true;
                             return;
                         }
-                        if(control.reserved==static_cast<std::uint32_t>(ComponentNativeHandoffReason::PlanMismatch)){
+                        if(control.reserved==static_cast<std::uint32_t>(ComponentNativeHandoffReason::PlanMismatch) ||
+                           control.reserved==static_cast<std::uint32_t>(ComponentNativeHandoffReason::BaselineUnavailable)){
                             if(cost_profile_)cost_profile_->record_deoptimization();
                             cursor.native_fallback.deoptimize();
                             cursor.use_native=cursor.use_jit=cursor.use_optimized=cursor.use_trace=false;

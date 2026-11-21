@@ -21,7 +21,15 @@ public:
     NativeCodeErrorHandler(std::string& error, const char* phase) noexcept
         : error_(error), phase_(phase) {}
     void handle_error(asmjit::Error status, const char*, asmjit::BaseEmitter*) override {
-        (void)native_code_error(status, phase_, error_);
+        // AsmJit invokes this through its error-callback boundary. Allocation
+        // failure is reported again by the checked emitter call; letting the
+        // exception escape here terminates before the owning compiler can
+        // preserve its checked-execution fallback.
+        try {
+            (void)native_code_error(status, phase_, error_);
+        } catch (...) {
+            // The direct caller observes the same status and handles it there.
+        }
     }
 };
 

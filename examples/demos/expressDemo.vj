@@ -22,6 +22,7 @@ import string from "std/string";
 /// Home page handler.
 async func handleHome(_request: Request, _parameters: [PathParameter]) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "text/html; charset=utf-8" }],
         body: "<h1>Welcome to VJ HTTP!</h1><p>A typed asynchronous web framework</p>",
@@ -31,6 +32,7 @@ async func handleHome(_request: Request, _parameters: [PathParameter]) -> Respon
 /// API endpoint - list users
 async func handleApiUsers(_request: Request, _parameters: [PathParameter]) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: "[{\"id\": 1, \"name\": \"Alice\"}, {\"id\": 2, \"name\": \"Bob\"}]",
@@ -50,6 +52,7 @@ async func handleUser(_request: Request, parameters: [PathParameter]) -> Respons
     response = string.concat(response, userId);
     response = string.concat(response, "\"}");
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: response,

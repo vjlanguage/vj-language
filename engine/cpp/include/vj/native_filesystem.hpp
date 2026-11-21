@@ -2,7 +2,10 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <span>
 #include <string>
@@ -17,7 +20,7 @@
 namespace vj::engine::cpp {
 enum class NativeFilesystemOperation {
     AbsolutePath, Canonicalize, Exists, Metadata, IsFile, IsDirectory,
-    CreateDirectory, WriteBytes, WriteBytesNew, RemoveFile, CommitFile
+    CreateDirectory, WriteBytes, WriteBytesNew, RemoveFile, CommitFile, ReadText, HttpsTransfer, WritePrivateBytes, TryLock, Unlock
 };
 struct NativeFileMetadata {
     bool is_file, is_directory;
@@ -43,16 +46,29 @@ inline NativeFilesystemResult native_filesystem_call(NativeFilesystemOperation o
 #if defined(__unix__) || defined(__APPLE__)
     const auto native = path.string();
     const auto os_error = [](int code) { return std::error_code(code, std::generic_category()); };
-    if (operation == O::WriteBytes || operation == O::WriteBytesNew) {
-        int fd;
+    if (operation == O::WriteBytes || operation == O::WriteBytesNew || operation == O::WritePrivateBytes) {
         const bool exclusive = operation == O::WriteBytesNew;
-        do { fd = ::open(native.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC |
-            (exclusive ? O_EXCL : O_TRUNC), 0666); } while (fd < 0 && errno == EINTR);
+        const bool private_replace = operation == O::WritePrivateBytes;
+        struct TemporaryPath {
+            std::string name;
+            ~TemporaryPath() { if (!name.empty()) ::unlink(name.c_str()); }
+        } temporary;
+        int fd;
+        if (private_replace) {
+            std::string pattern = native + ".XXXXXX";
+            fd = ::mkstemp(pattern.data());
+            if (fd >= 0) temporary.name = std::move(pattern);
+        } else {
+            do { fd = ::open(native.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC |
+                (exclusive ? O_EXCL : O_TRUNC), 0666); } while (fd < 0 && errno == EINTR);
+        }
         if (fd < 0) {
             if (exclusive && errno == EEXIST) return false;
             return os_error(errno);
         }
         struct Descriptor { int fd; ~Descriptor() { if (fd >= 0) ::close(fd); } } owner{fd};
+        if (private_replace && (::fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 || ::fchmod(fd, 0600) < 0))
+            return os_error(errno);
         std::size_t offset = 0;
         while (offset < contents.size()) {
             const auto count = std::min(contents.size() - offset,
@@ -64,6 +80,10 @@ inline NativeFilesystemResult native_filesystem_call(NativeFilesystemOperation o
         }
         owner.fd = -1;
         if (::close(fd) < 0) return os_error(errno);
+        if (private_replace) {
+            if (::rename(temporary.name.c_str(), native.c_str()) < 0) return os_error(errno);
+            temporary.name.clear();
+        }
         return true;
     }
     struct stat status{};
@@ -79,11 +99,22 @@ inline NativeFilesystemResult native_filesystem_call(NativeFilesystemOperation o
     }
     if (queried < 0) {
         const auto failure = errno;
-        if ((failure == ENOENT || failure == ENOTDIR) && operation != O::Metadata)
+        if ((failure == ENOENT || failure == ENOTDIR) && operation != O::Metadata && operation != O::ReadText)
             return operation == O::RemoveFile;
         return os_error(failure);
     }
     switch (operation) {
+    case O::ReadText: {
+        if (!S_ISREG(status.st_mode)) return std::make_error_code(std::errc::invalid_argument);
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        const auto length = file.tellg();
+        if (length < 0 || static_cast<std::uintmax_t>(length) > std::string{}.max_size())
+            return std::make_error_code(std::errc::io_error);
+        std::string data(static_cast<std::size_t>(length), '\0');
+        if (!file.seekg(0) || !file.read(data.data(), static_cast<std::streamsize>(data.size())))
+            return std::make_error_code(std::errc::io_error);
+        return data;
+    }
     case O::Exists: return true;
     case O::IsFile: return bool(S_ISREG(status.st_mode));
     case O::IsDirectory: return bool(S_ISDIR(status.st_mode));

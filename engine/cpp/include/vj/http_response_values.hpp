@@ -15,8 +15,9 @@ public:
     static std::optional<HttpResponseValues> bind_checked(std::uint32_t response_node, std::uint32_t header_node,
         const CheckedTypeGraph& graph, const CheckedAggregateLayouts& layouts,
         const ValueStore& values, std::string& error) {
-        auto response = CheckedHostRecordBinding<3>::bind_node(response_node, graph, layouts, values,
-            {"status", "headers", "body"}, {IR_TYPE_I64, IR_TYPE_ARRAY, IR_TYPE_STRING}, error);
+        auto response = CheckedHostRecordBinding<5>::bind_node(response_node, graph, layouts, values,
+            {"status", "headers", "body", "filePath", "removeFileAfterOpen"},
+            {IR_TYPE_I64, IR_TYPE_ARRAY, IR_TYPE_STRING, IR_TYPE_STRING, IR_TYPE_I1}, error);
         if (!response) return std::nullopt;
         auto header = CheckedHostRecordBinding<2>::bind_node(header_node, graph, layouts, values,
             {"name", "value"}, {IR_TYPE_STRING, IR_TYPE_STRING}, error);
@@ -27,8 +28,9 @@ public:
     static std::optional<HttpResponseValues> bind_prepared(std::uint32_t response_node, std::uint32_t header_node,
         const CheckedTypeGraph& graph, const SessionAggregateLayouts& owner,
         const SessionAggregateLayouts::Prepared& layouts, std::string& error) {
-        auto response = CheckedHostRecordBinding<3>::bind_prepared_node(response_node, graph, owner, layouts,
-            {"status", "headers", "body"}, {IR_TYPE_I64, IR_TYPE_ARRAY, IR_TYPE_STRING}, error);
+        auto response = CheckedHostRecordBinding<5>::bind_prepared_node(response_node, graph, owner, layouts,
+            {"status", "headers", "body", "filePath", "removeFileAfterOpen"},
+            {IR_TYPE_I64, IR_TYPE_ARRAY, IR_TYPE_STRING, IR_TYPE_STRING, IR_TYPE_I1}, error);
         if (!response) return std::nullopt;
         auto header = CheckedHostRecordBinding<2>::bind_prepared_node(header_node, graph, owner, layouts,
             {"name", "value"}, {IR_TYPE_STRING, IR_TYPE_STRING}, error);
@@ -84,7 +86,9 @@ public:
             const auto status = values.inspect_record_field(response, response_layout_, response_fields_[0], error);
             const auto headers = values.inspect_record_field(response, response_layout_, response_fields_[1], error);
             const auto body = values.inspect_record_field(response, response_layout_, response_fields_[2], error);
-            if (!status || !headers || !body) return std::nullopt;
+            const auto file = values.inspect_record_field(response, response_layout_, response_fields_[3], error);
+            const auto remove = values.inspect_record_field(response, response_layout_, response_fields_[4], error);
+            if (!status || !headers || !body || !file || !remove) return std::nullopt;
             const auto number = std::bit_cast<std::int64_t>(status->payload);
             if (status->tag != VJ_VALUE_INT || number < 200 || number > 599) {
                 error = "HTTP response final status is outside 200..599";
@@ -96,10 +100,13 @@ public:
             }
             const auto text = values.string_view(*body, error);
             const auto count = values.array_length(*headers, error);
-            if (!text || !count) return std::nullopt;
+            const auto path = values.string_view(*file, error);
+            if (!text || !path || !count) return std::nullopt;
             HttpTransportResponse output;
             output.status = static_cast<unsigned>(number);
             output.body.assign(*text);
+            output.file_path.assign(*path);
+            output.remove_file_after_open = remove->payload != 0;
             output.headers.reserve(*count);
             for (std::size_t i = 0; i < *count; ++i) {
                 const auto header = values.inspect_array_element(*headers, i, error);
@@ -121,7 +128,7 @@ public:
 private:
     template<class Lookup>
     static std::optional<HttpResponseValues> bind_metadata(std::uint32_t response_node, std::uint32_t header_node,
-        const CheckedTypeGraph& graph, const CheckedHostRecordBinding<3>& response,
+        const CheckedTypeGraph& graph, const CheckedHostRecordBinding<5>& response,
         const CheckedHostRecordBinding<2>& header, std::uint32_t owner, Lookup lookup, std::string& error) {
         const auto nodes = graph.nodes();
         const auto headers = nodes[response_node].children[response.fields[1]];
@@ -141,7 +148,7 @@ private:
         return result;
     }
     std::uint32_t owner_ = 0, response_layout_ = 0, header_layout_ = 0, headers_layout_ = 0;
-    std::array<std::size_t, 3> response_fields_{};
+    std::array<std::size_t, 5> response_fields_{};
     std::array<std::size_t, 2> header_fields_{};
 };
 }

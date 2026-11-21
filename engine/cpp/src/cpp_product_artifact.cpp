@@ -3,20 +3,141 @@
 #include "vj/checked_optimized_generation.hpp"
 #include "vj/component_baseline_code.hpp"
 #include "vj/cpp_product_runner.h"
+#include "vj/standalone_program.hpp"
+#include <filesystem>
 #include "cpp_product_diagnostics.hpp"
 #include <exception>
 #include <new>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#endif
 
 using vj::engine::cpp::product_detail::set_error;
 using vj::engine::cpp::product_detail::StartupPhaseTimer;
 
 namespace {
 
+#ifdef __APPLE__
+bool codesign(char* const arguments[]) {
+    pid_t child{};
+    if (::posix_spawn(&child, "/usr/bin/codesign", nullptr, nullptr, arguments, *_NSGetEnviron()) != 0)
+        return false;
+    int status = 0;
+    pid_t waited;
+    do { waited = ::waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+    return waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+bool sign_executable(const char* path, const char* output, std::string& error) {
+    auto stage = std::filesystem::absolute(path).string();
+    auto identifier = std::filesystem::path(output).filename().string();
+    char command[] = "codesign";
+    char force[] = "--force";
+    char sign[] = "--sign";
+    char adhoc[] = "-";
+    char identifier_option[] = "--identifier";
+    char verify[] = "--verify";
+    char strict[] = "--strict";
+    char* sign_args[]{command, force, sign, adhoc, identifier_option, identifier.data(), stage.data(), nullptr};
+    char* verify_args[]{command, verify, strict, stage.data(), nullptr};
+    if (!codesign(sign_args) || !codesign(verify_args)) {
+        error = "cannot sign and verify the standalone Mach-O executable";
+        return false;
+    }
+    return true;
+}
+
+bool embed_macho(std::vector<std::uint8_t>& image, std::span<const std::uint8_t> payload, std::string& error) {
+    auto layout = vj::standalone::macho_layout(image);
+    if (!layout) {
+        error = "standalone template must be a thin Mach-O executable";
+        return false;
+    }
+    auto& [symbols, signature, linkedit, symbols_offset, signature_offset, linkedit_offset] = *layout;
+    const std::uint64_t strings_end = static_cast<std::uint64_t>(symbols.stroff) + symbols.strsize;
+    const std::uint64_t insertion = signature_offset ? signature.dataoff : image.size();
+    // Preserve all existing symbol indexes and LINKEDIT offsets. Extend the
+    // string table's tail and relocate only the old signature before signing.
+    if (strings_end > insertion || insertion > image.size() || insertion - strings_end >= 16 ||
+        linkedit.fileoff > symbols.stroff ||
+        linkedit.filesize != image.size() - linkedit.fileoff ||
+        (signature_offset && signature.datasize != image.size() - insertion) ||
+        !std::all_of(image.begin() + static_cast<std::ptrdiff_t>(strings_end),
+            image.begin() + static_cast<std::ptrdiff_t>(insertion),
+            [](std::uint8_t byte) { return byte == 0; })) {
+        error = "unsupported standalone Mach-O link-edit layout";
+        return false;
+    }
+    const auto padding = (16 - (insertion + payload.size() + vj::standalone::footer_size) % 16) % 16;
+    const auto growth = padding + payload.size() + vj::standalone::footer_size;
+    if (insertion + growth > UINT32_MAX) {
+        error = "standalone Mach-O link-edit data exceeds format limits";
+        return false;
+    }
+    std::vector<std::uint8_t> body(padding);
+    vj::standalone::append(body, payload);
+    image.insert(image.begin() + static_cast<std::ptrdiff_t>(insertion), body.begin(), body.end());
+    symbols.strsize = static_cast<std::uint32_t>(insertion + growth - symbols.stroff);
+    if (signature_offset) {
+        signature.dataoff += static_cast<std::uint32_t>(growth);
+        std::memcpy(image.data() + signature_offset, &signature, sizeof(signature));
+    }
+    linkedit.filesize += growth;
+    const auto header = vj::standalone::macho_command<mach_header_64>(image, 0);
+    const std::uint64_t page = header.cputype == CPU_TYPE_ARM64 ? 16384 : 4096;
+    linkedit.vmsize = (linkedit.filesize + page - 1) & ~(page - 1);
+    std::memcpy(image.data() + symbols_offset, &symbols, sizeof(symbols));
+    std::memcpy(image.data() + linkedit_offset, &linkedit, sizeof(linkedit));
+    return true;
+}
+#endif
+
+#if defined(__linux__) || defined(__APPLE__)
+bool write_executable(const char* executable_path, const char* output_path,
+    std::span<const std::uint8_t> payload, const vj::engine::cpp::CheckedProgramArtifact::Digest& producer,
+    bool aot, std::string& error) {
+    const std::filesystem::path compiler(executable_path);
+    const auto runner = aot ? compiler : compiler.parent_path() / "vj-run";
+    std::error_code equivalent_error;
+    if (std::filesystem::equivalent(runner, output_path, equivalent_error) ||
+        std::filesystem::equivalent(compiler, output_path, equivalent_error)) {
+        error = "standalone output would overwrite the compiler or runner";
+        return false;
+    }
+    std::ifstream input(runner, std::ios::binary | std::ios::ate);
+    const auto size = input.tellg();
+    if (size <= 0) {
+        error = "cannot read standalone runner template; build vj and vj-run together";
+        return false;
+    }
+    std::vector<std::uint8_t> image(static_cast<std::size_t>(size));
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(image.data()), image.size())) {
+        error = "cannot read standalone executable template";
+        return false;
+    }
+    if (!aot && std::search(image.begin(), image.end(), producer.begin(), producer.end()) == image.end()) {
+        error = "vj-run template is incompatible with this vj build";
+        return false;
+    }
+#ifdef __APPLE__
+    return embed_macho(image, payload, error) &&
+        vj::engine::cpp::write_checked_artifact_file(output_path, image, error, true, sign_executable);
+#else
+    vj::standalone::append(image, payload);
+    return vj::engine::cpp::write_checked_artifact_file(output_path, image, error, true);
+#endif
+}
+#endif
+
 bool write_component_artifact(
     const vj::engine::cpp::CheckedComponentProgram& component,
     const char* entry_source_path, const char* executable_path,
     const char* output_path, char* error_buffer, std::size_t error_buffer_size,
-    bool aot_package, const vj::engine::cpp::ComponentNativeImage* native_image) {
+    bool aot_package, const vj::engine::cpp::ComponentNativeImage* native_image,
+    bool executable = false) {
     using namespace vj::engine::cpp;
     std::string error;
     CheckedProgramArtifact::Digest producer{};
@@ -25,7 +146,13 @@ bool write_component_artifact(
     }
     auto bytes = CheckedProgramArtifact::encode(component, entry_source_path, producer, {}, error,
         aot_package, native_image);
-    const bool written = bytes && write_checked_artifact_file(output_path, *bytes, error);
+    const bool written = bytes && (executable
+#if defined(__linux__) || defined(__APPLE__)
+        ? write_executable(executable_path, output_path, *bytes, producer, aot_package, error)
+#else
+        ? (error = "standalone executable emission requires a Linux or macOS build", false)
+#endif
+        : write_checked_artifact_file(output_path, *bytes, error));
     set_error(error_buffer, error_buffer_size, written ? std::string_view{} : error);
     return written;
 }
@@ -69,7 +196,7 @@ bool vj_cpp_product_write_artifact(
     const vj::engine::cpp::CheckedSourceProgram& program,
     const char* entry_source_path, const char* executable_path,
     const char* output_path, char* error_buffer, std::size_t error_buffer_size,
-    bool aot_package) try {
+    bool aot_package, bool executable) try {
     using namespace vj::engine::cpp;
     std::string error;
     std::shared_ptr<const CheckedSourceProgram> borrowed(
@@ -97,7 +224,7 @@ bool vj_cpp_product_write_artifact(
             set_error(error_buffer, error_buffer_size, error); return false;
         }
         return write_component_artifact(*optimized, entry_source_path, executable_path, output_path,
-            error_buffer, error_buffer_size, true, &*native_image);
+            error_buffer, error_buffer_size, true, &*native_image, executable);
     }
     // Capture the original checked owners before any optimization changes
     // instruction placement. The new complete-unit publication owns all data
@@ -112,7 +239,7 @@ bool vj_cpp_product_write_artifact(
     // persist a complete native catalog; carrying one in every ordinary
     // artifact would bypass the same cold-start contract as source `run`.
     return write_component_artifact(*component, entry_source_path, executable_path, output_path,
-        error_buffer, error_buffer_size, false, nullptr);
+        error_buffer, error_buffer_size, false, nullptr, executable);
 } catch (const std::bad_alloc&) {
     set_error(error_buffer, error_buffer_size, "C++ artifact publication allocation failed"); return false;
 } catch (const std::exception& exception) {
@@ -190,7 +317,8 @@ std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> vj_cpp_product_r
     VjCppStartupTraceEventFn startup_trace_event, void* startup_trace_context,
     bool* aot_package,
     std::shared_ptr<const vj::engine::cpp::ComponentNativeImage>* native_image,
-    const std::array<std::uint8_t, 32>* trusted_artifact_digest) try {
+    const std::array<std::uint8_t, 32>* trusted_artifact_digest,
+    std::span<const std::uint8_t> embedded_program) try {
     using namespace vj::engine::cpp;
     entry_source_path.clear();
     if (aot_package) *aot_package = false;
@@ -200,21 +328,13 @@ std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> vj_cpp_product_r
     if (!checked_artifact_producer_identity(executable_path, producer, error)) {
         set_error(error_buffer, error_buffer_size, error); return {};
     }
-    auto loaded = read_checked_artifact_file(input_path, producer, {}, error,
-        startup_trace_event, startup_trace_context, trusted_artifact_digest);
-    if (!loaded) { set_error(error_buffer, error_buffer_size, error); return {}; }
-    entry_source_path = std::move(loaded->entry_source_path);
-    if (aot_package) *aot_package = loaded->aot_package;
-    if (native_image) *native_image = std::move(loaded->native_image);
-    set_error(error_buffer, error_buffer_size, {});
-    return std::move(loaded->component);
+    return vj_cpp_product_read_paired_artifact(input_path, producer, entry_source_path,
+        error_buffer, error_buffer_size, startup_trace_event, startup_trace_context,
+        aot_package, native_image, trusted_artifact_digest, embedded_program);
 } catch (const std::bad_alloc&) {
-    entry_source_path.clear();
     set_error(error_buffer, error_buffer_size, "C++ artifact admission allocation failed"); return {};
 } catch (const std::exception& exception) {
-    entry_source_path.clear();
     set_error(error_buffer, error_buffer_size, exception.what()); return {};
 } catch (...) {
-    entry_source_path.clear();
     set_error(error_buffer, error_buffer_size, "unexpected C++ artifact admission exception"); return {};
 }

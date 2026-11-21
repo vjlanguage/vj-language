@@ -230,14 +230,10 @@ private:
     // Old admitted frames can send late checked-resume heat directly to the
     // newest live generation without pinning intermediate generations.
     mutable std::shared_ptr<AsyncContinuationFeedbackLineage> async_feedback_lineage_;
-    // Monotonic publication epoch used by resumable cursors to refresh tier
-    // selection only when an immutable artifact or generation state changes.
+    // Catalog-wide changes invalidate all cursors. Function publication and
+    // optimized feedback only invalidate cursors selecting that function.
     mutable std::atomic<std::uint64_t> publication_epoch_{1};
-    // Feedback epoch is independent from artifact publication. A long-lived
-    // checked activation can cross the optimized threshold after JIT has
-    // already published; cursors must observe that durable heat transition
-    // without re-running promotion checks at every scheduler boundary.
-    mutable std::atomic<std::uint64_t> feedback_epoch_{1};
+    std::shared_ptr<std::atomic<std::uint64_t>[]> function_tier_epochs_;
     mutable std::atomic<bool> traces_prepared_{false};
     // Compiler work is deliberately single-filed. Two concurrent native
     // compilations can saturate the host while a product request is still
@@ -296,6 +292,9 @@ private:
         jit_tasks_.resize(invocation_count_);
         jit_attempt_plans_.resize(invocation_count_);
         if (invocation_count_) {
+            function_tier_epochs_ = std::allocate_shared<std::atomic<std::uint64_t>[]>(
+                ComponentCandidateAllocator<std::atomic<std::uint64_t>>{program_->candidate_memory_owner()},
+                invocation_count_);
             trace_dispatch_ = std::allocate_shared<std::atomic<const ComponentTracePlan*>[]>(ComponentCandidateAllocator<std::atomic<const ComponentTracePlan*>>{program_->candidate_memory_owner()}, invocation_count_);
             invocations_ = std::allocate_shared<std::atomic<std::uint32_t>[]>(ComponentCandidateAllocator<std::atomic<std::uint32_t>>{program_->candidate_memory_owner()}, invocation_count_);
             work_remainders_ = std::allocate_shared<std::atomic<std::uint32_t>[]>(ComponentCandidateAllocator<std::atomic<std::uint32_t>>{program_->candidate_memory_owner()}, invocation_count_);
@@ -343,7 +342,13 @@ private:
     }
 
     void report(const char* phase, double duration_ms = 0.0) const noexcept {
-        if (trace_ && phase) trace_(trace_context_, phase, duration_ms);
+        if (!trace_ || !phase) return;
+        try {
+            trace_(trace_context_, phase, duration_ms);
+        } catch (...) {
+            // Tier tracing is advisory; a failing sink must not terminate a
+            // compiler worker or replace the checked execution fallback.
+        }
     }
     void report_function(const char* phase, std::uint32_t function) const noexcept {
         if (!trace_ || !phase) return;
@@ -641,8 +646,8 @@ public:
     std::uint64_t publication_epoch() const noexcept {
         return publication_epoch_.load(std::memory_order_acquire);
     }
-    std::uint64_t feedback_epoch() const noexcept {
-        return feedback_epoch_.load(std::memory_order_acquire);
+    std::uint64_t function_tier_epoch(std::uint32_t function) const noexcept {
+        return function_tier_epochs_[function].load(std::memory_order_acquire);
     }
     ComponentExecutionTiers(const ComponentExecutionTiers&) = delete;
     ComponentExecutionTiers& operator=(const ComponentExecutionTiers&) = delete;
@@ -719,17 +724,42 @@ public:
 
     const std::shared_ptr<const CheckedComponentProgram>& program() const noexcept { return program_; }
     std::uint64_t diagnostic_owner_id() const noexcept { return diagnostic_owner_id_; }
-    // Candidate generations retain the same checked function binding order.
-    // Preserve only async-resume heat; traces are always rebuilt from the
-    // candidate's own checked program and plans.
-    bool inherit_async_continuation_feedback(const ComponentExecutionTiers& previous,
+    // Candidate generations retain the exact checked function identities but
+    // own their compiled artifacts and publication state. Carry logical heat
+    // so a replacement owner does not relearn hot functions from zero; traces,
+    // JIT plans, pending jobs, and code pointers remain candidate-local.
+    bool inherit_generation_feedback(const ComponentExecutionTiers& previous,
         const CheckedOptimizedGeneration::ClosureMap& map) const noexcept {
         if (map.original() != previous.program_.get() || map.candidate() != program_.get() ||
-            invocation_count_ != previous.invocation_count_ || !trace_async_continuations_ ||
-            !previous.trace_async_continuations_)
+            invocation_count_ != previous.invocation_count_ || aot_package_ != previous.aot_package_ ||
+            !trace_async_continuations_ || !previous.trace_async_continuations_ ||
+            !invocations_ || !previous.invocations_ || !work_remainders_ || !previous.work_remainders_ ||
+            !trace_backedges_ || !previous.trace_backedges_)
             return false;
         if (!map.current()) return false;
         for (std::size_t function = 0; function < invocation_count_; ++function) {
+            const auto& previous_binding = previous.program_->functions()[function];
+            const auto& candidate_binding = program_->functions()[function];
+            if (!previous_binding.owner || !candidate_binding.owner ||
+                *previous_binding.owner != *candidate_binding.owner ||
+                !previous_binding.certificate || !candidate_binding.certificate ||
+                previous_binding.signature != candidate_binding.signature ||
+                previous_binding.completion != candidate_binding.completion ||
+                previous_binding.certificate->asynchronous != candidate_binding.certificate->asynchronous ||
+                static_cast<bool>(previous_binding.closure_code) !=
+                    static_cast<bool>(candidate_binding.closure_code))
+                return false;
+
+            invocations_[function].store(
+                previous.invocations_[function].load(std::memory_order_relaxed),
+                std::memory_order_relaxed);
+            work_remainders_[function].store(
+                previous.work_remainders_[function].load(std::memory_order_relaxed),
+                std::memory_order_relaxed);
+            trace_backedges_[function].store(
+                previous.trace_backedges_[function].load(std::memory_order_relaxed),
+                std::memory_order_relaxed);
+
             const auto observations = previous.trace_async_continuations_[function].load(
                 std::memory_order_relaxed);
             if (observations != 0)
@@ -929,8 +959,9 @@ public:
             // Synchronous JIT preparation publishes the immutable catalog
             // shared by the later optimizing tier, but optimized execution
             // remains feedback-gated by optimized_promotion_threshold.
-            if (!aot_package_ &&
-                !native_optimized_dispatch_.load(std::memory_order_acquire)) {
+            const bool installs_optimized_catalog = !aot_package_ &&
+                !native_optimized_dispatch_.load(std::memory_order_acquire);
+            if (installs_optimized_catalog) {
                 native_optimized_owner_.store(catalog, std::memory_order_release);
                 native_optimized_dispatch_.store(catalog, std::memory_order_release);
                 report("cpp.component-tier.native-optimized-published");
@@ -938,7 +969,9 @@ public:
             }
             jit_published_plans_[function].store(version_plan, std::memory_order_release);
             jit_published_[function].store(true, std::memory_order_release);
-            publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
+            function_tier_epochs_[function].fetch_add(1, std::memory_order_acq_rel);
+            if (installs_optimized_catalog)
+                publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
             report("cpp.component-tier.jit-published");
             report_function("cpp.component-tier.jit-published", function);
         } catch (const std::exception& exception) {
@@ -1090,6 +1123,8 @@ public:
                         const auto elapsed = std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - compile_started).count();
                         report("cpp.component-tier.jit-compile-duration", elapsed);
+                        const bool changes_optimized_catalog = !aot_package_ &&
+                            native_optimized_dispatch_.load(std::memory_order_acquire) != catalog;
                         if (!aot_package_) {
                             native_optimized_owner_.store(catalog, std::memory_order_release);
                             native_optimized_dispatch_.store(catalog, std::memory_order_release);
@@ -1098,7 +1133,9 @@ public:
                         }
                         jit_published_plans_[function].store(version_plan, std::memory_order_release);
                         jit_published_[function].store(true, std::memory_order_release);
-                        publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
+                        function_tier_epochs_[function].fetch_add(1, std::memory_order_acq_rel);
+                        if (changes_optimized_catalog)
+                            publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
                         const auto published_at = std::chrono::steady_clock::now();
                         const auto schedule_to_published = std::chrono::duration<double, std::milli>(
                             published_at - queued_at).count();
@@ -1205,7 +1242,7 @@ public:
             const auto* published_trace = trace.get();
             retained_traces_.push_back(std::move(trace));
             trace_dispatch_[function].store(published_trace, std::memory_order_release);
-            publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
+            function_tier_epochs_[function].fetch_add(1, std::memory_order_acq_rel);
             report("cpp.component-tier.trace-published");
             report_function("cpp.component-tier.trace-published", function);
             return true;
@@ -1442,17 +1479,25 @@ public:
                     const auto started = std::chrono::steady_clock::now();
                     std::string build_error;
                     ComponentTracePlan::BuildStatus status;
+                    ComponentTracePlan::RegionDiagnostic region_diagnostic;
                     auto plan = ComponentTracePlan::build(
                         program_, function, build_error, &status, minimum_region_instructions,
-                        hot_async_resume ? &*hot_async_resume : nullptr);
+                        hot_async_resume ? &*hot_async_resume : nullptr,
+                        trace_ ? &region_diagnostic : nullptr);
                     report("cpp.component-trace.plan-built",
                            std::chrono::duration<double, std::milli>(
                                std::chrono::steady_clock::now() - started).count());
                     if (!plan) {
                         report_function(ComponentTracePlan::rejection_phase(status), function);
                         report_trace_build_rejection(status);
-                        if (status == ComponentTracePlan::BuildStatus::NoRegion)
+                        if (status == ComponentTracePlan::BuildStatus::NoRegion) {
+                            report_threshold_value("cpp.component-tier.trace-longest-safe-run",
+                                region_diagnostic.longest_safe_run);
+                            if (hot_async_resume)
+                                report_threshold_value("cpp.component-tier.trace-longest-resume-run",
+                                    region_diagnostic.longest_resume_run);
                             outcome = BackgroundResult::NoRegion;
+                        }
                     }
                     const bool admitted=plan && prepare_native_baseline(build_error);
                     if(plan && !admitted)report_function("cpp.component-tier.trace-baseline-unavailable",function);
@@ -1473,7 +1518,7 @@ public:
                         const auto* published_trace = plan.get();
                         retained_traces_.push_back(std::move(plan));
                         trace_dispatch_[function].store(published_trace, std::memory_order_release);
-                        publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
+                        function_tier_epochs_[function].fetch_add(1, std::memory_order_acq_rel);
                         report("cpp.component-tier.trace-published", elapsed);
                         report_function("cpp.component-tier.trace-published", function);
                         compile_published = true;
@@ -1646,8 +1691,10 @@ public:
     void enable_native_promotion() const noexcept {
         std::lock_guard publication_lock(publication_mutex_);
         if (retired_.load(std::memory_order_acquire)) return;
-        if (!promotion_enabled_.exchange(true, std::memory_order_acq_rel))
+        if (!promotion_enabled_.exchange(true, std::memory_order_acq_rel)) {
+            publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
             report("cpp.component-tier.promotion-enabled");
+        }
     }
 
     void prepare_traces() const noexcept {
@@ -1731,7 +1778,7 @@ private:
             report("cpp.component-tier.optimized-feedback-threshold");
             report_function("cpp.component-tier.optimized-feedback-threshold", function);
             if(!aot_package_)optimized_generation_hot_.store(true,std::memory_order_release);
-            feedback_epoch_.fetch_add(1, std::memory_order_acq_rel);
+            function_tier_epochs_[function].fetch_add(1, std::memory_order_acq_rel);
         }
         return previous;
     }

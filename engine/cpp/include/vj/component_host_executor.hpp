@@ -15,6 +15,7 @@
 #include "vj/native_filesystem.hpp"
 #include "vj/crypto_primitives.hpp"
 #include "vj/crypto_host.hpp"
+#include "vj/crypto_scalar_host.hpp"
 #include "vj/crypto_uuid.hpp"
 #include "vj/http_rate_limit.hpp"
 #include "vj/http_route_index_values.hpp"
@@ -71,6 +72,7 @@ class ComponentHostExecutor final : public ComponentInlineHost {
     std::unique_ptr<ComponentJson> json_;
     std::shared_ptr<ComponentTaskStore> tasks_;
     std::unique_ptr<ComponentFilesystemService> filesystem_;
+    std::unique_ptr<ComponentFilesystemService> https_;
     std::shared_ptr<NativeHostWake> wake_=std::make_shared<NativeHostWake>();
     std::unique_ptr<ComponentDatabaseService> database_;
     std::unique_ptr<ComponentBcryptService> bcrypt_;
@@ -161,10 +163,12 @@ public:
     bool cancel_scope(const ComponentTaskStore::Scope& scope, std::string& error) override {
         error.clear();
         if (!idle(error)) return false;
-        return !filesystem_ || filesystem_->cancel_scope(scope, error);
+        return (!filesystem_ || filesystem_->cancel_scope(scope, error)) &&
+            (!https_ || https_->cancel_scope(scope, error));
     }
     void retire_scope(const ComponentTaskStore::Scope& scope) noexcept override {
         if (filesystem_) filesystem_->retire_scope(scope);
+        if (https_) https_->retire_scope(scope);
     }
     ComponentInlineHostResult try_execute_inline(
         std::uint32_t function, const VjCppScalarCfgInstruction& instruction,
@@ -255,6 +259,7 @@ public:
             (identity == VJCompilerHostIdentity::CryptoVerifyEd25519 ||
              identity == VJCompilerHostIdentity::CryptoUuid ||
              identity == VJCompilerHostIdentity::CryptoSignEd25519 ||
+             identity == VJCompilerHostIdentity::CryptoHmacSha256 ||
              identity == VJCompilerHostIdentity::CryptoSha256Hex ||
              identity == VJCompilerHostIdentity::CryptoRandomToken ||
              identity == VJCompilerHostIdentity::CryptoBase64UrlEncode ||
@@ -312,21 +317,26 @@ public:
             host_module == vj_crypto_host_module &&
             identity == VJCompilerHostIdentity::CryptoBcryptVerify;
         const bool filesystem_submit = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
-            host_module == vj_fs_async_host_module &&
+            ((host_module == vj_fs_async_host_module &&
             (identity == VJCompilerHostIdentity::FsExistsAsync ||
              identity == VJCompilerHostIdentity::FsIsFileAsync ||
              identity == VJCompilerHostIdentity::FsIsDirectoryAsync ||
              identity == VJCompilerHostIdentity::FsCreateDirectoryAsync ||
              identity == VJCompilerHostIdentity::FsWriteBytesAsync ||
+             identity == VJCompilerHostIdentity::FsWritePrivateBytesAsync ||
              identity == VJCompilerHostIdentity::FsWriteBytesNewAsync ||
              identity == VJCompilerHostIdentity::FsRemoveFileAsync ||
-             identity == VJCompilerHostIdentity::FsCommitFileAsync);
+             identity == VJCompilerHostIdentity::FsTryLockAsync ||
+             identity == VJCompilerHostIdentity::FsUnlockAsync ||
+             identity == VJCompilerHostIdentity::FsCommitFileAsync)) ||
+             (host_module == vj_https_host_module && identity == VJCompilerHostIdentity::HttpsTransfer));
         if (!filesystem && !clock && !scalar_string && !bounded_string && !inline_bytes && !scalar_integer && !scalar_crypto &&
             !json_stringify && !json_is_valid && !json_parse_value && !rate_limit && !database_query && !database_query_sync && !database_submit && !url_query && !url_decode && !route_match && !route_compile && !timer_submit && !stdout_write && !markdown_render && !datetime_format && !crypto_base64_decode && !environment_get && !bcrypt_submit && !filesystem_submit)
             return ComponentInlineHostResult::Unsupported;
         if (filesystem_submit) {
-            if (!filesystem_) return ComponentInlineHostResult::Unsupported;
-            const auto available = filesystem_->admission_available(error);
+            const auto& service = host_module == vj_https_host_module ? https_ : filesystem_;
+            if (!service) return ComponentInlineHostResult::Unsupported;
+            const auto available = service->admission_available(error);
             if (!available) return ComponentInlineHostResult::Failed;
             if (!*available) { error.clear(); return ComponentInlineHostResult::Unsupported; }
             const auto publish = [&frame](std::uint32_t slot, std::span<const std::uint64_t> words, std::string& detail) {
@@ -899,14 +909,14 @@ public:
         for(auto identity:{VJCompilerHostIdentity::FsAbsolutePath,VJCompilerHostIdentity::FsCanonicalize,
                            VJCompilerHostIdentity::FsExists,VJCompilerHostIdentity::FsIsFile,
                            VJCompilerHostIdentity::FsIsDirectory,VJCompilerHostIdentity::FsCreateDirectory,
-                           VJCompilerHostIdentity::FsRemoveFile}){
+                           VJCompilerHostIdentity::FsRemoveFile,VJCompilerHostIdentity::FsReadText}){
             const auto ordinal=static_cast<unsigned>(identity);auto signature=source.host_signature({vj_fs_host_module,ordinal});if(!signature)continue;
             const auto& type=graph.nodes()[*signature];
             if(type.kind!=IR_TYPE_FUNCTION || type.children.size()!=2 ||
                 graph.nodes()[type.children[1]].kind!=IR_TYPE_STRING){
                 error="filesystem operation binding requires a String path argument";return {};
             }
-            owner->bindings_.emplace(binding_key(vj_fs_host_module, ordinal),Binding{{*graph.identity(type.children[1])},*graph.identity(type.children[0]),vj_fs_host_module,true});
+            owner->bindings_.emplace(binding_key(vj_fs_host_module, ordinal),Binding{{*graph.identity(type.children[1])},*graph.identity(type.children[0]),vj_fs_host_module,identity != VJCompilerHostIdentity::FsReadText});
         }
         for (const auto identity : {VJCompilerHostIdentity::FsMetadata,
                  VJCompilerHostIdentity::FsWriteBytes, VJCompilerHostIdentity::FsWriteBytesNew}) {
@@ -1026,12 +1036,16 @@ public:
         }
         for (auto identity : {VJCompilerHostIdentity::FsExistsAsync, VJCompilerHostIdentity::FsIsFileAsync,
                 VJCompilerHostIdentity::FsIsDirectoryAsync, VJCompilerHostIdentity::FsCreateDirectoryAsync,
-                VJCompilerHostIdentity::FsWriteBytesAsync, VJCompilerHostIdentity::FsWriteBytesNewAsync,
-                VJCompilerHostIdentity::FsRemoveFileAsync, VJCompilerHostIdentity::FsCommitFileAsync}) {
+                VJCompilerHostIdentity::FsWriteBytesAsync, VJCompilerHostIdentity::FsWritePrivateBytesAsync,
+                VJCompilerHostIdentity::FsWriteBytesNewAsync,
+                VJCompilerHostIdentity::FsRemoveFileAsync, VJCompilerHostIdentity::FsCommitFileAsync,
+                VJCompilerHostIdentity::FsTryLockAsync, VJCompilerHostIdentity::FsUnlockAsync,
+                VJCompilerHostIdentity::HttpsTransfer}) {
             const auto ordinal = static_cast<std::uint32_t>(identity);
-            const auto signature = source.host_signature({vj_fs_async_host_module, ordinal}); if (!signature) continue;
-            const auto& type = graph.nodes()[*signature];
             const auto* contract = vj_compiler_host_contract(identity);
+            const auto module = contract->module;
+            const auto signature = source.host_signature({module, ordinal}); if (!signature) continue;
+            const auto& type = graph.nodes()[*signature];
             if (!owner->tasks_ || !owner->tasks_->belongs_to(*owner->program_->shapes(), *owner->references_) ||
                 type.kind != IR_TYPE_FUNCTION || type.children.size() != contract->arity + 1 ||
                 graph.nodes()[type.children[0]].kind != IR_TYPE_TASK ||
@@ -1047,7 +1061,7 @@ public:
             owner->filesystem_task_word_ = result;
             std::vector<std::uint32_t> parameters;
             for (std::size_t i = 1; i < type.children.size(); ++i) parameters.push_back(*graph.identity(type.children[i]));
-            owner->bindings_.emplace(binding_key(vj_fs_async_host_module, ordinal), Binding{std::move(parameters), result, vj_fs_async_host_module, false});
+            owner->bindings_.emplace(binding_key(module, ordinal), Binding{std::move(parameters), result, module, false});
         }
         for(auto identity:{VJCompilerHostIdentity::ClockUnixSeconds,VJCompilerHostIdentity::ClockUnixMilliseconds,VJCompilerHostIdentity::ClockMonotonicMilliseconds,VJCompilerHostIdentity::ClockSleep}){
             const auto ordinal=static_cast<unsigned>(identity);auto signature=source.host_signature({vj_clock_host_module,ordinal});if(!signature)continue;
@@ -1154,13 +1168,14 @@ public:
                 Binding{{*graph.identity(type.children[1]), *graph.identity(type.children[2])}, task_word, vj_crypto_host_module, false});
         }
         for (auto identity : {VJCompilerHostIdentity::CryptoSignEd25519, VJCompilerHostIdentity::CryptoVerifyEd25519,
-                              VJCompilerHostIdentity::CryptoSha256Hex, VJCompilerHostIdentity::CryptoRandomToken,
+                              VJCompilerHostIdentity::CryptoHmacSha256, VJCompilerHostIdentity::CryptoSha256Hex, VJCompilerHostIdentity::CryptoRandomToken,
                               VJCompilerHostIdentity::CryptoBase64UrlEncode, VJCompilerHostIdentity::CryptoBase64UrlDecode}) {
             const auto ordinal = static_cast<unsigned>(identity);
             const auto signature = source.host_signature({vj_crypto_host_module, ordinal});
             if (!signature) continue;
             const auto& type = graph.nodes()[*signature];
-            const auto expected = identity == VJCompilerHostIdentity::CryptoSignEd25519 ? 3u :
+            const auto expected = (identity == VJCompilerHostIdentity::CryptoSignEd25519 ||
+                identity == VJCompilerHostIdentity::CryptoHmacSha256) ? 3u :
                 identity == VJCompilerHostIdentity::CryptoVerifyEd25519 ? 4u : 2u;
             if (type.kind != IR_TYPE_FUNCTION || type.children.size() != expected) { error = "crypto scalar host requires its exact admitted signature"; return {}; }
             std::vector<unsigned> parameters; for (std::size_t i = 1; i < type.children.size(); ++i) parameters.push_back(*graph.identity(type.children[i]));
@@ -1191,7 +1206,7 @@ public:
     }
     bool may_create_task(VjHostFunctionId function) const noexcept {
         const auto found=bindings_.find(binding_key(function.module_index, function.function_ordinal));
-        return (function.module_index==vj_fs_async_host_module || function.module_index==vj_db_host_module ||
+        return (function.module_index==vj_fs_async_host_module || function.module_index==vj_https_host_module || function.module_index==vj_db_host_module ||
             (function.module_index==vj_crypto_host_module && function.function_ordinal==static_cast<unsigned>(VJCompilerHostIdentity::CryptoBcryptVerify)) ||
             function.function_ordinal==static_cast<unsigned>(VJCompilerHostIdentity::ClockSleep)) && found!=bindings_.end();
     }
@@ -1216,12 +1231,13 @@ public:
             NativeDatabaseOperations::Clock::time_point coordinator_drain_started={},
             const HostLoop::DrainContext& drain_context={}) {
         if(!idle(error))return false;wake_->begin_drain();
-        return (!timers_ || timers_->drain(error)) && (!filesystem_ || filesystem_->drain(error)) && (!database_ || database_->drain(error,coordinator_drain_started,drain_context)) && (!bcrypt_ || bcrypt_->drain(error));
+        return (!timers_ || timers_->drain(error)) && (!filesystem_ || filesystem_->drain(error)) && (!https_ || https_->drain(error)) && (!database_ || database_->drain(error,coordinator_drain_started,drain_context)) && (!bcrypt_ || bcrypt_->drain(error));
     }
     std::optional<bool> native_pending(std::string& error) const {
         if(!idle(error))return {};auto pending=filesystem_?filesystem_->pending(error):std::optional(false);if(!pending)return {};
+        auto https_pending=https_?https_->pending(error):std::optional(false);if(!https_pending)return {};
         auto bcrypt_pending=bcrypt_?bcrypt_->pending(error):std::optional(false);if(!bcrypt_pending)return {};
-        return *pending || *bcrypt_pending || (timers_ && timers_->pending()) || (database_ && database_->pending());
+        return *pending || *https_pending || *bcrypt_pending || (timers_ && timers_->pending()) || (database_ && database_->pending());
     }
     std::optional<ComponentTimerService::Clock::time_point> deadline(std::string& error) const {
         if(!idle(error))return {};auto next=timers_?timers_->deadline():std::nullopt;
@@ -1233,7 +1249,7 @@ public:
         auto next=deadline(error);if(!error.empty())return false;wake_->wait(next);return true;
     }
     bool close_native(std::string& error) {
-        if(!idle(error) || (timers_ && !timers_->close(error)) || (filesystem_ && !filesystem_->close(error)) || (bcrypt_ && !bcrypt_->close(error)))return false;
+        if(!idle(error) || (timers_ && !timers_->close(error)) || (filesystem_ && !filesystem_->close(error)) || (https_ && !https_->close(error)) || (bcrypt_ && !bcrypt_->close(error)))return false;
         if(database_)database_->close();wake_->close();return true;
     }
     bool execute_string(const ComponentOperationPlan& plan,ComponentValueAccess& frame,std::string& error){
@@ -1615,6 +1631,20 @@ public:
             if (!value) return false;
             return publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
         }
+        if (host.module_index == vj_crypto_host_module && identity == VJCompilerHostIdentity::CryptoHmacSha256) {
+            const auto key_words = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
+            if (!error.empty() || key_words.size() != 1) return false;
+            const auto key = heap_->bytes({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), key_words[0]}, error);
+            if (!key) return false;
+            const auto message_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
+            if (!error.empty() || message_words.size() != 1) return false;
+            const auto message = heap_->bytes({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), message_words[0]}, error);
+            if (!message) return false;
+            auto tag = crypto_hmac_sha256(*key, *message);
+            const auto value = heap_->make_bytes(binding.result_word, tag, error);
+            sodium_memzero(tag.data(), tag.size());
+            return value && publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
+        }
         if (host.module_index == vj_crypto_host_module && identity == VJCompilerHostIdentity::CryptoSha256Hex) {
             const auto input = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || input.size() != 1) return false;
@@ -1779,6 +1809,7 @@ public:
             case VJCompilerHostIdentity::FsWriteBytes: operation=NativeFilesystemOperation::WriteBytes;break;
             case VJCompilerHostIdentity::FsWriteBytesNew: operation=NativeFilesystemOperation::WriteBytesNew;break;
             case VJCompilerHostIdentity::FsRemoveFile: operation=NativeFilesystemOperation::RemoveFile;break;
+            case VJCompilerHostIdentity::FsReadText: operation=NativeFilesystemOperation::ReadText;break;
             default: error="unsupported synchronous filesystem operation";return false;
             }
             const auto* cwd=current_directory(error);
@@ -2083,7 +2114,7 @@ public:
                 return publish(op.result,std::array<std::uint64_t,1>{result->payload},error);
             }
         }
-        if(host.module_index==vj_fs_async_host_module){
+        if(host.module_index==vj_fs_async_host_module || host.module_index==vj_https_host_module){
             if(!tasks_ || !filesystem_task_word_){error="job filesystem host has no admitted Task owner";return false;}
             const auto path_words=frame.read(expected_body->call_arguments[op.first_call_argument].value,error);if(!error.empty())return false;
             const auto path=heap_->string({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),path_words[0]},error);if(!path)return false;
@@ -2092,11 +2123,13 @@ public:
                 const auto data=frame.read(expected_body->call_arguments[op.first_call_argument+1].value,error);if(!error.empty())return false;
                 const auto view=heap_->bytes({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),data[0]},error);if(!view)return false;bytes=*view;
             }
-            if(!filesystem_){
-                filesystem_=ComponentFilesystemService::create(program_->shapes(),references_,roots_,tasks_,filesystem_task_word_,error);
-                if(!filesystem_ || !filesystem_->set_wakeup(wake_,error))return false;
+            auto& service = host.module_index == vj_https_host_module ? https_ : filesystem_;
+            if(!service){
+                service=ComponentFilesystemService::create(program_->shapes(),references_,roots_,tasks_,filesystem_task_word_,error);
+                if(!service || !service->set_wakeup(wake_,error))return false;
             }
-            const auto task=filesystem_->submit(identity,*path,bytes,error);if(!task)return false;
+            const auto task=service->submit(identity,*path,bytes,error,
+                identity == VJCompilerHostIdentity::HttpsTransfer ? filesystem_.get() : nullptr);if(!task)return false;
             return publish(op.result,std::array<std::uint64_t,1>{task->payload},error);
         }
         if(host.module_index==vj_db_host_module){

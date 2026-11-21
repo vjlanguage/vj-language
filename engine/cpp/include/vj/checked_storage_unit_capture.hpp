@@ -52,6 +52,10 @@ private:
         const CheckedSourceProgram& leaf, const CheckedComponentProgram& component,
         std::string& error, bool private_lowering = false, ComponentCandidateCancellation cancellation = {},
         const std::shared_ptr<ComponentCandidateMemory>& memory = {}, Phases* phases = nullptr) {
+#ifdef VJ_CHECKED_ARTIFACT_RUNNER
+        (void)component;
+        (void)private_lowering;
+#endif
         CheckedProgramTables tables;
         {
             PhaseTimer timer(phases ? &phases->table_snapshot_ms : nullptr);
@@ -82,6 +86,7 @@ private:
             }
             if (!base->deferred[i]) continue;
             auto private_body = leaf.published_private_body_result(i);
+#ifndef VJ_CHECKED_ARTIFACT_RUNNER
             if (!private_body && private_lowering) {
                 // Compiler workers have the stack required for CFG lowering.
                 // Do not synchronously submit from a compiler worker: all
@@ -107,6 +112,7 @@ private:
                 }
                 private_body = std::move(lowered);
             }
+#endif
             if (!private_body || !private_body->succeeded() || !private_body->resources.coherent()) {
                 error="canonical unit capture lacks the completed private body job";return {};
             }

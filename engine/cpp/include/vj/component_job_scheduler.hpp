@@ -1229,16 +1229,37 @@ private:
                             auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);if(!kind)return {};return Step{{},*kind};
                         }
                         site=cursor.program->direct_sites()[request.direct_site].site;
+                        CheckedOptimizedGeneration::ClosureMap::FunctionPlanFailure plan_failure;
                         const auto target_plan=slot.job->environment_candidate_map_
-                            ? slot.job->environment_candidate_map_->function_plan(*cursor.program,target_function)
+                            ? slot.job->environment_candidate_map_->function_plan(
+                                *cursor.program,target_function,&plan_failure)
                             : cursor.program->function_plan(target_function,error);
                         if(!target_plan || !target_plan->target){
-                            // Preserve the owning admission/lowering error.
-                            // The generic message is only a fallback; replacing
-                            // the real cause makes source-owner failures look
-                            // like scheduler defects and prevents root-cause
-                            // diagnosis at the boundary that rejected them.
-                            if(error.empty()) error="typed managed-call request has no admitted target";
+                            if (slot.job->environment_candidate_map_ &&
+                                plan_failure.reason!=CheckedOptimizedGeneration::ClosureMap::FunctionPlanFailureReason::None) {
+                                using FailureReason=CheckedOptimizedGeneration::ClosureMap::FunctionPlanFailureReason;
+                                if(plan_failure.reason==FailureReason::CandidateQuota){
+                                    error="typed managed-call target plan exceeds candidate quota (function="+
+                                        std::to_string(plan_failure.function)+", requested="+
+                                        std::to_string(plan_failure.requestedBytes)+", reserved="+
+                                        std::to_string(plan_failure.reservedBytes)+", limit="+
+                                        std::to_string(plan_failure.limitBytes)+")";
+                                }else if(plan_failure.reason==FailureReason::Allocation){
+                                    error="typed managed-call target plan allocation failed (function="+
+                                        std::to_string(plan_failure.function)+")";
+                                }else if(plan_failure.reason==FailureReason::Unauthorized){
+                                    error="typed managed-call target plan is not authorized by its checked generation";
+                                }else if(plan_failure.reason==FailureReason::WrongCandidate){
+                                    error="typed managed-call target plan uses a different checked generation";
+                                }else if(plan_failure.reason==FailureReason::FunctionOutOfRange){
+                                    error="typed managed-call target function is outside its checked generation";
+                                }else{
+                                    error="typed managed-call target plan materialization failed (function="+
+                                        std::to_string(plan_failure.function)+")";
+                                }
+                            }else if (error.empty()) {
+                                error="typed managed-call request has no admitted target";
+                            }
                             slot.job->frames_[current.slot_].phase=ComponentJobFrames::Phase::Failed;
                             auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);if(!kind)return {};return Step{{},*kind};
                         }
@@ -1392,11 +1413,35 @@ private:
                                 }
                             }
                             if(fusion_candidate){
+                                CheckedOptimizedGeneration::ClosureMap::FunctionPlanFailure plan_failure;
                                 const auto target_plan=slot.job->environment_candidate_map_
-                                    ? slot.job->environment_candidate_map_->function_plan(*cursor.program,target_function)
+                                    ? slot.job->environment_candidate_map_->function_plan(
+                                        *cursor.program,target_function,&plan_failure)
                                     : cursor.program->function_plan(target_function,error);
                                 if (!target_plan || !target_plan->target) {
-                                    if (error.empty()) error = "async fused target has no admitted function plan";
+                                    if(slot.job->environment_candidate_map_ && plan_failure.reason!=
+                                        CheckedOptimizedGeneration::ClosureMap::FunctionPlanFailureReason::None){
+                                        using FailureReason=CheckedOptimizedGeneration::ClosureMap::FunctionPlanFailureReason;
+                                        if(plan_failure.reason==FailureReason::CandidateQuota){
+                                            error="async fused target plan exceeds candidate quota (function="+
+                                                std::to_string(plan_failure.function)+", requested="+
+                                                std::to_string(plan_failure.requestedBytes)+", reserved="+
+                                                std::to_string(plan_failure.reservedBytes)+", limit="+
+                                                std::to_string(plan_failure.limitBytes)+")";
+                                        }else if(plan_failure.reason==FailureReason::Allocation){
+                                            error="async fused target plan allocation failed (function="+
+                                                std::to_string(plan_failure.function)+")";
+                                        }else if(plan_failure.reason==FailureReason::Unauthorized){
+                                            error="async fused target plan is not authorized by its checked generation";
+                                        }else if(plan_failure.reason==FailureReason::WrongCandidate){
+                                            error="async fused target plan uses a different checked generation";
+                                        }else if(plan_failure.reason==FailureReason::FunctionOutOfRange){
+                                            error="async fused target plan function is outside its checked generation";
+                                        }else{
+                                            error="async fused target plan materialization failed (function="+
+                                                std::to_string(plan_failure.function)+")";
+                                        }
+                                    }else if (error.empty()) error = "async fused target has no admitted function plan";
                                     admitted = false;
                                 } else {
                                     auto child=slot.job->enter_admitted_fused_async_call(current,
@@ -1480,14 +1525,29 @@ private:
             return Step{ComponentJobFrames::Boundary{ComponentJobFrames::Action::Yield,slot.job->frames_.back().execution->instruction,{},consumed,slot.job->frames_.back().execution->function},ComponentTaskStore::FailureKind::None};
         }catch(const ComponentCandidateMemory::LimitExceeded& failure){
             const auto* request=slot.request_identity ? &*slot.request_identity : nullptr;
+            std::uint32_t cursor_function=UINT32_MAX,cursor_block=UINT32_MAX,
+                cursor_instruction=UINT32_MAX,cursor_opcode=UINT32_MAX;
+            if(slot.job && !slot.job->frames_.empty()){
+                const auto& frame=slot.job->frames_.back();
+                if(frame.execution){
+                    cursor_function=frame.execution->function;
+                    cursor_block=frame.execution->block;
+                    cursor_instruction=frame.execution->instruction;
+                    const auto& body=frame.execution->body_owner;
+                    if(body && cursor_instruction<body->instructions.size())
+                        cursor_opcode=static_cast<std::uint32_t>(
+                            body->instructions[cursor_instruction].opcode);
+                }
+            }
             std::fprintf(stderr,
-                "[component-job-scheduler] candidate allocation budget exceeded request=%llu owner=%u slot=%zu generation=%llu requested=%zu reserved=%zu limit=%zu function=%u frames=%zu\n",
+                "[component-job-scheduler] candidate allocation budget exceeded request=%llu owner=%u slot=%zu generation=%llu requested=%zu reserved=%zu owner_reserved=%zu limit=%zu function=%u cursor_function=%u cursor_block=%u cursor_instruction=%u cursor_opcode=%u frames=%zu\n",
                 static_cast<unsigned long long>(request ? request->request : 0),
                 request ? request->owner : 0,
                 id.slot_,
                 static_cast<unsigned long long>(id.generation_),
-                failure.requested_bytes(),failure.reserved_bytes(),failure.limit_bytes(),
-                failure.function_index(),slot.job ? slot.job->frames_.size() : 0);
+                failure.requested_bytes(),failure.reserved_bytes(),failure.owner_reserved_bytes(),
+                failure.limit_bytes(),failure.function_index(),cursor_function,cursor_block,
+                cursor_instruction,cursor_opcode,slot.job ? slot.job->frames_.size() : 0);
             if(slot.job){for(auto& frame:slot.job->frames_)frame.phase=ComponentJobFrames::Phase::Failed;}
             auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::OutOfMemory,error);if(!kind)return {};return Step{{},*kind};
         }catch(const std::bad_alloc& failure){

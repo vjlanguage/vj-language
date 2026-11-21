@@ -21,12 +21,6 @@ pub fn addSteps(context: *const Context) Result {
     const optimize = context.base.optimize;
     const c_flags = context.base.c_flags;
     const cpp_flags = context.base.cpp_flags;
-    const install_aux_tools = context.base.install_aux_tools;
-    const package_manager_entrypoint = context.base.tool_entrypoints.package_manager;
-    const standalone_compiler_entrypoint = context.base.tool_entrypoints.standalone_compiler;
-    const project_builder_entrypoint = context.base.tool_entrypoints.project_builder;
-    const formatter_entrypoint = context.base.tool_entrypoints.formatter;
-    const tools_context = context.tools_context.*;
 
     // Semantic Analyzer integration tests
     const test_semantic_analyzer_exe = b.addExecutable(.{
@@ -199,134 +193,7 @@ pub fn addSteps(context: *const Context) Result {
     const test_linter_step = b.step("test-linter", "Run linter tests");
     test_linter_step.dependOn(&run_test_linter.step);
 
-    // ========================================================================
-    // Package Manager (vjpm)
-    // ========================================================================
-
-    const vjpm_exe = b.addExecutable(.{
-        .name = "vjpm",
-        .root_module = b.createModule(.{
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-
-    vjpm_exe.root_module.addCSourceFiles(.{
-        .files = &.{
-            package_manager_entrypoint,
-        },
-        .flags = cpp_flags,
-    });
-    vjpm_exe.root_module.linkSystemLibrary("c++", .{});
-    vjpm_exe.root_module.addCSourceFile(.{
-        .file = b.path("src/package/package.cpp"),
-        .flags = cpp_flags,
-    });
-    vjpm_exe.root_module.linkSystemLibrary("c++", .{});
-    compiler_core.addCompilerCoreUtils(b, vjpm_exe, c_flags, cpp_flags, false, false, false);
-    compiler_core.addCompilerCorePlatform(b, vjpm_exe, cpp_flags);
-
-    vjpm_exe.root_module.link_libc = true;
-    vjpm_exe.root_module.addIncludePath(b.path("include"));
-
-    const install_vjpm_artifact = b.addInstallArtifact(vjpm_exe, .{});
-    if (install_aux_tools) b.getInstallStep().dependOn(&install_vjpm_artifact.step);
-
-    const vjpm_run_step = b.step("vjpm", "Build VJ package manager");
-    const vjpm_run_cmd = b.addRunArtifact(vjpm_exe);
-    vjpm_run_cmd.step.dependOn(&install_vjpm_artifact.step);
-
-    if (b.args) |args| {
-        vjpm_run_step.dependOn(&vjpm_run_cmd.step);
-        vjpm_run_cmd.addArgs(args);
-    } else {
-        vjpm_run_step.dependOn(&install_vjpm_artifact.step);
-    }
-
-    // ========================================================================
-    // Standalone Compiler (vjc)
-    // ========================================================================
-
-    const vjc_tool = build_tools.addCoreTool(&tools_context, .{
-        .name = "vjc",
-        .source_path = standalone_compiler_entrypoint,
-        .extra_sources = &.{
-            "src/platform/platform.cpp",
-            "src/platform/platform_interop.cpp",
-            "src/runtime/runtime_layout.cpp",
-            "src/runtime/metadata_registry.cpp",
-            "src/runtime/metadata_registry_interop.cpp",
-            "src/runtime/types.cpp",
-            "src/runtime/types_interop.cpp",
-        },
-        .add_arena_sources = true,
-        .add_bytecode_sources = true,
-        .add_native_loader_source = true,
-    });
-    const vjc_exe = vjc_tool.executable;
-    const install_vjc_artifact = vjc_tool.install;
-
-    // Build/install vjc by default; only run it when explicit args are supplied.
-    const vjc_run_step = b.step("vjc", "Build VJ standalone compiler");
-    const vjc_run_cmd = b.addRunArtifact(vjc_exe);
-    vjc_run_cmd.step.dependOn(&install_vjc_artifact.step);
-
-    if (b.args) |args| {
-        vjc_run_step.dependOn(&vjc_run_cmd.step);
-        vjc_run_cmd.addArgs(args);
-    } else {
-        vjc_run_step.dependOn(&install_vjc_artifact.step);
-    }
-
-    // ========================================================================
-    // vjbuild - Build Tool
-    // ========================================================================
-
-    const vjbuild_tool = build_tools.addCoreTool(&tools_context, .{
-        .name = "vjbuild",
-        .source_path = project_builder_entrypoint,
-    });
-    const vjbuild_exe = vjbuild_tool.executable;
-    const install_vjbuild_artifact = vjbuild_tool.install;
-
-    // Build/install vjbuild by default; only run it when explicit args are supplied.
-    const vjbuild_run_step = b.step("vjbuild", "Build VJ project build tool");
-    const vjbuild_run_cmd = b.addRunArtifact(vjbuild_exe);
-    vjbuild_run_cmd.step.dependOn(&install_vjbuild_artifact.step);
-
-    if (b.args) |args| {
-        vjbuild_run_step.dependOn(&vjbuild_run_cmd.step);
-        vjbuild_run_cmd.addArgs(args);
-    } else {
-        vjbuild_run_step.dependOn(&install_vjbuild_artifact.step);
-    }
-
-    // ========================================================================
-    // vjfmt - Code Formatter
-    // ========================================================================
-
-    const vjfmt_tool = build_tools.addCoreTool(&tools_context, .{
-        .name = "vjfmt",
-        .source_path = formatter_entrypoint,
-        .extra_sources = &.{"src/format/formatter.cpp"},
-    });
-    const vjfmt_exe = vjfmt_tool.executable;
-    const install_vjfmt_artifact = vjfmt_tool.install;
-
-    // Run step for vjfmt (only executes if args are provided)
-    const vjfmt_run_step = b.step("vjfmt", "Run VJ code formatter");
-    const vjfmt_run_cmd = b.addRunArtifact(vjfmt_exe);
-    vjfmt_run_cmd.step.dependOn(&install_vjfmt_artifact.step);
-
-    if (b.args) |args| {
-        vjfmt_run_step.dependOn(&vjfmt_run_cmd.step);
-        vjfmt_run_cmd.addArgs(args);
-    } else {
-        // No args provided - just install the binary without running
-        vjfmt_run_step.dependOn(&install_vjfmt_artifact.step);
-    }
-
-    // ========================================================================
+    const auxiliary = build_tools.addAuxiliarySteps(context.tools_context);
 
     context.aggregate_test_step.dependOn(&run_test_semantic_analyzer.step);
     context.aggregate_test_step.dependOn(&run_testLambda_semantic.step);
@@ -334,8 +201,8 @@ pub fn addSteps(context: *const Context) Result {
     context.aggregate_test_step.dependOn(&run_testLambda_advanced_contexts.step);
     context.aggregate_test_step.dependOn(&run_test_linter.step);
     return .{
-        .install_vjpm_artifact = install_vjpm_artifact,
-        .install_vjfmt_artifact = install_vjfmt_artifact,
+        .install_vjpm_artifact = auxiliary.vjpm,
+        .install_vjfmt_artifact = auxiliary.vjfmt,
         .semantic_analyzer_run = run_test_semantic_analyzer,
     };
 }

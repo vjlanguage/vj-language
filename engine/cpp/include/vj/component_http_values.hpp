@@ -23,7 +23,8 @@ class ComponentHttpValues final {
     Record<10> request_;
     Record<2> header_;
     Record<5> part_;
-    Record<3> response_,config_;
+    Record<5> response_;
+    Record<3> config_;
     unsigned headers_=0,parts_=0;
     const std::thread::id thread_=std::this_thread::get_id();
     bool busy_=false;
@@ -88,7 +89,7 @@ public:
         if(!owner->select(VJCompilerHostType::HttpRequest,std::array<std::string_view,10>{"method","path","query","headers","body","bodyBytes","multipartParts","multipartError","remoteAddress","isSecure"},owner->request_,error) ||
             !owner->select(VJCompilerHostType::HttpHeader,std::array<std::string_view,2>{"name","value"},owner->header_,error) ||
             !owner->select(VJCompilerHostType::HttpMultipartPart,std::array<std::string_view,5>{"fieldName","fileName","contentType","text","bytes"},owner->part_,error) ||
-            !owner->select(VJCompilerHostType::HttpResponse,std::array<std::string_view,3>{"status","headers","body"},owner->response_,error) ||
+            !owner->select(VJCompilerHostType::HttpResponse,std::array<std::string_view,5>{"status","headers","body","filePath","removeFileAfterOpen"},owner->response_,error) ||
             !owner->select(VJCompilerHostType::HttpServerConfig,std::array<std::string_view,3>{"host","port","maxRequestBodyBytes"},owner->config_,error))return {};
         if(!owner->freeze_optional(owner->request_,7,error))return {};
         for(unsigned field:{1u,2u,3u})if(!owner->freeze_optional(owner->part_,field,error))return {};
@@ -139,9 +140,11 @@ public:
                 const auto status=std::bit_cast<std::int64_t>(words[response_.offsets[0]]);
                 if(status<200 || status>599){detail="HTTP final status is outside 200..599";return false;}
                 const auto body=heap_->string(reference(words[response_.offsets[2]]),detail);if(!body)return false;
+                const auto file=heap_->string(reference(words[response_.offsets[3]]),detail);if(!file)return false;
                 const auto headers=reference(words[response_.offsets[1]]);if(!heap_->validate(headers_,headers,detail))return false;
                 const auto count=heap_->array_count(headers,detail);if(!count)return false;
-                HttpTransportResponse response;response.status=static_cast<unsigned>(status);response.body.assign(*body);response.headers.reserve(*count);
+                HttpTransportResponse response;response.status=static_cast<unsigned>(status);response.body.assign(*body);response.file_path.assign(*file);
+                response.remove_file_after_open=words[response_.offsets[4]]!=0;response.headers.reserve(*count);
                 for(std::size_t i=0;i<*count;++i){const auto row=heap_->array_element(headers,i,detail);if(!row)return false;
                     const auto name=heap_->string(reference((*row)[header_.offsets[0]]),detail),value=heap_->string(reference((*row)[header_.offsets[1]]),detail);
                     if(!name || !value)return false;response.headers.emplace_back(*name,*value);}
