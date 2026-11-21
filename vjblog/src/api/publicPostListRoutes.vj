@@ -1,3 +1,4 @@
+import feed from "vjblog/src/api/publicFeedRoutes"
 import paging from "vjblog/src/api/publicDirectoryPaging"
 import db from "std.db"
 import { Database, SqlValue } from "std.db"
@@ -8,9 +9,9 @@ import { PathParameter, Route } from "std.httpRouter"
 import url from "std.url"
 import strings from "std.string"
 
-const PUBLIC_POST_LIST_SQL_PREFIX: string = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COUNT(*) OVER() AS total FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id WHERE (posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))) ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT "
-const PUBLIC_POST_COUNT_SQL: string = "SELECT COUNT(*) FROM posts WHERE (posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)))"
-const PUBLIC_POST_SUMMARY_KEYS: [string] = ["id", "title", "slug", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "updated_at"]
+const PUBLIC_POST_LIST_COLUMNS: string = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), '')"
+const PUBLIC_POST_LIST_ORDER: string = " ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC"
+const PUBLIC_POST_SUMMARY_KEYS: [string] = ["id", "title", "slug", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "updated_at", "cover_intrinsic_width"]
 func integer(value: SqlValue) -> int {
     match value {
         SqlValue::Integer(value) => { return value; }
@@ -75,7 +76,14 @@ func listSql(pageSize: int) -> string {
     mut boundedPageSize = pageSize
     if boundedPageSize < 1 { boundedPageSize = 1; }
     if boundedPageSize > 50 { boundedPageSize = 50; }
-    return PUBLIC_POST_LIST_SQL_PREFIX + strings.fromInt(boundedPageSize) + " OFFSET ?"
+    let publicCondition = feed.publicFeedPostCondition()
+    // Count all visible posts, but join author and media only for the selected page.
+    return "WITH selected AS MATERIALIZED (SELECT posts.id FROM posts WHERE " + publicCondition +
+        PUBLIC_POST_LIST_ORDER + " LIMIT " + strings.fromInt(boundedPageSize) + " OFFSET ?) " +
+        PUBLIC_POST_LIST_COLUMNS + ", (SELECT COUNT(*) FROM posts WHERE " + publicCondition + ") AS total " +
+        "FROM selected JOIN posts ON posts.id = selected.id " +
+        "LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id" +
+        PUBLIC_POST_LIST_ORDER
 }
 
 async func queryPage(database: Database, pageSize: int, page: int) -> [[SqlValue]] {
@@ -84,7 +92,7 @@ async func queryPage(database: Database, pageSize: int, page: int) -> [[SqlValue
 }
 
 async func countPublicPosts(database: Database) -> int {
-    let rows = await db.query(database, PUBLIC_POST_COUNT_SQL, [])
+    let rows = await db.query(database, "SELECT COUNT(*) FROM posts WHERE " + feed.publicFeedPostCondition(), [])
     if rows.length == 0 { return 0; }
     return integer(rows[0][0])
 }
@@ -104,6 +112,7 @@ func response(rows: [[SqlValue]], page: int, pageSize: int, total: int) -> Respo
         field("total_pages", strings.fromInt(totalPages)),
     ])
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(payload),
@@ -119,7 +128,7 @@ async func handlePosts(database: Database, request: Request) -> Response {
     mut rows = await queryPage(database, pageSize, requestedPage)
     mut total = 0
     if rows.length > 0 {
-        total = integer(rows[0][12])
+        total = integer(rows[0][13])
     } else if requestedPage > 1 {
         total = await countPublicPosts(database)
     }

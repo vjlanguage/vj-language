@@ -50,34 +50,11 @@ const childOptions = {
   },
   stdio: "inherit",
 };
-const children = new Map([
-  [spawn(vjBinary, ["run", apiBinary, "--", ...process.argv.slice(2)], childOptions), "VJBlog API"],
-]);
-if (process.env.VJBLOG_OSS_BUCKET?.trim()) {
-  const worker = spawn(process.execPath, [resolve(packageRoot, "scripts/oss-media-worker.mjs")], childOptions);
-  children.set(worker, "VJBlog OSS worker");
-}
-
-function stopChildren(signal) {
-  for (const child of children.keys()) child.kill(signal);
-}
-
-let stopping = false;
-for (const [child, name] of children) {
-  child.on("error", (error) => console.error(`Failed to start ${name}: ${error.message}`));
-  child.once("close", (code, signal) => {
-    children.delete(child);
-    if (!stopping) {
-      stopping = true;
-      process.exitCode = signal ? 1 : code ?? 1;
-      stopChildren("SIGTERM");
-    }
-  });
-}
-
+const api = spawn(vjBinary, ["run", apiBinary, "--", ...process.argv.slice(2)], childOptions);
+api.on("error", (error) => console.error(`Failed to start VJBlog: ${error.message}`));
+api.once("close", (code, signal) => {
+  process.exitCode = signal ? 1 : code ?? 1;
+});
 for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.once(signal, () => {
-    stopping = true;
-    stopChildren(signal);
-  });
+  process.once(signal, () => api.kill(signal));
 }

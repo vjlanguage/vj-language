@@ -37,6 +37,7 @@ func jsonString(key: string, value: string) -> JsonField {
 
 func response(status: int, value: JsonValue) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(value),
@@ -164,11 +165,15 @@ async func createPage(database: Database, config: LoginConfig, request: Request)
     let checkedDuplicates = duplicates ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
     if failed(checkedDuplicates) { return errorResponse(500, "internal_error", "The page could not be created."); }
     if checkedDuplicates.length > 0 { return errorResponse(400, "validation_error", "Slug already in use."); }
+    let bodyHtml = blogMarkdown.renderBodyHtml(form.bodySource)
+    if form.privacy != "1" && form.status == "published" && blogMarkdown.hasPrivateAttachmentReference(bodyHtml) {
+        return errorResponse(409, "private_attachment_reference", "Remove private attachment links before publishing publicly.")
+    }
     let transaction: Transaction = await db.begin(database)
     let created = await db.queryTransactionOrNull(transaction,
         "INSERT INTO pages (title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, is_private, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), 0), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id, slug, status, updated_at",
         [SqlValue::String(form.title), SqlValue::String(form.slug), SqlValue::String(form.excerpt),
-         SqlValue::String(form.bodySource), SqlValue::String(blogMarkdown.renderBodyHtml(form.bodySource)),
+         SqlValue::String(form.bodySource), SqlValue::String(bodyHtml),
          SqlValue::String(form.status), SqlValue::Integer(form.showInNav), SqlValue::Integer(form.navOrder),
          SqlValue::String(form.navLabel), SqlValue::Integer(form.coverMediaId), SqlValue::String(form.seoTitle),
          SqlValue::String(form.seoDescription), SqlValue::String(form.privacy)])
@@ -273,9 +278,10 @@ async func savePageEdit(database: Database, id: int, form: PageForm, expectedUpd
     let checkedDuplicates = duplicates ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
     if failed(checkedDuplicates) { return errorResponse(500, "internal_error", "The page could not be updated."); }
     if checkedDuplicates.length > 0 { return errorResponse(400, "validation_error", "Slug already in use."); }
+    let bodyHtml = blogMarkdown.renderBodyHtml(form.bodySource)
     mut updateSql = "UPDATE pages SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?, status = ?, show_in_nav = ?, nav_order = ?, nav_label = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, is_private = COALESCE(NULLIF(?, ''), is_private), updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id = ?"
     mut updateParameters: [SqlValue] = [SqlValue::String(form.title), SqlValue::String(form.slug), SqlValue::String(form.excerpt),
-         SqlValue::String(form.bodySource), SqlValue::String(blogMarkdown.renderBodyHtml(form.bodySource)),
+         SqlValue::String(form.bodySource), SqlValue::String(bodyHtml),
          SqlValue::String(form.status), SqlValue::Integer(form.showInNav), SqlValue::Integer(form.navOrder),
          SqlValue::String(form.navLabel), SqlValue::Integer(form.coverMediaId), SqlValue::String(form.seoTitle),
          SqlValue::String(form.seoDescription), SqlValue::String(form.privacy), SqlValue::Integer(id)]
@@ -284,12 +290,17 @@ async func savePageEdit(database: Database, id: int, form: PageForm, expectedUpd
         updateParameters.append(SqlValue::String(expectedUpdatedAt))
     }
     let transaction: Transaction = await db.begin(database)
-    let prior = await db.queryTransactionOrNull(transaction, "SELECT status FROM pages WHERE id = ?", [SqlValue::Integer(id)])
+    let prior = await db.queryTransactionOrNull(transaction, "SELECT status, is_private FROM pages WHERE id = ?", [SqlValue::Integer(id)])
     if (prior ?? []).length != 1 {
         await db.rollback(transaction)
         if prior == null { return errorResponse(500, "internal_error", "The page could not be loaded for editing."); }
         if expectedUpdatedAt == "" { return errorResponse(404, "not_found", "Page not found."); }
         return errorResponse(409, "content_conflict", "The saved page changed in another session. Reopen the page before saving.")
+    }
+    if form.privacy != "1" && (form.privacy != "" || sqlText((prior ?? [])[0][1]) != "1") &&
+        form.status == "published" && blogMarkdown.hasPrivateAttachmentReference(bodyHtml) {
+        await db.rollback(transaction)
+        return errorResponse(409, "private_attachment_reference", "Remove private attachment links before publishing publicly.")
     }
     let changed = await db.queryTransactionOrNull(transaction, updateSql + " AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) RETURNING id, slug, status, updated_at", updateParameters)
     let rows = changed ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]

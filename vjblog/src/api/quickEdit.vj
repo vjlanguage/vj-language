@@ -12,6 +12,7 @@ func field(key: string, value: string) -> JsonField {
 
 func response(status: int, fields: [JsonField]) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(JsonValue::Object(fields)),
@@ -55,7 +56,8 @@ export async func save(database: Database, id: int, editor: string, edit: QuickE
     if isPost { importKind = "'post'"; }
     let inspected = await db.queryTransactionOrNull(transaction,
         "SELECT updated_at = ?, status, " + trash + ", EXISTS (SELECT 1 FROM " + table + " AS other WHERE other.slug = ? AND other.id != " + table + ".id), " +
-        "(length(trim(body_source)) > 0 AND length(trim(body_html)) = 0 AND EXISTS (SELECT 1 FROM wxr_imports WHERE kind = " + importKind + " AND content_id = " + table + ".id)) FROM " + table + " WHERE id = ?",
+        "(length(trim(body_source)) > 0 AND length(trim(body_html)) = 0 AND EXISTS (SELECT 1 FROM wxr_imports WHERE kind = " + importKind + " AND content_id = " + table + ".id)), " +
+        "(is_private = 0 AND (instr(body_html, 'src=\"/media/private/') > 0 OR instr(body_html, 'href=\"/media/private/') > 0)) FROM " + table + " WHERE id = ?",
         [SqlValue::String(edit.version), SqlValue::String(edit.slug), idValue])
     if inspected == null {
         await db.rollback(transaction)
@@ -88,6 +90,10 @@ export async func save(database: Database, id: int, editor: string, edit: QuickE
     if (edit.status == "published" || edit.status == "scheduled") && flag(row[4]) {
         await db.rollback(transaction)
         return failure(409, "body_requires_editor", "Open the full editor and save the body before publishing.")
+    }
+    if (edit.status == "published" || edit.status == "scheduled") && flag(row[5]) {
+        await db.rollback(transaction)
+        return failure(409, "private_attachment_reference", "Open the full editor and remove private attachment links before publishing publicly.")
     }
     if edit.status == "scheduled" && !scheduled(row[1]) {
         await db.rollback(transaction)
@@ -246,7 +252,9 @@ export func invalidBatch() -> Response {
 export func batchResult(id: int, result: Response) -> JsonValue {
     mut message = ""
     if result.status != 200 { message = jsonText(json.parseValue(result.body), "message"); }
-    return JsonValue::Object([field("id", strings.fromInt(id)), field("outcome", message)])
+    mut fields = [field("id", strings.fromInt(id)), field("outcome", message)]
+    if result.status >= 500 { fields.append(JsonField { key: "retryable", value: JsonValue::Bool(true) }); }
+    return JsonValue::Object(fields)
 }
 
 export func batchResponse(results: [JsonValue]) -> Response {

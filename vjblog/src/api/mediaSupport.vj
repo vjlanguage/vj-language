@@ -16,6 +16,10 @@ export func parsePositiveInt(value: string) -> int {
 }
 
 export func maxUploadBytes() -> int { return 10 * 1024 * 1024; }
+export func wordpressAttachmentLimit(provider: string) -> int {
+    if provider == "oss" { return 32 * 1024 * 1024; }
+    return maxUploadBytes();
+}
 export func supportedUploadSummary() -> string { return "PNG, JPEG, WEBP, GIF, PDF, ZIP, TXT, JSON, CSV, MP3, WAV, OGG, MP4, WEBM, MOV up to 10 MB"; }
 export func uploadFileRequiredMessage() -> string { return "A browser-selected file is required."; }
 export func uploadFilenameRequiredMessage() -> string { return "Every uploaded file must have a browser-provided filename."; }

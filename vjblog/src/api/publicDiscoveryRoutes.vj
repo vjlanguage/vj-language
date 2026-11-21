@@ -19,7 +19,7 @@ const ALPHABET: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01
 const UNRESERVED: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
 const HEX: string = "0123456789ABCDEF"
 
-func publicOrigin(environment: string) -> string {
+export func publicOrigin(environment: string) -> string {
     mut value = strings.trim(env.get("VJBLOG_PUBLIC_ORIGIN"))
     if value == "" {
         if environment == "production" || environment == "prod" { return ""; }
@@ -55,7 +55,7 @@ func publicOrigin(environment: string) -> string {
     return origin
 }
 
-func pathSegment(value: string) -> string {
+export func pathSegment(value: string) -> string {
     if strings.allAsciiIn(value, UNRESERVED) { return value; }
     let raw = bytes.fromString(value)
     mut parts: [string] = []
@@ -99,6 +99,7 @@ func integer(value: SqlValue) -> int {
 
 func content(status: int, mime: string, body: string) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: mime }],
         body: body,
@@ -189,9 +190,16 @@ async func handleSitemap(database: Database, origin: string, request: Request) -
             return discoveryError(400, "invalid_page", "Sitemap page must be a positive integer.")
         }
     }
-    let counts = await db.queryOrNull(database,
-        "SELECT (SELECT COUNT(*) FROM posts WHERE " + feed.publicFeedPostCondition() +
-        ") + (SELECT COUNT(*) FROM pages WHERE pages.status = 'published' AND pages.is_private = 0)", [])
+    let listedPosts = "WITH listed_posts AS MATERIALIZED (SELECT posts.id, posts.slug, posts.updated_at, COALESCE(posts.published_at, posts.created_at) AS published FROM posts WHERE " +
+        feed.publicFeedPostCondition() + ") "
+    let publicPages = "pages.status = 'published' AND pages.is_private = 0 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id)"
+    let entries = "SELECT 0 AS kind, id, slug, COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', updated_at), '') AS lastmod FROM listed_posts " +
+        "UNION ALL SELECT 1, id, slug, COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', updated_at), '') FROM pages WHERE " + publicPages +
+        " UNION ALL SELECT 2, categories.id, categories.slug, '' FROM categories WHERE EXISTS (SELECT 1 FROM post_categories JOIN listed_posts ON listed_posts.id = post_categories.post_id WHERE category_id = categories.id) " +
+        "UNION ALL SELECT 3, tags.id, tags.slug, '' FROM tags WHERE EXISTS (SELECT 1 FROM post_tags JOIN listed_posts ON listed_posts.id = post_tags.post_id WHERE tag_id = tags.id) " +
+        "UNION ALL SELECT 4, 0, strftime('%Y', published), '' FROM listed_posts WHERE strftime('%Y', published) IS NOT NULL GROUP BY strftime('%Y', published) " +
+        "UNION ALL SELECT 5, 0, strftime('%Y/%m', published), '' FROM listed_posts WHERE strftime('%Y/%m', published) IS NOT NULL GROUP BY strftime('%Y/%m', published)"
+    let counts = await db.queryOrNull(database, listedPosts + "SELECT COUNT(*) FROM (" + entries + ")", [])
     if counts == null { return databaseUnavailable(); }
     let countRows = counts ?? []
     if countRows.length == 0 { return databaseUnavailable(); }
@@ -206,8 +214,7 @@ async func handleSitemap(database: Database, origin: string, request: Request) -
         limit = limit - SITE_PATHS.length
     }
     let rows = await db.queryOrNull(database,
-        "SELECT kind, slug, lastmod FROM (SELECT 0 AS kind, posts.id AS id, posts.slug AS slug, COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', posts.updated_at), '') AS lastmod FROM posts WHERE " +
-        feed.publicFeedPostCondition() + " UNION ALL SELECT 1, pages.id, pages.slug, COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', pages.updated_at), '') FROM pages WHERE pages.status = 'published' AND pages.is_private = 0) ORDER BY kind, id LIMIT ? OFFSET ?",
+        listedPosts + "SELECT kind, slug, lastmod FROM (" + entries + ") ORDER BY kind, id, slug LIMIT ? OFFSET ?",
         [SqlValue::Integer(limit), SqlValue::Integer(offset)])
     if rows == null { return databaseUnavailable(); }
     mut parts = [XML_HEADER, "<urlset xmlns=\"" + SITEMAP_NS + "\">\n"]
@@ -218,8 +225,14 @@ async func handleSitemap(database: Database, origin: string, request: Request) -
         let slug = text(row[1])
         if slug != "" && slug != "." && slug != ".." {
             mut section = "/posts/"
-            if integer(row[0]) == 1 { section = "/pages/"; }
-            let location = origin + section + pathSegment(slug)
+            let kind = integer(row[0])
+            if kind == 1 { section = "/pages/"; }
+            if kind == 2 { section = "/categories/"; }
+            if kind == 3 { section = "/tags/"; }
+            if kind > 3 { section = "/archive/"; }
+            mut segment = pathSegment(slug)
+            if kind > 3 { segment = slug; }
+            let location = origin + section + segment
             if strings.byteLen(location) < 2048 { parts.append(sitemapEntry(location, text(row[2]))); }
         }
     }

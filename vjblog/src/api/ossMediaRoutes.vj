@@ -1,0 +1,156 @@
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
+import { Header, Request, Response } from "std.http"
+import { PathParameter, Route, parameter } from "std.httpRouter"
+import { JsonValue } from "std.jsonValue"
+import json from "std.json"
+import strings from "std.string"
+import url from "std.url"
+import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
+import admin from "vjblog/src/api/adminReadRoutes"
+import oss from "vjblog/src/services/ossMediaStorage"
+import { ObjectResponse } from "vjblog/src/services/ossMediaStorage"
+import env from "std.env"
+import fs from "std.fs"
+
+func terminal(status: int) -> Response {
+    return Response {
+        status: status, headers: [Header { name: "Cache-Control", value: "no-store" }],
+        body: "", filePath: "", removeFileAfterOpen: false,
+    }
+}
+
+func privateTerminal(status: int) -> Response {
+    return Response {
+        status: status, headers: [Header { name: "Cache-Control", value: "private, no-store" },
+            Header { name: "X-Content-Type-Options", value: "nosniff" }],
+        body: "", filePath: "", removeFileAfterOpen: false,
+    }
+}
+
+func requestHeader(request: Request, name: string) -> string {
+    for header in request.headers {
+        if strings.toLower(header.name) == name { return header.value; }
+    }
+    return ""
+}
+
+func recordField(record: JsonValue, key: string) -> string {
+    match record {
+        JsonValue::Object(fields) => {
+            for entry in fields {
+                if entry.key == key {
+                    match entry.value { JsonValue::String(value) => { return value; } _ => {} }
+                }
+            }
+        }
+        _ => {}
+    }
+    return ""
+}
+
+export func imageStylesPath(root: string) -> string {
+    mut path = strings.trim(env.get("VJBLOG_OSS_IMAGE_STYLES_FILE"))
+    if path == "" { path = root + "/config/oss-image-styles.json"; }
+    let resources = strings.trim(env.get("VJ_BUNDLE_RESOURCES"))
+    if resources != "" && !fs.isFile(path) {
+        return resources + "/config/oss-image-styles.json"
+    }
+    return path
+}
+
+func loadImageStyles(root: string) -> [string] {
+    let path = imageStylesPath(root)
+    if !fs.isFile(path) { return []; }
+    let config = json.parseValue(fs.readText(path))
+    mut styles: [string] = []
+    for slot in ["thumb", "card", "cover", "article"] {
+        let style = recordField(config, slot)
+        if style != "" { styles.append(style); }
+    }
+    return styles
+}
+
+func approvedStyle(key: string, query: string, styles: [string]) -> string {
+    let normalized = strings.toLower(key)
+    if !strings.endsWith(normalized, ".jpg") && !strings.endsWith(normalized, ".jpeg") &&
+        !strings.endsWith(normalized, ".png") && !strings.endsWith(normalized, ".webp") { return ""; }
+    let style = url.first(url.parseQuery(query), "style")
+    for approved in styles { if approved == style { return style; } }
+    return ""
+}
+
+func fileResponse(reply: ObjectResponse, fallbackMime: string, privateMedia: bool, head: bool) -> Response {
+    let status = reply.status
+    if status == 307 && reply.location != "" && !privateMedia {
+        return Response {
+            status: 307, body: "", filePath: "", removeFileAfterOpen: false,
+            headers: [Header { name: "Location", value: reply.location },
+                Header { name: "Cache-Control", value: "private, no-store" },
+                Header { name: "Referrer-Policy", value: "no-referrer" }],
+        }
+    }
+    if status != 200 && status != 206 && status != 304 {
+        if privateMedia { return privateTerminal(status); }
+        return terminal(status)
+    }
+    mut cache = "no-cache"
+    if privateMedia { cache = "private, no-store"; }
+    mut mime = fallbackMime
+    if reply.mime != "" && !privateMedia { mime = reply.mime; }
+    mut headers = [Header { name: "Content-Type", value: mime }, Header { name: "Cache-Control", value: cache },
+        Header { name: "X-Content-Type-Options", value: "nosniff" }]
+    if head && reply.length != "" { headers.append(Header { name: "Content-Length", value: reply.length }); }
+    if reply.contentRange != "" { headers.append(Header { name: "Content-Range", value: reply.contentRange }); }
+    if reply.acceptRanges != "" { headers.append(Header { name: "Accept-Ranges", value: reply.acceptRanges }); }
+    if reply.etag != "" && !privateMedia { headers.append(Header { name: "ETag", value: reply.etag }); }
+    if reply.modified != "" && !privateMedia { headers.append(Header { name: "Last-Modified", value: reply.modified }); }
+    return Response {
+        status: status, headers: headers, body: "", filePath: reply.file, removeFileAfterOpen: reply.file != "",
+    }
+}
+
+async func publicMedia(database: Database, root: string, request: Request, key: string, head: bool, styles: [string]) -> Response {
+    let rows = await db.queryOrNull(database,
+        "SELECT media.mime_type FROM media_storage JOIN media ON media.id = media_storage.media_id " +
+        "WHERE provider = 'oss' AND object_key = ? LIMIT 1", [SqlValue::String(key)])
+    if rows == null { return terminal(503); }
+    let found = rows ?? []
+    if found.length != 1 { return terminal(404); }
+    mut mime = "application/octet-stream"
+    match found[0][0] { SqlValue::String(value) => { mime = value; } _ => {} }
+    let reply = await oss.read(root, key, head, approvedStyle(key, request.query, styles), requestHeader(request, "range"),
+        requestHeader(request, "if-none-match"), requestHeader(request, "if-modified-since"))
+    return fileResponse(reply, mime, false, head)
+}
+
+async func privateMedia(database: Database, root: string, config: LoginConfig, request: Request, parameters: [PathParameter], head: bool) -> Response {
+    if requestHeader(request, "authorization") == "" { return privateTerminal(404); }
+    let access = await admin.privateAttachmentAccess(database, config, request, parameters)
+    let details = json.parseValue(access.body)
+    if access.status != 200 {
+        if access.status == 401 && recordField(details, "error") == "access_expired" { return access; }
+        if access.status < 500 { return privateTerminal(404); }
+        return privateTerminal(503)
+    }
+    let key = recordField(details, "object_key")
+    if key == "" { return privateTerminal(404); }
+    let reply = await oss.read(root, key, head, "", "", "", "")
+    return fileResponse(reply, recordField(details, "mime_type"), true, head)
+}
+
+func mediaKey(parameters: [PathParameter]) -> string {
+    return parameter(parameters, "folder") + "/" + parameter(parameters, "key")
+}
+
+export func ossMediaRoutes(database: Database, root: string, config: LoginConfig) -> [Route] {
+    let styles = loadImageStyles(root)
+    return [
+        Route { method: "GET", pattern: "/media/oss/:key", handler: (request: Request, parameters: [PathParameter]) => publicMedia(database, root, request, parameter(parameters, "key"), false, styles) },
+        Route { method: "HEAD", pattern: "/media/oss/:key", handler: (request: Request, parameters: [PathParameter]) => publicMedia(database, root, request, parameter(parameters, "key"), true, styles) },
+        Route { method: "GET", pattern: "/media/oss/:folder/:key", handler: (request: Request, parameters: [PathParameter]) => publicMedia(database, root, request, mediaKey(parameters), false, styles) },
+        Route { method: "HEAD", pattern: "/media/oss/:folder/:key", handler: (request: Request, parameters: [PathParameter]) => publicMedia(database, root, request, mediaKey(parameters), true, styles) },
+        Route { method: "GET", pattern: "/media/private/:id", handler: (request: Request, parameters: [PathParameter]) => privateMedia(database, root, config, request, parameters, false) },
+        Route { method: "HEAD", pattern: "/media/private/:id", handler: (request: Request, parameters: [PathParameter]) => privateMedia(database, root, config, request, parameters, true) },
+    ]
+}

@@ -5,6 +5,8 @@ import auth from "vjblog/src/api/authLoginRoutes"
 import admin from "vjblog/src/api/adminReadRoutes"
 import taxonomyMutations from "vjblog/src/api/taxonomyMutationRoutes"
 import settingsMutations from "vjblog/src/api/settingsMutationRoutes"
+import plugins from "vjblog/src/api/pluginRoutes"
+import oss from "vjblog/src/api/ossMediaRoutes"
 import publicRoutes from "vjblog/src/api/publicApplicationRoutes"
 import pageMutations from "vjblog/src/api/pageMutationRoutes"
 import postMutations from "vjblog/src/api/postMutationRoutes"
@@ -29,6 +31,9 @@ export struct ApplicationServices {
 /// The caller owns these services and serves the returned routes with one listener.
 export func applicationRoutes(services: ApplicationServices, schemaReadyAtStartup: bool) -> [Route] {
     mut routes = publicRoutes.publicApplicationRoutes(services.database, services.rootDir, services.environment, schemaReadyAtStartup)
+    for route in oss.ossMediaRoutes(services.database, services.rootDir, services.loginConfig) {
+        routes.append(route)
+    }
     for route in auth.authLoginRoutes(services.database, services.loginConfig) {
         routes.append(route)
     }
@@ -51,7 +56,10 @@ export func applicationRoutes(services: ApplicationServices, schemaReadyAtStartu
     for route in taxonomyMutations.taxonomyMutationRoutes(services.database, services.loginConfig) {
         routes.append(route)
     }
-    for route in settingsMutations.settingsMutationRoutes(services.database, services.rootDir, services.loginConfig) {
+    for route in settingsMutations.settingsMutationRoutes(services.database, services.loginConfig) {
+        routes.append(route)
+    }
+    for route in plugins.pluginRoutes(services.database, services.rootDir, services.loginConfig) {
         routes.append(route)
     }
     for route in pageMutations.pageMutationRoutes(services.database, services.loginConfig) {

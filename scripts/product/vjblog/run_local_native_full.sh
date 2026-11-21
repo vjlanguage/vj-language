@@ -50,7 +50,6 @@ health_poll_seconds="${VJBLOG_HEALTH_POLL_SECONDS:-0.05}"
 api_pid=""
 frontend_pid=""
 worker_pid=""
-oss_pid=""
 cleanup() {
     trap - INT TERM EXIT
     if [[ -n "$frontend_pid" ]] && kill -0 "$frontend_pid" 2>/dev/null; then
@@ -62,10 +61,6 @@ cleanup() {
     if [[ -n "$worker_pid" ]]; then
         kill "$worker_pid" 2>/dev/null || true
         wait "$worker_pid" 2>/dev/null || true
-    fi
-    if [[ -n "$oss_pid" ]]; then
-        kill "$oss_pid" 2>/dev/null || true
-        wait "$oss_pid" 2>/dev/null || true
     fi
     wait "$frontend_pid" 2>/dev/null || true
     wait "$api_pid" 2>/dev/null || true
@@ -84,13 +79,6 @@ echo "VJBlog API artifact: $api_binary"
 if [[ "${1:-}" == "--build" || ! -f "$VJBLOG_ROOT/data/vjblog.db" ]]; then
     echo "Preparing the VJBlog schema"
     "$vj_binary" run "$migration_binary"
-fi
-
-if node "$package_root/scripts/oss-media-worker.mjs" --configured; then
-    node "$package_root/scripts/oss-media-worker.mjs" &
-    oss_pid=$!
-elif [[ "$?" != "1" ]]; then
-    exit 1
 fi
 
 start_api() {
@@ -136,7 +124,6 @@ if [[ "${1:-}" == "--build" ]]; then
 fi
 
 while kill -0 "$api_pid" 2>/dev/null && kill -0 "$frontend_pid" 2>/dev/null &&
-    { [[ -z "$oss_pid" ]] || kill -0 "$oss_pid" 2>/dev/null; } &&
     { [[ -z "$worker_pid" ]] || kill -0 "$worker_pid" 2>/dev/null; }; do
     sleep 1
 done

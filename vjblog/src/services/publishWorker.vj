@@ -4,6 +4,15 @@ import json from "std.json";
 import { JsonField, JsonValue } from "std.jsonValue";
 import clock from "std.clock";
 import io from "std.io";
+import oss from "vjblog/src/services/ossMediaStorage";
+
+const publishableSql: string = " FROM posts p WHERE p.status = 'scheduled' AND p.published_at IS NOT NULL AND p.published_at <= ? AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = p.id)";
+const revisionSql: string =
+    "INSERT INTO post_revisions (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv, editor_display_name, created_at) " +
+    "SELECT p.id, p.title, p.slug, p.excerpt, p.body_source, p.body_html, 'published', COALESCE(p.cover_media_id, 0), p.seo_title, p.seo_description, p.published_at, " +
+    "COALESCE((SELECT group_concat(category_id) FROM post_categories WHERE post_id = p.id), ''), COALESCE((SELECT group_concat(tag_id) FROM post_tags WHERE post_id = p.id), ''), 'Scheduled publisher', ?" + publishableSql;
+const publishSql: string =
+    "UPDATE posts SET status = 'published', updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id IN (SELECT p.id" + publishableSql + ")";
 
 func runResult(status: string, publishedCount: int, message: string) -> JsonValue {
     return JsonValue::Object([
@@ -23,14 +32,18 @@ async func publicationFailure(database: Database, message: string) -> JsonValue 
 }
 
 /// Publish every scheduled post whose publish time is now or in the past.
-export async func runOnceOnDatabase(database: Database) -> JsonValue {
+export async func runOnceOnDatabase(database: Database, recordEmptyRun: bool) -> JsonValue {
     let due = await db.queryOrNull(database,
         "SELECT 1 FROM posts p WHERE p.status = 'scheduled' AND p.published_at IS NOT NULL AND p.published_at <= CURRENT_TIMESTAMP AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = p.id) LIMIT 1", []);
     if due != null && (due ?? []).length == 0 {
+        if recordEmptyRun {
+            let saved = await db.executeOrNull(database,
+                "INSERT INTO publication_runs(status,published_count,message) VALUES ('ok',0,'No scheduled posts were due.')", [])
+            if (saved ?? 0) != 1 { return await publicationFailure(database, "Failed to record the publication run."); }
+        }
         return runResult("ok", 0, "");
     }
     let transaction = await db.begin(database);
-    let publishable = " FROM posts p WHERE p.status = 'scheduled' AND p.published_at IS NOT NULL AND p.published_at <= ? AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = p.id)";
     let observed = await db.queryTransactionOrNull(transaction, "SELECT CURRENT_TIMESTAMP", []);
     let rows = observed ?? [];
     if rows.length != 1 {
@@ -39,25 +52,25 @@ export async func runOnceOnDatabase(database: Database) -> JsonValue {
     }
     let cutoff = [rows[0][0]];
     let recorded = await db.executeTransactionOrNull(transaction,
-        "INSERT INTO post_revisions (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv, editor_display_name, created_at) " +
-        "SELECT p.id, p.title, p.slug, p.excerpt, p.body_source, p.body_html, 'published', COALESCE(p.cover_media_id, 0), p.seo_title, p.seo_description, p.published_at, " +
-        "COALESCE((SELECT group_concat(category_id) FROM post_categories WHERE post_id = p.id), ''), COALESCE((SELECT group_concat(tag_id) FROM post_tags WHERE post_id = p.id), ''), 'Scheduled publisher', ?" + publishable,
+        revisionSql,
         [cutoff[0], cutoff[0]]);
     if recorded == null {
         await db.rollback(transaction);
         return await publicationFailure(database, "Failed to record due scheduled posts.");
     }
     let changed = await db.executeTransactionOrNull(transaction,
-        "UPDATE posts SET status = 'published', updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id IN (SELECT p.id" + publishable + ")",
+        publishSql,
         cutoff);
     if changed == null || (recorded ?? -1) != (changed ?? 0) {
         await db.rollback(transaction);
         return await publicationFailure(database, "Failed to publish due scheduled posts.");
     }
-    if (changed ?? 0) > 0 {
+    if (changed ?? 0) > 0 || recordEmptyRun {
+        mut message = "";
+        if (changed ?? 0) == 0 { message = "No scheduled posts were due."; }
         let saved = await db.executeTransactionOrNull(transaction,
-            "INSERT INTO publication_runs(status,published_count,message) VALUES ('ok',?,'')",
-            [SqlValue::Integer(changed ?? 0)]);
+            "INSERT INTO publication_runs(status,published_count,message) VALUES ('ok',?,?)",
+            [SqlValue::Integer(changed ?? 0), SqlValue::String(message)]);
         if (saved ?? 0) != 1 {
             await db.rollback(transaction);
             return await publicationFailure(database, "Failed to record the publication run.");
@@ -69,19 +82,26 @@ export async func runOnceOnDatabase(database: Database) -> JsonValue {
 
 export async func runOnce(dbUrl: string) -> JsonValue {
     let database = await db.open(dbUrl);
-    let result = await runOnceOnDatabase(database);
+    let result = await runOnceOnDatabase(database, false);
     await db.close(database);
     return result;
 }
 
 /// Run the typed worker until the process is stopped.
-export async func runLoop(dbUrl: string, intervalMs: int) -> void {
+export async func runLoop(dbUrl: string, intervalMs: int, root: string) -> void {
     mut delayMs = intervalMs;
     if delayMs < 1000 { delayMs = 60000; }
     let database = await db.open(dbUrl);
+    let cleanupEnabled = oss.configured();
+    mut nextCleanup = 0;
     while true {
-        let current = await runOnceOnDatabase(database);
+        let current = await runOnceOnDatabase(database, false);
         io.print(json.stringifyValue(current));
+        let now = clock.monotonicTimeMilliseconds();
+        if cleanupEnabled && now >= nextCleanup {
+            await oss.runMaintenance(database, root);
+            nextCleanup = now + 15000;
+        }
         await clock.sleep(delayMs);
     }
 }

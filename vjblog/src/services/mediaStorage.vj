@@ -7,9 +7,9 @@ export func publicPath(provider: string, key: string) -> string {
     return ""
 }
 
-export async func store(root: string, provider: string, key: string, path: string, mime: string, payload: Bytes) -> bool {
+export async func store(root: string, provider: string, key: string, path: string, mime: string, payload: Bytes, expiresAt: string) -> bool {
     if provider == "local" { return await local.store(root, path, payload); }
-    if provider == "oss" { return await oss.store(root, key, mime, payload); }
+    if provider == "oss" { return await oss.store(root, key, mime, payload, expiresAt); }
     return false
 }
 

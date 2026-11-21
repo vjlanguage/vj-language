@@ -87,6 +87,7 @@ func errorResponse(status: int, code: string, message: string) -> Response {
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: "{\"error\":\"" + code + "\",\"message\":\"" + message + "\"}",
+        filePath: "", removeFileAfterOpen: false,
     }
 }
 
@@ -138,21 +139,28 @@ func appendHeader(headers: [Header], name: string, value: string) -> [Header] {
     return result
 }
 
-func withPolicies(response: Response, environment: string, origin: string, corsOrigin: string, id: string) -> Response {
+func withPolicies(response: Response, environment: string, origin: string, corsOrigin: string, id: string, media: bool) -> Response {
     let production = environment == "production" || environment == "prod"
     let corsEnabled = corsOrigin != "" && origin == corsOrigin
 
     mut headers: [Header] = []
+    mut cacheControl = "no-store, max-age=0, must-revalidate"
+    if media { cacheControl = "private, no-store"; }
     for header in response.headers {
+        if media && strings.toLower(header.name) == "cache-control" {
+            cacheControl = header.value
+        }
         if !isPolicyResponseHeaderInput(header.name, production, corsEnabled) {
             headers.append(header)
         }
     }
     headers.append(Header { name: "x-request-id", value: id })
-    headers.append(Header { name: "cache-control", value: "no-store, max-age=0, must-revalidate" })
+    headers.append(Header { name: "cache-control", value: cacheControl })
     headers.append(Header { name: "x-content-type-options", value: "nosniff" })
     headers.append(Header { name: "x-frame-options", value: "SAMEORIGIN" })
-    headers.append(Header { name: "referrer-policy", value: "strict-origin-when-cross-origin" })
+    mut referrerPolicy = "strict-origin-when-cross-origin"
+    if media { referrerPolicy = "no-referrer"; }
+    headers.append(Header { name: "referrer-policy", value: referrerPolicy })
     headers.append(Header { name: "permissions-policy", value: "camera=(), microphone=(), geolocation=()" })
     if production {
         headers.append(Header { name: "strict-transport-security", value: "max-age=31536000; includeSubDomains" })
@@ -164,10 +172,53 @@ func withPolicies(response: Response, environment: string, origin: string, corsO
         headers.append(Header { name: "access-control-max-age", value: "86400" })
         headers.append(Header { name: "vary", value: "Origin" })
     }
-    return Response { status: response.status, headers: headers, body: response.body }
+    return Response {
+        status: response.status, headers: headers, body: response.body,
+        filePath: response.filePath, removeFileAfterOpen: response.removeFileAfterOpen,
+    }
 }
 
-async func applyApiPolicies(next: Handler, request: Request, environment: string, corsOrigin: string, rateLimitMaximum: int) -> Response {
+func isLocalHttpsIngress(request: Request, host: string, publicOrigin: string) -> bool {
+    if host == "" || publicOrigin != "https://" + host { return false; }
+    if request.remoteAddress != "127.0.0.1" && request.remoteAddress != "::1" { return false; }
+    for header in request.headers {
+        if header.name == "x-forwarded-proto" { return header.value == "https"; }
+    }
+    return false
+}
+
+func rateLimitAddress(request: Request, localHttpsIngress: bool) -> string {
+    if localHttpsIngress {
+        for header in request.headers {
+            if header.name == "x-real-ip" {
+                let address = strings.toLower(strings.trim(header.value))
+                if strings.byteLen(address) <= 45 && strings.allAsciiIn(address, "0123456789abcdef.:") &&
+                    (strings.contains(address, ".") || strings.contains(address, ":")) {
+                    return address
+                }
+                break
+            }
+        }
+    }
+    return request.remoteAddress
+}
+
+func isCommentSubmission(request: Request) -> bool {
+    return request.method == "POST" && strings.startsWith(request.path, "/api/posts/") &&
+        strings.endsWith(request.path, "/comments")
+}
+
+func rateLimited(retryAfterMilliseconds: int) -> Response {
+    let retrySeconds = (retryAfterMilliseconds + 999) / 1000
+    let denied = errorResponse(429, "rate_limited", "Too many requests, please try again later")
+    return Response {
+        status: denied.status,
+        headers: appendHeader(denied.headers, "retry-after", strings.fromInt(retrySeconds)),
+        body: denied.body, filePath: "", removeFileAfterOpen: false,
+    }
+}
+
+async func applyApiPolicies(next: Handler, request: Request, environment: string, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int) -> Response {
     let metadata = requestMetadata(request)
     let id = metadata.requestId
     let origin = metadata.origin
@@ -176,25 +227,26 @@ async func applyApiPolicies(next: Handler, request: Request, environment: string
         (origin == "https://" + metadata.host || (!isProduction && origin == "http://" + metadata.host))
     let originAllowed = origin == "" || sameOrigin || (corsOrigin != "" && origin == corsOrigin) ||
         (corsOrigin == "" && !isProduction && isLocalDevelopmentOrigin(origin))
+    let localHttpsIngress = isProduction && isLocalHttpsIngress(request, metadata.host, publicOrigin)
     mut response: Response
     if !originAllowed {
         response = errorResponse(403, "origin_not_allowed", "The request origin is not allowed.")
-    } else if isProduction && !request.isSecure && !isLocalHost(metadata.host) {
+    } else if isProduction && !request.isSecure && !isLocalHost(metadata.host) && !localHttpsIngress {
         response = errorResponse(400, "https_required", "HTTPS is required for API requests outside localhost.")
     } else {
-        let decision = http.rateLimitConsume("vjblog-api", request.remoteAddress, 60000, rateLimitMaximum)
+        let address = rateLimitAddress(request, localHttpsIngress)
+        let decision = http.rateLimitConsume("vjblog-api", address, 60000, rateLimitMaximum)
         if !decision.allowed {
-            let retrySeconds = (decision.retryAfterMilliseconds + 999) / 1000
-            let denied = errorResponse(429, "rate_limited", "Too many requests, please try again later")
-            response = Response {
-                status: denied.status,
-                headers: appendHeader(denied.headers, "retry-after", strings.fromInt(retrySeconds)),
-                body: denied.body,
-            }
+            response = rateLimited(decision.retryAfterMilliseconds)
         } else if request.method == "OPTIONS" && corsOrigin != "" && origin == corsOrigin {
-            response = Response { status: 204, headers: [], body: "" }
+            response = Response { status: 204, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
         } else {
-            let routed = await next(request)
+            mut routed: Response
+            if isCommentSubmission(request) {
+                let commentLimit = http.rateLimitConsume("vjblog-comment-submit", address, 60000, 8)
+                if !commentLimit.allowed { routed = rateLimited(commentLimit.retryAfterMilliseconds); }
+                else { routed = await next(request); }
+            } else { routed = await next(request); }
             // The generic router owns transport-level misses and returns a
             // plain-text sentinel. The API boundary exposes one JSON error
             // contract for every application response, including misses that
@@ -208,15 +260,15 @@ async func applyApiPolicies(next: Handler, request: Request, environment: string
             }
         }
     }
-    return withPolicies(response, environment, origin, corsOrigin, id)
+    return withPolicies(response, environment, origin, corsOrigin, id, strings.startsWith(request.path, "/media/"))
 }
 
-func wrapApiPolicies(next: Handler, environment: string, corsOrigin: string, rateLimitMaximum: int) -> Handler {
-    return (request: Request) => applyApiPolicies(next, request, environment, corsOrigin, rateLimitMaximum)
+func wrapApiPolicies(next: Handler, environment: string, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int) -> Handler {
+    return (request: Request) => applyApiPolicies(next, request, environment, corsOrigin, publicOrigin, rateLimitMaximum)
 }
 
 /// Apply process-wide VJBlog transport policy around matched routes and router errors.
-export func apiPolicies(environment: string, corsOrigin: string, rateLimitMaximum: int) -> Middleware {
+export func apiPolicies(environment: string, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int) -> Middleware {
     let normalizedEnvironment = strings.toLower(environment)
-    return (next: Handler) => wrapApiPolicies(next, normalizedEnvironment, corsOrigin, rateLimitMaximum)
+    return (next: Handler) => wrapApiPolicies(next, normalizedEnvironment, corsOrigin, publicOrigin, rateLimitMaximum)
 }

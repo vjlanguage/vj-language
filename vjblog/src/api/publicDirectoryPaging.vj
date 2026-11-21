@@ -6,7 +6,6 @@ import strings from "std.string"
 import url from "std.url"
 
 export struct DirectoryPaging {
-    enabled: bool,
     requested: int,
     limit: int,
 }
@@ -42,7 +41,7 @@ func parsePaging(request: Request, defaultLimit: int, maxLimit: int) -> Director
     if pages.length == 1 { page = url.positiveQueryInteger(pages[0], 1); }
     if limits.length == 1 { limit = url.positiveQueryInteger(limits[0], defaultLimit); }
     if limit > maxLimit { limit = maxLimit; }
-    return DirectoryPaging { enabled: pages.length > 0 || limits.length > 0, requested: page, limit: limit }
+    return DirectoryPaging { requested: page, limit: limit }
 }
 
 export func countValue(rows: [[SqlValue]]) -> int {

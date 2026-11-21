@@ -163,7 +163,10 @@ and defaults to 20. Each thread includes its direct approved replies,
 oldest first. The API returns the thread count, clamps an out-of-range page,
 and returns 404 for a nonpublic article. A comment exposes only its ID,
 display name, plain-text body, and UTC creation time. The public article
-uses `comments_page` and `#comments` for navigation.
+uses `comments_page` and `#comments` for navigation. A link with
+`#comment-<id>` sends `focus=<id>` to resolve the current page of an
+approved comment or reply. If the comment is unavailable, the API uses the
+ordinary requested page.
 
 `PATCH /api/v1/admin/posts/:id/discussion` takes an `accepting_comments`
 string of `"0"` or `"1"`. It accepts `expected_updated_at` to reject a
@@ -276,14 +279,21 @@ Managed navigation uses `PATCH /api/v1/admin/pages/:id/navigation` with
 `show_in_nav`, `nav_order`, `nav_label`, and `expected_updated_at` strings.
 The page must be published to enable its link. Navigation changes preserve
 the body and append a page revision. Admin page lists accept
-`navigation=visible&sort=navigation` to mirror public navigation order.
+`navigation=visible&sort=navigation` to mirror the public navigation.
+A child appears only while its top-level parent is visible. Hiding a parent
+preserves the child's saved menu assignment.
+Use `navigation=top-level` for a paginated parent picker. This scope only
+includes visible top-level pages and also searches the navigation label.
 
 #### Admin collection pagination
 
-The posts collection always returns a bounded response. The pages,
-categories, tags, and media collections provide a bounded response when
-called with query parameters. Their queryless requests retain the
-`{ "items": object[] }` response.
+`GET /api/v1/admin/overview` returns counts for draft and scheduled articles,
+submitted and approved reviews of current drafts, pending comments, and
+storage failures recorded in upload history. Editors and administrators can
+access the overview.
+
+The posts, pages, categories, tags, and media collections always return a
+bounded response, including requests without query parameters.
 
 - `page` defaults to 1, and `page_size` defaults to 20 with a maximum of 100.
   The response contains `items` and string-valued `page`, `page_size`,
@@ -296,10 +306,10 @@ called with query parameters. Their queryless requests retain the
 - Media accepts inclusive UTC calendar bounds `uploaded_from` and
   `uploaded_through` in `YYYY-MM-DD` form. Both bounds are optional.
   Request `references=1` to include `reference_status` on returned items.
-  `referenced` means a current post or page uses the media as a cover or
-  references its stored path in a rendered body. `no_current_reference`
-  describes the same scope and does not account for external consumers or
-  historical revisions.
+  `referenced` identifies a current CMS reference, including saved working
+  copies and templates. `revision_only` identifies use exclusively by saved
+  revisions. `no_current_reference` identifies files with neither kind of CMS
+  reference. External use is outside this scope.
 - Posts support `status` including `trash`, and `sort=title|oldest` with
   recent updates as the default. Pages support `status` and
   `sort=title|oldest|recent` with navigation order as the default.
@@ -317,6 +327,20 @@ called with query parameters. Their queryless requests retain the
   positive IDs. Missing terms are omitted.
 - Media supports `provider`, an exact MIME type or top-level type in
   `mime`, and `sort=name|oldest` with newest uploads as the default.
+  Publishing staff can filter by any of the three reference status values.
+  This filter applies before paging and counts.
+
+The administrator OSS cleanup list at `GET /api/v1/admin/oss-cleanup`
+accepts object-key search and `status=queued|expired|failed`. The failed
+filter includes pending objects with a recorded failure in either state.
+`POST /api/v1/admin/oss-cleanup` processes one batch from the worker's current queue position and returns
+`ok`, `queue_remaining`, and `queue_failed`. The two string counts
+describe the complete pending queue after the pass.
+
+`POST /api/v1/admin/oss-cleanup/retry` accepts `{ "object_key": string }`
+and retries that pending entry. It returns `{ "ok": true }` when the object
+has been cleaned up, 404 if it is no longer in the pending queue when
+requested, and 503 if the worker cannot complete the retry.
 
 Authenticated list preferences are available at
 `GET /api/v1/admin/preferences/:collection` and
@@ -325,6 +349,18 @@ Authenticated list preferences are available at
 PATCH accepts the same shape with `"20"`, `"50"`, or `"100"` and returns
 `400 invalid_page_size` for other values. Preferences are stored per account
 and collection, with a default of `"20"`. An unknown collection returns 404.
+
+`GET` and `PATCH` at `/api/v1/admin/preferences/:collection/columns`
+read and update hidden optional columns for `posts`, `pages`, and `media`.
+Both return `{ "hidden_columns": string }`. PATCH takes the same shape.
+The string contains comma-separated column names, with an empty string
+showing every column. Unknown or duplicate names return `400 invalid_columns`.
+This preference is independent of page size.
+
+`GET` and `PATCH` at `/api/v1/admin/preferences/media/view` use
+`{ "media_view": "grid" | "list" }`. The default is `"grid"`.
+An unsupported value returns `400 invalid_media_view`. This account
+preference is independent of media columns and page size.
 
 `GET /api/v1/admin/activity` lists recorded post and page publication changes,
 including successful scheduled publications. It supports `kind=post|page`, `status`,
@@ -403,11 +439,10 @@ Successful post and page creates and edits save their revisions in the same
 transaction. The revision content reflects the saved state at that point.
 
 - `GET /api/v1/admin/posts/:id/revisions` and the equivalent page resource
-  return the 30 latest revisions in `{ "items": [...] }`. Each item includes
+  return the paginated admin collection envelope, newest revision first.
+  The default page size is 20 and the maximum is 100. Each summary includes
   `id`, `title`, `slug`, `status`, `created_at`, `editor_display_name`,
-  `editor_username`, `body_source` and `excerpt`. With `page` or
-  `page_size` query parameters, these routes return the paginated admin
-  collection envelope, newest revision first, and omit `body_source`.
+  `editor_username` and `excerpt`.
 - `GET /api/v1/admin/posts/:id/revisions/:revisionId` and the equivalent
   page resource return `{ "item": revision }`, including `body_source`.
   A revision must belong to the specified content item.
@@ -456,6 +491,14 @@ Site settings use an admin-only endpoint:
   `200 { "settings": object }`;
 - missing titles, unknown themes, and missing selected media return
   `400 validation_error`; non-admin sessions return `403 forbidden`.
+- The settings object includes the string `settings_revision`. Pass it as
+  `expected_settings_revision` on publication to reject stale edits with
+  `409 settings_conflict`. Successful writes advance the revision.
+- `navigation_links` accepts up to 20 entries. A destination can be an
+  HTTPS URL, `/categories/<slug>`, or `/tags/<slug>`. Internal destination
+  slugs accept ASCII letters, digits, hyphens, underscores, and percent-encoded
+  Unicode characters. Encoded path separators and dot segments are rejected.
+
 
 Media plugin routes require an administrator access JWT:
 
@@ -495,10 +538,19 @@ The media JSON contract also includes:
   `alt_text` while preserving the existing media MIME type;
 - `GET /api/v1/admin/media/:id/preview` returns authenticated preview metadata
   and the stored resource path;
+- `GET /api/v1/admin/media/:id/references` lists current references and groups
+  references in saved revisions by parent article or page. These groups use
+  `post_history` or `page_history` with the parent ID. Both single and bulk
+  deletion protect attachments used by saved revisions;
+- deleting OSS media removes the CMS record and queues object cleanup in
+  the same transaction. A successful deletion response confirms retirement
+  from the media library. The stable public route returns 404 after retirement.
+  Previously issued signed URLs can remain usable until the object is cleaned
+  up or the signature expires;
 - `POST /api/v1/admin/media/bulk` supports `update_alt_text` and `delete`
   operations over an array of 1 to 100 distinct IDs. It returns one
   `results` entry per ID in input order, with a status of `updated`,
-  `deleted`, `not_found` or `failed`. The success count records completed
+  `deleted`, `referenced`, `not_found` or `failed`. The success count records completed
   mutations and `ok` is true when all IDs succeeded.
 
 All these routes require a valid Bearer access JWT and the shared authorization
@@ -506,6 +558,25 @@ guard. Invalid editor input returns `400 validation_error`, duplicate slugs
 return `409`, missing records return `404 not_found`, and persistence failures
 return `500 internal_error`. State-changing requests also require the trusted
 Origin/HTTPS transport policy and are covered by the routed integration flow.
+
+### Private attachments
+
+These endpoints require an Administrator or Editor. New private files are
+stored in OSS and belong to exactly one saved private post or page.
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /api/v1/admin/private-attachments/:kind/:id` | Accepts one multipart `file` up to 10 MiB. Kind is `post` or `page`. Returns 201 with string fields `id`, `storage_path`, and `mime_type`. |
+| `GET /api/v1/admin/private-attachments/:kind/:id` | Returns a paged list ordered by descending attachment ID. Items include `id`, `original_name`, `mime_type`, `size_bytes`, and `storage_path`. |
+| `GET /api/v1/admin/private-attachments/:id/access` | Provides the OSS worker with the authorized `object_key`. Returns 404 if the file or its private document is unavailable. |
+| `GET /media/private/:id` | Accepts a bearer token and delivers the file bytes with `Cache-Control: private, no-store`. A request without access receives 404. |
+| `HEAD /media/private/:id` | Uses the same authorization and cache policy. Returns content type and byte length without downloading the object body. |
+| `DELETE /api/v1/admin/private-attachments/:id` | Removes the attachment record and queues OSS cleanup. Returns 409 if a current document, revision, working copy, or Markdown template still references the file. |
+
+Moving the owning document to Trash suspends access. Permanent deletion
+queues cleanup of its private objects. Public publication of content
+rendered with private attachment links is rejected. Shared media retains
+its existing URL and delivery policy.
 
 ## `GET /api/posts?page=<page>&limit=<limit>`
 
@@ -546,12 +617,27 @@ Response `200`:
 ```
 
 List items intentionally omit `body_html` and `created_at`. Fetch the detail
-endpoint for the full post.
+endpoint for the post body. Public list and detail responses that include
+cover metadata also include `cover_intrinsic_width`, a decimal string in
+pixels. An empty string indicates that the attachment width is unknown.
 
-## `GET /api/posts/:slug`
+## `GET /api/posts/:slug?body_page=N`
 
 Response `200` is `{ "post": PostDetail }`. Published post details include
 `seo_title` and `seo_description` for article metadata and share previews.
+
+Both public detail endpoints return one body segment at a time. Omit
+`body_page` for the first segment. A positive decimal integer selects a
+later segment. Invalid, repeated, or out-of-range values return HTTP 404
+with `error: "body_page_not_found"` for otherwise visible content. The
+response includes `body_page` and `body_total_pages` as decimal strings.
+Content with no page breaks has one segment. Private, missing, and
+unpublished content retain their usual visibility rules for every segment.
+
+`body_image_widths` maps recognized OSS media paths in the returned
+segment to positive integer widths in pixels. The map is empty when the
+segment has no known widths. Readers can use those widths to select
+responsive image variants and fall back to the original image on failure.
 
 `PostDetail` example:
 
@@ -570,8 +656,12 @@ Response `200` is `{ "post": PostDetail }`. Published post details include
     "cover_alt_text": "",
     "cover_mime_type": "",
     "cover_caption": "",
+    "cover_intrinsic_width": "",
     "updated_at": "2026-08-25 10:00:00",
     "body_html": "<p>...</p>",
+    "body_page": "1",
+    "body_total_pages": "1",
+    "body_image_widths": {},
     "created_at": "2026-08-25 10:00:00",
     "cover_original_name": "",
     "cover_size_bytes": "0",
@@ -590,7 +680,7 @@ Response `200` is `{ "post": PostDetail }`. Published post details include
 `categories` and `tags` are always arrays. Their nested items do not include
 `public_post_count`.
 
-## `GET /api/pages/:slug`
+## `GET /api/pages/:slug?body_page=N`
 
 Response `200` is `{ "page": Page }`:
 
@@ -602,6 +692,9 @@ Response `200` is `{ "page": Page }`:
     "slug": "about",
     "excerpt": "...",
     "body_html": "<p>...</p>",
+    "body_page": "1",
+    "body_total_pages": "1",
+    "body_image_widths": {},
     "show_in_nav": "1",
     "nav_order": "10",
     "nav_label": "About",
@@ -610,6 +703,7 @@ Response `200` is `{ "page": Page }`:
     "cover_alt_text": "",
     "cover_mime_type": "",
     "cover_caption": "",
+    "cover_intrinsic_width": "",
     "seo_title": "",
     "seo_description": "",
     "created_at": "2026-08-25 10:00:00",
@@ -657,9 +751,12 @@ returns the last page. Empty directories report page 1 and zero total pages.
 ## Search and archive JSON routes
 
 `GET /api/search?q=<query>&page=<page>&limit=<limit>` returns a
-`SearchPayload` with the normalized query, `PostSummary` items, and the same
+`SearchPayload` with the normalized query, summaries of matching public
+articles and pages with `kind` set to `post` or `page`, and the same
 string pagination fields as `/api/posts`. A missing query returns `400`
 `invalid_query`; an unavailable database returns `500` `database_unavailable`.
+Use `kind=post` or `kind=page` to filter the results before counting and paging.
+Search matches literal substrings in titles, excerpts, and content.
 
 `GET /api/archive` returns `{ "items": ArchivePeriod[] }`. Adding either
 `page` or `limit` returns the `ArchiveDirectoryPayload` with string pagination
@@ -675,7 +772,12 @@ return `404` `not_found`.
 returns the latest 20 public post summaries plus `site_title` and
 `site_description`. `GET /rss.xml` and its alias `GET /feed.xml` return the
 latest 20 public posts as RSS 2.0 with canonical links and optional cover images.
-`GET /sitemap.xml` lists public index routes, public posts, and published pages.
+The public frontend redirects former slugs of published posts and pages
+to their current public URL with HTTP 301. An existing public URL takes
+precedence over a redirect. Unpublished destinations return 404.
+
+`GET /sitemap.xml` lists public index routes, public posts and pages, plus
+categories, tags, and archive periods containing public posts.
 Over 5,000 URLs, it returns a sitemap index with child documents at
 `/sitemap.xml?page=N`. An invalid page number returns `400` and a page beyond
 the last returns `404`. `GET /robots.txt` advertises the sitemap and excludes

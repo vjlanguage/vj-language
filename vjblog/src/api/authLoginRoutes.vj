@@ -36,6 +36,7 @@ func jsonIntegerField(key: string, value: int) -> JsonField {
 
 func errorResponse(status: int, code: string, message: string) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(JsonValue::Object([
@@ -429,15 +430,15 @@ export async func authorizePostWriter(database: Database, config: LoginConfig, r
     if role != "author" && !publishingStaff(role) {
         return PostWriter { access: errorResponse(403, "forbidden", "The account is not authorized."), userId: 0, author: false }
     }
-    return PostWriter { access: Response { status: 200, headers: [], body: "" }, userId: sqlInteger(checked.row[0]), author: role == "author" }
+    return PostWriter { access: Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "" }, userId: sqlInteger(checked.row[0]), author: role == "author" }
 }
 
 export async func postReadScope(database: Database, config: LoginConfig, request: Request) -> Response {
     let checked = await lookupAuthorizedUser(database, config, request)
     if checked.status != 200 { return errorResponse(checked.status, checked.code, checked.message); }
     let role = sqlText(checked.row[1])
-    if publishingStaff(role) { return Response { status: 200, headers: [], body: "" }; }
-    if role == "author" { return Response { status: 200, headers: [], body: sqlText(checked.row[0]) }; }
+    if publishingStaff(role) { return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "" }; }
+    if role == "author" { return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: sqlText(checked.row[0]) }; }
     return errorResponse(403, "forbidden", "The account is not authorized.")
 }
 
@@ -449,6 +450,7 @@ func authenticatedResponse(checked: AuthLookup, staffOnly: bool) -> Response {
         return errorResponse(403, "forbidden", "Publishing staff access is required.")
     }
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(JsonValue::Object([
@@ -471,7 +473,7 @@ export async func authorize(database: Database, config: LoginConfig, request: Re
     if !publishingStaff(sqlText(checked.row[1])) {
         return errorResponse(403, "forbidden", "Publishing staff access is required.")
     }
-    return Response { status: 200, headers: [], body: "" }
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "" }
 }
 
 /// Internal mutation boundary that retains only the authenticated identity.
@@ -485,7 +487,7 @@ export async func authorizeUserId(database: Database, config: LoginConfig, reque
     if !publishingStaff(sqlText(checked.row[1])) {
         return errorResponse(403, "forbidden", "Publishing staff access is required.")
     }
-    return Response { status: 200, headers: [], body: strings.fromInt(sqlInteger(checked.row[0])) }
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: strings.fromInt(sqlInteger(checked.row[0])) }
 }
 
 /// Internal mutation boundary that retains only the authenticated identity.
@@ -536,7 +538,7 @@ func tokenResponse(config: LoginConfig, request: Request, row: [SqlValue], token
     } else {
         fields.append(jsonStringField("refresh_token", token))
     }
-    return Response { status: 200, headers: headers, body: json.stringifyValue(JsonValue::Object(fields)) }
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: headers, body: json.stringifyValue(JsonValue::Object(fields)) }
 }
 
 func refreshTokenFromRequest(request: Request) -> string {
@@ -664,7 +666,7 @@ async func logout(database: Database, request: Request) -> Response {
     if browserAuth(request) {
         headers.append(refreshCookie("", 0))
     }
-    return Response { status: 200, headers: headers, body: "{\"ok\":true}" }
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: headers, body: "{\"ok\":true}" }
 }
 
 async func login(database: Database, config: LoginConfig, request: Request) -> Response {

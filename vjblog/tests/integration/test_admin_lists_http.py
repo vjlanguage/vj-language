@@ -1,4 +1,4 @@
-"""Verify bounded admin collections and their existing queryless API."""
+"""Verify admin collection defaults, filters, and pagination."""
 
 from http.client import HTTPConnection
 import json
@@ -6,12 +6,14 @@ import os
 from pathlib import Path
 import socket
 import sqlite3
+import ssl
 import subprocess
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
 
+from oss_http_fixture import fixture_certificate
 from test_media_plugin_control_http import wait_for
 
 REPO = Path(__file__).resolve().parents[3]
@@ -20,6 +22,7 @@ ADMIN = "/api/v1/admin/"
 
 def seed(database):
     with sqlite3.connect(database) as db:
+        db.execute("INSERT OR IGNORE INTO media_plugin_settings (id,local_enabled,oss_enabled,default_provider) VALUES (1,1,0,'local')")
         db.executemany(
             "INSERT INTO posts(title,slug,status,body_source,updated_at) VALUES(?,?,'draft','body','2026-11-20 00:00:00')",
             [(f"List fixture post {index}", f"list-fixture-post-{index}") for index in range(5)],
@@ -38,8 +41,8 @@ def seed(database):
                 f"SELECT id FROM {collection} WHERE slug=?", (f"list-fixture-{singular}-0",),
             ).fetchone()[0]
             db.executemany(
-                f"INSERT INTO {singular}_revisions({singular}_id,title,body_source) VALUES(?,?,?)",
-                [(parent, f"Revision {index}", f"Body {index}") for index in range(35)],
+                f"INSERT INTO {singular}_revisions({singular}_id,title,body_source,slug,status) VALUES(?,?,?,?,'draft')",
+                [(parent, f"Revision {index}", f"Body {index}", f"list-fixture-{singular}-0") for index in range(35)],
             )
         db.executemany(
             "INSERT INTO media(storage_path,original_name,mime_type,alt_text,created_at) VALUES(?,?,?,?,'2026-11-20 00:00:00')",
@@ -59,12 +62,12 @@ def seed(database):
 
 
 def run_fixture(runtime, api, migration, root):
-    with socket.socket() as api_listener, socket.socket() as oss_listener, socket.socket() as worker_listener:
-        for listener in (api_listener, oss_listener, worker_listener):
+    with socket.socket() as api_listener, socket.socket() as oss_listener:
+        for listener in (api_listener, oss_listener):
             listener.bind(("127.0.0.1", 0))
-        port, oss_port, worker_port = (
-            listener.getsockname()[1] for listener in (api_listener, oss_listener, worker_listener)
-        )
+        port, oss_port = (listener.getsockname()[1] for listener in (api_listener, oss_listener))
+    bucket_host = "fixture-vjblog.oss-cn-hangzhou.aliyuncs.com"
+    cert, key = fixture_certificate(root, extra_dns_name=bucket_host)
     environment = {
         **os.environ,
         "VJ_ENV": "development",
@@ -72,22 +75,25 @@ def run_fixture(runtime, api, migration, root):
         "VJBLOG_ROOT": str(root),
         "VJBLOG_HOST": "127.0.0.1",
         "VJBLOG_PORT": str(port),
+        "VJBLOG_PUBLIC_ORIGIN": "https://cms.example.test",
         "VJBLOG_RATE_LIMIT_MAX_REQUESTS": "600",
         "VJBLOG_ADMIN_USERNAME": "admin",
         "VJBLOG_ADMIN_PASSWORD": "admin",
         "VJBLOG_ADMIN_PASSWORD_HASH": "",
-        "VJBLOG_OSS_ENDPOINT": f"http://127.0.0.1:{oss_port}",
+        "VJBLOG_OSS_ENDPOINT": f"https://127.0.0.1:{oss_port}",
         "VJBLOG_OSS_REGION": "oss-cn-hangzhou",
         "VJBLOG_OSS_BUCKET": "fixture-vjblog",
         "VJBLOG_OSS_PREFIX": "vjblog",
-        "VJBLOG_OSS_PORT": str(worker_port),
+        "SSL_CERT_FILE": str(cert),
+        "NODE_EXTRA_CA_CERTS": str(cert),
+        "VJBLOG_OSS_IMAGE_STYLES_FILE": str(REPO / "vjblog/config/oss-image-styles.json"),
         "VJBLOG_OSS_ACCESS_KEY_ID": "fixture-key",
         "VJBLOG_OSS_ACCESS_KEY_SECRET": "fixture-secret",
         "VJBLOG_OSS_PUBLIC_ORIGIN": "",
         "VJBLOG_OSS_ROLE_ARN": "",
         "VJBLOG_OSS_STS_TOKEN": "",
     }
-    opener = build_opener(ProxyHandler({}))
+    opener = build_opener(ProxyHandler({}), HTTPSHandler(context=ssl.create_default_context(cafile=str(cert))))
 
     def request(path, token=None, data=None, method=None):
         headers = {"Authorization": f"Bearer {token}"} if token else {}
@@ -141,11 +147,34 @@ def run_fixture(runtime, api, migration, root):
         ).fetchone() == (None,)
     seed(root / "data/vjblog.db")
     server = subprocess.Popen([runtime, "run", api], env=environment)
-    oss_fixture = worker = restored_api = restored_worker = ingress = None
+    oss_fixture = restored_api = None
     try:
         wait_for(health_ready)
         token = request("/api/auth/login", data={"username": "admin", "password": "admin"})["access_token"]
         assert request(ADMIN + "preferences/posts", token) == {"page_size": "100"}
+        columns_endpoint = ADMIN + "preferences/posts/columns"
+        assert request(columns_endpoint, token) == {"hidden_columns": ""}
+        hidden = {"hidden_columns": "Status,Updated"}
+        assert request(columns_endpoint, token, hidden, method="PATCH") == hidden
+        view_endpoint = ADMIN + "preferences/media/view"
+        assert request(view_endpoint, token) == {"media_view": "grid"}
+        assert request(view_endpoint, token, {"media_view": "list"}, method="PATCH") == {"media_view": "list"}
+        media_preferences = ADMIN + "preferences/media"
+        assert request(media_preferences, token, {"page_size": "50"}, method="PATCH") == {"page_size": "50"}
+        assert request(view_endpoint, token) == {"media_view": "list"}
+        assert request(media_preferences + "/columns", token) == {"hidden_columns": ""}
+        assert request(columns_endpoint, token) == hidden
+        assert request(ADMIN + "preferences/pages/columns", token) == {"hidden_columns": ""}
+        assert request(ADMIN + "preferences/posts", token) == {"page_size": "100"}
+        for invalid in ("Status,Status", "Title"):
+            try:
+                request(columns_endpoint, token, {"hidden_columns": invalid}, method="PATCH")
+            except HTTPError as error:
+                assert error.code == 400
+            else:
+                raise AssertionError(f"Accepted invalid column preference: {invalid}")
+        assert request(columns_endpoint, token) == hidden
+
         pattern = {"name": "Release checklist", "body_source": "## Summary\n\n- Verify deployment"}
         template_endpoint = ADMIN + "templates"
         assert request(template_endpoint + "/17", token)["body_source"] == "# Existing template"
@@ -209,8 +238,10 @@ def run_fixture(runtime, api, migration, root):
 
 
         for collection in ("posts", "pages", "categories", "tags", "media"):
-            if collection != "posts":
-                assert set(listing(collection)) == {"items"}, collection
+            defaults = listing(collection)
+            assert defaults["page"] == "1" and defaults["page_size"] == "20", collection
+            assert len(defaults["items"]) <= 20
+            assert set(defaults) == {"items", "page", "page_size", "total_items", "total_pages"}
             empty = listing(collection, q="no fixture match", page=50, page_size=2)
             assert empty == {
                 "items": [], "page": "1", "page_size": "2", "total_items": "0", "total_pages": "1",
@@ -234,9 +265,14 @@ def run_fixture(runtime, api, migration, root):
         assert pages["page"] == "3" and pages["total_pages"] == "3"
         assert [item["slug"] for item in pages["items"]] == ["list-fixture-page-0"]
         assert "body_source" not in pages["items"][0]
-        assert "body_source" in listing("pages")["items"][0]
+        default_pages = listing("pages")
+        assert default_pages["page"] == "1" and default_pages["page_size"] == "20"
+        assert default_pages["items"] and len(default_pages["items"]) <= 20
+        assert all("body_source" not in item and "body_html" not in item for item in default_pages["items"])
+        assert request(f"{ADMIN}pages/{pages['items'][0]['id']}", token)["page"]["body_source"] == "body"
 
         for collection in ("categories", "tags"):
+            assert listing(collection) == listing(collection, page=1, page_size=20)
             terms = listing(collection, q="fixture term", page=1, page_size=2, sort="name_desc")
             assert [item["slug"] for item in terms["items"]] == ["list-fixture-term-4", "list-fixture-term-3"]
             assert terms["total_items"] == "5"
@@ -247,8 +283,11 @@ def run_fixture(runtime, api, migration, root):
         for collection, singular in (("posts", "post"), ("pages", "page")):
             content = listing(collection, q=f"list-fixture-{singular}-0")["items"][0]
             endpoint = f"{ADMIN}{collection}/{content['id']}/revisions"
-            legacy = request(endpoint, token)
-            assert len(legacy["items"]) == 30 and legacy["items"][0]["body_source"] == "Body 34"
+            first_revisions = request(endpoint, token)
+            assert first_revisions == request(endpoint + "?page=1&page_size=20", token)
+            assert first_revisions["total_items"] == "35" and len(first_revisions["items"]) == 20
+            assert first_revisions["items"][0]["title"] == "Revision 34"
+            assert all("body_source" not in revision for revision in first_revisions["items"])
             older = request(endpoint + "?page=2&page_size=20", token)
             assert older["total_items"] == "35" and len(older["items"]) == 15
             oldest = older["items"][-1]
@@ -258,6 +297,9 @@ def run_fixture(runtime, api, migration, root):
             assert status(f"{ADMIN}{collection}/999999/revisions?page=1") == 404
             assert status(f"{ADMIN}{collection}/999999/revisions/{oldest['id']}") == 404
 
+        default_media = listing("media")
+        assert default_media == listing("media", page=1, page_size=20)
+        assert len(default_media["items"]) == 20 and int(default_media["total_items"]) >= 106
         images = listing("media", q="list fixture media", provider="local", mime="image", page_size=1000)
         assert images["page_size"] == "100"
         assert len(images["items"]) == 100 and images["total_items"] == "105"
@@ -271,11 +313,43 @@ def run_fixture(runtime, api, migration, root):
         assert status(ADMIN + "media?uploaded_from=2026-11-20&uploaded_through=2026-11-19") == 400
         with sqlite3.connect(root / "data/vjblog.db") as db:
             db.execute("UPDATE pages SET cover_media_id=(SELECT id FROM media WHERE storage_path='/media/uploads/0.png')")
-            db.execute("UPDATE posts SET body_html='<p><img src=\"/media/uploads/1.png?size=1\"></p>' WHERE slug='list-fixture-post-1'")
+            db.execute(
+                "UPDATE posts SET body_html=? WHERE slug='list-fixture-post-1'",
+                ('<p><img src="https://cms.example.test/media/uploads/1.png?size=1">'
+                 '<img src="https://elsewhere.example.test/media/uploads/2.png"></p>',),
+            )
         references = listing("media", q="List fixture media", sort="name", page_size=3, references=1)
         assert [item["reference_status"] for item in references["items"]] == [
             "referenced", "referenced", "no_current_reference",
         ]
+        used = listing("media", q="List fixture media", provider="local", reference="referenced", sort="name", page=2, page_size=1)
+        assert used["total_items"] == "2" and used["page"] == "2" and used["total_pages"] == "2"
+        assert used["items"][0]["storage_path"] == "/media/uploads/1.png"
+        assert used["items"][0]["reference_status"] == "referenced"
+        unused = listing("media", q="List fixture media", provider="local", reference="no_current_reference", sort="name")
+        assert unused["total_items"] == "103"
+        assert unused["items"][0]["storage_path"] == "/media/uploads/2.png"
+        assert listing("media", provider="oss", reference="referenced")["total_items"] == "0"
+        assert status(ADMIN + "media?reference=unknown") == 400
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            owner_id, = db.execute("SELECT id FROM users WHERE username='admin'").fetchone()
+            draft_id, template_id, cover_id = [
+                db.execute("SELECT id FROM media WHERE storage_path = ?", (f"/media/uploads/{index}.png",)).fetchone()[0]
+                for index in (2, 3, 4)
+            ]
+            db.execute("INSERT INTO working_copies(user_id,document_kind,document_key,content,version) VALUES (?,'posts','new',?,'fixture')",
+                       (owner_id, json.dumps({"body_source": "[asset]: https://cms.example.test/media/uploads/2.png", "cover_media_id": str(cover_id)})))
+            db.execute("INSERT INTO markdown_templates(name,body_source) VALUES ('Fixture reference template','![Asset](</media/uploads/3.png>)')")
+        for target_id, kind in ((draft_id, "working_copy"), (template_id, "template"), (cover_id, "working_copy")):
+            related, = request(f"{ADMIN}media/{target_id}/references", token)["items"]
+            assert related["kind"] == kind
+        assert listing("media", q="List fixture media", reference="referenced")["total_items"] == "5"
+        guarded = request(ADMIN + "media/bulk", token, {"operation": "delete", "ids": [draft_id, template_id, cover_id]})
+        assert all(item["status"] == "referenced" for item in guarded["results"])
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("DELETE FROM working_copies WHERE user_id=? AND document_kind='posts' AND document_key='new'", (owner_id,))
+            db.execute("DELETE FROM markdown_templates WHERE name='Fixture reference template'")
+
         media_id = images["items"][0]["id"]
         bulk_path = ADMIN + "media/bulk"
         invalid_batches = ([media_id, media_id], [media_id, "bad"], list(range(1, 102)))
@@ -311,7 +385,20 @@ def run_fixture(runtime, api, migration, root):
                 assert error.code == 400
             else:
                 raise AssertionError(f"Accepted invalid page size {invalid!r}")
-        updated = request(ADMIN + "settings", token, {**settings, "public_article_page_size": "2"}, method="PATCH")
+        revision = settings["settings_revision"]
+        updated = request(ADMIN + "settings", token, {
+            **settings, "public_article_page_size": "2", "expected_settings_revision": revision,
+        }, method="PATCH")
+        assert int(updated["settings"]["settings_revision"]) == int(revision) + 1
+        try:
+            request(ADMIN + "settings", token, {
+                **settings, "site_title": "Stale overwrite", "expected_settings_revision": revision,
+            }, method="PATCH")
+        except HTTPError as error:
+            assert error.code == 409 and json.load(error)["error"] == "settings_conflict"
+        else:
+            raise AssertionError("Accepted a stale settings publication")
+        assert request(ADMIN + "settings", token)["settings"] == updated["settings"]
         assert updated["settings"]["public_article_page_size"] == "2"
         for path in (
             "/api/posts", "/api/search?q=List+fixture", "/api/archive/2020", "/api/archive/2020/01",
@@ -400,14 +487,45 @@ def run_fixture(runtime, api, migration, root):
         ]
         managed = listing("pages", navigation="visible", sort="navigation")["items"]
         assert [row["id"] for row in managed[:2]] == [str(nav_page_id), page_id]
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            child_id = db.execute("INSERT INTO pages(title,slug,status) VALUES('Fixture submenu', 'fixture-submenu', 'published')").lastrowid
+        child_endpoint = f"{ADMIN}pages/{child_id}"
+        child = request(child_endpoint, token)["page"]
+        assert request(child_endpoint + "/navigation", token, {
+            "show_in_nav": "1", "nav_order": "3", "nav_label": "", "nav_parent_slug": "navigation-fixture",
+            "expected_updated_at": child["updated_at"],
+        }, method="PATCH") == {"id": str(child_id)}
+        assert listing("pages", navigation="visible", q="fixture-submenu")["total_items"] == "1"
+        assert any(item["slug"] == "fixture-submenu" for item in request("/api/navigation")["items"])
         assert request(f"{ADMIN}pages/{nav_page_id}/navigation", token, {
             "show_in_nav": "0", "nav_order": "1", "nav_label": "", "expected_updated_at": managed[0]["updated_at"],
         }, method="PATCH") == {"id": str(nav_page_id)}
         assert not any(item["slug"] == "navigation-fixture" for item in request("/api/navigation")["items"])
+        assert not any(item["slug"] == "fixture-submenu" for item in request("/api/navigation")["items"])
+        assert listing("pages", navigation="visible", q="fixture-submenu")["total_items"] == "0"
+        hidden_child, = listing("pages", q="fixture-submenu")["items"]
+        assert hidden_child["show_in_nav"] == "1" and hidden_child["nav_parent_slug"] == "navigation-fixture"
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("DELETE FROM pages WHERE id=?", (child_id,))
+
         selected_home = request(ADMIN + "settings", token, {**site_only, "home_page_id": page_id, "public_theme": "classic"}, method="PATCH")["settings"]
         assert selected_home["home_page_id"] == page_id and selected_home["author_bio"] == "Saved bio"
         metadata = request("/api/metadata")
         assert metadata["home_page_slug"] == "list-fixture-page-0" and metadata["public_theme"] == "classic"
+        home_endpoint = f"{ADMIN}pages/{page_id}"
+        home = request(home_endpoint, token)["page"]
+        request(home_endpoint, token, {**home, "is_private": "1", "expected_updated_at": home["updated_at"]}, method="PATCH")
+        assert request("/api/metadata")["home_page_slug"] == ""
+        assert request(ADMIN + "settings", token)["settings"]["home_page_id"] == "0"
+        try:
+            request(ADMIN + "settings", token, {**site_only, "home_page_id": page_id}, method="PATCH")
+        except HTTPError as error:
+            assert error.code == 400
+        else:
+            raise AssertionError("Accepted a private homepage")
+        home = request(home_endpoint, token)["page"]
+        request(home_endpoint, token, {**home, "is_private": "0", "expected_updated_at": home["updated_at"]}, method="PATCH")
+
         with sqlite3.connect(root / "data/vjblog.db") as db:
             db.execute("UPDATE pages SET status='draft' WHERE id=?", (page_id,))
         assert request("/api/metadata")["home_page_slug"] == ""
@@ -505,9 +623,13 @@ def run_fixture(runtime, api, migration, root):
         assert [reply["body"] for reply in root_comment["replies"]] == ["Approved reply"]
         assert set(root_comment) == {"id", "author_name", "body", "created_at", "replies"}
         assert set(root_comment["replies"][0]) == {"id", "author_name", "body", "created_at"}
+        reply_id = root_comment["replies"][0]["id"]
+        assert request(comments + f"?page=1&focus={reply_id}") == last
+        assert request(comments + f"?page=1&focus={oldest}") == last
+        assert request(comments + f"?page=1&focus={pending}") == first
         comment_settings = request(ADMIN + "settings", token)["settings"]
         assert comment_settings["public_comment_page_size"] == "20"
-        assert comment_settings["default_accepting_comments"] == "0"
+        assert comment_settings["default_accepting_comments"] == "1"
         request(ADMIN + "settings", token, {**comment_settings, "default_accepting_comments": "1"}, method="PATCH")
         new_discussion_post = request(ADMIN + "posts", token, {
             "title": "Default discussion fixture", "slug": "default-discussion-fixture", "status": "draft",
@@ -580,6 +702,16 @@ def run_fixture(runtime, api, migration, root):
         assert request(discussion, token, {"accepting_comments": "1"}, method="PATCH")["accepting_comments"] == "1"
         assert request(comments)["accepting_comments"] == "1"
         assert request(comments, data=submission) == {"status": "pending"}
+        for candidate, expected_status in (
+            (submission, 409),
+            ({**submission, "body": "Honeypot fixture", "website": "filled"}, 422),
+        ):
+            try:
+                request(comments, data=candidate)
+            except HTTPError as error:
+                assert error.code == expected_status
+            else:
+                raise AssertionError("Accepted duplicate or honeypot comment submission")
         assert request(comments + "?page=2")["items"][0]["replies"] == root_comment["replies"]
         try:
             request(comments, data={**submission, "parent_id": str(pending)})
@@ -677,6 +809,9 @@ def run_fixture(runtime, api, migration, root):
         ]
         with sqlite3.connect(root / "data/vjblog.db") as db:
             db.execute("UPDATE posts SET author_id=? WHERE slug='list-fixture-post-2'", (editor_id,))
+        assert request(columns_endpoint, editor_token) == {"hidden_columns": ""}
+        assert request(view_endpoint, editor_token) == {"media_view": "grid"}
+        assert request(columns_endpoint, token) == hidden
         authors = request(ADMIN + "authors?q=export-editor&page_size=1", editor_token)
         assert authors["items"] == [{"id": editor_id, "username": "export-editor", "display_name": ""}]
         user_toggle = f"{ADMIN}users/{editor_id}/active"
@@ -788,7 +923,9 @@ def run_fixture(runtime, api, migration, root):
                 raise AssertionError("Author draft edit exceeded allowed scope")
         review_version = saved_author_draft["updated_at"]
         review_payload = {"action": "submit", "expected_updated_at": review_version}
+        submitted_before = int(request(ADMIN + "overview", editor_access)["submitted_reviews"])
         assert request(draft_route + "/review", author_token, review_payload, "PATCH") == {"ok": True}
+        assert int(request(ADMIN + "overview", editor_access)["submitted_reviews"]) == submitted_before + 1
         for path, payload, expected in (
             (draft_route + "/review", {**review_payload, "action": "approve"}, 403),
             (f"{ADMIN}posts/{owned['id']}/review", review_payload, 409),
@@ -801,6 +938,7 @@ def run_fixture(runtime, api, migration, root):
             else:
                 raise AssertionError("Author review exceeded allowed scope")
         request(draft_route + "/review", editor_access, {**review_payload, "action": "return"}, "PATCH")
+        assert int(request(ADMIN + "overview", editor_access)["submitted_reviews"]) == submitted_before
         returned_edit = request(draft_route, author_token, {
             **draft_edit, "body_source": "# Revised draft", "expected_updated_at": review_version,
         }, "PATCH")["post"]
@@ -851,24 +989,18 @@ def run_fixture(runtime, api, migration, root):
                 assert error.code == expected
             else:
                 raise AssertionError("Unexpected account provisioning result")
-        with sqlite3.connect(root / "data/vjblog.db") as db:
-            db.execute("DELETE FROM posts WHERE id=?", (post_id,))
-            db.execute("INSERT INTO posts(id,title,slug,status) VALUES(?, 'Reused post', 'reused-comment-post', 'published')", (post_id,))
-        assert request("/api/posts/reused-comment-post/comments")["items"] == []
-        with sqlite3.connect(root / "data/vjblog.db") as db:
-            db.execute("INSERT INTO comments(id,post_id,author_name,author_email,body) VALUES(?,?, 'Replacement reader', '', 'Reused ID')", (comment_id, post_id))
-        reused = request(ADMIN + "comments/moderate", token, {
-            "status": "approved", "items": [{"id": comment_id, "expected_version": original_version}],
-        }, method="PATCH")
-        assert reused["results"][0]["outcome"]
-        assert request("/api/posts/reused-comment-post/comments")["items"] == []
-
         # Portability runs against a fresh API process and the existing CMS data.
         server.terminate()
         server.wait(timeout=8)
         server = subprocess.Popen([runtime, "run", api], env=environment)
         wait_for(health_ready)
         token = request("/api/auth/login", data={"username": "admin", "password": "admin"})["access_token"]
+        editor_access = request("/api/auth/login", data={
+            "username": account["username"], "password": "fixture-only-password",
+        })["access_token"]
+        author_token = request("/api/auth/login", data={
+            "username": author_account["username"], "password": "fixture-only-password",
+        })["access_token"]
 
         reviewed_files = root / "reviewed-files"
         reviewed_files.mkdir()
@@ -883,22 +1015,47 @@ def run_fixture(runtime, api, migration, root):
         }))
         (reviewed_files / "41.txt").write_text("First WXR attachment")
 
-        def transfer(*options):
-            result = subprocess.run([
+        def run_transfer(*options):
+            return subprocess.run([
                 "node", REPO / "vjblog/scripts/wxr-transfer-media.mjs",
                 preflight, reviewed_files, "test-import", f"http://127.0.0.1:{port}", *options,
             ], env={**environment, "VJBLOG_ACCESS_TOKEN": token}, capture_output=True, text=True, timeout=20)
+
+        def transfer(*options):
+            result = run_transfer(*options)
             return result.returncode, json.loads(result.stdout)["attachments"]
 
         status_code, (first, missing) = transfer()
         assert status_code == 1 and first["status"] == "uploaded" and missing["status"] == "failed"
         failed_transfers = listing("wordpress-attachment-transfers", status="failed", q="test-import")
         assert failed_transfers["total_items"] == "1"
+        assert request(ADMIN + "overview", token)["failed_attachment_transfers"] == "1"
         assert failed_transfers["items"][0]["source_id"] == "42"
         assert failed_transfers["items"][0]["failure_stage"] == "local_file"
+        assert listing("wordpress-attachment-transfers", q="test-import", failure_stage="local_file",
+                       page=99, page_size=1)["items"] == failed_transfers["items"]
+        assert listing("wordpress-attachment-transfers", q="test-import",
+                       failure_stage="upload")["total_items"] == "0"
         assert first["storage_provider"] == "local"
         assert first["warnings"] == ["caption_too_long"]
         assert listing("media", q="wxr-test-import-41")["items"][0]["caption"] == ""
+        assert (root / first["storage_path"].lstrip("/")).read_bytes() == b"First WXR attachment"
+        first_media_id = int(first["media_id"])
+        with sqlite3.connect(root / "data/vjblog.db") as connection:
+            connection.execute(
+                "CREATE TRIGGER reject_fixture_media_delete BEFORE DELETE ON media "
+                f"WHEN OLD.id = {first_media_id} BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END"
+            )
+        try:
+            request(f"{ADMIN}media/{first_media_id}", token, method="DELETE")
+            raise AssertionError("Media deletion succeeded despite a database write failure")
+        except HTTPError as error:
+            assert error.code == 500
+        finally:
+            with sqlite3.connect(root / "data/vjblog.db") as connection:
+                connection.execute("DROP TRIGGER reject_fixture_media_delete")
+        preserved_media, = listing("media", q="wxr-test-import-41")["items"]
+        assert preserved_media["id"] == str(first_media_id)
         assert (root / first["storage_path"].lstrip("/")).read_bytes() == b"First WXR attachment"
         (reviewed_files / "41.txt").unlink()
         (reviewed_files / "42.txt").write_text("Second WXR attachment")
@@ -908,6 +1065,7 @@ def run_fixture(runtime, api, migration, root):
         assert status_code == 0 and reused_media["status"] == retried["status"] == "already_imported"
         assert reused_media["media_id"] == first["media_id"]
         assert listing("wordpress-attachment-transfers", status="failed", q="test-import")["total_items"] == "0"
+        assert request(ADMIN + "overview", token)["failed_attachment_transfers"] == "0"
         assert reused_media["warnings"] == first["warnings"]
         assert listing("media", q="wxr-test-import-")["total_items"] == "2"
 
@@ -935,6 +1093,7 @@ def run_fixture(runtime, api, migration, root):
           xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/"
           xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>
           <wp:wxr_version>1.2</wp:wxr_version>
+          <wp:category><wp:term_id>83</wp:term_id><wp:category_nicename>wxr-region-east</wp:category_nicename></wp:category>
           <item><wp:post_type>attachment</wp:post_type><wp:post_id>43</wp:post_id>
             <wp:attachment_url>https://old.example/43.png?a=1&amp;b=2</wp:attachment_url>
             <excerpt:encoded>A WordPress photo caption.</excerpt:encoded>
@@ -947,10 +1106,34 @@ def run_fixture(runtime, api, migration, root):
           </item>
           <item><title>Imported plain page</title><wp:post_type>page</wp:post_type>
             <wp:status>publish</wp:status><wp:post_id>46</wp:post_id><wp:post_name>imported-plain-page</wp:post_name>
+            <wp:post_parent>44</wp:post_parent>
+          </item>
+          <item><title>Cover navigation label</title><wp:post_type>nav_menu_item</wp:post_type>
+            <wp:post_id>48</wp:post_id><wp:menu_order>3</wp:menu_order>
+            <category domain="nav_menu" nicename="main">Main</category>
+            <wp:postmeta><wp:meta_key>_menu_item_type</wp:meta_key><wp:meta_value>post_type</wp:meta_value></wp:postmeta>
+            <wp:postmeta><wp:meta_key>_menu_item_object</wp:meta_key><wp:meta_value>page</wp:meta_value></wp:postmeta>
+            <wp:postmeta><wp:meta_key>_menu_item_object_id</wp:meta_key><wp:meta_value>44</wp:meta_value></wp:postmeta>
+            <wp:postmeta><wp:meta_key>_menu_item_menu_item_parent</wp:meta_key><wp:meta_value>12</wp:meta_value></wp:postmeta>
+          </item>
+          <item><title>East category</title><wp:post_type>nav_menu_item</wp:post_type>
+            <wp:post_id>49</wp:post_id><wp:menu_order>4</wp:menu_order>
+            <category domain="nav_menu" nicename="main">Main</category>
+            <wp:postmeta><wp:meta_key>_menu_item_type</wp:meta_key><wp:meta_value>taxonomy</wp:meta_value></wp:postmeta>
+            <wp:postmeta><wp:meta_key>_menu_item_object</wp:meta_key><wp:meta_value>category</wp:meta_value></wp:postmeta>
+            <wp:postmeta><wp:meta_key>_menu_item_object_id</wp:meta_key><wp:meta_value>83</wp:meta_value></wp:postmeta>
+          </item>
+          <item><title>Discussion navigation</title><wp:post_type>nav_menu_item</wp:post_type>
+            <wp:post_id>50</wp:post_id><wp:menu_order>5</wp:menu_order>
+            <wp:postmeta><wp:meta_key>_menu_item_type</wp:meta_key><wp:meta_value>post_type</wp:meta_value></wp:postmeta>
+            <wp:postmeta><wp:meta_key>_menu_item_object</wp:meta_key><wp:meta_value>post</wp:meta_value></wp:postmeta>
+            <wp:postmeta><wp:meta_key>_menu_item_object_id</wp:meta_key><wp:meta_value>47</wp:meta_value></wp:postmeta>
           </item>
           <item><title>Imported discussion post</title><wp:post_type>post</wp:post_type>
             <dc:creator>admin</dc:creator><wp:comment_status>open</wp:comment_status>
             <wp:status>publish</wp:status><wp:post_id>47</wp:post_id><wp:post_name>imported-discussion-post</wp:post_name>
+            <category domain="category" nicename="wxr-region-east">Region</category>
+            <category domain="category" nicename="wxr-region-west">Region</category>
             <wp:comment><wp:comment_id>2</wp:comment_id><wp:comment_parent>1</wp:comment_parent>
               <wp:comment_author>Reply writer</wp:comment_author><wp:comment_content>Imported reply</wp:comment_content>
               <wp:comment_approved>1</wp:comment_approved><wp:comment_date_gmt>2020-01-02 01:02:03</wp:comment_date_gmt></wp:comment>
@@ -968,6 +1151,20 @@ def run_fixture(runtime, api, migration, root):
         </channel></rss>""")
         command = ["python3", REPO / "vjblog/scripts/wxr-preflight.py", wxr, root]
         preflight.write_bytes(subprocess.check_output(command))
+        source_pages = {item["source_id"]: item for item in json.loads(preflight.read_bytes())["items"]}
+        assert source_pages["46"]["parent_source_id"] == "44"
+        assert source_pages["46"]["parent_slug"] == "imported-cover-page"
+        assert source_pages["46"]["navigation_review"] == "source_parent_requires_review"
+        menu_entry, menu_category, menu_post = json.loads(preflight.read_bytes())["menu_review"]
+        assert menu_post["target_kind"] == "post" and menu_post["target_slug"] == "imported-discussion-post"
+        assert menu_category["target_kind"] == "category"
+        assert menu_category["target_href"] == "/categories/wxr-region-east"
+        assert menu_entry == {
+            "source_id": "48", "menus": ["main"], "label": "Cover navigation label", "order": "3",
+            "parent_menu_item_id": "12", "target_kind": "page", "target_source_id": "44",
+            "target_slug": "imported-cover-page", "url": "",
+        }
+
         preflight_discussion, = [item for item in json.loads(preflight.read_bytes())["items"] if item["source_id"] == "47"]
         assert preflight_discussion["comment_count"] == 4 and preflight_discussion["eligible_comment_count"] == 3
         assert preflight_discussion["skipped_comments"] == [
@@ -982,10 +1179,48 @@ def run_fixture(runtime, api, migration, root):
         assert {item["id"]: item["capability"] for item in plugins["items"]} == {
             "local": "media-storage", "oss": "media-storage", "wordpress-importer": "content-import",
         }
+        assert [item["id"] for item in plugins["items"] if item["toggle_enabled"]] == ["wordpress-importer"]
+        try:
+            request(ADMIN + "plugins/oss", token, {"enabled": False}, method="PATCH")
+        except HTTPError as error:
+            assert error.code == 404
+        else:
+            raise AssertionError("An independent toggle bypassed storage default validation")
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("INSERT INTO media_upload_reservations VALUES ('queued-fixture.png', 0), ('expired-fixture.png', unixepoch() - 1), ('active-fixture.png', unixepoch() + 120)")
+            db.execute("INSERT INTO media_cleanup_failures VALUES ('queued-fixture.png', 1)")
+        cleanup_plugin, = [item for item in request(ADMIN + "plugins", token)["items"] if item["id"] == "oss"]
+        assert cleanup_plugin["pending_cleanup"] == "2"
+        assert cleanup_plugin["failed_cleanup"] == "1"
+        expired = listing("oss-cleanup", page_size=1)
+        assert expired["total_items"] == "2" and expired["items"][0]["state"] == "expired"
+        queued = listing("oss-cleanup", page=2, page_size=1)
+        assert queued["items"] == [{"object_key": "queued-fixture.png", "state": "queued", "expired_at": "", "failed_at": "1970-01-01 00:00:01"}]
+        assert listing("oss-cleanup", q="QUEUED", status="queued")["items"] == queued["items"]
+        assert listing("oss-cleanup", q="QUEUED", status="expired")["total_items"] == "0"
+        newest_failure = listing("oss-cleanup", sort="recent_failure", page_size=1)
+        assert newest_failure["total_items"] == "2" and newest_failure["items"] == queued["items"]
+        remaining_cleanup = listing("oss-cleanup", sort="recent_failure", page_size=1, page=2)
+        assert remaining_cleanup["items"] == expired["items"]
+        cleanup_preference = ADMIN + "preferences/oss-cleanup"
+        assert request(cleanup_preference, token, {"page_size": "50"}, method="PATCH") == {"page_size": "50"}
+        assert request(cleanup_preference, token) == {"page_size": "50"}
+        try:
+            request(ADMIN + "oss-cleanup", editor_access)
+        except HTTPError as error:
+            assert error.code == 403
+        else:
+            raise AssertionError("An editor could inspect the OSS cleanup queue")
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("DELETE FROM media_upload_reservations WHERE object_key IN ('queued-fixture.png', 'expired-fixture.png', 'active-fixture.png')")
+            assert db.execute("SELECT COUNT(*) FROM media_cleanup_failures").fetchone() == (0,)
         importer, = [item for item in plugins["items"] if item["id"] == "wordpress-importer"]
         assert importer["capability"] == "content-import" and importer["enabled"] is False
         disabled_import = subprocess.run(command, capture_output=True, text=True, timeout=10)
         assert disabled_import.returncode != 0 and "Enable the WordPress importer" in disabled_import.stderr
+        disabled_transfer = run_transfer()
+        assert disabled_transfer.returncode == 1 and disabled_transfer.stdout == ""
+        assert "Enable the WordPress importer" in disabled_transfer.stderr
         try:
             with opener.open(replay_request, timeout=10):
                 raise AssertionError("Disabled importer accepted an attachment transfer")
@@ -1003,6 +1238,29 @@ def run_fixture(runtime, api, migration, root):
         assert initial_import["pending_covers"] == [
             {"source_id": "44", "cover_source_id": "43"},
         ]
+        assert {item["source_id"]: item["status"] for item in initial_import["items"]} == {
+            "44": "pending_cover", "46": "imported", "47": "imported",
+            "48": "unsupported", "49": "unsupported", "50": "unsupported",
+        }
+        wxr.write_text(wxr.read_text().replace(
+            '<rss xmlns:wp=', '<rss xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:wp='
+        ).replace(
+            '<item><title>Imported cover page</title>',
+            '<item><title>Imported cover page</title><content:encoded><![CDATA[<p>Classic HTML</p>]]></content:encoded>',
+        ))
+        classic_report = json.loads(subprocess.check_output(command[:4]))
+        classic_page, = [item for item in classic_report["items"] if item["source_id"] == "44"]
+        assert classic_page["requires_markdown"] is True and classic_page["blocks"] == []
+        html_dir = root / "source-html"
+        extracted = json.loads(subprocess.check_output([*command[:4], "--extract-html", html_dir]))
+        assert extracted["items"][0] == {**classic_page, "html_file": "44.html"}
+        assert {file.name: file.read_text() for file in html_dir.iterdir()} == {"44.html": "<p>Classic HTML</p>"}
+        classic_apply = json.loads(subprocess.check_output(command))
+        assert classic_apply["needs_markdown"] == 1
+        assert classic_apply["items"][0] == {
+            "source_id": "44", "kind": "page", "slug": "imported-cover-page",
+            "status": "needs_markdown", "blocks": [],
+        }
         image = bytes.fromhex(
             "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
             "0000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"
@@ -1010,19 +1268,54 @@ def run_fixture(runtime, api, migration, root):
         (reviewed_files / "43.png").write_bytes(image)
         oss_put_log = root / "oss-puts.log"
         oss_fixture = subprocess.Popen(
-            ["node", REPO / "vjblog/tests/integration/oss-fixture.mjs", str(oss_port), oss_put_log], env=environment,
+            ["node", REPO / "vjblog/tests/integration/oss-fixture.mjs", str(oss_port), oss_put_log, cert, key, bucket_host],
+            env=environment,
         )
-        worker = subprocess.Popen(["node", REPO / "vjblog/scripts/oss-media-worker.mjs"], env=environment)
 
         def listens(port_number):
             with socket.socket() as connection:
                 return connection.connect_ex(("127.0.0.1", port_number)) == 0
 
-        wait_for(lambda: listens(oss_port) and listens(worker_port))
+        wait_for(lambda: listens(oss_port))
+
+        def oversized_media(file_size, wordpress_transfer=False):
+            boundary = "vjblog-size-boundary"
+            parts = []
+            if wordpress_transfer:
+                parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="wordpress_transfer"\r\n\r\n1\r\n')
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="wxr-size-boundary-99.txt"\r\n'
+                         "Content-Type: text/plain\r\n\r\n")
+            body = "".join(parts).encode() + b"x" * file_size + f"\r\n--{boundary}--\r\n".encode()
+            upload_request = Request(f"http://127.0.0.1:{port}{ADMIN}media", body, {
+                "Authorization": f"Bearer {token}", "Content-Type": f"multipart/form-data; boundary={boundary}",
+            }, method="POST")
+            try:
+                with opener.open(upload_request, timeout=15):
+                    raise AssertionError("Accepted an oversized upload")
+            except HTTPError as error:
+                assert error.code == 413
+                payload = json.load(error)
+                assert payload["error"] == "payload_too_large"
+                return payload["message"]
+
+        assert "10 MB" in oversized_media(10 * 1024 * 1024 + 1, wordpress_transfer=True)
+        assert request(importer_path, token)["max_upload_bytes"] == 10 * 1024 * 1024
         plugins = request(ADMIN + "plugins", token, {
             "oss_enabled": True, "default_media_storage": "oss", "oss_upload_prefix": "wordpress",
         }, method="PATCH")
         assert plugins["default_media_storage"] == "oss"
+        assert request(importer_path, token)["max_upload_bytes"] == 32 * 1024 * 1024
+        assert "10 MB" in oversized_media(10 * 1024 * 1024 + 1)
+        assert "32 MiB" in oversized_media(32 * 1024 * 1024 + 1, wordpress_transfer=True)
+        assert not any("/wxr-size-boundary-99-" in key for key in oss_put_log.read_text().splitlines())
+        with opener.open(replay_request, timeout=10) as reply:
+            replayed_local = json.load(reply)
+            assert reply.status == 200 and replayed_local["reused"] is True
+            reused_local, = replayed_local["media"]
+            assert reused_local["id"] == first["media_id"]
+            assert reused_local["storage_provider"] == "local"
+            assert reused_local["storage_path"] == first["storage_path"]
+        assert not any("/wxr-test-import-41-" in key for key in oss_put_log.read_text().splitlines())
         boundary = "vjblog-media-form"
         form = (
             f'--{boundary}\r\nContent-Disposition: form-data; name="alt_text"\r\n\r\nA trail marker\r\n'
@@ -1037,11 +1330,80 @@ def run_fixture(runtime, api, migration, root):
         with opener.open(upload, timeout=5) as response:
             assert response.status == 201
             uploaded, = json.load(response)["media"]
+        failure_upload = Request(upload.full_url,
+                                 data=form.replace(b"trail-marker.png", b"fixture-write-failure.png"),
+                                 headers={"Authorization": f"Bearer {token}",
+                                          "Content-Type": f"multipart/form-data; boundary={boundary}"},
+                                 method="POST")
+        try:
+            with opener.open(failure_upload, timeout=10):
+                raise AssertionError("OSS fixture unexpectedly accepted the failing upload")
+        except HTTPError as error:
+            assert error.code == 503 and json.load(error)["error"] == "storage_unavailable"
+        failed_upload, = listing("media-upload-history", q="fixture-write-failure", status="storage_failed")["items"]
+        assert failed_upload["provider"] == "oss" and failed_upload["media_id"] == "0"
+        upload_day = failed_upload["created_at"].split(" ")[0]
+        assert listing("media-upload-history", q="fixture-write-failure", status="storage_failed",
+                       provider="oss", recorded_from=upload_day, recorded_through=upload_day,
+                       page=99, page_size=1)["items"] == [failed_upload]
+        assert listing("media-upload-history", provider="oss", status="storage_failed",
+                       recorded_through="1999-12-31")["total_items"] == "0"
+        assert listing("media-upload-history", q="fixture-write-failure", status="storage_failed",
+                       provider="oss", page_size=1)["items"] == [failed_upload]
+        assert listing("media-upload-history", q="fixture-write-failure", status="storage_failed",
+                       provider="local")["total_items"] == "0"
+        successful_upload, = listing("media-upload-history", q="trail-marker", status="uploaded")["items"]
+        assert successful_upload["provider"] == "oss" and successful_upload["media_id"] == uploaded["id"]
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute(
+                "CREATE TRIGGER reject_fixture_media_insert BEFORE INSERT ON media "
+                "WHEN NEW.original_name IN ('fixture-metadata-failure.png','fixture-rollback-failure.png') "
+                "BEGIN SELECT RAISE(ABORT, 'fixture metadata failure'); END"
+            )
+        rejected_metadata_upload = Request(
+            upload.full_url, data=form.replace(b"trail-marker.png", b"fixture-metadata-failure.png"),
+            headers=upload.headers, method="POST",
+        )
+        try:
+            opener.open(rejected_metadata_upload, timeout=10)
+        except HTTPError as error:
+            assert error.code == 500 and json.load(error)["error"] == "internal_error"
+        else:
+            raise AssertionError("Upload succeeded despite the injected metadata failure")
+        metadata_failure, = listing("media-upload-history", q="fixture-metadata-failure", status="needs_review")["items"]
+        assert metadata_failure["outcome"] == "metadata_failed" and metadata_failure["media_id"] == "0"
+        assert listing("media", q="fixture-metadata-failure")["total_items"] == "0"
+        failed_object, = [key for key in oss_put_log.read_text().splitlines() if "/fixture-metadata-failure-" in key]
+        probe = Request(f"https://127.0.0.1:{oss_port}{failed_object}", method="HEAD",
+                        headers={"Authorization": "OSS4-HMAC-SHA256 fixture"})
+        try:
+            opener.open(probe, timeout=5)
+        except HTTPError as error:
+            assert error.code == 404
+        else:
+            raise AssertionError("The OSS object was left behind after metadata failed")
+        rejected_rollback_upload = Request(
+            upload.full_url, data=form.replace(b"trail-marker.png", b"fixture-rollback-failure.png"),
+            headers=upload.headers, method="POST",
+        )
+        try:
+            opener.open(rejected_rollback_upload, timeout=10)
+        except HTTPError as error:
+            assert error.code == 500
+        else:
+            raise AssertionError("Upload succeeded despite the injected metadata failure")
+        finally:
+            with sqlite3.connect(root / "data/vjblog.db") as db:
+                db.execute("DROP TRIGGER reject_fixture_media_insert")
+        queued, = listing("oss-cleanup", q="fixture-rollback-failure")["items"]
+        assert queued["state"] == "queued"
+        request(ADMIN + "oss-cleanup/retry", token, {"object_key": queued["object_key"]})
+        assert listing("oss-cleanup", q="fixture-rollback-failure")["total_items"] == "0"
         assert uploaded["alt_text"] == "A trail marker"
         assert uploaded["caption"] == "The north trail entrance."
         assert uploaded["storage_path"].startswith("/media/oss/wordpress/")
         assert listing("media", q="north trail entrance", provider="oss")["items"][0]["id"] == uploaded["id"]
-        with opener.open(f"http://127.0.0.1:{worker_port}{uploaded['storage_path']}", timeout=5) as response:
+        with opener.open(f"http://127.0.0.1:{port}{uploaded['storage_path']}", timeout=5) as response:
             assert response.read() == image
         # Insert a valid sRGB chunk before IDAT to distinguish the two PNGs.
         replacement = image[:33] + bytes.fromhex("000000017352474200aece1ce9") + image[33:]
@@ -1060,13 +1422,60 @@ def run_fixture(runtime, api, migration, root):
         assert replaced["storage_path"] == uploaded["storage_path"]
         assert replaced["caption"] == uploaded["caption"]
         assert replaced["alt_text"] == "A new trail marker"
-        with opener.open(f"http://127.0.0.1:{worker_port}{uploaded['storage_path']}", timeout=5) as response:
+        with opener.open(f"http://127.0.0.1:{port}{uploaded['storage_path']}", timeout=5) as response:
             assert response.read() == replacement
+        retirement_upload = Request(upload.full_url, data=form.replace(b"trail-marker.png", b"fixture-retire-failure.png"),
+                                    headers={"Authorization": f"Bearer {token}",
+                                             "Content-Type": f"multipart/form-data; boundary={boundary}"}, method="POST")
+        with opener.open(retirement_upload, timeout=5) as response:
+            disposable, = json.load(response)["media"]
+        retire_path = f"{ADMIN}media/{disposable['id']}"
+        object_key = disposable["storage_path"].removeprefix("/media/oss/")
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute(
+                "CREATE TRIGGER reject_fixture_retirement BEFORE INSERT ON media_upload_reservations "
+                "WHEN NEW.expires_at = 0 BEGIN SELECT RAISE(ABORT, 'fixture queue failure'); END"
+            )
+        try:
+            request(retire_path, token, method="DELETE")
+        except HTTPError as error:
+            assert error.code == 500
+        else:
+            raise AssertionError("Media retirement succeeded despite a cleanup queue write failure")
+        finally:
+            with sqlite3.connect(root / "data/vjblog.db") as db:
+                db.execute("DROP TRIGGER reject_fixture_retirement")
+        preserved, = listing("media", q="fixture-retire-failure", provider="oss")["items"]
+        assert preserved["id"] == disposable["id"]
+        with opener.open(f"http://127.0.0.1:{port}{disposable['storage_path']}", timeout=5) as response:
+            assert response.read() == image
+        assert request(retire_path, token, method="DELETE") == {"ok": True, "id": disposable["id"]}
+        assert listing("media", q="fixture-retire-failure")["total_items"] == "0"
+        retired_upload, = listing("media-upload-history", q="fixture-retire-failure")["items"]
+        assert retired_upload["outcome"] == "uploaded" and retired_upload["media_id"] == "0"
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            assert db.execute("SELECT expires_at FROM media_upload_reservations WHERE object_key=?", (object_key,)).fetchone() == (0,)
+        try:
+            request(ADMIN + "oss-cleanup/retry", token, {"object_key": object_key})
+        except HTTPError as error:
+            assert error.code == 503
+        else:
+            raise AssertionError("Expected the fixture to fail this OSS deletion")
+        assert listing("oss-cleanup", q=object_key, status="failed")["total_items"] == "1"
+        try:
+            opener.open(f"http://127.0.0.1:{port}{disposable['storage_path']}", timeout=5)
+        except HTTPError as error:
+            assert error.code == 404 and error.headers["Cache-Control"] == "no-store"
+        else:
+            raise AssertionError("The public media route served a retired object pending cleanup")
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("DELETE FROM media_upload_reservations WHERE object_key=?", (object_key,))
+
         request(importer_path, token, {"enabled": False}, method="PATCH")
-        assert request(importer_path, token) == {"enabled": False}
-        status_code, (disabled_transfer,) = transfer()
-        assert status_code == 1 and disabled_transfer["retryable"] is True
-        assert "Enable the WordPress importer" in disabled_transfer["error"]
+        assert request(importer_path, token) == {"enabled": False, "max_upload_bytes": 32 * 1024 * 1024}
+        disabled_transfer = run_transfer("--attachment", "43")
+        assert disabled_transfer.returncode == 1 and disabled_transfer.stdout == ""
+        assert "Enable the WordPress importer" in disabled_transfer.stderr
         assert listing("wordpress-attachment-transfers", q="43")["total_items"] == "0"
         request(importer_path, token, {"enabled": True}, method="PATCH")
         # Model a second client reaching the upload while another owns the attachment.
@@ -1105,7 +1514,8 @@ def run_fixture(runtime, api, migration, root):
             assert replay["media"][0]["storage_provider"] == "oss"
         assert listing("media", q="wxr-test-import-43")["total_items"] == "1"
         with sqlite3.connect(root / "data/vjblog.db") as db:
-            assert db.execute("SELECT COUNT(*) FROM media_upload_reservations").fetchone() == (0,)
+            assert db.execute("SELECT COUNT(*) FROM media_upload_reservations WHERE object_key LIKE ?",
+                              ("%/wxr-test-import-43-%",)).fetchone() == (0,)
             assert db.execute("SELECT COUNT(*) FROM wxr_attachment_upload_claims").fetchone() == (0,)
         transfer_history = f"{ADMIN}wordpress-attachment-transfers"
         successful_cover, = listing("wordpress-attachment-transfers", q="43")["items"]
@@ -1128,7 +1538,7 @@ def run_fixture(runtime, api, migration, root):
         caption_matches = listing("media", q="FROM THE RIDGE", provider="oss", page_size=1)
         assert caption_matches["total_items"] == "1" and caption_matches["items"][0]["id"] == cover["media_id"]
         assert listing("media", q="FROM THE RIDGE", provider="local")["total_items"] == "0"
-        with opener.open(f"http://127.0.0.1:{worker_port}{cover['storage_path']}", timeout=5) as response:
+        with opener.open(f"http://127.0.0.1:{port}{cover['storage_path']}", timeout=5) as response:
             assert response.read() == image
         transfer_report = root / "transfer.json"
         transfer_report.write_text(json.dumps({
@@ -1144,6 +1554,23 @@ def run_fixture(runtime, api, migration, root):
             "node", REPO / "vjblog/client/scripts/wxr-rewrite-markdown.mjs", transfer_report, markdown,
         ], text=True)
         assert rewritten == body.replace(old_url, cover["storage_path"], 2)
+        wordpress_original = "https://example.files.wordpress.com/2020/cover.png"
+        wordpress_sized = wordpress_original + "?w=604"
+        unrelated_query = wordpress_sized + "&crop=1"
+        sized_report = root / "sized-transfer.json"
+        sized_report.write_text(json.dumps({
+            "format": "vjblog-wxr-media-transfer", "version": 1,
+            "attachments": [{**cover, "source_url": wordpress_original}],
+        }))
+        sized_markdown = root / "width-test.md"
+        sized_body = (f"![WordPress cover]({wordpress_sized})\n\n"
+                      f"![Different transform]({unrelated_query})\n\n"
+                      f"`![Example]({wordpress_sized})`\n")
+        sized_markdown.write_text(sized_body)
+        sized_rewrite = subprocess.check_output([
+            "node", REPO / "vjblog/client/scripts/wxr-rewrite-markdown.mjs", sized_report, sized_markdown,
+        ], text=True)
+        assert sized_rewrite == sized_body.replace(wordpress_sized, cover["storage_path"], 1)
         (reviewed_files / "45.md").write_text("No attachment links")
         output = root / "rewritten"
         failed_report = root / "failed-transfer.json"
@@ -1157,13 +1584,44 @@ def run_fixture(runtime, api, migration, root):
             capture_output=True, text=True, timeout=10,
         )
         assert failed.returncode == 1 and "44.md" in failed.stderr and not output.exists()
-        subprocess.run(["node", rewrite_script, transfer_report, reviewed_files, output], check=True, timeout=10)
+        missing_report = root / "partial-transfer.json"
+        missing_report.write_text(json.dumps({
+            "format": "vjblog-wxr-media-transfer", "version": 1, "attachments": [],
+        }))
+        omitted = subprocess.run(
+            ["node", rewrite_script, missing_report, reviewed_files, output, "--preflight", preflight],
+            capture_output=True, text=True, timeout=10,
+        )
+        assert omitted.returncode == 1 and "44.md" in omitted.stderr
+        assert "https://old.example/43.png?a=1&b=2" in omitted.stderr and not output.exists()
+        subprocess.run(
+            ["node", rewrite_script, transfer_report, reviewed_files, output, "--preflight", preflight],
+            check=True, timeout=10,
+        )
         assert (output / "44.md").read_text() == rewritten
         assert (output / "45.md").read_text() == "No attachment links"
         command += ["--markdown", output]
         assert json.loads(subprocess.check_output(command))["imported"] == 1
-        assert json.loads(subprocess.check_output(command))["already_imported"] == 3
+        replayed_import = json.loads(subprocess.check_output(command))
+        assert replayed_import["already_imported"] == 3
+        imported_page_ids = {item["source_id"]: item["content_id"] for item in replayed_import["items"] if item["kind"] == "page"}
+        assert replayed_import["navigation_review"] == [{
+            "source_id": "46", "slug": "imported-plain-page", "parent_source_id": "44",
+            "parent_slug": "imported-cover-page", "navigation_review": "source_parent_requires_review",
+            "content_id": imported_page_ids["46"], "parent_content_id": imported_page_ids["44"],
+        }]
+        assert replayed_import["menu_review"][0] == {
+            **menu_entry, "target_content_id": imported_page_ids["44"],
+            "target_state": "draft", "target_href": "/pages/imported-cover-page",
+        }
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            east_id, = db.execute("SELECT id FROM categories WHERE slug='wxr-region-east'").fetchone()
+        assert replayed_import["menu_review"][1] == {**menu_category, "target_content_id": None, "target_term_id": east_id}
         imported_discussion, = listing("posts", q="imported discussion post")["items"]
+        assert replayed_import["menu_review"][2] == {
+            **menu_post, "target_content_id": int(imported_discussion["id"]),
+            "target_state": "draft", "target_href": "/posts/imported-discussion-post",
+        }
         assert imported_discussion["status"] == "draft" and imported_discussion["accepting_comments"] == "1"
         assert status("/api/posts/imported-discussion-post/comments") == 404
         request(f"{ADMIN}posts/{imported_discussion['id']}/quick-edit", token, {
@@ -1173,6 +1631,10 @@ def run_fixture(runtime, api, migration, root):
         assert migrated_thread["body"] == "Imported root"
         assert [reply["body"] for reply in migrated_thread["replies"]] == ["Imported reply"]
         with sqlite3.connect(root / "data/vjblog.db") as db:
+            assert db.execute(
+                "SELECT c.slug, c.name FROM categories c JOIN post_categories pc ON c.id = pc.category_id "
+                "WHERE pc.post_id = ? ORDER BY c.slug", (imported_discussion["id"],),
+            ).fetchall() == [("wxr-region-east", "Region"), ("wxr-region-west", "Region (wxr-region-west)")]
             assert db.execute(
                 "SELECT COUNT(*), MAX(author_email) FROM comments WHERE post_id = ?",
                 (imported_discussion["id"],),
@@ -1215,6 +1677,13 @@ def run_fixture(runtime, api, migration, root):
         request(page_endpoint, token, {**published_page, "title": "Imported cover page revised",
                                       "expected_updated_at": published_page["updated_at"]}, method="PATCH")
         assert listing("activity", kind="page", status="published", q="Imported cover")["total_items"] == "1"
+        assert request(legacy_url) == {"kind": "page", "slug": "imported-cover-page"}
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("INSERT INTO page_trash(page_id,previous_status) VALUES(?,'published')", (page_id,))
+        assert status(legacy_url) == 404
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("DELETE FROM page_trash WHERE page_id=?", (page_id,))
+        assert request(legacy_url) == {"kind": "page", "slug": "imported-cover-page"}
         with sqlite3.connect(root / "data/vjblog.db") as db:
             db.execute(
                 "INSERT INTO posts(title, slug, status, published_at) VALUES "
@@ -1241,11 +1710,290 @@ def run_fixture(runtime, api, migration, root):
             else:
                 raise AssertionError(f"{collection} was exposed without authentication")
 
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("UPDATE pages SET body_source=?, body_html='' WHERE slug='imported-plain-page'",
+                       (f"[Attachment](<{first['storage_path']}>)",))
+        markdown_refs = request(f"{ADMIN}media/{first['media_id']}/references", token)
+        assert markdown_refs["total_items"] == "1" and markdown_refs["items"][0]["state"] == "draft"
+        markdown_protected = request(ADMIN + "media/bulk", token, {
+            "operation": "delete", "ids": [first["media_id"]],
+        })
+        assert markdown_protected["results"][0]["status"] == "referenced"
+        assert (root / first["storage_path"].lstrip("/")).read_bytes() == b"First WXR attachment"
+        references = request(f"{ADMIN}media/{cover['media_id']}/references?page=1&page_size=1", token)
+        assert references["total_items"] == "2"
+        assert references["items"] == [{
+            "kind": "page", "id": str(page_id), "label": "Imported cover page revised", "state": "published",
+        }]
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            page_media = db.execute(
+                "SELECT cover_media_id, body_source, body_html FROM pages WHERE id=?", (page_id,),
+            ).fetchone()
+            db.execute("UPDATE pages SET cover_media_id=0, body_source='', body_html='' WHERE id=?", (page_id,))
+        history_refs = request(f"{ADMIN}media/{cover['media_id']}/references", token)
+        assert history_refs["items"] == [{
+            "kind": "page_history", "id": str(page_id), "label": "Imported cover page revised", "state": "",
+        }], history_refs
+        history_media = listing("media", q="wxr-test-import-43", reference="revision_only")
+        assert [item["reference_status"] for item in history_media["items"]] == ["revision_only"]
+        assert listing("media", q="wxr-test-import-43", reference="no_current_reference")["total_items"] == "0"
+        try:
+            request(f"{ADMIN}media/{cover['media_id']}", token, method="DELETE")
+        except HTTPError as error:
+            assert error.code == 409 and json.load(error)["error"] == "media_referenced"
+        else:
+            raise AssertionError("Single delete accepted an attachment used only by page revisions")
+        protected = request(ADMIN + "media/bulk", token, {
+            "operation": "delete", "ids": [cover["media_id"], "99999999"],
+        })
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("UPDATE pages SET cover_media_id=?, body_source=?, body_html=? WHERE id=?", (*page_media, page_id))
+        assert protected["ok"] is False and protected["deleted"] == "0"
+        assert [item["status"] for item in protected["results"]] == ["referenced", "not_found"]
+        with opener.open(f"http://127.0.0.1:{port}{cover['storage_path']}", timeout=5) as response:
+            assert response.read() == image
+
         content_export = ["node", REPO / "vjblog/scripts/content-export.mjs"]
         with sqlite3.connect(root / "data/vjblog.db") as db:
             db.execute("INSERT INTO posts(title,slug,is_private) VALUES('Private export post','private-export-post',1)")
             db.execute("INSERT INTO pages(title,slug,is_private) VALUES('Private export page','private-export-page',1)")
+            private_page_id = db.execute("SELECT id FROM pages WHERE slug='private-export-page'").fetchone()[0]
+        private_upload_url = f"http://127.0.0.1:{port}{ADMIN}private-attachments/page/{private_page_id}"
+        with opener.open(Request(private_upload_url, form, {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        }), timeout=10) as result:
+            assert result.status == 201
+            attachment = json.load(result)
+        attachment_id = attachment["id"]
+        assert attachment["storage_path"] == f"/media/private/{attachment_id}"
+        attachment_list = f"{ADMIN}private-attachments/page/{private_page_id}?page=2&page_size=1"
+        attachment_page = request(attachment_list, token)
+        assert attachment_page["page"] == "1" and attachment_page["total_items"] == "1"
+        assert attachment_page["items"][0]["id"] == attachment_id
+        assert attachment_page["items"][0]["storage_path"] == attachment["storage_path"]
+        assert request(attachment_list + "&q=" + attachment_page["items"][0]["original_name"], token) == attachment_page
+        assert request(attachment_list + "&q=no-such-attachment", token)["total_items"] == "0"
+        private_download = f"http://127.0.0.1:{port}{attachment['storage_path']}"
+        with opener.open(Request(private_download, headers={"Authorization": f"Bearer {token}"}), timeout=10) as result:
+            assert result.headers["Cache-Control"] == "private, no-store"
+            assert result.read() == image
+        with opener.open(Request(private_download, headers={"Authorization": f"Bearer {editor_access}"}), timeout=10) as result:
+            assert result.read() == image
+        for headers in ({}, {"Authorization": f"Bearer {author_token}"}):
+            try:
+                opener.open(Request(private_download, headers=headers), timeout=5)
+            except HTTPError as error:
+                assert error.code == 404
+            else:
+                raise AssertionError("A download without publishing staff access returned private bytes")
+        attachment_access = f"{ADMIN}private-attachments/{attachment_id}/access"
+        try:
+            request(attachment_access)
+        except HTTPError as error:
+            assert error.code == 401
+        else:
+            raise AssertionError("An unauthenticated request passed private authorization")
+        assert request(attachment_access, token)["object_key"].startswith(".private/")
+        for path, method in ((attachment_access, "GET"), (attachment_list, "GET"),
+                             (f"{ADMIN}private-attachments/{attachment_id}", "DELETE")):
+            try:
+                request(path, author_token, method=method)
+            except HTTPError as error:
+                assert error.code == 403
+            else:
+                raise AssertionError("An author gained access to private attachment administration")
+        try:
+            opener.open(Request(private_upload_url, form, {
+                "Authorization": f"Bearer {author_token}",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+            }), timeout=5)
+        except HTTPError as error:
+            assert error.code == 403
+        else:
+            raise AssertionError("An author uploaded a private attachment")
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("INSERT INTO page_trash(page_id,previous_status) VALUES (?, 'draft')", (private_page_id,))
+        assert status(attachment_access) == 404
+        assert request(attachment_list, token)["total_items"] == "0"
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("DELETE FROM page_trash WHERE page_id = ?", (private_page_id,))
+        page_endpoint = f"{ADMIN}pages/{private_page_id}"
+        private_page = request(page_endpoint, token)["page"]
+        with_private_image = {**private_page, "status": "published",
+                              "body_source": f"![Restricted](<{attachment['storage_path']}>)"}
+        try:
+            request(page_endpoint, token, {**with_private_image, "is_private": "0"}, method="PATCH")
+        except HTTPError as error:
+            assert error.code == 409 and json.load(error)["error"] == "private_attachment_reference"
+        else:
+            raise AssertionError("A page with a private attachment was published publicly")
+        request(page_endpoint, token, with_private_image, method="PATCH")
+        assert f'src="{attachment["storage_path"]}"' in request(page_endpoint, token)["page"]["body_html"]
+        quick_fixture = request(f"{ADMIN}pages", token, {
+            "title": "Private attachment publication fixture", "slug": "private-attachment-publication",
+            "body_source": with_private_image["body_source"], "status": "draft",
+        })["page"]
+        try:
+            request(f"{ADMIN}pages/{quick_fixture['id']}/quick-edit", token, {
+                "mode": "status", "status": "published", "expected_updated_at": quick_fixture["updated_at"],
+            }, method="PATCH")
+        except HTTPError as error:
+            assert error.code == 409 and json.load(error)["error"] == "private_attachment_reference"
+        else:
+            raise AssertionError("Quick Edit published a public draft with a private attachment")
+        batch = request(f"{ADMIN}pages/batch-status", token, {
+            "status": "published", "items": [{"id": quick_fixture["id"], "expected_updated_at": quick_fixture["updated_at"]}],
+        }, method="PATCH")
+        assert "remove private attachment links" in batch["results"][0]["outcome"]
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("DELETE FROM pages WHERE id = ?", (quick_fixture["id"],))
+        try:
+            request(f"{ADMIN}private-attachments/{attachment_id}", token, method="DELETE")
+        except HTTPError as error:
+            assert error.code == 409 and json.load(error)["error"] == "media_referenced"
+        else:
+            raise AssertionError("A referenced private attachment was retired")
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            try:
+                db.execute("UPDATE pages SET is_private=0 WHERE slug='private-export-page'")
+            except sqlite3.IntegrityError as error:
+                assert str(error) == "private_attachment_reference"
+            else:
+                raise AssertionError("A direct status change bypassed the private attachment restriction")
+            db.execute("UPDATE pages SET body_html='', body_source='' WHERE slug='private-export-page'")
+            db.execute("UPDATE pages SET is_private=0 WHERE slug='private-export-page'")
+        try:
+            request(attachment_access, token)
+        except HTTPError as error:
+            assert error.code == 404
+        else:
+            raise AssertionError("An attachment belonging to a public page passed private authorization")
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("PRAGMA foreign_keys = ON")
+            db.execute("UPDATE pages SET is_private=1 WHERE slug='private-export-page'")
+            db.execute("SAVEPOINT private_retirement")
+            db.execute("DELETE FROM pages WHERE id = ?", (private_page_id,))
+            assert db.execute("SELECT COUNT(*) FROM private_attachments WHERE id = ?", (attachment_id,)).fetchone() == (0,)
+            assert db.execute("SELECT expires_at FROM media_upload_reservations WHERE object_key LIKE '.private/%'").fetchone() == (0,)
+            db.execute("ROLLBACK TO private_retirement")
+            db.execute("RELEASE private_retirement")
+        with opener.open(Request(private_upload_url, form, {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        }), timeout=10) as result:
+            disposable_attachment = json.load(result)
+        disposable_id = disposable_attachment["id"]
+        disposable_access = f"{ADMIN}private-attachments/{disposable_id}/access"
+        disposable_key = request(disposable_access, token)["object_key"]
+        assert request(f"{ADMIN}private-attachments/{disposable_id}", token, method="DELETE") == {"ok": True}
+        assert status(disposable_access) == 404
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            assert db.execute("SELECT expires_at FROM media_upload_reservations WHERE object_key = ?", (disposable_key,)).fetchone() == (0,)
+            db.execute("INSERT INTO media_upload_reservations VALUES ('fixture-delete-failure.png', 0)")
+        assert request(ADMIN + "oss-cleanup", token, {}) == {
+            "ok": True, "queue_remaining": "1", "queue_failed": "1",
+        }
+        failed_cleanup, = listing("oss-cleanup", status="failed", q="fixture-delete")["items"]
+        assert failed_cleanup["object_key"] == "fixture-delete-failure.png" and failed_cleanup["failed_at"]
+        assert listing("oss-cleanup", status="failed", q="not-the-object")["total_items"] == "0"
+        retry_cleanup = ADMIN + "oss-cleanup/retry"
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("INSERT INTO media_upload_reservations VALUES ('retry-target.png', 0)")
+        assert request(retry_cleanup, token, {"object_key": "retry-target.png"}) == {"ok": True}
+        assert listing("oss-cleanup", q="retry-target")["total_items"] == "0"
+        assert listing("oss-cleanup", status="failed", q="fixture-delete")["total_items"] == "1"
+
+        for key, response_code in [(disposable_key, 404), ("fixture-delete-failure.png", 503)]:
+            try:
+                request(retry_cleanup, token, {"object_key": key})
+            except HTTPError as error:
+                assert error.code == response_code
+            else:
+                raise AssertionError(f"Unexpected cleanup success for {key}")
+
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            assert db.execute("SELECT 1 FROM media_upload_reservations WHERE object_key = ?", (disposable_key,)).fetchone() is None
+            db.execute("DELETE FROM media_upload_reservations WHERE object_key = 'fixture-delete-failure.png'")
+
         manifest = root / "export.json"
+        private_wxr = root / "private.xml"
+        private_wxr.write_text("""
+        <rss xmlns:wp="http://wordpress.org/export/1.2/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <channel><wp:wxr_version>1.2</wp:wxr_version>
+            <item><title>Restricted WordPress post</title><dc:creator>admin</dc:creator>
+              <wp:post_type>post</wp:post_type><wp:post_id>71</wp:post_id>
+              <wp:post_name>restricted-wordpress-post</wp:post_name><wp:status>private</wp:status></item>
+            <item><title>Restricted WordPress page</title><wp:post_type>page</wp:post_type>
+              <wp:post_id>72</wp:post_id><wp:post_name>restricted-wordpress-page</wp:post_name>
+              <wp:status>private</wp:status>
+              <wp:postmeta><wp:meta_key>_thumbnail_id</wp:meta_key><wp:meta_value>74</wp:meta_value></wp:postmeta></item>
+            <item><title>Password WordPress page</title><wp:post_type>page</wp:post_type>
+              <wp:post_id>73</wp:post_id><wp:post_name>password-wordpress-page</wp:post_name>
+              <wp:status>publish</wp:status><wp:post_password>fixture</wp:post_password></item>
+            <item><wp:post_type>attachment</wp:post_type><wp:post_id>74</wp:post_id><wp:post_parent>72</wp:post_parent>
+              <wp:attachment_url>https://old.example/restricted.png</wp:attachment_url></item>
+          </channel>
+        </rss>""")
+        private_import = ["python3", REPO / "vjblog/scripts/wxr-preflight.py", private_wxr, root]
+        private_preflight = json.loads(subprocess.check_output(private_import))
+        preview_rows = private_preflight["items"]
+        assert [item["target_visibility"] for item in preview_rows] == ["private", "private", None]
+        assert private_preflight["attachments"][0]["issues"] == ["restricted_attachment_parent"]
+        private_report = root / "private-preflight.json"
+        private_report.write_text(json.dumps(private_preflight))
+        (reviewed_files / "74.png").write_bytes(image)
+        blocked_transfer = subprocess.run([
+            "node", REPO / "vjblog/scripts/wxr-transfer-media.mjs",
+            private_report, reviewed_files, "private-fixture", f"http://127.0.0.1:{port}",
+        ], env={**environment, "VJBLOG_ACCESS_TOKEN": token}, capture_output=True, text=True, timeout=10)
+        assert blocked_transfer.returncode == 1
+        assert json.loads(blocked_transfer.stdout)["attachments"][0]["failure_stage"] == "preflight"
+        assert listing("media", q="wxr-private-fixture-74")["total_items"] == "0"
+        private_import += ["--apply", "--source", "private-fixture"]
+        private_result = json.loads(subprocess.check_output(private_import))
+        assert private_result["imported"] == 2 and private_result["needs_review"] == 1
+        assert private_result["pending_covers"] == [
+            {"source_id": "72", "cover_source_id": "74", "reason": "restricted_attachment_parent"},
+        ]
+        assert json.loads(subprocess.check_output(private_import))["already_imported"] == 2
+        for collection, noun in (("posts", "post"), ("pages", "page")):
+            slug = f"restricted-wordpress-{noun}"
+            row, = listing(collection, q=slug, visibility="private")["items"]
+            assert row["status"] == "draft"
+            request(f"{ADMIN}{collection}/{row['id']}/quick-edit", token, {
+                "mode": "status", "status": "published", "expected_updated_at": row["updated_at"],
+            }, method="PATCH")
+            assert status(f"/api/{collection}/{slug}") == 404
+        permalink_ids = {}
+        native_links = [
+            {"label": "Article", "href": "/posts/permalink-original"},
+            {"label": "Page", "href": "/pages/permalink-original"},
+        ]
+        nav_settings = request(ADMIN + "settings", token)["settings"]
+        request(ADMIN + "settings", token, {
+            **nav_settings, "navigation_links": json.dumps(native_links),
+            "expected_settings_revision": nav_settings["settings_revision"],
+        }, method="PATCH")
+        assert json.loads(request(ADMIN + "settings", token)["settings"]["navigation_links"]) == native_links
+        assert request("/api/navigation").get("links", []) == []
+        for collection in ("posts", "pages"):
+            with sqlite3.connect(root / "data/vjblog.db") as db:
+                content_id = db.execute(
+                    f"INSERT INTO {collection}(title,slug,status) VALUES('Permalink fixture','permalink-original','published')"
+                ).lastrowid
+                permalink_ids[collection] = content_id
+                if collection == "pages":
+                    db.execute("UPDATE pages SET show_in_nav=1 WHERE id=?", (content_id,))
+                    navigation_link = {"label": "Nested link", "href": "https://example.com/", "parent_slug": "permalink-original"}
+                    db.execute("INSERT OR REPLACE INTO site_settings(key,value) VALUES('navigation_links',?)",
+                               (json.dumps([navigation_link]),))
+                    settings_revision = int(db.execute("SELECT value FROM site_settings WHERE key='settings_revision'").fetchone()[0])
+                for slug in ("permalink-intermediate", "permalink-final"):
+                    db.execute(f"UPDATE {collection} SET slug=? WHERE id=?", (slug, content_id))
+                if collection == "pages":
+                    assert int(db.execute("SELECT value FROM site_settings WHERE key='settings_revision'").fetchone()[0]) == settings_revision + 2
+
         manifest.write_bytes(subprocess.check_output([*content_export, "export", root], timeout=10))
         exported = json.loads(manifest.read_bytes())
         summary = json.loads(subprocess.check_output([*content_export, "validate", manifest], timeout=10))
@@ -1279,8 +2027,44 @@ def run_fixture(runtime, api, migration, root):
         exported_cover, = [media for media in exported["media"] if media["id"] == cover["media_id"]]
         assert exported_cover["provider"] == "oss"
         assert exported_cover["caption"] == "A view from the ridge."
+        assert exported_cover["intrinsic_width"] == 1
         assert exported_cover["storage_path"] == cover["storage_path"]
         assert exported_cover["object_key"] == cover["storage_path"].removeprefix("/media/oss/")
+
+        try:
+            request(ADMIN + "overview")
+        except HTTPError as error:
+            assert error.code == 401
+        else:
+            raise AssertionError("Administration overview was exposed without authentication")
+        with sqlite3.connect(root / "data/vjblog.db") as connection:
+            connection.executemany(
+                "INSERT INTO media_upload_history(original_name,provider,outcome) VALUES(?,'oss',?)",
+                [("review-metadata.png", "metadata_failed"), ("review-confirmation.png", "confirmation_failed")],
+            )
+            connection.execute(
+                "INSERT INTO media_upload_history(original_name,provider,outcome,media_id) "
+                "SELECT original_name,'local','confirmation_failed',id FROM media WHERE id=?",
+                (first["media_id"],),
+            )
+        review_uploads = listing("media-upload-history", q="review-", provider="oss", status="needs_review", page=2, page_size=1)
+        assert review_uploads["total_items"] == "2" and review_uploads["page"] == "2"
+        assert [item["outcome"] for item in review_uploads["items"]] == ["metadata_failed"]
+        committed_upload, = listing("media-upload-history", status="needs_review", provider="local")["items"]
+        assert committed_upload["outcome"] == "confirmation_failed" and committed_upload["media_id"] == first["media_id"]
+        overview = request(ADMIN + "overview", token)
+        assert overview == {
+            "draft_posts": listing("posts", status="draft", page_size=1)["total_items"],
+            "scheduled_posts": listing("posts", status="scheduled", page_size=1)["total_items"],
+            "pending_comments": listing("comments", status="pending", page_size=1)["total_items"],
+            "failed_uploads": listing("media-upload-history", status="storage_failed", page_size=1)["total_items"],
+            "uploads_needing_review": listing("media-upload-history", status="needs_review", page_size=1)["total_items"],
+            "failed_publication_runs": listing("publication-runs", status="error", page_size=1)["total_items"],
+            "failed_attachment_transfers": listing("wordpress-attachment-transfers", status="failed", page_size=1)["total_items"],
+            "submitted_reviews": listing("reviews", status="submitted", page_size=1)["total_items"],
+            "approved_reviews": listing("reviews", status="approved", page_size=1)["total_items"],
+        }
+        assert int(overview["failed_uploads"]) > 0
 
         backup_parent = root / "backups"
         restored_root = root / "restored"
@@ -1289,12 +2073,14 @@ def run_fixture(runtime, api, migration, root):
         subprocess.run(["bash", backup_script, root, backup_parent], check=True, timeout=15)
         backup, = backup_parent.iterdir()
         subprocess.run(["bash", restore_script, backup, restored_root], check=True, timeout=15)
-        restored = json.loads(subprocess.check_output([*content_export, "export", restored_root], timeout=10))
-        assert restored == exported
-        audit = subprocess.run([*content_export, "verify-oss", manifest], env=environment, capture_output=True, text=True, timeout=15)
+        restored_manifest = root / "restored-export.json"
+        restored_manifest.write_bytes(subprocess.check_output([*content_export, "export", restored_root], timeout=10))
+        assert json.loads(restored_manifest.read_bytes()) == exported
+        audit = subprocess.run([*content_export, "verify-oss", restored_manifest],
+                               env=environment, capture_output=True, text=True, timeout=15)
         assert audit.returncode == 1, audit.stderr
         audited = json.loads(audit.stdout)
-        assert audited["verified"] == 2
+        assert audited["verified"] == 3, audited
         assert [failure["reason"] for failure in audited["failures"]] == ["missing"]
         wrong_size = root / "export-wrong-media-size.json"
         exported_cover["size_bytes"] = "1"
@@ -1302,52 +2088,137 @@ def run_fixture(runtime, api, migration, root):
         audit = subprocess.run([*content_export, "verify-oss", wrong_size], env=environment, capture_output=True, text=True, timeout=15)
         assert audit.returncode == 1 and {failure["reason"] for failure in json.loads(audit.stdout)["failures"]} == {"missing", "size_mismatch"}
         assert (restored_root / first["storage_path"].lstrip("/")).read_bytes() == b"First WXR attachment"
-        with socket.socket() as api_listener, socket.socket() as worker_listener, socket.socket() as ingress_listener:
-            for listener in (api_listener, worker_listener, ingress_listener):
-                listener.bind(("127.0.0.1", 0))
-            restored_port, restored_worker_port, ingress_port = (
-                listener.getsockname()[1] for listener in (api_listener, worker_listener, ingress_listener)
-            )
-        restored_environment = {
-            **environment, "VJBLOG_ROOT": str(restored_root), "VJBLOG_PORT": str(restored_port),
-            "VJBLOG_OSS_PORT": str(restored_worker_port),
-        }
-        restored_api = subprocess.Popen([runtime, "run", api], env=restored_environment)
-        restored_worker = subprocess.Popen(
-            ["node", REPO / "vjblog/scripts/oss-media-worker.mjs"], env=restored_environment,
-        )
+        with socket.socket() as api_listener:
+            api_listener.bind(("127.0.0.1", 0))
+            restored_port = api_listener.getsockname()[1]
         client_dist = root / "client-dist"
         client_dist.mkdir()
         (client_dist / "index.html").write_text("<html><head><title>VJ Blog</title></head><body></body></html>")
-        public_origin = f"http://127.0.0.1:{ingress_port}"
-        ingress = subprocess.Popen(["node", REPO / "vjblog/client/scripts/serve-same-origin.mjs"], env={
-            **restored_environment,
-            "VJBLOG_CLIENT_DIST": str(client_dist),
-            "VJBLOG_CLIENT_PORT": str(ingress_port),
-            "VJBLOG_API_URL": f"http://127.0.0.1:{restored_port}",
-            "VJBLOG_OSS_WORKER_URL": f"http://127.0.0.1:{restored_worker_port}",
-            "VJBLOG_PUBLIC_ORIGIN": public_origin,
-        })
-        wait_for(lambda: all(listens(port) for port in (restored_port, restored_worker_port, ingress_port)))
+        public_origin = f"http://127.0.0.1:{restored_port}"
+        restored_environment = {
+            **environment, "VJBLOG_ROOT": str(restored_root), "VJBLOG_PORT": str(restored_port),
+            "VJBLOG_CLIENT_DIST": str(client_dist), "VJBLOG_PUBLIC_ORIGIN": public_origin,
+        }
+        restored_api = subprocess.Popen([runtime, "run", api], env=restored_environment)
+        wait_for(lambda: listens(restored_port))
 
         def restored_public(path):
             with opener.open(f"http://127.0.0.1:{restored_port}{path}", timeout=5) as response:
                 return json.load(response)
+
+        def restored_admin(path, token=None, data=None):
+            headers = {"Authorization": f"Bearer {token}"} if token else {}
+            if data is not None:
+                headers["Content-Type"] = "application/json"
+            restored_request = Request(
+                public_origin + path, headers=headers,
+                data=json.dumps(data).encode() if data is not None else None,
+            )
+            with opener.open(restored_request, timeout=5) as response:
+                return json.load(response)
+
+        restored_token = restored_admin("/api/auth/login", data={"username": "admin", "password": "admin"})["access_token"]
+        restored_comment = next(item for item in restored_admin(export_path, restored_token)["items"] if item["id"] == str(oldest))
+        assert restored_comment["author_name"] == "Removed" and restored_comment["body"] == "[Comment removed]"
+        assert all(restored_comment[field] == "" for field in ("author_email", "author_url", "author_ip"))
+        restored_thread = next(item for item in restored_public(comments + "?page=2")["items"] if item["id"] == str(oldest))
+        assert restored_thread["replies"][-1] == moderator_public
+
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("DELETE FROM posts WHERE id=?", (post_id,))
+            db.execute("INSERT INTO posts(id,title,slug,status) VALUES(?, 'Reused post', 'reused-comment-post', 'published')", (post_id,))
+        assert request("/api/posts/reused-comment-post/comments")["items"] == []
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.execute("INSERT INTO comments(id,post_id,author_name,author_email,body) VALUES(?,?, 'Replacement reader', '', 'Reused ID')", (comment_id, post_id))
+        reused = request(ADMIN + "comments/moderate", token, {
+            "status": "approved", "items": [{"id": comment_id, "expected_version": original_version}],
+        }, method="PATCH")
+        assert reused["results"][0]["outcome"]
+        assert request("/api/posts/reused-comment-post/comments")["items"] == []
+
+        historical_references = f"{ADMIN}media/{cover['media_id']}/references"
+        restored_references = restored_admin(historical_references, restored_token)
+        assert restored_references == request(historical_references, token)
+        assert any(item["kind"] == "page_history" for item in restored_references["items"])
+        restored_private_url = public_origin + attachment["storage_path"]
+        with opener.open(Request(restored_private_url, headers={"Authorization": f"Bearer {restored_token}"}), timeout=5) as response:
+            assert response.headers["Cache-Control"] == "private, no-store"
+            assert response.read() == image
+        try:
+            opener.open(restored_private_url, timeout=5)
+        except HTTPError as error:
+            assert error.code == 404
+        else:
+            raise AssertionError("Restored private attachment was accessible without authorization")
+        restored_uploads = restored_admin(ADMIN + "media-upload-history?q=fixture-write-failure", restored_token)
+        assert restored_uploads["total_items"] == "1" and restored_uploads["items"] == [failed_upload]
+        assert restored_admin(ADMIN + "media-upload-history?q=trail-marker", restored_token)["items"] == [successful_upload]
+        restored_runs = restored_admin(ADMIN + "publication-runs?status=ok&page_size=1", restored_token)
+        assert restored_runs["items"] == successful_runs["items"]
+        assert restored_admin(ADMIN + "publication-runs/retry", restored_token, data={})["published_count"] == 0
+        manual_runs = restored_admin(ADMIN + "publication-runs?status=ok&page_size=1", restored_token)
+        assert int(manual_runs["total_items"]) == int(restored_runs["total_items"]) + 1
+        manual_run, = manual_runs["items"]
+        assert manual_run["published_count"] == "0"
+        assert manual_run["message"] == "No scheduled posts were due."
+        oldest_run = restored_admin(ADMIN + "publication-runs?status=ok&sort=oldest&page_size=1", restored_token)
+        assert oldest_run["items"] == restored_runs["items"]
+        second_oldest_run = restored_admin(ADMIN + "publication-runs?status=ok&sort=oldest&page_size=1&page=2", restored_token)
+        assert second_oldest_run["items"] == [manual_run]
+        publication_retry_path = ADMIN + "publication-runs/retry"
+        with sqlite3.connect(restored_root / "data/vjblog.db") as db:
+            due_post = db.execute(
+                "INSERT INTO posts(title,slug,status,published_at) "
+                "VALUES('Retry publication','retry-publication','scheduled','2000-01-01 00:00:00')"
+            ).lastrowid
+            db.execute(
+                "CREATE TRIGGER reject_fixture_publication BEFORE UPDATE OF status ON posts "
+                "WHEN OLD.slug = 'retry-publication' AND NEW.status = 'published' "
+                "BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END"
+            )
+        failed_run = restored_admin(publication_retry_path, restored_token, data={})
+        assert failed_run == {"status": "error", "published_count": 0, "message": "Failed to publish due scheduled posts."}
+        failures = restored_admin(ADMIN + "publication-runs?status=error", restored_token)
+        failure_row, = failures["items"]
+        assert restored_admin(ADMIN + "overview", restored_token)["failed_publication_runs"] == failures["total_items"] == "1"
+        assert failure_row["message"] == failed_run["message"]
+        recorded_day = failure_row["created_at"].split(" ")[0]
+        matched_runs = restored_admin(
+            ADMIN + f"publication-runs?status=error&q=FAILED+TO+PUBLISH&recorded_from={recorded_day}&recorded_through={recorded_day}&page=99&page_size=1",
+            restored_token,
+        )
+        assert matched_runs["page"] == "1" and matched_runs["items"] == [failure_row]
+        excluded_runs = restored_admin(ADMIN + "publication-runs?status=error&recorded_through=1999-12-31", restored_token)
+        assert excluded_runs["total_items"] == "0"
+        with sqlite3.connect(restored_root / "data/vjblog.db") as db:
+            assert db.execute("SELECT status FROM posts WHERE id=?", (due_post,)).fetchone() == ("scheduled",)
+            assert db.execute("SELECT COUNT(*) FROM post_revisions WHERE post_id=?", (due_post,)).fetchone() == (0,)
+            db.execute("DROP TRIGGER reject_fixture_publication")
+        assert restored_admin(publication_retry_path, restored_token, data={})["published_count"] == 1
+        assert restored_admin(publication_retry_path, restored_token, data={})["published_count"] == 0
+        with sqlite3.connect(restored_root / "data/vjblog.db") as db:
+            assert db.execute("SELECT status FROM posts WHERE id=?", (due_post,)).fetchone() == ("published",)
+            assert db.execute("SELECT COUNT(*) FROM post_revisions WHERE post_id=?", (due_post,)).fetchone() == (1,)
+        assert restored_public("/api/posts/due-worker-fixture")["post"]["title"] == "Due worker fixture"
+        with opener.open(public_origin + first["storage_path"], timeout=5) as response:
+            assert response.read() == b"First WXR attachment"
 
         assert restored_public(legacy_url) == {"kind": "page", "slug": "imported-cover-page"}
         public_page = restored_public("/api/pages/imported-cover-page")["page"]
         assert public_page["cover_storage_path"] == cover["storage_path"]
         assert public_page["cover_alt_text"] == "Blue mountains at dusk"
         assert public_page["cover_caption"] == "A view from the ridge."
+        assert public_page["cover_intrinsic_width"] == "1"
+        assert public_page["body_image_widths"] == {cover["storage_path"]: 1}
         assert f'src="{cover["storage_path"]}"' in public_page["body_html"]
         old_public_url = public_origin + "/2020/featured-page/"
-        connection = HTTPConnection("127.0.0.1", ingress_port, timeout=5)
+        connection = HTTPConnection("127.0.0.1", restored_port, timeout=5)
         try:
             for method in ("GET", "HEAD"):
-                connection.request(method, "/2020/featured-page/")
+                connection.request(method, "/2020/featured-page/?utm_source=archive")
                 with connection.getresponse() as response:
                     assert response.status == 301
-                    assert response.getheader("Location") == "/pages/imported-cover-page"
+                    assert response.getheader("Location") == "/pages/imported-cover-page?utm_source=archive"
                     response.read()
         finally:
             connection.close()
@@ -1355,13 +2226,142 @@ def run_fixture(runtime, api, migration, root):
             assert response.url == public_origin + "/pages/imported-cover-page"
             html = response.read().decode()
             assert "<title>Imported cover page revised</title>" in html
-            assert f'content="{public_origin}{cover["storage_path"]}"' in html
+            assert f'property="og:image" content="{public_origin}{cover["storage_path"]}?style=vjblog-cover-1280"' in html
+            assert 'property="og:image:alt" content="Blue mountains at dusk"' in html
+            assert 'name="twitter:card" content="summary_large_image"' in html
         with opener.open(public_origin + exported_cover["storage_path"], timeout=5) as response:
             assert response.read() == image
+        with opener.open(public_origin + exported_cover["storage_path"] + "?style=vjblog-cover-1280", timeout=5) as response:
+            assert response.read() == image
+
+        restored_database = restored_root / "data/vjblog.db"
+        with sqlite3.connect(restored_database) as db:
+            category_id = db.execute("INSERT INTO categories(name,slug,description) VALUES('Fixture category','metadata-fixture','Category description')").lastrowid
+            tag_id = db.execute("INSERT INTO tags(name,slug) VALUES('Fixture tag','metadata-fixture')").lastrowid
+            for index in range(11):
+                published_id = db.execute(
+                    "INSERT INTO posts(title,slug,status,published_at) VALUES('Metadata fixture',?,'published','2012-03-01 00:00:00')",
+                    (f"metadata-fixture-{index}",),
+                ).lastrowid
+                db.execute("INSERT INTO post_categories VALUES(?,?)", (published_id, category_id))
+                db.execute("INSERT INTO post_tags VALUES(?,?)", (published_id, tag_id))
+        for collection, title in (("categories", "Fixture category"), ("tags", "Fixture tag")):
+            term_path = f"/{collection}/metadata-fixture"
+            last_page = restored_public(f"/api{term_path}?page=99")["page"]
+            assert int(last_page) > 1
+            with opener.open(public_origin + term_path + "?page=99&utm_source=fixture", timeout=5) as response:
+                term_html = response.read().decode()
+                assert f"<title>{title}</title>" in term_html
+                assert f'<link rel="canonical" href="{public_origin}{term_path}?page={last_page}"' in term_html
+            try:
+                opener.open(public_origin + f"/{collection}/missing-metadata-fixture", timeout=5)
+            except HTTPError as error:
+                assert error.code == 404
+            else:
+                raise AssertionError("Missing taxonomy term returned a successful HTML response")
+
+        for path, title in (("/archive", "Archive"), ("/categories", "Categories"), ("/tags", "Tags")):
+            last_page = restored_public(f"/api{path}?page=99")["page"]
+            canonical = path if last_page == "1" else f"{path}?page={last_page}"
+            with opener.open(public_origin + path + "/?page=99&utm_source=fixture", timeout=5) as response:
+                directory_html = response.read().decode()
+                assert f"<title>{title}</title>" in directory_html
+                assert f'<link rel="canonical" href="{public_origin}{canonical}"' in directory_html
+        for path, canonical_path, title in (
+            ("/archive/2012", "/archive/2012", "2012 archive"),
+            ("/archive/2012/3", "/archive/2012/03", "2012-03 archive"),
+        ):
+            last_page = restored_public(f"/api{path}?page=99")["page"]
+            assert int(last_page) > 1
+            with opener.open(public_origin + path + "?page=99&utm_source=fixture", timeout=5) as response:
+                archive_html = response.read().decode()
+                assert f"<title>{title}</title>" in archive_html
+                assert f'<link rel="canonical" href="{public_origin}{canonical_path}?page={last_page}"' in archive_html
+        for path, expected in (("/archive/2012/13", 400), ("/archive/2012/04", 404)):
+            try:
+                opener.open(public_origin + path, timeout=5)
+            except HTTPError as error:
+                assert error.code == expected
+            else:
+                raise AssertionError(f"Invalid or missing archive returned a successful HTML response: {path}")
+
+        for collection, content_id in permalink_ids.items():
+            canonical = f"/{collection}/permalink-original"
+            if collection == "pages":
+                assert restored_public("/api/navigation")["links"] == [{**navigation_link, "parent_slug": "permalink-final"}]
+            connection = HTTPConnection("127.0.0.1", restored_port, timeout=5)
+            try:
+                for method in ("GET", "HEAD"):
+                    for slug in ("permalink-original", "permalink-intermediate"):
+                        connection.request(method, f"/{collection}/{slug}?comments_page=2&utm_source=old%20link")
+                        with connection.getresponse() as response:
+                            assert response.status == 301
+                            assert response.getheader("Location") == f"/{collection}/permalink-final?comments_page=2&utm_source=old%20link"
+                            response.read()
+                with sqlite3.connect(restored_database) as db:
+                    db.execute(
+                        f"INSERT INTO {collection}(title,slug,status) VALUES('Reused permalink','permalink-original','published')"
+                    )
+                connection.request("GET", canonical)
+                with connection.getresponse() as response:
+                    assert response.status == 200 and b"Reused permalink" in response.read()
+                with sqlite3.connect(restored_database) as db:
+                    db.execute(f"UPDATE {collection} SET status='draft' WHERE id=?", (content_id,))
+                connection.request("GET", f"/{collection}/permalink-intermediate")
+                with connection.getresponse() as response:
+                    assert response.status == 404 and response.getheader("Location") is None
+                    response.read()
+            finally:
+                connection.close()
+
+        oss_fixture.terminate()
+        oss_fixture.wait(timeout=8)
+        try:
+            opener.open(Request(public_origin + attachment["storage_path"], headers={
+                "Authorization": f"Bearer {restored_token}",
+            }), timeout=5)
+        except HTTPError as error:
+            assert error.code == 503
+            assert error.headers["Cache-Control"] == "private, no-store"
+            assert error.read() == b""
+        else:
+            raise AssertionError("Private ingress returned success after OSS became unavailable")
+        try:
+            opener.open(public_origin + exported_cover["storage_path"] + "?style=vjblog-cover-1280", timeout=5)
+        except HTTPError as error:
+            assert error.code == 503
+            assert error.headers["Cache-Control"] == "no-store"
+            assert error.read() == b""
+        else:
+            raise AssertionError("Public media ingress returned success after OSS became unavailable")
+
+        for collection, singular in (("posts", "post"), ("pages", "page")):
+            with sqlite3.connect(root / "data/vjblog.db") as db:
+                slug = f"revision-restore-{singular}"
+                content_id = db.execute(
+                    f"INSERT INTO {collection}(title,slug,status,body_source) VALUES(?,?,'draft','Current body')",
+                    ("Current title", slug),
+                ).lastrowid
+                db.executemany(
+                    f"INSERT INTO {singular}_revisions({singular}_id,title,body_source,slug,status) VALUES(?,?,?,?,'draft')",
+                    [(content_id, f"Revision {index}", f"Body {index}", slug) for index in range(35)],
+                )
+            endpoint = f"{ADMIN}{collection}/{content_id}"
+            older = request(endpoint + "/revisions?page=2", token)
+            oldest = older["items"][-1]
+            assert oldest["title"] == "Revision 0"
+            request(f"{endpoint}/revisions/{oldest['id']}/restore", token, {
+                "expected_updated_at": request(endpoint, token)[singular]["updated_at"],
+            }, method="POST")
+            current = request(endpoint, token)[singular]
+            assert current["title"] == "Revision 0" and current["body_source"] == "Body 0"
+            history = request(endpoint + "/revisions", token)
+            assert int(history["total_items"]) == int(older["total_items"]) + 1
+            assert history["items"][0]["title"] == current["title"]
 
     finally:
         children = [
-            process for process in (server, ingress, restored_api, restored_worker, worker, oss_fixture)
+            process for process in (server, restored_api, oss_fixture)
             if process is not None
         ]
         for process in children:
@@ -1382,4 +2382,4 @@ if __name__ == "__main__":
     migration_artifact = Path(os.environ.get("VJBLOG_MIGRATE_BINARY", api_artifact.parent / "migrate")).resolve()
     with TemporaryDirectory(prefix="vjblog-admin-lists-") as directory:
         run_fixture(artifact_root / "bin/vj", api_artifact, migration_artifact, Path(directory))
-    print("Verified admin pagination, filtered totals, stable ordering, limits, and legacy response shapes.")
+    print("Verified admin pagination, filtered totals, stable ordering, and collection limits.")

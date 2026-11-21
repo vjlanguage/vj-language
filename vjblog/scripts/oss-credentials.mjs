@@ -2,7 +2,7 @@ const sessionSeconds = 900;
 const refreshLeadMilliseconds = 60_000;
 const stsTimeoutMilliseconds = 2_500;
 
-export async function createOSSClient(configuration) {
+export async function createOSSClient(configuration, { readObjectAcl = false } = {}) {
   const { default: OSS } = await import("ali-oss");
   const { clientOptions, roleArn, prefix, stsEndpoint } = configuration;
   if (!roleArn) return new OSS(clientOptions);
@@ -20,7 +20,7 @@ export async function createOSSClient(configuration) {
     Version: "1",
     Statement: [{
       Effect: "Allow",
-      Action: ["oss:PutObject", "oss:GetObject", "oss:DeleteObject"],
+      Action: ["oss:PutObject", "oss:GetObject", "oss:DeleteObject", ...(readObjectAcl ? ["oss:GetObjectAcl"] : [])],
       Resource: [`acs:oss:*:*:${bucket}/${prefix}/*`],
     }],
   };

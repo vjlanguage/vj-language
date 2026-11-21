@@ -6,6 +6,7 @@ import json from "std.json";
 import db from "std.db";
 import schema from "vjblog/src/db/schemaTyped";
 import publishWorker from "vjblog/src/services/publishWorker";
+import oss from "vjblog/src/services/ossMediaStorage";
 
 func intervalMs() -> int {
     let raw = string.trim(env.get("VJBLOG_WORKER_INTERVAL_MS"));
@@ -34,20 +35,23 @@ async func main() -> int {
 
     let database = await db.open(dbUrl);
     let ready = await schema.schemaReady(database);
-    await db.close(database);
     if !ready {
+        await db.close(database);
         io.print("VJBlog schema is not ready; run vjblog/migrate.vj before starting the publish worker");
         return 1;
     }
 
     let delay = intervalMs();
     if delay > 0 {
+        await db.close(database);
         io.print(string.concat("Starting background publish loop (interval_ms=", string.concat(string.fromInt(delay), ")")));
-        await publishWorker.runLoop(dbUrl, delay);
+        await publishWorker.runLoop(dbUrl, delay, root);
         return 0;
     }
 
-    let result = await publishWorker.runOnce(dbUrl);
+    let result = await publishWorker.runOnceOnDatabase(database, false);
+    if oss.configured() { await oss.runMaintenance(database, root); }
+    await db.close(database);
     io.print(string.concat("[publish-worker] ", json.stringifyValue(result)));
     if json.objectGetString(result, "status") != "ok" { return 1; }
     return 0;

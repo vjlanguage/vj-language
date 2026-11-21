@@ -1,3 +1,4 @@
+import { currentMediaReferences, revisionMediaReferences } from "vjblog/src/api/mediaReferences"
 import db from "std.db"
 import { Database, SqlValue, Transaction } from "std.db"
 import { Header, MultipartPart, Request, Response } from "std.http"
@@ -9,7 +10,9 @@ import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
 import bytes from "std.bytes"
 import crypto from "std.crypto"
 import storage from "vjblog/src/services/mediaStorage"
-import plugins from "vjblog/src/api/settingsMutationRoutes"
+import ossStorage from "vjblog/src/services/ossMediaStorage"
+import plugins from "vjblog/src/api/pluginRoutes"
+import mediaSupport from "vjblog/src/api/mediaSupport"
 import strings from "std.string"
 
 const MAX_FILE_BYTES: int = 10485760
@@ -21,6 +24,7 @@ struct UploadValidation {
 
 struct StoreResult {
     outcome: int,
+    id: int,
     row: [SqlValue],
 }
 
@@ -39,6 +43,7 @@ func boolField(key: string, value: bool) -> JsonField {
 
 func response(status: int, value: JsonValue) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(value),
@@ -202,6 +207,11 @@ func validateUpload(name: string, rawMime: string, payload: Bytes) -> UploadVali
     let expected = guessedMime(extension)
     mut mime = strings.toLower(strings.trim(rawMime))
     if mime == "" || mime == "application/octet-stream" { mime = expected; }
+    // Compressed video can contain markup-like byte sequences. Its container
+    // signature and the expected media type identify the upload.
+    if mime == "video/mp4" || mime == "video/quicktime" {
+        return UploadValidation { ok: mime == expected && signatureMatches(mime, payload), mime: mime }
+    }
     let accepted = expected != "application/octet-stream" && mime == expected &&
         !bytes.containsAsciiIgnoreCase(payload, "<script") &&
         !bytes.containsAsciiIgnoreCase(payload, "<svg") &&
@@ -275,7 +285,103 @@ func mediaObject(row: [SqlValue]) -> JsonValue {
     return mediaValue(row)
 }
 
-async func insertMedia(database: Database, provider: string, key: string, path: string, name: string, mime: string, size: int, altText: string, caption: string, attachmentPrefix: string) -> int {
+func webpWidth(payload: Bytes) -> SqlValue {
+    if bytes.len(payload) < 30 || !bytes.startsWith(payload, bytes.fromString("RIFF")) ||
+        !bytes.startsWith(bytes.slice(payload, 8, 12), bytes.fromString("WEBP")) {
+        return SqlValue::Null
+    }
+    let kind = bytes.slice(payload, 12, 16)
+    if bytes.startsWith(kind, bytes.fromString("VP8X")) {
+        let flags = bytes.at(payload, 20) ?? 0
+        if (flags / 8) % 2 != 0 || (flags / 2) % 2 != 0 { return SqlValue::Null; }
+        let width = 1 + (bytes.at(payload, 24) ?? 0) + (bytes.at(payload, 25) ?? 0) * 256 + (bytes.at(payload, 26) ?? 0) * 65536
+        return SqlValue::Integer(width)
+    }
+    if bytes.startsWith(kind, bytes.fromString("VP8L")) && (bytes.at(payload, 20) ?? 0) == 47 {
+        return SqlValue::Integer(1 + (bytes.at(payload, 21) ?? 0) + ((bytes.at(payload, 22) ?? 0) % 64) * 256)
+    }
+    if bytes.startsWith(kind, bytes.fromString("VP8 ")) && (bytes.at(payload, 23) ?? 0) == 157 &&
+        (bytes.at(payload, 24) ?? 0) == 1 && (bytes.at(payload, 25) ?? 0) == 42 {
+        let width = (bytes.at(payload, 26) ?? 0) + ((bytes.at(payload, 27) ?? 0) % 64) * 256
+        if width > 0 { return SqlValue::Integer(width); }
+    }
+    return SqlValue::Null
+}
+
+func jpegWord(payload: Bytes, offset: int, littleEndian: bool) -> int {
+    let first = bytes.at(payload, offset) ?? 0
+    let second = bytes.at(payload, offset + 1) ?? 0
+    if littleEndian { return first + second * 256; }
+    return first * 256 + second
+}
+
+func jpegSwapsAxes(payload: Bytes, segment: int, end: int) -> bool {
+    let tiff = segment + 6
+    if end - tiff < 8 || !bytes.startsWith(bytes.slice(payload, segment, tiff), bytes.fromString("Exif")) { return false; }
+    let order = jpegWord(payload, tiff, false)
+    if order != 18761 && order != 19789 { return false; }
+    let little = order == 18761
+    if jpegWord(payload, tiff + 2, little) != 42 { return false; }
+    let first = jpegWord(payload, tiff + 4, little)
+    let second = jpegWord(payload, tiff + 6, little)
+    mut offset = first * 65536 + second
+    if little { offset = second * 65536 + first; }
+    let directory = tiff + offset
+    if offset < 8 || directory + 2 > end { return false; }
+    let entries = jpegWord(payload, directory, little)
+    mut index = 0
+    while index < entries && directory + 2 + (index + 1) * 12 <= end {
+        let entry = directory + 2 + index * 12
+        if jpegWord(payload, entry, little) == 274 && jpegWord(payload, entry + 2, little) == 3 {
+            let orientation = jpegWord(payload, entry + 8, little)
+            return orientation >= 5 && orientation <= 8
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func jpegWidth(payload: Bytes) -> SqlValue {
+    if jpegWord(payload, 0, false) != 65496 { return SqlValue::Null; }
+    mut cursor = 2
+    mut width = 0
+    mut height = 0
+    mut swap = false
+    while cursor + 3 < bytes.len(payload) && (bytes.at(payload, cursor) ?? 0) == 255 {
+        let marker = bytes.at(payload, cursor + 1) ?? 0
+        if marker == 255 { cursor = cursor + 1; continue; }
+        if marker == 218 || marker == 217 { break; }
+        let length = jpegWord(payload, cursor + 2, false)
+        let end = cursor + 2 + length
+        if length < 2 || end > bytes.len(payload) { return SqlValue::Null; }
+        if marker == 225 && jpegSwapsAxes(payload, cursor + 4, end) { swap = true; }
+        if marker >= 192 && marker <= 207 && marker != 196 && marker != 200 && marker != 204 && length >= 8 {
+            height = jpegWord(payload, cursor + 5, false)
+            width = jpegWord(payload, cursor + 7, false)
+        }
+        cursor = end
+    }
+    if width < 1 || height < 1 { return SqlValue::Null; }
+    if swap { return SqlValue::Integer(height); }
+    return SqlValue::Integer(width)
+}
+
+func intrinsicWidth(mime: string, payload: Bytes) -> SqlValue {
+    if mime == "image/webp" { return webpWidth(payload); }
+    if mime == "image/jpeg" { return jpegWidth(payload); }
+    if mime != "image/png" || bytes.len(payload) < 33 { return SqlValue::Null; }
+    if (bytes.at(payload, 0) ?? 0) != 137 ||
+        !bytes.startsWith(bytes.slice(payload, 1, 4), bytes.fromString("PNG")) ||
+        !bytes.startsWith(bytes.slice(payload, 12, 16), bytes.fromString("IHDR")) {
+        return SqlValue::Null
+    }
+    let width = (bytes.at(payload, 16) ?? 0) * 16777216 + (bytes.at(payload, 17) ?? 0) * 65536 +
+        (bytes.at(payload, 18) ?? 0) * 256 + (bytes.at(payload, 19) ?? 0)
+    if width < 1 || width > 2147483647 { return SqlValue::Null; }
+    return SqlValue::Integer(width)
+}
+
+async func insertMedia(database: Database, provider: string, key: string, path: string, name: string, mime: string, payload: Bytes, altText: string, caption: string, attachmentPrefix: string) -> int {
     let transaction: Transaction = await db.begin(database)
     if provider == "oss" {
         let claimed = await db.executeTransactionOrNull(transaction,
@@ -287,8 +393,8 @@ async func insertMedia(database: Database, provider: string, key: string, path: 
         }
     }
     let inserted = await db.queryTransactionOrNull(transaction,
-        "INSERT INTO media (storage_path, original_name, mime_type, size_bytes, alt_text, caption) SELECT ?, ?, ?, ?, ?, ? WHERE ? = '' OR NOT EXISTS (SELECT 1 FROM media WHERE substr(original_name, 1, length(?)) = ?) RETURNING id",
-        [SqlValue::String(path), SqlValue::String(name), SqlValue::String(mime), SqlValue::Integer(size), SqlValue::String(altText), SqlValue::String(caption), SqlValue::String(attachmentPrefix), SqlValue::String(attachmentPrefix), SqlValue::String(attachmentPrefix)]) ?? []
+        "INSERT INTO media (storage_path, original_name, mime_type, size_bytes, alt_text, caption, intrinsic_width) SELECT ?, ?, ?, ?, ?, ?, ? WHERE ? = '' OR NOT EXISTS (SELECT 1 FROM media WHERE substr(original_name, 1, length(?)) = ?) RETURNING id",
+        [SqlValue::String(path), SqlValue::String(name), SqlValue::String(mime), SqlValue::Integer(bytes.len(payload)), SqlValue::String(altText), SqlValue::String(caption), intrinsicWidth(mime, payload), SqlValue::String(attachmentPrefix), SqlValue::String(attachmentPrefix), SqlValue::String(attachmentPrefix)]) ?? []
     if inserted.length == 0 || inserted[0].length == 0 {
         await db.rollback(transaction)
         return 0
@@ -307,29 +413,32 @@ async func insertMedia(database: Database, provider: string, key: string, path: 
 
 async func storeUpload(database: Database, rootDir: string, provider: string, key: string, originalName: string, mime: string, altText: string, caption: string, payload: Bytes, attachmentPrefix: string) -> StoreResult {
     let storagePath = storage.publicPath(provider, key)
+    mut expiresAt = ""
     if provider == "oss" {
-        let reserved = await db.executeOrNull(database,
-            "INSERT INTO media_upload_reservations (object_key, expires_at) VALUES (?, unixepoch() + 120)",
-            [SqlValue::String(key)])
-        if (reserved ?? 0) != 1 { return StoreResult { outcome: 2, row: [] }; }
+        let reserved = await db.queryOrNull(database,
+            "INSERT INTO media_upload_reservations (object_key, expires_at) VALUES (?, unixepoch() + 120) RETURNING expires_at",
+            [SqlValue::String(key)]) ?? []
+        if reserved.length != 1 { return StoreResult { outcome: 2, id: 0, row: [] }; }
+        expiresAt = sqlString(reserved[0][0])
     }
-    if !await storage.store(rootDir, provider, key, storagePath, mime, payload) {
-        return StoreResult { outcome: 1, row: [] }
+    if !await storage.store(rootDir, provider, key, storagePath, mime, payload, expiresAt) {
+        return StoreResult { outcome: 1, id: 0, row: [] }
     }
-    let id = await insertMedia(database, provider, key, storagePath, originalName, mime, bytes.len(payload), altText, caption, attachmentPrefix)
+    let id = await insertMedia(database, provider, key, storagePath, originalName, mime, payload, altText, caption, attachmentPrefix)
     if id == 0 {
         let removed = await storage.remove(rootDir, provider, key, storagePath)
-        if removed && provider == "oss" {
-            let _ = await db.executeOrNull(database,
-                "DELETE FROM media_upload_reservations WHERE object_key = ?", [SqlValue::String(key)])
+        if provider == "oss" {
+            mut cleanup = "UPDATE media_upload_reservations SET expires_at = 0 WHERE object_key = ?"
+            if removed { cleanup = "DELETE FROM media_upload_reservations WHERE object_key = ?"; }
+            let _ = await db.executeOrNull(database, cleanup, [SqlValue::String(key)])
         }
-        return StoreResult { outcome: 2, row: [] }
+        return StoreResult { outcome: 2, id: 0, row: [] }
     }
     // A durable media row owns the local provisional file from this point.
-    if !await storage.commit(rootDir, provider, storagePath) { return StoreResult { outcome: 3, row: [] }; }
+    if !await storage.commit(rootDir, provider, storagePath) { return StoreResult { outcome: 3, id: id, row: [] }; }
     let read = await findMedia(database, id)
-    if read.failed || read.row.length == 0 { return StoreResult { outcome: 3, row: [] }; }
-    return StoreResult { outcome: 0, row: read.row }
+    if read.failed || read.row.length == 0 { return StoreResult { outcome: 3, id: id, row: [] }; }
+    return StoreResult { outcome: 0, id: id, row: read.row }
 }
 
 async func createMedia(database: Database, rootDir: string, config: LoginConfig, request: Request) -> Response {
@@ -362,9 +471,13 @@ async func createMedia(database: Database, rootDir: string, config: LoginConfig,
         let payload = file.bytes
         if originalName == "" { return errorResponse(400, "validation_error", "Every uploaded file must have a browser-provided filename."); }
         if bytes.len(payload) == 0 { return errorResponse(400, "validation_error", "The uploaded file payload was empty."); }
-        if bytes.len(payload) > MAX_FILE_BYTES { return errorResponse(413, "payload_too_large", "Uploaded file exceeds the 10 MB limit."); }
+        if isWordPressTransfer && destination.provider == "oss" {
+            if bytes.len(payload) > mediaSupport.wordpressAttachmentLimit(destination.provider) { return errorResponse(413, "payload_too_large", "WordPress attachment exceeds the 32 MiB OSS import limit."); }
+        } else if bytes.len(payload) > MAX_FILE_BYTES {
+            return errorResponse(413, "payload_too_large", "Uploaded file exceeds the 10 MB limit.")
+        }
         let validation = validateUpload(originalName, file.contentType ?? "", payload)
-        if !validation.ok { return errorResponse(415, "unsupported_media_type", "Unsupported upload type. Allowed types: PNG, JPEG, WEBP, GIF, PDF, ZIP, TXT, JSON, CSV, MP3, WAV, OGG, MP4, WEBM, MOV up to 10 MB"); }
+        if !validation.ok { return errorResponse(415, "unsupported_media_type", "Unsupported upload type. Allowed types: PNG, JPEG, WEBP, GIF, PDF, ZIP, TXT, JSON, CSV, MP3, WAV, OGG, MP4, WEBM, MOV"); }
         if checked.author && !strings.startsWith(validation.mime, "image/") {
             return errorResponse(403, "forbidden", "Authors can only upload images.")
         }
@@ -410,6 +523,15 @@ async func createMedia(database: Database, rootDir: string, config: LoginConfig,
             let _ = await db.executeOrNull(database, "DELETE FROM wxr_attachment_upload_claims WHERE prefix = ? AND owner = ?",
                 [SqlValue::String(attachmentPrefix), SqlValue::String(key)])
         }
+        mut outcome = "uploaded"
+        mut mediaId = SqlValue::Null
+        if stored.outcome == 1 { outcome = "storage_failed"; }
+        if stored.outcome == 2 { outcome = "metadata_failed"; }
+        if stored.outcome == 3 { outcome = "confirmation_failed"; }
+        if stored.id > 0 { mediaId = SqlValue::Integer(stored.id); }
+        let _ = await db.executeOrNull(database,
+            "INSERT INTO media_upload_history (original_name, provider, outcome, media_id) VALUES (?, ?, ?, ?)",
+            [SqlValue::String(storedName), SqlValue::String(destination.provider), SqlValue::String(outcome), mediaId])
         if stored.outcome == 1 { return errorResponse(503, "storage_unavailable", "Could not write the uploaded file to the selected storage provider."); }
         if stored.outcome == 2 { return errorResponse(500, "internal_error", "Could not persist media metadata."); }
         if stored.outcome == 3 { return errorResponse(500, "internal_error", "Could not read the uploaded media metadata."); }
@@ -485,8 +607,8 @@ async func updateMedia(database: Database, rootDir: string, config: LoginConfig,
         if validation.mime != sqlString(current[3]) { return errorResponse(400, "validation_error", "Replacement file must keep the same MIME type as the current asset."); }
         if !await storage.replace(rootDir, sqlString(current[7]), sqlString(current[8]), sqlString(current[1]), validation.mime, payload) { return errorResponse(500, "internal_error", "Could not write the replacement file."); }
         let saved = await db.executeOrNull(database,
-            "UPDATE media SET alt_text = ?, size_bytes = ? WHERE id = ?",
-            [SqlValue::String(altText), SqlValue::Integer(bytes.len(payload)), SqlValue::Integer(id)])
+            "UPDATE media SET alt_text = ?, size_bytes = ?, intrinsic_width = ? WHERE id = ?",
+            [SqlValue::String(altText), SqlValue::Integer(bytes.len(payload)), intrinsicWidth(validation.mime, payload), SqlValue::Integer(id)])
         if saved == null { return errorResponse(500, "internal_error", "Could not update media metadata after replacing the file."); }
         if (saved ?? 0) == 0 {
             let removed = await storage.remove(rootDir, sqlString(current[7]), sqlString(current[8]), sqlString(current[1]))
@@ -503,9 +625,10 @@ async func updateMedia(database: Database, rootDir: string, config: LoginConfig,
     return response(200, JsonValue::Object([JsonField { key: "media", value: mediaObject(updated.row) }]))
 }
 
-async func deleteReferencesAndRow(database: Database, id: int) -> bool {
+async func deleteReferencesAndRow(transaction: Transaction, id: int) -> bool {
     let idText = strings.fromInt(id)
     let statements = [
+        "UPDATE media_upload_history SET media_id = NULL WHERE media_id = ?",
         "UPDATE posts SET cover_media_id = 0, updated_at = CURRENT_TIMESTAMP WHERE cover_media_id = ?",
         "UPDATE pages SET cover_media_id = 0, updated_at = CURRENT_TIMESTAMP WHERE cover_media_id = ?",
         "UPDATE users SET avatar_media_id = 0 WHERE avatar_media_id = ?",
@@ -517,24 +640,61 @@ async func deleteReferencesAndRow(database: Database, id: int) -> bool {
     mut index = 0
     while index < statements.length {
         mut parameter = SqlValue::Integer(id)
-        if index >= 5 { parameter = SqlValue::String(idText); }
-        let changed = await db.executeOrNull(database, statements[index], [parameter])
+        if index >= 6 { parameter = SqlValue::String(idText); }
+        let changed = await db.executeTransactionOrNull(transaction, statements[index], [parameter])
         if changed == null { return false; }
         index = index + 1
     }
-    return await db.executeOrNull(database, "DELETE FROM media WHERE id = ?", [SqlValue::Integer(id)]) != null
+    return (await db.executeTransactionOrNull(transaction, "DELETE FROM media WHERE id = ?", [SqlValue::Integer(id)]) ?? 0) == 1
+}
+
+async func retireMedia(database: Database, rootDir: string, id: int) -> string {
+    let transaction: Transaction = await db.begin(database)
+    let rows = await db.queryTransactionOrNull(transaction,
+        "SELECT selected.storage_path, COALESCE(media_storage.provider, 'local'), COALESCE(media_storage.object_key, ''), " +
+        "CASE WHEN " + currentMediaReferences() + " OR " + revisionMediaReferences() + " THEN 1 ELSE 0 END FROM media AS selected " +
+        "LEFT JOIN media_storage ON media_storage.media_id = selected.id WHERE selected.id = ?",
+        [SqlValue::Integer(id)])
+    if (rows ?? []).length != 1 {
+        await db.rollback(transaction)
+        if rows == null { return "failed"; }
+        return "not_found"
+    }
+    let selected = (rows ?? [])[0]
+    if sqlInteger(selected[3]) == 1 {
+        await db.rollback(transaction)
+        return "referenced"
+    }
+    let provider = sqlString(selected[1])
+    let key = sqlString(selected[2])
+    if !await deleteReferencesAndRow(transaction, id) {
+        await db.rollback(transaction)
+        return "failed"
+    }
+    if provider == "oss" {
+        let queued = await db.executeTransactionOrNull(transaction,
+            "INSERT INTO media_upload_reservations(object_key,expires_at) VALUES (?,0) ON CONFLICT(object_key) DO UPDATE SET expires_at = 0",
+            [SqlValue::String(key)])
+        if key == "" || (queued ?? 0) != 1 {
+            await db.rollback(transaction)
+            return "failed"
+        }
+    } else if !await storage.remove(rootDir, provider, key, sqlString(selected[0])) {
+        await db.rollback(transaction)
+        return "failed"
+    }
+    await db.commit(transaction)
+    return "deleted"
 }
 
 async func deleteMedia(database: Database, rootDir: string, config: LoginConfig, request: Request, idText: string) -> Response {
     let checked = await auth.authenticate(database, config, request)
     if checked.status != 200 { return checked; }
     let id = positiveId(idText)
-    let existing = await findMedia(database, id)
-    if existing.failed { return errorResponse(500, "internal_error", "Could not read media metadata."); }
-    if id <= 0 || existing.row.length == 0 { return errorResponse(404, "not_found", "Media not found."); }
-    let row = existing.row
-    if !await storage.remove(rootDir, sqlString(row[7]), sqlString(row[8]), sqlString(row[1])) { return errorResponse(500, "internal_error", "Could not remove the stored media file."); }
-    if !await deleteReferencesAndRow(database, id) { return errorResponse(500, "internal_error", "Could not remove the media metadata row."); }
+    let result = await retireMedia(database, rootDir, id)
+    if result == "not_found" { return errorResponse(404, "not_found", "Media not found."); }
+    if result == "referenced" { return errorResponse(409, "media_referenced", "Remove the media references before deleting this file."); }
+    if result != "deleted" { return errorResponse(500, "internal_error", "Could not retire the media file."); }
     return response(200, JsonValue::Object([boolField("ok", true), stringField("id", strings.fromInt(id))]))
 }
 
@@ -616,13 +776,102 @@ async func bulkMediaItem(database: Database, rootDir: string, id: int, operation
         if (saved ?? 0) == 0 { return "not_found"; }
         return "updated"
     }
-    if !await storage.remove(rootDir, sqlString(existing.row[7]), sqlString(existing.row[8]), sqlString(existing.row[1])) { return "failed"; }
-    if !await deleteReferencesAndRow(database, id) { return "failed"; }
-    return "deleted"
+    return await retireMedia(database, rootDir, id)
+}
+
+async func createPrivateAttachment(database: Database, rootDir: string, config: LoginConfig, request: Request, kind: string, idText: string) -> Response {
+    let access = await auth.authorize(database, config, request)
+    if access.status != 200 { return access; }
+    let id = positiveId(idText)
+    if id == 0 || (kind != "post" && kind != "page") {
+        return errorResponse(404, "not_found", "Private document not found.")
+    }
+    mut table = "pages"
+    mut column = "page_id"
+    if kind == "post" {
+        table = "posts"
+        column = "post_id"
+    }
+    let document = "SELECT id FROM " + table + " WHERE id = ? AND is_private = 1 AND NOT EXISTS (SELECT 1 FROM " +
+        kind + "_trash WHERE " + column + " = " + table + ".id)"
+    let owner = SqlValue::Integer(id)
+    let matches = await db.queryOrNull(database, document, [owner]) ?? []
+    if matches.length != 1 { return errorResponse(404, "not_found", "Private document not found."); }
+    if !isMultipart(request) { return errorResponse(400, "invalid_request", "Multipart form data is required."); }
+    if request.multipartError != null { return multipartFailure(request, false); }
+    let files = partFiles(request, "file")
+    if files.length != 1 { return errorResponse(400, "validation_error", "Select one file."); }
+    let file = files[0]
+    let name = strings.trim(file.fileName ?? "")
+    let length = bytes.len(file.bytes)
+    if name == "" || length == 0 { return errorResponse(400, "validation_error", "Select a named, nonempty file."); }
+    if length > MAX_FILE_BYTES { return errorResponse(413, "payload_too_large", "Uploaded file exceeds the 10 MB limit."); }
+    let validation = validateUpload(name, file.contentType ?? "", file.bytes)
+    if !validation.ok { return errorResponse(415, "unsupported_media_type", "Unsupported attachment type."); }
+    if !ossStorage.configured() { return errorResponse(503, "storage_unavailable", "Configure OSS before uploading private attachments."); }
+    let key = ".private/" + crypto.uuid() + fileExtension(name)
+    let objectKey = SqlValue::String(key)
+    let reserved = await db.queryOrNull(database,
+        "INSERT INTO media_upload_reservations (object_key, expires_at) SELECT ?, unixepoch() + 120 " +
+        "WHERE COALESCE((SELECT oss_enabled FROM media_plugin_settings WHERE id = 1), 1) = 1 RETURNING expires_at",
+        [objectKey]) ?? []
+    if reserved.length != 1 || !await storage.store(rootDir, "oss", key, "", validation.mime, file.bytes, sqlString(reserved[0][0])) {
+        return errorResponse(503, "storage_unavailable", "Could not store the private attachment in OSS.")
+    }
+    let saved = await db.queryOrNull(database,
+        "INSERT INTO private_attachments (object_key, original_name, mime_type, size_bytes, " + column + ") " +
+        "SELECT ?, ?, ?, ?, id FROM (" + document + ") WHERE EXISTS (SELECT 1 FROM media_upload_reservations WHERE object_key = ? AND expires_at > unixepoch()) RETURNING id",
+        [objectKey, SqlValue::String(safeOriginalName(name)), SqlValue::String(validation.mime), SqlValue::Integer(length), owner, objectKey]) ?? []
+    if saved.length != 1 { return errorResponse(409, "conflict", "Could not attach the file to the private document."); }
+    let _ = await db.executeOrNull(database, "DELETE FROM media_upload_reservations WHERE object_key = ?", [objectKey])
+    let attachmentId = sqlString(saved[0][0])
+    return response(201, JsonValue::Object([
+        stringField("id", attachmentId),
+        stringField("storage_path", "/media/private/" + attachmentId),
+        stringField("mime_type", validation.mime),
+    ]))
+}
+
+async func retirePrivateAttachment(database: Database, config: LoginConfig, request: Request, idText: string) -> Response {
+    let access = await auth.authorize(database, config, request)
+    if access.status != 200 { return access; }
+    let id = positiveId(idText)
+    if id <= 0 { return errorResponse(404, "not_found", "Private attachment not found."); }
+    let path = "*/media/private/" + strings.fromInt(id)
+    let transaction: Transaction = await db.begin(database)
+    let references = await db.queryTransactionOrNull(transaction,
+        "SELECT 1 FROM (SELECT body_source AS body FROM posts UNION ALL SELECT body_source FROM pages " +
+        "UNION ALL SELECT body_source FROM post_revisions UNION ALL SELECT body_source FROM page_revisions " +
+        "UNION ALL SELECT content FROM working_copies UNION ALL SELECT body_source FROM markdown_templates) " +
+        "WHERE body GLOB ? OR body GLOB ? LIMIT 1",
+        [SqlValue::String(path), SqlValue::String(path + "[^0-9]*")])
+    if references == null || (references ?? []).length > 0 {
+        await db.rollback(transaction)
+        if references == null { return errorResponse(500, "internal_error", "Could not check attachment references."); }
+        return errorResponse(409, "media_referenced", "This private attachment is still referenced by content, a revision, or a working copy.")
+    }
+    let retired = await db.queryTransactionOrNull(transaction,
+        "DELETE FROM private_attachments WHERE id = ? RETURNING object_key", [SqlValue::Integer(id)])
+    if (retired ?? []).length != 1 {
+        await db.rollback(transaction)
+        if retired == null { return errorResponse(500, "internal_error", "Could not retire the attachment."); }
+        return errorResponse(404, "not_found", "Private attachment not found.")
+    }
+    let queued = await db.executeTransactionOrNull(transaction,
+        "INSERT INTO media_upload_reservations(object_key,expires_at) VALUES (?,0) ON CONFLICT(object_key) DO UPDATE SET expires_at = 0",
+        [(retired ?? [])[0][0]])
+    if (queued ?? 0) != 1 {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "Could not schedule the OSS object for deletion.")
+    }
+    await db.commit(transaction)
+    return response(200, JsonValue::Object([boolField("ok", true)]))
 }
 
 export func mediaMutationRoutes(database: Database, rootDir: string, config: LoginConfig) -> [Route] {
     return [
+        Route { method: "POST", pattern: "/api/v1/admin/private-attachments/:kind/:id", handler: (request: Request, parameters: [PathParameter]) => createPrivateAttachment(database, rootDir, config, request, parameter(parameters, "kind"), parameter(parameters, "id")) },
+        Route { method: "DELETE", pattern: "/api/v1/admin/private-attachments/:id", handler: (request: Request, parameters: [PathParameter]) => retirePrivateAttachment(database, config, request, parameter(parameters, "id")) },
         Route { method: "POST", pattern: "/api/v1/admin/media", handler: (request: Request, _parameters: [PathParameter]) => createMedia(database, rootDir, config, request) },
         Route { method: "PATCH", pattern: "/api/v1/admin/media/:id", handler: (request: Request, parameters: [PathParameter]) => updateMedia(database, rootDir, config, request, parameter(parameters, "id")) },
         Route { method: "DELETE", pattern: "/api/v1/admin/media/:id", handler: (request: Request, parameters: [PathParameter]) => deleteMedia(database, rootDir, config, request, parameter(parameters, "id")) },

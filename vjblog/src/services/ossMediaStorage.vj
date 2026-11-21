@@ -1,73 +1,423 @@
 import bytes from "std.bytes"
 import clock from "std.clock"
 import crypto from "std.crypto"
+import datetime from "std.datetime"
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
 import env from "std.env"
 import fs from "std.fs"
+import { Header } from "std.http"
+import https from "std.https"
 import json from "std.json"
-import { JsonField, JsonValue } from "std.jsonValue"
+import { JsonValue } from "std.jsonValue"
 import strings from "std.string"
+import url from "std.url"
+import { QueryParameter } from "std.url"
+import { Credentials } from "vjblog/src/services/ossSignature"
+import signature from "vjblog/src/services/ossSignature"
+import credentials from "vjblog/src/services/ossCredentials"
+
+const ALPHANUMERIC: string = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+const DIGITS: string = "0123456789"
+const NAME_CHARS: string = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+const MAX_OBJECT_BYTES: int = 33554432
+
+export struct ObjectResponse {
+    status: int,
+    mime: string,
+    length: string,
+    contentRange: string,
+    acceptRanges: string,
+    etag: string,
+    modified: string,
+    location: string,
+    file: string,
+}
+
+struct Origin {
+    value: string,
+    pathStyle: bool,
+}
+
+struct Configuration {
+    valid: bool,
+    bucket: string,
+    prefix: string,
+    region: string,
+    endpoint: Origin,
+    publicOrigin: string,
+    source: Credentials,
+    role: string,
+    stsEndpoint: string,
+}
+
+struct TransportResponse {
+    status: int,
+    headers: JsonValue,
+    file: string,
+}
+
+func objectStatus(status: int, location: string) -> ObjectResponse {
+    return ObjectResponse {
+        status: status, mime: "", length: "", contentRange: "", acceptRanges: "", etag: "",
+        modified: "", location: location, file: "",
+    }
+}
+
+func noOrigin() -> Origin {
+    return Origin { value: "", pathStyle: false }
+}
+
+func origin(raw: string, allowTrailingSlash: bool) -> Origin {
+    mut value = raw
+    if allowTrailingSlash && strings.endsWith(value, "/") {
+        value = strings.substring(value, 0, strings.len(value) - 1)
+    }
+    if !strings.startsWith(value, "https://") { return noOrigin(); }
+    let authority = strings.substring(value, 8, strings.len(value))
+    mut host = ""
+    mut port = ""
+    mut pathStyle = false
+    if strings.startsWith(authority, "[") {
+        let bracket = strings.indexOf(authority, "]")
+        if bracket < 2 { return noOrigin(); }
+        let address = strings.substring(authority, 1, bracket)
+        if !strings.contains(address, ":") || !strings.allAsciiIn(address, "0123456789abcdefABCDEF:.") {
+            return noOrigin()
+        }
+        host = strings.substring(authority, 0, bracket + 1)
+        port = strings.substring(authority, bracket + 1, strings.len(authority))
+        pathStyle = true
+    } else {
+        let colon = strings.indexOf(authority, ":")
+        host = authority
+        if colon >= 0 {
+            host = strings.substring(authority, 0, colon)
+            port = strings.substring(authority, colon, strings.len(authority))
+        }
+        if host == "" || !strings.allAsciiIn(host, ALPHANUMERIC + ".-") { return noOrigin(); }
+        for label in strings.split(host, ".") {
+            if label == "" || strings.startsWith(label, "-") || strings.endsWith(label, "-") {
+                return noOrigin()
+            }
+        }
+        pathStyle = strings.allAsciiIn(host, DIGITS + ".") || strings.toLower(host) == "host.docker.internal"
+    }
+    if port != "" {
+        if !strings.startsWith(port, ":") { return noOrigin(); }
+        let number = strings.substring(port, 1, strings.len(port))
+        let parsed = url.positiveQueryInteger(number, 0)
+        if !strings.allAsciiIn(number, DIGITS) || parsed <= 0 || parsed > 65535 { return noOrigin(); }
+    }
+    return Origin { value: value, pathStyle: pathStyle }
+}
+
+func setting(name: string) -> string {
+    return strings.trim(env.get("VJBLOG_OSS_" + name))
+}
+
+func configuration() -> Configuration {
+    let bucket = setting("BUCKET")
+    mut prefix = setting("PREFIX")
+    while strings.endsWith(prefix, "/") {
+        prefix = strings.substring(prefix, 0, strings.len(prefix) - 1)
+    }
+    mut region = setting("REGION")
+    if strings.startsWith(region, "oss-") { region = strings.substring(region, 4, strings.len(region)); }
+    let endpoint = origin(setting("ENDPOINT"), true)
+    let configuredPublicOrigin = setting("PUBLIC_ORIGIN")
+    let publicOrigin = origin(configuredPublicOrigin, false).value
+    let source = Credentials {
+        accessKeyId: setting("ACCESS_KEY_ID"), secret: setting("ACCESS_KEY_SECRET"), securityToken: setting("STS_TOKEN"),
+    }
+    let role = setting("ROLE_ARN")
+    let stsEndpoint = setting("STS_ENDPOINT")
+    mut valid = strings.len(bucket) >= 3 && strings.len(bucket) <= 63 &&
+        strings.allAsciiIn(bucket, "abcdefghijklmnopqrstuvwxyz0123456789-") &&
+        !strings.startsWith(bucket, "-") && !strings.endsWith(bucket, "-") &&
+        prefix != "" && region != "" && strings.allAsciiIn(region, "abcdefghijklmnopqrstuvwxyz0123456789-") &&
+        endpoint.value != "" && (configuredPublicOrigin == "" || publicOrigin != "") &&
+        source.accessKeyId != "" && source.secret != "" && (role == "" || source.securityToken == "")
+    for segment in strings.split(prefix, "/") {
+        if segment == "" || !strings.allAsciiIn(segment, NAME_CHARS) { valid = false; }
+    }
+    return Configuration {
+        valid: valid, bucket: bucket, prefix: prefix, region: region, endpoint: endpoint, publicOrigin: publicOrigin,
+        source: source, role: role, stsEndpoint: stsEndpoint,
+    }
+}
 
 export func configured() -> bool {
-    return strings.trim(env.get("VJBLOG_OSS_REGION")) != "" &&
-        strings.trim(env.get("VJBLOG_OSS_ENDPOINT")) != "" &&
-        strings.trim(env.get("VJBLOG_OSS_BUCKET")) != "" &&
-        strings.trim(env.get("VJBLOG_OSS_PREFIX")) != "" &&
-        strings.trim(env.get("VJBLOG_OSS_ACCESS_KEY_ID")) != "" &&
-        strings.trim(env.get("VJBLOG_OSS_ACCESS_KEY_SECRET")) != ""
+    return configuration().valid
 }
 
 export func publicPath(key: string) -> string {
     return "/media/oss/" + key
 }
 
-func field(key: string, value: string) -> JsonField {
-    return JsonField { key: key, value: JsonValue::String(value) }
+func validFileName(name: string) -> bool {
+    if name == "" || !strings.allAsciiIn(strings.substring(name, 0, 1), NAME_CHARS) ||
+        !strings.allAsciiIn(name, NAME_CHARS + ".") { return false; }
+    let parts = strings.split(name, ".")
+    return parts.length >= 2 && parts[parts.length - 1] != "" &&
+        strings.allAsciiIn(parts[parts.length - 1], ALPHANUMERIC)
 }
 
-async func submit(root: string, operation: string, key: string, mime: string, payload: Bytes) -> bool {
-    if !configured() { return false; }
-    let directory = root + "/.oss-media-requests"
-    // The worker owns the private directory and its stale-request cleanup.
-    if !await fs.isDirectoryAsync(directory) { return false; }
+func temporaryFileExtension(key: string, prefix: string) -> string {
+    if !strings.startsWith(key, prefix) { return ""; }
+    let parts = strings.split(strings.substring(key, strings.len(prefix), strings.len(key)), ".")
+    if parts.length != 2 || strings.len(parts[0]) != 36 || parts[1] == "" ||
+        !strings.allAsciiIn(parts[1], ALPHANUMERIC) { return ""; }
+    let uuid = strings.split(parts[0], "-")
+    if uuid.length != 5 || strings.len(uuid[0]) != 8 || strings.len(uuid[4]) != 12 { return ""; }
+    for index in [1, 2, 3] {
+        if strings.len(uuid[index]) != 4 { return ""; }
+    }
+    for part in uuid {
+        if !strings.allAsciiIn(part, "abcdef0123456789") { return ""; }
+    }
+    return parts[1]
+}
+
+func isPrivate(key: string) -> bool {
+    return temporaryFileExtension(key, ".private/") != ""
+}
+
+func validKey(key: string) -> bool {
+    if isPrivate(key) { return true; }
+    let segments = strings.split(key, "/")
+    if segments.length == 1 { return validFileName(segments[0]); }
+    return segments.length == 2 && segments[0] != "" && strings.len(segments[0]) <= 64 &&
+        strings.allAsciiIn(segments[0], NAME_CHARS) && validFileName(segments[1])
+}
+
+func validHeaderValue(value: string) -> bool {
+    return value != "" && strings.byteLen(value) <= 1024 &&
+        !strings.contains(value, "\r") && !strings.contains(value, "\n")
+}
+
+func validRange(range: string) -> bool {
+    if !strings.startsWith(range, "bytes=") { return false; }
+    let parts = strings.split(strings.substring(range, 6, strings.len(range)), "-")
+    return parts.length == 2 && (parts[0] != "" || parts[1] != "") &&
+        strings.allAsciiIn(parts[0], DIGITS) && strings.allAsciiIn(parts[1], DIGITS)
+}
+
+func timestamp() -> string {
+    return datetime.formatUtc(clock.now(), "%Y%m%dT%H%M%SZ")
+}
+
+func originPath(config: Configuration, key: string) -> string {
+    let object = config.prefix + "/" + key
+    if config.endpoint.pathStyle { return signature.objectPath(config.bucket + "/" + object); }
+    return signature.objectPath(object)
+}
+
+func upstreamOrigin(config: Configuration) -> string {
+    if config.endpoint.pathStyle { return config.endpoint.value; }
+    return "https://" + config.bucket + "." + strings.substring(config.endpoint.value, 8, strings.len(config.endpoint.value))
+}
+
+func transportError() -> TransportResponse {
+    return TransportResponse { status: 503, headers: JsonValue::Null, file: "" }
+}
+
+async func transfer(root: string, config: Configuration, source: Credentials, method: string, key: string,
+    parameters: [QueryParameter], headers: [Header], payload: Bytes, deadline: int) -> TransportResponse {
+    let directory = credentials.scratchDirectory(root)
+    if !await fs.createDirectoryAsync(directory) { return transportError(); }
     let base = directory + "/" + crypto.uuid()
-    if operation == "put" || operation == "create" {
-        if !await fs.writeBytesNewAsync(base + ".bin", payload) { return false; }
-        if !await fs.commitFileAsync(base + ".bin") { return false; }
-    }
-    let request = json.stringifyValue(JsonValue::Object([
-        field("operation", operation), field("key", key), field("mime_type", mime),
-    ]))
-    if !await fs.writeBytesNewAsync(base + ".json", bytes.fromString(request)) { return false; }
-    if !await fs.commitFileAsync(base + ".json") { return false; }
-    // Inputs are complete before the worker can observe the ready marker.
-    if !await fs.writeBytesAsync(base + ".ready", bytes.fromString("")) { return false; }
-    let deadline = clock.monotonicTimeMilliseconds() + 30000
-    while clock.monotonicTimeMilliseconds() < deadline {
-        if await fs.isFileAsync(base + ".ok") {
-            let _ = await fs.removeFileAsync(base + ".ok")
-            return true
+    let metadataPath = base + ".result"
+    mut requestBody = ""
+    mut responseBody = ""
+    if !await fs.writeBytesNewAsync(metadataPath, bytes.fromString("")) { return transportError(); }
+    if method == "PUT" {
+        requestBody = base + ".bin"
+        if !await fs.writeBytesNewAsync(requestBody, payload) {
+            let _ = await fs.removeFileAsync(metadataPath)
+            return transportError()
         }
-        if await fs.isFileAsync(base + ".error") {
-            let _ = await fs.removeFileAsync(base + ".error")
-            return false
-        }
-        await clock.sleep(40)
     }
+    if method == "GET" {
+        responseBody = base + ".bin"
+        if !await fs.writeBytesNewAsync(responseBody, bytes.fromString("")) {
+            let _ = await fs.removeFileAsync(metadataPath)
+            return transportError()
+        }
+    }
+    let resource = signature.objectPath(config.bucket + "/" + config.prefix + "/" + key)
+    let query = signature.canonicalQuery(parameters)
+    mut target = upstreamOrigin(config) + originPath(config, key)
+    if query != "" { target = target + "?" + query; }
+    let signed = signature.authorize(source, config.region, timestamp(), method, resource, query, headers)
+    let transferred = await https.transfer(method, target, signed, requestBody, responseBody, metadataPath, MAX_OBJECT_BYTES, deadline)
+    mut metadata = JsonValue::Null
+    if transferred { metadata = json.parseValue(fs.readText(metadataPath)); }
+    let _metadata = await fs.removeFileAsync(metadataPath)
+    if requestBody != "" { let _ = await fs.removeFileAsync(requestBody); }
+    let status = url.positiveQueryInteger(json.objectGetString(metadata, "status"), 503)
+    if responseBody != "" && ((status != 200 && status != 206) || fs.metadata(responseBody).length <= 0) {
+        let _ = await fs.removeFileAsync(responseBody)
+        responseBody = ""
+        if status == 200 || status == 206 { return transportError(); }
+    }
+    return TransportResponse { status: status, headers: json.objectGet(metadata, "headers"), file: responseBody }
+}
+
+async func removeObject(root: string, config: Configuration, source: Credentials, key: string) -> bool {
+    let response = await transfer(root, config, source, "DELETE", key, [], [], bytes.fromString(""), 0)
+    return response.status == 204
+}
+
+async func putObject(root: string, key: string, mime: string, payload: Bytes, expiresAt: string) -> bool {
+    let config = configuration()
+    if !config.valid || !validKey(key) || !validHeaderValue(mime) ||
+        bytes.len(payload) < 1 || bytes.len(payload) > MAX_OBJECT_BYTES { return false; }
+    let deadline = url.positiveQueryInteger(expiresAt, 0)
+    if expiresAt != "" && deadline <= clock.now() + 30 { return false; }
+    let source = await credentials.resolve(root, config.bucket, config.prefix, config.source, config.role, config.stsEndpoint)
+    if source.accessKeyId == "" { return false; }
+    mut headers = [Header { name: "content-type", value: mime }]
+    if isPrivate(key) {
+        headers.append(Header { name: "x-oss-object-acl", value: "private" })
+    } else if strings.startsWith(mime, "image/") {
+        headers.append(Header { name: "cache-control", value: "private, max-age=60" })
+    }
+    let response = await transfer(root, config, source, "PUT", key, [], headers, payload, deadline)
+    if response.status == 200 { return true; }
+    if deadline > 0 { let _ = await removeObject(root, config, source, key); }
     return false
 }
 
-export async func ready(root: string) -> bool {
-    return await submit(root, "probe", "", "", bytes.fromString(""))
+export async func ready(database: Database, root: string) -> bool {
+    let config = configuration()
+    if !config.valid { return false; }
+    let source = await credentials.resolve(root, config.bucket, config.prefix, config.source, config.role, config.stsEndpoint)
+    if source.accessKeyId == "" { return false; }
+    let key = ".probe/" + crypto.uuid() + ".txt"
+    let rows = await db.queryOrNull(database,
+        "INSERT INTO media_upload_reservations (object_key, expires_at) VALUES (?, unixepoch() + 120) RETURNING expires_at",
+        [SqlValue::String(key)]) ?? []
+    if rows.length != 1 { return false; }
+    mut deadline = 0
+    match rows[0][0] { SqlValue::Integer(value) => { deadline = value; } _ => {} }
+    if deadline <= clock.now() + 30 { return false; }
+    let probe = await transfer(root, config, source, "PUT", key, [],
+        [Header { name: "content-type", value: "text/plain" }], bytes.fromString("VJ Blog OSS probe"), deadline)
+    mut available = false
+    if probe.status == 200 {
+        let checked = await transfer(root, config, source, "HEAD", key, [], [], bytes.fromString(""), 0)
+        available = checked.status == 200
+    }
+    if !await removeObject(root, config, source, key) { return false; }
+    let _ = await db.executeOrNull(database, "DELETE FROM media_upload_reservations WHERE object_key = ?",
+        [SqlValue::String(key)])
+    return available
 }
 
-export async func store(root: string, key: string, mime: string, payload: Bytes) -> bool {
-    return await submit(root, "create", key, mime, payload)
+export async func store(root: string, key: string, mime: string, payload: Bytes, expiresAt: string) -> bool {
+    if expiresAt == "" { return false; }
+    return await putObject(root, key, mime, payload, expiresAt)
 }
 
 export async func replace(root: string, key: string, mime: string, payload: Bytes) -> bool {
-    return await submit(root, "put", key, mime, payload)
+    return await putObject(root, key, mime, payload, "")
 }
 
 export async func remove(root: string, key: string) -> bool {
-    return await submit(root, "delete", key, "", bytes.fromString(""))
+    let config = configuration()
+    if !config.valid || (!validKey(key) && temporaryFileExtension(key, ".probe/") != "txt") { return false; }
+    let source = await credentials.resolve(root, config.bucket, config.prefix, config.source, config.role, config.stsEndpoint)
+    if source.accessKeyId == "" { return false; }
+    return await removeObject(root, config, source, key)
+}
+
+export async func read(root: string, key: string, head: bool, style: string, range: string, etag: string, modified: string) -> ObjectResponse {
+    let config = configuration()
+    if !config.valid || !validKey(key) { return objectStatus(503, ""); }
+    let source = await credentials.resolve(root, config.bucket, config.prefix, config.source, config.role, config.stsEndpoint)
+    if source.accessKeyId == "" { return objectStatus(503, ""); }
+    let privateObject = isPrivate(key)
+    mut method = "GET"
+    if head { method = "HEAD"; }
+    mut parameters: [QueryParameter] = []
+    if !privateObject && style != "" && strings.len(style) <= 64 && strings.allAsciiIn(style, NAME_CHARS) {
+        parameters.append(QueryParameter { name: "x-oss-process", value: "style/" + style })
+    }
+    if !privateObject && config.publicOrigin != "" {
+        let resource = signature.objectPath(config.bucket + "/" + config.prefix + "/" + key)
+        let query = signature.presign(source, config.region, timestamp(), method, resource, parameters, 300)
+        return objectStatus(307, config.publicOrigin + originPath(config, key) + "?" + query)
+    }
+    mut headers: [Header] = []
+    if !privateObject {
+        if !head && validRange(range) { headers.append(Header { name: "range", value: range }); }
+        if validHeaderValue(etag) { headers.append(Header { name: "if-none-match", value: etag }); }
+        if validHeaderValue(modified) { headers.append(Header { name: "if-modified-since", value: modified }); }
+    } else if !head {
+        headers.append(Header { name: "range", value: "bytes=0-" + strings.fromInt(MAX_OBJECT_BYTES) })
+    }
+    let response = await transfer(root, config, source, method, key, parameters, headers, bytes.fromString(""), 0)
+    if response.status == 304 || response.status == 404 || response.status == 416 {
+        return objectStatus(response.status, "")
+    }
+    if response.status != 200 && response.status != 206 { return objectStatus(503, ""); }
+    let length = json.objectGetString(response.headers, "content-length")
+    if privateObject && head {
+        let size = url.positiveQueryInteger(length, 0)
+        if size <= 0 || size > MAX_OBJECT_BYTES { return objectStatus(503, ""); }
+    }
+    mut status = response.status
+    mut contentRange = json.objectGetString(response.headers, "content-range")
+    mut acceptRanges = json.objectGetString(response.headers, "accept-ranges")
+    if privateObject {
+        status = 200
+        contentRange = ""
+        acceptRanges = ""
+    }
+    return ObjectResponse {
+        status: status, mime: json.objectGetString(response.headers, "content-type"), length: length,
+        contentRange: contentRange, acceptRanges: acceptRanges, etag: json.objectGetString(response.headers, "etag"),
+        modified: json.objectGetString(response.headers, "last-modified"), location: "", file: response.file,
+    }
+}
+
+async func cleanupBatch(database: Database, root: string, key: string) -> bool {
+    if !configured() { return false; }
+    let cleaned = await db.queryOrNull(database,
+        "UPDATE media_upload_reservations SET expires_at = 0 WHERE object_key IN (" +
+        "SELECT reservation.object_key FROM media_upload_reservations AS reservation WHERE reservation.expires_at <= unixepoch() " +
+        "AND (? = '' OR reservation.object_key = ?) " +
+        "AND NOT EXISTS (SELECT 1 FROM media_storage WHERE provider = 'oss' AND object_key = reservation.object_key) " +
+        "AND NOT EXISTS (SELECT 1 FROM private_attachments WHERE object_key = reservation.object_key) " +
+        "ORDER BY COALESCE((SELECT failed_at FROM media_cleanup_failures WHERE object_key = reservation.object_key), 0), reservation.object_key LIMIT 4) " +
+        "RETURNING object_key", [SqlValue::String(key), SqlValue::String(key)])
+    if cleaned == null { return false; }
+    mut succeeded = true
+    for row in cleaned ?? [] {
+        match row[0] {
+            SqlValue::String(objectKey) => {
+                if await remove(root, objectKey) {
+                    let _ = await db.executeOrNull(database,
+                        "DELETE FROM media_upload_reservations WHERE object_key = ? AND expires_at = 0",
+                        [SqlValue::String(objectKey)])
+                } else {
+                    let _failed = await db.executeOrNull(database,
+                        "INSERT INTO media_cleanup_failures (object_key, failed_at) SELECT ?, unixepoch() WHERE EXISTS (SELECT 1 FROM media_upload_reservations WHERE object_key = ?) ON CONFLICT(object_key) DO UPDATE SET failed_at = excluded.failed_at",
+                        [SqlValue::String(objectKey), SqlValue::String(objectKey)])
+                    succeeded = false
+                }
+            }
+            _ => { succeeded = false; }
+        }
+    }
+    return succeeded || key == ""
+}
+
+export async func runCleanup(database: Database, root: string, key: string) -> bool {
+    return await cleanupBatch(database, root, key)
+}
+
+export async func runMaintenance(database: Database, root: string) -> void {
+    let _ = await cleanupBatch(database, root, "")
 }

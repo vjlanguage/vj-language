@@ -1,0 +1,423 @@
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
+import { Header, Request, Response } from "std.http"
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import { PathParameter, Route, parameter } from "std.httpRouter"
+import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
+import auth from "vjblog/src/api/authLoginRoutes"
+import admin from "vjblog/src/api/adminReadRoutes"
+import strings from "std.string"
+import localStorage from "vjblog/src/services/localMediaStorage"
+import ossStorage from "vjblog/src/services/ossMediaStorage"
+import mediaSupport from "vjblog/src/api/mediaSupport"
+import env from "std.env"
+
+func stringField(key: string, value: string) -> JsonField {
+    return JsonField { key: key, value: JsonValue::String(value) }
+}
+
+func object(fields: [JsonField]) -> JsonValue {
+    return JsonValue::Object(fields)
+}
+
+func response(status: int, value: JsonValue) -> Response {
+    return Response {
+        filePath: "", removeFileAfterOpen: false,
+        status: status,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(value),
+    }
+}
+
+func errorResponse(status: int, code: string, message: string) -> Response {
+    return response(status, object([stringField("error", code), stringField("message", message)]))
+}
+
+func fieldText(value: JsonValue, key: string) -> string {
+    match value {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == key {
+                    match field.value {
+                        JsonValue::String(text) => { return text; }
+                        _ => { return ""; }
+                    }
+                }
+            }
+            return ""
+        }
+        _ => { return "" }
+    }
+}
+
+func hasField(value: JsonValue, key: string) -> bool {
+    match value {
+        JsonValue::Object(fields) => {
+            for field in fields { if field.key == key { return true; } }
+        }
+        _ => {}
+    }
+    return false
+}
+
+struct MediaPluginSelection {
+    localEnabled: bool,
+    ossEnabled: bool,
+    defaultStorage: string,
+    ossUploadFolder: string,
+}
+
+export struct MediaStorageDestination {
+    provider: string,
+    uploadFolder: string,
+}
+
+func sqlFlag(value: SqlValue) -> bool {
+    match value {
+        SqlValue::Integer(integer) => { return integer == 1; }
+        _ => { return false; }
+    }
+}
+
+func flagInteger(enabled: bool) -> int {
+    if enabled { return 1; }
+    return 0
+}
+
+async func mediaPluginSelection(database: Database) -> MediaPluginSelection {
+    let rows = await db.queryOrNull(database, "SELECT local_enabled, oss_enabled, default_provider, oss_upload_prefix FROM media_plugin_settings WHERE id = 1", []) ?? [[]]
+    if rows.length == 0 {
+        if ossStorage.configured() {
+            return MediaPluginSelection { localEnabled: true, ossEnabled: true, defaultStorage: "oss", ossUploadFolder: "" }
+        }
+        return MediaPluginSelection { localEnabled: true, ossEnabled: false, defaultStorage: "local", ossUploadFolder: "" }
+    }
+    if rows[0].length == 4 {
+        let row = rows[0]
+        match row[2] {
+            SqlValue::String(provider) => {
+                match row[3] {
+                    SqlValue::String(folder) => {
+                        return MediaPluginSelection { localEnabled: sqlFlag(row[0]), ossEnabled: sqlFlag(row[1]), defaultStorage: provider, ossUploadFolder: folder }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    return MediaPluginSelection { localEnabled: false, ossEnabled: false, defaultStorage: "", ossUploadFolder: "" }
+}
+
+export async func mediaStorageDestination(database: Database) -> MediaStorageDestination {
+    let selection = await mediaPluginSelection(database)
+    return MediaStorageDestination { provider: selection.defaultStorage, uploadFolder: selection.ossUploadFolder }
+}
+
+func boolField(key: string, value: bool) -> JsonField {
+    return JsonField { key: key, value: JsonValue::Bool(value) }
+}
+
+const WORDPRESS_IMPORTER_ID: string = "wordpress-importer"
+const WORDPRESS_IMPORTER_SETTING: string = "wordpress_importer_enabled"
+
+struct ActivatablePlugin {
+    id: string,
+    name: string,
+    capability: string,
+    setting: string,
+}
+
+func activatablePlugins() -> [ActivatablePlugin] {
+    return [ActivatablePlugin {
+        id: WORDPRESS_IMPORTER_ID,
+        name: "WordPress importer",
+        capability: "content-import",
+        setting: WORDPRESS_IMPORTER_SETTING,
+    }]
+}
+
+func activationSetting(id: string) -> string {
+    for plugin in activatablePlugins() {
+        if plugin.id == id { return plugin.setting; }
+    }
+    return ""
+}
+
+async func pluginEnabled(database: Database, setting: string) -> bool {
+    let rows = await db.queryOrNull(database,
+        "SELECT NOT EXISTS (SELECT 1 FROM site_settings WHERE key = ? AND value = '0')",
+        [SqlValue::String(setting)]) ?? []
+    return rows.length == 1 && sqlFlag(rows[0][0])
+}
+
+export async func wordpressImporterEnabled(database: Database) -> bool {
+    return await pluginEnabled(database, WORDPRESS_IMPORTER_SETTING)
+}
+
+func pluginDescriptor(id: string, name: string, capability: string, enabled: bool, ready: bool, toggleEnabled: bool) -> [JsonField] {
+    return [stringField("id", id), stringField("name", name), stringField("capability", capability),
+        boolField("enabled", enabled), boolField("ready", ready), boolField("connection_test", capability == "media-storage"),
+        boolField("toggle_enabled", toggleEnabled)]
+}
+
+const PENDING_OSS_CLEANUP: string = "FROM media_upload_reservations AS reservation WHERE expires_at <= unixepoch() " +
+    "AND NOT EXISTS (SELECT 1 FROM media_storage WHERE provider = 'oss' AND object_key = reservation.object_key) " +
+    "AND NOT EXISTS (SELECT 1 FROM private_attachments WHERE object_key = reservation.object_key)"
+
+const OSS_CLEANUP_FAILED: string = "EXISTS (SELECT 1 FROM media_cleanup_failures WHERE object_key = reservation.object_key)"
+
+async func pluginResponse(database: Database, root: string, selection: MediaPluginSelection) -> Response {
+    let localReady = await localStorage.ready(root)
+    let local = object(pluginDescriptor("local", "Local filesystem", "media-storage", selection.localEnabled, localReady, false))
+    mut ossFields = pluginDescriptor("oss", "Alibaba Cloud OSS", "media-storage", selection.ossEnabled, ossStorage.configured(), false)
+    let cleanup = await db.queryOrNull(database,
+        "SELECT COUNT(*), COUNT(CASE WHEN " + OSS_CLEANUP_FAILED + " THEN 1 END) " + PENDING_OSS_CLEANUP, []) ?? []
+    if cleanup.length == 1 {
+        match cleanup[0][0] {
+            SqlValue::Integer(count) => { ossFields.append(stringField("pending_cleanup", strings.fromInt(count))); }
+            _ => {}
+        }
+        match cleanup[0][1] {
+            SqlValue::Integer(count) => { ossFields.append(stringField("failed_cleanup", strings.fromInt(count))); }
+            _ => {}
+        }
+    }
+    ossFields.append(JsonField { key: "configuration", value: object([
+        stringField("region", strings.trim(env.get("VJBLOG_OSS_REGION"))),
+        stringField("endpoint", strings.trim(env.get("VJBLOG_OSS_ENDPOINT"))),
+        stringField("public_origin", strings.trim(env.get("VJBLOG_OSS_PUBLIC_ORIGIN"))),
+        stringField("bucket", strings.trim(env.get("VJBLOG_OSS_BUCKET"))),
+        stringField("prefix", strings.trim(env.get("VJBLOG_OSS_PREFIX"))),
+        stringField("upload_folder", selection.ossUploadFolder),
+    ]) })
+    mut items = [local, object(ossFields)]
+    for plugin in activatablePlugins() {
+        let enabled = await pluginEnabled(database, plugin.setting)
+        items.append(object(pluginDescriptor(plugin.id, plugin.name, plugin.capability, enabled, true, true)))
+    }
+    return response(200, object([
+        stringField("contract_version", "1"),
+        stringField("default_media_storage", selection.defaultStorage),
+        JsonField { key: "items", value: JsonValue::Array(items) },
+    ]))
+}
+
+func authenticatedUser(checked: Response) -> JsonValue {
+    let principal = json.parseValue(checked.body)
+    mut user: JsonValue = JsonValue::Null
+    match principal {
+        JsonValue::Object(fields) => {
+            for field in fields { if field.key == "user" { user = field.value; } }
+        }
+        _ => {}
+    }
+    return user
+}
+
+async func pluginAccess(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authenticate(database, config, request)
+    if checked.status != 200 { return checked; }
+    if fieldText(authenticatedUser(checked), "role") != "admin" {
+        return errorResponse(403, "forbidden", "Only admin users can manage plugins.")
+    }
+    return checked
+}
+
+async func listPlugins(database: Database, root: string, config: LoginConfig, request: Request) -> Response {
+    let checked = await pluginAccess(database, config, request)
+    if checked.status != 200 { return checked; }
+    let selection = await mediaPluginSelection(database)
+    if selection.defaultStorage == "" { return errorResponse(500, "internal_error", "Could not read the media plugin settings."); }
+    return await pluginResponse(database, root, selection)
+}
+
+async func ossCleanupQueue(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await pluginAccess(database, config, request)
+    if checked.status != 200 { return checked; }
+    let query = admin.adminListQuery(request.query)
+    let search = SqlValue::String(query.search)
+    let status = SqlValue::String(query.status)
+    mut order = "object_key"
+    if query.sort == "recent_failure" { order = "failed_at DESC, object_key ASC"; }
+    return await admin.adminListPage(database, query,
+        "SELECT reservation.object_key, CASE WHEN expires_at = 0 THEN 'queued' ELSE 'expired' END AS state, " +
+        "COALESCE(datetime(NULLIF(expires_at, 0), 'unixepoch'), '') AS expired_at, " +
+        "COALESCE((SELECT datetime(failed_at, 'unixepoch') FROM media_cleanup_failures WHERE object_key = reservation.object_key), '') AS failed_at " + PENDING_OSS_CLEANUP +
+        " AND (? = '' OR instr(lower(reservation.object_key), lower(?)) > 0) " +
+        "AND (? = '' OR ? = CASE WHEN expires_at = 0 THEN 'queued' ELSE 'expired' END OR (? = 'failed' AND " + OSS_CLEANUP_FAILED + "))",
+        order, [search, search, status, status, status], ["object_key", "state", "expired_at", "failed_at"])
+}
+
+// Missing fields and fields with an invalid type are represented separately.
+func pluginFlag(value: JsonValue, key: string, fallback: int) -> int {
+    match value {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == key {
+                    match field.value {
+                        JsonValue::Bool(enabled) => { if enabled { return 1; } return 0; }
+                        _ => { return -1; }
+                    }
+                }
+            }
+        }
+        _ => { return -1; }
+    }
+    return fallback
+}
+
+func requestedUploadFolder(body: JsonValue, current: string) -> string {
+    match body {
+        JsonValue::Object(fields) => {
+            for entry in fields {
+                if entry.key == "oss_upload_prefix" {
+                    match entry.value {
+                        JsonValue::String(folder) => { return folder; }
+                        _ => { return "/"; }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    return current
+}
+
+async func patchPlugins(database: Database, root: string, config: LoginConfig, request: Request) -> Response {
+    let checked = await pluginAccess(database, config, request)
+    if checked.status != 200 { return checked; }
+    if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    let body = json.parseValue(request.body)
+    let current = await mediaPluginSelection(database)
+    if current.defaultStorage == "" { return errorResponse(500, "internal_error", "Could not read the media plugin settings."); }
+    let provider = fieldText(body, "default_media_storage")
+    let requestedLocal = pluginFlag(body, "local_enabled", 2)
+    let ossEnabled = pluginFlag(body, "oss_enabled", -1)
+    let localEnabled = requestedLocal == 1 || (requestedLocal == 2 && current.localEnabled)
+    let folder = requestedUploadFolder(body, current.ossUploadFolder)
+    if strings.byteLen(folder) > 64 || (folder != "" && !strings.allAsciiIn(folder, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")) {
+        return errorResponse(400, "invalid_upload_folder", "Use at most 64 letters, numbers, underscores, or hyphens for the OSS upload folder.")
+    }
+    if requestedLocal < 0 || ossEnabled < 0 || (provider != "local" && provider != "oss") {
+        return errorResponse(400, "invalid_request", "Supply an OSS enabled flag and a valid default media provider.")
+    }
+    if (provider == "local" && !localEnabled) || (provider == "oss" && ossEnabled == 0) {
+        return errorResponse(409, "default_provider_disabled", "The default media provider must remain enabled.")
+    }
+    if provider == "local" && !await localStorage.ready(root) {
+        return errorResponse(503, "storage_unavailable", "The local uploads directory is unavailable.")
+    }
+    if ossEnabled == 1 && (!current.ossEnabled || (provider == "oss" && current.defaultStorage != "oss")) {
+        if !ossStorage.configured() {
+            return errorResponse(503, "storage_unavailable", "Configure Alibaba Cloud OSS on the server before enabling it.")
+        }
+        if !await ossStorage.ready(database, root) {
+            return errorResponse(503, "storage_unavailable", "The OSS connection test failed. Review the OSS configuration and permissions.")
+        }
+    }
+    let saved = await db.executeOrNull(database,
+        "INSERT INTO media_plugin_settings (id, local_enabled, oss_enabled, default_provider, oss_upload_prefix) VALUES (1, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET local_enabled = excluded.local_enabled, oss_enabled = excluded.oss_enabled, default_provider = excluded.default_provider, oss_upload_prefix = excluded.oss_upload_prefix WHERE local_enabled = ? AND oss_enabled = ? AND default_provider = ? AND oss_upload_prefix = ?",
+        [SqlValue::Integer(flagInteger(localEnabled)), SqlValue::Integer(ossEnabled), SqlValue::String(provider), SqlValue::String(folder),
+         SqlValue::Integer(flagInteger(current.localEnabled)), SqlValue::Integer(flagInteger(current.ossEnabled)), SqlValue::String(current.defaultStorage), SqlValue::String(current.ossUploadFolder)])
+    let affected = saved ?? -1
+    if affected < 0 { return errorResponse(500, "internal_error", "Could not save the media plugin settings."); }
+    if affected == 0 { return errorResponse(409, "plugin_settings_changed", "Plugin settings changed while saving. Refresh and try again."); }
+    return await pluginResponse(database, root, MediaPluginSelection { localEnabled: localEnabled, ossEnabled: ossEnabled == 1, defaultStorage: provider, ossUploadFolder: folder })
+}
+
+async func getWordPressImporter(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authorize(database, config, request)
+    if checked.status != 200 { return checked; }
+    let destination = await mediaStorageDestination(database)
+    return response(200, object([
+        boolField("enabled", await wordpressImporterEnabled(database)),
+        JsonField { key: "max_upload_bytes", value: JsonValue::Integer(mediaSupport.wordpressAttachmentLimit(destination.provider)) },
+    ]))
+}
+
+async func patchPluginEnabled(database: Database, config: LoginConfig, request: Request, id: string) -> Response {
+    let checked = await pluginAccess(database, config, request)
+    if checked.status != 200 { return checked; }
+    let setting = activationSetting(id)
+    if setting == "" { return errorResponse(404, "not_found", "Plugin does not support independent activation."); }
+    let enabled = pluginFlag(json.parseValue(request.body), "enabled", -1)
+    if enabled < 0 { return errorResponse(400, "invalid_request", "Provide an enabled boolean."); }
+    let saved = await db.executeOrNull(database,
+        "INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP",
+        [SqlValue::String(setting), SqlValue::String(strings.fromInt(enabled))])
+    if saved == null { return errorResponse(500, "internal_error", "Could not save the plugin settings."); }
+    return response(200, object([boolField("enabled", enabled == 1)]))
+}
+
+async func testStoragePlugin(database: Database, root: string, config: LoginConfig, request: Request, id: string) -> Response {
+    let checked = await pluginAccess(database, config, request)
+    if checked.status != 200 { return checked; }
+    if id == "local" {
+        if !await localStorage.probe(root) { return errorResponse(503, "storage_unavailable", "The local storage check failed. Verify that the uploads directory is writable."); }
+    } else if id == "oss" {
+        if !ossStorage.configured() { return errorResponse(503, "storage_unavailable", "Configure Alibaba Cloud OSS on the server before testing it."); }
+        if !await ossStorage.ready(database, root) { return errorResponse(503, "storage_unavailable", "The OSS connection test failed. Review the OSS configuration and permissions."); }
+    } else {
+        return errorResponse(404, "not_found", "Storage plugin not found.")
+    }
+    return response(200, object([boolField("ok", true)]))
+}
+
+async func runOssCleanup(database: Database, root: string, config: LoginConfig, request: Request) -> Response {
+    let checked = await pluginAccess(database, config, request)
+    if checked.status != 200 { return checked; }
+    if !await ossStorage.runCleanup(database, root, "") {
+        return errorResponse(503, "storage_unavailable", "Could not run the OSS cleanup worker.")
+    }
+    let snapshot = await db.queryOrNull(database,
+        "SELECT COUNT(*), COUNT(CASE WHEN " + OSS_CLEANUP_FAILED + " THEN 1 END) " + PENDING_OSS_CLEANUP, []) ?? []
+    if snapshot.length == 1 {
+        match snapshot[0][0] {
+            SqlValue::Integer(remaining) => {
+                match snapshot[0][1] {
+                    SqlValue::Integer(failed) => {
+                        return response(200, object([boolField("ok", true),
+                            stringField("queue_remaining", strings.fromInt(remaining)),
+                            stringField("queue_failed", strings.fromInt(failed))]))
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    return errorResponse(500, "internal_error", "The cleanup pass finished, but the remaining queue could not be read.")
+}
+
+async func retryOssCleanup(database: Database, root: string, config: LoginConfig, request: Request) -> Response {
+    let checked = await pluginAccess(database, config, request)
+    if checked.status != 200 { return checked; }
+    let key = fieldText(json.parseValue(request.body), "object_key")
+    if key == "" || strings.len(key) > 512 {
+        return errorResponse(400, "validation_error", "Provide an OSS cleanup object key.")
+    }
+    let pending = await db.queryOrNull(database,
+        "SELECT 1 " + PENDING_OSS_CLEANUP + " AND reservation.object_key = ?",
+        [SqlValue::String(key)])
+    if pending == null { return errorResponse(500, "internal_error", "Could not read the OSS cleanup queue."); }
+    if (pending ?? []).length == 0 { return errorResponse(404, "not_found", "This object is no longer awaiting cleanup."); }
+    if !await ossStorage.runCleanup(database, root, key) {
+        return errorResponse(503, "storage_unavailable", "Could not clean up this OSS object. Review its latest failure and try again.")
+    }
+    return response(200, object([boolField("ok", true)]))
+}
+
+export func pluginRoutes(database: Database, root: string, config: LoginConfig) -> [Route] {
+    return [
+        Route { method: "GET", pattern: "/api/v1/admin/plugins", handler: (request: Request, _parameters: [PathParameter]) => listPlugins(database, root, config, request) },
+        Route { method: "GET", pattern: "/api/v1/admin/oss-cleanup", handler: (request: Request, _parameters: [PathParameter]) => ossCleanupQueue(database, config, request) },
+        Route { method: "POST", pattern: "/api/v1/admin/oss-cleanup", handler: (request: Request, _parameters: [PathParameter]) => runOssCleanup(database, root, config, request) },
+        Route { method: "POST", pattern: "/api/v1/admin/oss-cleanup/retry", handler: (request: Request, _parameters: [PathParameter]) => retryOssCleanup(database, root, config, request) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/plugins", handler: (request: Request, _parameters: [PathParameter]) => patchPlugins(database, root, config, request) },
+        Route { method: "GET", pattern: "/api/v1/admin/plugins/wordpress-importer", handler: (request: Request, _parameters: [PathParameter]) => getWordPressImporter(database, config, request) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/plugins/:id", handler: (request: Request, parameters: [PathParameter]) => patchPluginEnabled(database, config, request, parameter(parameters, "id")) },
+        Route { method: "POST", pattern: "/api/v1/admin/plugins/:id/test", handler: (request: Request, parameters: [PathParameter]) => testStoragePlugin(database, root, config, request, parameter(parameters, "id")) },
+    ]
+}

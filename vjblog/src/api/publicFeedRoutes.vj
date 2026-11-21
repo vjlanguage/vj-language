@@ -7,7 +7,7 @@ import { PathParameter, Route } from "std.httpRouter"
 import strings from "std.string"
 import url from "std.url"
 
-const PUBLIC_POST: string = "(posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)))"
+const PUBLIC_POST: string = "(posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id))"
 
 export func publicFeedPostCondition() -> string {
     return PUBLIC_POST
@@ -44,6 +44,7 @@ func postSummary(row: [SqlValue]) -> JsonValue {
         field("cover_alt_text", text(row[9])),
         field("cover_mime_type", text(row[10])),
         field("updated_at", text(row[11])),
+        field("cover_intrinsic_width", text(row[12])),
     ])
 }
 
@@ -58,7 +59,7 @@ async func handleFeed(database: Database, _request: Request) -> Response {
         siteDescription = text(settings[0][1])
     }
     let rows = await db.query(database,
-        "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, '') FROM posts LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id WHERE " + PUBLIC_POST + " ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT 20",
+        "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), '') FROM posts LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id WHERE " + PUBLIC_POST + " ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT 20",
         [])
     mut items: [JsonValue] = []
     for row in rows {
@@ -71,6 +72,7 @@ async func handleFeed(database: Database, _request: Request) -> Response {
         JsonField { key: "items", value: JsonValue::Array(items) },
     ])
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(payload),
@@ -94,12 +96,13 @@ async func handleMetadata(database: Database, _request: Request) -> Response {
         "FROM (SELECT 1) " +
         "LEFT JOIN media AS logo ON logo.id = (SELECT value FROM site_settings WHERE key = 'site_logo_media_id') " +
         "LEFT JOIN media AS favicon ON favicon.id = (SELECT value FROM site_settings WHERE key = 'site_favicon_media_id') " +
-        "LEFT JOIN pages AS home ON home.id = (SELECT value FROM site_settings WHERE key = 'home_page_id') AND home.status = 'published' AND home.is_private = 0",
+        "LEFT JOIN pages AS home ON home.id = (SELECT value FROM site_settings WHERE key = 'home_page_id') AND home.status = 'published' AND home.is_private = 0 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = home.id)",
         [])
     if queried == null { return siteReadUnavailable(); }
     let rows = queried ?? []
     if rows.length == 0 { return siteReadUnavailable(); }
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: text(rows[0][0]),
@@ -108,6 +111,7 @@ async func handleMetadata(database: Database, _request: Request) -> Response {
 
 func siteReadUnavailable() -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: 503,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: "{\"error\":\"database_unavailable\",\"message\":\"Site settings or navigation could not be read.\"}",
@@ -118,7 +122,10 @@ async func handleNavigation(database: Database, _request: Request) -> Response {
     let rows = await db.queryOrNull(database,
         "SELECT slug, COALESCE(NULLIF(trim(nav_label), ''), title), nav_order, COALESCE((SELECT slug FROM pages parent WHERE parent.id = pages.nav_parent_id), '') FROM pages " +
         "WHERE status = 'published' AND is_private = 0 AND show_in_nav <> 0 " +
-        "AND (nav_parent_id IS NULL OR EXISTS (SELECT 1 FROM pages parent WHERE parent.id = pages.nav_parent_id AND parent.status = 'published' AND parent.is_private = 0 AND parent.show_in_nav <> 0 AND parent.nav_parent_id IS NULL)) ORDER BY nav_order ASC, id ASC",
+        "AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) " +
+        "AND (nav_parent_id IS NULL OR EXISTS (SELECT 1 FROM pages parent WHERE parent.id = pages.nav_parent_id " +
+        "AND parent.status = 'published' AND parent.is_private = 0 AND parent.show_in_nav <> 0 AND parent.nav_parent_id IS NULL " +
+        "AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = parent.id))) ORDER BY nav_order ASC, id ASC",
         [])
     if rows == null { return siteReadUnavailable(); }
     mut items: [JsonValue] = []
@@ -141,7 +148,27 @@ async func handleNavigation(database: Database, _request: Request) -> Response {
                     for row in rows ?? [] {
                         if text(row[0]) == parent && text(row[3]) == "" { show = true; }
                     }
-                    if show && json.objectGetString(entry, "disabled") != "1" { visible.append(entry); }
+                    if !show || json.objectGetString(entry, "disabled") == "1" { continue; }
+                    let href = json.objectGetString(entry, "href")
+                    if strings.startsWith(href, "/posts/") || strings.startsWith(href, "/pages/") ||
+                        strings.startsWith(href, "/categories/") || strings.startsWith(href, "/tags/") {
+                        let segments = strings.split(href, "/")
+                        if segments.length != 3 { continue; }
+                        let slug = url.decodePathSegment(segments[2]) ?? ""
+                        let destination = await db.queryOrNull(database,
+                            "SELECT 1 FROM posts WHERE ? = 'posts' AND slug = ? AND " + PUBLIC_POST +
+                            " UNION ALL SELECT 1 FROM pages WHERE ? = 'pages' AND slug = ? AND status = 'published' AND is_private = 0 " +
+                            "AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) " +
+                            "UNION ALL SELECT 1 FROM categories JOIN post_categories ON post_categories.category_id = categories.id JOIN posts ON posts.id = post_categories.post_id " +
+                            "WHERE ? = 'categories' AND categories.slug = ? AND " + PUBLIC_POST +
+                            " UNION ALL SELECT 1 FROM tags JOIN post_tags ON post_tags.tag_id = tags.id JOIN posts ON posts.id = post_tags.post_id " +
+                            "WHERE ? = 'tags' AND tags.slug = ? AND " + PUBLIC_POST + " LIMIT 1",
+                            [SqlValue::String(segments[1]), SqlValue::String(slug), SqlValue::String(segments[1]), SqlValue::String(slug),
+                             SqlValue::String(segments[1]), SqlValue::String(slug), SqlValue::String(segments[1]), SqlValue::String(slug)])
+                        if destination == null { return siteReadUnavailable(); }
+                        if (destination ?? []).length == 0 { continue; }
+                    }
+                    visible.append(entry)
                 }
                 if visible.length > 0 { values.append(JsonField { key: "links", value: JsonValue::Array(visible) }); }
             }
@@ -149,6 +176,7 @@ async func handleNavigation(database: Database, _request: Request) -> Response {
         }
     }
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(JsonValue::Object(values)),
@@ -158,17 +186,21 @@ async func handleNavigation(database: Database, _request: Request) -> Response {
 async func legacyRedirect(database: Database, request: Request) -> Response {
     let path = url.first(url.parseQuery(request.query), "path")
     let rows = await db.queryOrNull(database,
-        "SELECT json_object('kind', redirects.kind, 'slug', COALESCE(posts.slug, pages.slug)) FROM wxr_redirects AS redirects " +
+        "SELECT json_object('kind', redirects.kind, 'slug', COALESCE(posts.slug, pages.slug)) FROM (" +
+        "SELECT path,kind,content_id,0 AS priority FROM permalink_redirects WHERE path = ? UNION ALL " +
+        "SELECT path,kind,content_id,1 AS priority FROM wxr_redirects WHERE path = ?) AS redirects " +
         "LEFT JOIN posts ON redirects.kind = 'post' AND posts.id = redirects.content_id AND " + PUBLIC_POST +
-        " AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) " +
-        "LEFT JOIN pages ON redirects.kind = 'page' AND pages.id = redirects.content_id AND pages.status = 'published' AND pages.is_private = 0 " +
-        "WHERE redirects.path = ? AND (posts.id IS NOT NULL OR pages.id IS NOT NULL)", [SqlValue::String(path)])
+        " LEFT JOIN pages ON redirects.kind = 'page' AND pages.id = redirects.content_id AND pages.status = 'published' AND pages.is_private = 0 " +
+        "AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) " +
+        "WHERE (posts.id IS NOT NULL OR pages.id IS NOT NULL) " +
+        "AND redirects.path != '/' || redirects.kind || 's/' || COALESCE(posts.slug, pages.slug) " +
+        "ORDER BY redirects.priority LIMIT 1", [SqlValue::String(path), SqlValue::String(path)])
     if rows == null { return siteReadUnavailable(); }
     let matches = rows ?? []
     if matches.length == 0 {
-        return Response { status: 404, headers: [], body: "" }
+        return Response { filePath: "", removeFileAfterOpen: false, status: 404, headers: [], body: "" }
     }
-    return Response { status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: text(matches[0][0]) }
+    return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: text(matches[0][0]) }
 }
 
 export func publicFeedRoutes(database: Database) -> [Route] {

@@ -15,6 +15,7 @@ const stringFields = {
   posts: ["title", "slug", "excerpt", "body_source", "status", "seo_title", "seo_description", "created_at", "updated_at"],
   pages: ["title", "slug", "excerpt", "body_source", "status", "nav_label", "seo_title", "seo_description", "created_at", "updated_at"],
   media: ["storage_path", "original_name", "mime_type", "size_bytes", "alt_text", "provider", "object_key", "created_at"],
+  private_attachments: ["object_key", "original_name", "mime_type", "size_bytes"],
 };
 
 const queries = {
@@ -40,13 +41,16 @@ const queries = {
     WHERE NOT EXISTS (SELECT 1 FROM post_trash WHERE post_trash.post_id = posts.id)
     ORDER BY posts.id, tags.id`,
   media: `SELECT CAST(media.id AS TEXT) AS id, storage_path, original_name, mime_type,
-    CAST(size_bytes AS TEXT) AS size_bytes, alt_text, caption, COALESCE(media_storage.provider, 'local') AS provider,
+    CAST(size_bytes AS TEXT) AS size_bytes, alt_text, caption, intrinsic_width, COALESCE(media_storage.provider, 'local') AS provider,
     COALESCE(media_storage.object_key, '') AS object_key, created_at
     FROM media LEFT JOIN media_storage ON media_storage.media_id = media.id ORDER BY media.id`,
+  private_attachments: `SELECT CAST(id AS TEXT) AS id, object_key, original_name, mime_type,
+    CAST(size_bytes AS TEXT) AS size_bytes, CAST(post_id AS TEXT) AS post_id, CAST(page_id AS TEXT) AS page_id
+    FROM private_attachments ORDER BY id`,
 };
 
-function exportContent(root) {
-  const db = new DatabaseSync(resolve(root, "data/vjblog.db"), { readOnly: true });
+function exportContent(databasePath) {
+  const db = new DatabaseSync(databasePath, { readOnly: true });
   try {
     db.exec("BEGIN");
     const data = Object.fromEntries(Object.entries(queries).map(([name, sql]) => [name, db.prepare(sql).all()]));
@@ -75,7 +79,8 @@ function idSet(data, name) {
 
 function validate(data) {
   requireValid(data?.format === format && [1, version].includes(data.version), "Unsupported content export format or version");
-  const collections = Object.keys(queries).filter((name) => name !== "templates" || Object.hasOwn(data, name));
+  const optionalCollections = ["templates", "private_attachments"];
+  const collections = Object.keys(queries).filter((name) => !optionalCollections.includes(name) || Object.hasOwn(data, name));
   for (const name of collections) {
     requireValid(Array.isArray(data[name]), `Missing collection: ${name}`);
     for (const item of data[name]) {
@@ -136,6 +141,8 @@ function validate(data) {
   }
   for (const item of data.media) {
     requireValid(item.caption === undefined || typeof item.caption === "string", `Invalid caption for media ${item.id}`);
+    requireValid(item.intrinsic_width == null || (Number.isSafeInteger(item.intrinsic_width) && item.intrinsic_width > 0),
+      `Invalid intrinsic width for media ${item.id}`);
     const isOss = item.provider === "oss";
     const validKey = typeof item.object_key === "string" && /^(?:[\w-]+\/)?[\w-][\w.-]*\.[a-z0-9]+$/i.test(item.object_key);
     requireValid(typeof item.size_bytes === "string" && /^\d+$/.test(item.size_bytes) && typeof item.mime_type === "string" && item.mime_type, `Invalid media metadata: ${item.id}`);
@@ -144,46 +151,188 @@ function validate(data) {
       : item.provider === "local" && typeof item.storage_path === "string" && item.storage_path.startsWith("/media/uploads/"),
     `Invalid storage reference for media ${item.id}`);
   }
+  if (collections.includes("private_attachments")) {
+    idSet(data, "private_attachments");
+    for (const item of data.private_attachments) {
+      requireValid(/^\.private\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.[a-zA-Z0-9]+$/.test(item.object_key) &&
+        /^[1-9]\d*$/.test(item.size_bytes) &&
+        ((item.page_id === null && typeof item.post_id === "string" && /^[1-9]\d*$/.test(item.post_id)) ||
+        (item.post_id === null && typeof item.page_id === "string" && /^[1-9]\d*$/.test(item.page_id))),
+      `Invalid private attachment: ${item.id}`);
+    }
+  }
   return Object.fromEntries(collections.map((name) => [name, data[name].length]));
 }
 
-async function verifyOss(snapshot) {
+async function ossObject(client, key) {
+  try {
+    const result = await client.head(key);
+    return {
+      size: String(result.res.headers["content-length"] ?? ""),
+      etag: result.res.headers.etag,
+    };
+  } catch (error) {
+    if (error.status === 404 || error.code === "NoSuchKey") return null;
+    throw error;
+  }
+}
+
+async function sameOssContent(client, sourceKey, source, targetKey, target) {
+  if (source.etag && source.etag === target.etag) return true;
+  const original = await client.get(sourceKey);
+  const copy = await client.get(targetKey);
+  return original.content.equals(copy.content);
+}
+
+async function readPrivateAcl(client, key) {
+  try {
+    return await client.getACL(key);
+  } catch (error) {
+    if (error.status !== 403) throw error;
+    throw Object.assign(new Error("The caller lacks permission to inspect the private object ACL."), { code: "private_acl_unavailable" });
+  }
+}
+
+async function processOss(snapshot, command, backupId, { resumeBackup, verifyPrivateAcl }) {
   validate(snapshot);
-  const media = snapshot.media.filter((item) => item.provider === "oss");
-  if (media.length === 0) return { checked: 0, verified: 0, failures: [] };
-  loadPackageEnv(resolve(import.meta.dirname, ".."));
-  const configuration = ossConfiguration(process.env);
-  requireValid(configuration, "Configure the restored deployment's OSS bucket, prefix and credentials.");
-  const client = await createOSSClient(configuration);
+  const isVerify = command === "verify-oss";
+  const isBackup = command === "backup-oss";
+  const compareBackup = isVerify && backupId !== undefined;
+  requireValid((isVerify && !compareBackup) || /^[a-z0-9][a-z0-9-]{0,63}$/.test(backupId ?? ""), "Provide a backup ID using lowercase letters, digits and hyphens.");
+  const media = [
+    ...snapshot.media.filter((item) => item.provider === "oss"),
+    ...(snapshot.private_attachments ?? []),
+  ];
   const failures = [];
-  for (const item of media) {
-    const subject = { media_id: item.id, object_key: item.object_key };
-    try {
-      const result = await client.head(`${configuration.prefix}/${item.object_key}`);
-      const size = String(result.res.headers["content-length"] ?? "");
-      if (size !== item.size_bytes) {
-        failures.push({ ...subject, reason: "size_mismatch", expected_bytes: item.size_bytes, actual_bytes: size });
+  let copied = 0;
+  let reused = 0;
+  if (media.length > 0) {
+    loadPackageEnv(resolve(import.meta.dirname, ".."));
+    const configuration = ossConfiguration(process.env);
+    requireValid(configuration, "Configure the deployment's OSS bucket, prefix and credentials.");
+    const client = await createOSSClient(configuration, { readObjectAcl: verifyPrivateAcl });
+    for (const item of media) {
+      const privateAttachment = item.object_key.startsWith(".private/");
+      const subject = { [privateAttachment ? "private_attachment_id" : "media_id"]: item.id, object_key: item.object_key };
+      const liveKey = `${configuration.prefix}/${item.object_key}`;
+      const backupKey = `${configuration.prefix}/.backups/${backupId}/${item.object_key}`;
+      const sourceKey = isVerify || isBackup ? liveKey : backupKey;
+      const targetKey = isBackup ? backupKey : liveKey;
+      try {
+        const existing = isBackup ? null : await ossObject(client, liveKey);
+        const source = isVerify ? existing : await ossObject(client, sourceKey);
+        if (!source) {
+          failures.push({ ...subject, reason: isVerify || isBackup ? "missing" : "backup_missing" });
+          continue;
+        }
+        if (source.size !== item.size_bytes) {
+          failures.push({ ...subject, reason: "size_mismatch", expected_bytes: item.size_bytes, actual_bytes: source.size });
+          continue;
+        }
+        const checkPrivateAcl = privateAttachment && verifyPrivateAcl;
+        if (checkPrivateAcl) {
+          const { acl } = await readPrivateAcl(client, sourceKey);
+          if (acl !== "private") {
+            failures.push({ ...subject, reason: sourceKey === liveKey ? "private_acl_mismatch" : "backup_private_acl_mismatch", actual_acl: acl });
+            continue;
+          }
+        }
+        if (isVerify && !compareBackup) continue;
+        if (existing) {
+          const reference = compareBackup ? await ossObject(client, backupKey) : source;
+          if (!reference) {
+            failures.push({ ...subject, reason: "backup_missing" });
+          } else if (reference.size !== item.size_bytes) {
+            failures.push({ ...subject, reason: "backup_size_mismatch", expected_bytes: item.size_bytes, actual_bytes: reference.size });
+          } else if (compareBackup && verifyPrivateAcl && privateAttachment && (await readPrivateAcl(client, backupKey)).acl !== "private") {
+            failures.push({ ...subject, reason: "backup_private_acl_mismatch" });
+          } else if (!isVerify && checkPrivateAcl && (await readPrivateAcl(client, liveKey)).acl !== "private") {
+            failures.push({ ...subject, reason: "private_acl_mismatch" });
+          } else if (existing.size !== reference.size) {
+            failures.push({ ...subject, reason: "size_mismatch", expected_bytes: reference.size, actual_bytes: existing.size });
+          } else if (!await sameOssContent(client, liveKey, existing, backupKey, reference)) {
+            failures.push({ ...subject, reason: "content_mismatch" });
+          }
+          continue;
+        }
+        const backup = isBackup ? await ossObject(client, targetKey) : null;
+        if (backup) {
+          if (!resumeBackup) {
+            failures.push({ ...subject, reason: "backup_already_exists" });
+          } else if (backup.size !== source.size) {
+            failures.push({ ...subject, reason: "backup_size_mismatch", expected_bytes: source.size, actual_bytes: backup.size });
+          } else if (checkPrivateAcl && (await readPrivateAcl(client, backupKey)).acl !== "private") {
+            failures.push({ ...subject, reason: "backup_private_acl_mismatch" });
+          } else if (!await sameOssContent(client, sourceKey, source, targetKey, backup)) {
+            failures.push({ ...subject, reason: "content_mismatch" });
+          } else {
+            reused += 1;
+          }
+          continue;
+        }
+        try {
+          await client.copy(targetKey, sourceKey, { headers: {
+            "x-oss-forbid-overwrite": "true",
+            ...(privateAttachment ? { "x-oss-object-acl": "private" } : {}),
+            ...(source.etag ? { "if-match": source.etag } : {}),
+          } });
+        } catch (error) {
+          if (error.status === 412) {
+            failures.push({ ...subject, reason: "source_changed" });
+            continue;
+          }
+          if (error.code === "FileAlreadyExists") {
+            failures.push({ ...subject, reason: isBackup ? "backup_already_exists" : "restore_target_already_exists" });
+            continue;
+          }
+          throw error;
+        }
+        const target = await ossObject(client, targetKey);
+        if (target?.size !== item.size_bytes) {
+          failures.push({ ...subject, reason: "copy_not_verified" });
+          continue;
+        }
+        if (!await sameOssContent(client, sourceKey, source, targetKey, target)) {
+          failures.push({ ...subject, reason: "content_mismatch" });
+          continue;
+        }
+        if (checkPrivateAcl && (await readPrivateAcl(client, targetKey)).acl !== "private") {
+          failures.push({ ...subject, reason: isBackup ? "backup_private_acl_mismatch" : "private_acl_mismatch" });
+          continue;
+        }
+        copied += 1;
+      } catch (error) {
+        failures.push({ ...subject, reason: error.code === "private_acl_unavailable" ? error.code : "request_failed" });
       }
-    } catch (error) {
-      const missing = error.status === 404 || error.code === "NoSuchKey";
-      failures.push({ ...subject, reason: missing ? "missing" : "request_failed" });
     }
   }
-  return { checked: media.length, verified: media.length - failures.length, failures };
+  const result = { checked: media.length, verified: media.length - failures.length, failures };
+  if (compareBackup) return { ...result, backup_id: backupId };
+  if (resumeBackup) return { ...result, backup_id: backupId, copied, reused };
+  return isVerify ? result : { ...result, backup_id: backupId, copied };
 }
 
 try {
-  const [command, argument] = process.argv.slice(2);
-  if (command === "export" && argument) console.log(JSON.stringify(exportContent(argument), null, 2));
+  const [command, argument, ...options] = process.argv.slice(2);
+  const ossCommand = ["verify-oss", "backup-oss", "restore-oss"].includes(command);
+  const backupId = options[0] && !options[0].startsWith("--") ? options.shift() : undefined;
+  const resumeBackup = command === "backup-oss" && options.includes("--resume");
+  const verifyPrivateAcl = ossCommand && options.includes("--private-acl");
+  requireValid(options.length === Number(resumeBackup) + Number(verifyPrivateAcl) && (ossCommand || backupId === undefined),
+    "Use --resume with backup-oss and --private-acl with OSS verification, backup or restore.");
+  if ((command === "export" || command === "export-db") && argument) {
+    const databasePath = command === "export" ? resolve(argument, "data/vjblog.db") : resolve(argument);
+    console.log(JSON.stringify(exportContent(databasePath), null, 2));
+  }
   else if (command === "validate" && argument) {
     const snapshot = JSON.parse(readFileSync(argument, "utf8"));
     console.log(JSON.stringify({ format, version: snapshot.version, counts: validate(snapshot) }));
-  } else if (command === "verify-oss" && argument) {
-    const result = await verifyOss(JSON.parse(readFileSync(argument, "utf8")));
+  } else if (ossCommand && argument) {
+    const result = await processOss(JSON.parse(readFileSync(argument, "utf8")), command, backupId, { resumeBackup, verifyPrivateAcl });
     console.log(JSON.stringify(result));
     if (result.failures.length > 0) process.exitCode = 1;
   } else {
-    throw new Error("Usage: node content-export.mjs export <runtime-root> | validate <manifest.json> | verify-oss <manifest.json>");
+    throw new Error("Usage: node content-export.mjs export <runtime-root> | export-db <database-file> | validate <manifest.json> | verify-oss <manifest.json> [backup-id] [--private-acl] | backup-oss <manifest.json> <backup-id> [--resume] [--private-acl] | restore-oss <manifest.json> <backup-id> [--private-acl]");
   }
 } catch (error) {
   console.error(error.message);

@@ -1,5 +1,8 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const legacyMaxUploadBytes = 10 * 1024 * 1024;
 
 const mimeTypes = new Map(Object.entries({
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',
@@ -9,14 +12,24 @@ const mimeTypes = new Map(Object.entries({
   mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
 }));
 
+async function fetchAfterRateLimit(url, options, timeout) {
+  const send = () => fetch(url, { ...options, signal: AbortSignal.timeout(timeout) });
+  const response = await send();
+  if (response.status !== 429) return response;
+  const retryAfter = response.headers.get('retry-after');
+  if (!/^[1-9][0-9]*$/.test(retryAfter ?? '') || Number(retryAfter) > 60) return response;
+  await response.body?.cancel();
+  await delay(Number(retryAfter) * 1000);
+  return send();
+}
+
 async function request(url, token, body) {
-  const response = await fetch(url, {
+  const response = await fetchAfterRateLimit(url, {
     method: body ? 'POST' : 'GET',
     headers: { Authorization: `Bearer ${token}` },
     body,
     redirect: 'error',
-    signal: AbortSignal.timeout(60_000),
-  });
+  }, 60_000);
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
     const error = new Error(payload?.message ?? `Media API returned HTTP ${response.status}`);
@@ -34,6 +47,9 @@ async function transfer(attachment, context) {
   let failureStage = "preflight";
   try {
     if (!/^[1-9][0-9]*$/.test(sourceId) || issues.length || context.counts.get(sourceId) !== 1) {
+      if (issues.includes('restricted_attachment_parent')) {
+        throw new Error('Transfer this restricted attachment from its saved private document.');
+      }
       throw new Error('Resolve the attachment ID and preflight issues before transfer');
     }
     const prefix = `wxr-${context.source}-${sourceId}.`;
@@ -51,11 +67,23 @@ async function transfer(attachment, context) {
     if (!media) {
       failureStage = "local_file";
       const files = context.files.get(sourceId) ?? [];
-      if (files.length !== 1) throw new Error('Provide exactly one supported local file for this attachment ID');
+      if (files.length !== 1) {
+        throw Object.assign(new Error('Provide exactly one supported local file for this attachment ID'), {
+          code: files.length === 0 ? 'attachment_file_missing' : 'attachment_file_ambiguous',
+        });
+      }
       const { name, extension } = files[0];
       const path = join(context.directory, name);
       const { size } = await stat(path);
-      if (size < 1 || size > 10 * 1024 * 1024) throw new Error('Attachment must be between 1 byte and 10 MiB');
+      const { maxUploadBytes } = context;
+      if (size < 1 || size > maxUploadBytes) {
+        return {
+          ...result, status: 'failed', failure_stage: failureStage,
+          error_code: size === 0 ? 'attachment_file_empty' : 'attachment_file_too_large',
+          error: `Attachment is ${size} bytes. Select a file between 1 and ${maxUploadBytes} bytes.`,
+          size_bytes: size, max_upload_bytes: maxUploadBytes,
+        };
+      }
       const form = new FormData();
       form.set('wordpress_transfer', '1');
       form.set('file', new Blob([await readFile(path)], { type: mimeTypes.get(extension) }), prefix + extension);
@@ -71,6 +99,7 @@ async function transfer(attachment, context) {
   } catch (error) {
     const failure = { ...result, status: 'failed', failure_stage: failureStage, error: error.message };
     if (error.code === 'attachment_upload_in_progress' || error.code === 'plugin_disabled') failure.retryable = true;
+    if (error.code) failure.error_code = error.code;
     return failure;
   }
 }
@@ -79,7 +108,7 @@ async function main() {
   const [reportPath, directory, source, apiOrigin, ...options] = process.argv.slice(2);
   const token = process.env.VJBLOG_ACCESS_TOKEN;
   if (!reportPath || !directory || !/^[a-z0-9-]{1,32}$/.test(source ?? '') || !apiOrigin || !token) {
-    throw new Error('Usage: set VJBLOG_ACCESS_TOKEN and pass <preflight.json> <files-directory> <source-key> <api-origin> [--attachment ID ...]. Use 1–32 lowercase letters, digits or hyphens for the source key.');
+    throw new Error('Usage: set VJBLOG_ACCESS_TOKEN and pass <preflight.json> <files-directory> <source-key> <api-origin> [--attachment ID ... | --resume-from transfer.json]. Use 1–32 lowercase letters, digits or hyphens for the source key.');
   }
   const origin = new URL(apiOrigin);
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname);
@@ -91,7 +120,25 @@ async function main() {
     throw new Error('Expected a version 1 VJ Blog WXR preflight report');
   }
   const selection = new Set();
-  for (let index = 0; index < options.length; index += 2) {
+  const completed = [];
+  const resuming = options[0] === '--resume-from';
+  if (resuming) {
+    if (options.length !== 2) throw new Error('Use --resume-from with one transfer report.');
+    const previous = JSON.parse(await readFile(options[1], 'utf8'));
+    if (previous.format !== 'vjblog-wxr-media-transfer' || previous.version !== 1 || previous.source !== source ||
+        !Array.isArray(previous.attachments) || !Array.isArray(previous.unprocessed_attachment_ids)) {
+      throw new Error('Expected a transfer report for the same source with unprocessed attachment IDs.');
+    }
+    if (previous.destination_origin !== undefined && previous.destination_origin !== origin.origin) {
+      throw new Error('The transfer report belongs to a different destination origin.');
+    }
+    for (const id of previous.unprocessed_attachment_ids) selection.add(id);
+    for (const item of previous.attachments) {
+      if (item.status === 'failed') selection.add(item.source_id);
+      else if (item.status === 'uploaded' || item.status === 'already_imported') completed.push(item);
+    }
+  }
+  for (let index = resuming ? options.length : 0; index < options.length; index += 2) {
     const id = options[index + 1];
     if (options[index] !== '--attachment' || !/^[1-9][0-9]*$/.test(id ?? '')) {
       throw new Error('Use --attachment with a positive WordPress attachment ID.');
@@ -99,10 +146,25 @@ async function main() {
     selection.add(id);
   }
   const counts = new Map();
-  for (const { source_id: id } of report.attachments) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const sourceUrls = new Map();
+  for (const { source_id: id, url } of report.attachments) {
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+    sourceUrls.set(id, url);
+  }
   for (const id of selection) {
+    if (typeof id !== 'string' || !/^[1-9][0-9]*$/.test(id)) throw new Error('Expected a positive WordPress attachment ID.');
     if (!counts.has(id)) throw new Error(`Attachment ${id} is absent from the preflight report.`);
   }
+  const completedIds = new Set();
+  for (const { source_id, source_url } of completed) {
+    if (counts.get(source_id) !== 1 || sourceUrls.get(source_id) !== source_url ||
+        selection.has(source_id) || completedIds.has(source_id)) {
+      throw new Error('Completed attachments in the transfer report must match the current preflight report.');
+    }
+    completedIds.add(source_id);
+  }
+  const importer = await request(new URL('/api/v1/admin/plugins/wordpress-importer', origin), token);
+  if (importer.enabled !== true) throw new Error('Enable the WordPress importer before transferring attachments.');
   const files = new Map();
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const match = /^([1-9][0-9]*)\.([a-z0-9]+)$/i.exec(entry.name);
@@ -112,27 +174,71 @@ async function main() {
     candidates.push({ name: entry.name, extension: extension.toLowerCase() });
     files.set(sourceId, candidates);
   }
-  const context = { source, directory, files, counts, token, endpoint: new URL('/api/v1/admin/media', origin) };
-  const attachments = [];
-  for (const attachment of report.attachments) {
-    if (!selection.size || selection.has(attachment.source_id)) attachments.push(await transfer(attachment, context));
-  }
-  console.log(JSON.stringify({ format: 'vjblog-wxr-media-transfer', version: 1, source, attachments }, null, 2));
-  const history = attachments.filter(({ source_id, retryable }) => !retryable && /^[1-9][0-9]{0,14}$/.test(source_id))
-    .map(({ source_id, status, failure_stage = "" }) => ({ source, source_id, status, failure_stage }));
+  const maxUploadBytes = importer.max_upload_bytes ?? legacyMaxUploadBytes;
+  const context = { source, directory, files, counts, token, maxUploadBytes, endpoint: new URL('/api/v1/admin/media', origin) };
   const historyUrl = new URL("/api/v1/admin/wordpress-attachment-transfers", origin);
-  for (let start = 0; start < history.length; start += 50) {
-    const response = await fetch(historyUrl, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(history.slice(start, start + 50)),
-      redirect: "error",
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!response.ok) throw new Error(`Attachment results could not be recorded (HTTP ${response.status}).`);
+  const targets = resuming || selection.size
+    ? report.attachments.filter(({ source_id }) => selection.has(source_id))
+    : report.attachments;
+  const attachments = [];
+  const history = [];
+  let historyError;
+  let stopped;
+  async function flushHistory() {
+    if (!history.length) return;
+    const batch = history.splice(0);
+    try {
+      const response = await fetchAfterRateLimit(historyUrl, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(batch.map(({ source_id, status, failure_stage = "" }) =>
+          ({ source, source_id, status, failure_stage }))),
+        redirect: "error",
+      }, 15_000);
+      if (!response.ok) throw new Error(`Attachment results could not be recorded (HTTP ${response.status}).`);
+      for (const item of batch) delete item.history_pending;
+    } catch (error) {
+      historyError ??= error;
+      for (const item of batch) item.history_pending = true;
+    }
   }
+  async function queueHistory(item) {
+    history.push(item);
+    if (history.length === 50) await flushHistory();
+  }
+  for (const item of completed) {
+    if (item.history_pending && /^[1-9][0-9]{0,14}$/.test(item.source_id)) await queueHistory(item);
+  }
+  for (const attachment of targets) {
+    const result = await transfer(attachment, context);
+    attachments.push(result);
+    if (result.error_code === 'plugin_disabled') {
+      stopped = result.error_code;
+      break;
+    }
+    const { source_id, retryable } = result;
+    if (!retryable && /^[1-9][0-9]{0,14}$/.test(source_id)) {
+      await queueHistory(result);
+    }
+  }
+  await flushHistory();
+  const summary = {
+    selected: completed.length + targets.length,
+    uploaded: 0,
+    already_imported: 0,
+    failed: 0,
+    unprocessed: targets.length - attachments.length,
+  };
+  const allAttachments = [...completed, ...attachments];
+  for (const { status } of allAttachments) summary[status]++;
+  const unprocessed_attachment_ids = targets.slice(attachments.length).map(({ source_id }) => source_id);
+  console.log(JSON.stringify({
+    format: 'vjblog-wxr-media-transfer', version: 1, source, destination_origin: origin.origin,
+    attachments: allAttachments, summary, stopped, unprocessed_attachment_ids,
+  }, null, 2));
+  if (historyError) throw historyError;
 
-  if (attachments.some(({ status }) => status === 'failed')) process.exitCode = 1;
+  if (summary.failed > 0) process.exitCode = 1;
 }
 
 main().catch((error) => {

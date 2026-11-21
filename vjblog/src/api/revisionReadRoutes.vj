@@ -18,6 +18,7 @@ func field(key: string, value: string) -> JsonField {
 
 func response(status: int, fields: [JsonField]) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(JsonValue::Object(fields)),
@@ -62,27 +63,14 @@ async func revisions(database: Database, config: LoginConfig, request: Request, 
         source = source + " AND posts.author_id = ? AND posts.status = 'draft'"
         parameters.append(SqlValue::String(access.body))
     }
-    if request.query != "" {
-        let parent = await db.queryOrNull(database, "SELECT 1" + source + " LIMIT 1", parameters)
-        if parent == null { return readFailed(); }
-        if (parent ?? []).length == 0 {
-            return response(404, [field("error", "not_found"), field("message", "Content not found.")])
-        }
-        return await admin.adminListPage(database, admin.adminListQuery(request.query),
-            REVISION_COLUMNS + source + " AND r.id IS NOT NULL", "id DESC", parameters,
-            ["id", "title", "slug", "status", "created_at", "editor_display_name", "editor_username", "excerpt"])
-    }
-    let queried = await db.queryOrNull(database, REVISION_COLUMNS + ", r.body_source" + source + " ORDER BY r.id DESC LIMIT 30", parameters)
-    if queried == null { return readFailed(); }
-    let rows = queried ?? []
-    if rows.length == 0 {
+    let parent = await db.queryOrNull(database, "SELECT 1" + source + " LIMIT 1", parameters)
+    if parent == null { return readFailed(); }
+    if (parent ?? []).length == 0 {
         return response(404, [field("error", "not_found"), field("message", "Content not found.")])
     }
-    mut items: [JsonValue] = []
-    for row in rows {
-        if text(row[0]) != "" { items.append(revisionValue(row)); }
-    }
-    return response(200, [JsonField { key: "items", value: JsonValue::Array(items) }])
+    return await admin.adminListPage(database, admin.adminListQuery(request.query),
+        REVISION_COLUMNS + source + " AND r.id IS NOT NULL", "id DESC", parameters,
+        ["id", "title", "slug", "status", "created_at", "editor_display_name", "editor_username", "excerpt"])
 }
 
 async func revision(database: Database, config: LoginConfig, request: Request, id: string, revisionId: string, kind: string) -> Response {

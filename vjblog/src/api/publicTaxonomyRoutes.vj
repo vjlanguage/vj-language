@@ -71,6 +71,7 @@ func taxonomyItem(row: [SqlValue]) -> JsonValue {
 
 func taxonomyResponse(status: int, fields: [JsonField]) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(JsonValue::Object(fields)),
@@ -81,22 +82,14 @@ async func handleTaxonomy(database: Database, kind: TaxonomyKind, request: Reque
     let query = taxonomyQuery(kind)
     let source = query.joins + " WHERE " + feed.publicFeedPostCondition()
     let options = paging.directoryPaging(request)
-    mut listSql = "SELECT " + query.fields + ", COUNT(DISTINCT posts.id)" + source + query.group + query.order
-    mut parameters: [SqlValue] = []
-    mut total = 0
-    if options.enabled {
-        let countRows = await db.query(database, "SELECT COUNT(DISTINCT " + query.slug + ")" + source, [])
-        total = paging.countValue(countRows)
-        listSql = listSql + " LIMIT ? OFFSET ?"
-        parameters = paging.directoryParameters(options, total)
-    }
-    let rows = await db.query(database, listSql, parameters)
+    let countRows = await db.query(database, "SELECT COUNT(DISTINCT " + query.slug + ")" + source, [])
+    let total = paging.countValue(countRows)
+    let listSql = "SELECT " + query.fields + ", COUNT(DISTINCT posts.id)" + source + query.group + query.order + " LIMIT ? OFFSET ?"
+    let rows = await db.query(database, listSql, paging.directoryParameters(options, total))
     mut items: [JsonValue] = []
     for row in rows { items.append(taxonomyItem(row)); }
     mut fields: [JsonField] = [JsonField { key: "items", value: JsonValue::Array(items) }]
-    if options.enabled {
-        for field in paging.directoryFields(options, total) { fields.append(field); }
-    }
+    for field in paging.directoryFields(options, total) { fields.append(field); }
     return taxonomyResponse(200, fields)
 }
 
@@ -119,8 +112,9 @@ async func handleTerm(database: Database, kind: TaxonomyKind, request: Request, 
     mut listParameters: [SqlValue] = [SqlValue::String(slug)]
     for parameter in paging.directoryParameters(options, total) { listParameters.append(parameter); }
     let postRows = await db.query(database,
-        "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '')" +
-        query.joins + " LEFT JOIN users ON users.id = posts.author_id" + eligibility +
+        "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), " +
+        "COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), '')" +
+        query.joins + " LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id" + eligibility +
         " ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ? OFFSET ?",
         listParameters)
     mut items: [JsonValue] = []

@@ -1,0 +1,138 @@
+import bytes from "std.bytes"
+import crypto from "std.crypto"
+import { Header } from "std.http"
+import strings from "std.string"
+import { QueryParameter } from "std.url"
+import discovery from "vjblog/src/api/publicDiscoveryRoutes"
+
+const ALGORITHM: string = "OSS4-HMAC-SHA256"
+const UNSIGNED_PAYLOAD: string = "UNSIGNED-PAYLOAD"
+
+export struct Credentials {
+    accessKeyId: string,
+    secret: string,
+    securityToken: string,
+}
+
+func join(values: [string], separator: string) -> string {
+    mut parts: [string] = []
+    mut index = 0
+    while index < values.length {
+        if index > 0 { parts.append(separator); }
+        parts.append(values[index])
+        index = index + 1
+    }
+    return strings.concatParts(parts)
+}
+
+export func objectPath(key: string) -> string {
+    mut encoded: [string] = []
+    for segment in strings.split(key, "/") {
+        encoded.append(discovery.pathSegment(segment))
+    }
+    return "/" + join(encoded, "/")
+}
+
+func before(left: string, right: string) -> bool {
+    let a = bytes.fromString(left)
+    let b = bytes.fromString(right)
+    mut index = 0
+    while index < bytes.len(a) && index < bytes.len(b) {
+        let x = bytes.at(a, index) ?? 0
+        let y = bytes.at(b, index) ?? 0
+        if x != y { return x < y; }
+        index = index + 1
+    }
+    return bytes.len(a) < bytes.len(b)
+}
+
+func sorted(values: [string]) -> [string] {
+    mut pending = values
+    mut index = 1
+    while index < pending.length {
+        let item = pending[index]
+        mut position = index
+        while position > 0 && before(item, pending[position - 1]) {
+            pending[position] = pending[position - 1]
+            position = position - 1
+        }
+        pending[position] = item
+        index = index + 1
+    }
+    return pending
+}
+
+export func canonicalQuery(query: [QueryParameter]) -> string {
+    mut encoded: [string] = []
+    for entry in query {
+        encoded.append(discovery.pathSegment(entry.name) + "=" + discovery.pathSegment(entry.value))
+    }
+    return join(sorted(encoded), "&")
+}
+
+func canonicalHeaders(headers: [Header]) -> string {
+    mut encoded: [string] = []
+    for header in headers {
+        let name = strings.toLower(header.name)
+        if name == "content-type" || name == "content-md5" || strings.startsWith(name, "x-oss-") {
+            encoded.append(name + ":" + strings.trim(header.value) + "\n")
+        }
+    }
+    return strings.concatParts(sorted(encoded))
+}
+
+func scope(timestamp: string, region: string) -> string {
+    return strings.substring(timestamp, 0, 8) + "/" + region + "/oss/aliyun_v4_request"
+}
+
+func signature(secret: string, timestamp: string, region: string, canonical: string) -> string {
+    let dayKey = crypto.hmacSha256(bytes.fromString("aliyun_v4" + secret), bytes.fromString(strings.substring(timestamp, 0, 8)))
+    let regionKey = crypto.hmacSha256(dayKey, bytes.fromString(region))
+    let serviceKey = crypto.hmacSha256(regionKey, bytes.fromString("oss"))
+    let signingKey = crypto.hmacSha256(serviceKey, bytes.fromString("aliyun_v4_request"))
+    let message = ALGORITHM + "\n" + timestamp + "\n" + scope(timestamp, region) + "\n" + crypto.sha256Hex(canonical)
+    let digest = crypto.hmacSha256(signingKey, bytes.fromString(message))
+    return hexDigest(digest)
+}
+
+export func hexDigest(digest: Bytes) -> string {
+    let hex = "0123456789abcdef"
+    mut encoded: [string] = []
+    mut index = 0
+    while index < bytes.len(digest) {
+        let value = bytes.at(digest, index) ?? 0
+        let high = value / 16
+        let low = value % 16
+        encoded.append(strings.substring(hex, high, high + 1) + strings.substring(hex, low, low + 1))
+        index = index + 1
+    }
+    return strings.concatParts(encoded)
+}
+
+export func authorize(credentials: Credentials, region: string, timestamp: string, method: string, resource: string, query: string, requestHeaders: [Header]) -> [Header] {
+    mut headers = requestHeaders
+    headers.append(Header { name: "x-oss-date", value: timestamp })
+    headers.append(Header { name: "x-oss-content-sha256", value: UNSIGNED_PAYLOAD })
+    if credentials.securityToken != "" {
+        headers.append(Header { name: "x-oss-security-token", value: credentials.securityToken })
+    }
+    let canonical = method + "\n" + resource + "\n" + query + "\n" + canonicalHeaders(headers) + "\n\n" + UNSIGNED_PAYLOAD
+    let tag = signature(credentials.secret, timestamp, region, canonical)
+    headers.append(Header { name: "authorization", value: ALGORITHM + " Credential=" +
+        credentials.accessKeyId + "/" + scope(timestamp, region) + ",Signature=" + tag })
+    return headers
+}
+
+export func presign(credentials: Credentials, region: string, timestamp: string, method: string, resource: string, query: [QueryParameter], lifetimeSeconds: int) -> string {
+    mut parameters = query
+    parameters.append(QueryParameter { name: "x-oss-credential", value: credentials.accessKeyId + "/" + scope(timestamp, region) })
+    parameters.append(QueryParameter { name: "x-oss-date", value: timestamp })
+    parameters.append(QueryParameter { name: "x-oss-expires", value: strings.fromInt(lifetimeSeconds) })
+    parameters.append(QueryParameter { name: "x-oss-signature-version", value: ALGORITHM })
+    if credentials.securityToken != "" {
+        parameters.append(QueryParameter { name: "x-oss-security-token", value: credentials.securityToken })
+    }
+    let unsigned = canonicalQuery(parameters)
+    let canonical = method + "\n" + resource + "\n" + unsigned + "\n\n\n" + UNSIGNED_PAYLOAD
+    return unsigned + "&x-oss-signature=" + signature(credentials.secret, timestamp, region, canonical)
+}

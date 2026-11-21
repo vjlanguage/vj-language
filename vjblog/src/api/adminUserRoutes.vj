@@ -12,6 +12,7 @@ import lists from "vjblog/src/api/adminReadRoutes"
 
 func response(status: int, body: string) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }, Header { name: "cache-control", value: "no-store" }],
         body: body,
@@ -86,6 +87,11 @@ async func authors(database: Database, config: LoginConfig, request: Request) ->
         ["id", "username", "display_name"])
 }
 
+func validPasswordHash(value: string) -> bool {
+    return strings.len(value) == 60 && strings.startsWith(value, "$2b$12$") &&
+        strings.allAsciiIn(strings.substring(value, 7, 60), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./")
+}
+
 async func createUser(database: Database, config: LoginConfig, request: Request) -> Response {
     let checked = await adminId(database, config, request)
     if checked.status != 200 { return checked; }
@@ -95,8 +101,7 @@ async func createUser(database: Database, config: LoginConfig, request: Request)
     let passwordHash = field(body, "password_hash")
     let role = field(body, "role")
     if username == "" || strings.len(username) > 40 || !strings.allAsciiIn(username, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") ||
-        strings.len(displayName) > 80 || strings.len(passwordHash) != 60 || !strings.startsWith(passwordHash, "$2b$12$") ||
-        !strings.allAsciiIn(strings.substring(passwordHash, 7, 60), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./") ||
+        strings.len(displayName) > 80 || !validPasswordHash(passwordHash) ||
         (role != "admin" && role != "editor" && role != "author") {
         return response(400, "{\"error\":\"validation_error\",\"message\":\"Use a valid username, role and bcrypt password hash.\"}")
     }
@@ -181,12 +186,42 @@ async func setRole(database: Database, config: LoginConfig, request: Request, ra
     return response(200, "{}")
 }
 
+async func resetPassword(database: Database, config: LoginConfig, request: Request, rawId: string) -> Response {
+    let checked = await adminId(database, config, request)
+    if checked.status != 200 { return checked; }
+    let id = url.positiveQueryInteger(rawId, 0)
+    let passwordHash = field(json.parseValue(request.body), "password_hash")
+    if id <= 0 || !validPasswordHash(passwordHash) {
+        return response(400, "{\"error\":\"validation_error\",\"message\":\"Provide a user ID and valid bcrypt password hash.\"}")
+    }
+    let target = SqlValue::Integer(id)
+    let transaction: Transaction = await db.begin(database)
+    let changed = await db.executeTransactionOrNull(transaction,
+        "UPDATE users SET password_hash = ?, auth_version = auth_version + 1 " +
+        "WHERE id = ? AND EXISTS (SELECT 1 FROM users AS actor WHERE actor.id = ? AND actor.role = 'admin' AND actor.is_active = 1)",
+        [SqlValue::String(passwordHash), target, SqlValue::String(checked.body)])
+    if (changed ?? 0) != 1 {
+        await db.rollback(transaction)
+        if changed == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"Password could not be reset.\"}"); }
+        return response(409, "{\"error\":\"user_unavailable\",\"message\":\"The account or your access changed. Reload the list.\"}")
+    }
+    let revoked = await db.executeTransactionOrNull(transaction,
+        "UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at = ''", [target])
+    if revoked == null {
+        await db.rollback(transaction)
+        return response(500, "{\"error\":\"internal_error\",\"message\":\"Account sessions could not be revoked.\"}")
+    }
+    await db.commit(transaction)
+    return response(200, "{}")
+}
+
 export func adminUserRoutes(database: Database, config: LoginConfig) -> [Route] {
     return [
         Route { method: "GET", pattern: "/api/v1/admin/authors", handler: (request: Request, _parameters: [PathParameter]) => authors(database, config, request) },
         Route { method: "GET", pattern: "/api/v1/admin/users", handler: (request: Request, _params: [PathParameter]) => users(database, config, request) },
         Route { method: "POST", pattern: "/api/v1/admin/users", handler: (request: Request, _parameters: [PathParameter]) => createUser(database, config, request) },
         Route { method: "PATCH", pattern: "/api/v1/admin/users/:id/active", handler: (request: Request, params: [PathParameter]) => setActive(database, config, request, parameter(params, "id")) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/users/:id/password", handler: (request: Request, params: [PathParameter]) => resetPassword(database, config, request, parameter(params, "id")) },
         Route { method: "PATCH", pattern: "/api/v1/admin/users/:id/role", handler: (request: Request, params: [PathParameter]) => setRole(database, config, request, parameter(params, "id")) },
     ]
 }

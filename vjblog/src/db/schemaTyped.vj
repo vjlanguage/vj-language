@@ -44,6 +44,11 @@ func schemaStatements() -> [string] {
         "CREATE TABLE IF NOT EXISTS media (id INTEGER PRIMARY KEY, storage_path TEXT NOT NULL, original_name TEXT NOT NULL, mime_type TEXT NOT NULL, size_bytes INTEGER NOT NULL DEFAULT 0, alt_text TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS media_storage (media_id INTEGER PRIMARY KEY, provider TEXT NOT NULL, object_key TEXT NOT NULL, UNIQUE(provider, object_key))",
         "CREATE TABLE IF NOT EXISTS media_upload_reservations (object_key TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS media_cleanup_failures (object_key TEXT PRIMARY KEY, failed_at INTEGER NOT NULL)",
+        "CREATE TRIGGER IF NOT EXISTS clear_media_cleanup_failure AFTER DELETE ON media_upload_reservations BEGIN DELETE FROM media_cleanup_failures WHERE object_key = OLD.object_key; END",
+        "CREATE TABLE IF NOT EXISTS private_attachments (id INTEGER PRIMARY KEY AUTOINCREMENT, object_key TEXT NOT NULL UNIQUE, original_name TEXT NOT NULL, mime_type TEXT NOT NULL, size_bytes INTEGER NOT NULL CHECK(size_bytes > 0), post_id INTEGER REFERENCES posts(id), page_id INTEGER REFERENCES pages(id), CHECK ((post_id IS NULL) <> (page_id IS NULL)))",
+        "CREATE TRIGGER IF NOT EXISTS retire_deleted_post_attachments BEFORE DELETE ON posts BEGIN INSERT INTO media_upload_reservations(object_key,expires_at) SELECT object_key,0 FROM private_attachments WHERE post_id = OLD.id ON CONFLICT(object_key) DO UPDATE SET expires_at = 0; DELETE FROM private_attachments WHERE post_id = OLD.id; END",
+        "CREATE TRIGGER IF NOT EXISTS retire_deleted_page_attachments BEFORE DELETE ON pages BEGIN INSERT INTO media_upload_reservations(object_key,expires_at) SELECT object_key,0 FROM private_attachments WHERE page_id = OLD.id ON CONFLICT(object_key) DO UPDATE SET expires_at = 0; DELETE FROM private_attachments WHERE page_id = OLD.id; END",
         "CREATE TRIGGER IF NOT EXISTS delete_media_storage AFTER DELETE ON media BEGIN DELETE FROM media_storage WHERE media_id = OLD.id; END",
         "CREATE TABLE IF NOT EXISTS media_plugin_settings (id INTEGER PRIMARY KEY CHECK(id = 1), local_enabled INTEGER NOT NULL CHECK(local_enabled IN (0,1)), oss_enabled INTEGER NOT NULL CHECK(oss_enabled IN (0,1)), default_provider TEXT NOT NULL CHECK((default_provider = 'local' AND local_enabled = 1) OR (default_provider = 'oss' AND oss_enabled = 1)), oss_upload_prefix TEXT NOT NULL DEFAULT '' CHECK(length(oss_upload_prefix) <= 64 AND oss_upload_prefix NOT GLOB '*[^a-zA-Z0-9_-]*'))",
         "CREATE TABLE IF NOT EXISTS post_categories (post_id INTEGER NOT NULL, category_id INTEGER NOT NULL, PRIMARY KEY(post_id, category_id))",
@@ -60,6 +65,18 @@ func schemaStatements() -> [string] {
         "CREATE INDEX IF NOT EXISTS idx_wxr_import_content ON wxr_imports(kind, content_id)",
         "CREATE TABLE IF NOT EXISTS wxr_redirects (path TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('post','page')), content_id INTEGER NOT NULL)",
         "CREATE INDEX IF NOT EXISTS idx_wxr_redirect_content ON wxr_redirects(kind, content_id)",
+        "CREATE TABLE IF NOT EXISTS permalink_redirects (path TEXT PRIMARY KEY, kind TEXT NOT NULL, content_id INTEGER NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS idx_permalink_redirect_content ON permalink_redirects(kind, content_id)",
+        "CREATE TRIGGER IF NOT EXISTS remember_post_permalink AFTER UPDATE OF slug ON posts WHEN OLD.slug != NEW.slug AND OLD.is_private = 0 AND (OLD.status = 'published' OR (OLD.status = 'scheduled' AND OLD.published_at <= CURRENT_TIMESTAMP)) AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = OLD.id) BEGIN INSERT OR REPLACE INTO permalink_redirects VALUES ('/posts/' || OLD.slug, 'post', OLD.id); END",
+        "CREATE TRIGGER IF NOT EXISTS remember_page_permalink AFTER UPDATE OF slug ON pages WHEN OLD.slug != NEW.slug AND OLD.is_private = 0 AND OLD.status = 'published' AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = OLD.id) BEGIN INSERT OR REPLACE INTO permalink_redirects VALUES ('/pages/' || OLD.slug, 'page', OLD.id); END",
+        "CREATE TRIGGER IF NOT EXISTS update_navigation_parent_slug AFTER UPDATE OF slug ON pages WHEN OLD.slug != NEW.slug BEGIN " +
+        "UPDATE site_settings SET value = (SELECT json_group_array(json(CASE WHEN json_extract(entry.value, '$.parent_slug') = OLD.slug " +
+        "THEN json_set(entry.value, '$.parent_slug', NEW.slug) ELSE entry.value END) ORDER BY entry.key) FROM json_each(site_settings.value) AS entry), updated_at = CURRENT_TIMESTAMP " +
+        "WHERE key = 'navigation_links' AND EXISTS (SELECT 1 FROM json_each(site_settings.value) AS entry WHERE json_extract(entry.value, '$.parent_slug') = OLD.slug); " +
+        "INSERT INTO site_settings(key,value) SELECT 'settings_revision','1' WHERE changes() > 0 " +
+        "ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(site_settings.value AS INTEGER) + 1 AS TEXT), updated_at = CURRENT_TIMESTAMP; END",
+        "CREATE TRIGGER IF NOT EXISTS clear_deleted_post_permalink AFTER DELETE ON posts BEGIN DELETE FROM permalink_redirects WHERE kind = 'post' AND content_id = OLD.id; END",
+        "CREATE TRIGGER IF NOT EXISTS clear_deleted_page_permalink AFTER DELETE ON pages BEGIN DELETE FROM permalink_redirects WHERE kind = 'page' AND content_id = OLD.id; END",
         "CREATE TRIGGER IF NOT EXISTS clear_deleted_post_redirect AFTER DELETE ON posts BEGIN DELETE FROM wxr_redirects WHERE kind = 'post' AND content_id = OLD.id; UPDATE wxr_imports SET content_id = 0 WHERE kind = 'post' AND content_id = OLD.id; END",
         "CREATE TRIGGER IF NOT EXISTS clear_deleted_page_redirect AFTER DELETE ON pages BEGIN DELETE FROM wxr_redirects WHERE kind = 'page' AND content_id = OLD.id; UPDATE wxr_imports SET content_id = 0 WHERE kind = 'page' AND content_id = OLD.id; END",
         "CREATE TABLE IF NOT EXISTS post_discussion (post_id INTEGER PRIMARY KEY)",
@@ -73,6 +90,7 @@ func schemaStatements() -> [string] {
         listPreferencesSql,
         markdownTemplatesSql,
         "CREATE TABLE IF NOT EXISTS post_reviews (post_id INTEGER PRIMARY KEY, post_version TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('submitted','returned','approved')), actor TEXT NOT NULL, changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS media_upload_history (id INTEGER PRIMARY KEY, original_name TEXT NOT NULL, provider TEXT NOT NULL, outcome TEXT NOT NULL, media_id INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS publication_runs (id INTEGER PRIMARY KEY, status TEXT NOT NULL CHECK(status IN ('ok','error')), published_count INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TRIGGER IF NOT EXISTS delete_post_review AFTER DELETE ON posts BEGIN DELETE FROM post_reviews WHERE post_id = OLD.id; END",
         "CREATE TABLE IF NOT EXISTS post_review_history (id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL, post_version TEXT NOT NULL, state TEXT NOT NULL, actor TEXT NOT NULL, changed_at TEXT NOT NULL, return_note TEXT NOT NULL)",
@@ -135,8 +153,10 @@ export async func schemaReady(database: Database) -> bool {
         "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'post_reviews' AND instr(sql, 'return_note') > 0), " +
         "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'post_review_history'), " +
         "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'page_trash'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'wxr_attachment_upload_claims')", []) ?? [];
-    if rows.length == 0 || rows[0].length < 18 { return false; }
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'wxr_attachment_upload_claims'), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'media_upload_history'), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'permalink_redirects')", []) ?? [];
+    if rows.length == 0 || rows[0].length < 20 { return false; }
     let row = rows[0];
     let tablesReady = positiveSqlInteger(row[0]) && positiveSqlInteger(row[1]) &&
         positiveSqlInteger(row[2]) && positiveSqlInteger(row[3]) &&
@@ -144,7 +164,7 @@ export async func schemaReady(database: Database) -> bool {
         positiveSqlInteger(row[7]) && positiveSqlInteger(row[8]) && positiveSqlInteger(row[9]) &&
         positiveSqlInteger(row[10]) && positiveSqlInteger(row[11]) && positiveSqlInteger(row[12]) &&
         positiveSqlInteger(row[13]) && positiveSqlInteger(row[14]) && positiveSqlInteger(row[15]) &&
-        positiveSqlInteger(row[16]) && positiveSqlInteger(row[17]);
+        positiveSqlInteger(row[16]) && positiveSqlInteger(row[17]) && positiveSqlInteger(row[18]) && positiveSqlInteger(row[19]);
     if !tablesReady { return false; }
     let migration = await db.queryOrNull(database,
         "SELECT COUNT(*) FROM vjblog_schema_migrations WHERE id = 1 AND version = 1", []) ?? [];
@@ -155,9 +175,15 @@ export async func schemaReady(database: Database) -> bool {
 export async func schemaBootstrap(dbUrl: string) -> bool {
     let database = await db.open(dbUrl);
     let statements = schemaStatements();
+    let schemaTransaction = await db.begin(database);
     for statement in statements {
-        if !(await execute(database, statement, [])) { await db.close(database); return false; }
+        if (await db.executeTransactionOrNull(schemaTransaction, statement, []) ?? -1) < 0 {
+            await db.rollback(schemaTransaction);
+            await db.close(database);
+            return false;
+        }
     }
+    await db.commit(schemaTransaction);
     let templateSchema = await db.queryOrNull(database,
         "SELECT instr(sql, 'AUTOINCREMENT') FROM sqlite_master WHERE name = 'markdown_templates'", []) ?? [];
     if templateSchema.length != 1 { await db.close(database); return false; }
@@ -183,6 +209,16 @@ export async func schemaBootstrap(dbUrl: string) -> bool {
         if columns.length != 1 { await db.close(database); return false; }
         if !positiveSqlInteger(columns[0][0]) {
             if !(await execute(database, "ALTER TABLE " + table + " ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0 CHECK(is_private IN (0,1))", [])) {
+                await db.close(database); return false;
+            }
+        }
+        for operation in ["INSERT", "UPDATE"] {
+            if !(await execute(database,
+                "CREATE TRIGGER IF NOT EXISTS reject_public_private_attachment_" + table + "_" + operation +
+                " BEFORE " + operation + " ON " + table +
+                " WHEN NEW.is_private = 0 AND NEW.status IN ('published','scheduled') AND " +
+                "(instr(NEW.body_html, 'src=\"/media/private/') > 0 OR instr(NEW.body_html, 'href=\"/media/private/') > 0) " +
+                "BEGIN SELECT RAISE(ABORT, 'private_attachment_reference'); END", [])) {
                 await db.close(database); return false;
             }
         }
@@ -213,12 +249,20 @@ export async func schemaBootstrap(dbUrl: string) -> bool {
         }
     }
     let mediaColumns = await db.queryOrNull(database,
-        "SELECT instr(sql, 'caption') FROM sqlite_master WHERE name = 'media'", []) ?? [];
+        "SELECT instr(sql, 'caption'), instr(sql, 'intrinsic_width') FROM sqlite_master WHERE name = 'media'", []) ?? [];
     if mediaColumns.length != 1 { await db.close(database); return false; }
     if !positiveSqlInteger(mediaColumns[0][0]) {
         if !(await execute(database, "ALTER TABLE media ADD COLUMN caption TEXT NOT NULL DEFAULT ''", [])) {
             await db.close(database); return false;
         }
+    }
+    if !positiveSqlInteger(mediaColumns[0][1]) {
+        if !(await execute(database, "ALTER TABLE media ADD COLUMN intrinsic_width INTEGER", [])) {
+            await db.close(database); return false;
+        }
+    }
+    if !(await execute(database, "CREATE INDEX IF NOT EXISTS media_image_width_by_path ON media(storage_path) WHERE intrinsic_width IS NOT NULL", [])) {
+        await db.close(database); return false;
     }
     let reviewColumns = await db.queryOrNull(database,
         "SELECT instr(sql, 'return_note') FROM sqlite_master WHERE name = 'post_reviews'", []) ?? [];
@@ -280,6 +324,19 @@ export async func schemaBootstrap(dbUrl: string) -> bool {
             }
         }
         await db.commit(transaction);
+    }
+
+    for option in ["hidden_columns", "media_view"] {
+        let options = await db.queryOrNull(database,
+            "SELECT instr(sql, ?) FROM sqlite_master WHERE name = 'admin_list_preferences'", [SqlValue::String(option)]) ?? [];
+        if options.length != 1 { await db.close(database); return false; }
+        if !positiveSqlInteger(options[0][0]) {
+            mut definition = "hidden_columns TEXT NOT NULL DEFAULT ''"
+            if option == "media_view" { definition = "media_view TEXT NOT NULL DEFAULT 'grid'"; }
+            if !(await execute(database, "ALTER TABLE admin_list_preferences ADD COLUMN " + definition, [])) {
+                await db.close(database); return false;
+            }
+        }
     }
 
     let migrated = await db.queryOrNull(database,

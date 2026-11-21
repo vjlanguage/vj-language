@@ -15,7 +15,7 @@ import batch from "vjblog/src/api/quickEdit"
 const COMMENT_VERSION: string = "json_array(posts.slug, comments.post_id, comments.created_at, COALESCE(comment_moderation.status, comments.status), COALESCE((SELECT version FROM comment_moderation_versions WHERE comment_id = comments.id), 0))"
 
 func failure(status: int, body: string) -> Response {
-    return Response { status: status, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: body }
+    return Response { filePath: "", removeFileAfterOpen: false, status: status, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: body }
 }
 
 async func queue(database: Database, config: LoginConfig, request: Request) -> Response {
@@ -191,6 +191,7 @@ async func exportComments(database: Database, config: LoginConfig, request: Requ
     match result[0][0] {
         SqlValue::String(body) => {
             return Response {
+                filePath: "", removeFileAfterOpen: false,
                 status: 200,
                 headers: [Header { name: "content-type", value: "application/json; charset=utf-8" },
                           Header { name: "cache-control", value: "private, no-store" }],

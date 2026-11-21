@@ -11,6 +11,7 @@ import admin from "vjblog/src/api/adminReadRoutes"
 
 func response(status: int, body: string) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" },
             Header { name: "cache-control", value: "no-store" }],

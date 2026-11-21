@@ -88,7 +88,12 @@ def run_fixture(runtime, api, migration, root):
             raise AssertionError("Anonymous publication retry was accepted")
         assert request(retry_path, token, {}) == {"status": "ok", "published_count": 1, "message": ""}
         assert request(retry_path, token, {})["published_count"] == 0
-        assert listing("publication-runs", status="ok")["total_items"] == "1"
+        publication_runs = listing("publication-runs", status="ok")
+        assert publication_runs["total_items"] == "2"
+        assert [(item["published_count"], item["message"]) for item in publication_runs["items"]] == [
+            ("0", "No scheduled posts were due."),
+            ("1", ""),
+        ]
         assert status("/api/posts/retry-fixture") == 200
         settings_path = ADMIN + "settings"
         settings = request(settings_path, token)["settings"]
@@ -108,16 +113,32 @@ def run_fixture(runtime, api, migration, root):
         links = [
             {"label": "Docs", "href": "https://example.org/docs", "order": "10", "parent_slug": "resources"},
             {"label": "Source", "href": "https://example.org/source", "order": "0"},
+            {"label": "Topic", "href": "/categories/updates", "parent_slug": "resources"},
+            {"label": "Tag", "href": "/tags/notes", "parent_slug": "resources"},
+            {"label": "Unicode tag", "href": "/tags/%E6%9B%B4%E6%96%B0", "parent_slug": "resources"},
+
         ]
+        with sqlite3.connect(root / "data/vjblog.db") as db:
+            db.executescript("""
+                INSERT INTO categories(name,slug) VALUES('Updates','updates');
+                INSERT INTO tags(name,slug) VALUES('Notes','notes'),('更新','更新');
+                INSERT INTO post_categories(post_id,category_id)
+                  SELECT posts.id,categories.id FROM posts,categories
+                  WHERE posts.slug='retry-fixture' AND categories.slug='updates';
+                INSERT INTO post_tags(post_id,tag_id)
+                  SELECT posts.id,tags.id FROM posts,tags
+                  WHERE posts.slug='retry-fixture' AND tags.slug IN ('notes','更新');
+            """)
         saved = request(settings_path, token, {**settings, "navigation_links": json.dumps(links[::-1])}, "PATCH")
         assert json.loads(saved["settings"]["navigation_links"]) == links[::-1]
         assert request("/api/navigation")["links"] == links[::-1]
-        try:
-            request(settings_path, token, {**settings, "navigation_links": '[{"label":"Bad","href":"javascript:alert(1)"}]'}, "PATCH")
-        except HTTPError as error:
-            assert error.code == 400
-        else:
-            raise AssertionError("Navigation accepted a non-HTTPS link")
+        for invalid_href in ("javascript:alert(1)", "//example.org/unsafe", "/categories/../admin", "/tags/%2fadmin", "/categories/%2e%2e", "/tags/%FF"):
+            try:
+                request(settings_path, token, {**settings, "navigation_links": json.dumps([{"label": "Bad", "href": invalid_href}])}, "PATCH")
+            except HTTPError as error:
+                assert error.code == 400
+            else:
+                raise AssertionError(f"Navigation accepted unsupported destination {invalid_href}")
         assert request("/api/navigation")["links"] == links[::-1]
         with sqlite3.connect(root / "data/vjblog.db") as db:
             db.execute("UPDATE pages SET is_private=1 WHERE slug='resources'")

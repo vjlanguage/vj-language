@@ -21,6 +21,7 @@ func field(key: string, value: string) -> JsonField {
 
 func response(status: int, fields: [JsonField]) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(JsonValue::Object(fields)),

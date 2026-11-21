@@ -11,6 +11,7 @@ import admin from "vjblog/src/api/adminReadRoutes"
 
 func response(status: int, body: string) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" },
             Header { name: "cache-control", value: "no-store" }],
@@ -26,8 +27,8 @@ func text(value: SqlValue) -> string {
 }
 
 async func listTemplates(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorize(database, config, request)
-    if checked.status != 200 { return checked; }
+    let checked = await auth.authorizePostWriter(database, config, request)
+    if checked.access.status != 200 { return checked.access; }
     let query = admin.adminListQuery(request.query)
     let search = SqlValue::String(query.search)
     return await admin.adminListPage(database, query,
@@ -66,8 +67,8 @@ async func saveTemplate(database: Database, config: LoginConfig, request: Reques
 }
 
 async func templateDetail(database: Database, config: LoginConfig, request: Request, id: string) -> Response {
-    let checked = await auth.authorize(database, config, request)
-    if checked.status != 200 { return checked; }
+    let checked = await auth.authorizePostWriter(database, config, request)
+    if checked.access.status != 200 { return checked.access; }
     let queried = await db.queryOrNull(database,
         "SELECT json_object('id',CAST(id AS TEXT),'name',name,'body_source',body_source) FROM markdown_templates WHERE id = ?", [SqlValue::String(id)])
     if queried == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"Template could not be loaded.\"}"); }

@@ -322,7 +322,10 @@ page_version="$(json_nested_field page updated_at)"
 code="$(request -H "Authorization: Bearer $access_token" -H 'Content-Type: application/json' \
     -X POST --data "{\"expected_updated_at\":\"$page_version\"}" "$BASE/api/v1/admin/pages/$page_id/trash")"
 assert_code "$code" 200 "admin page moves to Trash over the real listener"
-page_version="$(json_nested_field page updated_at)"
+code="$(request -H "Authorization: Bearer $access_token" \
+    "$BASE/api/v1/admin/pages?status=trash&q=live-route-page")"
+assert_code "$code" 200 "admin page Trash lists the current version"
+page_version="$(python3 -c 'import json, sys; print(next(item["updated_at"] for item in json.load(sys.stdin)["items"] if str(item["id"]) == sys.argv[1]))' "$page_id" < "$BODY")"
 [[ -n "$page_version" ]] || fail "trashed page did not return a version"
 code="$(request -H "Authorization: Bearer $access_token" -H 'Content-Type: application/json' \
     -X DELETE --data "{\"expected_updated_at\":\"$page_version\"}" "$BASE/api/v1/admin/pages/$page_id")"
@@ -366,6 +369,30 @@ code="$(request -H 'Content-Type: application/json' -X POST \
     --data "{\"refresh_token\":\"$replacement_refresh\"}" "$BASE/api/auth/logout")"
 assert_code "$code" 200 "logout over the real listener"
 assert_body '"ok":true' "logout returns the stable response"
+
+code="$(request -H 'Content-Type: application/json' -H 'X-VJBlog-Auth: browser' -H "Origin: $BASE" \
+    -X POST --data '{"username":"admin","password":"admin"}' "$BASE/api/auth/login")"
+assert_code "$code" 200 "same-origin browser login"
+browser_cookie="$(awk 'tolower($1) == "set-cookie:" { split($2, fields, ";"); print fields[1] }' "$HEADERS")"
+[[ "$browser_cookie" == vjblog_refresh=* ]] || fail "browser login did not issue a session cookie"
+
+for restore_attempt in 1 2; do
+    code="$(request -H 'Content-Type: application/json' -H 'X-VJBlog-Auth: browser' -H "Origin: $BASE" \
+        -H "Cookie: $browser_cookie" -X POST --data '{}' "$BASE/api/auth/restore")"
+    assert_code "$code" 200 "browser restore preserves the session on attempt $restore_attempt"
+    assert_body '"access_token":' "browser restore issues an access token"
+    assert_no_header 'Set-Cookie:' "browser restore leaves the existing cookie in place"
+done
+code="$(request -H 'Content-Type: application/json' -H 'X-VJBlog-Auth: browser' \
+    -H 'Origin: https://frontend.example.test' -H "Cookie: $browser_cookie" \
+    -X POST --data '{}' "$BASE/api/auth/restore")"
+assert_code "$code" 403 "browser restore rejects even an allowed cross-origin client"
+code="$(request -H 'Content-Type: application/json' -H 'X-VJBlog-Auth: browser' -H "Origin: $BASE" \
+    -H "Cookie: $browser_cookie" -X POST --data '{}' "$BASE/api/auth/logout")"
+assert_code "$code" 200 "browser logout succeeds"
+code="$(request -H 'Content-Type: application/json' -H 'X-VJBlog-Auth: browser' -H "Origin: $BASE" \
+    -H "Cookie: $browser_cookie" -X POST --data '{}' "$BASE/api/auth/restore")"
+assert_code "$code" 401 "browser restore rejects a signed-out session cookie"
 
 code="$(request -H 'X-Request-ID: jwt-live-missing-bearer' "$BASE/api/auth/session")"
 assert_code "$code" 401 "session without Bearer is rejected by the real listener"
@@ -417,6 +444,8 @@ if [[ -n "$VJBLOG_API_BINARY" ]]; then
         VJBLOG_PACKAGE_ROOT="$REPO_ROOT/vjblog" \
         VJBLOG_CORS_ORIGIN="https://frontend.example.test" \
         VJBLOG_JWT_ACTIVE_KID=security-gate \
+        VJBLOG_PUBLIC_ORIGIN="https://blog.example" \
+        VJBLOG_RATE_LIMIT_MAX_REQUESTS=8 \
         VJBLOG_JWT_PUBLIC_KEY_HEX="${production_keypair[0]}" \
         VJBLOG_JWT_PRIVATE_KEY_HEX="${production_keypair[1]}" \
         "$VJ_BIN" run "$VJBLOG_API_BINARY" --
@@ -426,13 +455,16 @@ else
         VJBLOG_PACKAGE_ROOT="$REPO_ROOT/vjblog" \
         VJBLOG_CORS_ORIGIN="https://frontend.example.test" \
         VJBLOG_JWT_ACTIVE_KID=security-gate \
+        VJBLOG_PUBLIC_ORIGIN="https://blog.example" \
+        VJBLOG_RATE_LIMIT_MAX_REQUESTS=8 \
         VJBLOG_JWT_PUBLIC_KEY_HEX="${production_keypair[0]}" \
         VJBLOG_JWT_PRIVATE_KEY_HEX="${production_keypair[1]}" \
         "$VJ_BIN" run "$APP"
 fi
 for _ in $(seq 1 480); do
-    if curl --silent --show-error --noproxy '*' --connect-timeout 1 --max-time 2 \
-        -H 'Host: localhost' -o "$BODY" -w '%{http_code}' "$BASE/health" | rg -q '^200$'; then
+    if health_status="$(curl --silent --show-error --noproxy '*' --connect-timeout 1 --max-time 2 \
+        -H 'Host: localhost' -o "$BODY" -w '%{http_code}' "$BASE/health")" &&
+        [[ "$health_status" == 200 ]]; then
         break
     fi
     if ! kill -0 "$SERVER_PID" 2>/dev/null; then
@@ -443,7 +475,19 @@ done
 code="$(request -H 'Host: blog.example' "$BASE/health")"
 assert_code "$code" 400 "production non-localhost HTTP is rejected by the real listener"
 assert_body '"error":"https_required"' "production non-localhost HTTP has a stable error"
+code="$(request -H 'Host: blog.example' -H 'X-Forwarded-Proto: https' "$BASE/health")"
+assert_code "$code" 200 "production accepts HTTPS forwarded by loopback for the configured public host"
+code="$(request -H 'Host: other.example' -H 'X-Forwarded-Proto: https' "$BASE/health")"
+assert_code "$code" 400 "production rejects HTTPS forwarding for a different host"
 code="$(request -H 'Host: localhost' "$BASE/health")"
 assert_code "$code" 200 "production localhost HTTP remains allowed by the real listener"
+for _ in $(seq 1 8); do
+    code="$(request -H 'Host: blog.example' -H 'X-Forwarded-Proto: https' -H 'X-Real-IP: 192.0.2.1' "$BASE/health")"
+    assert_code "$code" 200 "one proxied client can use its own request budget"
+done
+code="$(request -H 'Host: blog.example' -H 'X-Forwarded-Proto: https' -H 'X-Real-IP: 192.0.2.1' "$BASE/health")"
+assert_code "$code" 429 "the first proxied client exhausts its budget"
+code="$(request -H 'Host: blog.example' -H 'X-Forwarded-Proto: https' -H 'X-Real-IP: 192.0.2.2' "$BASE/health")"
+assert_code "$code" 200 "a second proxied client keeps an independent budget"
 
 echo "real HTTP JWT auth integration passed"

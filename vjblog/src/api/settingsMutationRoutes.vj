@@ -8,9 +8,7 @@ import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
 import auth from "vjblog/src/api/authLoginRoutes"
 import admin from "vjblog/src/api/adminReadRoutes"
 import strings from "std.string"
-import localStorage from "vjblog/src/services/localMediaStorage"
-import ossStorage from "vjblog/src/services/ossMediaStorage"
-import env from "std.env"
+import url from "std.url"
 
 func stringField(key: string, value: string) -> JsonField {
     return JsonField { key: key, value: JsonValue::String(value) }
@@ -22,6 +20,7 @@ func object(fields: [JsonField]) -> JsonValue {
 
 func response(status: int, value: JsonValue) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(value),
@@ -110,6 +109,29 @@ func authenticatedUser(checked: Response) -> JsonValue {
     return user
 }
 
+func navigationHrefAllowed(href: string) -> bool {
+    if strings.len(href) > 512 { return false; }
+    if strings.startsWith(href, "https://") {
+        if !strings.allAsciiIn(href, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/-._~%?#[]!$&'()*+,;=") {
+            return false
+        }
+        let authority = strings.split(strings.split(strings.split(strings.substring(href, 8, strings.len(href)), "/")[0], "?")[0], "#")[0]
+        return authority != "" && strings.allAsciiIn(authority, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
+    }
+    let segments = strings.split(href, "/")
+    if segments.length != 3 || segments[0] != "" { return false; }
+    let collection = segments[1]
+    if collection != "categories" && collection != "tags" && collection != "posts" && collection != "pages" { return false; }
+    let ascii = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+    if !strings.allAsciiIn(segments[2], ascii + "%") { return false; }
+    let slug = url.decodePathSegment(segments[2]) ?? ""
+    if slug == "" { return false; }
+    for character in strings.split(slug, "") {
+        if strings.byteLen(character) == 1 && !strings.allAsciiIn(character, ascii) { return false; }
+    }
+    return true
+}
+
 func navigationLinks(raw: string) -> string {
     match json.parseValue(raw) {
         JsonValue::Array(entries) => {
@@ -118,15 +140,7 @@ func navigationLinks(raw: string) -> string {
             for entry in entries {
                 let label = strings.trim(fieldText(entry, "label"))
                 let href = strings.trim(fieldText(entry, "href"))
-                if label == "" || strings.len(label) > 80 || strings.len(href) > 512 ||
-                    !strings.startsWith(href, "https://") ||
-                    !strings.allAsciiIn(href, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/-._~%?#[]!$&'()*+,;=") {
-                    return ""
-                }
-                let authority = strings.split(strings.split(strings.split(strings.substring(href, 8, strings.len(href)), "/")[0], "?")[0], "#")[0]
-                if authority == "" || !strings.allAsciiIn(authority, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") {
-                    return ""
-                }
+                if label == "" || strings.len(label) > 80 || !navigationHrefAllowed(href) { return ""; }
                 mut fields = [stringField("label", label), stringField("href", href)]
                 let disabled = fieldText(entry, "disabled")
                 if disabled != "" && disabled != "0" && disabled != "1" { return ""; }
@@ -216,11 +230,31 @@ async func patchSettings(database: Database, config: LoginConfig, request: Reque
     if hasHome { values.append(stringField("home_page_id", strings.fromInt(homeId))); }
     if hasField(body, "navigation_links") {
         let links = navigationLinks(fieldText(body, "navigation_links"))
-        if links == "" { return errorResponse(400, "validation_error", "Use up to 20 labeled HTTPS navigation links."); }
+        if links == "" { return errorResponse(400, "validation_error", "Use up to 20 labeled HTTPS links or site article, page, category, and tag paths."); }
         values.append(stringField("navigation_links", links))
     }
 
+    let guarded = hasField(body, "expected_settings_revision")
+    let version = integerOrInvalid(fieldText(body, "expected_settings_revision"))
+    if guarded && version < 0 {
+        return errorResponse(400, "validation_error", "Provide a valid settings revision.")
+    }
     let transaction: Transaction = await db.begin(database)
+    let advanced = await db.executeTransactionOrNull(transaction,
+        "INSERT INTO site_settings (key, value, updated_at) " +
+        "SELECT 'settings_revision', '1', CURRENT_TIMESTAMP " +
+        "WHERE ? = -1 OR ? = 0 OR EXISTS (SELECT 1 FROM site_settings WHERE key = 'settings_revision') " +
+        "ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(site_settings.value AS INTEGER) + 1 AS TEXT), updated_at = CURRENT_TIMESTAMP " +
+        "WHERE ? = -1 OR CAST(site_settings.value AS INTEGER) = ?",
+        [SqlValue::Integer(version), SqlValue::Integer(version), SqlValue::Integer(version), SqlValue::Integer(version)])
+    if advanced == null {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "Could not update the published settings revision.")
+    }
+    if (advanced ?? 0) == 0 {
+        await db.rollback(transaction)
+        return errorResponse(409, "settings_conflict", "Settings were published elsewhere. Load the latest settings before publishing.")
+    }
     for rawId in [logoId, faviconId, avatarId] {
         if rawId != "" && rawId != "0" {
             let rows = await db.queryTransactionOrNull(transaction, "SELECT id FROM media WHERE id = ?", [SqlValue::Integer(integerOrInvalid(rawId))])
@@ -235,7 +269,7 @@ async func patchSettings(database: Database, config: LoginConfig, request: Reque
         }
     }
     if homeId > 0 {
-        let pages = await db.queryTransactionOrNull(transaction, "SELECT id FROM pages WHERE id = ? AND status = 'published' AND is_private = 0", [SqlValue::Integer(homeId)])
+        let pages = await db.queryTransactionOrNull(transaction, "SELECT id FROM pages WHERE id = ? AND status = 'published' AND is_private = 0 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id)", [SqlValue::Integer(homeId)])
         if pages == null {
             await db.rollback(transaction)
             return errorResponse(500, "internal_error", "Homepage could not be validated.")
@@ -278,219 +312,8 @@ async func patchSettings(database: Database, config: LoginConfig, request: Reque
     return response(200, object([JsonField { key: "settings", value: await admin.settingsValue(database, profileId) }]))
 }
 
-struct MediaPluginSelection {
-    localEnabled: bool,
-    ossEnabled: bool,
-    defaultStorage: string,
-    ossUploadFolder: string,
-}
-
-export struct MediaStorageDestination {
-    provider: string,
-    uploadFolder: string,
-}
-
-func sqlFlag(value: SqlValue) -> bool {
-    match value {
-        SqlValue::Integer(integer) => { return integer == 1; }
-        _ => { return false; }
-    }
-}
-
-func flagInteger(enabled: bool) -> int {
-    if enabled { return 1; }
-    return 0
-}
-
-async func mediaPluginSelection(database: Database) -> MediaPluginSelection {
-    let rows = await db.queryOrNull(database, "SELECT local_enabled, oss_enabled, default_provider, oss_upload_prefix FROM media_plugin_settings WHERE id = 1", []) ?? [[]]
-    if rows.length == 0 {
-        return MediaPluginSelection { localEnabled: true, ossEnabled: false, defaultStorage: "local", ossUploadFolder: "" }
-    }
-    if rows[0].length == 4 {
-        let row = rows[0]
-        match row[2] {
-            SqlValue::String(provider) => {
-                match row[3] {
-                    SqlValue::String(folder) => {
-                        return MediaPluginSelection { localEnabled: sqlFlag(row[0]), ossEnabled: sqlFlag(row[1]), defaultStorage: provider, ossUploadFolder: folder }
-                    }
-                    _ => {}
-                }
-            }
-            _ => {}
-        }
-    }
-    return MediaPluginSelection { localEnabled: false, ossEnabled: false, defaultStorage: "", ossUploadFolder: "" }
-}
-
-export async func mediaStorageDestination(database: Database) -> MediaStorageDestination {
-    let selection = await mediaPluginSelection(database)
-    return MediaStorageDestination { provider: selection.defaultStorage, uploadFolder: selection.ossUploadFolder }
-}
-
-func boolField(key: string, value: bool) -> JsonField {
-    return JsonField { key: key, value: JsonValue::Bool(value) }
-}
-
-export async func wordpressImporterEnabled(database: Database) -> bool {
-    let rows = await db.queryOrNull(database,
-        "SELECT NOT EXISTS (SELECT 1 FROM site_settings WHERE key = 'wordpress_importer_enabled' AND value = '0')", []) ?? []
-    return rows.length == 1 && sqlFlag(rows[0][0])
-}
-
-func pluginDescriptor(id: string, name: string, capability: string, enabled: bool, ready: bool) -> [JsonField] {
-    return [stringField("id", id), stringField("name", name), stringField("capability", capability),
-        boolField("enabled", enabled), boolField("ready", ready)]
-}
-
-async func pluginResponse(database: Database, root: string, selection: MediaPluginSelection) -> Response {
-    let localReady = await localStorage.ready(root)
-    let importerEnabled = await wordpressImporterEnabled(database)
-    let local = object(pluginDescriptor("local", "Local filesystem", "media-storage", selection.localEnabled, localReady))
-    mut ossFields = pluginDescriptor("oss", "Alibaba Cloud OSS", "media-storage", selection.ossEnabled, ossStorage.configured())
-    ossFields.append(JsonField { key: "configuration", value: object([
-        stringField("region", strings.trim(env.get("VJBLOG_OSS_REGION"))),
-        stringField("endpoint", strings.trim(env.get("VJBLOG_OSS_ENDPOINT"))),
-        stringField("bucket", strings.trim(env.get("VJBLOG_OSS_BUCKET"))),
-        stringField("prefix", strings.trim(env.get("VJBLOG_OSS_PREFIX"))),
-        stringField("upload_folder", selection.ossUploadFolder),
-    ]) })
-    let importer = object(pluginDescriptor("wordpress-importer", "WordPress importer", "content-import", importerEnabled, true))
-    return response(200, object([
-        stringField("contract_version", "1"),
-        stringField("default_media_storage", selection.defaultStorage),
-        JsonField { key: "items", value: JsonValue::Array([local, object(ossFields), importer]) },
-    ]))
-}
-
-async func pluginAccess(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authenticate(database, config, request)
-    if checked.status != 200 { return checked; }
-    if fieldText(authenticatedUser(checked), "role") != "admin" {
-        return errorResponse(403, "forbidden", "Only admin users can manage plugins.")
-    }
-    return checked
-}
-
-async func listPlugins(database: Database, root: string, config: LoginConfig, request: Request) -> Response {
-    let checked = await pluginAccess(database, config, request)
-    if checked.status != 200 { return checked; }
-    let selection = await mediaPluginSelection(database)
-    if selection.defaultStorage == "" { return errorResponse(500, "internal_error", "Could not read the media plugin settings."); }
-    return await pluginResponse(database, root, selection)
-}
-
-// Missing fields and fields with an invalid type are represented separately.
-func pluginFlag(value: JsonValue, key: string, fallback: int) -> int {
-    match value {
-        JsonValue::Object(fields) => {
-            for field in fields {
-                if field.key == key {
-                    match field.value {
-                        JsonValue::Bool(enabled) => { if enabled { return 1; } return 0; }
-                        _ => { return -1; }
-                    }
-                }
-            }
-        }
-        _ => { return -1; }
-    }
-    return fallback
-}
-
-func requestedUploadFolder(body: JsonValue, current: string) -> string {
-    match body {
-        JsonValue::Object(fields) => {
-            for entry in fields {
-                if entry.key == "oss_upload_prefix" {
-                    match entry.value {
-                        JsonValue::String(folder) => { return folder; }
-                        _ => { return "/"; }
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
-    return current
-}
-
-async func patchPlugins(database: Database, root: string, config: LoginConfig, request: Request) -> Response {
-    let checked = await pluginAccess(database, config, request)
-    if checked.status != 200 { return checked; }
-    if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
-    let body = json.parseValue(request.body)
-    let current = await mediaPluginSelection(database)
-    if current.defaultStorage == "" { return errorResponse(500, "internal_error", "Could not read the media plugin settings."); }
-    let provider = fieldText(body, "default_media_storage")
-    let requestedLocal = pluginFlag(body, "local_enabled", 2)
-    let ossEnabled = pluginFlag(body, "oss_enabled", -1)
-    let localEnabled = requestedLocal == 1 || (requestedLocal == 2 && current.localEnabled)
-    let folder = requestedUploadFolder(body, current.ossUploadFolder)
-    if strings.byteLen(folder) > 64 || (folder != "" && !strings.allAsciiIn(folder, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")) {
-        return errorResponse(400, "invalid_upload_folder", "Use at most 64 letters, numbers, underscores, or hyphens for the OSS upload folder.")
-    }
-    if requestedLocal < 0 || ossEnabled < 0 || (provider != "local" && provider != "oss") {
-        return errorResponse(400, "invalid_request", "Supply an OSS enabled flag and a valid default media provider.")
-    }
-    if (provider == "local" && !localEnabled) || (provider == "oss" && ossEnabled == 0) {
-        return errorResponse(409, "default_provider_disabled", "The default media provider must remain enabled.")
-    }
-    if provider == "local" && !await localStorage.ready(root) {
-        return errorResponse(503, "storage_unavailable", "The local uploads directory is unavailable.")
-    }
-    if ossEnabled == 1 && (!current.ossEnabled || (provider == "oss" && current.defaultStorage != "oss")) {
-        if !ossStorage.configured() {
-            return errorResponse(503, "storage_unavailable", "Configure Alibaba Cloud OSS on the server before enabling it.")
-        }
-        if !await ossStorage.ready(root) {
-            return errorResponse(503, "storage_unavailable", "The OSS connection test failed. Review the adapter configuration and permissions.")
-        }
-    }
-    let saved = await db.executeOrNull(database,
-        "INSERT INTO media_plugin_settings (id, local_enabled, oss_enabled, default_provider, oss_upload_prefix) VALUES (1, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET local_enabled = excluded.local_enabled, oss_enabled = excluded.oss_enabled, default_provider = excluded.default_provider, oss_upload_prefix = excluded.oss_upload_prefix WHERE local_enabled = ? AND oss_enabled = ? AND default_provider = ? AND oss_upload_prefix = ?",
-        [SqlValue::Integer(flagInteger(localEnabled)), SqlValue::Integer(ossEnabled), SqlValue::String(provider), SqlValue::String(folder),
-         SqlValue::Integer(flagInteger(current.localEnabled)), SqlValue::Integer(flagInteger(current.ossEnabled)), SqlValue::String(current.defaultStorage), SqlValue::String(current.ossUploadFolder)])
-    let affected = saved ?? -1
-    if affected < 0 { return errorResponse(500, "internal_error", "Could not save the media plugin settings."); }
-    if affected == 0 { return errorResponse(409, "plugin_settings_changed", "Plugin settings changed while saving. Refresh and try again."); }
-    return await pluginResponse(database, root, MediaPluginSelection { localEnabled: localEnabled, ossEnabled: ossEnabled == 1, defaultStorage: provider, ossUploadFolder: folder })
-}
-
-async func getWordPressImporter(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorize(database, config, request)
-    if checked.status != 200 { return checked; }
-    return response(200, object([boolField("enabled", await wordpressImporterEnabled(database))]))
-}
-
-async func patchWordPressImporter(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await pluginAccess(database, config, request)
-    if checked.status != 200 { return checked; }
-    let enabled = pluginFlag(json.parseValue(request.body), "enabled", -1)
-    if enabled < 0 { return errorResponse(400, "invalid_request", "Provide an enabled boolean."); }
-    let saved = await db.executeOrNull(database,
-        "INSERT INTO site_settings (key, value) VALUES ('wordpress_importer_enabled', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP",
-        [SqlValue::String(strings.fromInt(enabled))])
-    if saved == null { return errorResponse(500, "internal_error", "Could not save the WordPress importer settings."); }
-    return response(200, object([boolField("enabled", enabled == 1)]))
-}
-
-async func testOssPlugin(database: Database, root: string, config: LoginConfig, request: Request) -> Response {
-    let checked = await pluginAccess(database, config, request)
-    if checked.status != 200 { return checked; }
-    if !ossStorage.configured() { return errorResponse(503, "storage_unavailable", "Configure Alibaba Cloud OSS on the server before testing it."); }
-    if !await ossStorage.ready(root) { return errorResponse(503, "storage_unavailable", "The OSS connection test failed. Review the adapter configuration and permissions."); }
-    return response(200, object([boolField("ok", true)]))
-}
-
-export func settingsMutationRoutes(database: Database, root: string, config: LoginConfig) -> [Route] {
+export func settingsMutationRoutes(database: Database, config: LoginConfig) -> [Route] {
     return [
         Route { method: "PATCH", pattern: "/api/v1/admin/settings", handler: (request: Request, _parameters: [PathParameter]) => patchSettings(database, config, request) },
-        Route { method: "GET", pattern: "/api/v1/admin/plugins", handler: (request: Request, _parameters: [PathParameter]) => listPlugins(database, root, config, request) },
-        Route { method: "PATCH", pattern: "/api/v1/admin/plugins", handler: (request: Request, _parameters: [PathParameter]) => patchPlugins(database, root, config, request) },
-        Route { method: "GET", pattern: "/api/v1/admin/plugins/wordpress-importer", handler: (request: Request, _parameters: [PathParameter]) => getWordPressImporter(database, config, request) },
-        Route { method: "PATCH", pattern: "/api/v1/admin/plugins/wordpress-importer", handler: (request: Request, _parameters: [PathParameter]) => patchWordPressImporter(database, config, request) },
-        Route { method: "POST", pattern: "/api/v1/admin/plugins/oss/test", handler: (request: Request, _parameters: [PathParameter]) => testOssPlugin(database, root, config, request) },
     ]
 }

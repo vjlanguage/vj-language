@@ -93,12 +93,11 @@ func countSubstring(value: string, needle: string) -> int {
 func replaceFlatParagraphBreaks(html: string) -> string {
     mut parts: [string] = []
     mut cursor = 0
-    while cursor < strings.len(html) {
+    mut copied = 0
+    let end = strings.len(html)
+    while cursor < end {
         let start = strings.indexOfFrom(html, "<p>", cursor)
-        if start < 0 {
-            parts.append(strings.substring(html, cursor, strings.len(html)))
-            break
-        }
+        if start < 0 { break; }
         let contentStart = start + 3
         let closing = strings.indexOfFrom(html, "</p>", contentStart)
         if closing < 0 {
@@ -106,19 +105,17 @@ func replaceFlatParagraphBreaks(html: string) -> string {
             // defensive fallback for a malformed renderer result.
             return html
         }
-        parts.append(strings.substring(html, cursor, contentStart))
-        let paragraph = strings.substring(html, contentStart, closing)
-        // The renderer commonly produces single-line paragraphs. Avoid a
-        // second allocation/search when there is no newline to rewrite; the
-        // generic path remains the fallback for every other shape.
-        if strings.contains(paragraph, "\n") {
+        let newline = strings.indexOfFrom(html, "\n", contentStart)
+        if newline >= 0 && newline < closing {
+            parts.append(strings.substring(html, copied, contentStart))
+            let paragraph = strings.substring(html, contentStart, closing)
             parts.append(strings.replace(paragraph, "\n", "<br>\n"))
-        } else {
-            parts.append(paragraph)
+            copied = closing
         }
-        parts.append("</p>")
         cursor = closing + 4
     }
+    if parts.length == 0 { return html; }
+    parts.append(strings.substring(html, copied, end))
     return strings.concatParts(parts)
 }
 
@@ -176,33 +173,25 @@ func collapseTagWhitespace(html: string) -> string {
     if !strings.contains(html, ">\n") { return html; }
     mut parts: [string] = []
     mut cursor = 0
-    while cursor < strings.len(html) {
+    mut copied = 0
+    let end = strings.len(html)
+    while cursor < end {
         let index = strings.indexOfFrom(html, ">\n", cursor)
-        if index < 0 {
-            parts.append(strings.substring(html, cursor, strings.len(html)))
-            break
-        }
+        if index < 0 { break; }
         let afterNewline = index + 1
         let nextTag = strings.indexOfFrom(html, "<", afterNewline)
-        if nextTag < 0 {
-            parts.append(strings.substring(html, cursor, strings.len(html)))
-            break
-        }
+        if nextTag < 0 { break; }
         let gap = strings.substring(html, afterNewline, nextTag)
-        // The gap is already known to contain a newline at its left edge.
-        // Remove those newline scalars in one runtime operation instead of
-        // allocating a substring for every scalar in the hot renderer path.
-        // Preserve the old empty-gap behavior: `>\n<` is not collapsed.
-        let onlyNewlines = strings.len(gap) > 0 && strings.len(strings.replace(gap, "\n", "")) == 0
-        if onlyNewlines {
-            parts.append(strings.substring(html, cursor, index + 1))
-            parts.append(strings.substring(html, nextTag, nextTag + 1))
+        if gap != "" && strings.allAsciiIn(gap, "\n") {
+            parts.append(strings.substring(html, copied, afterNewline))
+            copied = nextTag
             cursor = nextTag + 1
         } else {
-            parts.append(strings.substring(html, cursor, afterNewline))
             cursor = afterNewline
         }
     }
+    if parts.length == 0 { return html; }
+    parts.append(strings.substring(html, copied, end))
     return strings.concatParts(parts)
 }
 
@@ -250,24 +239,28 @@ func normalizeTaskLists(html: string) -> string {
 
 func slugifyHeading(value: string) -> string {
     let lower = strings.toLower(strings.trim(value))
+    if lower == "" { return "section"; }
+    let ascii = "abcdefghijklmnopqrstuvwxyz0123456789"
+    if strings.allAsciiIn(lower, "abcdefghijklmnopqrstuvwxyz0123456789 ") && !strings.contains(lower, "  ") {
+        if strings.contains(lower, " ") { return strings.replace(lower, " ", "-"); }
+        return lower
+    }
     let characters = strings.split(lower, "")
     mut parts: [string] = []
-    mut lastWasHyphen = false
+    mut pendingSeparator = false
     mut index = 0
     while index < characters.length {
         let character = characters[index]
-        if strings.indexOf("abcdefghijklmnopqrstuvwxyz0123456789", character) >= 0 {
+        if strings.indexOf(ascii, character) >= 0 {
+            if pendingSeparator { parts.append("-"); pendingSeparator = false; }
             parts.append(character)
-            lastWasHyphen = false
         } else if character == " " || character == "-" || character == "_" {
-            if parts.length > 0 && !lastWasHyphen { parts.append("-"); lastWasHyphen = true; }
+            pendingSeparator = parts.length > 0
         }
         index = index + 1
     }
-    mut slug = strings.concatParts(parts)
-    while strings.endsWith(slug, "-") { slug = strings.substring(slug, 0, strings.len(slug) - 1); }
-    if slug == "" { return "section"; }
-    return slug
+    if parts.length == 0 { return "section"; }
+    return strings.concatParts(parts)
 }
 
 func rewriteHeadings(html: string) -> string {
@@ -326,6 +319,10 @@ func escapeHtml(value: string) -> string {
     escaped = strings.replace(escaped, ">", "&gt;")
     escaped = strings.replace(escaped, "\"", "&quot;")
     return strings.replace(escaped, "'", "&#39;")
+}
+
+export func hasPrivateAttachmentReference(html: string) -> bool {
+    return strings.contains(html, "src=\"/media/private/") || strings.contains(html, "href=\"/media/private/")
 }
 
 func mediaKind(url: string) -> string {
@@ -455,6 +452,37 @@ func trimTrailingNewlines(value: string) -> string {
     return strings.substring(value, 0, end)
 }
 
+func renderPageBreaks(html: string) -> string {
+    let marker = "<p>[[page-break]]</p>"
+    if !strings.contains(html, marker) { return html; }
+    mut parts: [string] = []
+    mut depth = 0
+    mut cursor = 0
+    mut copied = 0
+    while cursor < strings.len(html) {
+        let start = strings.indexOfFrom(html, "<", cursor)
+        if start < 0 { break; }
+        if depth == 0 && start + strings.len(marker) <= strings.len(html) && strings.substring(html, start, start + strings.len(marker)) == marker {
+            parts.append(strings.substring(html, copied, start))
+            parts.append("<hr data-page-break=\"true\">")
+            cursor = start + strings.len(marker)
+            copied = cursor
+            continue
+        }
+        let tag = scanTag(html, start)
+        cursor = start + 1
+        if tag.found {
+            cursor = tag.end
+            if tag.closing { depth = depth - 1; }
+            else if tag.name != "img" && tag.name != "br" && tag.name != "hr" && tag.name != "input" {
+                depth = depth + 1
+            }
+        }
+    }
+    parts.append(strings.substring(html, copied, strings.len(html)))
+    return strings.concatParts(parts)
+}
+
 /// Render VJBlog Markdown semantics on top of the replacement Markdown owner.
 export func renderBodyHtml(source: string) -> string {
     let prepared = prepareBlockquoteBreaks(normalizeSource(source))
@@ -467,6 +495,7 @@ export func renderBodyHtml(source: string) -> string {
     }
     if strings.contains(html, "<br />") { html = strings.replace(html, "<br />", "<br>") }
     if strings.contains(html, "<hr />") { html = strings.replace(html, "<hr />", "<hr>") }
+    html = renderPageBreaks(html)
     html = replaceParagraphBreaks(html)
     if strings.contains(html, "<li><p>") { html = strings.replace(html, "<li><p>", "<li>") }
     if strings.contains(html, "</p></li>") { html = strings.replace(html, "</p></li>", "</li>") }

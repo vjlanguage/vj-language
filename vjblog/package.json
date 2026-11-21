@@ -7,7 +7,7 @@
     "build:api": "node scripts/build-api.mjs",
     "migrate": "node scripts/migrate-api.mjs",
     "start": "node scripts/start-api.mjs",
-    "start:oss-worker": "node scripts/oss-media-worker.mjs",
+    "check:oss-image-styles": "node scripts/check-oss-image-styles.mjs",
     "verify:artifacts": "node scripts/artifact-manifest.mjs"
   },
   "license": "Apache-2.0",
@@ -15,6 +15,7 @@
   "publishConfig": { "access": "public" },
   "files": [
     ".env.example",
+    "npm-shrinkwrap.json",
     "api.vj",
     "migrate.vj",
     "worker.vj",

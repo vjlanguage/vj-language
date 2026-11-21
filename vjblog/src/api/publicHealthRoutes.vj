@@ -91,6 +91,7 @@ async func healthResponse(database: Database, paths: HealthPaths, environment: s
         JsonField { key: "site_title_present", value: JsonValue::Bool(siteTitleCount > 0) },
     ])
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: httpStatus,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(JsonValue::Object([

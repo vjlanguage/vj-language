@@ -36,16 +36,13 @@ used. The migration entrypoint creates:
 - `media/uploads/`
 - `media/derived/`
 
-Keep this state outside the source checkout in production. Runtime databases,
-uploads, derived media, environment files, `node_modules`, and client build
-output are excluded from release artifacts.
+Keep this state outside the source checkout and release directory in production.
+The Linux deployment bundle contains `runtime/bin/vj-run`, checked programs under
+`.vjbuild/`, and prebuilt React assets under `client/dist/`.
 
-The target-specific application release package also contains `runtime/`, a
-relocatable VJ release bundle with `bin/vj`, compiler tools, `lib/`,
-`libexec/vj-linker/`, `stdlib/`, and `vendor/<target>/`. When no external
-`VJ_BIN` or `VJ_ARTIFACT_ROOT` is supplied, `npm run build:api` uses only this
-package-local runtime. A source checkout without a staged `runtime/` is not a
-clean-machine application release package.
+For source builds, set `VJ_BIN` or `VJ_ARTIFACT_ROOT` to a matching compiler
+artifact. The npm development scripts can also use `runtime/bin/vj` from a
+staged source package.
 
 ## Local development
 
@@ -58,8 +55,8 @@ make vjblog-dev
 
 This starts the API on `http://127.0.0.1:3101`, a scheduled publish worker, and the Vite client on
 `http://127.0.0.1:5173`. Open `/admin/login` on the Vite origin. Vite reloads
-frontend changes and serves uploads from the development data root, which
-defaults to `.tmp/vjblog-dev`. The launcher provisions a new development
+frontend changes and proxies media requests to VJBlog. The development data
+root defaults to `.tmp/vjblog-dev`. The launcher provisions a new development
 database on first run. A fresh local database uses the development login
 `admin` / `admin`. Restart `make vjblog-dev` after changing VJ API source.
 Override `VJBLOG_PORT`, `VJBLOG_CLIENT_PORT`,
@@ -67,7 +64,7 @@ Override `VJBLOG_PORT`, `VJBLOG_CLIENT_PORT`,
 
 Open `/admin/plugins` to manage the local and Alibaba Cloud OSS storage
 providers. With [OSS configured](OPERATIONS.md#media-storage-plugins),
-the development launcher starts the storage adapter alongside the VJ API.
+VJBlog signs and performs object operations through its HTTPS runtime.
 
 `vjblog-native-full` starts the checked `.vjbuild/api` package through the
 runtime's ordinary `vj run` product path and starts the React Vite client beside
@@ -124,33 +121,13 @@ tokens in its Worker. See the [authentication contract](API_CONTRACT.md#authenti
 
 ## Production configuration
 
-Production requires explicit EdDSA JWT keys and a bcrypt administrator password hash.
-Generate the hash before migration, for example with Apache `htpasswd`:
+Install the Linux deployment bundle for the server architecture, with its
+matching VJ runtime and checked programs and prebuilt React assets. Follow the included deployment guide for configuration, systemd,
+reverse proxy setup, upgrades, and rollback. The [operations runbook](OPERATIONS.md)
+documents environment variables and service behavior.
 
-```bash
-htpasswd -nbBC 12 release-admin 'replace-with-a-long-secret' | cut -d: -f2
-```
-
-Use the resulting hash in the migration environment:
-
-```bash
-VJ_ENV=production \
-VJBLOG_ROOT=/srv/vjblog \
-VJBLOG_JWT_ALGORITHM=EdDSA \
-VJBLOG_JWT_ACTIVE_KID=release-2026-01 \
-VJBLOG_JWT_ISSUER=https://blog.example.com \
-VJBLOG_JWT_AUDIENCE=vjblog-api \
-VJBLOG_JWT_PRIVATE_KEY_HEX='<128-hex-character-private-key>' \
-VJBLOG_JWT_PUBLIC_KEY_HEX='<64-hex-character-public-key>' \
-VJBLOG_JWT_ALLOW_EPHEMERAL=false \
-VJBLOG_ADMIN_USERNAME=release-admin \
-VJBLOG_ADMIN_PASSWORD_HASH='<bcrypt-hash-from-htpasswd>' \
-npm run migrate
-
-VJ_ENV=production \
-VJBLOG_ROOT=/srv/vjblog \
-npm start
-```
+Keep the EdDSA JWT keys in the deployment secret manager. Supply a bcrypt
+administrator password hash when provisioning a new database.
 
 For a separate frontend origin, set `VITE_API_BASE_URL` at client build time
 and configure the exact frontend origin in `VJBLOG_CORS_ORIGIN`. Production

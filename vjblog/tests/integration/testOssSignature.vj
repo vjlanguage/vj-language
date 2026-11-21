@@ -1,0 +1,27 @@
+import { Header } from "std.http"
+import { QueryParameter } from "std.url"
+import { Credentials } from "vjblog/src/services/ossSignature"
+import oss from "vjblog/src/services/ossSignature"
+
+func main() -> int {
+    let credentials = Credentials { accessKeyId: "test-key", secret: "test-secret", securityToken: "test-token" }
+    let date = "20250320T083322Z"
+    let region = "cn-hangzhou"
+    let resource = oss.objectPath("example-bucket/folder/a b.png")
+    if resource != "/example-bucket/folder/a%20b.png" { return 1; }
+    let headers = oss.authorize(credentials, region, date, "PUT", resource, "", [
+        Header { name: "Content-Type", value: "image/png" },
+    ])
+    let authorization = "OSS4-HMAC-SHA256 Credential=test-key/20250320/cn-hangzhou/oss/aliyun_v4_request," +
+        "Signature=efc2823204c706d2a28d504caa99e9ce27380b0e22028f85e1220beca574f41e"
+    if headers[headers.length - 1].value != authorization { return 2; }
+    let signedQuery = oss.presign(credentials, region, date, "GET", resource, [
+        QueryParameter { name: "x-oss-process", value: "style/vjblog-cover-1280" },
+    ], 300)
+    let expected = "x-oss-credential=test-key%2F20250320%2Fcn-hangzhou%2Foss%2Faliyun_v4_request" +
+        "&x-oss-date=20250320T083322Z&x-oss-expires=300&x-oss-process=style%2Fvjblog-cover-1280" +
+        "&x-oss-security-token=test-token&x-oss-signature-version=OSS4-HMAC-SHA256" +
+        "&x-oss-signature=d9ebb92d46dd752772a3a6ea1b8777e46faf3a430afed0e676d1a44bbb8e86d0"
+    if signedQuery != expected { return 3; }
+    return 0
+}

@@ -14,7 +14,6 @@ import blogMarkdown from "vjblog/src/services/replacementMarkdown"
 const DATABASE_FAILURE_MARKER: string = "__VJ_POST_MUTATION_DATABASE_FAILURE__"
 const MAX_SAFE_INTEGER: int = 9007199254740991
 const INVALID_POST_BODY: string = "__VJ_INVALID_POST_BODY__"
-const FULL_ASSOCIATION_PLACEHOLDERS: string = "(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?)";
 struct PostForm {
     title: string,
     slug: string,
@@ -29,8 +28,8 @@ struct PostForm {
     acceptingComments: string,
     privacy: string,
     stateError: string,
-    categoryIds: [string],
-    tagIds: [string],
+    categoryIds: [JsonValue],
+    tagIds: [JsonValue],
 }
 
 func jsonString(key: string, value: string) -> JsonField {
@@ -44,6 +43,7 @@ func nonnegative(value: int) -> int {
 
 func response(status: int, value: JsonValue) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(value),
@@ -174,8 +174,8 @@ func excerptFromBody(source: string) -> string {
     return strings.trim(output)
 }
 
-func associationIds(value: JsonValue, key: string) -> [string] {
-    mut output: [string] = []
+func associationIds(value: JsonValue, key: string) -> [JsonValue] {
+    mut output: [JsonValue] = []
     match value {
         JsonValue::Object(fields) => {
             for field in fields {
@@ -189,7 +189,7 @@ func associationIds(value: JsonValue, key: string) -> [string] {
                                     _ => { normalized = strings.trim(json.stringifyValue(item)); }
                                 }
                                 if normalized != "" {
-                                    output.append(normalized)
+                                    output.append(JsonValue::String(normalized))
                                 }
                             }
                         }
@@ -273,53 +273,25 @@ func object(value: JsonValue) -> bool {
     }
 }
 
-struct PostWriteStep {
-    sql: string,
-    parameters: [SqlValue],
-}
-
-func associationSteps(table: string, column: string, postId: int, values: [string]) -> [PostWriteStep] {
-    mut steps: [PostWriteStep] = [PostWriteStep {
-        sql: "DELETE FROM " + table + " WHERE post_id = ?",
-        parameters: [SqlValue::Integer(postId)],
-    }]
-    mut parameters: [SqlValue] = []
-    mut pending = 0
-    for rawId in values {
-        if rawId == "" { continue; }
-        parameters.append(SqlValue::Integer(postId))
-        parameters.append(SqlValue::String(rawId))
-        pending = pending + 1
-        if pending == 499 {
-            steps.append(PostWriteStep {
-                sql: "INSERT OR IGNORE INTO " + table + " (post_id, " + column + ") VALUES " + FULL_ASSOCIATION_PLACEHOLDERS,
-                parameters: parameters,
-            })
-            parameters = []
-            pending = 0
-        }
+async func replaceAssociations(transaction: Transaction, postId: int, values: [JsonValue], categories: bool) -> bool {
+    let key = SqlValue::Integer(postId)
+    if values.length == 0 {
+        mut deleteAll = "DELETE FROM post_tags WHERE post_id = ?"
+        if categories { deleteAll = "DELETE FROM post_categories WHERE post_id = ?" }
+        let deleted = await db.executeTransactionOrNull(transaction, deleteAll, [key])
+        return deleted != null
     }
-    if pending > 0 {
-        mut placeholders = ""
-        mut placeholderIndex = 0
-        while placeholderIndex < pending {
-            if placeholders != "" { placeholders = strings.concat(placeholders, ","); }
-            placeholders = strings.concat(placeholders, "(?, ?)")
-            placeholderIndex = placeholderIndex + 1
-        }
-        steps.append(PostWriteStep {
-            sql: "INSERT OR IGNORE INTO " + table + " (post_id, " + column + ") VALUES " + placeholders,
-            parameters: parameters,
-        })
+    let encoded = SqlValue::String(json.stringifyValue(JsonValue::Array(values)))
+    mut deleteMissing = "DELETE FROM post_tags WHERE post_id = ? AND NOT EXISTS (SELECT 1 FROM json_each(?) AS desired WHERE post_tags.tag_id = desired.value)"
+    mut insertNew = "INSERT OR IGNORE INTO post_tags (post_id, tag_id) SELECT ?, value FROM json_each(?)"
+    if categories {
+        deleteMissing = "DELETE FROM post_categories WHERE post_id = ? AND NOT EXISTS (SELECT 1 FROM json_each(?) AS desired WHERE post_categories.category_id = desired.value)"
+        insertNew = "INSERT OR IGNORE INTO post_categories (post_id, category_id) SELECT ?, value FROM json_each(?)"
     }
-    return steps
-}
-
-async func replaceAssociations(transaction: Transaction, table: string, column: string, postId: int, values: [string]) -> bool {
-    for step in associationSteps(table, column, postId, values) {
-        if await db.executeTransactionOrNull(transaction, step.sql, step.parameters) == null { return false; }
-    }
-    return true
+    let deleted = await db.executeTransactionOrNull(transaction, deleteMissing, [key, encoded])
+    if deleted == null { return false; }
+    let inserted = await db.executeTransactionOrNull(transaction, insertNew, [key, encoded])
+    return inserted != null
 }
 
 const POST_REVISION_SQL: string = "INSERT INTO post_revisions (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv, editor_user_id, editor_username, editor_display_name, previous_status) SELECT p.id, p.title, p.slug, p.excerpt, p.body_source, p.body_html, p.status, COALESCE(p.cover_media_id, 0), p.seo_title, p.seo_description, COALESCE(p.published_at, ''), COALESCE((SELECT group_concat(category_id) FROM post_categories WHERE post_id = p.id), ''), COALESCE((SELECT group_concat(tag_id) FROM post_tags WHERE post_id = p.id), ''), u.id, u.username, u.display_name, COALESCE(?, p.status) FROM posts p JOIN users u ON u.id = ? WHERE p.id = ?"
@@ -389,6 +361,9 @@ async func createPost(database: Database, config: LoginConfig, request: Request)
     mut publishedValue = SqlValue::Null
     if value.publishedAt != "" { publishedValue = SqlValue::String(value.publishedAt); }
     let bodyHtml = blogMarkdown.renderBodyHtml(value.bodySource)
+    if value.privacy != "1" && (value.status == "published" || value.status == "scheduled") && blogMarkdown.hasPrivateAttachmentReference(bodyHtml) {
+        return errorResponse(409, "private_attachment_reference", "Remove private attachment links before publishing publicly.")
+    }
     let transaction: Transaction = await db.begin(database)
     let inserted = await db.queryTransactionOrNull(transaction,
         "INSERT INTO posts (title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, author_id, is_private, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), 0), CURRENT_TIMESTAMP) RETURNING id, slug, status, updated_at",
@@ -407,14 +382,14 @@ async func createPost(database: Database, config: LoginConfig, request: Request)
         _ => { await db.rollback(transaction); return errorResponse(500, "internal_error", "The post could not be created."); }
     }
     let discussion = await db.executeTransactionOrNull(transaction,
-        "INSERT INTO post_discussion(post_id) SELECT ? WHERE ? = '1' OR (? = '' AND EXISTS (SELECT 1 FROM site_settings WHERE key = 'default_accepting_comments' AND value = '1'))",
+        "INSERT INTO post_discussion(post_id) SELECT ? WHERE ? = '1' OR (? = '' AND COALESCE((SELECT value FROM site_settings WHERE key = 'default_accepting_comments'), '1') = '1')",
         [SqlValue::Integer(postId), SqlValue::String(value.acceptingComments), SqlValue::String(value.acceptingComments)])
     if discussion == null {
         await db.rollback(transaction)
         return errorResponse(500, "internal_error", "The post discussion could not be initialized.")
     }
-    let categoryOk = await replaceAssociations(transaction, "post_categories", "category_id", postId, value.categoryIds)
-    let tagOk = await replaceAssociations(transaction, "post_tags", "tag_id", postId, value.tagIds)
+    let categoryOk = await replaceAssociations(transaction, postId, value.categoryIds, true)
+    let tagOk = await replaceAssociations(transaction, postId, value.tagIds, false)
     if !categoryOk || !tagOk {
         await db.rollback(transaction)
         return errorResponse(500, "internal_error", "The post could not be created.")
@@ -512,11 +487,16 @@ async func savePostEdit(database: Database, postId: int, value: PostForm, editor
         updateParameters.append(owner)
     }
     let transaction: Transaction = await db.begin(database)
-    let prior = await db.queryTransactionOrNull(transaction, "SELECT status FROM posts WHERE id = ?", [SqlValue::Integer(postId)])
+    let prior = await db.queryTransactionOrNull(transaction, "SELECT status, is_private FROM posts WHERE id = ?", [SqlValue::Integer(postId)])
     if (prior ?? []).length != 1 {
         await db.rollback(transaction)
         if prior == null { return errorResponse(500, "internal_error", "The post could not be loaded for editing."); }
         return errorResponse(409, "content_conflict", "The post could not be loaded for editing.")
+    }
+    if value.privacy != "1" && (value.privacy != "" || text((prior ?? [])[0][1]) != "1") &&
+        (value.status == "published" || value.status == "scheduled") && blogMarkdown.hasPrivateAttachmentReference(bodyHtml) {
+        await db.rollback(transaction)
+        return errorResponse(409, "private_attachment_reference", "Remove private attachment links before publishing publicly.")
     }
     let updated = await db.queryTransactionOrNull(transaction,
         statement + " RETURNING id, slug, status, updated_at", updateParameters)
@@ -536,8 +516,8 @@ async func savePostEdit(database: Database, postId: int, value: PostForm, editor
             return errorResponse(500, "internal_error", "Discussion settings could not be saved.")
         }
     }
-    let categoryOk = await replaceAssociations(transaction, "post_categories", "category_id", postId, value.categoryIds)
-    let tagOk = await replaceAssociations(transaction, "post_tags", "tag_id", postId, value.tagIds)
+    let categoryOk = await replaceAssociations(transaction, postId, value.categoryIds, true)
+    let tagOk = await replaceAssociations(transaction, postId, value.tagIds, false)
     if !categoryOk || !tagOk {
         await db.rollback(transaction)
         return errorResponse(500, "internal_error", "The post could not be updated.")

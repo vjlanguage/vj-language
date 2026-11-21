@@ -1,4 +1,5 @@
 import db from "std.db"
+import strings from "std.string"
 import { Database, SqlValue } from "std.db"
 import { Header, Request, Response } from "std.http"
 import json from "std.json"
@@ -13,6 +14,7 @@ func field(key: string, value: string) -> JsonField {
 
 func response(status: int, fields: [JsonField]) -> Response {
     return Response {
+        filePath: "", removeFileAfterOpen: false,
         status: status,
         headers: [
             Header { name: "content-type", value: "application/json; charset=utf-8" },
@@ -21,16 +23,16 @@ func response(status: int, fields: [JsonField]) -> Response {
     }
 }
 
-func pageSize(body: string) -> string {
+func stringField(body: string, key: string) -> string {
     match json.parseValue(body) {
         JsonValue::Object(fields) => {
             mut index = 0
             while index < fields.length {
                 let item = fields[index]
-                if item.key == "page_size" {
+                if item.key == key {
                     match item.value {
                         JsonValue::String(value) => { return value; }
-                        _ => { return ""; }
+                        _ => { return "!invalid"; }
                     }
                 }
                 index = index + 1
@@ -38,10 +40,30 @@ func pageSize(body: string) -> string {
         }
         _ => {}
     }
-    return ""
+    return "!invalid"
 }
 
-async func preference(database: Database, config: LoginConfig, request: Request, collection: string) -> Response {
+func validColumns(collection: string, hidden: string) -> bool {
+    if hidden == "" { return true; }
+    mut optional = ["Status", "Updated"]
+    if collection == "media" { optional = ["Type", "Size", "Storage", "Uploaded (UTC)", "Content reference"]; }
+    let selected = strings.split(hidden, ",")
+    for column in selected {
+        mut known = false
+        for allowed in optional {
+            if column == allowed { known = true; }
+        }
+        if !known { return false; }
+        mut matches = 0
+        for other in selected {
+            if other == column { matches = matches + 1; }
+        }
+        if matches != 1 { return false; }
+    }
+    return true
+}
+
+async func preference(database: Database, config: LoginConfig, request: Request, collection: string, option: string) -> Response {
     let access = await auth.authorizePostWriter(database, config, request)
     if access.access.status != 200 { return access.access; }
     if access.author && collection != "posts" {
@@ -49,28 +71,50 @@ async func preference(database: Database, config: LoginConfig, request: Request,
     }
     if collection != "posts" && collection != "pages" && collection != "categories" &&
         collection != "tags" && collection != "media" && collection != "comments" && collection != "users" &&
-        collection != "activity" && collection != "reviews" && collection != "publication-runs" && collection != "wordpress-imports" && collection != "wordpress-attachment-transfers" {
+        collection != "media-upload-history" && collection != "activity" && collection != "reviews" && collection != "publication-runs" && collection != "wordpress-imports" && collection != "wordpress-attachment-transfers" && collection != "oss-cleanup" {
         return response(404, [field("error", "not_found"), field("message", "List preferences not found.")])
     }
 
     let owner = SqlValue::Integer(access.userId)
     let screen = SqlValue::String(collection)
+    if option == "hidden_columns" && collection != "posts" && collection != "pages" && collection != "media" {
+        return response(404, [field("error", "not_found"), field("message", "Column preferences not found.")])
+    }
+
+    mut fallback = "20"
+    if option == "hidden_columns" { fallback = ""; }
+    if option == "media_view" { fallback = "grid"; }
+
     if request.method == "PATCH" {
-        let size = pageSize(request.body)
-        if size != "20" && size != "50" && size != "100" {
+        let value = stringField(request.body, option)
+        if option == "page_size" && value != "20" && value != "50" && value != "100" {
             return response(400, [field("error", "invalid_page_size"), field("message", "Page size must be 20, 50, or 100.")])
         }
+        if option == "hidden_columns" && !validColumns(collection, value) {
+            return response(400, [field("error", "invalid_columns"), field("message", "Unknown or duplicate optional columns.")])
+        }
+        if option == "media_view" && value != "grid" && value != "list" {
+            return response(400, [field("error", "invalid_media_view"), field("message", "Media view must be grid or list.")])
+        }
+
+        mut fields = "user_id, collection, page_size"
+        mut placeholders = "?, ?, ?"
+        if option != "page_size" {
+            fields = fields + ", " + option
+            placeholders = "?, ?, 20, ?"
+        }
         let saved = await db.executeOrNull(database,
-            "INSERT INTO admin_list_preferences (user_id, collection, page_size) VALUES (?, ?, ?) ON CONFLICT (user_id, collection) DO UPDATE SET page_size = excluded.page_size",
-            [owner, screen, SqlValue::String(size)])
+            "INSERT INTO admin_list_preferences (" + fields + ") VALUES (" + placeholders +
+            ") ON CONFLICT (user_id, collection) DO UPDATE SET " + option + " = excluded." + option,
+            [owner, screen, SqlValue::String(value)])
         if saved == null {
             return response(500, [field("error", "internal_error"), field("message", "List preferences could not be saved.")])
         }
-        return response(200, [field("page_size", size)])
+        return response(200, [field(option, value)])
     }
 
     let queried = await db.queryOrNull(database,
-        "SELECT CAST(page_size AS TEXT) FROM admin_list_preferences WHERE user_id = ? AND collection = ?",
+        "SELECT CAST(" + option + " AS TEXT) FROM admin_list_preferences WHERE user_id = ? AND collection = ?",
         [owner, screen])
     if queried == null {
         return response(500, [field("error", "internal_error"), field("message", "List preferences could not be loaded.")])
@@ -78,16 +122,20 @@ async func preference(database: Database, config: LoginConfig, request: Request,
     let rows = queried ?? []
     if rows.length > 0 {
         match rows[0][0] {
-            SqlValue::String(size) => { return response(200, [field("page_size", size)]); }
+            SqlValue::String(value) => { return response(200, [field(option, value)]); }
             _ => {}
         }
     }
-    return response(200, [field("page_size", "20")])
+    return response(200, [field(option, fallback)])
 }
 
 export func adminPreferenceRoutes(database: Database, config: LoginConfig) -> [Route] {
     return [
-        Route { method: "GET", pattern: "/api/v1/admin/preferences/:collection", handler: (request: Request, parameters: [PathParameter]) => preference(database, config, request, parameter(parameters, "collection")) },
-        Route { method: "PATCH", pattern: "/api/v1/admin/preferences/:collection", handler: (request: Request, parameters: [PathParameter]) => preference(database, config, request, parameter(parameters, "collection")) },
+        Route { method: "GET", pattern: "/api/v1/admin/preferences/:collection", handler: (request: Request, parameters: [PathParameter]) => preference(database, config, request, parameter(parameters, "collection"), "page_size") },
+        Route { method: "GET", pattern: "/api/v1/admin/preferences/:collection/columns", handler: (request: Request, parameters: [PathParameter]) => preference(database, config, request, parameter(parameters, "collection"), "hidden_columns") },
+        Route { method: "GET", pattern: "/api/v1/admin/preferences/media/view", handler: (request: Request, parameters: [PathParameter]) => preference(database, config, request, "media", "media_view") },
+        Route { method: "PATCH", pattern: "/api/v1/admin/preferences/:collection", handler: (request: Request, parameters: [PathParameter]) => preference(database, config, request, parameter(parameters, "collection"), "page_size") },
+        Route { method: "PATCH", pattern: "/api/v1/admin/preferences/:collection/columns", handler: (request: Request, parameters: [PathParameter]) => preference(database, config, request, parameter(parameters, "collection"), "hidden_columns") },
+        Route { method: "PATCH", pattern: "/api/v1/admin/preferences/media/view", handler: (request: Request, parameters: [PathParameter]) => preference(database, config, request, "media", "media_view") },
     ]
 }

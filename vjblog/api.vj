@@ -1,4 +1,6 @@
 import fs from "std.fs"
+import json from "std.json"
+import web from "vjblog/src/api/webIngress"
 import env from "std.env"
 import io from "std.io"
 import db from "std.db"
@@ -11,6 +13,8 @@ import routes from "vjblog/src/api/applicationRoutes"
 import { ApplicationServices } from "vjblog/src/api/applicationRoutes"
 import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
 import apiPolicies from "vjblog/src/api/httpPolicies"
+import discovery from "vjblog/src/api/publicDiscoveryRoutes"
+import ossMedia from "vjblog/src/api/ossMediaRoutes"
 import schema from "vjblog/src/db/schemaTyped"
 import strings from "std.string"
 import clock from "std.clock"
@@ -195,15 +199,37 @@ async func main() -> int {
         }
         let application = routes.applicationRoutes(services, schemaReadyAtStartup)
         startupMark(traceStartup, "route_table", startupStartedAtMs)
+        let publicOrigin = discovery.publicOrigin(config.environment)
+        let policy = apiPolicies.apiPolicies(
+            config.environment,
+            strings.trim(env.get("VJBLOG_CORS_ORIGIN")),
+            publicOrigin,
+            parsePositiveInt(env.get("VJBLOG_RATE_LIMIT_MAX_REQUESTS"), 100),
+        )
+        let bundleResources = strings.trim(env.get("VJ_BUNDLE_RESOURCES"))
+        let configuredDist = strings.trim(env.get("VJBLOG_CLIENT_DIST"))
+        mut clientDist = fs.absolutePath(configuredValue("VJBLOG_CLIENT_DIST", config.rootDir + "/client/dist"))
+        if bundleResources != "" { clientDist = bundleResources + "/client"; }
+        let indexPath = clientDist + "/index.html"
+        let clientReady = fs.isFile(indexPath)
+        if (configuredDist != "" || bundleResources != "") && !clientReady {
+            await db.close(database)
+            io.print("VJBlog client distribution is missing index.html")
+            return 78
+        }
+        mut indexHtml = ""
+        if clientReady { indexHtml = fs.readText(indexPath); }
+        let stylesPath = ossMedia.imageStylesPath(config.rootDir)
+        mut coverStyle = ""
+        if clientReady && fs.isFile(stylesPath) {
+            coverStyle = json.objectGetString(json.parseValue(fs.readText(stylesPath)), "cover")
+        }
+        let ingress = web.webIngress(clientDist, config.rootDir, indexHtml, publicOrigin, coverStyle, policy)
         startupMark(traceStartup, "http_serve_submit", startupStartedAtMs)
         await httpRouter.serveWithMiddleware(
             ServerConfig { host: config.host, port: config.port, maxRequestBodyBytes: 67108864 },
             application,
-            [apiPolicies.apiPolicies(
-                config.environment,
-                strings.trim(env.get("VJBLOG_CORS_ORIGIN")),
-                parsePositiveInt(env.get("VJBLOG_RATE_LIMIT_MAX_REQUESTS"), 100),
-            )],
+            [ingress],
         )
     }
     await db.close(database)

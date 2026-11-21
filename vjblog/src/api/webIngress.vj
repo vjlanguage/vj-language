@@ -1,0 +1,279 @@
+import fs from "std.fs"
+import bytes from "std.bytes"
+import { Handler, Header, Request, Response } from "std.http"
+import { Middleware } from "std.httpRouter"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+import strings from "std.string"
+import url from "std.url"
+import discovery from "vjblog/src/api/publicDiscoveryRoutes"
+import mediaSupport from "vjblog/src/api/mediaSupport"
+
+struct WebSite {
+    dist: string,
+    root: string,
+    html: string,
+    origin: string,
+    coverStyle: string,
+}
+
+func getRequest(request: Request, path: string, query: string) -> Request {
+    return Request {
+        method: "GET", path: path, query: query, headers: request.headers,
+        body: "", bodyBytes: bytes.fromString(""), multipartParts: [],
+        multipartError: null, remoteAddress: request.remoteAddress, isSecure: request.isSecure,
+    }
+}
+
+func escape(value: string) -> string {
+    return strings.replace(strings.replace(strings.replace(strings.replace(value,
+        "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "\"", "&quot;")
+}
+
+func nonempty(value: string, fallback: string) -> string {
+    if strings.trim(value) == "" { return fallback; }
+    return value
+}
+
+func meta(property: string, value: string) -> string {
+    return "<meta property=\"" + property + "\" content=\"" + escape(value) + "\" />\n"
+}
+
+func htmlResponse(status: int, body: string) -> Response {
+    return Response { status: status, headers: [
+        Header { name: "content-type", value: "text/html; charset=utf-8" },
+        Header { name: "cache-control", value: "no-cache" },
+        Header { name: "x-content-type-options", value: "nosniff" },
+    ], body: body, filePath: "", removeFileAfterOpen: false }
+}
+
+func render(site: WebSite, canonicalPath: string, kind: string, title: string, description: string, article: JsonValue) -> Response {
+    let seoTitle = nonempty(json.objectGetString(article, "seo_title"), title)
+    let seoDescription = nonempty(json.objectGetString(article, "seo_description"), description)
+    mut tags = meta("og:type", kind) + meta("og:title", seoTitle) + meta("og:description", seoDescription)
+    if site.origin != "" {
+        let canonical = site.origin + canonicalPath
+        tags = tags + "<link rel=\"canonical\" href=\"" + escape(canonical) + "\" />\n" + meta("og:url", canonical)
+        let cover = json.objectGetString(article, "cover_storage_path")
+        let ossCover = strings.startsWith(cover, "/media/oss/")
+        if (ossCover || strings.startsWith(cover, "/media/uploads/")) &&
+            strings.startsWith(json.objectGetString(article, "cover_mime_type"), "image/") {
+            mut image = site.origin + cover
+            let lower = strings.toLower(cover)
+            if ossCover && site.coverStyle != "" && (strings.endsWith(lower, ".jpg") || strings.endsWith(lower, ".jpeg") ||
+                strings.endsWith(lower, ".webp") || strings.endsWith(lower, ".png")) {
+                image = image + "?style=" + discovery.pathSegment(site.coverStyle)
+            }
+            tags = tags + meta("og:image", image) + "<meta name=\"twitter:card\" content=\"summary_large_image\" />\n"
+            let alt = json.objectGetString(article, "cover_alt_text")
+            if alt != "" { tags = tags + meta("og:image:alt", alt); }
+        }
+    }
+    let titleHtml = strings.replace(site.html, "<title>VJ Blog</title>", "<title>" + escape(seoTitle) + "</title>")
+    let descriptionHtml = strings.replace(titleHtml, "content=\"Articles and technical notes from VJ Blog.\"",
+        "content=\"" + escape(seoDescription) + "\"")
+    return htmlResponse(200, strings.replace(descriptionHtml, "</head>", tags + "</head>"))
+}
+
+func pageSuffix(key: string, page: string) -> string {
+    if url.positiveQueryInteger(page, 1) <= 1 { return ""; }
+    return "?" + key + "=" + page
+}
+
+async func legacyLocation(next: Handler, request: Request, path: string) -> string {
+    if !strings.allAsciiIn(path, "/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789%._~-") ||
+        strings.startsWith(path, "//") { return ""; }
+    return await legacyTarget(next, request, path)
+}
+
+async func legacyTarget(next: Handler, request: Request, path: string) -> string {
+    let result = await next(getRequest(request, "/api/legacy-redirect", "path=" + discovery.pathSegment(path)))
+    if result.status != 200 { return ""; }
+    let item = json.parseValue(result.body)
+    let kind = json.objectGetString(item, "kind")
+    let slug = json.objectGetString(item, "slug")
+    if (kind != "post" && kind != "page") || slug == "" || slug == "." || slug == ".." { return ""; }
+    mut location = "/" + kind + "s/" + discovery.pathSegment(slug)
+    if request.query != "" { location = location + "?" + request.query; }
+    return location
+}
+
+func redirectResponse(location: string) -> Response {
+    return Response { status: 301, headers: [
+        Header { name: "location", value: location },
+        Header { name: "cache-control", value: "no-cache" },
+    ], body: "", filePath: "", removeFileAfterOpen: false }
+}
+
+async func article(next: Handler, request: Request, site: WebSite, path: string, kind: string, home: bool) -> Response {
+    let response = await next(getRequest(request, "/api" + path, request.query))
+    if response.status == 404 {
+        if !home && json.objectGetString(json.parseValue(response.body), "error") != "body_page_not_found" {
+            let parts = strings.split(path, "/")
+            let decoded = url.decodePathSegment(parts[2]) ?? ""
+            if decoded != "" {
+                let target = await legacyTarget(next, request, "/" + parts[1] + "/" + decoded)
+                if target != "" { return redirectResponse(target); }
+            }
+        }
+        return htmlResponse(404, site.html)
+    }
+    if response.status != 200 { return htmlResponse(response.status, site.html); }
+    let value = json.objectGetObject(json.parseValue(response.body), kind)
+    let slug = discovery.pathSegment(json.objectGetString(value, "slug"))
+    if slug == "" { return htmlResponse(502, site.html); }
+    let suffix = pageSuffix("body_page", json.objectGetString(value, "body_page"))
+    mut canonical = "/" + kind + "s/" + slug
+    mut metadataType = "article"
+    if home {
+        canonical = "/"
+        metadataType = "website"
+    }
+    return render(site, canonical + suffix, metadataType, json.objectGetString(value, "title"),
+        json.objectGetString(value, "excerpt"), value)
+}
+
+func requestedPageQuery(request: Request) -> string {
+    let pages = url.getAll(url.parseQuery(request.query), "page")
+    if pages.length == 1 { return "page=" + strings.fromInt(url.positiveQueryInteger(pages[0], 1)); }
+    return "page=1"
+}
+
+async func homePage(next: Handler, request: Request, site: WebSite, path: string) -> Response {
+    let metadata = await next(getRequest(request, "/api/metadata", ""))
+    if metadata.status != 200 { return htmlResponse(metadata.status, site.html); }
+    let data = json.parseValue(metadata.body)
+    let homeSlug = json.objectGetString(data, "home_page_slug")
+    if path == "/" && homeSlug != "" {
+        return await article(next, request, site, "/pages/" + discovery.pathSegment(homeSlug), "page", true)
+    }
+    mut canonical = "/"
+    if homeSlug != "" { canonical = "/posts"; }
+    let query = requestedPageQuery(request)
+    if query != "page=1" {
+        let posts = await next(getRequest(request, "/api/posts", query))
+        if posts.status != 200 { return htmlResponse(posts.status, site.html); }
+        canonical = canonical + pageSuffix("page", json.objectGetString(json.parseValue(posts.body), "page"))
+    }
+    return render(site, canonical, "website", nonempty(json.objectGetString(data, "site_title"), "VJ Blog"),
+        nonempty(json.objectGetString(data, "site_description"), json.objectGetString(data, "site_tagline")), JsonValue::Null)
+}
+
+async func directory(next: Handler, request: Request, site: WebSite, path: string, parts: [string]) -> Response {
+    let response = await next(getRequest(request, "/api" + path, requestedPageQuery(request)))
+    if response.status != 200 { return htmlResponse(response.status, site.html); }
+    let data = json.parseValue(response.body)
+    mut canonical = path
+    mut title = "Archive"
+    mut description = ""
+    if parts[1] == "categories" { title = "Categories"; }
+    if parts[1] == "tags" { title = "Tags"; }
+    if parts[1] == "archive" && parts.length > 2 {
+        let year = json.objectGetString(data, "year")
+        let month = json.objectGetString(data, "month")
+        canonical = "/archive/" + year
+        title = year + " archive"
+        if month != "" {
+            canonical = canonical + "/" + month
+            title = year + "-" + month + " archive"
+        }
+    } else if parts.length == 3 {
+        let term = json.objectGetObject(data, "term")
+        canonical = "/" + parts[1] + "/" + discovery.pathSegment(json.objectGetString(term, "slug"))
+        title = json.objectGetString(term, "name")
+        description = json.objectGetString(term, "description")
+    }
+    return render(site, canonical + pageSuffix("page", json.objectGetString(data, "page")), "website", title, description, JsonValue::Null)
+}
+
+func mimeType(name: string) -> string {
+    let lower = strings.toLower(name)
+    if strings.endsWith(lower, ".js") { return "text/javascript; charset=utf-8"; }
+    if strings.endsWith(lower, ".css") { return "text/css; charset=utf-8"; }
+    if strings.endsWith(lower, ".json") { return "application/json"; }
+    if strings.endsWith(lower, ".svg") { return "image/svg+xml"; }
+    if strings.endsWith(lower, ".png") { return "image/png"; }
+    if strings.endsWith(lower, ".jpg") || strings.endsWith(lower, ".jpeg") { return "image/jpeg"; }
+    if strings.endsWith(lower, ".gif") { return "image/gif"; }
+    if strings.endsWith(lower, ".webp") { return "image/webp"; }
+    if strings.endsWith(lower, ".ico") { return "image/x-icon"; }
+    if strings.endsWith(lower, ".woff2") { return "font/woff2"; }
+    return "application/octet-stream"
+}
+
+async func fileResponse(request: Request, directory: string, name: string, mime: string, cache: string) -> Response {
+    if request.method != "GET" && request.method != "HEAD" {
+        return Response { status: 405, headers: [Header { name: "allow", value: "GET, HEAD" }], body: "", filePath: "", removeFileAfterOpen: false }
+    }
+    let path = directory + "/" + name
+    if name == "" || strings.startsWith(name, ".") ||
+        !strings.allAsciiIn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-") ||
+        !await fs.isFileAsync(path) {
+        return Response { status: 404, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
+    }
+    return Response { status: 200, headers: [
+        Header { name: "content-type", value: mime },
+        Header { name: "cache-control", value: cache },
+        Header { name: "x-content-type-options", value: "nosniff" },
+    ], body: "", filePath: path, removeFileAfterOpen: false }
+}
+
+func pathAfter(path: string, prefix: string) -> string {
+    return strings.substring(path, strings.len(prefix), strings.len(path))
+}
+
+async func handle(next: Handler, secured: Handler, request: Request, site: WebSite) -> Response {
+    let rawPath = request.path
+    if strings.startsWith(rawPath, "/media/oss/") { return await next(request); }
+    if rawPath == "/health" || rawPath == "/api" || strings.startsWith(rawPath, "/api/") ||
+        rawPath == "/rss.xml" || rawPath == "/feed.xml" || rawPath == "/sitemap.xml" || rawPath == "/robots.txt" ||
+        strings.startsWith(rawPath, "/media/private/") {
+        if request.method == "HEAD" && !strings.startsWith(rawPath, "/api/") && !strings.startsWith(rawPath, "/media/") {
+            return await secured(getRequest(request, rawPath, request.query))
+        }
+        return await secured(request)
+    }
+    if strings.startsWith(rawPath, "/media/uploads/") {
+        let name = pathAfter(rawPath, "/media/uploads/")
+        if !strings.contains(name, ".") {
+            return Response { status: 404, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
+        }
+        return await fileResponse(request, site.root + "/media/uploads", name, mediaSupport.guessMimeType(name), "no-cache")
+    }
+    if site.html == "" { return await secured(request); }
+    if strings.startsWith(rawPath, "/assets/") {
+        let name = pathAfter(rawPath, "/assets/")
+        return await fileResponse(request, site.dist + "/assets", name, mimeType(name), "public, max-age=31536000, immutable")
+    }
+    if request.method != "GET" && request.method != "HEAD" { return await secured(request); }
+    mut path = rawPath
+    if path != "/" && strings.endsWith(path, "/") { path = strings.substring(path, 0, strings.len(path) - 1); }
+    let parts = strings.split(path, "/")
+    if path == "/" || path == "/posts" { return await homePage(next, request, site, path); }
+    if parts.length == 3 && parts[2] != "" {
+        if parts[1] == "posts" { return await article(next, request, site, path, "post", false); }
+        if parts[1] == "pages" { return await article(next, request, site, path, "page", false); }
+    }
+    if (parts.length >= 2 && parts.length <= 4 && parts[1] == "archive") ||
+        (parts.length >= 2 && parts.length <= 3 && (parts[1] == "categories" || parts[1] == "tags")) {
+        return await directory(next, request, site, path, parts)
+    }
+    if path == "/search" || path == "/admin" || strings.startsWith(path, "/admin/") || path == "/index.html" {
+        return htmlResponse(200, site.html)
+    }
+    if !strings.startsWith(path, "/media/") && !strings.startsWith(path, "/assets/") {
+        let target = await legacyLocation(next, request, path)
+        if target != "" { return redirectResponse(target); }
+    }
+    return htmlResponse(404, site.html)
+}
+
+func wrap(next: Handler, site: WebSite, policy: Middleware) -> Handler {
+    let secured = policy(next)
+    return (request: Request) => handle(next, secured, request, site)
+}
+
+export func webIngress(dist: string, root: string, html: string, origin: string, coverStyle: string, policy: Middleware) -> Middleware {
+    let site = WebSite { dist: dist, root: root, html: html, origin: origin, coverStyle: coverStyle }
+    return (next: Handler) => wrap(next, site, policy)
+}
