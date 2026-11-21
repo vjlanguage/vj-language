@@ -5,7 +5,7 @@ import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { pipeline } from "node:stream/promises";
 import { serveUpload } from "./serve-upload.mjs";
-import { articleRoute, discoveryPaths, getPublicMetadata, hasPublicMetadata, legacyRedirectTarget, publicOrigin, withArticleMetadata } from "./public-ingress.mjs";
+import { discoveryPaths, getPublicMetadata, hasPublicMetadata, legacyRedirectTarget, publicOrigin, withArticleMetadata } from "./public-ingress.mjs";
 import { loadPackageEnv } from "../../scripts/env-file.mjs";
 
 const packageRoot = resolve(import.meta.dirname, "../..");
@@ -32,7 +32,7 @@ function isApiPath(pathname) {
   return pathname === "/health" || pathname === "/api" || pathname.startsWith("/api/") || discoveryPaths.test(pathname);
 }
 
-async function proxyRequest(request, response, origin) {
+async function proxyRequest(request, response, origin, privateMedia = false) {
   const target = new URL(request.url, origin);
   const { connection, ...headers } = request.headers;
   const send = target.protocol === "https:" ? httpsRequest : httpRequest;
@@ -42,6 +42,7 @@ async function proxyRequest(request, response, origin) {
     request.pipe(outgoing);
   });
   const { connection: upstreamConnection, ...responseHeaders } = upstream.headers;
+  if (privateMedia) responseHeaders["cache-control"] = "private, no-store";
   response.writeHead(upstream.statusCode ?? 502, responseHeaders);
   await pipeline(upstream, response);
 }
@@ -66,11 +67,11 @@ async function serveStatic(request, response) {
   if (!filename && (request.method === "GET" || request.method === "HEAD")) {
     const target = await legacyRedirectTarget(pathname, apiOrigin);
     if (target) {
-      response.writeHead(301, { Location: target, "Cache-Control": "no-cache" }).end();
+      response.writeHead(301, { Location: target + url.search, "Cache-Control": "no-cache" }).end();
       return;
     }
   }
-  if (!filename && (!extname(pathname) || articleRoute.test(pathname))) filename = await fileForPath("/index.html");
+  if (!filename && (!extname(pathname) || hasPublicMetadata(pathname))) filename = await fileForPath("/index.html");
   if (!filename) {
     response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
     response.end("Not found");
@@ -80,6 +81,10 @@ async function serveStatic(request, response) {
   if ((request.method === "GET" || request.method === "HEAD") &&
       filename === resolve(clientRoot, "index.html") && hasPublicMetadata(pathname)) {
     const article = await getPublicMetadata(url, apiOrigin);
+    if (article.redirect) {
+      response.writeHead(301, { Location: article.redirect + url.search, "Cache-Control": "no-cache" }).end();
+      return;
+    }
     response.statusCode = article.status;
     response.setHeader("Cache-Control", "no-cache");
     if (request.method === "HEAD") response.end();
@@ -94,17 +99,30 @@ async function serveStatic(request, response) {
 }
 
 const server = createServer(async (request, response) => {
+  let privateMedia = false;
+  let ossMedia = false;
   try {
     const pathname = new URL(request.url, "http://same-origin").pathname;
+    privateMedia = pathname.startsWith("/media/private/");
+    ossMedia = pathname.startsWith("/media/oss/");
     if (serveUpload(dataRoot, pathname, request, response)) return;
     if (isApiPath(pathname)) {
       await proxyRequest(request, response, apiOrigin);
-    } else if (ossOrigin && pathname.startsWith("/media/oss/")) {
-      await proxyRequest(request, response, ossOrigin);
+    } else if (privateMedia) {
+      if (ossOrigin) await proxyRequest(request, response, ossOrigin, privateMedia);
+      else response.writeHead(404, { "Cache-Control": "private, no-store" }).end();
+    } else if (ossMedia) {
+      if (ossOrigin) await proxyRequest(request, response, ossOrigin);
+      else response.writeHead(503, { "Cache-Control": "no-store" }).end();
     } else {
       await serveStatic(request, response);
     }
   } catch (error) {
+    if (privateMedia || ossMedia) {
+      if (response.headersSent) response.destroy();
+      else response.writeHead(502, { "Cache-Control": "private, no-store" }).end();
+      return;
+    }
     if (!response.headersSent) response.writeHead(502, { "content-type": "application/json; charset=utf-8" });
     response.end(JSON.stringify({ error: "bad_gateway", message: error instanceof Error ? error.message : "Proxy failed" }));
   }

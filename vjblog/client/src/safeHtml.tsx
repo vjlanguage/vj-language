@@ -1,5 +1,6 @@
-import { narrowMediaImage, narrowMediaQuery, styledMediaImage } from "./mediaImages";
-import type { ReactElement } from "react";
+import { articleMediumQuery, articleThumbnailQuery, compactArticleImageQuery, mediaPath, narrowMediaImage, restoreOriginalMediaImage, responsiveMediaWidths, styledMediaImage } from "./mediaImages";
+import { useEffect, useRef, type ReactElement } from "react";
+import { getPrivateAttachment } from "./api";
 
 const allowedTags = new Set([
   "a", "audio", "blockquote", "br", "code", "del", "em", "h1", "h2", "h3", "h4", "h5", "h6",
@@ -12,6 +13,7 @@ const allowedAttributes: Record<string, Set<string>> = {
   audio: new Set(["src", "controls", "title"]),
   code: new Set(["class"]),
   h1: new Set(["id"]), h2: new Set(["id"]), h3: new Set(["id"]), h4: new Set(["id"]), h5: new Set(["id"]), h6: new Set(["id"]),
+  hr: new Set(["data-page-break"]),
   img: new Set(["src", "alt", "title", "loading", "decoding", "referrerpolicy"]),
   input: new Set(["type", "checked", "disabled"]),
   ol: new Set(["start"]),
@@ -34,7 +36,7 @@ export function isUploadedMediaPath(path: string): boolean {
   return path.startsWith("/media/uploads/") || path.startsWith("/media/oss/");
 }
 
-function sanitizeElement(element: Element) {
+function sanitizeElement(element: Element, privateImages: boolean, imageWidths?: Readonly<Record<string, number>>) {
   const tagName = element.tagName.toLowerCase();
   if (!allowedTags.has(tagName)) {
     element.remove();
@@ -48,7 +50,8 @@ function sanitizeElement(element: Element) {
       continue;
     }
     if (name === "href" || name === "src") {
-      const safe = safeUrl(attribute.value, name);
+      const safe = privateImages && tagName === "img" && name === "src" && /^\/media\/private\/[1-9][0-9]*$/.test(attribute.value)
+        ? attribute.value : safeUrl(attribute.value, name);
       if (safe === null) element.removeAttribute(attribute.name);
       else element.setAttribute(name, safe);
     }
@@ -56,30 +59,50 @@ function sanitizeElement(element: Element) {
   if (tagName === "a" && element.getAttribute("target") === "_blank") {
     element.setAttribute("rel", "noreferrer noopener");
   }
+  if (tagName === "hr" && element.getAttribute("data-page-break") === "true") {
+    element.setAttribute("aria-label", "Page break");
+  }
   if (tagName === "img") {
     element.setAttribute("loading", "lazy");
     element.setAttribute("decoding", "async");
     const src = element.getAttribute("src");
+    if (privateImages && src && /^\/media\/private\/[1-9][0-9]*$/.test(src)) {
+      element.setAttribute("data-private-image", src);
+      element.removeAttribute("src");
+      return;
+    }
     const narrow = src && narrowMediaImage(src);
     if (src && narrow) {
       element.setAttribute("src", styledMediaImage(src, "article"));
+      element.setAttribute("data-oss-original", src);
     }
-    if (narrow && element.parentElement?.tagName !== "PICTURE") {
+    const widths = src && responsiveMediaWidths(src, imageWidths?.[mediaPath(src)] ?? 0);
+    if (widths) {
+      element.setAttribute("srcset", widths);
+      element.setAttribute("sizes", "(max-width: 56rem) calc(100vw - 3rem), 53rem");
+    }
+    if (src && narrow && !widths && element.parentElement?.tagName !== "PICTURE") {
       const picture = document.createElement("picture");
-      const source = document.createElement("source");
-      source.media = narrowMediaQuery;
-      source.srcset = narrow;
+      const thumbnail = document.createElement("source");
+      thumbnail.media = articleThumbnailQuery;
+      thumbnail.srcset = styledMediaImage(src, "thumb");
+      const compact = document.createElement("source");
+      compact.media = compactArticleImageQuery;
+      compact.srcset = narrow;
+      const medium = document.createElement("source");
+      medium.media = articleMediumQuery;
+      medium.srcset = styledMediaImage(src, "cover");
       element.replaceWith(picture);
-      picture.append(source, element);
+      picture.append(thumbnail, compact, medium, element);
     }
   }
 }
 
-export function sanitizeTrustedHtml(html: string, openLinksInNewTab = false) {
+export function sanitizeTrustedHtml(html: string, openLinksInNewTab = false, privateImages = false, imageWidths?: Readonly<Record<string, number>>) {
   if (typeof document === "undefined") return "";
   const template = document.createElement("template");
   template.innerHTML = html;
-  for (const element of Array.from(template.content.querySelectorAll("*"))) sanitizeElement(element);
+  for (const element of Array.from(template.content.querySelectorAll("*"))) sanitizeElement(element, privateImages, imageWidths);
   if (openLinksInNewTab) {
     for (const link of template.content.querySelectorAll("a[href]")) {
       if (link.getAttribute("href")?.startsWith("#")) continue;
@@ -90,6 +113,63 @@ export function sanitizeTrustedHtml(html: string, openLinksInNewTab = false) {
   return template.innerHTML;
 }
 
-export function SafeHtml({ html, className, openLinksInNewTab }: { html: string; className?: string; openLinksInNewTab?: boolean }): ReactElement {
-  return <div className={className} dangerouslySetInnerHTML={{ __html: sanitizeTrustedHtml(html, openLinksInNewTab) }} />;
+export function SafeHtml({ html, className, openLinksInNewTab, imageWidths }: { html: string; className?: string; openLinksInNewTab?: boolean; imageWidths?: Readonly<Record<string, number>> }): ReactElement {
+  return <div className={className} onErrorCapture={recoverArticleImage}
+    dangerouslySetInnerHTML={{ __html: sanitizeTrustedHtml(html, openLinksInNewTab, false, imageWidths) }} />;
+}
+
+function recoverArticleImage({ target }: { target: EventTarget }) {
+  if (target instanceof HTMLImageElement && target.dataset.ossOriginal) {
+    restoreOriginalMediaImage(target, target.dataset.ossOriginal);
+  }
+}
+
+export async function downloadPrivateAttachment(path: string, filename: string) {
+  const url = URL.createObjectURL(await getPrivateAttachment(path));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function PrivateHtml({ html }: { html: string }) {
+  const container = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const images = container.current?.querySelectorAll<HTMLImageElement>("img[data-private-image]");
+    if (!images?.length) return;
+    let active = true;
+    const urls = new Map<string, Promise<string>>();
+    const issued: string[] = [];
+    for (const image of images) {
+      const path = image.dataset.privateImage!;
+      if (!urls.has(path)) {
+        urls.set(path, getPrivateAttachment(path).then((blob) => {
+          if (!blob.type.startsWith("image/")) throw new Error("Private attachment is not an image.");
+          if (!active) return "";
+          const url = URL.createObjectURL(blob);
+          issued.push(url);
+          return url;
+        }));
+      }
+      void urls.get(path)?.then((url) => {
+        if (active && url) image.src = url;
+      }).catch(() => {
+        if (active) image.title = "Private image unavailable";
+      });
+    }
+    return () => {
+      active = false;
+      issued.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [html]);
+  return <div ref={container} onErrorCapture={recoverArticleImage} onClick={(event) => {
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+    const path = link?.getAttribute("href") ?? "";
+    if (!link || !/^\/media\/private\/[1-9][0-9]*$/.test(path)) return;
+    event.preventDefault();
+    void downloadPrivateAttachment(path, link.textContent?.trim() || "attachment").catch(() => {
+      link.title = "Private attachment unavailable";
+    });
+  }} dangerouslySetInnerHTML={{ __html: sanitizeTrustedHtml(html, false, true) }} />;
 }

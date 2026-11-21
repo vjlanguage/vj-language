@@ -5,7 +5,7 @@
 > Use the [accepted product direction](../../docs/design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../../docs/design/vj-current-state-2026-10-02.md) for current entry points.
 
 This directory is the frontend half of the VJ Blog starter. It is a React SPA
-that consumes JSON from the VJ Express application; it does not use the VJ
+that consumes JSON from the VJBlog HTTP service; it does not use the VJ
 template renderer and does not own blog data.
 
 ## Development
@@ -17,7 +17,7 @@ npm install
 npm run dev
 ```
 
-Vite listens on `5173` and proxies the API, health and discovery routes to
+Vite listens on `5173` and proxies API, health, discovery and media routes to
 `http://127.0.0.1:3101`. Set the development-only `VJBLOG_API_URL` process
 variable to use another API endpoint. The production client does not inherit
 that proxy setting: set `VITE_API_BASE_URL` at build time for a separate API
@@ -30,32 +30,76 @@ database are ready; an unhealthy application returns HTTP `500` with the same
 diagnostic envelope. Run `npm run check:runtime-config` to verify the
 development/production variable boundary.
 
-After `npm run build`, `npm run serve:same-origin` starts the zero-dependency
-production fixture on `4173`. It serves `dist/` and proxies `/api`, `/health`,
-`/rss.xml`, `/feed.xml`, `/sitemap.xml` and `/robots.txt` to
-`VJBLOG_API_URL`. It falls back to `index.html` for extensionless React
-deep links. Set `VJBLOG_ROOT` to the API's data root to serve its
-`/media/uploads/` files, and `VJBLOG_CLIENT_PORT` to use another local port.
-For published article and page URLs the Vite and same-origin servers add a
-canonical URL and Open Graph metadata to the initial HTML using the public
-API. A missing article or page produces HTTP 404. Set
-`VJBLOG_PUBLIC_ORIGIN` to the deployed public HTTP(S) origin on the API and
-frontend server for consistent article, feed and sitemap URLs. Development
-defaults to `http://127.0.0.1:5173`.
+## Tests
 
-For a separate-origin deployment, build with the API origin embedded and run
-`npm run serve:separate-origin` (Vite preview, default `4173`):
+Run `npm test` for the Vitest unit suite. For browser regression testing,
+migrate a disposable development-mode VJ Blog database, apply the browser
+fixtures, then start the instance and run the suite:
+
+```bash
+sqlite3 /path/to/disposable/vjblog.db < tests/browserFixture.sql
+VJBLOG_BROWSER_URL=http://127.0.0.1:3101 \
+VJBLOG_BROWSER_EXECUTABLE=/path/to/chromium \
+npm run test:browser
+```
+
+The browser suite creates and moderates fixture comments, uploads a clipboard
+image, publishes and recovers a page, exercises public and administrative
+pagination, changes storage settings, revokes user sessions, and retries
+a WordPress attachment. Run each browser test file against a freshly
+migrated database and its own listener when collecting acceptance evidence. Set
+`VJBLOG_BROWSER_ADMIN` and `VJBLOG_BROWSER_PASSWORD` if the local fixture
+uses credentials other than the development defaults.
+
+Run the private attachment browser test with the local HTTPS OSS fixture:
+
+```bash
+VJBLOG_BROWSER_EXECUTABLE=/path/to/chromium \
+python3 ../tests/integration/test_private_attachments_browser.py /path/to/vjblog.tar.gz
+```
+
+## Interface languages
+
+The public navigation, search dialog, and comment interface use bundled
+English, Simplified Chinese, Hindi, Spanish, Modern Standard Arabic, French,
+and Bengali dictionaries in `src/i18n.ts`. Arabic uses right-to-left layout. The reader
+can choose a language in the header. The browser stores that preference
+locally and uses its language settings on the first visit. English is the
+fallback. Article content and administrative labels are separate from these
+dictionaries.
+
+## shadcn/ui
+
+The Vite app uses the official Radix Vega preset. The vendor component
+sources live in `src/components/ui`. Keep blog-specific composition and styling
+in the consuming pages and stylesheets. The Vitest suite checks application
+JSX for direct use of native controls covered by these components.
+To refresh the full component set
+from the registry, run from this directory:
+
+```bash
+npx shadcn@4.23.0 add --all --overwrite --yes
+```
+
+## Production build
+
+Run `npm run build` on the build host and include `dist/` in the Linux
+deployment bundle. Set `VJBLOG_CLIENT_DIST` to that directory on the server.
+The VJBlog service serves its static files on the API listener. VJBlog sets the
+initial HTML's canonical URL, Open Graph metadata, redirects, and HTTP status.
+
+Leave `VITE_API_BASE_URL` empty for a same-origin CMS. The frontend keeps the
+access token in memory and restores it through the scoped HttpOnly session
+cookie. Temporary API failures surface as retryable session errors.
+
+To preview a build using a separate API origin on the development machine:
 
 ```bash
 VITE_API_BASE_URL=https://api.example.com npm run build
 npm run serve:separate-origin
 ```
 
-The public client can use a separate API origin configured in
-`VJBLOG_CORS_ORIGIN`. For the CMS, serve the SPA and API through the same
-origin and preserve the browser's Host header. The Worker keeps the access
-token in memory and restores it through the browser's scoped HttpOnly refresh
-cookie. Temporary API failures surface as retryable session errors.
+Set the exact frontend origin in `VJBLOG_CORS_ORIGIN` on that API.
 
 The public routes are API-backed: `/`, `/posts/:slug`, `/pages/:slug`,
 `/categories`, `/tags`, `/search`, `/archive`, `/archive/:year`, and
@@ -72,4 +116,4 @@ and deep links retain the current view.
 - The VJ API owns SQLite, content visibility, authentication, media, and JSON
   contracts.
 - Production routes the CMS, API, and uploads through the same public origin.
-- The API-only React/Vite boundary is the maintained product path.
+- The release bundles the React build and checked VJBlog programs together.

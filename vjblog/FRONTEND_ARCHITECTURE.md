@@ -13,21 +13,18 @@ React/Vite client  -- JSON/HTTP + Bearer JWT -->  VJ HTTP API  --> SQLite/files
 
 ## Release architecture
 
-- `client/dist` is served as a static React SPA.
-- `api.vj` is the only VJBlog runtime entrypoint.
-- A same-origin reverse proxy serves the SPA and forwards `/api` and `/health`
-  to the API, with extensionless routes falling back to `index.html`.
-- Separate-origin deployments set `VITE_API_BASE_URL` at build time and an
-  exact `VJBLOG_CORS_ORIGIN` at the API.
-
-There is no server-rendered page or admin compatibility runtime in the
-maintained package. The former SSR surface was removed as a breaking product
-boundary; new features belong in React and the JSON API.
+- Build React with Vite on the build host and ship the resulting `client/dist`.
+- `api.vj` serves the client distribution, page metadata and status codes, API,
+  discovery documents, and media on one listener.
+- The public reverse proxy terminates TLS and forwards requests to VJBlog.
+- Separate-origin development can set `VITE_API_BASE_URL` at build time and
+  an exact `VJBLOG_CORS_ORIGIN` on the API.
 
 ## Runtime ownership
 
 React owns navigation, loading/empty/error/404 states, document title, public
-presentation, and the rich-text display allowlist. The VJ HTTP layer owns SQLite,
+presentation, and the rich-text display allowlist. The VJ HTTP layer sets initial
+page metadata, resolves legacy redirects, and owns SQLite,
 content visibility, authorization, media policy, Markdown rendering/storage,
 and migrations.
 

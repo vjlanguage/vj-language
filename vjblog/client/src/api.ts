@@ -63,7 +63,7 @@ async function getJson<T>(path: string, body?: Record<string, string>): Promise<
   return payload as T;
 }
 
-function workerCall<T>(message: { type: "login" | "session" | "request" | "logout"; username?: string; password?: string; path?: string; method?: "POST" | "PATCH" | "DELETE"; body?: unknown }): Promise<T> {
+function workerCall<T>(message: { type: "login" | "session" | "request" | "logout"; username?: string; password?: string; path?: string; method?: "POST" | "PATCH" | "DELETE"; body?: unknown; binary?: boolean }): Promise<T> {
   const id = workerRequestId + 1;
   workerRequestId = id;
   return new Promise<T>((resolve, reject) => {
@@ -98,7 +98,7 @@ export interface AdminPage { is_private: string; id: string; title: string; slug
 export interface AdminPagePayload { page: AdminPage; }
 export interface AdminTaxonomy { id: string; name: string; slug: string; description: string; }
 export interface AdminMedia { id: string; original_name: string; storage_path: string; mime_type: string; size_bytes: string; alt_text: string; caption: string; }
-export interface AdminMediaUploadPayload { media: AdminMedia[]; reused?: boolean; }
+export interface AdminMediaUploadPayload { media: (AdminMedia & { storage_provider: MediaStorageProvider })[]; reused?: boolean; }
 export interface AdminSettingsPayload { settings: Record<string, string>; }
 
 export async function getSession(): Promise<SessionPayload> {
@@ -134,17 +134,22 @@ export function exportAdminPostComments(postId: string): Promise<Record<string, 
 }
 
 export function moderateAdminComments(status: string, items: { id: string; expected_version: string }[]):
-  Promise<{ results: { id: string; outcome: string }[] }> {
+  Promise<{ results: ContentBatchOutcome[] }> {
   return workerCall({ type: "request", path: "/api/v1/admin/comments/moderate", method: "PATCH", body: { status, items } });
 }
 
 export function eraseAdminComments(items: { id: string; expected_version: string }[]):
-  Promise<{ results: { id: string; outcome: string }[] }> {
+  Promise<{ results: ContentBatchOutcome[] }> {
   return workerCall({ type: "request", path: "/api/v1/admin/comments/erase", method: "PATCH", body: { items } });
 }
 
 export function listAdminAuthors(query: URLSearchParams): Promise<ListPage<Pick<AuthUser, "id" | "username" | "display_name">>> {
   return workerCall({ type: "request", path: `/api/v1/admin/authors?${query}` });
+}
+
+export function resetAdminUserPassword(id: string, passwordHash: string): Promise<Record<string, never>> {
+  return workerCall({ type: "request", path: `/api/v1/admin/users/${encodeURIComponent(id)}/password`,
+    method: "PATCH", body: { password_hash: passwordHash } });
 }
 
 export function setAdminUserRole(id: string, role: string, expectedRole: string): Promise<Record<string, never>> {
@@ -171,7 +176,17 @@ export function retryAdminPublication(): Promise<{ status: "ok" | "error"; publi
   return workerCall({ type: "request", path: "/api/v1/admin/publication-runs/retry", method: "POST" });
 }
 
+export function runAdminOssCleanup(): Promise<{ ok: boolean; queue_remaining: string; queue_failed: string }> {
+  return workerCall({ type: "request", path: "/api/v1/admin/oss-cleanup", method: "POST", body: {} });
+}
+
+export function retryAdminOssCleanup(objectKey: string): Promise<{ ok: boolean }> {
+  return workerCall({ type: "request", path: "/api/v1/admin/oss-cleanup/retry", method: "POST", body: { object_key: objectKey } });
+}
+
 interface AdminListItems {
+  "oss-cleanup": { object_key: string; state: "queued" | "expired"; expired_at: string; failed_at: string };
+  "media-upload-history": { id: string; original_name: string; provider: string; outcome: string; media_id: string; created_at: string };
   "wordpress-attachment-transfers": { source: string; source_id: string; status: "uploaded" | "already_imported" | "failed";
     failure_stage: string; updated_at: string };
   "wordpress-imports": { source: string; source_id: string; kind: "post" | "page"; content_id: string;
@@ -189,7 +204,7 @@ interface AdminListItems {
   pages: Pick<AdminPage, "id" | "title" | "slug" | "status" | "updated_at" | "show_in_nav" | "nav_order" | "nav_label" | "is_private"> & { nav_parent_slug: string };
   categories: AdminTaxonomy;
   tags: AdminTaxonomy;
-  media: AdminMedia & { storage_provider: string; created_at: string; reference_status?: "referenced" | "no_current_reference" };
+  media: AdminMedia & { storage_provider: string; created_at: string; reference_status?: "referenced" | "revision_only" | "no_current_reference" };
 }
 
 export function changePostReview(id: string, action: "submit" | "return" | "approve", updatedAt: string, returnNote = ""): Promise<{ ok: boolean }> {
@@ -247,21 +262,37 @@ export function saveAdminListPreference(collection: keyof AdminListItems, pageSi
     method: "PATCH", body: { page_size: pageSize },
   });
 }
+export function adminColumnPreference(collection: "posts" | "pages" | "media", hiddenColumns?: string): Promise<{ hidden_columns: string }> {
+  const path = `/api/v1/admin/preferences/${collection}/columns`;
+  return hiddenColumns === undefined
+    ? workerCall({ type: "request", path })
+    : workerCall({ type: "request", path, method: "PATCH", body: { hidden_columns: hiddenColumns } });
+}
+
+export function adminMediaView(view?: "grid" | "list"): Promise<{ media_view: "grid" | "list" }> {
+  const path = "/api/v1/admin/preferences/media/view";
+  return view === undefined
+    ? workerCall({ type: "request", path })
+    : workerCall({ type: "request", path, method: "PATCH", body: { media_view: view } });
+}
+
+type ContentBatchOutcome = { id: string; outcome: string; retryable?: boolean };
+
 export function batchAdminContentTrash(collection: "posts" | "pages", operation: "trash" | "recover", items: { id: string; expected_updated_at: string }[],
-): Promise<{ results: { id: string; outcome: string }[] }> {
+): Promise<{ results: ContentBatchOutcome[] }> {
   return workerCall({ type: "request", path: `/api/v1/admin/${collection}/batch-trash`, method: "POST", body: { operation, items } });
 }
 
 export function batchAdminPostTaxonomy(kind: "category" | "tag", operation: "add" | "remove", termId: string,
   items: { id: string; expected_updated_at: string }[],
-): Promise<{ results: { id: string; outcome: string }[] }> {
+): Promise<{ results: ContentBatchOutcome[] }> {
   return workerCall({ type: "request", path: "/api/v1/admin/posts/batch-taxonomy", method: "PATCH",
     body: { kind, operation, term_id: termId, items } });
 }
 
 export function batchAdminContentStatus(collection: "posts" | "pages", status: string,
   items: { id: string; expected_updated_at: string }[],
-): Promise<{ results: { id: string; outcome: string }[] }> {
+): Promise<{ results: ContentBatchOutcome[] }> {
   return workerCall({ type: "request", path: `/api/v1/admin/${collection}/batch-status`, method: "PATCH", body: { status, items } });
 }
 
@@ -300,6 +331,8 @@ export function changeAdminPostTrash(id: string, action: "trash" | "recover", up
 export interface AdminRevision {
   id: string;
   title: string;
+  slug: string;
+  excerpt: string;
   status: string;
   created_at: string;
   editor_display_name: string;
@@ -335,18 +368,49 @@ export function changeAdminPageTrash(id: string, action: "trash" | "recover", up
 export function createAdminTaxonomy(kind: "categories" | "tags", input: Record<string, unknown>): Promise<{ item: AdminTaxonomy }> { return workerCall<{ item: AdminTaxonomy }>({ type: "request", path: `/api/v1/admin/${kind}`, method: "POST", body: input }); }
 export function updateAdminTaxonomy(kind: "categories" | "tags", id: string, input: Record<string, unknown>): Promise<{ item: AdminTaxonomy }> { return workerCall<{ item: AdminTaxonomy }>({ type: "request", path: `/api/v1/admin/${kind}/${encodeURIComponent(id)}`, method: "PATCH", body: input }); }
 export function deleteAdminTaxonomy(kind: "categories" | "tags", id: string): Promise<{ ok: boolean }> { return workerCall<{ ok: boolean }>({ type: "request", path: `/api/v1/admin/${kind}/${encodeURIComponent(id)}`, method: "DELETE" }); }
+export function listAdminMediaReferences(id: string, page: number): Promise<ListPage<{
+  kind: "post" | "page" | "post_history" | "page_history" | "profile" | "setting" | "working_copy" | "template"; id: string; label: string; state: string;
+}>> {
+  return workerCall({ type: "request", path: `/api/v1/admin/media/${encodeURIComponent(id)}/references?page=${page}&page_size=20` });
+}
+
 export function getAdminMedia(id: string): Promise<{ media: AdminMedia }> {
   return workerCall({ type: "request", path: `/api/v1/admin/media/${encodeURIComponent(id)}/preview` });
 }
 export function uploadAdminMedia(form: FormData): Promise<AdminMediaUploadPayload> { return workerCall<AdminMediaUploadPayload>({ type: "request", path: "/api/v1/admin/media", method: "POST", body: form }); }
+export function uploadPrivateAttachment(kind: "post" | "page", id: string, form: FormData): Promise<{ id: string; storage_path: string; mime_type: string }> {
+  return workerCall({ type: "request", path: `/api/v1/admin/private-attachments/${kind}/${encodeURIComponent(id)}`, method: "POST", body: form });
+}
+export function getPrivateAttachment(path: string): Promise<Blob> {
+  return workerCall({ type: "request", path, binary: true });
+}
+export function listPrivateAttachments(kind: "post" | "page", id: string, page: number, search = ""): Promise<ListPage<{
+  id: string; original_name: string; mime_type: string; size_bytes: string; storage_path: string;
+}>> {
+  const query = new URLSearchParams({ page: String(page), page_size: "20" });
+  if (search) query.set("q", search);
+  return workerCall({ type: "request", path: `/api/v1/admin/private-attachments/${kind}/${encodeURIComponent(id)}?${query}` });
+}
+export function deletePrivateAttachment(id: string): Promise<{ ok: boolean }> {
+  return workerCall({ type: "request", path: `/api/v1/admin/private-attachments/${encodeURIComponent(id)}`, method: "DELETE" });
+}
 export function updateAdminMedia(id: string, input: Record<string, unknown> | FormData): Promise<{ media: AdminMedia }> { return workerCall<{ media: AdminMedia }>({ type: "request", path: `/api/v1/admin/media/${encodeURIComponent(id)}`, method: "PATCH", body: input }); }
 export function deleteAdminMedia(id: string): Promise<{ ok: boolean }> { return workerCall<{ ok: boolean }>({ type: "request", path: `/api/v1/admin/media/${encodeURIComponent(id)}`, method: "DELETE" }); }
 export interface AdminMediaBulkResult {
   ok: boolean;
-  results: { id: string; status: "updated" | "deleted" | "not_found" | "failed" }[];
+  results: { id: string; status: "updated" | "deleted" | "not_found" | "referenced" | "failed" }[];
 }
 export function bulkUpdateAdminMedia(ids: string[], altText: string): Promise<AdminMediaBulkResult> { return workerCall<AdminMediaBulkResult>({ type: "request", path: "/api/v1/admin/media/bulk", method: "POST", body: { operation: "update_alt_text", ids, alt_text: altText } }); }
 export function bulkDeleteAdminMedia(ids: string[]): Promise<AdminMediaBulkResult> { return workerCall<AdminMediaBulkResult>({ type: "request", path: "/api/v1/admin/media/bulk", method: "POST", body: { operation: "delete", ids } }); }
+export function getAdminOverview(): Promise<{
+  draft_posts: string; scheduled_posts: string; pending_comments: string; failed_uploads: string;
+  uploads_needing_review: string;
+  failed_publication_runs: string;
+  failed_attachment_transfers: string;
+  submitted_reviews: string; approved_reviews: string;
+}> {
+  return workerCall({ type: "request", path: "/api/v1/admin/overview" });
+}
 export function getAdminSettings(): Promise<AdminSettingsPayload> { return workerCall<AdminSettingsPayload>({ type: "request", path: "/api/v1/admin/settings" }); }
 export function updateAdminSettings(input: Record<string, unknown>): Promise<AdminSettingsPayload> { return workerCall<AdminSettingsPayload>({ type: "request", path: "/api/v1/admin/settings", method: "PATCH", body: input }); }
 
@@ -356,8 +420,13 @@ export function listPosts(page = 1, limit?: number): Promise<PostsPayload> {
   return getJson<PostsPayload>(`/api/posts?${query}`);
 }
 
-export function getPost(slug: string): Promise<PostResponse> {
-  return getJson<PostResponse>(`/api/posts/${encodeURIComponent(slug)}`);
+export function getPost(slug: string, bodyPages: string[] = []): Promise<PostResponse> {
+  return getJson<PostResponse>(`/api/posts/${encodeURIComponent(slug)}${bodyPages.length ? "?" + new URLSearchParams(bodyPages.map((page) => ["body_page", page])).toString() : ""}`);
+}
+
+export function getContentRedirect(collection: "posts" | "pages", slug: string): Promise<{ kind: "post" | "page"; slug: string }> {
+  const query = new URLSearchParams({ path: `/${collection}/${slug}` });
+  return getJson(`/api/legacy-redirect?${query}`);
 }
 
 export interface PublicComment {
@@ -367,11 +436,13 @@ export interface PublicComment {
   created_at: string;
 }
 
-export function getPostComments(slug: string, page: number): Promise<ListPage<PublicComment & { replies: PublicComment[] }> & { accepting_comments: string }> {
-  return getJson(`/api/posts/${encodeURIComponent(slug)}/comments?page=${page}`);
+export function getPostComments(slug: string, page: number, focus?: string): Promise<ListPage<PublicComment & { replies: PublicComment[] }> & { accepting_comments: string }> {
+  const query = new URLSearchParams({ page: String(page) });
+  if (focus) query.set("focus", focus);
+  return getJson(`/api/posts/${encodeURIComponent(slug)}/comments?${query}`);
 }
 
-export function submitPostComment(slug: string, comment: { author_name: string; body: string; parent_id: string }): Promise<{ status: "pending" }> {
+export function submitPostComment(slug: string, comment: { author_name: string; body: string; parent_id: string; website?: string }): Promise<{ status: "pending" }> {
   return getJson(`/api/posts/${encodeURIComponent(slug)}/comments`, comment);
 }
 
@@ -380,8 +451,8 @@ export function setAdminPostDiscussion(id: string, accepting: boolean, version: 
     method: "PATCH", body: { accepting_comments: accepting ? "1" : "0", expected_updated_at: version } });
 }
 
-export function getPage(slug: string): Promise<PageResponse> {
-  return getJson<PageResponse>(`/api/pages/${encodeURIComponent(slug)}`);
+export function getPage(slug: string, bodyPages: string[] = []): Promise<PageResponse> {
+  return getJson<PageResponse>(`/api/pages/${encodeURIComponent(slug)}${bodyPages.length ? "?" + new URLSearchParams(bodyPages.map((page) => ["body_page", page])).toString() : ""}`);
 }
 
 export function getTaxonomyDirectory(kind: "categories" | "tags", page: number): Promise<ListPage<TaxonomyItem>> {
@@ -392,8 +463,10 @@ export function getTermArticles(kind: "categories" | "tags", slug: string, page:
   return getJson(`/api/${kind}/${encodeURIComponent(slug)}?page=${page}`);
 }
 
-export function searchPosts(query: string, page = 1): Promise<SearchPayload> {
-  return getJson<SearchPayload>(`/api/search?q=${encodeURIComponent(query)}&page=${page}`);
+export function searchPosts(query: string, page = 1, kind: "" | "post" | "page" = ""): Promise<SearchPayload> {
+  const params = new URLSearchParams({ q: query, page: String(page) });
+  if (kind) params.set("kind", kind);
+  return getJson<SearchPayload>(`/api/search?${params}`);
 }
 
 export function getArchive(page: number): Promise<ListPage<ArchivePeriod>> {
@@ -465,7 +538,11 @@ export interface AdminPlugins {
     capability: string;
     enabled: boolean;
     ready: boolean;
-    configuration?: { region: string; endpoint: string; bucket: string; prefix: string; upload_folder?: string };
+    connection_test: boolean;
+    toggle_enabled: boolean;
+    pending_cleanup?: string;
+    failed_cleanup?: string;
+    configuration?: { region: string; endpoint: string; public_origin?: string; bucket: string; prefix: string; upload_folder?: string };
   }[];
 }
 
@@ -485,14 +562,14 @@ export function updateMediaPluginSettings(settings: MediaPluginSettings): Promis
   return workerCall({ type: "request", path: "/api/v1/admin/plugins", method: "PATCH", body: settings });
 }
 
-export function getWordPressImporter(): Promise<{ enabled: boolean }> {
+export function getWordPressImporter(): Promise<{ enabled: boolean; max_upload_bytes: number }> {
   return workerCall({ type: "request", path: "/api/v1/admin/plugins/wordpress-importer" });
 }
 
-export function setWordPressImporterEnabled(enabled: boolean): Promise<{ enabled: boolean }> {
-  return workerCall({ type: "request", path: "/api/v1/admin/plugins/wordpress-importer", method: "PATCH", body: { enabled } });
+export function setPluginEnabled(id: string, enabled: boolean): Promise<{ enabled: boolean }> {
+  return workerCall({ type: "request", path: `/api/v1/admin/plugins/${encodeURIComponent(id)}`, method: "PATCH", body: { enabled } });
 }
 
-export function testOssPlugin(): Promise<unknown> {
-  return workerCall({ type: "request", path: "/api/v1/admin/plugins/oss/test", method: "POST", body: {} });
+export function testStoragePlugin(id: string): Promise<{ ok: true }> {
+  return workerCall({ type: "request", path: `/api/v1/admin/plugins/${encodeURIComponent(id)}/test`, method: "POST", body: {} });
 }

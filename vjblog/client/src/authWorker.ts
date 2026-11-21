@@ -7,6 +7,7 @@ type WorkerRequest = {
   method?: "POST" | "PATCH" | "DELETE";
   body?: unknown;
   multipart?: [string, FormDataEntryValue][];
+  binary?: boolean;
 };
 
 type WorkerError = { status: number; code: string; message: string };
@@ -46,13 +47,14 @@ function errorValue(status: number, payload: unknown, fallback: string): WorkerE
   };
 }
 
-async function fetchJson(path: string, init: RequestInit): Promise<unknown> {
+async function fetchJson(path: string, init: RequestInit, binary = false): Promise<unknown> {
   let response: Response;
   try {
-    response = await fetch(`${apiBaseUrl}${path}`, { credentials: "omit", cache: "no-store", ...init });
+    response = await fetch(binary ? path : `${apiBaseUrl}${path}`, { credentials: "omit", cache: "no-store", ...init });
   } catch {
     throw errorValue(0, null, "The VJ Blog API is unavailable.");
   }
+  if (response.ok && binary) return response.blob();
   const payload = await response.json().catch(() => null);
   if (!response.ok) throw errorValue(response.status, payload, `VJ Blog API returned ${response.status}`);
   return payload;
@@ -104,7 +106,7 @@ function refreshAccess(): Promise<TokenResponse> {
   return refreshInFlight;
 }
 
-async function authorizedFetch(path: string, method = "GET", body?: unknown): Promise<unknown> {
+async function authorizedFetch(path: string, method = "GET", body?: unknown, binary = false): Promise<unknown> {
   const version = sessionVersion;
   if (!accessToken) await refreshAccess();
   if (version !== sessionVersion) throw sessionChanged();
@@ -113,12 +115,13 @@ async function authorizedFetch(path: string, method = "GET", body?: unknown): Pr
   const send = (token: string) => fetchJson(path, {
     method,
     headers: {
-      Accept: "application/json",
+      Accept: binary ? "*/*" : "application/json",
       ...(body === undefined || multipart ? {} : { "Content-Type": "application/json" }),
       Authorization: `Bearer ${token}`,
     },
     body: body === undefined ? undefined : multipart ? body : JSON.stringify(body),
-  });
+    ...(binary && { redirect: "error" }),
+  }, binary);
   try {
     const result = await send(sentToken);
     if (version !== sessionVersion) throw sessionChanged();
@@ -183,7 +186,10 @@ async function handle(message: WorkerRequest): Promise<unknown> {
     for (const [key, value] of message.multipart) form.append(key, value);
     body = form;
   }
-  return authorizedFetch(message.path ?? "", message.method ?? "GET", body);
+  if (message.binary && !/^\/media\/private\/[1-9][0-9]*$/.test(message.path ?? "")) {
+    throw errorValue(400, null, "Invalid private attachment path.");
+  }
+  return authorizedFetch(message.path ?? "", message.method ?? "GET", body, message.binary);
 }
 
 self.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {

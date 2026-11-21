@@ -12,6 +12,7 @@ export interface PostSummary {
   cover_storage_path: string;
   cover_alt_text: string;
   cover_mime_type: string;
+  cover_intrinsic_width?: string;
   updated_at: string;
 }
 
@@ -35,7 +36,11 @@ export interface Post {
   cover_storage_path: string;
   cover_alt_text: string;
   cover_mime_type: string;
+  cover_intrinsic_width?: string;
   cover_caption: string;
+  body_page?: string;
+  body_total_pages?: string;
+  body_image_widths?: Record<string, number>;
   updated_at: string;
   body_html: string;
   created_at: string;
@@ -60,7 +65,11 @@ export interface Page {
   cover_storage_path: string;
   cover_alt_text: string;
   cover_mime_type: string;
+  cover_intrinsic_width?: string;
   cover_caption: string;
+  body_page?: string;
+  body_total_pages?: string;
+  body_image_widths?: Record<string, number>;
   seo_title: string;
   seo_description: string;
   created_at: string;
@@ -87,9 +96,26 @@ export interface TaxonomyResponse {
   items: TaxonomyItem[];
 }
 
+export interface SearchResult {
+  id: string;
+  slug: string;
+  title: string;
+  excerpt: string;
+  published_at: string;
+  author_username: string;
+  author_display_name: string;
+  cover_media_id: string;
+  cover_storage_path: string;
+  cover_alt_text: string;
+  cover_mime_type: string;
+  cover_intrinsic_width?: string;
+  updated_at: string;
+  kind: string;
+}
+
 export interface SearchPayload {
   query: string;
-  items: PostSummary[];
+  items: SearchResult[];
   page: string;
   page_size: string;
   total_items: string;
@@ -111,6 +137,10 @@ export interface ArchivePost {
   published_at: string;
   author_username: string;
   author_display_name: string;
+  cover_storage_path: string;
+  cover_alt_text: string;
+  cover_mime_type: string;
+  cover_intrinsic_width?: string;
 }
 
 export interface ArchiveIndexPayload {

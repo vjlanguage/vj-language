@@ -19,6 +19,8 @@ function typeFor(schema) {
     return name;
   }
   if (schema.type === "string") return "string";
+  if (schema.type === "number") return "number";
+  if (schema.type === "object" && schema.additionalProperties) return `Record<string, ${typeFor(schema.additionalProperties)}>`;
   if (schema.type === "array") return `${typeFor(schema.items)}[]`;
   throw new Error(`Unsupported schema type: ${JSON.stringify(schema)}`);
 }

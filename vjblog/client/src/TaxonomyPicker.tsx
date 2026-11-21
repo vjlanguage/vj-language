@@ -1,3 +1,9 @@
+import { Checkbox } from "./components/ui/checkbox";
+import { FieldLegend } from "./components/ui/field";
+import { FieldSet } from "./components/ui/field";
+import { Label } from "./components/ui/label";
+import { Button as ShadcnButton } from "./components/ui/button";
+import { Input } from "./components/ui/input";
 import { useState } from "react";
 import { listAdminCollection } from "./api";
 import { useResource } from "./useResource";
@@ -28,40 +34,40 @@ export function TaxonomyPicker({ collection, selected, onChange, single = false 
   const pages = Number(data?.total_pages ?? 0);
   const apply = () => setSearch({ q: input.trim(), page: 1 });
 
-  return <fieldset>
-    <legend>{label}</legend>
+  return <FieldSet>
+    <FieldLegend>{label}</FieldLegend>
     {selected.length > 0 && <ul className="term-selection">
       {selected.map((id) => <li key={id}>
         {labels.data?.get(id) ?? `#${id}`}
-        {" "}<button type="button" className="secondary-button" onClick={() => onChange(selected.filter((item) => item !== id))}>Remove</button>
+        {" "}<ShadcnButton type="button" className="secondary-button" onClick={() => onChange(selected.filter((item) => item !== id))}>Remove</ShadcnButton>
       </li>)}
     </ul>}
-    {labels.error !== null && <p role="alert">Unable to load selected names. <button type="button" onClick={labels.retry}>Try again</button></p>}
-    <button type="button" className="secondary-button" aria-expanded={open} onClick={() => setOpen(!open)}>Find {collection}</button>
+    {labels.error !== null && <p role="alert">Unable to load selected names. <ShadcnButton type="button" onClick={labels.retry}>Try again</ShadcnButton></p>}
+    <ShadcnButton type="button" className="secondary-button" aria-expanded={open} onClick={() => setOpen(!open)}>Find {collection}</ShadcnButton>
     {open && <div>
       <div className="cms-filters">
-        <label>Search {collection}<input type="search" value={input} onChange={(event) => setInput(event.target.value)}
+        <Label>Search {collection}<Input type="search" value={input} onChange={(event) => setInput(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.nativeEvent.isComposing) {
               event.preventDefault();
               apply();
             }
-          }} /></label>
-        <button type="button" onClick={apply}>Search</button>
+          }} /></Label>
+        <ShadcnButton type="button" onClick={apply}>Search</ShadcnButton>
       </div>
       {results.loading && <p role="status">Loading {collection}…</p>}
-      {results.error !== null && <p role="alert">Unable to load {collection}. <button type="button" onClick={results.retry}>Try again</button></p>}
+      {results.error !== null && <p role="alert">Unable to load {collection}. <ShadcnButton type="button" onClick={results.retry}>Try again</ShadcnButton></p>}
       {data?.items.length === 0 && <p>No matching {collection}.</p>}
-      {data?.items.map(({ id, name }) => <label className="plugin-toggle" key={id}>
-        <input type="checkbox" checked={selected.includes(id)} onChange={(event) =>
-          onChange(event.target.checked ? (single ? [id] : [...selected, id]) : selected.filter((item) => item !== id))
+      {data?.items.map(({ id, name }) => <Label className="plugin-toggle" key={id}>
+        <Checkbox checked={selected.includes(id)} onCheckedChange={(checked) =>
+          onChange((checked === true) ? (single ? [id] : [...selected, id]) : selected.filter((item) => item !== id))
         } />{name}
-      </label>)}
+      </Label>)}
       {pages > 1 && <nav className="pagination" aria-label={`${label} result pages`}>
-        <button type="button" disabled={page <= 1} onClick={() => setSearch({ ...search, page: page - 1 })}>Previous</button>
+        <ShadcnButton type="button" disabled={page <= 1} onClick={() => setSearch({ ...search, page: page - 1 })}>Previous</ShadcnButton>
         <span>Page {page} of {pages}</span>
-        <button type="button" disabled={page >= pages} onClick={() => setSearch({ ...search, page: page + 1 })}>Next</button>
+        <ShadcnButton type="button" disabled={page >= pages} onClick={() => setSearch({ ...search, page: page + 1 })}>Next</ShadcnButton>
       </nav>}
     </div>}
-  </fieldset>;
+  </FieldSet>;
 }

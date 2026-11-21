@@ -4,9 +4,12 @@ import { parse, postprocess, preprocess } from 'micromark';
 import { decodeString } from 'micromark-util-decode-string';
 
 async function main() {
-  const [reportPath, markdownPath, outputDirectory] = process.argv.slice(2);
-  if (!reportPath || !markdownPath) {
-    throw new Error('Usage: node wxr-rewrite-markdown.mjs <transfer.json> <reviewed.md | source-directory output-directory>');
+  const [reportPath, markdownPath, ...args] = process.argv.slice(2);
+  const outputDirectory = args[0] === '--preflight' ? undefined : args.shift();
+  const [preflightOption, preflightPath, ...extra] = args;
+  if (!reportPath || !markdownPath || extra.length ||
+      (preflightOption !== undefined && (preflightOption !== '--preflight' || !preflightPath))) {
+    throw new Error('Usage: node wxr-rewrite-markdown.mjs <transfer.json> <reviewed.md | source-directory output-directory> [--preflight preflight.json]');
   }
 
   const report = JSON.parse(await readFile(reportPath, 'utf8'));
@@ -24,6 +27,18 @@ async function main() {
     if (typeof source !== 'string' || !source) continue;
     if (!urls.has(source)) urls.set(source, new Set());
     urls.get(source).add(target);
+  }
+  if (preflightPath) {
+    const preflight = JSON.parse(await readFile(preflightPath, 'utf8'));
+    if (preflight.format !== 'vjblog-wxr-preflight' || preflight.version !== 1 || !Array.isArray(preflight.attachments)) {
+      throw new Error('Expected a version 1 VJ Blog WXR preflight report');
+    }
+    const transferred = new Set(report.attachments.map(({ source_id, source_url }) => JSON.stringify([source_id, source_url])));
+    for (const { source_id, url } of preflight.attachments) {
+      if (typeof url !== 'string' || !url || transferred.has(JSON.stringify([source_id, url]))) continue;
+      if (!urls.has(url)) urls.set(url, new Set());
+      urls.get(url).add(null);
+    }
   }
 
   if (!outputDirectory) {
@@ -58,6 +73,15 @@ async function main() {
   console.log(`Prepared ${rewritten.size} Markdown files`);
 }
 
+function wordpressWidthSource(source) {
+  if (!URL.canParse(source)) return undefined;
+  const url = new URL(source);
+  if (url.protocol !== 'https:' || !url.hostname.endsWith('.files.wordpress.com') ||
+      url.username || url.password || url.port || url.hash ||
+      !/^\?w=[1-9][0-9]*$/.test(url.search)) return undefined;
+  return source.slice(0, source.indexOf('?'));
+}
+
 function rewrite(input, urls) {
   const bom = input.startsWith('\uFEFF') ? input[0] : '';
   const markdown = input.slice(bom.length);
@@ -69,7 +93,7 @@ function rewrite(input, urls) {
     const start = token.start.offset;
     const end = token.end.offset;
     const source = decodeString(markdown.slice(start, end));
-    const targets = urls.get(source);
+    const targets = urls.get(source) ?? urls.get(wordpressWidthSource(source));
     if (!targets) continue;
     const [target] = targets;
     if (targets.size !== 1 || !target) {

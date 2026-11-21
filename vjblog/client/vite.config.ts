@@ -1,31 +1,25 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "node:path";
 import { readFile } from "node:fs/promises";
 import { discoveryPaths, getPublicMetadata, hasPublicMetadata, legacyRedirectTarget, publicOrigin, withArticleMetadata } from "./scripts/public-ingress.mjs";
 import { loadPackageEnv } from "../scripts/env-file.mjs";
-import { serveUpload } from "./scripts/serve-upload.mjs";
 
 loadPackageEnv(resolve(import.meta.dirname, ".."));
 
 // Use IPv4 by default so the proxy reaches the VJ listener consistently on
 // macOS hosts where localhost can resolve to IPv6.
 const apiTarget = process.env.VJBLOG_API_URL ?? "http://127.0.0.1:3101";
-const dataRoot = process.env.VJBLOG_ROOT;
 const canonicalOrigin = publicOrigin(process.env);
-const ossTarget = process.env.VJBLOG_OSS_WORKER_URL ||
-  (process.env.VJBLOG_OSS_BUCKET?.trim() ? `http://127.0.0.1:${process.env.VJBLOG_OSS_PORT || 3102}` : undefined);
-
 export default defineConfig({
+  resolve: { alias: { "@": resolve(import.meta.dirname, "src") } },
   plugins: [
     react(),
+    tailwindcss(),
     {
       name: "vjblog-local-content",
       configureServer(server) {
-        server.middlewares.use((request, response, next) => {
-          const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
-          if (!serveUpload(dataRoot, pathname, request, response)) next();
-        });
         // Run article metadata after Vite's proxy and host checks, and before
         // its index.html handler. SPA fallback may have rewritten request.url.
         return () => server.middlewares.use(async (request, response, next) => {
@@ -35,6 +29,10 @@ export default defineConfig({
             if (hasPublicMetadata(parsed.pathname) &&
               (request.method === "GET" || request.method === "HEAD")) {
               const article = await getPublicMetadata(parsed, apiTarget);
+              if (article.redirect) {
+                response.writeHead(301, { Location: article.redirect + parsed.search, "Cache-Control": "no-cache" }).end();
+                return;
+              }
               response.statusCode = article.status;
               response.setHeader("Content-Type", "text/html; charset=utf-8");
               response.setHeader("Cache-Control", "no-cache");
@@ -50,7 +48,7 @@ export default defineConfig({
             if (request.method === "GET" || request.method === "HEAD") {
               const target = await legacyRedirectTarget(parsed.pathname, apiTarget);
               if (target) {
-                response.writeHead(301, { Location: target, "Cache-Control": "no-cache" }).end();
+                response.writeHead(301, { Location: target + parsed.search, "Cache-Control": "no-cache" }).end();
                 return;
               }
             }
@@ -68,7 +66,7 @@ export default defineConfig({
       "/api": { target: apiTarget, changeOrigin: false },
       "/health": apiTarget,
       [discoveryPaths.source]: { target: apiTarget, changeOrigin: false },
-      ...(ossTarget ? { "/media/oss/": ossTarget } : {}),
+      "/media/": { target: apiTarget, changeOrigin: false },
     },
   },
 });

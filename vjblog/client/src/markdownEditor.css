@@ -54,3 +54,22 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.markdown-preview hr[data-page-break="true"] {
+  height: auto;
+  margin-block: 1.5rem;
+  border: 0;
+  border-top: 1px dashed currentColor;
+  background: none;
+  text-align: center;
+}
+
+.markdown-preview hr[data-page-break="true"]::after {
+  content: "Page break";
+  display: inline-block;
+  padding-top: .35rem;
+  font-size: .875rem;
+}
+
+.markdown-preview :is(h1, h2, h3, h4, h5, h6) {
+  overflow-wrap: anywhere;
+}
