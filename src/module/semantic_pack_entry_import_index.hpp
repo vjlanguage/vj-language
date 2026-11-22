@@ -90,13 +90,24 @@ struct SemanticPackEntrySelectionIndexes {
     bool valid = true;
 };
 
+inline bool semantic_pack_defer_unindexed_entry_package_import(
+    std::string_view import_path, std::string_view package_namespace,
+    bool direct_path_indexed) {
+    if (direct_path_indexed || package_namespace.empty() ||
+        import_path.size() <= package_namespace.size() ||
+        import_path.compare(0, package_namespace.size(), package_namespace) != 0) {
+        return false;
+    }
+    return import_path[package_namespace.size()] == '/';
+}
+
 template <class ModuleRange, class ModulePath, class ModuleIdentity,
           class AddIdentityAliases>
 SemanticPackEntrySelectionIndexes semantic_pack_build_entry_selection_indexes(
     std::string_view entry_path, const ModuleRange& modules,
     const std::vector<std::string>& entry_imports, ModulePath module_path,
     ModuleIdentity module_identity, AddIdentityAliases&& add_identity_aliases,
-    bool authenticate_modules) {
+    std::string_view package_namespace, bool authenticate_modules) {
     SemanticPackEntrySelectionIndexes indexes;
     if (entry_imports.empty() && !authenticate_modules) return indexes;
 
@@ -119,7 +130,8 @@ SemanticPackEntrySelectionIndexes semantic_pack_build_entry_selection_indexes(
         authenticated_paths.reserve(modules.size());
     std::size_t module_index = 0;
     const std::filesystem::path entry_parent = std::filesystem::path(entry_path).parent_path();
-    const std::string project_namespace = entry_parent.filename().string();
+    const std::string project_namespace = package_namespace.empty()
+        ? entry_parent.filename().string() : std::string(package_namespace);
     indexes.direct_paths.reserve(modules.size() * 2);
     auto insert_direct_path = [&](const std::string& key, const std::string& path) {
         if (key.empty() || path.empty()) return;
@@ -189,7 +201,7 @@ SemanticPackEntrySelectionIndexes semantic_pack_entry_selection_indexes(
     return semantic_pack_build_entry_selection_indexes(
         entry_path, modules, entry_imports, module_path,
         [](const auto&) -> std::string_view { return {}; },
-        std::forward<AddIdentityAliases>(add_identity_aliases), false);
+        std::forward<AddIdentityAliases>(add_identity_aliases), {}, false);
 }
 
 template <class ModuleRange, class ModulePath, class ModuleIdentity,
@@ -197,8 +209,9 @@ template <class ModuleRange, class ModulePath, class ModuleIdentity,
 SemanticPackEntrySelectionIndexes semantic_pack_authenticated_entry_selection_indexes(
     std::string_view entry_path, const ModuleRange& modules,
     const std::vector<std::string>& entry_imports, ModulePath module_path,
-    ModuleIdentity module_identity, AddIdentityAliases&& add_identity_aliases) {
+    ModuleIdentity module_identity, AddIdentityAliases&& add_identity_aliases,
+    std::string_view package_namespace = {}) {
     return semantic_pack_build_entry_selection_indexes(
         entry_path, modules, entry_imports, module_path, module_identity,
-        std::forward<AddIdentityAliases>(add_identity_aliases), true);
+        std::forward<AddIdentityAliases>(add_identity_aliases), package_namespace, true);
 }

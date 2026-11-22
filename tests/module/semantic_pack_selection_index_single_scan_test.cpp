@@ -178,6 +178,41 @@ void authenticated_indexes_share_validation_and_selection_scan() {
             "duplicate authenticated resolved paths remain rejected");
 }
 
+void package_namespace_is_not_inferred_from_directory_name() {
+    const std::vector<ModulePath> modules{
+        {"/packages/app/src/db/schemaTyped.vj", "project/src/db/schemaTyped.vj"},
+    };
+    const std::vector<std::string> imports{"vjblog/src/db/schemaTyped"};
+    const auto indexes = semantic_pack_authenticated_entry_selection_indexes(
+        "/packages/app/migrate.vj", modules, imports,
+        [](const ModulePath& module) -> const std::string& { return module.path; },
+        [](const ModulePath& module) -> const std::string& { return module.identity; },
+        add_identity_aliases, "vjblog");
+
+    require(indexes.valid, "authenticated package imports retain unique module identity");
+    require(indexes.direct_paths.at("vjblog/src/db/schemaTyped") ==
+                "/packages/app/src/db/schemaTyped.vj",
+            "manifest package name resolves imports when package and directory names differ");
+}
+
+void unindexed_application_imports_stay_outside_the_pack_resolver() {
+    require(semantic_pack_defer_unindexed_entry_package_import(
+                "vjblog/src/db/schemaTyped", "vjblog", false),
+            "an unindexed import owned by the authenticated application namespace is deferred");
+    require(!semantic_pack_defer_unindexed_entry_package_import(
+                "vjblog/src/db/schemaTyped", "vjblog", true),
+            "an indexed application module remains in the semantic-pack selection closure");
+    require(!semantic_pack_defer_unindexed_entry_package_import(
+                "vjblogger/src/db/schemaTyped", "vjblog", false),
+            "a package sharing the namespace prefix remains on canonical resolution");
+    require(!semantic_pack_defer_unindexed_entry_package_import(
+                "std/fs", "vjblog", false),
+            "standard-library imports remain on canonical resolution when not indexed");
+    require(!semantic_pack_defer_unindexed_entry_package_import(
+                "vjblog/src/db/schemaTyped", "", false),
+            "an unauthenticated package namespace cannot bypass resolution");
+}
+
 } // namespace
 
 int main() {
@@ -185,5 +220,7 @@ int main() {
     requested_imports_share_one_module_scan();
     ambiguous_sibling_import_is_left_to_resolver();
     authenticated_indexes_share_validation_and_selection_scan();
+    package_namespace_is_not_inferred_from_directory_name();
+    unindexed_application_imports_stay_outside_the_pack_resolver();
     std::puts("PASS semantic-pack selection indexes skip empty scans and preserve one-pass resolution");
 }

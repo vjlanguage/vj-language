@@ -2337,6 +2337,9 @@ static SemanticAnalyzer* module_loader_create_source_analyzer(
     if (!record) return nullptr;
     auto* analyzer = semantic_analyzer_create(nullptr, types, arena, loader);
     if (!analyzer) return nullptr;
+    // Keep dependency-owner pass profiling opt-in, matching the CLI entry
+    // analyzer so a package admission profile attributes work to its owner.
+    analyzer->config.enable_profiling = std::getenv("VJ_SEMANTIC_PROFILE") != nullptr;
     analyzer->package_session = loader->package_session;
     analyzer->defer_import_binding = loader->package_compilation_active;
     *record = {analyzer,
@@ -3860,9 +3863,25 @@ VJModule* module_loader_load_source(VJModuleLoader* loader, const char* source,
                 module, "Compiler-owned module publication failed after mutation");
             return nullptr;
         }
-        semantic_ok = intrinsic_owner || stdlib_owner ||
-            (!analyzer->has_errors &&
-             (analyzer->analysis_complete || semantic_analyze(analyzer, ast)));
+        if (intrinsic_owner || stdlib_owner) {
+            semantic_ok = true;
+        } else if (analyzer->has_errors) {
+            semantic_ok = false;
+        } else if (analyzer->analysis_complete) {
+            semantic_ok = true;
+        } else {
+            semantic_ok = semantic_analyze(analyzer, ast);
+            if (analyzer->config.enable_profiling) {
+                for (int pass = 0; pass < SEMANTIC_PASS_COUNT; ++pass) {
+                    const auto& stats = analyzer->stats.pass_stats[pass];
+                    std::fprintf(stderr,
+                                 "[semantic-pass] source=%s pass=%s ms=%.3f\n",
+                                 module->resolved_path ? module->resolved_path : "<unknown>",
+                                 semantic_pass_type_name(static_cast<SemanticPassType>(pass)),
+                                 static_cast<double>(stats.duration_ns) / 1000000.0);
+                }
+            }
+        }
     }
     const double semantic_ms = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - semantic_started).count();

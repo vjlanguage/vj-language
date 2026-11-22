@@ -2616,6 +2616,15 @@ bool module_semantic_pack_load_for_entry(
         entry_import_paths.insert(entry_import_paths.end(), additional_imports->begin(),
                                   additional_imports->end());
     }
+    std::string entry_manifest_root;
+    std::shared_ptr<const VjPackageManifest> entry_manifest;
+    const int entry_manifest_status = resolve_entry_imports && entry_path
+        ? module_loader_nearest_manifest(owning_loader, entry_path, entry_manifest_root,
+                                         entry_manifest)
+        : 0;
+    if (entry_manifest_status < 0) return false;
+    const std::string_view project_namespace = entry_manifest && !entry_manifest->name.empty()
+        ? std::string_view(entry_manifest->name) : std::string_view{};
     const std::vector<std::string> empty_selection_imports;
     const auto& selection_imports = resolve_entry_imports
         ? entry_import_paths : empty_selection_imports;
@@ -2632,7 +2641,7 @@ bool module_semantic_pack_load_for_entry(
             semantic_pack_add_identity_import_aliases(
                 module.identity, module.resolved_path, project_namespace,
                 add_direct_path);
-        });
+        }, project_namespace);
     if (!selection_indexes.valid) return false;
     auto& identity_paths = selection_indexes.identity_paths;
 
@@ -2710,12 +2719,6 @@ bool module_semantic_pack_load_for_entry(
             return !relative.empty() && relative != "." && relative != ".." &&
                 relative.native().rfind(".." + std::string(1, std::filesystem::path::preferred_separator), 0) != 0;
         };
-        std::string entry_manifest_root;
-        std::shared_ptr<const VjPackageManifest> entry_manifest;
-        const int entry_manifest_status = entry_path
-            ? module_loader_nearest_manifest(owning_loader, entry_path, entry_manifest_root, entry_manifest)
-            : 0;
-        if (entry_manifest_status < 0) return false;
         const auto is_declared_dependency = [&](const std::string& import_path) {
             if (!entry_manifest) return false;
             for (const auto& [name, path] : entry_manifest->dependencies) {
@@ -2728,6 +2731,14 @@ bool module_semantic_pack_load_for_entry(
         };
         std::vector<size_t> pending;
         for (const auto& import_path : entry_import_paths) {
+            const auto direct_import = direct_selection_paths.find(import_path);
+            const bool direct_import_indexed =
+                direct_import != direct_selection_paths.end() &&
+                !direct_import->second.empty();
+            if (semantic_pack_defer_unindexed_entry_package_import(
+                    import_path, project_namespace, direct_import_indexed)) {
+                continue;
+            }
             char resolved_path[PATH_MAX] = {};
             const bool resolved = resolve_selection_path(
                 import_path, entry_path, resolved_path, sizeof(resolved_path));

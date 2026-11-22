@@ -120,6 +120,8 @@ public:
     }
 
     void reset_owners() noexcept {
+        // The root scope is already indexed when no dependency owners exist.
+        if (owners_.empty()) return;
         owners_.clear();
         lookup_index_.clear();
         index_owner(owner_);
