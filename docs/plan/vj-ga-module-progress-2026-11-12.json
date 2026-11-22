@@ -1,5 +1,5 @@
 {
-  "asOf": "2026-11-21",
+  "asOf": "2026-11-22",
   "families": {
     "followup-checkpoint": {
       "passed": 35,
@@ -4443,8 +4443,20 @@
       "expressSourceBudgetComparison": "docs/plan/evidence/ga-modules/optimization-p1/express-source-tier-pair-4ijbogz8/comparison.json",
       "expressHostEffectBoundary": "docs/plan/evidence/ga-modules/optimization-p1/express-baseline-contrast-cc38c99g/host-effect-boundary.json",
       "producerSha256": "fbbb4e04af92ce5c20f7d05ffae846b9cac5c5a00adfc7da63022ea349f3b445",
+      "latestUnqualifiedWorktreeProducer": {
+        "status": "diagnostic-only-source-provenance-unaccepted",
+        "producerSha256": "35b099890316a4ebf4375adc3cb41fc68e330cef1484d989f18d984be12626eb",
+        "targetTriple": "aarch64-macos.27.2.1...27.2.1-none",
+        "configuration": "ReleaseFast",
+        "buildIdentity": "zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/CPP-BUILD.json",
+        "sourceProvenanceAccepted": false,
+        "formalReleaseAccepted": false,
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0
+      },
       "receipt": "docs/plan/evidence/ga-modules/optimization-p1/module-receipt.json",
-      "scopeNote": "One scored P1 parent contract module integrating same-producer cross-lane correctness, tier attribution, matched checked-work budget-step ratios, ABBA performance and Node CIs, and public-read peak RSS. Candidate is faster than GA1 and above matched Node throughput on measured lanes; peak RSS is 1.711x GA1 but 0.657x Node. No exclusive causal attribution to baseline expansion; budget steps are not CPU instructions.",
+      "receiptScoreInterpretation": "P1 receipt declares scoreIncrement=1, but parent rollups are status-only; only the 341 frozen atomic module rows contribute to the overall score.",
+      "scopeNote": "One scored P1 parent contract module integrating same-producer cross-lane correctness, tier attribution, matched checked-work budget-step ratios, ABBA performance and Node CIs, and public-read peak RSS. On the exact fbbb4e04 ARM64 candidate versus cb35 GA1, the 8-pair ABBA validated 2,621,440 responses. P95 ratios (95% CI) were source 0.607 (0.476–0.774), program 0.582 (0.545–0.622), and AOT 0.635 (0.536–0.753); throughput ratios versus GA1 were 1.394 (1.294–1.502), 1.452 (1.412–1.493), and 1.248 (1.186–1.312), respectively. Throughput ratios versus matched Node were source 1.072 (1.014–1.134), program 1.093 (1.004–1.191), and AOT 1.082 (1.002–1.170). Candidate service peak RSS was 161,103,872 bytes versus 245,366,784 bytes for Node (0.657x) and 1.711x GA1; RSS is one acquisition without a CI. These are end-to-end candidate results, not an isolated causal estimate for typed-slot-to-native-baseline. The checked-work ratios are logical budget steps, not CPU instructions; P1 remains accepted-scoped.",
       "scoreIncrement": 0,
       "status": "accepted-scoped",
       "target": "aarch64-macos.27.2.1...27.2.1-none",
@@ -4452,6 +4464,22 @@
     },
     "optimization:p2-source-program-promotion": {
       "acceptance": "Qualify optimized promotion and candidate lifecycle across source and checked-program lanes with exact-target correctness, invalidation, cancellation, resource bounds and matched performance evidence.",
+      "quantitativePerformanceAcceptance": {
+        "workload": "Frozen Blog public-read fixture; 8192 requests per measured run; concurrency 16; source and checked-program lanes.",
+        "comparisons": [
+          "Current optimized candidate versus the P2 feature-disabled control, to attribute the P2 effect.",
+          "Current optimized candidate versus the exact ARM64 GA1 producer, to verify net improvement against the release baseline."
+        ],
+        "primaryMetrics": {
+          "p95LatencyRatio": "For each comparison and each lane, the paired 95% confidence-interval upper bound for candidate/control must be < 1.0.",
+          "throughputRatio": "For each comparison and each lane, the paired 95% confidence-interval lower bound for candidate/control must be > 1.0."
+        },
+        "intervalMethod": "Geometric mean of paired log ratios with a two-sided Student-t 95% interval over six counterbalanced blocks (df=5, critical value 2.570581836).",
+        "candidateMemory": "Each measured candidate owner must remain strictly below the existing 67108864-byte (64 MiB) quota. Report process peak RSS separately; it is not the candidate-owner quota.",
+        "nodeReference": "Report the matched Node.js ratio and confidence interval as an external reference; it does not replace GA1 attribution or prove P2 causality.",
+        "uncertainResult": "If an interval crosses parity, classify the comparison as uncertain and not accepted. Do not repeat an unchanged candidate; inspect paired noise or move to the next evidence-backed cause.",
+        "scoreEffect": "Status-only acceptance rule; scoreIncrement remains 0 and the frozen module denominator is unchanged."
+      },
       "evidenceRoot": "docs/plan/evidence/ga-modules/optimization-p2",
       "family": "optimization-contract",
       "moduleId": "optimization:p2-source-program-promotion",
@@ -4462,6 +4490,7 @@
       "currentConcurrentGenerationFallbackReplay": "docs/plan/evidence/ga-modules/optimization-p2/current-generation-invalidation-lIEY6C/build-receipt.json",
       "generationFeedbackCorrectnessReplay": "docs/plan/evidence/ga-modules/optimization-p2/generation-feedback-transfer-correctness-arm64-20261121-local/module-receipt.json",
       "expressThreeLaneOptimizedObservation": "docs/plan/evidence/ga-modules/optimization-p2/express-three-lane-optimized-observation.json",
+      "receiptScoreInterpretation": "P2 receipt declares scoreIncrement=1, but parent rollups are status-only; only the 341 frozen atomic module rows contribute to the overall score.",
       "scopeNote": "Native ARM64 source and checked-program promotion passes exact-producer shared-runtime correctness, cancellation/invalidation, 64 MiB candidate bounds, and isolated matched performance. Throughput and p95 improve with higher process peak RSS for both lanes.",
       "scoreIncrement": 0,
       "status": "accepted-scoped",
@@ -4469,8 +4498,48 @@
       "writerRetirementReleaseFastReplay": "docs/plan/evidence/ga-modules/optimization-p4/writer-retirement-releasefast-arm64-20261119-local/integrated-service-lanes/p2-integrated-optimized-execution.json",
       "receipt": "docs/plan/evidence/ga-modules/optimization-p2/module-receipt.json",
       "producerSha256": "1ae1d2e3652569294ab2da3e0d4201b7b123f331183061b9f9cd59d984178596",
+      "latestCurrentCandidateAdmissionAcquisition": {
+        "status": "environment-invalid-stopped",
+        "producerSha256": "4033b0f4af70b2063610732c8fb6992e2f01ad0740c3395e673a84222320c2d2",
+        "evidence": "docs/plan/evidence/ga-modules/optimization-p2/current-source-response-api-aligned-performance-arm64-20261121-admission-v1-local/acquisition-stop.json",
+        "attemptedModules": 10,
+        "environmentInvalidModules": 9,
+        "interruptedModules": 1,
+        "unattemptedModules": 26,
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0
+      },
+      "latestCurrentCandidateCostProfile": {
+        "status": "passed-diagnostic",
+        "producerSha256": "4033b0f4af70b2063610732c8fb6992e2f01ad0740c3395e673a84222320c2d2",
+        "evidence": "docs/plan/evidence/ga-modules/optimization-p2/current-source-response-api-aligned-profile-arm64-20261121-isolated/root-cause-summary.json",
+        "sourceProfile": "docs/plan/evidence/ga-modules/optimization-p2/current-source-response-api-aligned-profile-arm64-20261121-isolated/source/component-cost/source-c16-r1.json",
+        "programProfile": "docs/plan/evidence/ga-modules/optimization-p2/current-source-response-api-aligned-profile-arm64-20261121-isolated/program/component-cost/program-c16-r1.json",
+        "performanceScoreExcluded": true,
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0
+      },
       "target": "aarch64-macos.27.2.1...27.2.1-none",
-      "scoredSeparately": false
+      "scoredSeparately": false,
+      "latestCurrentCandidatePerformanceAcquisition": {
+        "status": "environment-invalid-host-contention",
+        "producerSha256": "4033b0f4af70b2063610732c8fb6992e2f01ad0740c3395e673a84222320c2d2",
+        "evidence": "docs/plan/evidence/ga-modules/optimization-p2/current-source-response-api-aligned-performance-arm64-20261122-host-quality-gated-local/result.json",
+        "hostQualityPlan": "docs/plan/evidence/ga-modules/optimization-p2/current-source-response-api-aligned-performance-arm64-20261122-host-quality-gated-local/acquisition-plan.json",
+        "attemptedRuns": 36,
+        "rejectedRuns": 36,
+        "unattemptedRuns": 0,
+        "measuredWindows": 108,
+        "windowsWithinHostQualityLimit": 25,
+        "medianExternalBusyCpuCapacityShare": 0.22081364258176844,
+        "cursorRipgrepCpuSeconds": 490.33,
+        "windowsWithCursorRipgrep": 33,
+        "performanceConclusion": "not-measured",
+        "rootCause": "External host load during the measured windows; Cursor ripgrep processes accounted for 490.33 CPU seconds across 33 windows. The performance samples are not valid for acceptance.",
+        "nextAction": "Keep P2 performance unaccepted; continue the other existing P gates. Do not reuse these samples or repeat this candidate under the same host contention.",
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0
+      }
     },
     "optimization:p3-trace-specialization": {
       "acceptance": "Qualify trace specialization at proven hot owners with correctness, cancellation/invalidation, compile and exit attribution, and matched benefit.",
@@ -4488,6 +4557,8 @@
       "integratedJsonWireParity": "docs/plan/evidence/ga-modules/optimization-p3/integrated-json-wire-9asbpduw/result.json",
       "blogJsonNativeOwnerCounterfactual": "docs/plan/evidence/ga-modules/optimization-p3/component-json-quote-batching-arm64-20261120-local/reports/analysis.json",
       "expressTraceCounterfactual": "docs/plan/evidence/ga-modules/optimization-p3/express-current-trace-control-feq52ohy/comparison.json",
+      "expressHostLoadDiagnostic": "docs/plan/evidence/ga-modules/optimization-p3/express-warm-host-telemetry-arm64-20261122-local/analysis.json",
+      "expressFullTimingProfile": "docs/plan/evidence/ga-modules/optimization-p3/express-trace-full-profile-arm64-20261122-local/profile.json",
       "expressThreeLaneTrace": "docs/plan/evidence/ga-modules/optimization-p3/express-artifact-traces-j5z7bsko/three-lane.json",
       "workerTraceCounterfactual": "docs/plan/evidence/ga-modules/optimization-p3/express-current-trace-control-feq52ohy/worker-cpu-y2L4pU/result.json",
       "workerTraceOpcodeAttribution": "docs/plan/evidence/ga-modules/optimization-p3/express-current-trace-control-feq52ohy/worker-cpu-y2L4pU/opcode-attribution.json",
@@ -4497,13 +4568,27 @@
       "migrationTraceCounterfactual": "docs/plan/evidence/ga-modules/optimization-p3/p3-computation-trace-counterfactual-arm64-20261119-local/source-blog-migration-normalized/result.json",
       "migrationProgramTraceCounterfactual": "docs/plan/evidence/ga-modules/optimization-p3/p3-computation-trace-counterfactual-arm64-20261119-local/program-blog-migration/result.json",
       "migrationAotTraceCounterfactual": "docs/plan/evidence/ga-modules/optimization-p3/p3-computation-trace-counterfactual-arm64-20261119-local/aot-blog-migration/result.json",
-      "scopeNote": "Exact integrated ARM64 ReleaseFast Express trace execution, isolated three-lane service and Worker correctness, cancellation, generation invalidation, positive checked deoptimization, and lower Express p50 after pinning the checked kernel execution plan. The separate trace-on/off source comparison used 12 pairs and its p50 and p95 intervals include parity. Node comparison and tail uncertainty for the pinned-plan candidate are recorded in the integration result. On the later producer, each of the three migration lane comparisons used 24 pairs and its trace-on/off latency interval included parity. In a separate 38-iteration source worker qualification, runOnceOnDatabase completed 48 trace instructions; the paired worker CPU ratio was 1.031 (95% CI 0.952–1.117). runLoop itself remained ineligible for a safe region. Blog JSON wrappers reached the admission threshold but had no eligible checked trace region for the native JSON operation. A separate native-owner quote batching counterfactual improved stringify CPU; the service p95 interval includes parity.",
+      "scopeNote": "Exact integrated ARM64 ReleaseFast Express trace execution, isolated three-lane service and Worker correctness, cancellation, generation invalidation, positive checked deoptimization, and lower Express p50 after pinning the checked kernel execution plan. The separate 12-pair ARM64 trace-on/off source comparison measured p50 ratio 1.0026 (95% CI 0.9973–1.0078) and p95 ratio 1.0014 (95% CI 0.9930–1.0098), both narrow and crossing parity; this comparison demonstrates no measurable improvement, so the unchanged trace-only candidate is not repeated. Node comparison and tail uncertainty for the pinned-plan candidate are recorded in the integration result. On the later producer, each of the three migration lane comparisons used 24 pairs and its trace-on/off latency interval included parity. In a separate 38-iteration source worker qualification, runOnceOnDatabase completed 48 trace instructions; the paired worker CPU ratio was 1.031 (95% CI 0.952–1.117). runLoop itself remained ineligible for a safe region. Blog JSON wrappers reached the admission threshold but had no eligible checked trace region for the native JSON operation. A separate ARM64 source quote-batching counterfactual reduced JsonStringifyValue median owner CPU per call by about 23.9% (after/before 95% CI 0.757–0.765), while end-to-end public-read p95 ratio CI 0.989–1.010 and throughput ratio CI 0.991–1.006 cross parity; the owner-level win is not an established service-level P3 benefit and remains unscored. The 2026-11-22 isolated eight-pair Express replay added complete host and process CPU attribution: p95 candidate/control 1.0267 (95% CI 0.9673–1.0898), throughput 0.9898 (0.9634–1.0168), still uncertain; the earlier B4 low-p95 point did not recur. External CPU share ranged 4.7%–17.7% without a consistent p95 relationship; the replay is diagnostic only and has no frozen host-load rejection threshold. The same-producer full-timing ARM64 profile validated 8,192/8,192 responses and attributed 94.35 ms instrumented exclusive CPU to httpRouter::dispatch, 48.80 ms to echo and 40.73 ms to item; 8,206 dispatch traces completed 196,944 instructions with no orphan exits/completions or deoptimizations. Function attribution also recorded 23.28 ms native parameter-transfer CPU. Calls, host effects and reference-producing operations remain outside safe trace regions; these instrumented totals are diagnostic and do not establish a performance gain. P3 remains accepted-scoped with no score change.",
       "scoreIncrement": 0,
       "status": "accepted-scoped",
       "evidence": "docs/plan/evidence/ga-modules/optimization-p3/integration-result.json",
       "producerSha256": "daaf5dad70daad8e8552c199cd9e8ccf3ee883543c8d9e05a7574d794420b132",
       "target": "aarch64-macos.27.2.1...27.2.1-none",
-      "scoredSeparately": false
+      "scoredSeparately": false,
+      "latestCurrentTraceFunctionAttribution": {
+        "status": "diagnostic-inconclusive-no-score",
+        "analysis": "docs/plan/evidence/ga-modules/optimization-p3/current-producer-trace-attribution-arm64-20261122-local/analysis.json",
+        "pairedPlan": "docs/plan/evidence/ga-modules/optimization-p3/p3-current-express-cpu-sample-arm64-20261122-local/paired-function-timing-plan.json",
+        "producerSha256": "daaf5dad70daad8e8552c199cd9e8ccf3ee883543c8d9e05a7574d794420b132",
+        "traceOffProducerSha256": "f5a9790e0ad9758e2e3c2b10d245cca82c1e034895019e42d3920ca62242a168",
+        "validatedResponsesPerArm": 8192,
+        "traceInstructionsPerDispatch": 24,
+        "traceInstructionsPerEcho": 9,
+        "pairedProfiles": "Instrumentation only; function scope attribution, not uninstrumented performance acceptance.",
+        "rootCauseAssessment": "Managed async route-handler calls are an intentional checked boundary; traces cover short scalar prefixes and the current evidence does not support changing eligibility.",
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0
+      }
     },
     "optimization:p4-p95-latency-jitter": {
       "acceptance": "Accept the scoped p95 database-queue optimization and its correctness, repeated ARM64 ABBA and tradeoff evidence.",
@@ -4559,7 +4644,7 @@
       "currentBlogLocalWalMatchedNode": "docs/plan/evidence/ga-modules/optimization-p3/write-batch-product-2Po3LE/current-app-wal-matrix-Q857Dn/comparison.json",
       "currentBlogLocalWalProductionDeployment": "docs/plan/evidence/ga-modules/optimization-p3/write-batch-product-2Po3LE/wal-custom-admin-193_c_vd/receipt.json",
       "currentBlogLocalWalBackupRestore": "docs/plan/evidence/ga-modules/optimization-p3/write-batch-product-2Po3LE/wal-backup-restore-yntj430r/receipt.json",
-      "scopeNote": "The scoped database-queue contract is accepted. The separately validated ARM64 source C4 Blog post-edit workload lowered p95 from 2.032 ms to 1.943 ms with queued association writes (candidate/control 0.958, 95% CI 0.924–0.993). The same producer, route and fixture yielded VJ/Node p95 1.068 (95% CI 0.984–1.159). In a separate instrumented post-edit replay, the candidate first optimized publication preceded listener readiness by a median 4.870 ms. The observed feedback-to-publication interval was 0.045 ms. These event measurements do not isolate promotion cost or quantify its contribution to steady-state p95. A separate correctness-matched promotion-on/off ABBA on source C4 Blog post-edit yielded p95 4.621 vs 5.191 ms (paired ratio 0.891, 95% CI 0.858–0.925). The control disables both feedback-driven derived generation and generic optimized promotion. In a separate macOS ARM64 local APFS source C16 cohort with the current Blog package and a retained producer, WAL/FULL reduced post-warmup p95 from 18.909 to 8.103 ms relative to DELETE/FULL (paired ratio 0.428, descriptive 95% interval 0.370–0.495). The matched WAL/FULL Node comparison and the isolated production deployment and backup/restore receipts cover distinct contracts.",
+      "scopeNote": "The scoped database-queue contract is accepted. The separately validated ARM64 source C4 Blog post-edit workload lowered p95 from 2.032 ms to 1.943 ms with queued association writes (candidate/control 0.958, 95% CI 0.924–0.993). The same producer, route and fixture yielded VJ/Node p95 1.068 (95% CI 0.984–1.159). In a separate instrumented post-edit replay, the candidate first optimized publication preceded listener readiness by a median 4.870 ms. The observed feedback-to-publication interval was 0.045 ms. These event measurements do not isolate promotion cost or quantify its contribution to steady-state p95. A separate correctness-matched promotion-on/off ABBA on source C4 Blog post-edit yielded p95 4.621 vs 5.191 ms (paired ratio 0.891, 95% CI 0.858–0.925). The control disables both feedback-driven derived generation and generic optimized promotion. In a separate macOS ARM64 local APFS source C16 cohort with the current Blog package and a retained producer, WAL/FULL reduced post-warmup p95 from 18.909 to 8.103 ms relative to DELETE/FULL (paired ratio 0.428, descriptive 95% interval 0.370–0.495). The matched WAL/FULL Node comparison and the isolated production deployment and backup/restore receipts cover distinct contracts. In the original worker-count ABBA, Program throughput ratio is 1.0131 (95% CI 0.9989–1.0273), crossing parity; the inherited claim of no throughput regression is therefore unproven for Program, and P4 remains accepted-scoped. Existing pair review found one valid baseline Program round in ABBA block 4 with throughput 12,175.7 requests/s, p95 2.445 ms and CPU 0.09521 ms/response; its paired candidate was 12,944.6 requests/s, 1.332 ms and 0.09033 ms/response. Host-wide busy CPU was 26.5% and 23.3%, respectively, but other paired host-load differences did not track throughput consistently. The retained aggregate telemetry cannot attribute this isolated sample to host noise or the four-worker queue, so it is not excluded and no unchanged candidate rerun is justified; the Program throughput gate remains uncertain.",
       "scoreIncrement": 0,
       "status": "accepted-scoped",
       "statusSource": "docs/plan/vj-ga-followup-progress-control-2026-11-03.md#2026-11-05-update-p4-database-queue-p95-optimization",
@@ -4581,7 +4666,56 @@
       "integratedSteadyStateReplay": "docs/plan/evidence/ga-modules/optimization-p5/transitive-stdlib-selection-build-20261120/integrated-steady-replay-b8nhaxv5/comparison.json",
       "integratedCheckedAndAotStartupReplay": "docs/plan/evidence/ga-modules/optimization-p5/transitive-stdlib-selection-build-20261120/integrated-artifact-startup-zb6njh63/comparison.json",
       "integratedPromotedStartupReplay": "docs/plan/evidence/ga-modules/optimization-p5/transitive-stdlib-selection-build-20261120/integrated-promoted-startup-fhnl6_rl/comparison.json",
-      "scopeNote": "Native ARM64 migration cold startup improves after reusing the admitted checked program. Separate checked artifact, AOT and promoted startup cohorts and paired source steady-state evidence use complete producer installations. Steady-state throughput, p95 and RSS intervals include parity.",
+      "integratedWholeProducerDiagnostic65deVs11ae": {
+        "status": "passed-diagnostic-unattributed-whole-producer",
+        "controlProducerSha256": "65de689a43cd5c5a0cc608172ef3516e98a4d4a2efc2a7a47d9f1485112d2851",
+        "candidateProducerSha256": "11aead79186c1d455ed8021f5b61dd99a643abbcca4c4d30c1ce7d8e70ad81f7",
+        "target": "native ARM64 / ReleaseFast",
+        "sourceColdMeanRatio": 0.8799402631931906,
+        "sourceColdMeanCi95": [
+          0.8663765196737383,
+          0.893716356809955
+        ],
+        "steadyStateP95Ratio": 0.94283835470839,
+        "steadyStateP95Ci95": [
+          0.9191498322987776,
+          0.9671373826898169
+        ],
+        "steadyStateThroughputRatio": 1.093873542481291,
+        "steadyStateThroughputCi95": [
+          1.0895729400211436,
+          1.0981911196485379
+        ],
+        "checkedStartupRatio": 1.0791479809589832,
+        "checkedStartupCi95": [
+          0.9985182880272546,
+          1.1662884683951458
+        ],
+        "aotStartupRatio": 1.0343154108249424,
+        "aotStartupCi95": [
+          0.9978942925612083,
+          1.072065826054767
+        ],
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0
+      },
+      "stdlibRootCrossoverInterpretation": {
+        "status": "counterfactual-source-root-effect-not-installation-misbinding",
+        "evidence": "docs/plan/evidence/ga-modules/optimization-p5/p5-admitted-program-stdlib-root-requalification-arm64-20261119-local/stdlib-binding-crossover.json",
+        "candidateStdlibRootThroughputRatio": 1.1700909600429958,
+        "candidateStdlibRootThroughputCi95": [
+          1.1666135243772375,
+          1.1735787612313173
+        ],
+        "baselineStdlibRootThroughputRatio": 0.8426795456560604,
+        "baselineStdlibRootPairs": 2,
+        "measurementBoundary": "Both executable arms were explicitly run with one shared VJ_STDLIB_PATH; the selected source tree changed between cohorts.",
+        "interpretation": "The throughput reversal follows the standard-library source root selected by the diagnostic, not a demonstrated product failure to bind each executable to its own installation. The exact P5 complete-installation steady-state comparison uses each producer's own root and its p95 and throughput intervals cross parity.",
+        "scoreIncrement": 0
+      },
+      "receiptScoreInterpretation": "P5 receipt and integration result declare scoreIncrement=1, but parent rollups are status-only; only the 341 frozen atomic module rows contribute to the overall score.",
+      "quantitativeGateStatus": "Latest current-tree candidate b852a4e4 completed the frozen 8-block source-cold acquisition with equivalent outputs. Candidate/P5-control ratio 0.8395, 95% CI [0.7622, 0.9245] passes; candidate/GA1 ratio 0.9308, CI [0.8223, 1.0536] crosses parity and is not accepted. Block 3 candidate was 95.408 ms versus GA1 77.540 ms and P5 control 90.545 ms; other seven candidate/GA1 ratios are 0.7598–0.9842. The traced profile confirms nine transitive stdlib modules load from the authenticated pack with no stdlib source semantic fallback. Do not add samples to this unchanged producer; steady-state remains unrun because the source-cold gate is mandatory. P5 remains accepted-scoped; score and denominator unchanged.",
+      "scopeNote": "Current P5 source-cold gate uses candidate producer 173f05d866d29c831863c6b2f7237e8484565d00adcef13aa87cfb847c8e1ff9 from the profile-backed transitive-stdlib-closure fix and its frozen eight-block acquisition. Against the P5 control, latency ratio is 0.8757097549 (95% CI 0.7451704592–1.0291169832); against GA1 it is 1.0480456340 (95% CI 0.8875226863–1.2376017739). Both intervals cross parity, so neither comparison passes the frozen rule; the control comparison point estimate is faster, while the GA1 point estimate is slower, and neither establishes a change. The earlier frozen-root-r4 acquisition used producer 96503b791f2cb7c2005b5e61588b1a72a60afd2113a84a2bd6989fdffd4d8e3c and reported GA1 ratio 1.0983745450 (95% CI 1.0102458560–1.1941911308); it is a different producer and is not the current candidate result. Do not combine the two acquisitions or add samples to either unchanged producer. Steady-state remains unmeasured because source-cold has not passed. The current exact-producer import/profile diagnostics reject deferred import fallback and catalog decode as demonstrated causes; the remaining P5 boundary is mapping differing catalog owners to source modules and attributing dependency artifact read/lowering cost. P5 remains accepted-scoped with scoreIncrement 0 and no denominator change.",
       "scoreIncrement": 0,
       "status": "accepted-scoped",
       "evidence": "docs/plan/evidence/ga-modules/optimization-p5/integration-result.json",
@@ -4589,7 +4723,329 @@
       "writerRetirementSourceColdAttribution": "docs/plan/evidence/ga-modules/optimization-p5/p5-integrated-writer-retirement-source-cold-arm64-20261119-local/result.json",
       "producerSha256": "8a4e02066fc626b6bb617a9353976e0b7e117631302df7339e9436c8e0df40a1",
       "target": "aarch64-macos.27.2.1...27.2.1-none",
-      "scoredSeparately": false
+      "scoredSeparately": false,
+      "quantitativeSteadyStateAcceptance": {
+        "status": "criteria-frozen-not-yet-accepted",
+        "scope": "Existing P5 source-cold optimization only; no new workload or score module.",
+        "target": "Native ARM64; exact target triple and producer SHA recorded per run.",
+        "producerComparisons": {
+          "cause": "P5 pre-optimization control versus P5 candidate on identical VJ input and fixture.",
+          "net": "P5 candidate versus exact ARM64 GA1 producer on the identical workload.",
+          "node": "Node.js is a descriptive external reference only and cannot replace either VJ comparison."
+        },
+        "workloads": {
+          "sourceCold": "Existing P5 source-cold process-launch-through-clean-exit workload, fresh per-run HOME, runtime and cache; do not flush host OS caches.",
+          "steadyState": "Existing P5 VJBlog public-read contract: 8192 validated requests, concurrency 16, same fixture and database state, Source lane."
+        },
+        "quantitativeLines": {
+          "sourceColdLatency": "For P5-candidate/P5-control and P5-candidate/GA1, the paired 95% CI upper bound of the latency ratio must be < 1.000.",
+          "steadyStateP95": "For P5-candidate/P5-control and P5-candidate/GA1, the paired 95% CI upper bound of p95 latency ratio must be <= 1.000.",
+          "steadyStateThroughput": "For P5-candidate/P5-control and P5-candidate/GA1, the paired 95% CI lower bound of throughput ratio must be >= 1.000.",
+          "interpretation": "A ratio of 1.000 is parity. Zero steady-state regression is the literal non-regression requirement; no discretionary percentage margin is introduced. A CI crossing its line is uncertain and not accepted."
+        },
+        "statisticalProtocol": {
+          "pairedBlocks": 8,
+          "ordering": "Counterbalanced A/B order across eight paired blocks; preserve the existing P5 sample protocol.",
+          "estimator": "Geometric mean of paired candidate/control or candidate/GA1 log ratios.",
+          "interval": "Two-sided Student-t 95% CI over paired log ratios, df=7, critical value 2.364624251592784.",
+          "isolation": "Each run is a fresh process with module-owned mutable state, HOME, TMP/cache, output, and evidence paths; only immutable fixture and producer inputs are shared."
+        },
+        "existingEvidenceDisposition": [
+          {
+            "path": "docs/plan/evidence/ga-modules/optimization-p5/transitive-stdlib-selection-build-20261120/integrated-migration-cold-70kq3ygu/result.json",
+            "producer": "P5 control 65de689a43cd5c5a0cc608172ef3516e98a4d4a2efc2a7a47d9f1485112d2851; P5 candidate 1cb68c96521b619874106557effa8788e5dc291688c11a2f3dde8f772a8d77ac.",
+            "result": "Cold-start candidate/control ratio 0.8516133508; 95% CI [0.8155071831, 0.8893181009], satisfying the P5 cold-start improvement line."
+          },
+          {
+            "path": "docs/plan/evidence/ga-modules/optimization-p5/transitive-stdlib-selection-build-20261120/source-steady/comparison.json",
+            "producer": "Producer identities are absent from this acquisition plan; four paired blocks only.",
+            "result": "p95 ratio 0.9475807291, 95% CI [0.7467786864, 1.2023766270]; throughput ratio 1.0825714757, 95% CI [1.0314986779, 1.1361730510]. Does not establish p95 non-regression and cannot qualify the exact producer."
+          },
+          {
+            "path": "docs/plan/evidence/ga-modules/optimization-p5/transitive-stdlib-selection-build-20261120/integrated-steady-replay-b8nhaxv5/comparison.json",
+            "producer": "Candidate SHA 11aead79186c1d455ed8021f5b61dd99a643abbcca4c4d30c1ce7d8e70ad81f7 differs from current P5 candidate SHA 1cb68c96521b619874106557effa8788e5dc291688c11a2f3dde8f772a8d77ac.",
+            "result": "Diagnostic only; do not use as current-candidate acceptance."
+          },
+          {
+            "path": "docs/plan/evidence/ga-modules/optimization-p5/p5-admitted-program-restore-reuse-arm64-20261119-local/source-cold-confirmation/comparison.json",
+            "producer": "P5 control 1ae1d2e3652569294ab2da3e0d4201b7b123f331183061b9f9cd59d984178596; P5 candidate 8a4e02066fc626b6bb617a9353976e0b7e117631302df7339e9436c8e0df40a1.",
+            "result": "Source-cold candidate/control ratio 0.9872153876, 95% CI [0.9828613863, 0.9915886767], over 20 paired log-ratio blocks. It numerically passes candidate/control only; its acquisition protocol predates the frozen eight-block confirmation and it has no GA1 comparison, so it remains supporting evidence."
+          },
+          {
+            "path": "docs/plan/evidence/ga-modules/optimization-p5/p5-admitted-program-restore-reuse-arm64-20261119-local/source-steady/analysis.json",
+            "producer": "P5 control 1ae1d2e3652569294ab2da3e0d4201b7b123f331183061b9f9cd59d984178596; P5 candidate 8a4e02066fc626b6bb617a9353976e0b7e117631302df7339e9436c8e0df40a1.",
+            "result": "Candidate/control p95 ratio 0.8630057505, 95% CI [0.8537472449, 0.8723646605]; throughput ratio 1.1740555680, 95% CI [1.1613170659, 1.1869337990]. The acquisition has five ABBA block means, not the frozen eight paired blocks, and no GA1 comparison; supporting evidence only."
+          }
+        ],
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0
+      },
+      "latestCurrentCandidatePerformanceAcquisition": {
+        "status": "valid-source-cold-measured-not-accepted",
+        "attempt": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/current-tree-root-fix-source-cold-r1",
+        "sourceColdAnalysis": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/current-tree-root-fix-source-cold-r1/analysis.json",
+        "rootCauseReview": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/current-tree-semantic-pack-profile-r1/root-cause-and-noise-review.json",
+        "producerSha256": "b852a4e4888982b0d8241de30ac76c93698905277b1683717d95ae993a7c569a",
+        "p5ControlProducerSha256": "1ae1d2e3652569294ab2da3e0d4201b7b123f331183061b9f9cd59d984178596",
+        "ga1ProducerSha256": "cb35a6e7076372c74008e8e1f41355e23f27bb04587a6a8ba51908a97b091bd8",
+        "target": "native ARM64 macOS / ReleaseFast",
+        "immutableWorkspaceManifestSha256": "d5d0213019730ffe8efa1f04ff8a4b393d634d6c59ded547d7a3a45a80d803cb",
+        "fixtureSha256": "8255d0591dd8f122b4cbbf4b9ed2901cdc74b4bc0e43979eb4630a6a04241387",
+        "candidateVsP5Control": {
+          "ratio": 0.8394765965116681,
+          "ci95": [
+            0.7622402449125358,
+            0.9245391604476068
+          ],
+          "passed": true
+        },
+        "candidateVsGA1": {
+          "ratio": 0.9308115277374835,
+          "ci95": [
+            0.8223296965578617,
+            1.0536042949630053
+          ],
+          "passed": false
+        },
+        "normalizedOutputsEquivalent": true,
+        "steadyStateCollected": false,
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0
+      },
+      "previousCurrentCandidatePerformanceAcquisition": {
+        "status": "valid-source-cold-measured-not-accepted",
+        "attempt": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/p5-transitive-import-closure-source-cold-r1",
+        "sourceColdAnalysis": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/p5-transitive-import-closure-source-cold-r1/analysis.json",
+        "rootCauseReview": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/p5-transitive-import-closure-source-cold-r1/root-cause-review.json",
+        "sourceColdProducerSha256": "173f05d866d29c831863c6b2f7237e8484565d00adcef13aa87cfb847c8e1ff9",
+        "p5ControlProducerSha256": "1ae1d2e3652569294ab2da3e0d4201b7b123f331183061b9f9cd59d984178596",
+        "ga1ProducerSha256": "cb35a6e7076372c74008e8e1f41355e23f27bb04587a6a8ba51908a97b091bd8",
+        "target": "native ARM64 macOS / ReleaseFast",
+        "immutableWorkspaceManifestSha256": "d5d0213019730ffe8efa1f04ff8a4b393d634d6c59ded547d7a3a45a80d803cb",
+        "fixtureSha256": "8255d0591dd8f122b4cbbf4b9ed2901cdc74b4bc0e43979eb4630a6a04241387",
+        "sourceColdPairedBlocks": 8,
+        "candidateVsP5Control": {
+          "geometricMeanLatencyRatio": 0.8757097549271853,
+          "ci95": [
+            0.7451704591527708,
+            1.0291169831752707
+          ],
+          "acceptance": "uncertain-ci-crosses-parity"
+        },
+        "candidateVsGA1": {
+          "geometricMeanLatencyRatio": 1.0480456340266553,
+          "ci95": [
+            0.8875226863268223,
+            1.237601773931284
+          ],
+          "acceptance": "uncertain-ci-crosses-parity"
+        },
+        "normalizedOutputEquivalent": true,
+        "steadyStateStatus": "not-collected-source-cold-not-accepted",
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0,
+        "nextAction": "Trace the P5 standard dependency artifact catalog/table growth and read/decode owners before making another implementation attempt; do not repeat this candidate."
+      },
+      "previousInvalidInputRootAcquisition": {
+        "status": "invalid-input-resolution-source-cold-steady-state-runner-failed",
+        "attempt": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/paired-acceptance-source-manifest-bound-20261122-r3",
+        "sourceColdAnalysis": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/paired-acceptance-source-manifest-bound-20261122-r3/source-cold-analysis.json",
+        "sourceColdProducerSha256": "96503b791f2cb7c2005b5e61588b1a72a60afd2113a84a2bd6989fdffd4d8e3c",
+        "sourceColdPairedBlocks": 8,
+        "steadyStateStatus": "not-collected",
+        "runnerRootCause": "Source-cold collector hardcoded VJBLOG_PACKAGE_ROOT, fixture and cwd to mutable checkout. A first isolated patch fixed only the env path; import trace proved cwd and fixture still loaded mutable VJBlog sources. All r3 source-cold ratios are diagnostic only.",
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0,
+        "nextAction": "Patch only the isolated collector copy to use frozen workspace cwd, frozen migrate.vj, and package-root argument. Profile that exact import path before any product edit. Fix the separate steady-state archive repository-root binding in the next performance collector only if measured acceptance remains needed.",
+        "inputRootReview": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/paired-acceptance-source-manifest-bound-20261122-r3/source-cold-input-root-review.json",
+        "diagnosticOnlySourceColdCandidateVsP5Control": {
+          "geometricMeanRatio": 0.9313109594348167,
+          "ci95": [
+            0.8836373291113693,
+            0.981556657453166
+          ],
+          "blockRatios": [
+            0.9022381828696612,
+            0.9648784807067,
+            1.050343416434242,
+            0.8439346865133063,
+            0.9202407405573981,
+            0.9218000125535092,
+            0.9095799606102887,
+            0.950483717876011
+          ],
+          "upperBelowOne": true,
+          "acceptance": "pass"
+        },
+        "diagnosticOnlySourceColdCandidateVsGA1": {
+          "geometricMeanRatio": 1.1413695128683616,
+          "ci95": [
+            1.103896562825275,
+            1.180114522298369
+          ],
+          "blockRatios": [
+            1.0865462046424992,
+            1.1632773719616187,
+            1.2177062034950752,
+            1.1465060068163109,
+            1.1154673234947687,
+            1.092796606910537,
+            1.1272292769542493,
+            1.1878219887530868
+          ],
+          "upperBelowOne": false,
+          "acceptance": "fail"
+        },
+        "sourceColdAcceptanceStatus": "invalid-input-root-mismatch-not-scored"
+      },
+      "latestCurrentCandidateSemanticPhaseProfile": {
+        "status": "passed-diagnostic-frozen-workspace",
+        "evidence": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/paired-acceptance-source-manifest-bound-20261122-r3/source-cold-semantic-phase-profile-frozen-workspace",
+        "target": "native ARM64 macOS / ReleaseFast",
+        "producers": {
+          "candidate": "96503b791f2cb7c2005b5e61588b1a72a60afd2113a84a2bd6989fdffd4d8e3c",
+          "p5Control": "1ae1d2e3652569294ab2da3e0d4201b7b123f331183061b9f9cd59d984178596"
+        },
+        "candidateSemanticPackMs": {
+          "index": 1.881,
+          "selection": 2.069,
+          "modules": 0.243
+        },
+        "p5ControlSemanticPackMs": {
+          "index": 4.506,
+          "selection": 4.242,
+          "modules": 2.118
+        },
+        "candidateSchemaTypedSemanticPassMs": 4.12,
+        "p5ControlSchemaTypedSemanticPassMs": 4.835,
+        "interpretation": "Single instrumented diagnostic run per producer: P5 candidate improves its package semantic-pack owners over the control. These timings are attribution only and have no confidence interval or performance acceptance status.",
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0
+      },
+      "previousCandidateSemanticPhaseProfileVsGA1": {
+        "status": "passed-diagnostic-single-run-no-score",
+        "evidence": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/paired-acceptance-source-manifest-bound-20261122-r3/source-cold-semantic-phase-profile-frozen-workspace",
+        "target": "native ARM64 macOS / ReleaseFast; same frozen workspace and fixture",
+        "candidateProducerSha256": "96503b791f2cb7c2005b5e61588b1a72a60afd2113a84a2bd6989fdffd4d8e3c",
+        "startupTraceMs": {
+          "candidate": 38.371,
+          "ga1": 33.74
+        },
+        "semanticPackSubphasesMs": {
+          "candidate": {
+            "read": 0.072,
+            "authenticate": 0.403,
+            "index": 1.881,
+            "selection": 2.069,
+            "types": 0.308,
+            "modules": 0.243,
+            "publish": 0.27
+          },
+          "ga1": {
+            "read": 0.022,
+            "authenticate": 0.362,
+            "index": 2.358,
+            "selection": 2.374,
+            "types": 2.689,
+            "modules": 3.329,
+            "publish": 3.767
+          }
+        },
+        "otherOwnerPhasesMs": {
+          "packageAdmissionSemanticAnalyze": {
+            "candidate": 4.134,
+            "ga1": 0.817
+          },
+          "checkedProgramLowering": {
+            "candidate": 9.084,
+            "ga1": 7.044
+          },
+          "dependencyLowering": {
+            "candidate": 6.345,
+            "ga1": 8.745
+          }
+        },
+        "interpretation": "This single-run profile is for prior candidate 96503b791f2c, not current candidate 173f05d866d2. It is historical diagnostic evidence only and must not be attributed to the current candidate or used as its performance comparison.",
+        "nextAction": "Use the current 173f05d866d2 root-cause review and exact artifact evidence; map complete-storage-unit owner identities before attributing catalog growth or changing code.",
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0
+      },
+      "latestSemanticOwnerDiagnostic": {
+        "status": "passed-root-cause-profile-diagnostic-no-score",
+        "evidence": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/current-tree-semantic-pack-profile-r1/profile-run-01/result.json",
+        "producerSha256": "b852a4e4888982b0d8241de30ac76c93698905277b1683717d95ae993a7c569a",
+        "selectedStandardPackModules": 9,
+        "standardLibrarySourceSemanticOwners": [],
+        "applicationSourceSemanticOwners": [
+          "schemaTyped.vj",
+          "migrate.vj"
+        ],
+        "startupEndMs": 47.48,
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0
+      },
+      "latestCalltreeToolAttempt": {
+        "status": "blocked-in-startup-before-workload",
+        "evidence": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/p5-semantic-calltree-local-launch-r1-20261122",
+        "cause": "Local executable staging let dyld launch the exact candidate, but the target remained in std::basic_filebuf::open for 120 seconds before workload output. Source order places standalone::read(self) before env loading; the sample has no pathname, so the exact file path is unresolved. The collector timed out and the owned target process was terminated.",
+        "nextAction": "Stop calltree retries after the first blocked launch. Do not modify the product based on this. Continue the next existing P1-P7 gate using already-valid evidence; only revisit profiler path attribution if a distinct, evidence-backed boundary issue requires it.",
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0
+      },
+      "latestCurrentCandidateRootCauseReview": {
+        "status": "root-cause-confirmed-performance-not-accepted",
+        "evidence": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/current-tree-semantic-pack-profile-r1/root-cause-and-noise-review.json",
+        "nextBoundary": "Transitive stdlib source fallback is fixed for the frozen workload; the remaining GA1 performance interval is uncertain. Do not repeat the candidate. Continue to the next existing P1-P7 acceptance gate."
+      },
+      "latestStorageUnitOwnerAttribution": {
+        "status": "candidate-owner-source-attribution-complete-no-score",
+        "evidence": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/storage-unit-owner-attribution-r2/attribution.json",
+        "candidateProducerSha256": "173f05d866d29c831863c6b2f7237e8484565d00adcef13aa87cfb847c8e1ff9",
+        "candidateVsGA1CatalogBytesDelta": 112832,
+        "unitRecordBytesDelta": 109056,
+        "sameMappedModulePathsUnitBytesNetDelta": 52127,
+        "candidateOnlyMappedUnitBytes": 39396,
+        "newlyMappedIntrinsicCount": 7,
+        "newlyMappedIntrinsicUnitBytes": 69548,
+        "newlyMappedWorkloadEntryCount": 1,
+        "newlyMappedWorkloadEntryBytes": 1099,
+        "candidateUnmappedOwnerCount": 0,
+        "candidateUnmappedOwnerBytes": 0,
+        "ga1UnmappedOwnerCount": 7,
+        "ga1UnmappedOwnerBytes": 53114,
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0,
+        "nextAction": "With candidate owner sources closed, use the existing frozen source-cold profile and decoded owner rows to identify which serialized/index operations actually contribute to startup. Artifact-size deltas alone do not justify an implementation change; keep P5 unaccepted until its frozen performance rule passes."
+      },
+      "latestRootPreludeResetDiagnostic": {
+        "status": "passed-correctness-only-diagnostic",
+        "evidence": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/root-prelude-reset-current-worktree-arm64-20261122/module-result.json",
+        "producerSha256": "c3bea0630d1414d8545b2db963494a64b3ae7d5a2ed4851e3c525901319e724d",
+        "startupTraceMs": 42.793,
+        "packageDiscoveryTotalMs": 4.422,
+        "packageAdmissionSemanticAnalyzeMs": 7.17,
+        "iterations": 1,
+        "ci95": null,
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0,
+        "interpretation": "Correctness and owner-phase diagnostic only; not a causal performance comparison or P5 closure."
+      },
+      "latestDependencyOwnerPassAttributionDiagnostic": {
+        "status": "passed-correctness-profile-attribution-diagnostic-no-score",
+        "evidence": "docs/plan/evidence/ga-modules/optimization-p5/p5-manifest-namespace-root-cause-arm64-20261122/dependency-owner-pass-attribution-arm64-20261122-r3/result.json",
+        "producerSha256": "93371f1649474b632cf4e9d9bcd55765374256c2cd99981d29107694c5002907",
+        "dependencyOwnerCount": 1,
+        "dependencyPassMs": {
+          "DeclCollection": 0.012,
+          "TypeResolution": 0.148,
+          "Validation": 0.651
+        },
+        "packageAdmissionSemanticAnalyzeMs": 0.998,
+        "semanticPackIndexMs": 1.917,
+        "scoreIncrement": 0,
+        "ledgerDenominatorChange": 0,
+        "interpretation": "Single ARM64 traced correctness run only. schemaTyped.vj pass attribution is valid; semantic-pack index duration is an unpaired diagnostic and not causal proof. P5 stays accepted-scoped pending frozen quantitative acceptance."
+      }
     },
     "optimization:p6-tier-statistics-consistency": {
       "acceptance": "Reconcile runtime attempt, completion, fallback, deoptimization and trace-exit counters with serialized cross-lane evidence.",
@@ -4600,17 +5056,17 @@
       "receipt": "docs/plan/evidence/native-arm64-p6-counter-serialization-test-20261109-local/verification.json",
       "scopeNote": "Accepted counter semantics and serialization, with a twelve-cell replay on the integrated native ARM64 producer. The ARM64 cancellation replay reconciles retained, evicted, and unattributed counters across source, program, and AOT. The x86 profile is scoped to counter correctness.",
       "scoreIncrement": 0,
-      "status": "accepted-scoped",
+      "status": "accepted",
       "statusSource": "docs/plan/vj-ga-progress-dashboard-2026-11-03.md#2026-11-09-p6-trace-counter-serialization-regression",
       "integratedReplay": "docs/plan/evidence/ga-modules/optimization-p6/integrated-arm64-v50-reconciliation-20261119-local/result.json",
       "saturatedCancellationReplay": "docs/plan/evidence/ga-modules/optimization-p6/arm64-eviction-repair-NBF2C2/three-lane-reconciliation.json",
       "writerRetirementReleaseFastReplay": "docs/plan/evidence/ga-modules/optimization-p4/writer-retirement-releasefast-arm64-20261119-local/integrated-service-lanes/p6-tier-reconciliation.json",
       "scoredSeparately": false,
-      "latestCurrentProducerDiagnostic": "docs/plan/evidence/ga-modules/optimization-p6/current-worktree-arm64-blog-tier-program-20261121-candidate-version-owner-run16-cow-local/run/diagnostic-result.json"
+      "latestCurrentProducerDiagnostic": "docs/plan/evidence/ga-modules/optimization-p2/current-worktree-arm64-native-plan-footprint-run24-local/run/correctness/acceptance.json"
     },
     "optimization:p7-unified-env": {
       "acceptance": "Verify the unified environment contract across Python, Node, C++, Express, Blog API, worker and AOT paths, including precedence and secret-safe diagnostics.",
-      "evidence": "docs/plan/evidence/ga-modules/optimization-p7/current-worktree-arm64-frozen-20261121-2bfc3dc841/result.json",
+      "evidence": "docs/plan/evidence/ga-modules/optimization-p7/current-worktree-arm64-p2-candidate-20261121-local/result.json",
       "family": "optimization-contract",
       "moduleId": "optimization:p7-unified-env",
       "eagerFreezeProducerEnvReplay": "docs/plan/evidence/ga-modules/optimization-p7/bound-env-http-hnqej8u2/result.json",
@@ -4618,15 +5074,16 @@
       "currentWorktreeWorkerEnvReplay": "docs/plan/evidence/ga-modules/optimization-p7/current-worker-env-vs15XC/result.json",
       "currentWorktreeEnvReplay": "docs/plan/evidence/ga-modules/optimization-p7/current-worktree-replay-LMclBl/result.json",
       "integratedArm64StagedEnvReplay": "docs/plan/evidence/ga-modules/optimization-p7/staged-p6-arm64-env-r3cn9m/result.json",
-      "receipt": "docs/plan/evidence/ga-modules/optimization-p7/current-worktree-arm64-frozen-20261121-2bfc3dc841/runs/shared-env-full-contract/result.json",
+      "receipt": "docs/plan/evidence/ga-modules/optimization-p7/current-worktree-arm64-p2-candidate-20261121-local/runs/shared-env-full-contract/result.json",
       "writerRetirementReleaseFastReplay": "docs/plan/evidence/ga-modules/optimization-p4/writer-retirement-releasefast-arm64-20261119-local/integrated-shared-env/result.json",
       "writerRetirementWorkerEnvReplay": "docs/plan/evidence/ga-modules/optimization-p4/writer-retirement-releasefast-arm64-20261119-local/worker-shared-env/result.json",
-      "scopeNote": "The current worktree passes the registered cross-language, worker, and HTTP/AOT environment contract on the frozen native ARM64 ReleaseFast producer. The five isolated invocations all passed with one stable producer identity and no synthetic secret in retained output; this is correctness evidence, not performance evidence.",
+      "scopeNote": "The current committed worktree (8bb1e4c4e632caf394aa5490fcc34f4bc75eeb83) passes the registered Python, Node, C++/VJ source and artifact, worker, Express, Blog API and AOT environment contract on the pinned native ARM64 ReleaseFast P2 producer. All five isolated invocations passed with stable producer identity and no synthetic secret in retained output. This is correctness evidence, not performance evidence.",
       "scoreIncrement": 0,
-      "status": "accepted-scoped",
+      "status": "accepted",
       "statusSource": "docs/plan/vj-ga-progress-dashboard-2026-11-03.md#2026-11-09-p7-current-arm64-shared-environment-contract",
       "scoredSeparately": false,
-      "currentWorktreeFrozenProducerReplay": "docs/plan/evidence/ga-modules/optimization-p7/current-worktree-arm64-frozen-20261121-2bfc3dc841/result.json"
+      "currentWorktreeFrozenProducerReplay": "docs/plan/evidence/ga-modules/optimization-p7/current-worktree-arm64-p2-candidate-20261121-local/result.json",
+      "currentWorktreeSourceRevision": "8bb1e4c4e632caf394aa5490fcc34f4bc75eeb83"
     }
   }
 }
