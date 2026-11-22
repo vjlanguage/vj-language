@@ -10,7 +10,7 @@ interface LayoutProps {
 }
 
 const Layout: React.FC<LayoutProps> = ({ children }) => {
-  const { i18n } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { pathname } = useLocation()
   const currentPath = pathname.replace(/\/+$/, '') || '/'
   const historicalPage = currentPath !== '/' && currentPath !== '/roadmap'
@@ -75,19 +75,17 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
             ))}
           </div>
           
-          <div className="mt-10 border-t pt-6">
-            <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
-              <p className="text-sm text-muted-foreground">
-                © 2026 VJ Language. Open source under Apache License 2.0.
-              </p>
-              <div className="flex items-center space-x-4">
-                <span className="text-sm text-muted-foreground">
-                  {i18n.language.startsWith('zh')
-                    ? '以真实产品状态为准'
-                    : 'Shaped by real product state'}
-                </span>
-              </div>
-            </div>
+          <div className="mt-10 flex flex-wrap justify-between gap-3 border-t pt-6 text-sm text-muted-foreground">
+            <p>{t('footer.copyright')}</p>
+            <a
+              href="https://beian.miit.gov.cn/"
+              target="_blank"
+              rel="noopener noreferrer"
+              lang="zh-CN"
+              className="underline underline-offset-4 hover:text-foreground"
+            >
+              京ICP备15053742号-7
+            </a>
           </div>
         </div>
       </footer>
