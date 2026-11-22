@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { defaultAfterOssChange, hasEnabledDefault } from "./storagePreferences";
 import { Checkbox } from "./components/ui/checkbox";
 import { Label } from "./components/ui/label";
@@ -10,6 +11,7 @@ import { setPluginEnabled, testStoragePlugin, updateMediaPluginSettings, type Ad
 import { errorMessage, StatusPanel } from "./StatusPanel";
 
 export function AdminPluginControls({ plugins, onSaved }: { plugins: AdminPlugins; onSaved: () => void }) {
+  const { t } = useTranslation();
   const local = plugins.items.find((plugin) => plugin.id === "local");
   const oss = plugins.items.find((plugin) => plugin.id === "oss");
   const [localEnabled, setLocalEnabled] = useState(local?.enabled ?? true);
@@ -90,7 +92,7 @@ export function AdminPluginControls({ plugins, onSaved }: { plugins: AdminPlugin
             {plugin.toggle_enabled ? <>
               <p>{enabled ? "Enabled" : "Disabled"}</p>
               <ShadcnButton type="button" disabled={action !== null} onClick={() => void togglePlugin(plugin.id, plugin.name, !enabled)}>
-                {enabled ? "Disable" : "Enable"} {plugin.name}
+                {t(enabled ? "disablePlugin" : "enablePlugin", { name: plugin.name })}
               </ShadcnButton>
             </> : <p>{plugin.enabled ? "Enabled" : "Disabled"} · {readiness}</p>}
             {plugin.configuration && <dl className="plugin-config">
@@ -102,7 +104,7 @@ export function AdminPluginControls({ plugins, onSaved }: { plugins: AdminPlugin
               ))}
             </dl>}
             {plugin.connection_test && <ShadcnButton type="button" disabled={action !== null} onClick={() => void test(plugin.id, plugin.name)}>
-              Check {plugin.name}
+              {t("checkPlugin", { name: plugin.name })}
             </ShadcnButton>}
             {connection && <StatusPanel label={connection.text} tone={connection.failed ? "error" : undefined} />}
             {plugin.id === "oss" && plugin.pending_cleanup !== undefined &&
@@ -147,7 +149,7 @@ export function AdminPluginControls({ plugins, onSaved }: { plugins: AdminPlugin
       <p id="oss-upload-folder-help">Optional folder under the configured OSS prefix. Use letters, digits, hyphens, or underscores. Only new uploads use the updated folder.</p>
       {needsDefault && <p>Select an enabled provider as the default before saving.</p>}
       <ShadcnButton type="submit" disabled={!changed || needsDefault || action !== null}>
-        {action === "save" ? "Saving…" : "Save storage settings"}
+        {t(action === "save" ? "savingContent" : "saveStorageSettings")}
       </ShadcnButton>
     </form>}
   </>;

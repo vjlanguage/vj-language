@@ -40,15 +40,26 @@ test("creates, previews, edits, inserts, and deletes a shared Markdown template"
     await toggle.click();
     await templates.getByRole("button", { name: `Edit ${name}` }).click();
     assert.equal(await templates.getByLabel("Template Markdown").inputValue(), updated);
-    page.once("dialog", (dialog) => dialog.accept());
-    await templates.getByRole("button", { name: "Delete template" }).click();
-    await templates.getByRole("button", { name: `Insert ${name}` }).waitFor({ state: "hidden" });
-    await page.getByText("Working copy saved", { exact: true }).waitFor();
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.getByRole("button", { name: "Language", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "简体中文", exact: true }).click();
+    const localizedTemplates = page.getByRole("region", { name: "Markdown 模板", exact: true });
+    const deleteTemplate = localizedTemplates.getByRole("button", { name: "删除模板", exact: true });
+    const confirmation = page.getByRole("alertdialog", { name: "删除共享模板？" });
+    await deleteTemplate.click();
+    await confirmation.getByText(`「${name}」将从共享模板库中移除。`, { exact: true }).waitFor();
+    await confirmation.getByRole("button", { name: "取消", exact: true }).click();
+    await confirmation.waitFor({ state: "hidden" });
+    assert.equal(await localizedTemplates.getByLabel("模板 Markdown").inputValue(), updated);
+    await deleteTemplate.click();
+    await confirmation.getByRole("button", { name: "删除模板", exact: true }).click();
+    await localizedTemplates.getByRole("button", { name: `插入「${name}」`, exact: true }).waitFor({ state: "hidden" });
+    await page.getByText("工作副本已保存", { exact: true }).waitFor();
     await page.reload();
-    await page.getByRole("button", { name: "Restore working copy" }).click();
-    await toggle.click();
-    await templates.getByText("No matching templates.", { exact: true }).waitFor();
-    assert.equal(await editor.inputValue(), updated);
+    await page.getByRole("button", { name: "恢复工作副本" }).click();
+    await page.getByRole("button", { name: "模板", exact: true }).click();
+    await localizedTemplates.getByText("没有匹配的模板。", { exact: true }).waitFor();
+    assert.equal(await page.getByLabel("正文（Markdown）").inputValue(), updated);
   } finally {
     await browser.close();
   }

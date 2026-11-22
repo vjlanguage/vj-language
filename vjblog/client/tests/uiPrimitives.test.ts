@@ -18,6 +18,12 @@ test("application controls use the generated shadcn components", () => {
     if (!file.endsWith(".tsx") || file.startsWith(officialComponents)) continue;
     const ast = ts.createSourceFile(file, readFileSync(join(source, file), "utf8"), ts.ScriptTarget.Latest);
     function visit(node: ts.Node) {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+        && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === "window"
+        && ["alert", "confirm", "prompt"].includes(node.expression.name.text)) {
+        const line = ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1;
+        violations.push(`${file}:${line}: window.${node.expression.name.text}`);
+      }
       if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ts.isIdentifier(node.tagName)
         && controls.has(node.tagName.text)) {
         const line = ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1;

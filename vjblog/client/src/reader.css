@@ -132,9 +132,9 @@
 .reader-hero-copy h1 { font-size: clamp(3.5rem, 8vw, 7.1rem); margin: 0 0 1.15rem; line-height: .98; }
 .reader-hero-copy p { max-width: 34rem; color: #ffead8; font-size: clamp(1rem, 2.5vw, 1.25rem); line-height: 1.6; margin: 0 0 1.6rem; }
 .reader-explore { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .9rem; margin-block: 1.15rem 3.35rem; }
-.reader-explore .reader-button { justify-content: flex-start; padding: .95rem 1rem; }
-.reader-explore .reader-button svg:first-child { color: var(--accent); }
-.reader-explore .reader-button svg:last-child { margin-inline-start: auto; }
+.reader-explore [data-slot="button"] { justify-content: flex-start; padding: .95rem 1rem; }
+.reader-explore [data-slot="button"] svg:first-child { color: var(--accent); }
+.reader-explore [data-slot="button"] svg:last-child { margin-inline-start: auto; }
 .reader-section-heading { display: flex; gap: 1rem; align-items: end; justify-content: space-between; padding-bottom: .8rem; border-bottom: 1px solid var(--line); }
 .reader-section-heading h2 { margin: 0; font-size: clamp(2rem, 4vw, 2.8rem); scroll-margin-top: 1rem; }
 .reader-section-heading span { color: var(--muted); font-size: .85rem; }
@@ -189,12 +189,16 @@ button.reader-button, a.reader-button {
 .reader-dialog form { display: flex; gap: .6rem; }
 .reader-dialog [data-slot="input"] { flex: 1; min-width: 0; }
 .reader-input { border: 1px solid #cdbeb0; background: #fff; font: inherit; color: #29211b; padding: .62rem .8rem; }
-.reader-dialog > [data-slot="dialog-close"] { right: auto; inset-inline-end: .7rem; }
+.reader-dialog > button[data-slot="dialog-close"] {
+  position: absolute; inset-block-start: .7rem; inset-inline-end: .7rem;
+  display: inline-grid; place-items: center; width: 2.75rem; height: 2.75rem;
+  margin: 0; padding: 0; background: transparent; color: inherit;
+}
+.reader-dialog > button[data-slot="dialog-close"]:hover { background: #f1e7dd; }
 .public-reader :focus-visible, .reader-dialog :focus-visible { outline: 2px solid #a53e28; outline-offset: 3px; }
 @media (max-width: 850px) {
   .public-reader .site-header { flex-wrap: wrap; gap: .8rem 1rem; }
-  .public-reader .site-nav { order: 3; flex-basis: 100%; justify-content: flex-start; }
-  .public-reader .reader-search-trigger { margin-inline-start: auto; }
+  .public-reader .site-nav { flex-basis: 100%; justify-content: flex-start; }
   .public-reader .reader-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
@@ -205,8 +209,9 @@ button.reader-button, a.reader-button {
   .reader-hero-copy { padding: 1.35rem; }
   .reader-hero-copy h1 { font-size: clamp(2.65rem, 13vw, 4rem); }
   .reader-explore { gap: .45rem; margin-bottom: 2.2rem; }
-  .reader-explore .reader-button { justify-content: center; padding: .55rem; gap: .35rem; font-size: .75rem; }
-  .reader-explore .reader-button svg:last-child, .reader-search-trigger kbd { display: none; }
+  .reader-explore [data-slot="button"] { justify-content: center; min-height: 2.75rem; height: auto; padding: .55rem; gap: .35rem;
+    font-size: .75rem; white-space: normal; overflow-wrap: anywhere; }
+  .reader-explore [data-slot="button"] svg:last-child, .reader-search-trigger kbd { display: none; }
   .public-reader .reader-grid { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -265,4 +270,13 @@ button.reader-button, a.reader-button {
     @apply font-sans;
   }
 }
-.reader-header-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.reader-header-actions { display: flex; align-items: center; flex: none; gap: .5rem; margin-inline-start: auto; }
+button.reader-header-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
+  height: 2.75rem; margin: 0; padding: 0 .75rem; border: 1px solid #e4d8cb;
+  background: #fffdf9; color: #352c25; font-size: .9rem; font-weight: 650;
+}
+button.reader-header-button:hover, button.reader-header-button[data-state="open"] { background: #f6ede3; }
+button.reader-language-trigger { width: 2.75rem; padding: 0; }
+.reader-language-menu { min-width: 10rem; }
+.reader-language-menu [role="menuitemradio"] { min-height: 2.75rem; cursor: pointer; }

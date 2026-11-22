@@ -1,28 +1,40 @@
-import { canRetryWordPressAttachment, wordpressAttachmentExtension } from "./wordpressAttachment";
+import { slugify } from "transliteration";
+import type { TranslationKey } from "./i18n";
+import { Direction } from "radix-ui";
+import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "./components/ui/sheet";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "./components/ui/alert-dialog";
+import { mediaReferenceTarget } from "./mediaReferenceTarget";
+import { localPublishTime, sqlitePublishTime } from "./publishTime";
+import { contentFormFromItem, restoreContentDraft } from "./contentDraft";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
+import { changedRevisionFields } from "./revisionComparison";
+import { canRetryWordPressAttachment, wordpressAttachmentAccept, wordpressAttachmentExtension } from "./wordpressAttachment";
 import { isValidAccountPassword } from "./accountPassword";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible";
-import { FieldLegend, FieldSet } from "./components/ui/field";
+import { Field, FieldLabel, FieldLegend, FieldSet } from "./components/ui/field";
 import { Label } from "./components/ui/label";
 import { Table, TableCaption, TableHeader, TableBody, TableRow, TableHead, TableCell } from "./components/ui/table";
 import { adminPageSizes, applyAdminListFilters, positivePage } from "./adminListQuery";
 import { compareNavigationOrder, siteNavigation, type NavigationLink, type NavigationPage } from "./siteNavigation";
+import { mergeSettingsDraft } from "./settingsDraft";
 import { publicPageQuery, requestedPublicPage } from "./publicPagination";
 import { Checkbox } from "./components/ui/checkbox";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { Textarea } from "./components/ui/textarea";
 import { Button as ShadcnButton } from "./components/ui/button";
-import { moderationAction, moderationActions, moderationSummary, moderationTargets, type ModerationAction } from "./commentModeration";
-import { ArrowDown, ArrowRight, Archive, BookOpen, Hash, Layers, Rss } from "lucide-react";
+import { executeCommentModeration, moderationAction, moderationActions, moderationSelectionAfterResults, moderationSummary, type ModerationAction } from "./commentModeration";
+import { ArrowDown, ArrowRight, Archive, BookOpen, Ellipsis, Hash, Layers, Menu, Rss, X } from "lucide-react";
 import { Badge } from "./components/ui/badge";
 import { Card } from "./components/ui/card";
 import { Input } from "./components/ui/input";
 import { useTranslation } from "react-i18next";
-import { languages } from "./i18n";
+import type { TFunction } from "i18next";
+import { ReaderLanguageMenu } from "./ReaderLanguageMenu";
 import { ReaderSearch } from "./ReaderSearch";
 import ridgePhoto from "./assets/ridge-at-dawn.jpg";
 import { AdminPluginControls } from "./AdminPluginControls";
 import { errorMessage, StatusPanel } from "./StatusPanel";
-import { Fragment, createContext, useCallback, useContext, useEffect, useId, useRef, useState, lazy, Suspense, type ReactNode } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, lazy, Suspense, type ReactNode } from "react";
 import { createBrowserRouter, createRoutesFromElements, Link, NavLink, Navigate, Outlet, Route, RouterProvider, useBlocker, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ApiError,
@@ -46,6 +58,7 @@ import {
   replyToAdminComment,
   exportAdminPostComments,
   type AdminComment,
+  type ContentBatchOutcome,
   type PublicComment,
   getTaxonomyDirectory,
   getTermArticles,
@@ -125,7 +138,8 @@ function useDocumentTitle(title: string) { useEffect(() => { document.title = ti
 function isNotFound(reason: unknown) { return reason instanceof ApiError && reason.status === 404; }
 
 function ErrorState({ error, fallback, retry }: { error: unknown; fallback: string; retry: () => void }) {
-  return <StatusPanel label={errorMessage(error, fallback)} tone="error"><ShadcnButton type="button" onClick={retry}>Try again</ShadcnButton></StatusPanel>;
+  const { t } = useTranslation();
+  return <StatusPanel label={errorMessage(error, fallback)} tone="error"><ShadcnButton type="button" onClick={retry}>{t("retry")}</ShadcnButton></StatusPanel>;
 }
 function usePublicPageLinks(resolvedPage: string | undefined, parameter = "page", anchor?: string) {
   const [params] = useSearchParams();
@@ -144,25 +158,26 @@ function usePublicPageLinks(resolvedPage: string | undefined, parameter = "page"
   };
 }
 
-function Pagination({ page, totalPages, createHref, label = "Pagination" }: {
+function Pagination({ page, totalPages, createHref, label }: {
   page: number; totalPages: number; createHref: (page: number) => string; label?: string;
 }) {
+  const { t } = useTranslation();
   const { state } = useLocation();
   if (totalPages <= 1) return null;
   const firstNearby = Math.max(1, Math.min(page - 2, totalPages - 4));
   const nearby = Array.from({ length: Math.min(5, totalPages) }, (_, index) => firstNearby + index);
   const pages = [...new Set([1, ...nearby, totalPages])];
-  return <nav className="pagination public-pagination" aria-label={label}>
-    {page > 1 ? <Link to={createHref(page - 1)} state={state}>Previous</Link> : <span aria-disabled="true">Previous</span>}
+  return <nav className="pagination public-pagination" aria-label={label ?? t("pagination")}>
+    {page > 1 ? <Link to={createHref(page - 1)} state={state}>{t("previousPage")}</Link> : <span aria-disabled="true">{t("previousPage")}</span>}
     <ul>
       {pages.map((target, index) => <li key={target}>
         {index > 0 && target - pages[index - 1] > 1 && <span aria-hidden="true">…</span>}
         {target === page
-          ? <span aria-current="page" aria-label={`Page ${target} of ${totalPages}`}>{target}</span>
-          : <Link to={createHref(target)} state={state} aria-label={`Page ${target}`}>{target}</Link>}
+          ? <span aria-current="page" aria-label={t("pageOf", { page: target, total: totalPages })}>{target}</span>
+          : <Link to={createHref(target)} state={state} aria-label={t("pageNumber", { page: target })}>{target}</Link>}
       </li>)}
     </ul>
-    {page < totalPages ? <Link to={createHref(page + 1)} state={state}>Next</Link> : <span aria-disabled="true">Next</span>}
+    {page < totalPages ? <Link to={createHref(page + 1)} state={state}>{t("nextPage")}</Link> : <span aria-disabled="true">{t("nextPage")}</span>}
   </nav>;
 }
 function ContentCover({ item, card = false, priority = !card }: {
@@ -193,14 +208,46 @@ function ContentCover({ item, card = false, priority = !card }: {
 type PostCardSummary = Pick<PostSummary, "title" | "slug" | "excerpt" | "published_at" | "author_display_name" |
   "cover_storage_path" | "cover_alt_text" | "cover_mime_type" | "cover_intrinsic_width">;
 
+function ReaderTime({ value, language, className, includeTime = false }: {
+  value: string; language?: string; className?: string; includeTime?: boolean;
+}) {
+  const normalized = value.replace(/ UTC$/, "Z").replace(" ", "T");
+  const iso = normalized.length > 10 && !/(?:Z|[+-]\d{2}:?\d{2})$/.test(normalized)
+    ? normalized + "Z" : normalized;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return <time className={className}>{value}</time>;
+  return <time className={className} dateTime={includeTime ? date.toISOString() : date.toISOString().slice(0, 10)}>
+    {new Intl.DateTimeFormat(language, {
+      dateStyle: "medium", timeZone: "UTC", ...(includeTime && { timeStyle: "long" }),
+    }).format(date)}
+  </time>;
+}
+
+function archivePeriodLabel(language: string | undefined, year: string, month?: string) {
+  const date = new Date(`${year}-${month?.padStart(2, "0") ?? "01"}-01T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return month ? `${year}-${month}` : year;
+  return new Intl.DateTimeFormat(language, {
+    year: "numeric", month: month ? "long" : undefined, timeZone: "UTC",
+  }).format(date);
+}
+
 function PostCard({ post, preview = false, collection = "posts", priority = false }: { post: PostCardSummary; preview?: boolean; collection?: "posts" | "pages"; priority?: boolean }) {
+  const { t, i18n } = useTranslation();
   const { pathname, search, state } = useLocation();
-  const returnList = { pathname, search, directorySearch: state?.directorySearch };
   const href = `/${collection}/${encodeURIComponent(post.slug)}`;
+  const returnList = { pathname, search, directorySearch: state?.directorySearch, resultHref: href };
+  const resultLink = useRef<HTMLAnchorElement>(null);
+  const restored = state?.restoredResult;
+  useEffect(() => {
+    if (restored?.pathname === pathname && restored.search === search && restored.href === href) {
+      resultLink.current?.focus({ preventScroll: true });
+      resultLink.current?.scrollIntoView({ block: "center" });
+    }
+  }, [restored, pathname, search, href]);
   return <article><Card className="post-card reader-post-card">
     <ContentCover item={post} card priority={priority} />
-    {post.published_at && <time className="date">{post.published_at.slice(0, 10)}</time>}
-    <h2><Link to={href} state={preview ? undefined : { returnList }} target={preview ? "_blank" : undefined}
+    {post.published_at && <ReaderTime className="date" value={post.published_at} language={i18n.resolvedLanguage} />}
+    <h2><Link ref={resultLink} to={href} state={preview ? undefined : { returnList }} target={preview ? "_blank" : undefined}
       rel={preview ? "noreferrer" : undefined}>{post.title}</Link></h2>
     {post.excerpt && <p>{post.excerpt}</p>}
     {post.author_display_name && <p className="post-byline">{post.author_display_name}</p>}
@@ -208,13 +255,16 @@ function PostCard({ post, preview = false, collection = "posts", priority = fals
 }
 
 function PublicContentBackLink() {
+  const { t } = useTranslation();
   const { state } = useLocation();
   const list = state?.returnList;
   if (!list || typeof list.pathname !== "string" || typeof list.search !== "string") {
-    return <Link to="/posts">← All posts</Link>;
+    return <Link to="/posts">{t("allPosts")}</Link>;
   }
   return <Link to={{ pathname: list.pathname, search: list.search }}
-    state={{ directorySearch: list.directorySearch }}>← Back to results</Link>;
+    state={{ directorySearch: list.directorySearch, restoredResult: {
+      pathname: list.pathname, search: list.search, href: list.resultHref,
+    } }}>{t("backToResults")}</Link>;
 }
 
 function SiteNavigation({ showArticles, pages, links, preview = false }: {
@@ -249,6 +299,10 @@ function SiteNavigation({ showArticles, pages, links, preview = false }: {
   </nav>;
 }
 
+function DisclosureButton({ children }: { children: ReactNode }) {
+  return <CollapsibleTrigger asChild><ShadcnButton type="button" variant="outline">{children}</ShadcnButton></CollapsibleTrigger>;
+}
+
 function SiteNavigationSubmenu({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -258,14 +312,24 @@ function SiteNavigationSubmenu({ label, children }: { label: string; children: R
     setOpen(false);
     trigger.current?.focus();
   }}>
-    <CollapsibleTrigger ref={trigger}>{label}</CollapsibleTrigger>
+    <CollapsibleTrigger asChild><ShadcnButton ref={trigger} variant="ghost">{label}</ShadcnButton></CollapsibleTrigger>
     <CollapsibleContent forceMount>{children}</CollapsibleContent>
   </Collapsible>;
 }
 
+const narrowHeaderQuery = "(max-width: 850px)";
+function subscribeToHeaderWidth(onChange: () => void) {
+  const media = window.matchMedia(narrowHeaderQuery);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+function isNarrowHeader() { return window.matchMedia(narrowHeaderQuery).matches; }
+
 function AppShell({ children }: { children: ReactNode }) {
+  const narrowHeader = useSyncExternalStore(subscribeToHeaderWidth, isNarrowHeader);
   const { t, i18n } = useTranslation();
   const { pathname } = useLocation();
+  const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const auth = useAuth();
   const isAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
   const metadata = useResource(getMetadata, isAdmin ? "admin" : "public");
@@ -282,26 +346,60 @@ function AppShell({ children }: { children: ReactNode }) {
     document.head.append(link);
     return () => link.remove();
   }, [favicon]);
+  useEffect(() => {
+    setAdminMenuOpen(false);
+  }, [pathname, narrowHeader, auth.status]);
   if (isAdmin) {
+    const mobileMenu = narrowHeader && auth.status === "signedIn";
+    const account = <>
+      <Link to="/">{t("viewSite")}</Link>
+      {!mobileMenu && <ReaderLanguageMenu />}
+      {auth.user && <>
+        <span>{auth.user.display_name || auth.user.username}</span>
+        <ShadcnButton type="button" data-testid="admin-sign-out" onClick={() => void auth.signOut()}>{t("signOut")}</ShadcnButton>
+      </>}
+    </>;
     return (
       <SiteContext.Provider value={site}>
         <div className={auth.status === "signedIn" ? "cms-shell" : "cms-shell cms-signed-out"}>
           <aside className="cms-sidebar">
             <Link className="cms-brand" to="/admin">{site.title}</Link>
-            {auth.status === "signedIn" && <AdminNavigation />}
-            <div className="cms-account">
-              <Link to="/">View site</Link>
-              {auth.user && <>
-                <span>{auth.user.display_name || auth.user.username}</span>
-                <ShadcnButton type="button" data-testid="admin-sign-out" onClick={() => void auth.signOut()}>Sign out</ShadcnButton>
-              </>}
-            </div>
+            {mobileMenu ? <div className="cms-mobile-actions">
+              <ReaderLanguageMenu />
+              <Sheet open={adminMenuOpen} onOpenChange={setAdminMenuOpen}>
+                <SheetTrigger asChild>
+                  <ShadcnButton type="button" variant="outline" size="icon-lg" className="cms-menu-trigger" aria-label={t("adminSections")}>
+                    <Menu aria-hidden="true" />
+                  </ShadcnButton>
+                </SheetTrigger>
+                <SheetContent side={i18n.dir() === "rtl" ? "left" : "right"} showCloseButton={false} aria-describedby={undefined} className="cms-mobile-menu">
+                  <SheetHeader>
+                    <SheetTitle>{t("adminSections")}</SheetTitle>
+                    <SheetClose asChild>
+                      <ShadcnButton type="button" variant="ghost" size="icon-lg" aria-label={t("closeAdminSections")}>
+                        <X aria-hidden="true" />
+                      </ShadcnButton>
+                    </SheetClose>
+                  </SheetHeader>
+                  <AdminNavigation onNavigate={() => setAdminMenuOpen(false)} />
+                  <div className="cms-mobile-account">{account}</div>
+                </SheetContent>
+              </Sheet>
+            </div> : <>
+              {auth.status === "signedIn" && <AdminNavigation />}
+              <div className="cms-account">{account}</div>
+            </>}
           </aside>
           <main id="main-content" className="cms-main">{children}</main>
         </div>
       </SiteContext.Provider>
     );
   }
+  const headerNavigation = <SiteNavigation key="navigation" showArticles pages={navigation.data?.items} links={navigation.data?.links} />;
+  const headerActions = <div key="actions" className="reader-header-actions">
+    <ReaderSearch />
+    <ReaderLanguageMenu />
+  </div>;
   return <SiteContext.Provider value={site}>
     <div className={identity?.public_theme === "classic" ? "app-shell public-reader classic-theme" : "app-shell public-reader"}>
       <a href="#main-content" className="reader-skip">{t("skip")}</a>
@@ -311,16 +409,7 @@ function AppShell({ children }: { children: ReactNode }) {
           {!isUploadedMediaPath(logo) && <BookOpen className="reader-brand-mark" size={32} aria-hidden="true" />}
           {site.title}
         </Link>
-        <SiteNavigation showArticles pages={navigation.data?.items} links={navigation.data?.links} />
-        <div className="reader-header-actions">
-          <ReaderSearch />
-          <NativeSelect aria-label={t("language")} value={i18n.resolvedLanguage ?? "en"}
-            onChange={(event) => void i18n.changeLanguage(event.target.value)}>
-            {Object.entries(languages).map(([language, label]) => <NativeSelectOption key={language} value={language} lang={language}>
-              {label}
-            </NativeSelectOption>)}
-          </NativeSelect>
-        </div>
+        {narrowHeader ? [headerActions, headerNavigation] : [headerNavigation, headerActions]}
       </header>
       <main id="main-content">{children}</main>
       <footer className="reader-footer"><Link className="brand" to="/">{site.title}</Link>
@@ -332,8 +421,9 @@ function AppShell({ children }: { children: ReactNode }) {
 }
 
 function HomePage() {
+  const { t } = useTranslation();
   const { homeSlug, loading } = useContext(SiteContext);
-  if (loading) return <section className="content-column"><StatusPanel label="Loading homepage…" busy /></section>;
+  if (loading) return <section className="content-column"><StatusPanel label={t("loading")} busy /></section>;
   return homeSlug ? <StaticPage slug={homeSlug} homepage /> : <ArticleIndex />;
 }
 
@@ -345,7 +435,7 @@ function ArticleIndex() {
   const page = requestedPublicPage(params);
   const resource = useResource(() => listPosts(page), `posts:${page}`);
   const showHero = pathname === "/" && page === 1;
-  useDocumentTitle(pathname === "/" ? siteTitle : `Articles · ${siteTitle}`);
+  useDocumentTitle(pathname === "/" ? siteTitle : `${t("articles")} · ${siteTitle}`);
   const pageHref = usePublicPageLinks(resource.data?.page);
   return <section className="content-column blog-index reader-index">
     {showHero ? <div className="reader-hero">
@@ -353,21 +443,21 @@ function ArticleIndex() {
       <div className="reader-hero-copy">
         <h1>{siteTitle}</h1>
         {tagline && <p>{tagline}</p>}
-        <ShadcnButton asChild><a href="#latest-articles">Read the latest <ArrowDown size={17} aria-hidden="true" /></a></ShadcnButton>
+        <ShadcnButton asChild><a href="#latest-articles">{t("readLatest")} <ArrowDown size={17} aria-hidden="true" /></a></ShadcnButton>
       </div>
-    </div> : <h1>Articles</h1>}
-    <nav className="reader-explore" aria-label="Explore the blog">
-      {([{ name: "Archive", target: "/archive", icon: Archive },
-        { name: "Categories", target: "/categories", icon: Layers },
-        { name: "Tags", target: "/tags", icon: Hash }]).map(({ name, target, icon: Icon }) =>
+    </div> : <h1>{t("articles")}</h1>}
+    <nav className="reader-explore" aria-label={t("exploreBlog")}>
+      {([{ name: t("archive"), target: "/archive", icon: Archive },
+        { name: t("categories"), target: "/categories", icon: Layers },
+        { name: t("tags"), target: "/tags", icon: Hash }]).map(({ name, target, icon: Icon }) =>
         <ShadcnButton asChild variant="outline" key={target}><Link to={target}><Icon size={17} aria-hidden="true" />{name}<ArrowRight size={15} aria-hidden="true" /></Link></ShadcnButton>)}
     </nav>
     <div className="reader-section-heading"><h2 id="latest-articles">{t("latest")}</h2>
-      {resource.data && Number(resource.data.total_pages) > 1 && <span>Page {resource.data.page} of {resource.data.total_pages}</span>}
+      {resource.data && Number(resource.data.total_pages) > 1 && <span>{t("pageOf", { page: resource.data.page, total: resource.data.total_pages })}</span>}
     </div>
-    {resource.loading && <StatusPanel label="Loading articles…" busy />}
-    {!resource.loading && resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load articles." retry={resource.retry} />}
-    {!resource.loading && !resource.error && resource.data?.items.length === 0 && <StatusPanel label="No articles published yet." />}
+    {resource.loading && <StatusPanel label={t("loading")} busy />}
+    {!resource.loading && resource.error !== null && <ReaderLoadError retry={resource.retry} />}
+    {!resource.loading && !resource.error && resource.data?.items.length === 0 && <StatusPanel label={t("noPublishedArticles")} />}
     {!resource.loading && !resource.error && resource.data && resource.data.items.length > 0 && <>
       <div className="post-list reader-grid">{resource.data.items.map((post, index) =>
         <PostCard key={post.slug} post={post} priority={!showHero && index === 0} />)}</div>
@@ -377,12 +467,13 @@ function ArticleIndex() {
 }
 
 function CommentBody({ comment }: { comment: PublicComment }) {
+  const { t, i18n } = useTranslation();
   const { pathname, search, state } = useLocation();
-  return <div id={`comment-${comment.id}`} className="comment-body">
+  return <div id={`comment-${comment.id}`} className="comment-body" tabIndex={-1}>
     <strong>{comment.author_name}</strong>{" "}
     <Link to={{ pathname, search, hash: `#comment-${comment.id}` }} state={state}
-      aria-label={`Link to comment by ${comment.author_name}`}>
-      <time>{comment.created_at} UTC</time>
+      aria-label={t("commentLink", { name: comment.author_name })}>
+      <ReaderTime value={comment.created_at} language={i18n.resolvedLanguage} includeTime />
     </Link>
     <p>{comment.body}</p>
   </div>;
@@ -396,17 +487,20 @@ function PostComments({ slug }: { slug: string }) {
   const focus = /^#comment-([1-9][0-9]*)$/.exec(hash)?.[1];
   const resource = useResource(() => getPostComments(slug, requested, focus), JSON.stringify([slug, focus ?? requested]));
   const data = resource.data;
+  const section = useRef<HTMLElement>(null);
   const [name, setName] = useState("");
   const [body, setBody] = useState("");
   const [replyTo, setReplyTo] = useState<PublicComment | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState("");
+  const [submitError, setSubmitError] = useState<"" | "discussionUnavailable" | "commentRateLimited" | "commentSubmitFailed">("");
   const [submitted, setSubmitted] = useState(false);
   const accepting = data?.accepting_comments === "1";
   const pageHref = usePublicPageLinks(data?.page, "comments_page", "#comments");
   useEffect(() => {
     if (!data || !/^#comment(?:s|-\d+)$/.test(hash)) return;
-    document.getElementById(hash.slice(1))?.scrollIntoView();
+    const target = hash === "#comments" ? section.current : section.current?.querySelector<HTMLElement>(hash);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView();
   }, [data, hash]);
 
   async function submit(form: HTMLFormElement) {
@@ -423,39 +517,44 @@ function PostComments({ slug }: { slug: string }) {
       setReplyTo(null);
       setSubmitted(true);
     } catch (reason) {
-      setSubmitError(errorMessage(reason, "Unable to submit your comment."));
+      const code = reason instanceof ApiError ? reason.code : "";
+      if (code === "discussion_unavailable") setSubmitError("discussionUnavailable");
+      else if (code === "rate_limited") setSubmitError("commentRateLimited");
+      else setSubmitError("commentSubmitFailed");
     } finally {
       setSubmitting(false);
     }
   }
-  return <section id="comments" aria-label={t("comments")} className="post-comments">
+  return <section id="comments" ref={section} tabIndex={-1} aria-label={t("comments")} className="post-comments">
     <h2>{t("comments")}</h2>
-    {resource.loading && <StatusPanel label="Loading comments…" busy />}
-    {resource.error !== null && <ErrorState error={resource.error} retry={resource.retry} fallback="Unable to load comments." />}
+    {resource.loading && <StatusPanel label={t("loading")} busy />}
+    {resource.error !== null && <StatusPanel label={t("commentsLoadFailed")} tone="error">
+      <ShadcnButton type="button" onClick={resource.retry}>{t("retry")}</ShadcnButton>
+    </StatusPanel>}
     {data && !accepting && <p className="reader-discussion-note">{t("closed")}</p>}
     {data && accepting && data.items.length === 0 && <p className="reader-discussion-note">{t("empty")}</p>}
     <ol>{data?.items.map((thread) => <li key={thread.id}>
       <CommentBody comment={thread} />
-      {accepting && <ShadcnButton type="button" className="secondary-button" disabled={submitting} onClick={() => {
+      {accepting && <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={submitting} onClick={() => {
         setReplyTo(thread);
         document.getElementById("comment-name")?.focus();
       }}>{t("reply")}</ShadcnButton>}
       {thread.replies.length > 0 && <ol>{thread.replies.map((reply) => <li key={reply.id}><CommentBody comment={reply} /></li>)}</ol>}
     </li>)}</ol>
-    {data && <Pagination page={Number(data.page)} totalPages={Number(data.total_pages)} createHref={pageHref} label="Comment pages" />}
+    {data && <Pagination page={Number(data.page)} totalPages={Number(data.total_pages)} createHref={pageHref} label={t("commentPages")} />}
     {accepting && <form className="admin-form reader-comment-form" aria-label={t("leaveComment")} onSubmit={(event) => {
       event.preventDefault();
       if (!submitting) void submit(event.currentTarget);
     }}>
       <h3>{replyTo ? t("replyTo", { name: replyTo.author_name }) : t("leaveComment")}</h3>
-      {replyTo && <ShadcnButton type="button" className="secondary-button" disabled={submitting} onClick={() => setReplyTo(null)}>{t("cancelReply")}</ShadcnButton>}
+      {replyTo && <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={submitting} onClick={() => setReplyTo(null)}>{t("cancelReply")}</ShadcnButton>}
       <p>{t("moderation")}</p>
       <div hidden><Label htmlFor="comment-website">Leave blank</Label>
         <Input id="comment-website" name="website" tabIndex={-1} autoComplete="off" />
       </div>
       <Label htmlFor="comment-name">{t("name")}</Label><Input id="comment-name" name="author_name" value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required disabled={submitting} />
       <Label htmlFor="comment-text">{t("comment")}</Label><Textarea id="comment-text" name="body" value={body} onChange={(event) => setBody(event.target.value)} maxLength={4000} rows={4} required disabled={submitting} />
-      {submitError && <StatusPanel label={submitError} tone="error" />}
+      {submitError && <StatusPanel label={t(submitError)} tone="error" />}
       {submitted && <StatusPanel label={t("pending")} />}
       <ShadcnButton type="submit" disabled={submitting}>{submitting ? t("submitting") : t("submit")}</ShadcnButton>
     </form>}
@@ -463,22 +562,23 @@ function PostComments({ slug }: { slug: string }) {
 }
 
 function FormerContentAddress({ collection, slug }: { collection: "posts" | "pages"; slug: string }) {
+  const { t } = useTranslation();
   const { search, hash, state } = useLocation();
   const redirect = useResource(() => getContentRedirect(collection, slug), `${collection}:${slug}`);
-  if (redirect.loading) return <StatusPanel label="Looking up the current address…" busy />;
+  if (redirect.loading) return <StatusPanel label={t("loading")} busy />;
   if (redirect.error !== null && !isNotFound(redirect.error)) {
-    return <ErrorState error={redirect.error} fallback="Unable to look up the current address." retry={redirect.retry} />;
+    return <ReaderLoadError retry={redirect.retry} />;
   }
   if (!redirect.data?.slug || `${redirect.data.kind}s` !== collection || redirect.data.slug === slug) return <NotFoundPage />;
   return <Navigate replace to={{ pathname: `/${collection}/${encodeURIComponent(redirect.data.slug)}`, search, hash }} state={state} />;
 }
 
 function BodyPagination({ content }: { content: { body_page?: string; body_total_pages?: string } }) {
-  const { pathname } = useLocation();
   const { t } = useTranslation();
+  const { pathname } = useLocation();
   const [params] = useSearchParams();
   return <Pagination page={Number(content.body_page ?? 1)} totalPages={Number(content.body_total_pages ?? 1)}
-    label="Content pages" createHref={(page) => {
+    label={t("contentPages")} createHref={(page) => {
       const query = new URLSearchParams(params);
       query.delete("body_page");
       if (page > 1) query.set("body_page", String(page));
@@ -498,13 +598,24 @@ function useBodyPageScroll(slug: string, page: string | undefined) {
     if (page === undefined) return;
     const prior = previous.current;
     previous.current = { slug, page };
-    if (!hash && prior?.slug === slug && prior.page !== page) {
-      document.getElementById("content-body")?.scrollIntoView();
+    const body = document.getElementById("content-body");
+    if (hash) {
+      let id: string;
+      try {
+        id = decodeURIComponent(hash.slice(1));
+      } catch {
+        return;
+      }
+      const target = document.getElementById(id);
+      if (target && body?.contains(target)) target.scrollIntoView();
+    } else if (prior?.slug === slug && prior.page !== page) {
+      body?.scrollIntoView();
     }
   }, [slug, page, hash]);
 }
 
 function ArticleOutline({ html }: { html: string }) {
+  const { t } = useTranslation();
   const { pathname, search, state } = useLocation();
   const template = document.createElement("template");
   template.innerHTML = html;
@@ -512,33 +623,35 @@ function ArticleOutline({ html }: { html: string }) {
     .map((heading) => ({ id: heading.id, title: heading.textContent?.trim(), nested: heading.tagName === "H3" }))
     .filter(({ id, title }) => id && title);
   if (headings.length < 2) return null;
-  return <nav className="reader-outline" aria-label="Article outline">
-    <h2>In this article</h2>
+  return <nav className="reader-outline" aria-label={t("articleOutline")}>
+    <h2>{t("inThisArticle")}</h2>
     <ul>{headings.map(({ id, title, nested }) =>
       <li key={id} className={nested ? "reader-outline-nested" : undefined}><Link to={{ pathname, search, hash: `#${encodeURIComponent(id)}` }} state={state}
-        onClick={() => document.getElementById(id)?.scrollIntoView()}>{title}</Link></li>)}</ul>
+        onClick={() => {
+          if (window.location.hash === `#${encodeURIComponent(id)}`) document.getElementById(id)?.scrollIntoView();
+        }}>{title}</Link></li>)}</ul>
   </nav>;
 }
 
 function PostPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { pathname, search, state } = useLocation();
   const { slug = "" } = useParams();
   const [params] = useSearchParams();
   const bodyPages = params.getAll("body_page");
-  const siteTitle = useSiteTitle(); const resource = useResource(() => getPost(slug, bodyPages), JSON.stringify(["post", slug, bodyPages])); useDocumentTitle(resource.data?.post.title ? `${resource.data.post.title} · ${siteTitle}` : `Post · ${siteTitle}`);
+  const siteTitle = useSiteTitle(); const resource = useResource(() => getPost(slug, bodyPages), JSON.stringify(["post", slug, bodyPages])); useDocumentTitle(resource.data?.post.title ? `${resource.data.post.title} · ${siteTitle}` : `${t("articles")} · ${siteTitle}`);
   useBodyPageScroll(slug, resource.loading ? undefined : resource.data?.post.body_page);
-  if (resource.loading) return <section className="content-column"><StatusPanel label="Loading post…" busy /></section>;
+  if (resource.loading) return <section className="content-column"><StatusPanel label={t("loading")} busy /></section>;
   if (isMissingBodyPage(resource.error)) return <NotFoundPage />;
   if (resource.error && isNotFound(resource.error)) return <FormerContentAddress collection="posts" slug={slug} />;
-  if (resource.error) return <section className="content-column"><ErrorState error={resource.error} fallback="Unable to load the post." retry={resource.retry} /><Link to="/posts">Back to posts</Link></section>;
+  if (resource.error) return <section className="content-column"><ReaderLoadError retry={resource.retry} /><Link to="/posts">{t("backToPosts")}</Link></section>;
   if (!resource.data) return <NotFoundPage />;
   const post = resource.data.post;
-  return <article className="content-column post-detail"><PublicContentBackLink /><p className="date">{post.published_at}</p><h1>{post.title}</h1>
-    {post.author_display_name && <p className="post-byline">By {post.author_display_name}</p>}
+  return <article className="content-column post-detail"><PublicContentBackLink />{post.published_at && <p className="date"><ReaderTime value={post.published_at} language={i18n.resolvedLanguage} /></p>}<h1>{post.title}</h1>
+    {post.author_display_name && <p className="post-byline">{t("byAuthor", { name: post.author_display_name })}</p>}
     <Link className="reader-discussion-jump" to={{ pathname, search, hash: "#comments" }} state={state}>{t("comments")}</Link>
     {post.excerpt && <p className="lede">{post.excerpt}</p>}<ContentCover item={post} /><ArticleOutline html={post.body_html} /><div id="content-body"><SafeHtml html={post.body_html} imageWidths={post.body_image_widths} /></div><BodyPagination content={post} />
-    {(post.categories.length > 0 || post.tags.length > 0) && <nav className="article-taxonomy" aria-label="Article categories and tags">
+    {(post.categories.length > 0 || post.tags.length > 0) && <nav className="article-taxonomy" aria-label={t("articleTaxonomy")}>
       {post.categories.map((term) => <Link key={term.id} to={`/categories/${encodeURIComponent(term.slug)}`}><Badge>{term.name}</Badge></Link>)}
       {post.tags.map((term) => <Link key={term.id} to={`/tags/${encodeURIComponent(term.slug)}`}><Badge>#{term.name}</Badge></Link>)}
     </nav>}
@@ -552,20 +665,22 @@ function PagePage() {
 }
 
 function StaticPage({ slug, homepage = false }: { slug: string; homepage?: boolean }) {
+  const { t } = useTranslation();
   const [params] = useSearchParams();
   const bodyPages = params.getAll("body_page");
-  const siteTitle = useSiteTitle(); const resource = useResource(() => getPage(slug, bodyPages), JSON.stringify(["page", slug, bodyPages])); useDocumentTitle(resource.data?.page.title ? `${resource.data.page.title} · ${siteTitle}` : `Page · ${siteTitle}`);
+  const siteTitle = useSiteTitle(); const resource = useResource(() => getPage(slug, bodyPages), JSON.stringify(["page", slug, bodyPages])); useDocumentTitle(resource.data?.page.title ? `${resource.data.page.title} · ${siteTitle}` : `${t("page")} · ${siteTitle}`);
   useBodyPageScroll(slug, resource.loading ? undefined : resource.data?.page.body_page);
-  if (resource.loading) return <section className="content-column"><StatusPanel label="Loading page…" busy /></section>;
+  if (resource.loading) return <section className="content-column"><StatusPanel label={t("loading")} busy /></section>;
   if (isMissingBodyPage(resource.error)) return <NotFoundPage />;
   if (resource.error && isNotFound(resource.error)) return homepage ? <ArticleIndex /> : <FormerContentAddress collection="pages" slug={slug} />;
-  if (resource.error) return <section className="content-column"><ErrorState error={resource.error} fallback="Unable to load the page." retry={resource.retry} /></section>;
+  if (resource.error) return <section className="content-column"><ReaderLoadError retry={resource.retry} /></section>;
   if (!resource.data) return <NotFoundPage />;
   const page = resource.data.page;
-  return <article className="content-column post-detail">{homepage ? <Link to="/posts">← All posts</Link> : <PublicContentBackLink />}{!homepage && <p className="eyebrow">Page</p>}<h1>{page.title}</h1><p className="lede">{page.excerpt}</p><ContentCover item={page} /><div id="content-body"><SafeHtml html={page.body_html} imageWidths={page.body_image_widths} /></div><BodyPagination content={page} /></article>;
+  return <article className="content-column post-detail">{homepage ? <Link to="/posts">{t("allPosts")}</Link> : <PublicContentBackLink />}{!homepage && <p className="eyebrow">{t("page")}</p>}<h1>{page.title}</h1><p className="lede">{page.excerpt}</p><ContentCover item={page} /><div id="content-body"><SafeHtml html={page.body_html} imageWidths={page.body_image_widths} /></div><BodyPagination content={page} /></article>;
 }
 
 function SearchPage() {
+  const { t } = useTranslation();
   const siteTitle = useSiteTitle();
   const [params] = useSearchParams();
   const query = (params.get("q") ?? "").trim();
@@ -573,11 +688,12 @@ function SearchPage() {
   const kind = requestedKind === "post" || requestedKind === "page" ? requestedKind : "";
   const page = requestedPublicPage(params);
   const resource = useResource(() => searchPosts(query, page, kind), JSON.stringify(["search", query, page, kind]), !!query);
-  useDocumentTitle(query ? `Search: ${query} · ${siteTitle}` : `Search · ${siteTitle}`);
+  useDocumentTitle(query ? `${t("search")}: ${query} · ${siteTitle}` : `${t("search")} · ${siteTitle}`);
   const pageHref = usePublicPageLinks(resource.data?.page);
-  return <section className="content-column"><p className="eyebrow">Search</p><h1>Search the site</h1><SearchForm key={JSON.stringify([query, kind])} initialQuery={query} kind={kind} />{!query && <StatusPanel label="Enter a search term." detail="Search covers public article and page titles, excerpts, and content." />}{query && resource.loading && <StatusPanel label="Searching…" busy />}{query && !resource.loading && resource.error !== null && <ErrorState error={resource.error} fallback="Unable to search the site." retry={resource.retry} />}{query && !resource.loading && !resource.error && resource.data?.items.length === 0 && <StatusPanel label="No matching content." detail={`No public articles or pages matched “${query}”.`} />}{query && !resource.loading && !resource.error && resource.data && resource.data.items.length > 0 && <><p className="result-count">Results for “{resource.data.query}”</p><div className="post-list">{resource.data.items.map((post) => <PostCard key={`${post.kind}:${post.id}`} post={post} collection={post.kind === "page" ? "pages" : "posts"} />)}</div><Pagination page={Number(resource.data.page)} totalPages={Number(resource.data.total_pages)} createHref={pageHref} /></>}</section>;
+  return <section className="content-column"><p className="eyebrow">{t("search")}</p><h1>{t("searchTitle")}</h1><SearchForm key={JSON.stringify([query, kind])} initialQuery={query} kind={kind} />{!query && <StatusPanel label={t("searchPrompt")} detail={t("searchScope")} />}{query && resource.loading && <StatusPanel label={t("searching")} busy />}{query && !resource.loading && resource.error !== null && <StatusPanel label={t("searchFailed")} tone="error"><ShadcnButton type="button" onClick={resource.retry}>{t("retry")}</ShadcnButton></StatusPanel>}{query && !resource.loading && !resource.error && resource.data?.items.length === 0 && <StatusPanel label={t("noSearchMatches")} detail={t("noSearchMatchesFor", { query })} />}{query && !resource.loading && !resource.error && resource.data && resource.data.items.length > 0 && <><p className="result-count">{t("searchResultsFor", { query: resource.data.query })}</p><div className="post-list">{resource.data.items.map((post) => <PostCard key={`${post.kind}:${post.id}`} post={post} collection={post.kind === "page" ? "pages" : "posts"} />)}</div><Pagination page={Number(resource.data.page)} totalPages={Number(resource.data.total_pages)} createHref={pageHref} /></>}</section>;
 }
 function SearchForm({ initialQuery, kind }: { initialQuery: string; kind: "" | "post" | "page" }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   return <form className="search-form" onSubmit={(event) => {
     event.preventDefault();
@@ -589,22 +705,30 @@ function SearchForm({ initialQuery, kind }: { initialQuery: string; kind: "" | "
     if (contentKind) next.set("kind", contentKind);
     navigate(next.size ? `/search?${next}` : "/search");
   }}>
-    <Label htmlFor="search-query">Search articles and pages</Label>
+    <Label htmlFor="search-query">{t("searchLabel")}</Label>
     <div className="search-controls">
-      <Input id="search-query" name="q" type="search" defaultValue={initialQuery} placeholder="Try a title or topic" />
-      <Label>Content type <NativeSelect name="kind" defaultValue={kind}>
-        <NativeSelectOption value="">All content</NativeSelectOption>
-        <NativeSelectOption value="post">Articles</NativeSelectOption>
-        <NativeSelectOption value="page">Pages</NativeSelectOption>
+      <Input id="search-query" name="q" type="search" defaultValue={initialQuery} placeholder={t("searchPlaceholder")} />
+      <Label>{t("contentType")} <NativeSelect name="kind" defaultValue={kind}>
+        <NativeSelectOption value="">{t("allContent")}</NativeSelectOption>
+        <NativeSelectOption value="post">{t("articles")}</NativeSelectOption>
+        <NativeSelectOption value="page">{t("pages")}</NativeSelectOption>
       </NativeSelect></Label>
-      <ShadcnButton type="submit">Search</ShadcnButton>
+      <ShadcnButton type="submit">{t("search")}</ShadcnButton>
     </div>
   </form>;
 }
 
+function ReaderLoadError({ retry }: { retry: () => void }) {
+  const { t } = useTranslation();
+  return <StatusPanel label={t("readerLoadFailed")} tone="error">
+    <ShadcnButton type="button" onClick={retry}>{t("retry")}</ShadcnButton>
+  </StatusPanel>;
+}
+
 function TaxonomyPage({ kind }: { kind: "categories" | "tags" }) {
+  const { t } = useTranslation();
   const { search } = useLocation();
-  const title = kind === "categories" ? "Categories" : "Tags";
+  const title = t(kind);
   const siteTitle = useSiteTitle();
   const [params] = useSearchParams();
   const page = requestedPublicPage(params);
@@ -613,14 +737,14 @@ function TaxonomyPage({ kind }: { kind: "categories" | "tags" }) {
   const pageHref = usePublicPageLinks(resource.data?.page);
   return <section className="content-column">
     <h1>{title}</h1>
-    {resource.loading && <StatusPanel label={`Loading ${kind}…`} busy />}
-    {resource.error !== null && <ErrorState error={resource.error} fallback={`Unable to load ${kind}.`} retry={resource.retry} />}
-    {resource.data?.items.length === 0 && <StatusPanel label={`No ${kind} yet.`} />}
+    {resource.loading && <StatusPanel label={t("loading")} busy />}
+    {resource.error !== null && <ReaderLoadError retry={resource.retry} />}
+    {resource.data?.items.length === 0 && <StatusPanel label={t(kind === "categories" ? "noCategories" : "noTags")} />}
     {resource.data && <>
       <div className="taxonomy-list">{resource.data.items.map((item) => <article className="taxonomy-card" key={item.slug}>
         <h2><Link to={`/${kind}/${encodeURIComponent(item.slug)}`} state={{ directorySearch: search }}>{item.name}</Link></h2>
         {item.description && <p>{item.description}</p>}
-        {item.public_post_count !== undefined && <span>{item.public_post_count} public posts</span>}
+        {item.public_post_count !== undefined && <span>{t("publicPostCount", { number: item.public_post_count })}</span>}
       </article>)}</div>
       <Pagination page={Number(resource.data.page)} totalPages={Number(resource.data.total_pages)}
         createHref={pageHref} />
@@ -629,6 +753,7 @@ function TaxonomyPage({ kind }: { kind: "categories" | "tags" }) {
 }
 
 function TaxonomyTermPage({ kind }: { kind: "categories" | "tags" }) {
+  const { t } = useTranslation();
   const { state } = useLocation();
   const { slug = "" } = useParams();
   const siteTitle = useSiteTitle();
@@ -640,9 +765,9 @@ function TaxonomyTermPage({ kind }: { kind: "categories" | "tags" }) {
   const pageHref = usePublicPageLinks(resource.data?.page);
   if (resource.error && isNotFound(resource.error)) return <NotFoundPage />;
   return <section className="content-column">
-    <Link to={{ pathname: `/${kind}`, search: state?.directorySearch ?? "" }}>← {kind === "categories" ? "Categories" : "Tags"}</Link>
-    {resource.loading && <StatusPanel label="Loading articles…" busy />}
-    {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load articles." retry={resource.retry} />}
+    <Link to={{ pathname: `/${kind}`, search: state?.directorySearch ?? "" }}>{t(kind)}</Link>
+    {resource.loading && <StatusPanel label={t("loading")} busy />}
+    {resource.error !== null && <ReaderLoadError retry={resource.retry} />}
     {resource.data && <>
       <h1>{resource.data.term.name}</h1>
       {resource.data.term.description && <p className="lede">{resource.data.term.description}</p>}
@@ -654,21 +779,22 @@ function TaxonomyTermPage({ kind }: { kind: "categories" | "tags" }) {
 }
 
 function ArchiveIndexPage() {
+  const { t, i18n } = useTranslation();
   const { search } = useLocation();
   const siteTitle = useSiteTitle();
   const [params] = useSearchParams();
   const page = requestedPublicPage(params);
   const resource = useResource(() => getArchive(page), `archive:${page}`);
-  useDocumentTitle(`Archive · ${siteTitle}`);
+  useDocumentTitle(`${t("archive")} · ${siteTitle}`);
   const pageHref = usePublicPageLinks(resource.data?.page);
   return <section className="content-column">
-    <h1>Browse by date</h1>
-    {resource.loading && <StatusPanel label="Loading archive…" busy />}
-    {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load the archive." retry={resource.retry} />}
-    {resource.data?.items.length === 0 && <StatusPanel label="The archive is empty." />}
+    <h1>{t("browseByDate")}</h1>
+    {resource.loading && <StatusPanel label={t("loading")} busy />}
+    {resource.error !== null && <ReaderLoadError retry={resource.retry} />}
+    {resource.data?.items.length === 0 && <StatusPanel label={t("emptyArchive")} />}
     {resource.data && <>
       <div className="archive-list">{resource.data.items.map((period) => <article className="archive-card" key={`${period.year}-${period.month}`}>
-        <Link to={`/archive/${period.year}/${period.month}`} state={{ directorySearch: search }}><strong>{period.label}</strong><span>{period.post_count} posts</span></Link>
+        <Link to={`/archive/${period.year}/${period.month}`} state={{ directorySearch: search }}><strong>{archivePeriodLabel(i18n.resolvedLanguage, period.year, period.month)}</strong><span>{t("publicPostCount", { number: period.post_count })}</span></Link>
       </article>)}</div>
       <Pagination page={Number(resource.data.page)} totalPages={Number(resource.data.total_pages)}
         createHref={pageHref} />
@@ -677,19 +803,29 @@ function ArchiveIndexPage() {
 }
 
 function ArchivePeriodPage() {
+  const { t, i18n } = useTranslation();
   const { state } = useLocation();
-  const { year = "", month } = useParams(); const siteTitle = useSiteTitle(); const [params] = useSearchParams(); const page = requestedPublicPage(params); const resource = useResource<ArchivePayload>(() => month ? getArchiveMonth(year, month, page) : getArchiveYear(year, page), `archive:${year}:${month ?? "year"}:${page}`); useDocumentTitle(`${month ? `${year}-${month}` : year} archive · ${siteTitle}`);
+  const { year = "", month } = useParams(); const siteTitle = useSiteTitle(); const [params] = useSearchParams(); const page = requestedPublicPage(params); const resource = useResource<ArchivePayload>(() => month ? getArchiveMonth(year, month, page) : getArchiveYear(year, page), `archive:${year}:${month ?? "year"}:${page}`);
+  const periodLabel = archivePeriodLabel(i18n.resolvedLanguage, year, month);
+  useDocumentTitle(`${periodLabel} · ${t("archive")} · ${siteTitle}`);
   const pageHref = usePublicPageLinks(resource.data?.page);
-  if (resource.loading) return <section className="content-column"><StatusPanel label="Loading archive posts…" busy /></section>;
+  if (resource.loading) return <section className="content-column"><StatusPanel label={t("loading")} busy /></section>;
   if (resource.error && isNotFound(resource.error)) return <NotFoundPage />;
-  if (resource.error) return <section className="content-column"><ErrorState error={resource.error} fallback="Unable to load archive posts." retry={resource.retry} /></section>;
+  if (resource.error) return <section className="content-column"><ReaderLoadError retry={resource.retry} /></section>;
   if (!resource.data) return <NotFoundPage />;
-  return <section className="content-column"><Link to={{ pathname: "/archive", search: state?.directorySearch ?? "" }}>← Full archive</Link><p className="eyebrow">Archive</p><h1>{month ? `${year}-${month}` : year}</h1>{resource.data.items.length === 0 ? <StatusPanel label="No posts in this period." /> : <div className="post-list">{resource.data.items.map((post) => <PostCard key={post.id} post={post} />)}</div>}<Pagination page={Number(resource.data.page)} totalPages={Number(resource.data.total_pages)} createHref={pageHref} /></section>;
+  return <section className="content-column"><Link to={{ pathname: "/archive", search: state?.directorySearch ?? "" }}>{t("fullArchive")}</Link><p className="eyebrow">{t("archive")}</p><h1>{periodLabel}</h1>{resource.data.items.length === 0 ? <StatusPanel label={t("emptyArchivePeriod")} /> : <div className="post-list">{resource.data.items.map((post) => <PostCard key={post.id} post={post} />)}</div>}<Pagination page={Number(resource.data.page)} totalPages={Number(resource.data.total_pages)} createHref={pageHref} /></section>;
 }
 
 function NotFoundPage() {
-  const siteTitle = useSiteTitle(); useDocumentTitle(`Not found · ${siteTitle}`);
-  return <section className="content-column status-page"><p className="eyebrow">404</p><h1>That page does not exist.</h1><p className="lede">The link may be outdated or the content may no longer be public.</p><Link className="button-link" to="/">Back to posts</Link></section>;
+  const { t } = useTranslation();
+  const siteTitle = useSiteTitle();
+  useDocumentTitle(`${t("notFoundTitle")} · ${siteTitle}`);
+  return <section className="content-column status-page">
+    <p className="eyebrow">404</p>
+    <h1>{t("notFoundHeading")}</h1>
+    <p className="lede">{t("notFoundDetail")}</p>
+    <ShadcnButton asChild><Link to="/posts">{t("backToPosts")}</Link></ShadcnButton>
+  </section>;
 }
 
 type AuthState = {
@@ -753,6 +889,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
 }
 
 function AdminLoginPage() {
+  const { t } = useTranslation();
   const auth = useAuth();
   const { state } = useLocation();
   const navigate = useNavigate();
@@ -760,16 +897,16 @@ function AdminLoginPage() {
     ? state.returnTo : "/admin/posts";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<"" | "invalidCredentials" | "signInFailed" | "signInIpBlocked">("");
   const [busy, setBusy] = useState(false);
-  useDocumentTitle("Admin login");
+  useDocumentTitle(t("adminLogin"));
 
-  if (auth.status === "loading") return <StatusPanel label="Checking admin session…" busy />;
+  if (auth.status === "loading") return <StatusPanel label={t("checkingSession")} busy />;
   if (auth.status === "signedIn") return <Navigate to={destination} replace />;
   if (auth.status === "unavailable") return <ErrorState error={auth.error} fallback="Unable to check the admin session." retry={() => void auth.refresh()} />;
   return (
     <section className="content-column admin-page">
-      <h1>Sign in to publish</h1>
+      <h1>{t("signInHeading")}</h1>
       <form className="admin-form" data-testid="admin-login-form" onSubmit={async (event) => {
         event.preventDefault();
         setBusy(true);
@@ -780,17 +917,18 @@ function AdminLoginPage() {
           auth.signIn(session.user);
           navigate(destination, { replace: true });
         } catch (reason) {
-          setError(errorMessage(reason, "Unable to sign in."));
+          const code = reason instanceof ApiError ? reason.code : "";
+          setError(code === "login_ip_blocked" ? "signInIpBlocked" : code === "invalid_credentials" ? "invalidCredentials" : "signInFailed");
         } finally {
           setBusy(false);
         }
       }}>
-        <Label htmlFor="admin-username">Username</Label>
+        <Label htmlFor="admin-username">{t("username")}</Label>
         <Input id="admin-username" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" required />
-        <Label htmlFor="admin-password">Password</Label>
+        <Label htmlFor="admin-password">{t("password")}</Label>
         <Input id="admin-password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required />
-        {error && <StatusPanel label={error} tone="error" />}
-        <ShadcnButton type="submit" data-testid="admin-sign-in" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</ShadcnButton>
+        {error && <StatusPanel label={t(error)} tone="error" />}
+        <ShadcnButton type="submit" data-testid="admin-sign-in" disabled={busy}>{busy ? t("signingIn") : t("signIn")}</ShadcnButton>
       </form>
     </section>
   );
@@ -810,12 +948,15 @@ type AdminCollection = Parameters<typeof listAdminCollection>[0];
 type ListFilter = { name: string; label: string; options: readonly (readonly [string, string])[] };
 
 const publicationStatuses = [
-  ["", "All statuses"], ["draft", "Draft"], ["published", "Published"],
+  ["", "allPublicationStatuses"], ["draft", "draftStatus"], ["published", "publishedStatus"],
 ] as const;
-const visibilityFilter = { name: "visibility", label: "Visibility", options: [
-  ["", "All visibility"], ["public", "Public"], ["private", "Private"],
-] } as const;
-const postStatuses = [...publicationStatuses, ["scheduled", "Scheduled"], ["archived", "Archived"], ["trash", "Trash"]] as const;
+function visibilityFilter(t: TFunction): ListFilter {
+  return { name: "visibility", label: t("visibility"), options: [
+    ["", t("allVisibility")], ["public", t("publicVisibility")], ["private", t("privateVisibility")],
+  ] };
+}
+const postStatuses = [...publicationStatuses, ["scheduled", "scheduledStatus"], ["archived", "archivedStatus"], ["trash", "trashStatus"]] as const;
+const publicationStatusLabels = new Map<string, string>(postStatuses);
 
 function useResolvedAdminPage(resolvedPage: string | undefined) {
   const [params, setParams] = useSearchParams();
@@ -868,55 +1009,70 @@ function useAdminList<K extends AdminCollection>(collection: K, showReferences =
   return { resource, query, pageHref, applyFilters };
 }
 
+const filterDateLabels = {
+  published: ["publishedDateFrom", "publishedDateThrough"],
+  uploaded: ["uploadedDateFrom", "uploadedDateThrough"],
+  recorded: ["recordedDateFrom", "recordedDateThrough"],
+} as const;
+
 function AdminListFilters({ query, apply, filters, dateField, taxonomy = false, postFilter = false }: {
   query: URLSearchParams;
   apply: (form: HTMLFormElement) => Promise<void>;
   filters: readonly ListFilter[];
-  dateField?: "uploaded" | "published" | "recorded";
+  dateField?: keyof typeof filterDateLabels;
   taxonomy?: boolean;
   postFilter?: boolean;
 }) {
+  const { t } = useTranslation();
   const filterId = useId();
   const [applying, setApplying] = useState(false);
-  const [applyError, setApplyError] = useState("");
+  const [applyError, setApplyError] = useState(false);
   const key = JSON.stringify(["q", "page_size", "category_id", "tag_id", "author_id", "post_id", `${dateField}_from`, `${dateField}_through`, ...filters.map(({ name }) => name)].map((name) => query.get(name)));
-  const dateLabel = dateField ? dateField[0].toUpperCase() + dateField.slice(1) : "";
   return <form className="cms-filters" key={key} onSubmit={(event) => {
     event.preventDefault();
     if (applying) return;
     setApplying(true);
-    setApplyError("");
+    setApplyError(false);
     void apply(event.currentTarget)
-      .catch(() => setApplyError("The selected page size applies to this view. The account default could not be saved."))
+      .catch(() => setApplyError(true))
       .finally(() => setApplying(false));
   }}>
-    <Label>Search <Input type="search" name="q" defaultValue={query.get("q") ?? ""} /></Label>
+    <Field className="cms-filter-field"><FieldLabel htmlFor={`${filterId}-search`}>{t("search")}</FieldLabel>
+      <Input id={`${filterId}-search`} type="search" name="q" defaultValue={query.get("q") ?? ""} />
+    </Field>
     {filters.map(({ name, label, options }) =>
-      <Label key={name}><span id={`${filterId}-${name}`}>{label}</span>
-        <NativeSelect name={name} aria-labelledby={`${filterId}-${name}`} defaultValue={query.get(name) ?? ""}>
+      <Field key={name} className="cms-filter-field"><FieldLabel htmlFor={`${filterId}-${name}`}>{label}</FieldLabel>
+        <NativeSelect id={`${filterId}-${name}`} name={name} defaultValue={query.get(name) ?? ""}>
         {options.map(([value, text]) => <NativeSelectOption key={value} value={value}>{text}</NativeSelectOption>)}
-      </NativeSelect></Label>,
+      </NativeSelect></Field>,
     )}
-    {postFilter && <Label>Post ID <Input name="post_id" inputMode="numeric" pattern="[0-9]+" defaultValue={query.get("post_id") ?? ""} /></Label>}
+    {postFilter && <Field className="cms-filter-field"><FieldLabel htmlFor={`${filterId}-post-id`}>{t("postId")}</FieldLabel>
+      <Input id={`${filterId}-post-id`} name="post_id" inputMode="numeric" pattern="[0-9]+" defaultValue={query.get("post_id") ?? ""} />
+    </Field>}
     {dateField && <>
-      <Label>{dateLabel} from (UTC) <Input type="date" name={`${dateField}_from`} defaultValue={query.get(`${dateField}_from`) ?? ""} /></Label>
-      <Label>{dateLabel} through (UTC) <Input type="date" name={`${dateField}_through`} defaultValue={query.get(`${dateField}_through`) ?? ""} /></Label>
+      <Field className="cms-filter-field"><FieldLabel htmlFor={`${filterId}-${dateField}-from`}>{t(filterDateLabels[dateField][0])}</FieldLabel>
+        <Input id={`${filterId}-${dateField}-from`} type="date" name={`${dateField}_from`} defaultValue={query.get(`${dateField}_from`) ?? ""} />
+      </Field>
+      <Field className="cms-filter-field"><FieldLabel htmlFor={`${filterId}-${dateField}-through`}>{t(filterDateLabels[dateField][1])}</FieldLabel>
+        <Input id={`${filterId}-${dateField}-through`} type="date" name={`${dateField}_through`} defaultValue={query.get(`${dateField}_through`) ?? ""} />
+      </Field>
     </>}
     {taxonomy && <>
       <AdminTermFilter collection="categories" field="category_id" value={query.get("category_id")} />
       <AdminTermFilter collection="tags" field="tag_id" value={query.get("tag_id")} />
       <AdminAuthorFilter value={query.get("author_id")} />
     </>}
-    <Label><span id={`${filterId}-page-size`}>Items per page</span>
-      <NativeSelect name="page_size" aria-labelledby={`${filterId}-page-size`} defaultValue={query.get("page_size") ?? "20"}>
+    <Field className="cms-filter-field"><FieldLabel htmlFor={`${filterId}-page-size`}>{t("itemsPerPage")}</FieldLabel>
+      <NativeSelect id={`${filterId}-page-size`} name="page_size" defaultValue={query.get("page_size") ?? "20"}>
       {adminPageSizes.map((size) => <NativeSelectOption key={size} value={size}>{size}</NativeSelectOption>)}
-    </NativeSelect></Label>
-    <ShadcnButton type="submit" disabled={applying}>Filter</ShadcnButton>
-    {applyError && <StatusPanel label={applyError} tone="error" />}
+    </NativeSelect></Field>
+    <ShadcnButton type="submit" disabled={applying}>{t("filter")}</ShadcnButton>
+    {applyError && <StatusPanel label={t("pageSizeSaveFailed")} tone="error" />}
   </form>;
 }
 
 function AdminAuthorFilter({ value, assignable = false }: { value: string | null; assignable?: boolean }) {
+  const { t } = useTranslation();
   const [authorId, setAuthorId] = useState(value ?? "");
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
@@ -932,34 +1088,34 @@ function AdminAuthorFilter({ value, assignable = false }: { value: string | null
   function applySearch() { setSearch({ q: input.trim(), page: 1 }); }
 
   return <FieldSet>
-    <FieldLegend>Author</FieldLegend>
+    <FieldLegend>{t("author")}</FieldLegend>
     <Input type="hidden" name="author_id" value={authorId} />
     {authorId && <p>
-      {authorId === "unassigned" ? "Unassigned" : author ? author.display_name || author.username : `#${authorId}`}
-      {" "}<ShadcnButton type="button" className="secondary-button" onClick={() => setAuthorId("")}>Clear author filter</ShadcnButton>
+      {authorId === "unassigned" ? t("unassigned") : author ? author.display_name || author.username : `#${authorId}`}
+      {" "}<ShadcnButton type="button" variant="outline" className="secondary-button" onClick={() => setAuthorId("")}>{t("clearAuthor")}</ShadcnButton>
     </p>}
-    <ShadcnButton type="button" className="secondary-button" aria-expanded={open} onClick={() => setOpen(!open)}>Find author</ShadcnButton>
+    <ShadcnButton type="button" variant="outline" className="secondary-button" aria-expanded={open} onClick={() => setOpen(!open)}>{t("findAuthor")}</ShadcnButton>
     {open && <div>
-      <Label>Search authors <Input type="search" value={input} onChange={(event) => setInput(event.target.value)}
+      <Label>{t("searchAuthors")} <Input type="search" value={input} onChange={(event) => setInput(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.nativeEvent.isComposing) {
             event.preventDefault();
             applySearch();
           }
         }} /></Label>
-      <ShadcnButton type="button" onClick={applySearch}>Search authors</ShadcnButton>
-      <ShadcnButton type="button" className="secondary-button" onClick={() => { setAuthorId("unassigned"); setOpen(false); }}>Unassigned</ShadcnButton>
-      {results.loading && <StatusPanel label="Loading authors…" busy />}
-      {results.error !== null && <ErrorState error={results.error} retry={results.retry} fallback="Unable to load authors." />}
-      {data?.items.length === 0 && <p>No authors found.</p>}
-      {data?.items.map((item) => <ShadcnButton type="button" key={item.id} className="secondary-button" onClick={() => {
+      <ShadcnButton type="button" onClick={applySearch}>{t("searchAuthors")}</ShadcnButton>
+      <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={() => { setAuthorId("unassigned"); setOpen(false); }}>{t("unassigned")}</ShadcnButton>
+      {results.loading && <StatusPanel label={t("loading")} busy />}
+      {results.error !== null && <ReaderLoadError retry={results.retry} />}
+      {data?.items.length === 0 && <p>{t("noAuthors")}</p>}
+      {data?.items.map((item) => <ShadcnButton type="button" key={item.id} variant="outline" className="secondary-button" onClick={() => {
         setAuthorId(item.id);
         setOpen(false);
       }}>{item.display_name ? `${item.display_name} (@${item.username})` : item.username}</ShadcnButton>)}
-      {totalPages > 1 && <nav aria-label="Author result pages" className="pagination">
-        <ShadcnButton type="button" disabled={page <= 1} onClick={() => setSearch({ ...search, page: page - 1 })}>Previous</ShadcnButton>
-        <span>Page {page} of {totalPages}</span>
-        <ShadcnButton type="button" disabled={page >= totalPages} onClick={() => setSearch({ ...search, page: page + 1 })}>Next</ShadcnButton>
+      {totalPages > 1 && <nav aria-label={t("pickerPages", { label: t("author") })} className="pagination">
+        <ShadcnButton type="button" disabled={page <= 1} onClick={() => setSearch({ ...search, page: page - 1 })}>{t("previousPage")}</ShadcnButton>
+        <span>{t("pageOf", { page, total: totalPages })}</span>
+        <ShadcnButton type="button" disabled={page >= totalPages} onClick={() => setSearch({ ...search, page: page + 1 })}>{t("nextPage")}</ShadcnButton>
       </nav>}
     </div>}
   </FieldSet>;
@@ -982,10 +1138,11 @@ function AdminStatusViews({ query, counts, statuses }: {
   counts?: Record<string, string>;
   statuses: readonly (readonly [string, string])[];
 }) {
+  const { t } = useTranslation();
   const active = query.get("status") ?? "";
   const all = Object.entries(counts ?? {}).reduce((total, [status, count]) =>
     status === "trash" ? total : total + Number(count), 0);
-  return <nav className="admin-status-views" aria-label="Publication status">
+  return <nav className="admin-status-views" aria-label={t("publicationStatus")}>
     {statuses.map(([status, label]) => {
       const next = new URLSearchParams(query);
       next.delete("page");
@@ -993,7 +1150,7 @@ function AdminStatusViews({ query, counts, statuses }: {
       else next.delete("status");
       const count = status ? counts?.[status] ?? "0" : all;
       return <Link key={status} to={`?${next}`} aria-current={active === status ? "page" : undefined}
-        >{status ? label : "All"}{counts && ` (${count})`}</Link>;
+        >{t(label)}{counts && ` (${count})`}</Link>;
     })}
   </nav>;
 }
@@ -1002,35 +1159,36 @@ function AdminListPager({ data, createHref }: {
   data: ListPage<unknown>;
   createHref: (page: number) => string;
 }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { state } = useLocation();
   const page = Number(data.page);
   const totalPages = Number(data.total_pages);
-  return <nav className="pagination admin-list-pager" aria-label="List pagination">
-    <span>{data.total_items} results</span>
+  return <nav className="pagination admin-list-pager" aria-label={t("listPagination")}>
+    <span>{t("resultsCount", { number: data.total_items })}</span>
     {totalPages > 1 && <>
       {page > 1 ? <>
-        <Link to={createHref(1)} state={state}>First</Link>
-        <Link to={createHref(page - 1)} state={state}>Previous</Link>
+        <Link to={createHref(1)} state={state}>{t("firstPage")}</Link>
+        <Link to={createHref(page - 1)} state={state}>{t("previousPage")}</Link>
       </> : <>
-        <span aria-disabled="true">First</span>
-        <span aria-disabled="true">Previous</span>
+        <span aria-disabled="true">{t("firstPage")}</span>
+        <span aria-disabled="true">{t("previousPage")}</span>
       </>}
       <form key={page} onSubmit={(event) => {
         event.preventDefault();
         const target = Number(new FormData(event.currentTarget).get("page"));
         if (Number.isInteger(target) && target >= 1 && target <= totalPages) navigate(createHref(target), { state });
       }}>
-        <Label>Page <Input type="number" name="page" min={1} max={totalPages} defaultValue={page} required /></Label>
-        <span> of {totalPages}</span>
-        <ShadcnButton type="submit">Go</ShadcnButton>
+        <Label>{t("page")} <Input type="number" name="page" min={1} max={totalPages} defaultValue={page} required /></Label>
+        <span> {t("totalPages", { total: totalPages })}</span>
+        <ShadcnButton type="submit">{t("goToPage")}</ShadcnButton>
       </form>
       {page < totalPages ? <>
-        <Link to={createHref(page + 1)} state={state}>Next</Link>
-        <Link to={createHref(totalPages)} state={state}>Last</Link>
+        <Link to={createHref(page + 1)} state={state}>{t("nextPage")}</Link>
+        <Link to={createHref(totalPages)} state={state}>{t("lastPage")}</Link>
       </> : <>
-        <span aria-disabled="true">Next</span>
-        <span aria-disabled="true">Last</span>
+        <span aria-disabled="true">{t("nextPage")}</span>
+        <span aria-disabled="true">{t("lastPage")}</span>
       </>}
     </>}
   </nav>;
@@ -1040,6 +1198,7 @@ const contentColumns = ["Status", "Updated"] as const;
 const mediaColumns = ["Type", "Size", "Storage", "Uploaded (UTC)", "Content reference"] as const;
 
 function useAdminColumns<T extends string>(screen: "posts" | "pages" | "media", columns: readonly T[]) {
+  const { t } = useTranslation();
   const { user } = useAuth();
   const key = `${user?.id ?? ""}:${screen}`;
   const preference = useResource(() => adminColumnPreference(screen), key);
@@ -1067,11 +1226,11 @@ function useAdminColumns<T extends string>(screen: "posts" | "pages" | "media", 
   return {
     visible: (column: T) => !hidden.includes(column),
     controls: <Collapsible className="admin-columns">
-      <CollapsibleTrigger>Table columns</CollapsibleTrigger><CollapsibleContent forceMount>
+      <DisclosureButton>{t("tableColumns")}</DisclosureButton><CollapsibleContent forceMount>
       {(saveError || Boolean(preference.error)) && <StatusPanel label={saveError || "Column preferences could not be loaded."} tone="error" />}
-      <div role="group" aria-label="Optional columns">
+      <div role="group" aria-label={t("optionalColumns")}>
         {columns.map((column) => <Label key={column}>
-          <Checkbox checked={!hidden.includes(column)} disabled={!preference.data || preference.loading || saving} onCheckedChange={() => void toggle(column)} /> {column}
+          <Checkbox checked={!hidden.includes(column)} disabled={!preference.data || preference.loading || saving} onCheckedChange={() => void toggle(column)} /> {column === "Status" ? t("status") : column === "Updated" ? t("updated") : column}
         </Label>)}
       </div>
     </CollapsibleContent></Collapsible>,
@@ -1085,15 +1244,16 @@ function BatchStatusAction({ collection, disabled, apply }: {
   disabled: boolean;
   apply: (status: string) => void;
 }) {
+  const { t } = useTranslation();
   const [status, setStatus] = useState("");
   return <>
-    <Label>Change status <NativeSelect value={status} disabled={disabled} onChange={(event) => setStatus(event.target.value)}>
-      <NativeSelectOption value="">Choose status</NativeSelectOption>
-      <NativeSelectOption value="draft">Draft</NativeSelectOption>
-      <NativeSelectOption value="published">Published</NativeSelectOption>
-      {collection === "posts" && <NativeSelectOption value="archived">Archived</NativeSelectOption>}
+    <Label>{t("changeStatusAction")} <NativeSelect aria-label={t("changeStatusAction")} value={status} disabled={disabled} onChange={(event) => setStatus(event.target.value)}>
+      <NativeSelectOption value="">{t("chooseStatusAction")}</NativeSelectOption>
+      <NativeSelectOption value="draft">{t("draftStatus")}</NativeSelectOption>
+      <NativeSelectOption value="published">{t("publishedStatus")}</NativeSelectOption>
+      {collection === "posts" && <NativeSelectOption value="archived">{t("archivedStatus")}</NativeSelectOption>}
     </NativeSelect></Label>
-    <ShadcnButton type="button" disabled={disabled || !status} onClick={() => apply(status)}>Apply status</ShadcnButton>
+    <ShadcnButton type="button" disabled={disabled || !status} onClick={() => apply(status)}>{t("applyStatusAction")}</ShadcnButton>
   </>;
 }
 
@@ -1101,24 +1261,25 @@ function BatchTaxonomyAction({ disabled, apply }: {
   disabled: boolean;
   apply: (kind: "category" | "tag", operation: "add" | "remove", termId: string) => void;
 }) {
+  const { t } = useTranslation();
   const [kind, setKind] = useState<"category" | "tag">("category");
   const [operation, setOperation] = useState<"add" | "remove">("add");
   const [selected, setSelected] = useState<string[]>([]);
   return <Collapsible>
-    <CollapsibleTrigger>Change categories or tags</CollapsibleTrigger><CollapsibleContent forceMount>
+    <DisclosureButton>{t("changeTaxonomy")}</DisclosureButton><CollapsibleContent forceMount>
     <FieldSet disabled={disabled}>
-      <FieldLegend>Batch taxonomy</FieldLegend>
-      <Label>Term type <NativeSelect value={kind} onChange={(event) => {
+      <FieldLegend>{t("batchTaxonomy")}</FieldLegend>
+      <Label>{t("termType")} <NativeSelect value={kind} onChange={(event) => {
         setKind(event.target.value === "tag" ? "tag" : "category");
         setSelected([]);
       }}>
-        <NativeSelectOption value="category">Category</NativeSelectOption><NativeSelectOption value="tag">Tag</NativeSelectOption>
+        <NativeSelectOption value="category">{t("category")}</NativeSelectOption><NativeSelectOption value="tag">{t("tag")}</NativeSelectOption>
       </NativeSelect></Label>
-      <Label>Operation <NativeSelect value={operation} onChange={(event) => setOperation(event.target.value === "remove" ? "remove" : "add")}>
-        <NativeSelectOption value="add">Add</NativeSelectOption><NativeSelectOption value="remove">Remove</NativeSelectOption>
+      <Label>{t("batchOperation")} <NativeSelect value={operation} onChange={(event) => setOperation(event.target.value === "remove" ? "remove" : "add")}>
+        <NativeSelectOption value="add">{t("addTerm")}</NativeSelectOption><NativeSelectOption value="remove">{t("removeTerm")}</NativeSelectOption>
       </NativeSelect></Label>
       <TaxonomyPicker key={kind} collection={kind === "category" ? "categories" : "tags"} selected={selected} onChange={setSelected} single />
-      <ShadcnButton type="button" disabled={!selected.length} onClick={() => apply(kind, operation, selected[0])}>Apply taxonomy</ShadcnButton>
+      <ShadcnButton type="button" disabled={!selected.length} onClick={() => apply(kind, operation, selected[0])}>{t("applyTaxonomy")}</ShadcnButton>
     </FieldSet>
   </CollapsibleContent></Collapsible>;
 }
@@ -1143,6 +1304,7 @@ function QuickEditRow({ item, collection, colSpan, close, saved }: {
   close: () => void;
   saved: () => void;
 }) {
+  const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
@@ -1168,18 +1330,18 @@ function QuickEditRow({ item, collection, colSpan, close, saved }: {
   }
 
   return <TableRow><TableCell colSpan={colSpan}>
-    <form className="cms-filters" aria-label={`Quick edit ${item.title}`} onSubmit={(event) => {
+    <form className="cms-filters" aria-label={t("quickEditItem", { title: item.title || item.slug })} onSubmit={(event) => {
       event.preventDefault();
       if (!busy && !conflict) void submit(event.currentTarget);
     }}>
-      <Label>Title <Input name="title" defaultValue={item.title} required /></Label>
-      <Label>Slug <Input name="slug" defaultValue={item.slug} required /></Label>
-      <Label>Status <NativeSelect name="status" defaultValue={item.status}>{statuses.map(([state, label]) =>
-        <NativeSelectOption value={state} key={state}>{label}</NativeSelectOption>
+      <Label>{t("contentTitle")} <Input name="title" defaultValue={item.title} required /></Label>
+      <Label>{t("contentSlug")} <Input name="slug" defaultValue={item.slug} required /></Label>
+      <Label>{t("status")} <NativeSelect name="status" defaultValue={item.status}>{statuses.map(([state, label]) =>
+        <NativeSelectOption value={state} key={state}>{t(label)}</NativeSelectOption>
       )}</NativeSelect></Label>
-      <ShadcnButton type="submit" disabled={busy || conflict}>Save changes</ShadcnButton>
-      <ShadcnButton type="button" className="secondary-button" disabled={busy} onClick={close}>Cancel</ShadcnButton>
-      {conflict && <ShadcnButton type="button" className="secondary-button" onClick={saved}>Reload list</ShadcnButton>}
+      <ShadcnButton type="submit" disabled={busy || conflict}>{t("saveChanges")}</ShadcnButton>
+      <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy} onClick={close}>{t("cancelAction")}</ShadcnButton>
+      {conflict && <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={saved}>{t("reloadList")}</ShadcnButton>}
       {error && <StatusPanel label={error} tone="error" />}
     </form>
   </TableCell></TableRow>;
@@ -1191,6 +1353,7 @@ function AdminPostsRoute() {
 }
 
 function AuthorDraftsPage() {
+  const { t } = useTranslation();
   const { search } = useLocation();
   const editorState = { listSearch: search };
   const { resource, query, pageHref, applyFilters } = useAdminList("posts");
@@ -1225,7 +1388,7 @@ function AuthorDraftsPage() {
   }
 
   return <section className="content-column admin-page">
-    <div className="admin-heading"><h1>My drafts</h1><Link className="button-link" to="/admin/posts/new" state={editorState}>New draft</Link></div>
+    <div className="admin-heading"><h1>My drafts</h1><Link className="button-link" to="/admin/posts/new" state={editorState}>{t("newDraft")}</Link></div>
     <AdminStatusViews query={query} counts={resource.data?.status_counts}
       statuses={[["", "All statuses"], ["draft", "Draft"], ["trash", "Trash"]]} />
     <AdminListFilters query={query} apply={applyFilters} filters={[
@@ -1241,13 +1404,13 @@ function AuthorDraftsPage() {
           <h2>{post.status === "draft" && post.review_state !== "submitted" && post.review_state !== "approved"
             ? <Link to={`/admin/posts/${post.id}`} state={editorState}>{post.title || post.slug}</Link> : post.title || post.slug}</h2>
           <p>{post.status === "trash" ? "In Trash" : post.review_state ? `Review: ${post.review_state}` : "Draft"}</p>
-          {post.status === "draft" && <Link to={`/admin/posts/${post.id}/review-history`} state={editorState}>Review history</Link>}
-          {post.status === "draft" && <Link to={`/admin/posts/${post.id}/revisions`} state={editorState}>Revisions</Link>}
+          {post.status === "draft" && <Link to={`/admin/posts/${post.id}/review-history`} state={editorState}>{t("reviewHistory")}</Link>}
+          {post.status === "draft" && <Link to={`/admin/posts/${post.id}/revisions`} state={editorState}>{t("revisions")}</Link>}
           {post.status === "draft" && !post.review_state &&
-            <ShadcnButton type="button" disabled={busy} onClick={() => void submit(post)}>Submit for review</ShadcnButton>}
+            <ShadcnButton type="button" disabled={busy} onClick={() => void submit(post)}>{t("submitForReview")}</ShadcnButton>}
           {(post.status === "trash" || (post.status === "draft" && post.review_state !== "submitted" && post.review_state !== "approved")) &&
-            <ShadcnButton type="button" className="secondary-button" disabled={busy} onClick={() => void changeTrash(post)}>
-              {post.status === "trash" ? "Recover" : "Move to Trash"}
+            <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy} onClick={() => void changeTrash(post)}>
+              {t(post.status === "trash" ? "recoverContent" : "moveToTrash")}
             </ShadcnButton>}
         </article>)}
       </div>
@@ -1256,7 +1419,52 @@ function AuthorDraftsPage() {
   </section>;
 }
 
+const reviewStateLabels: Record<string, TranslationKey> = {
+  submitted: "reviewSubmitted", approved: "reviewApproved", returned: "reviewReturned", changed: "reviewChanged",
+};
+
+type ContentConfirmation = {
+  title: string;
+  description: string;
+  action: TranslationKey;
+  apply: () => void;
+  destructive?: boolean;
+  returnFocus?: HTMLElement | null;
+};
+
+function ContentConfirmationDialog({ confirmation, dismiss }: {
+  confirmation: ContentConfirmation | null;
+  dismiss: () => void;
+}) {
+  const { t } = useTranslation();
+  const returnFocus = useRef<HTMLElement | null>(null);
+  return <AlertDialog open={confirmation !== null} onOpenChange={(open) => { if (!open) dismiss(); }}>
+    {confirmation && <AlertDialogContent onOpenAutoFocus={() => {
+      const active = document.activeElement;
+      returnFocus.current = confirmation.returnFocus ?? (active instanceof HTMLElement ? active : null);
+    }} onCloseAutoFocus={(event) => {
+      const target = returnFocus.current;
+      returnFocus.current = null;
+      if (target?.isConnected && !target.matches(":disabled")) {
+        event.preventDefault();
+        target.focus();
+      }
+    }}>
+      <AlertDialogHeader>
+        <AlertDialogTitle>{confirmation.title}</AlertDialogTitle>
+        <AlertDialogDescription>{confirmation.description}</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>{t("cancelAction")}</AlertDialogCancel>
+        <AlertDialogAction variant={confirmation.destructive === false ? "default" : "destructive"} onClick={confirmation.apply}>{t(confirmation.action)}</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>}
+  </AlertDialog>;
+}
+
 function AdminPostsPage() {
+  const { t } = useTranslation();
+  const [confirmation, setConfirmation] = useState<ContentConfirmation | null>(null);
   const navigate = useNavigate();
   const { search } = useLocation();
   const editorState = { listSearch: search };
@@ -1273,7 +1481,7 @@ function AdminPostsPage() {
   const colSpan = 3 + contentColumns.filter(columns.visible).length;
   const [deleting, setDeleting] = useState<string | null>(null);
   const [error, setError] = useState("");
-  useDocumentTitle("Posts");
+  useDocumentTitle(t("adminPosts"));
 
   useEffect(() => {
     setSelection((current) => current.scope === scope ? current : { scope, rows: [] });
@@ -1294,7 +1502,6 @@ function AdminPostsPage() {
   async function changeSelectedTrash() {
     if (!selected.length || deleting !== null) return;
     const recovering = query.get("status") === "trash";
-    if (!recovering && !window.confirm(`Move ${selected.length} selected posts to Trash?`)) return;
     setDeleting("batch");
     setEdit(null);
     setError("");
@@ -1315,7 +1522,7 @@ function AdminPostsPage() {
   }
 
   async function changeSelectedStatus(status: string) {
-    if (deleting !== null || !selected.length || !window.confirm(`Change the status of ${selected.length} selected posts to ${status}?`)) return;
+    if (deleting !== null || !selected.length) return;
     setDeleting("batch");
     setEdit(null);
     setError("");
@@ -1333,8 +1540,7 @@ function AdminPostsPage() {
   }
 
   async function changeSelectedTaxonomy(kind: "category" | "tag", operation: "add" | "remove", termId: string) {
-    if (deleting !== null || !selected.length ||
-      !window.confirm(`${operation === "add" ? "Add" : "Remove"} the selected ${kind} for ${selected.length} posts?`)) return;
+    if (deleting !== null || !selected.length) return;
     setDeleting("batch");
     setEdit(null);
     setError("");
@@ -1356,8 +1562,7 @@ function AdminPostsPage() {
 
   async function changeTrash(post: QuickEditItem, permanently = false) {
     const recovering = post.status === "trash";
-    if (permanently && !window.confirm(`Permanently delete “${post.title || post.slug}”?`)) return;
-    if (!recovering && !window.confirm("Move this post to Trash?")) return;
+    if (deleting !== null) return;
     setDeleting(post.id);
     setError("");
     try {
@@ -1419,68 +1624,126 @@ function AdminPostsPage() {
     }
   }
 
+  function confirmTrash(item: QuickEditItem, permanently = false) {
+    setConfirmation({
+      title: t(permanently ? "deletePostTitle" : "movePostToTrashTitle"),
+      description: t(permanently ? "permanentDeleteDescription" : "moveToTrashDescription", { title: item.title || item.slug }),
+      action: permanently ? "deletePermanently" : "moveToTrash",
+      returnFocus: document.querySelector<HTMLElement>(`[data-content-actions="post-${item.id}"]`),
+      apply: () => void changeTrash(item, permanently),
+    });
+  }
+
+  function requestSelectedTrash() {
+    if (query.get("status") === "trash") {
+      void changeSelectedTrash();
+      return;
+    }
+    setConfirmation({
+      title: t("moveSelectedPostsTitle"),
+      description: t("moveSelectedContentDescription", { number: selected.length }),
+      action: "moveToTrash",
+      apply: () => void changeSelectedTrash(),
+    });
+  }
+
   return (
     <section className="content-column admin-page">
+      <ContentConfirmationDialog confirmation={confirmation} dismiss={() => setConfirmation(null)} />
       <div className="admin-heading">
-        <h1>Posts</h1>
-        <Link className="button-link" data-testid="admin-new-post" to="/admin/posts/new" state={editorState}>New post</Link>
+        <h1>{t("adminPosts")}</h1>
+        <ShadcnButton asChild><Link data-testid="admin-new-post" to="/admin/posts/new" state={editorState}>{t("newPost")}</Link></ShadcnButton>
       </div>
       <AdminStatusViews query={query} counts={resource.data?.status_counts} statuses={postStatuses} />
       <AdminListFilters query={query} apply={applyFilters} dateField="published" taxonomy filters={[
-        visibilityFilter,
-        { name: "sort", label: "Sort", options: [["", "Recently updated"], ["oldest", "Oldest update"], ["title", "Title"]] },
+        visibilityFilter(t),
+        { name: "sort", label: t("sortBy"), options: [["", t("recentlyUpdated")], ["oldest", t("oldestUpdate")], ["title", t("contentTitle")]] },
       ]} />
       {columns.controls}
       {selected.length > 0 && <div className="admin-actions">
-        <span role="status">{selected.length} posts selected across pages</span>
-        <ShadcnButton type="button" disabled={deleting !== null} onClick={() => void changeSelectedTrash()}>
-          {query.get("status") === "trash" ? "Recover selected" : "Move selected to Trash"}
+        <span role="status">{t("selectedPosts", { number: selected.length })}</span>
+        <ShadcnButton type="button" disabled={deleting !== null} onClick={requestSelectedTrash}>
+          {query.get("status") === "trash" ? t("recoverSelectedContent") : t("moveSelectedContent")}
         </ShadcnButton>
-        <ShadcnButton type="button" className="secondary-button" disabled={deleting !== null} onClick={() => setSelection({ scope, rows: [] })}>Clear selection</ShadcnButton>
-        {query.get("status") !== "trash" && <BatchStatusAction collection="posts" disabled={deleting !== null} apply={(status) => void changeSelectedStatus(status)} />}
-        {query.get("status") !== "trash" && <BatchTaxonomyAction disabled={deleting !== null} apply={(kind, operation, termId) => void changeSelectedTaxonomy(kind, operation, termId)} />}
+        <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={deleting !== null} onClick={() => setSelection({ scope, rows: [] })}>{t("clearSelection")}</ShadcnButton>
+        {query.get("status") !== "trash" && <BatchStatusAction collection="posts" disabled={deleting !== null} apply={(status) => setConfirmation({
+          title: t("changePublicationStatus"),
+          description: t("statusChangeDescription", {
+            number: selected.length,
+            status: t(publicationStatusLabels.get(status) ?? status, { defaultValue: status }),
+          }),
+          action: "changeStatusAction", destructive: false, apply: () => void changeSelectedStatus(status),
+        })} />}
+        {query.get("status") !== "trash" && <BatchTaxonomyAction disabled={deleting !== null} apply={(kind, operation, termId) => setConfirmation({
+          title: t("confirmTaxonomy"),
+          description: t("taxonomyChangeSummary", {
+            operation: t(operation === "add" ? "addTerm" : "removeTerm"),
+            term: t(kind),
+            number: selected.length,
+          }),
+          action: "applyTaxonomy", destructive: false,
+          apply: () => void changeSelectedTaxonomy(kind, operation, termId),
+        })} />}
       </div>}
-      {batchResults.length > 0 && <StatusPanel label={`${batchResults.filter(({ outcome }) => !outcome).length} of ${batchResults.length} posts updated.`}>
-        <Collapsible><CollapsibleTrigger>Results by post</CollapsibleTrigger><CollapsibleContent forceMount><ul>{batchResults.map(({ id, title, outcome }) =>
-          <li key={id}>{title} · {outcome || "Completed"}</li>
+      {batchResults.length > 0 && <StatusPanel label={t("postsUpdated", { updated: batchResults.filter(({ outcome }) => !outcome).length, total: batchResults.length })}>
+        <Collapsible><DisclosureButton>{t("resultsByPost")}</DisclosureButton><CollapsibleContent forceMount><ul>{batchResults.map(({ id, title, outcome }) =>
+          <li key={id}>{title} · {outcome || t("completed")}</li>
         )}</ul></CollapsibleContent></Collapsible>
       </StatusPanel>}
       {error && <StatusPanel label={error} tone="error" />}
-      {resource.loading && <StatusPanel label="Loading posts…" busy />}
-      {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load posts." retry={resource.retry} />}
-      {resource.data?.items.length === 0 && <StatusPanel label="No posts found." />}
+      {resource.loading && <StatusPanel label={t("loading")} busy />}
+      {resource.error !== null && <ReaderLoadError retry={resource.retry} />}
+      {resource.data?.items.length === 0 && <StatusPanel label={t("noPostsFound")} />}
       {!!resource.data?.items.length && <>
         <div className="admin-table-wrap">
-          <Table className="admin-table">
-            <TableCaption className="sr-only">Admin posts</TableCaption>
-            <TableHeader><TableRow><TableHead scope="col">Select</TableHead><TableHead scope="col">Title</TableHead>{columns.visible("Status") && <TableHead scope="col">Status</TableHead>}{columns.visible("Updated") && <TableHead scope="col">Updated</TableHead>}<TableHead scope="col">Actions</TableHead></TableRow></TableHeader>
+          <Table className="admin-table compact-admin-table">
+            <TableCaption className="sr-only">{t("adminPostsTable")}</TableCaption>
+            <TableHeader><TableRow><TableHead scope="col"><span className="compact-admin-select-label">{t("select")}</span></TableHead><TableHead scope="col">{t("contentTitle")}</TableHead>{columns.visible("Status") && <TableHead className="compact-admin-metadata-column" scope="col">{t("status")}</TableHead>}{columns.visible("Updated") && <TableHead className="compact-admin-metadata-column" scope="col">{t("updated")}</TableHead>}<TableHead scope="col">{t("actions")}</TableHead></TableRow></TableHeader>
             <TableBody>
               {resource.data.items.map((post) => (
                 <Fragment key={post.id}><TableRow>
-                  <TableCell><Checkbox aria-label={`Select ${post.title || post.slug}`}
+                  <TableCell><Checkbox aria-label={t("selectNamedContent", { name: post.title || post.slug })}
                     checked={selected.some((row) => row.id === post.id)} disabled={deleting !== null}
                     onCheckedChange={(checked) => togglePost(post, (checked === true))} /></TableCell>
-                  <TableCell>{post.status === "trash" ? post.title || post.slug : <Link to={`/admin/posts/${post.id}`} state={editorState}>{post.title || post.slug}</Link>}<small>{post.slug}</small><small>{post.author_name || "Unassigned"}</small>{post.is_private === "1" && <small>Private</small>}</TableCell>
-                  {columns.visible("Status") && <TableCell><span className={`status-badge status-${post.status}`}>{post.status}</span></TableCell>}
-                  {columns.visible("Updated") && <TableCell>{post.updated_at}</TableCell>}
-                  <TableCell><div className="cms-row-actions">{post.status !== "trash" && <>
-                    <Link to={`/admin/posts/${post.id}/revisions`} state={editorState}>Revisions</Link>
-                    <Link to={`/admin/posts/${post.id}/review-history`} state={editorState}>Review history</Link>
-                    {post.status === "draft" && (post.review_state
-                      ? <Link to={`/admin/reviews?status=${encodeURIComponent(post.review_state)}`}>Review: {post.review_state}</Link>
-                      : <ShadcnButton type="button" className="secondary-button" disabled={deleting !== null}
-                          onClick={() => void submitReview(post.id, post.updated_at)}>Submit for review</ShadcnButton>)}
-                    <ShadcnButton type="button" className="secondary-button" disabled={deleting !== null}
-                      onClick={() => void changeDiscussion(post.id, post.accepting_comments !== "1", post.updated_at)}>
-                      {post.accepting_comments === "1" ? "Close comments" : "Open comments"}
-                    </ShadcnButton>
-                    <ShadcnButton type="button" className="secondary-button" disabled={deleting !== null} onClick={() => { setAssigning(null); setEdit(post); }}>Quick Edit</ShadcnButton>
-                    <ShadcnButton type="button" className="secondary-button" disabled={deleting !== null}
-                      onClick={() => { setEdit(null); setAssigning(post.id); }}>Change author</ShadcnButton>
-                  </>}
-                    <ShadcnButton type="button" className="secondary-button" disabled={deleting !== null} onClick={() => void changeTrash(post)}>{post.status === "trash" ? "Recover" : "Move to Trash"}</ShadcnButton>
-                    {post.status === "trash" && <ShadcnButton type="button" className="danger-button" disabled={deleting !== null}
-                      onClick={() => void changeTrash(post, true)}>Delete permanently</ShadcnButton>}
+                  <TableCell>{post.status === "trash" ? post.title || post.slug : <Link to={`/admin/posts/${post.id}`} state={editorState}>{post.title || post.slug}</Link>}<small>{post.slug}</small><small>{post.author_name || "Unassigned"}</small>{post.is_private === "1" && <small>Private</small>}
+                    <div className="compact-admin-inline-metadata">
+                      {columns.visible("Status") && <span className={`status-badge status-${post.status}`}>{t(publicationStatusLabels.get(post.status) ?? post.status, { defaultValue: post.status })}</span>}
+                      {columns.visible("Updated") && <small>{post.updated_at}</small>}
+                    </div>
+                  </TableCell>
+                  {columns.visible("Status") && <TableCell className="compact-admin-metadata-column"><span className={`status-badge status-${post.status}`}>{t(publicationStatusLabels.get(post.status) ?? post.status, { defaultValue: post.status })}</span></TableCell>}
+                  {columns.visible("Updated") && <TableCell className="compact-admin-metadata-column">{post.updated_at}</TableCell>}
+                  <TableCell><div className="cms-row-actions">
+                    {post.status === "trash"
+                      ? <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={deleting !== null}
+                          onClick={() => void changeTrash(post)}>{t("recoverContent")}</ShadcnButton>
+                      : <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={deleting !== null}
+                          onClick={() => { setAssigning(null); setEdit(post); }}>{t("quickEdit")}</ShadcnButton>}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <ShadcnButton type="button" size="icon" variant="outline" className="secondary-button cms-row-menu-trigger" data-content-actions={`post-${post.id}`}
+                          disabled={deleting !== null} aria-label={t("moreContentActions", { title: post.title || post.slug })}>
+                          <Ellipsis aria-hidden="true" />
+                        </ShadcnButton>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {post.status === "trash"
+                          ? <DropdownMenuItem variant="destructive" onSelect={() => confirmTrash(post, true)}>{t("deletePermanently")}</DropdownMenuItem>
+                          : <>
+                            <DropdownMenuItem asChild><Link to={"/admin/posts/" + post.id + "/revisions"} state={editorState}>{t("revisions")}</Link></DropdownMenuItem>
+                            <DropdownMenuItem asChild><Link to={"/admin/posts/" + post.id + "/review-history"} state={editorState}>{t("reviewHistory")}</Link></DropdownMenuItem>
+                            {post.status === "draft" && (post.review_state
+                              ? <DropdownMenuItem asChild><Link to={"/admin/reviews?status=" + encodeURIComponent(post.review_state)}>{t("reviewStatusAction", { status: t(reviewStateLabels[post.review_state] ?? "reviewChanged") })}</Link></DropdownMenuItem>
+                              : <DropdownMenuItem onSelect={() => void submitReview(post.id, post.updated_at)}>{t("submitForReview")}</DropdownMenuItem>)}
+                            <DropdownMenuItem onSelect={() => void changeDiscussion(post.id, post.accepting_comments !== "1", post.updated_at)}>
+                              {t(post.accepting_comments === "1" ? "closeComments" : "openComments")}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => { setEdit(null); setAssigning(post.id); }}>{t("changeAuthor")}</DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem variant="destructive" onSelect={() => confirmTrash(post)}>{t("moveToTrash")}</DropdownMenuItem>
+                          </>}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div></TableCell>
                 </TableRow>
                 {post.status !== "trash" && assigning === post.id && <TableRow><TableCell colSpan={colSpan}>
@@ -1490,8 +1753,8 @@ function AdminPostsPage() {
                   }}>
                     <FieldSet disabled={deleting !== null}>
                       <AdminAuthorFilter value={post.author_id || "unassigned"} assignable />
-                      <ShadcnButton type="submit">Save author</ShadcnButton>
-                      <ShadcnButton type="button" className="secondary-button" onClick={() => setAssigning(null)}>Cancel</ShadcnButton>
+                      <ShadcnButton type="submit">{t("saveAuthor")}</ShadcnButton>
+                      <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={() => setAssigning(null)}>{t("cancelAction")}</ShadcnButton>
                     </FieldSet>
                   </form>
                 </TableCell></TableRow>}
@@ -1512,7 +1775,13 @@ function AdminPostsPage() {
   );
 }
 
+const revisionFieldLabels = {
+  title: "contentTitle", slug: "contentSlug", excerpt: "contentExcerpt", status: "status",
+} as const;
+
 function AdminRevisionsPage({ collection }: { collection: "posts" | "pages" }) {
+  const { t } = useTranslation();
+  const [confirmation, setConfirmation] = useState<ContentConfirmation | null>(null);
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const { state } = useLocation();
@@ -1521,7 +1790,7 @@ function AdminRevisionsPage({ collection }: { collection: "posts" | "pages" }) {
   const selected = params.get("revision") ?? "";
   const [restoring, setRestoring] = useState(false);
   const [restored, setRestored] = useState(false);
-  const [error, setError] = useState("");
+  const [restoreFailed, setRestoreFailed] = useState(false);
   const [restoreConflict, setRestoreConflict] = useState(false);
   const documentUrl = `/admin/${collection}/${id}`;
   const resource = useResource(() => listAdminRevisions(collection, id, page), `revisions:${collection}:${id}:${page}`);
@@ -1532,19 +1801,14 @@ function AdminRevisionsPage({ collection }: { collection: "posts" | "pages" }) {
   const detail = useResource(() => getAdminRevision(collection, id, selected), `revision-detail:${collection}:${id}:${selected}`, !!selected);
   const revision = detail.data?.item;
   useResolvedAdminPage(resource.data?.page);
-  const fields = [
-    ["title", "Title"], ["slug", "Slug"], ["excerpt", "Excerpt"], ["status", "Status"],
-  ] as const;
-  const changedFields = current.data && revision
-    ? fields.filter(([key]) => current.data?.[key] !== revision[key])
-    : [];
-  useDocumentTitle("Revision history");
+  const changedFields = current.data && revision ? changedRevisionFields(current.data, revision) : [];
+  useDocumentTitle(t("revisionHistory"));
 
   async function restore() {
-    if (restoreConflict || !revision || !current.data || !window.confirm("Restore this revision as the current content?")) return;
+    if (restoreConflict || !revision || !current.data) return;
     setRestoring(true);
     setRestored(false);
-    setError("");
+    setRestoreFailed(false);
     try {
       await restoreAdminRevision(collection, id, revision.id, current.data.updated_at);
       const next = new URLSearchParams(params);
@@ -1555,59 +1819,65 @@ function AdminRevisionsPage({ collection }: { collection: "posts" | "pages" }) {
       setRestored(true);
     } catch (reason) {
       setRestoreConflict(reason instanceof ApiError && reason.code === "content_conflict");
-      setError(errorMessage(reason, "Unable to restore the revision."));
+      setRestoreFailed(true);
     } finally {
       setRestoring(false);
     }
   }
   return (
     <section className="content-column admin-page">
-      <Link to={documentUrl} state={state}>← Back to editor</Link>
-      <MediaReferenceBackLink />
-      <h1>Revision history</h1>
-      {restored && <p role="status">Revision restored.</p>}
-      {resource.loading && <StatusPanel label="Loading revisions…" busy />}
-      {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load revisions." retry={resource.retry} />}
-      {error && <StatusPanel label={error} tone="error" />}
-      {restoreConflict && <ShadcnButton type="button" className="secondary-button" onClick={() => {
+    <ContentConfirmationDialog confirmation={confirmation} dismiss={() => setConfirmation(null)} />
+      <div className="admin-back-actions">
+        <ShadcnButton asChild variant="ghost"><Link to={documentUrl} state={state}>{t("backToEditor")}</Link></ShadcnButton>
+        <MediaReferenceBackLink />
+      </div>
+      <h1>{t("revisionHistory")}</h1>
+      {restored && <p role="status">{t("revisionRestored")}</p>}
+      {resource.loading && <StatusPanel label={t("loading")} busy />}
+      {resource.error !== null && <ReaderLoadError retry={resource.retry} />}
+      {restoreFailed && <StatusPanel label={t(restoreConflict ? "restoreRevisionConflict" : "restoreRevisionFailed")} tone="error" />}
+      {restoreConflict && <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={() => {
         setRestoreConflict(false);
-        setError("");
+        setRestoreFailed(false);
         current.retry();
         resource.retry();
-      }}>Load current content</ShadcnButton>}
-      {resource.data && (resource.data.items.length === 0 ? <StatusPanel label="No revisions yet." /> : <>
+      }}>{t("loadCurrentContent")}</ShadcnButton>}
+      {resource.data && (resource.data.items.length === 0 ? <StatusPanel label={t("noRevisions")} /> : <>
         <div className="cms-revision-select">
-          <Label htmlFor="revision-picker">Revision</Label>
+          <Label htmlFor="revision-picker">{t("revision")}</Label>
           <NativeSelect id="revision-picker" value={selected} onChange={(event) => {
             const next = new URLSearchParams(params);
             if (event.target.value) next.set("revision", event.target.value);
             else next.delete("revision");
             navigate(`?${next}`, { state });
           }}>
-            <NativeSelectOption value="">Choose a revision</NativeSelectOption>
+            <NativeSelectOption value="">{t("chooseRevision")}</NativeSelectOption>
             {revision && revision.id === selected && !resource.data.items.some((item) => item.id === selected) &&
-              <NativeSelectOption value={selected}>{revision.created_at} · {revision.title} (another page)</NativeSelectOption>}
-            {resource.data.items.map((item) => <NativeSelectOption key={item.id} value={item.id}>{item.created_at} · {item.title} · {item.editor_display_name || "Editor"}</NativeSelectOption>)}
+              <NativeSelectOption value={selected}>{t("revisionOnAnotherPage", { date: revision.created_at, title: revision.title })}</NativeSelectOption>}
+            {resource.data.items.map((item) => <NativeSelectOption key={item.id} value={item.id}>{item.created_at} · {item.title} · {item.editor_display_name || t("editorUser")}</NativeSelectOption>)}
           </NativeSelect>
         </div>
-        {current.error !== null && <ErrorState error={current.error} fallback="Unable to load current content." retry={current.retry} />}
-        {detail.error !== null && <ErrorState error={detail.error} fallback="Unable to load revision details." retry={detail.retry} />}
-        {detail.loading && <StatusPanel label="Loading revision…" busy />}
+        {current.error !== null && <ReaderLoadError retry={current.retry} />}
+        {detail.error !== null && <ReaderLoadError retry={detail.retry} />}
+        {detail.loading && <StatusPanel label={t("loading")} busy />}
         {revision && current.data && <>
           {changedFields.length > 0 && <div className="admin-table-wrap">
-            <Table className="admin-table">
-              <TableCaption>Changed metadata</TableCaption>
-              <TableHeader><TableRow><TableHead scope="col">Field</TableHead><TableHead scope="col">Current</TableHead><TableHead scope="col">Revision</TableHead></TableRow></TableHeader>
-              <TableBody>{changedFields.map(([key, label]) => <TableRow key={key}>
-                <TableHead scope="row">{label}</TableHead><TableCell>{current.data?.[key] || "—"}</TableCell><TableCell>{revision[key] || "—"}</TableCell>
+            <Table className="admin-table revision-metadata-table">
+              <TableCaption>{t("changedMetadata")}</TableCaption>
+              <TableHeader><TableRow><TableHead scope="col">{t("metadataField")}</TableHead><TableHead scope="col">{t("currentRevision")}</TableHead><TableHead scope="col">{t("revision")}</TableHead></TableRow></TableHeader>
+              <TableBody>{changedFields.map((key) => <TableRow key={key}>
+                <TableHead scope="row">{t(revisionFieldLabels[key])}</TableHead><TableCell>{current.data?.[key] || "—"}</TableCell><TableCell>{revision[key] || "—"}</TableCell>
               </TableRow>)}</TableBody>
             </Table>
           </div>}
           <div className="cms-revision-compare">
-            <article><h2>Current · {current.data.status}</h2><pre>{current.data.body_source}</pre></article>
-            <article><h2>Revision · {revision.status}</h2><pre>{revision.body_source}</pre></article>
+            <article><h2>{t("currentRevision")} · {t(publicationStatusLabels.get(current.data.status) ?? current.data.status, { defaultValue: current.data.status })}</h2><pre>{current.data.body_source}</pre></article>
+            <article><h2>{t("revision")} · {t(publicationStatusLabels.get(revision.status) ?? revision.status, { defaultValue: revision.status })}</h2><pre>{revision.body_source}</pre></article>
           </div>
-          <ShadcnButton type="button" disabled={restoring || restoreConflict} onClick={() => void restore()}>{restoring ? "Restoring…" : "Restore revision"}</ShadcnButton>
+          <ShadcnButton type="button" disabled={restoring || restoreConflict} onClick={() => setConfirmation({
+            title: t("restoreRevisionTitle"), description: t("restoreRevisionDescription"),
+            action: "restoreRevision", destructive: false, apply: () => void restore(),
+          })}>{t(restoring ? "restoringRevision" : "restoreRevision")}</ShadcnButton>
         </>}
       </>)}
       {resource.data && <AdminListPager data={resource.data} createHref={(target) => {
@@ -1619,45 +1889,51 @@ function AdminRevisionsPage({ collection }: { collection: "posts" | "pages" }) {
   );
 }
 
-function AdminNavigation() {
+function AdminNavigation({ onNavigate }: { onNavigate?: () => void }) {
+  const { t } = useTranslation();
   const auth = useAuth();
-  const sections = auth.user?.role === "author" ? [["/posts", "My drafts"]] : [
-    ["", "Overview"], ["/posts", "Posts"], ["/pages", "Pages"], ["/reviews", "Reviews"], ["/activity", "Activity"], ["/publication-runs", "Publication runs"], ["/wordpress-imports", "WordPress imports"],
-    ["/media", "Media"], ["/comments", "Comments"], ["/categories", "Categories"], ["/tags", "Tags"],
-    ...(auth.user?.role === "admin" ? [["/plugins", "Plugins"], ["/settings", "Settings"], ["/users", "Users"]] : []),
+  const sections = auth.user?.role === "author" ? [["/posts", t("myDrafts")]] : [
+    ["", t("overview")], ["/posts", t("adminPosts")], ["/pages", t("pages")], ["/reviews", t("reviews")], ["/activity", t("activity")], ["/publication-runs", t("publicationRuns")], ["/wordpress-imports", t("wordpressImports")],
+    ["/media", t("media")], ["/comments", t("comments")], ["/categories", t("categories")], ["/tags", t("tags")],
+    ...(auth.user?.role === "admin" ? [["/plugins", t("plugins")], ["/settings", t("settings")], ["/users", t("users")]] : []),
   ];
   return (
-    <nav className="cms-nav" aria-label="Admin sections">
-      {sections.map(([path, label]) => <NavLink key={path} end={path === ""} to={`/admin${path}`}>{label}</NavLink>)}
+    <nav className="cms-nav" aria-label={t("adminSections")}>
+      {sections.map(([path, label]) => <NavLink key={path} end={path === ""} to={`/admin${path}`} onClick={(event) => {
+        if (!event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) onNavigate?.();
+      }}>{label}</NavLink>)}
     </nav>
   );
 }
 
 function AdminOverview() {
-  useDocumentTitle("Overview");
+  const { t } = useTranslation();
+  useDocumentTitle(t("overview"));
   const overview = useResource(getAdminOverview, "admin-overview");
   const stats = overview.data;
   return (
     <section className="content-column admin-page">
-      <h1>Overview</h1>
-      {overview.loading && <StatusPanel label="Loading overview…" busy />}
-      {overview.error !== null && <ErrorState error={overview.error} fallback="Unable to load overview." retry={overview.retry} />}
-      {stats && <div className="cms-shortcuts" aria-label="Publishing and media status">
-        <Link to="/admin/posts?status=draft"><strong>{stats.draft_posts}</strong><span>Draft articles</span></Link>
-        <Link to="/admin/posts?status=scheduled"><strong>{stats.scheduled_posts}</strong><span>Scheduled articles</span></Link>
-        <Link to="/admin/reviews?status=submitted"><strong>{stats.submitted_reviews}</strong><span>Articles awaiting review</span></Link>
-        <Link to="/admin/reviews?status=approved"><strong>{stats.approved_reviews}</strong><span>Approved articles awaiting publication</span></Link>
-        <Link to="/admin/comments?status=pending"><strong>{stats.pending_comments}</strong><span>Comments pending moderation</span></Link>
-        <Link to="/admin/media/upload-history?status=storage_failed"><strong>{stats.failed_uploads}</strong><span>Storage failures in upload history</span></Link>
-        <Link to="/admin/media/upload-history?status=needs_review"><strong>{stats.uploads_needing_review}</strong><span>Uploads needing review</span></Link>
-        <Link to="/admin/publication-runs?status=error"><strong>{stats.failed_publication_runs}</strong><span>Failures in publication history</span></Link>
-        <Link to="/admin/wordpress-imports/attachments?status=failed"><strong>{stats.failed_attachment_transfers}</strong><span>Failed WordPress attachment transfers</span></Link>
-      </div>}
-      <div className="cms-shortcuts">
-        <Link to="/admin/posts/new"><strong>Write a post</strong><span>Create a draft or publish an article</span></Link>
-        <Link to="/admin/posts?status=draft"><strong>Continue writing</strong><span>Open the draft list</span></Link>
-        <Link to="/admin/media"><strong>Media library</strong><span>Upload and manage files</span></Link>
+      <div className="overview-heading">
+        <h1>{t("overview")}</h1>
+        <ShadcnButton asChild><Link to="/admin/posts/new">{t("writePost")}</Link></ShadcnButton>
       </div>
+      <div className="overview-quick-links">
+        <ShadcnButton asChild variant="outline"><Link to="/admin/posts?status=draft">{t("continueWriting")}</Link></ShadcnButton>
+        <ShadcnButton asChild variant="outline"><Link to="/admin/media">{t("mediaLibrary")}</Link></ShadcnButton>
+      </div>
+      {overview.loading && <StatusPanel label={t("loading")} busy />}
+      {overview.error !== null && <ReaderLoadError retry={overview.retry} />}
+      {stats && <div className="cms-shortcuts" aria-label={t("overviewStatus")}>
+        <Link to="/admin/posts?status=draft"><strong>{stats.draft_posts}</strong><span>{t("draftArticles")}</span></Link>
+        <Link to="/admin/posts?status=scheduled"><strong>{stats.scheduled_posts}</strong><span>{t("scheduledArticles")}</span></Link>
+        <Link to="/admin/reviews?status=submitted"><strong>{stats.submitted_reviews}</strong><span>{t("articlesInReview")}</span></Link>
+        <Link to="/admin/reviews?status=approved"><strong>{stats.approved_reviews}</strong><span>{t("approvedAwaitingPublication")}</span></Link>
+        <Link to="/admin/comments?status=pending"><strong>{stats.pending_comments}</strong><span>{t("pendingComments")}</span></Link>
+        <Link to="/admin/media/upload-history?status=storage_failed"><strong>{stats.failed_uploads}</strong><span>{t("storageFailures")}</span></Link>
+        <Link to="/admin/media/upload-history?status=needs_review"><strong>{stats.uploads_needing_review}</strong><span>{t("uploadsNeedingReview")}</span></Link>
+        <Link to="/admin/publication-runs?status=error"><strong>{stats.failed_publication_runs}</strong><span>{t("publicationFailures")}</span></Link>
+        <Link to="/admin/wordpress-imports/attachments?status=failed"><strong>{stats.failed_attachment_transfers}</strong><span>{t("failedWordpressTransfers")}</span></Link>
+      </div>}
     </section>
   );
 }
@@ -1668,6 +1944,7 @@ function NavigationParentPicker({ value, onChange, exclude, name }: {
   exclude?: string;
   name?: string;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [search, setSearch] = useState({ q: "", page: 1 });
@@ -1681,11 +1958,11 @@ function NavigationParentPicker({ value, onChange, exclude, name }: {
   function find() { setSearch({ q: input.trim(), page: 1 }); }
 
   return <Collapsible open={open} onOpenChange={setOpen}>
-    <CollapsibleTrigger>Parent menu · {value || "Top level"}</CollapsibleTrigger><CollapsibleContent forceMount>
+    <DisclosureButton>{t("parentMenuAction", { menu: value || t("topLevelMenu") })}</DisclosureButton><CollapsibleContent forceMount>
     <div className="editor-fields">
       <Label>Search parent menus <Input type="search" value={input} onChange={(event) => setInput(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); find(); } }} /></Label>
-      <ShadcnButton type="button" className="secondary-button" onClick={find}>Find parent menus</ShadcnButton>
+      <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={find}>{t("findParentMenus")}</ShadcnButton>
       <Label>Parent menu <NativeSelect name={name} value={value} onChange={(event) => onChange(event.target.value)}>
         <NativeSelectOption value="">Top level</NativeSelectOption>
         {value && !options.some(({ slug }) => slug === value) && <NativeSelectOption value={value}>{value} (current selection)</NativeSelectOption>}
@@ -1695,9 +1972,9 @@ function NavigationParentPicker({ value, onChange, exclude, name }: {
       {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load parent menus." retry={resource.retry} />}
       {resource.data && options.length === 0 && <p>No matching parent menus.</p>}
       {resource.data && total > 1 && <nav className="pagination" aria-label="Parent menu results">
-        <ShadcnButton type="button" disabled={page <= 1} onClick={() => setSearch({ ...search, page: page - 1 })}>Previous parent menus</ShadcnButton>
+        <ShadcnButton type="button" disabled={page <= 1} onClick={() => setSearch({ ...search, page: page - 1 })}>{t("previousPage")}</ShadcnButton>
         <span>Page {page} of {total}</span>
-        <ShadcnButton type="button" disabled={page >= total} onClick={() => setSearch({ ...search, page: page + 1 })}>Next parent menus</ShadcnButton>
+        <ShadcnButton type="button" disabled={page >= total} onClick={() => setSearch({ ...search, page: page + 1 })}>{t("nextPage")}</ShadcnButton>
       </nav>}
     </div>
   </CollapsibleContent></Collapsible>;
@@ -1709,6 +1986,7 @@ function PageNavigationRow({ item, colSpan, close, saved }: {
   close: () => void;
   saved: () => void;
 }) {
+  const { t } = useTranslation();
   const [parent, setParent] = useState(item.nav_parent_slug);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -1741,15 +2019,17 @@ function PageNavigationRow({ item, colSpan, close, saved }: {
       <Label>Navigation label <Input name="nav_label" defaultValue={item.nav_label} placeholder={item.title} /></Label>
       <Label>Position <Input name="nav_order" type="number" min="0" step="1" required defaultValue={item.nav_order} /></Label>
       <NavigationParentPicker name="nav_parent_slug" value={parent} onChange={setParent} exclude={item.slug} />
-      <ShadcnButton type="submit" disabled={busy || conflict}>Save navigation</ShadcnButton>
-      <ShadcnButton type="button" className="secondary-button" disabled={busy} onClick={close}>Cancel</ShadcnButton>
-      {conflict && <ShadcnButton type="button" className="secondary-button" onClick={saved}>Reload pages</ShadcnButton>}
+      <ShadcnButton type="submit" disabled={busy || conflict}>{t("saveNavigation")}</ShadcnButton>
+      <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy} onClick={close}>{t("cancelAction")}</ShadcnButton>
+      {conflict && <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={saved}>{t("reloadPages")}</ShadcnButton>}
       {error && <StatusPanel label={error} tone="error" />}
     </form>
   </TableCell></TableRow>;
 }
 
 function AdminPagesPage() {
+  const { t } = useTranslation();
+  const [confirmation, setConfirmation] = useState<ContentConfirmation | null>(null);
   const { resource, query, pageHref, applyFilters } = useAdminList("pages");
   const columns = useAdminColumns("pages", contentColumns);
   const [navigationEdit, setNavigationEdit] = useState<(QuickEditItem & { show_in_nav: string; nav_order: string; nav_label: string; nav_parent_slug: string }) | null>(null);
@@ -1767,7 +2047,7 @@ function AdminPagesPage() {
   const colSpan = 3 + contentColumns.filter(columns.visible).length;
   const { search } = useLocation();
   const editorState = { listSearch: search };
-  useDocumentTitle("Pages");
+  useDocumentTitle(t("pages"));
   useEffect(() => {
     currentScope.current = scope;
     setSelection((current) => current.scope === scope ? current : { scope, rows: [] });
@@ -1777,7 +2057,7 @@ function AdminPagesPage() {
     setBatchError("");
   }, [scope]);
   async function changeSelectedStatus(status: string) {
-    if (busy || !selected.length || !window.confirm(`Change the status of ${selected.length} selected pages to ${status}?`)) return;
+    if (busy || !selected.length) return;
     setFeedbackScope(scope);
     setBusy(true);
     setEdit(null);
@@ -1797,8 +2077,7 @@ function AdminPagesPage() {
   }
   async function changeTrash(page: QuickEditItem, permanently = false) {
     const recovering = page.status === "trash";
-    if (permanently && !window.confirm(`Permanently delete “${page.title || page.slug}”?`)) return;
-    if (!recovering && !window.confirm("Move this page to Trash?")) return;
+    if (busy) return;
     setFeedbackScope(scope);
     setBusy(true);
     setBatchError("");
@@ -1817,7 +2096,7 @@ function AdminPagesPage() {
   }
   async function changeSelectedTrash() {
     const recovering = query.get("status") === "trash";
-    if (busy || !selected.length || (!recovering && !window.confirm(`Move ${selected.length} selected pages to Trash?`))) return;
+    if (busy || !selected.length) return;
     setFeedbackScope(scope);
     setBusy(true);
     setEdit(null);
@@ -1840,40 +2119,71 @@ function AdminPagesPage() {
     }
   }
 
+  function confirmTrash(item: QuickEditItem, permanently = false) {
+    setConfirmation({
+      title: t(permanently ? "deletePageTitle" : "movePageToTrashTitle"),
+      description: t(permanently ? "permanentDeleteDescription" : "moveToTrashDescription", { title: item.title || item.slug }),
+      action: permanently ? "deletePermanently" : "moveToTrash",
+      returnFocus: document.querySelector<HTMLElement>(`[data-content-actions="page-${item.id}"]`),
+      apply: () => void changeTrash(item, permanently),
+    });
+  }
+
+  function requestSelectedTrash() {
+    if (query.get("status") === "trash") {
+      void changeSelectedTrash();
+      return;
+    }
+    setConfirmation({
+      title: t("moveSelectedPagesTitle"),
+      description: t("moveSelectedContentDescription", { number: selected.length }),
+      action: "moveToTrash",
+      apply: () => void changeSelectedTrash(),
+    });
+  }
+
   return <section className="content-column admin-page">
+      <ContentConfirmationDialog confirmation={confirmation} dismiss={() => setConfirmation(null)} />
     <div className="admin-heading">
-      <h1>Pages</h1><Link className="button-link" to="/admin/pages/new" state={editorState}>New page</Link>
+      <h1>{t("pages")}</h1><ShadcnButton asChild><Link to="/admin/pages/new" state={editorState}>{t("newPage")}</Link></ShadcnButton>
     </div>
-    <AdminStatusViews query={query} counts={resource.data?.status_counts} statuses={[...publicationStatuses, ["trash", "Trash"]]} />
+    <AdminStatusViews query={query} counts={resource.data?.status_counts} statuses={[...publicationStatuses, ["trash", "trashStatus"]]} />
     <AdminListFilters query={query} apply={applyFilters} filters={[
-      { name: "sort", label: "Sort", options: [["", "Navigation order"], ["navigation", "Public navigation order"], ["title", "Title"], ["oldest", "Oldest update"]] },
-      visibilityFilter,
-      { name: "navigation", label: "Navigation", options: [["", "All pages"], ["visible", "Shown in navigation"]] },
+      { name: "sort", label: t("sortBy"), options: [["", t("navigationOrder")], ["navigation", t("publicNavigationOrder")], ["title", t("contentTitle")], ["oldest", t("oldestUpdate")]] },
+      visibilityFilter(t),
+      { name: "navigation", label: t("navigationFilter"), options: [["", t("allPages")], ["visible", t("shownInNavigation")]] },
     ]} />
     {columns.controls}
     {selected.length > 0 && <div className="admin-actions">
-      <span role="status">{selected.length} pages selected across pages</span>
-      <ShadcnButton type="button" disabled={busy} onClick={() => void changeSelectedTrash()}>
-        {query.get("status") === "trash" ? "Recover selected" : "Move selected to Trash"}
+      <span role="status">{t("selectedPages", { number: selected.length })}</span>
+      <ShadcnButton type="button" disabled={busy} onClick={requestSelectedTrash}>
+        {query.get("status") === "trash" ? t("recoverSelectedContent") : t("moveSelectedContent")}
       </ShadcnButton>
-      {query.get("status") !== "trash" && <BatchStatusAction collection="pages" disabled={busy} apply={(status) => void changeSelectedStatus(status)} />}
-      <ShadcnButton type="button" className="secondary-button" disabled={busy} onClick={() => setSelection({ scope, rows: [] })}>Clear selection</ShadcnButton>
+      {query.get("status") !== "trash" && <BatchStatusAction collection="pages" disabled={busy} apply={(status) => setConfirmation({
+          title: t("changePublicationStatus"),
+          description: t("statusChangeDescription", {
+            number: selected.length,
+            status: t(publicationStatusLabels.get(status) ?? status, { defaultValue: status }),
+          }),
+          action: "changeStatusAction", destructive: false, apply: () => void changeSelectedStatus(status),
+        })} />}
+      <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy} onClick={() => setSelection({ scope, rows: [] })}>{t("clearSelection")}</ShadcnButton>
     </div>}
     {scope === feedbackScope && batchError && <StatusPanel label={batchError} tone="error" />}
-    {scope === feedbackScope && results.length > 0 && <StatusPanel label={`${results.filter(({ outcome }) => !outcome).length} of ${results.length} pages updated.`}>
-      <Collapsible><CollapsibleTrigger>Results by page</CollapsibleTrigger><CollapsibleContent forceMount><ul>{results.map(({ id, title, outcome }) =>
-        <li key={id}>{title} · {outcome || "Completed"}</li>
+    {scope === feedbackScope && results.length > 0 && <StatusPanel label={t("pagesUpdated", { updated: results.filter(({ outcome }) => !outcome).length, total: results.length })}>
+      <Collapsible><DisclosureButton>{t("resultsByPage")}</DisclosureButton><CollapsibleContent forceMount><ul>{results.map(({ id, title, outcome }) =>
+        <li key={id}>{title} · {outcome || t("completed")}</li>
       )}</ul></CollapsibleContent></Collapsible>
     </StatusPanel>}
-    {resource.loading && <StatusPanel label="Loading pages…" busy />}
-    {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load pages." retry={resource.retry} />}
-    {resource.data?.items.length === 0 && <StatusPanel label="No pages found." />}
+    {resource.loading && <StatusPanel label={t("loading")} busy />}
+    {resource.error !== null && <ReaderLoadError retry={resource.retry} />}
+    {resource.data?.items.length === 0 && <StatusPanel label={t("noPagesFound")} />}
     {!!resource.data?.items.length && <div className="admin-table-wrap">
-      <Table className="admin-table">
-        <TableCaption className="sr-only">Admin pages</TableCaption>
-        <TableHeader><TableRow><TableHead scope="col">Select</TableHead><TableHead scope="col">Title</TableHead>{columns.visible("Status") && <TableHead scope="col">Status</TableHead>}{columns.visible("Updated") && <TableHead scope="col">Updated</TableHead>}<TableHead>Actions</TableHead></TableRow></TableHeader>
+      <Table className="admin-table compact-admin-table">
+        <TableCaption className="sr-only">{t("adminPagesTable")}</TableCaption>
+        <TableHeader><TableRow><TableHead scope="col"><span className="compact-admin-select-label">{t("select")}</span></TableHead><TableHead scope="col">{t("contentTitle")}</TableHead>{columns.visible("Status") && <TableHead className="compact-admin-metadata-column" scope="col">{t("status")}</TableHead>}{columns.visible("Updated") && <TableHead className="compact-admin-metadata-column" scope="col">{t("updated")}</TableHead>}<TableHead scope="col">{t("actions")}</TableHead></TableRow></TableHeader>
         <TableBody>{resource.data.items.map((page) => <Fragment key={page.id}><TableRow>
-          <TableCell><Checkbox aria-label={`Select ${page.title || page.slug}`}
+          <TableCell><Checkbox aria-label={t("selectNamedContent", { name: page.title || page.slug })}
             checked={selected.some((row) => row.id === page.id)} disabled={busy} onCheckedChange={(checked) => {
               if ((checked === true) && selected.length >= 100) {
                 setFeedbackScope(scope);
@@ -1883,17 +2193,39 @@ function AdminPagesPage() {
               setBatchError("");
               setSelection({ scope, rows: (checked === true) ? [...selected, page] : selected.filter((row) => row.id !== page.id) });
             }} /></TableCell>
-          <TableCell>{page.status === "trash" ? page.title || page.slug : <Link to={`/admin/pages/${page.id}`} state={editorState}>{page.title || page.slug}</Link>}<small>{page.slug}</small>{page.is_private === "1" && <small>Private</small>}</TableCell>
-          {columns.visible("Status") && <TableCell><span className={`status-badge status-${page.status}`}>{page.status}</span></TableCell>}
-          {columns.visible("Updated") && <TableCell>{page.updated_at}</TableCell>}<TableCell><div className="cms-row-actions">
-          {page.status !== "trash" && <><Link to={`/admin/pages/${page.id}/revisions`} state={editorState}>Revisions</Link>
-          <ShadcnButton type="button" className="secondary-button" disabled={busy} onClick={() => { setNavigationEdit(null); setEdit(page); }}>Quick Edit</ShadcnButton></>}
-          {page.status === "published" && <ShadcnButton type="button" className="secondary-button" disabled={busy}
-            onClick={() => { setEdit(null); setNavigationEdit(page); }}>Edit navigation</ShadcnButton>}
-          <ShadcnButton type="button" className="secondary-button" disabled={busy}
-            onClick={() => void changeTrash(page)}>{page.status === "trash" ? "Recover" : "Move to Trash"}</ShadcnButton>
-          {page.status === "trash" && <ShadcnButton type="button" className="danger-button" disabled={busy}
-            onClick={() => void changeTrash(page, true)}>Delete permanently</ShadcnButton>}
+          <TableCell>{page.status === "trash" ? page.title || page.slug : <Link to={`/admin/pages/${page.id}`} state={editorState}>{page.title || page.slug}</Link>}<small>{page.slug}</small>{page.is_private === "1" && <small>Private</small>}
+            <div className="compact-admin-inline-metadata">
+              {columns.visible("Status") && <span className={"status-badge status-" + page.status}>{t(publicationStatusLabels.get(page.status) ?? page.status, { defaultValue: page.status })}</span>}
+              {columns.visible("Updated") && <small>{page.updated_at}</small>}
+            </div>
+          </TableCell>
+          {columns.visible("Status") && <TableCell className="compact-admin-metadata-column"><span className={`status-badge status-${page.status}`}>{t(publicationStatusLabels.get(page.status) ?? page.status, { defaultValue: page.status })}</span></TableCell>}
+          {columns.visible("Updated") && <TableCell className="compact-admin-metadata-column">{page.updated_at}</TableCell>}<TableCell><div className="cms-row-actions">
+            {page.status === "trash"
+              ? <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy}
+                  onClick={() => void changeTrash(page)}>{t("recoverContent")}</ShadcnButton>
+              : <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy}
+                  onClick={() => { setNavigationEdit(null); setEdit(page); }}>{t("quickEdit")}</ShadcnButton>}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <ShadcnButton type="button" size="icon" variant="outline" className="secondary-button cms-row-menu-trigger" data-content-actions={`page-${page.id}`}
+                  disabled={busy} aria-label={t("moreContentActions", { title: page.title || page.slug })}>
+                  <Ellipsis aria-hidden="true" />
+                </ShadcnButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {page.status === "trash"
+                  ? <DropdownMenuItem variant="destructive" onSelect={() => confirmTrash(page, true)}>{t("deletePermanently")}</DropdownMenuItem>
+                  : <>
+                      <DropdownMenuItem asChild><Link to={"/admin/pages/" + page.id + "/revisions"} state={editorState}>{t("revisions")}</Link></DropdownMenuItem>
+                      {page.status === "published" && <DropdownMenuItem onSelect={() => { setEdit(null); setNavigationEdit(page); }}>
+                        {t("editNavigation")}
+                      </DropdownMenuItem>}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="destructive" onSelect={() => confirmTrash(page)}>{t("moveToTrash")}</DropdownMenuItem>
+                    </>}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div></TableCell>
         </TableRow>
           {edit?.id === page.id && <QuickEditRow item={edit} collection="pages" colSpan={colSpan}
@@ -1916,25 +2248,124 @@ function AdminPagesPage() {
 }
 
 function AdminTaxonomyPage({ kind }: { kind: "categories" | "tags" }) {
+  const { t } = useTranslation();
   const { resource, query, pageHref, applyFilters } = useAdminList(kind);
   const title = kind === "categories" ? "Categories" : "Tags";
   const term = kind === "categories" ? "category" : "tag";
-  const nameInput = useRef<HTMLInputElement>(null);
-  const [form, setForm] = useState({ name: "", slug: "", description: "" });
+  const blank = { name: "", slug: "", description: "" };
+  const formHeading = useRef<HTMLHeadingElement>(null);
+  const editTrigger = useRef<HTMLButtonElement>(null);
+  const [form, setForm] = useState(blank);
   const [editing, setEditing] = useState<AdminTaxonomy | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   useDocumentTitle(title);
+
+  useEffect(() => {
+    if (editing) formHeading.current?.focus();
+  }, [editing]);
+
   const update = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
-  const submit = async () => { setBusy(true); setError(""); try { if (editing) await updateAdminTaxonomy(kind, editing.id, form); else await createAdminTaxonomy(kind, form); setForm({ name: "", slug: "", description: "" }); setEditing(null); resource.retry(); } catch (reason) { setError(errorMessage(reason, `Unable to save the ${term}.`)); } finally { setBusy(false); } };
-  const remove = async (id: string) => { setBusy(true); setError(""); try { await deleteAdminTaxonomy(kind, id); if (editing?.id === id) { setEditing(null); setForm({ name: "", slug: "", description: "" }); } resource.retry(); } catch (reason) { setError(errorMessage(reason, `Unable to delete the ${term}.`)); } finally { setBusy(false); } };
-  return <section className="content-column admin-page"><h1>{title}</h1><form className="admin-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}><Label htmlFor="taxonomy-name">Name</Label><Input id="taxonomy-name" ref={nameInput} value={form.name} onChange={(event) => update("name", event.target.value)} required /><Label htmlFor="taxonomy-slug">Slug</Label><Input id="taxonomy-slug" value={form.slug} onChange={(event) => update("slug", event.target.value)} placeholder="Generated from name when empty" /><Label htmlFor="taxonomy-description">Description</Label><Textarea id="taxonomy-description" value={form.description} onChange={(event) => update("description", event.target.value)} rows={3} />{error && <StatusPanel label={error} tone="error" />}<ShadcnButton type="submit" disabled={busy}>{busy ? "Saving…" : editing ? `Update ${term}` : `Create ${term}`}</ShadcnButton>{editing && <ShadcnButton type="button" className="secondary-button" onClick={() => { setEditing(null); setForm({ name: "", slug: "", description: "" }); }}>Cancel edit</ShadcnButton>}</form><AdminListFilters query={query} apply={applyFilters} filters={[
-    { name: "sort", label: "Sort", options: [["", "Name A–Z"], ["name_desc", "Name Z–A"]] },
-  ]} />
-  {resource.loading && <StatusPanel label={`Loading ${title.toLowerCase()}…`} busy />}
-  {resource.error !== null && <ErrorState error={resource.error} fallback={`Unable to load ${title.toLowerCase()}.`} retry={resource.retry} />}
-  {resource.data?.items.length === 0 && <StatusPanel label={`No ${title.toLowerCase()} found.`} />}
-  {!!resource.data?.items.length && <div className="taxonomy-list">{resource.data.items.map((item) => <article className="taxonomy-card" key={item.id}><h2>{item.name}</h2><p>{item.slug}</p><span>{item.description}</span><div className="admin-actions"><ShadcnButton type="button" className="secondary-button" disabled={busy} aria-label={`Edit ${item.name}`} onClick={() => { setEditing(item); setForm({ name: item.name, slug: item.slug, description: item.description }); nameInput.current?.focus(); }}>Edit</ShadcnButton><ShadcnButton type="button" className="danger-button" disabled={busy} aria-label={`Delete ${item.name}`} onClick={() => void remove(item.id)}>Delete</ShadcnButton></div></article>)}</div>}{resource.data && <AdminListPager data={resource.data} createHref={pageHref} />}</section>;
+  function resetForm() {
+    setEditing(null);
+    setForm(blank);
+  }
+  async function submit() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      if (editing) await updateAdminTaxonomy(kind, editing.id, form);
+      else await createAdminTaxonomy(kind, form);
+      setNotice(editing ? `Updated ${form.name}.` : `Created ${form.name}.`);
+      resetForm();
+      resource.retry();
+    } catch (reason) {
+      setError(errorMessage(reason, `Unable to save the ${term}.`));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(item: AdminTaxonomy) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await deleteAdminTaxonomy(kind, item.id);
+      if (editing?.id === item.id) resetForm();
+      setNotice(`Deleted ${item.name}.`);
+      resource.retry();
+    } catch (reason) {
+      setError(errorMessage(reason, `Unable to delete the ${term}.`));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="content-column admin-page admin-taxonomy">
+    <h1>{title}</h1>
+    <form className="admin-form" aria-labelledby="taxonomy-form-title" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <h2 id="taxonomy-form-title" ref={formHeading} tabIndex={-1}>{editing ? `Edit ${term}` : `New ${term}`}</h2>
+      <Label htmlFor="taxonomy-name">Name</Label>
+      <Input id="taxonomy-name" value={form.name} onChange={(event) => update("name", event.target.value)} required disabled={busy} />
+      <Label htmlFor="taxonomy-slug">Slug</Label>
+      <Input id="taxonomy-slug" value={form.slug} onChange={(event) => update("slug", event.target.value)} placeholder="Generated from name when empty" disabled={busy} />
+      {kind === "categories" && <>
+        <Label htmlFor="taxonomy-description">Description</Label>
+        <Textarea id="taxonomy-description" value={form.description} onChange={(event) => update("description", event.target.value)} rows={3} disabled={busy} />
+      </>}
+      {error && <StatusPanel label={error} tone="error" />}
+      {notice && <StatusPanel label={notice} />}
+      <div className="admin-actions">
+        <ShadcnButton type="submit" disabled={busy}>{t(busy ? "savingContent" : editing ? (kind === "categories" ? "updateCategory" : "updateTag") : (kind === "categories" ? "createCategory" : "createTag"))}</ShadcnButton>
+        {editing && <ShadcnButton type="button" variant="outline" disabled={busy} onClick={() => {
+          resetForm();
+          setError("");
+          editTrigger.current?.focus();
+        }}>{t("cancelEdit")}</ShadcnButton>}
+      </div>
+    </form>
+    <AdminListFilters query={query} apply={applyFilters} filters={[
+      { name: "sort", label: "Sort", options: [["", "Name A–Z"], ["name_desc", "Name Z–A"]] },
+    ]} />
+    {resource.loading && <StatusPanel label={`Loading ${title.toLowerCase()}…`} busy />}
+    {resource.error !== null && <ErrorState error={resource.error} fallback={`Unable to load ${title.toLowerCase()}.`} retry={resource.retry} />}
+    {resource.data?.items.length === 0 && <StatusPanel label={`No ${title.toLowerCase()} found.`} />}
+    {!!resource.data?.items.length && <div className="taxonomy-list">{resource.data.items.map((item) =>
+      <Card className="taxonomy-card" key={item.id}>
+        <h2>{item.name}</h2>
+        <p>{item.slug}</p>
+        {item.description && <span>{item.description}</span>}
+        <div className="admin-actions">
+          <ShadcnButton type="button" variant="outline" disabled={busy} aria-label={t("editNamedItem", { name: item.name })} onClick={(event) => {
+            editTrigger.current = event.currentTarget;
+            setError("");
+            setNotice("");
+            setEditing(item);
+            setForm({ name: item.name, slug: item.slug, description: item.description });
+          }}>{t("editAction")}</ShadcnButton>
+          <AlertDialog>
+            <AlertDialogTrigger asChild><ShadcnButton type="button" variant="outline" disabled={busy} aria-label={t("deleteNamedItem", { name: item.name })}>{t("deleteAction")}</ShadcnButton></AlertDialogTrigger>
+            <AlertDialogContent className="taxonomy-delete-dialog">
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete {term}?</AlertDialogTitle>
+                <AlertDialogDescription>{item.name} will be removed from the blog and from any posts using it.</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>{t("cancelAction")}</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" onClick={() => void remove(item)}>{t(kind === "categories" ? "deleteCategory" : "deleteTag")}</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
+      </Card>
+    )}</div>}
+    {resource.data && <AdminListPager data={resource.data} createHref={pageHref} />}
+  </section>;
 }
 
 function AdminPluginsRoute() {
@@ -1945,6 +2376,7 @@ function AdminPluginsRoute() {
 }
 
 function AdminPluginsPage() {
+  const { t } = useTranslation();
   useDocumentTitle("Plugins");
   const resource = useResource(listAdminPlugins, "admin-plugins");
   const [notice, setNotice] = useState("");
@@ -1956,7 +2388,7 @@ function AdminPluginsPage() {
     <section className="content-column admin-page">
       <div className="admin-heading">
         <h1>Plugins</h1>
-        <ShadcnButton type="button" onClick={reload} disabled={resource.loading}>Refresh status</ShadcnButton>
+        <ShadcnButton type="button" onClick={reload} disabled={resource.loading}>{t("refreshStatus")}</ShadcnButton>
       </div>
       {resource.loading && <StatusPanel label="Loading plugins…" busy />}
       {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load plugins." retry={resource.retry} />}
@@ -1970,22 +2402,38 @@ function AdminPluginsPage() {
 }
 
 function AdminUsersRoute() {
+  const { t } = useTranslation();
   const { user } = useAuth();
-  return user?.role === "admin" ? <AdminUsersPage /> : <StatusPanel label="Only administrators can manage users." tone="error" />;
+  return user?.role === "admin" ? <AdminUsersPage /> : <StatusPanel label={t("manageUsersDenied")} tone="error" />;
 }
 
 function AdminUsersPage() {
+  const { t } = useTranslation();
+  const roles = [
+    ["admin", t("accountAdministrator")], ["editor", t("accountEditor")], ["author", t("accountAuthor")],
+  ] as const;
+  const roleLabel = (role: string) => roles.find(([value]) => value === role)?.[1] ?? role;
+  const [confirmation, setConfirmation] = useState<ContentConfirmation | null>(null);
   const { user } = useAuth();
   const { resource, query, pageHref, applyFilters } = useAdminList("users");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [passwordTarget, setPasswordTarget] = useState<{ id: string; username: string } | null>(null);
-  useDocumentTitle("Users");
+  const passwordHeading = useRef<HTMLLegendElement>(null);
+  const passwordTrigger = useRef<HTMLButtonElement>(null);
+  function closePasswordForm() {
+    setPasswordTarget(null);
+    passwordTrigger.current?.focus();
+  }
+  useEffect(() => {
+    if (passwordTarget) passwordHeading.current?.focus();
+  }, [passwordTarget]);
+  useDocumentTitle(t("users"));
 
   function validPassword(password: string) {
     if (isValidAccountPassword(password)) return true;
-    setError("Use at least 12 characters and at most 72 UTF-8 bytes for the password.");
+    setError(t("accountPasswordRule"));
     return false;
   }
 
@@ -2003,10 +2451,10 @@ function AdminUsersPage() {
         role: String(fields.get("role")), password_hash: await hash(password, 12),
       });
       form.reset();
-      setNotice("Account created.");
+      setNotice(t("accountCreated"));
       resource.retry();
     } catch (reason) {
-      setError(errorMessage(reason, "Unable to create the account."));
+      setError(errorMessage(reason, t("accountCreateFailed")));
     } finally {
       setBusy(false);
     }
@@ -2023,102 +2471,142 @@ function AdminUsersPage() {
       const { hash } = await import("bcryptjs");
       await resetAdminUserPassword(passwordTarget.id, await hash(password, 12));
       form.reset();
-      setPasswordTarget(null);
+      closePasswordForm();
       if (passwordTarget.id === user?.id) window.location.assign("/admin/login");
-      else setNotice("Password reset. Existing sessions were revoked.");
+      else setNotice(t("accountPasswordReset"));
     } catch (reason) {
-      setError(errorMessage(reason, "Unable to reset the password."));
+      setError(errorMessage(reason, t("accountPasswordResetFailed")));
     } finally {
       setBusy(false);
     }
   }
 
-  async function changeActive(id: string, username: string, active: boolean) {
-    if (busy || (!active && !window.confirm(`Deactivate ${username} and revoke their sessions?`))) return;
+  async function changeActive(id: string, active: boolean) {
+    if (busy) return;
     setBusy(true);
     setError("");
     try { await setAdminUserActive(id, active); resource.retry(); }
-    catch (reason) { setError(errorMessage(reason, "Unable to change account status.")); }
+    catch (reason) { setError(errorMessage(reason, t("accountStatusChangeFailed"))); }
     finally { setBusy(false); }
   }
 
-  async function changeRole(id: string, username: string, currentRole: string, role: string) {
-    if (busy || role === currentRole || !window.confirm(`Change ${username} to ${role} and revoke their sessions?`)) return;
+  async function changeRole(id: string, currentRole: string, role: string) {
+    if (busy || role === currentRole) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
       await setAdminUserRole(id, role, currentRole);
-      setNotice("Account role changed. Existing sessions were revoked.");
+      setNotice(t("accountRoleSaved"));
       resource.retry();
     } catch (reason) {
-      setError(errorMessage(reason, "Unable to change account role."));
+      setError(errorMessage(reason, t("accountRoleFailed")));
     } finally {
       setBusy(false);
     }
   }
 
   return <section className="content-column admin-page">
-    <h1>Users</h1>
+    <ContentConfirmationDialog confirmation={confirmation} dismiss={() => setConfirmation(null)} />
+    <h1>{t("users")}</h1>
     <Collapsible>
-      <CollapsibleTrigger>Create account</CollapsibleTrigger><CollapsibleContent forceMount>
-      <form className="admin-form" aria-label="Create account" onSubmit={(event) => {
+      <CollapsibleTrigger asChild><ShadcnButton type="button">{t("createAccount")}</ShadcnButton></CollapsibleTrigger><CollapsibleContent forceMount>
+      <form className="admin-form" aria-label={t("createAccount")} onSubmit={(event) => {
         event.preventDefault();
         if (!busy) void createAccount(event.currentTarget);
       }}>
         <FieldSet className="editor-fields" disabled={busy}>
-          <Label>Username <Input name="username" autoComplete="off" maxLength={40} required /></Label>
-          <Label>Display name <Input name="display_name" maxLength={80} /></Label>
-          <Label>Role <NativeSelect name="role"><NativeSelectOption value="editor">Editor</NativeSelectOption><NativeSelectOption value="author">Author</NativeSelectOption><NativeSelectOption value="admin">Administrator</NativeSelectOption></NativeSelect></Label>
-          <Label>Initial password <Input name="password" type="password" autoComplete="new-password" minLength={12} required /></Label>
-          <ShadcnButton type="submit">Create account</ShadcnButton>
+          <Label>{t("username")} <Input name="username" autoComplete="off" maxLength={40} required /></Label>
+          <Label>{t("accountDisplayName")} <Input name="display_name" maxLength={80} /></Label>
+          <Label className="grid min-w-0 gap-1.5">
+            <span>{t("accountRole")}</span>
+            <NativeSelect className="w-full" name="role" defaultValue="editor">
+              {roles.map(([value, label]) => <NativeSelectOption key={value} value={value}>{label}</NativeSelectOption>)}
+            </NativeSelect>
+          </Label>
+          <Label>{t("accountInitialPassword")} <Input name="password" type="password" autoComplete="new-password" minLength={12} required /></Label>
+          <ShadcnButton type="submit">{t("createAccount")}</ShadcnButton>
         </FieldSet>
       </form>
     </CollapsibleContent></Collapsible>
-    {passwordTarget && <form key={passwordTarget.id} className="admin-form" aria-label="Reset account password" onSubmit={(event) => {
+    {passwordTarget && <form key={passwordTarget.id} className="admin-form" aria-label={t("resetAccountPassword")} onSubmit={(event) => {
       event.preventDefault();
       void resetPassword(event.currentTarget);
     }}>
       <FieldSet className="editor-fields" disabled={busy}>
-        <FieldLegend>Reset password for {passwordTarget.username}</FieldLegend>
-        <p>Resetting the password signs this account out on all devices.</p>
-        <Label>New password <Input name="password" type="password" autoComplete="new-password" minLength={12} required /></Label>
-        <ShadcnButton type="submit">Reset password</ShadcnButton>
-        <ShadcnButton type="button" className="secondary-button" onClick={() => setPasswordTarget(null)}>Cancel</ShadcnButton>
+        <FieldLegend ref={passwordHeading} tabIndex={-1}>{t("resetPasswordFor", { name: passwordTarget.username })}</FieldLegend>
+        <p>{t("resetPasswordWarning")}</p>
+        <Label>{t("accountNewPassword")} <Input name="password" type="password" autoComplete="new-password" minLength={12} required /></Label>
+        <ShadcnButton type="submit">{t("resetPassword")}</ShadcnButton>
+        <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={closePasswordForm}>{t("cancelAction")}</ShadcnButton>
       </FieldSet>
     </form>}
     <AdminListFilters query={query} apply={applyFilters} filters={[
-      { name: "status", label: "Status", options: [["", "All accounts"], ["active", "Active"], ["inactive", "Inactive"]] },
-      { name: "role", label: "Role", options: [["", "All roles"], ["admin", "Administrator"], ["editor", "Editor"], ["author", "Author"]] },
-      { name: "sort", label: "Order", options: [["", "Username"], ["newest", "Newest accounts"], ["oldest", "Oldest accounts"]] },
+      { name: "status", label: t("status"), options: [["", t("allAccounts")], ["active", t("accountActive")], ["inactive", t("accountInactive")]] },
+      { name: "role", label: t("accountRole"), options: [["", t("accountRolesAll")], ...roles] },
+      { name: "sort", label: t("sortBy"), options: [["", t("username")], ["newest", t("newestAccounts")], ["oldest", t("oldestAccounts")]] },
     ]} />
     {error && <StatusPanel label={error} tone="error" />}
     {notice && <StatusPanel label={notice} />}
-    {resource.loading && <StatusPanel label="Loading users…" busy />}
-    {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load users." retry={resource.retry} />}
-    {resource.data?.items.length === 0 && <StatusPanel label="No matching users." />}
-    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table">
-      <TableCaption className="sr-only">User accounts</TableCaption>
-      <TableHeader><TableRow><TableHead scope="col">Account</TableHead><TableHead scope="col">Role</TableHead><TableHead scope="col">Status</TableHead><TableHead scope="col">Created (UTC)</TableHead><TableHead scope="col">Actions</TableHead></TableRow></TableHeader>
+    {resource.loading && <StatusPanel label={t("loading")} busy />}
+    {resource.error !== null && <ErrorState error={resource.error} fallback={t("usersLoadFailed")} retry={resource.retry} />}
+    {resource.data?.items.length === 0 && <StatusPanel label={t("noMatchingUsers")} />}
+    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table compact-admin-table user-accounts-table">
+      <TableCaption className="sr-only">{t("userAccounts")}</TableCaption>
+      <TableHeader><TableRow>
+        <TableHead scope="col">{t("account")}</TableHead>
+        <TableHead className="compact-admin-metadata-column" scope="col">{t("accountRole")}</TableHead>
+        <TableHead className="compact-admin-metadata-column" scope="col">{t("status")}</TableHead>
+        <TableHead className="compact-admin-metadata-column" scope="col">{t("accountCreatedAt")}</TableHead>
+        <TableHead scope="col">{t("actions")}</TableHead>
+      </TableRow></TableHeader>
       <TableBody>{resource.data.items.map((item) => <TableRow key={item.id}>
-        <TableCell><strong>{item.username}</strong><small>{item.display_name}</small></TableCell>
-        <TableCell>{item.id === user?.id ? item.role : <form key={item.role} onSubmit={(event) => {
-          event.preventDefault();
-          const role = String(new FormData(event.currentTarget).get("role") ?? "");
-          void changeRole(item.id, item.username, item.role, role);
-        }}>
-          <NativeSelect name="role" aria-label={`Role for ${item.username}`} defaultValue={item.role} disabled={busy}>
-            <NativeSelectOption value="admin">Administrator</NativeSelectOption><NativeSelectOption value="editor">Editor</NativeSelectOption><NativeSelectOption value="author">Author</NativeSelectOption>
-          </NativeSelect>
-          <ShadcnButton type="submit" disabled={busy}>Save role</ShadcnButton>
-        </form>}</TableCell><TableCell>{item.is_active === "1" ? "Active" : "Inactive"}</TableCell>
-        <TableCell>{item.created_at}</TableCell>
-        <TableCell>{item.id !== user?.id && <ShadcnButton type="button" className="secondary-button" disabled={busy}
-          onClick={() => void changeActive(item.id, item.username, item.is_active !== "1")}>
-          {item.is_active === "1" ? "Deactivate" : "Reactivate"}
-        </ShadcnButton>}
-          <ShadcnButton type="button" className="secondary-button" disabled={busy}
-            onClick={() => setPasswordTarget({ id: item.id, username: item.username })}>Reset password</ShadcnButton>
+        <TableCell><strong>{item.username}</strong><small>{item.display_name}</small>
+          <div className="compact-admin-inline-metadata">
+            <small>{roleLabel(item.role)} · {item.is_active === "1" ? t("accountActive") : t("accountInactive")}</small>
+            <small>{item.created_at} UTC</small>
+          </div>
+        </TableCell>
+        <TableCell className="compact-admin-metadata-column">{roleLabel(item.role)}</TableCell>
+        <TableCell className="compact-admin-metadata-column">{item.is_active === "1" ? t("accountActive") : t("accountInactive")}</TableCell>
+        <TableCell className="compact-admin-metadata-column">{item.created_at}</TableCell>
+        <TableCell>
+          {item.id !== user?.id && <form className="cms-row-actions user-role-form" key={item.role} onSubmit={(event) => {
+            event.preventDefault();
+            const role = String(new FormData(event.currentTarget).get("role") ?? "");
+            if (busy || role === item.role) return;
+            setConfirmation({
+              title: t("accountRoleTitle"),
+              description: t("accountRoleDescription", { name: item.username, role: roleLabel(role) }),
+              action: "changeAccountRole", destructive: false,
+              apply: () => void changeRole(item.id, item.role, role),
+            });
+          }}>
+            <NativeSelect name="role" aria-label={t("accountRoleFor", { name: item.username })} defaultValue={item.role} disabled={busy}>
+              <NativeSelectOption value="admin">{t("accountAdministrator")}</NativeSelectOption><NativeSelectOption value="editor">{t("accountEditor")}</NativeSelectOption><NativeSelectOption value="author">{t("accountAuthor")}</NativeSelectOption>
+            </NativeSelect>
+            <ShadcnButton type="submit" disabled={busy}>{t("saveAccountRole")}</ShadcnButton>
+          </form>}
+          <div className="cms-row-actions">{item.id !== user?.id && <ShadcnButton type="button" variant="outline" disabled={busy}
+            onClick={() => {
+              if (item.is_active !== "1") {
+                void changeActive(item.id, true);
+                return;
+              }
+              setConfirmation({
+                title: t("deactivateAccountTitle"),
+                description: t("deactivateAccountDescription", { name: item.username }),
+                action: "deactivateAccount", apply: () => void changeActive(item.id, false),
+              });
+            }}>
+            {item.is_active === "1" ? t("deactivateAccount") : t("reactivateAccount")}
+          </ShadcnButton>}
+            <ShadcnButton type="button" variant="outline" disabled={busy}
+              onClick={(event) => {
+                passwordTrigger.current = event.currentTarget;
+                setPasswordTarget({ id: item.id, username: item.username });
+              }}>{t("resetPassword")}</ShadcnButton>
+          </div>
         </TableCell>
       </TableRow>)}</TableBody>
     </Table></div>}
@@ -2127,6 +2615,7 @@ function AdminUsersPage() {
 }
 
 function AdminReviewsPage() {
+  const { t } = useTranslation();
   useDocumentTitle("Post reviews");
   const { search } = useLocation();
   const reviewState = { reviewQueueSearch: search };
@@ -2160,27 +2649,31 @@ function AdminReviewsPage() {
     {resource.loading && <StatusPanel label="Loading reviews…" busy />}
     {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load reviews." retry={resource.retry} />}
     {resource.data?.items.length === 0 && <StatusPanel label="No matching reviews." />}
-    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table">
+    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table compact-admin-table review-queue-table">
       <TableCaption className="sr-only">Post review queue</TableCaption>
-      <TableHeader><TableRow><TableHead scope="col">Post</TableHead><TableHead scope="col">Review status</TableHead><TableHead scope="col">Last action (UTC)</TableHead><TableHead scope="col">Actions</TableHead></TableRow></TableHeader>
+      <TableHeader><TableRow><TableHead scope="col">Post</TableHead><TableHead className="compact-admin-metadata-column" scope="col">Review status</TableHead><TableHead className="compact-admin-metadata-column" scope="col">Last action (UTC)</TableHead><TableHead scope="col">Actions</TableHead></TableRow></TableHeader>
       <TableBody>{resource.data.items.map((item) => <TableRow key={item.id}>
         <TableCell><Link to={`/admin/posts/${item.id}`} state={reviewState}>{item.title}</Link>
-          <small><Link to={`/admin/posts/${item.id}/review-history`} state={reviewState}>Review history</Link></small>
-        </TableCell>
-        <TableCell>{item.state === "changed" ? "Draft changed" : item.state}
+          <small><Link to={`/admin/posts/${item.id}/review-history`} state={reviewState}>{t("reviewHistory")}</Link></small>
+          <div className="compact-admin-inline-metadata">
+            <small>{item.state === "changed" ? "Draft changed" : item.state}</small>
+            <small>{item.actor} · {item.changed_at}</small>
+          </div>
           {item.return_note && <p>{item.return_note}</p>}
         </TableCell>
-        <TableCell>{item.actor}<small>{item.changed_at}</small></TableCell>
+        <TableCell className="compact-admin-metadata-column">{item.state === "changed" ? "Draft changed" : item.state}</TableCell>
+        <TableCell className="compact-admin-metadata-column">{item.actor}<small>{item.changed_at}</small></TableCell>
         <TableCell><div className="cms-row-actions">
           {item.state === "submitted" && <>
-            <ShadcnButton type="button" disabled={busy} onClick={() => void transition(item.id, item.updated_at, "approve")}>Approve</ShadcnButton>
-            <ShadcnButton type="button" className="secondary-button" disabled={busy}
-              onClick={() => { setReturnTarget({ id: item.id, version: item.updated_at }); setReturnNote(""); }}>Return for changes</ShadcnButton>
+            <ShadcnButton type="button" disabled={busy} onClick={() => void transition(item.id, item.updated_at, "approve")}>{t("approveReview")}</ShadcnButton>
+            <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy}
+              onClick={() => { setReturnTarget({ id: item.id, version: item.updated_at }); setReturnNote(""); }}>{t("returnForChanges")}</ShadcnButton>
           </>}
           {item.state === "changed" && <ShadcnButton type="button" disabled={busy}
-            onClick={() => void transition(item.id, item.updated_at, "submit")}>Submit new version</ShadcnButton>}
+            onClick={() => void transition(item.id, item.updated_at, "submit")}>{t("submitNewVersion")}</ShadcnButton>}
           {item.state === "approved" && <ShadcnButton type="button" disabled={busy}
-            onClick={() => void transition(item.id, item.updated_at, "publish")}>Publish approved draft</ShadcnButton>}
+            aria-label={t("publishApprovedDraft")}
+            onClick={() => void transition(item.id, item.updated_at, "publish")}>{t("publishContent")}</ShadcnButton>}
         </div>
         {item.state === "submitted" && returnTarget?.id === item.id && returnTarget.version === item.updated_at && <form className="admin-form" onSubmit={(event) => {
           event.preventDefault();
@@ -2189,8 +2682,8 @@ function AdminReviewsPage() {
           <Label>Review notes <Textarea rows={3} maxLength={1000} value={returnNote} disabled={busy}
             onChange={(event) => setReturnNote(event.target.value)} /></Label>
           <div className="admin-actions">
-            <ShadcnButton type="submit" disabled={busy}>Confirm return</ShadcnButton>
-            <ShadcnButton type="button" className="secondary-button" disabled={busy} onClick={() => setReturnTarget(null)}>Cancel</ShadcnButton>
+            <ShadcnButton type="submit" disabled={busy}>{t("confirmReturn")}</ShadcnButton>
+            <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy} onClick={() => setReturnTarget(null)}>{t("cancelAction")}</ShadcnButton>
           </div>
         </form>}
         </TableCell>
@@ -2201,6 +2694,7 @@ function AdminReviewsPage() {
 }
 
 function AdminReviewHistoryPage() {
+  const { t } = useTranslation();
   const { user } = useAuth();
   const { state } = useLocation();
   const { id = "" } = useParams();
@@ -2211,9 +2705,9 @@ function AdminReviewHistoryPage() {
   useDocumentTitle("Review history");
   return <section className="content-column admin-page">
     {typeof state?.reviewQueueSearch === "string" && user?.role !== "author" &&
-      <Link to={{ pathname: "/admin/reviews", search: state.reviewQueueSearch }}>Back to review queue</Link>}
+      <Link to={{ pathname: "/admin/reviews", search: state.reviewQueueSearch }}>{t("backToReviewQueue")}</Link>}
     <Link to={user?.role === "author" ? { pathname: "/admin/posts", search: state?.listSearch ?? "" } : `/admin/posts/${id}`}
-      state={state}>{user?.role === "author" ? "Back to my drafts" : "Back to post"}</Link>
+      state={state}>{t(user?.role === "author" ? "backToMyDrafts" : "backToPost")}</Link>
     <h1>Review history</h1>
     {resource.loading && <StatusPanel label="Loading review history…" busy />}
     {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load review history." retry={resource.retry} />}
@@ -2231,45 +2725,62 @@ function AdminReviewHistoryPage() {
 }
 
 function WordPressImporterDisabledNotice() {
+  const { t } = useTranslation();
   const { user } = useAuth();
-  return <StatusPanel label="WordPress importer is disabled.">
+  return <StatusPanel label={t("wordpressImporterDisabled")}>
     {user?.role === "admin"
-      ? <Link to="/admin/plugins">Manage WordPress importer in Plugins</Link>
-      : <p>Ask an administrator to enable the importer.</p>}
+      ? <Link to="/admin/plugins">{t("wordpressManageImporter")}</Link>
+      : <p>{t("wordpressAskAdmin")}</p>}
   </StatusPanel>;
 }
 
 function AdminWordPressImportsPage() {
+  const { t } = useTranslation();
   const { resource, query, pageHref, applyFilters } = useAdminList("wordpress-imports");
   const importer = useResource(getWordPressImporter, "wordpress-importer");
-  useDocumentTitle("WordPress imports");
+  useDocumentTitle(t("wordpressImports"));
+  const sourceStatuses = {
+    publish: t("publishedStatus"), draft: t("draftStatus"), pending: t("wordpressStatusPending"),
+    private: t("privateVisibility"), future: t("scheduledStatus"),
+  };
   return <section className="content-column admin-page">
-    <h1>WordPress imports</h1>
+    <h1>{t("wordpressImports")}</h1>
     {importer.data?.enabled === false && <WordPressImporterDisabledNotice />}
-    <Link to="/admin/wordpress-imports/attachments">Attachment transfers</Link>
+    <ShadcnButton asChild variant="outline"><Link to="/admin/wordpress-imports/attachments">{t("attachmentTransfers")}</Link></ShadcnButton>
     <AdminListFilters query={query} apply={applyFilters} filters={[
-      { name: "kind", label: "Content type", options: [["", "All types"], ["post", "Posts"], ["page", "Pages"]] },
-      { name: "status", label: "Source status", options: [["", "All statuses"], ["publish", "Published"], ["draft", "Draft"], ["pending", "Pending"], ["private", "Private"], ["future", "Scheduled"]] },
+      { name: "kind", label: t("contentType"), options: [["", t("allContent")], ["post", t("articles")], ["page", t("pages")]] },
+      { name: "status", label: t("wordpressSourceStatus"), options: [["", t("allStatuses")], ...Object.entries(sourceStatuses)] },
     ]} />
-    {resource.loading && <StatusPanel label="Loading WordPress imports…" busy />}
-    {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load WordPress imports." retry={resource.retry} />}
-    {resource.data?.items.length === 0 && <StatusPanel label="No WordPress imports found." />}
-    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table">
-      <TableHeader><TableRow><TableHead scope="col">Source</TableHead><TableHead scope="col">Content</TableHead><TableHead scope="col">Source status</TableHead><TableHead scope="col">Current status</TableHead></TableRow></TableHeader>
-      <TableBody>{resource.data.items.map((item) => <TableRow key={JSON.stringify([item.source, item.source_id])}>
-        <TableCell>{item.source}<small>#{item.source_id} · {item.kind}</small></TableCell>
-        <TableCell>{item.current_status === "trash" || item.current_status === "removed"
-          ? item.title || "Removed content"
-          : <Link to={`/admin/${item.kind === "post" ? "posts" : "pages"}/${item.content_id}`}>{item.title}</Link>}</TableCell>
-        <TableCell>{item.source_status}<small>{item.source_published_at}</small></TableCell>
-        <TableCell>{item.current_status}</TableCell>
-      </TableRow>)}</TableBody>
+    {resource.loading && <StatusPanel label={t("loading")} busy />}
+    {resource.error !== null && <ErrorState error={resource.error} fallback={t("wordpressImportsFailed")} retry={resource.retry} />}
+    {resource.data?.items.length === 0 && <StatusPanel label={t("wordpressNoImports")} />}
+    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table compact-admin-table">
+      <TableHeader><TableRow><TableHead className="compact-admin-metadata-column" scope="col">{t("wordpressSource")}</TableHead><TableHead scope="col">{t("activityContent")}</TableHead><TableHead className="compact-admin-metadata-column" scope="col">{t("wordpressSourceStatus")}</TableHead><TableHead scope="col">{t("wordpressCurrentStatus")}</TableHead></TableRow></TableHeader>
+      <TableBody>{resource.data.items.map((item) => {
+        const statusKey = postStatuses.find(([status]) => status === item.current_status)?.[1];
+        const sourceStatus = sourceStatuses[item.source_status as keyof typeof sourceStatuses] ?? item.source_status;
+        return <TableRow key={JSON.stringify([item.source, item.source_id])}>
+          <TableCell className="compact-admin-metadata-column">{item.source}<small>#{item.source_id} · {t(item.kind === "post" ? "articles" : "pages")}</small></TableCell>
+          <TableCell>{item.current_status === "trash" || item.current_status === "removed"
+            ? item.title || t("wordpressRemovedContent")
+            : <Link to={`/admin/${item.kind === "post" ? "posts" : "pages"}/${item.content_id}`}>{item.title}</Link>}
+            <div className="compact-admin-inline-metadata">
+              <small>{item.source} #{item.source_id} · {t(item.kind === "post" ? "articles" : "pages")}</small>
+              <small>{t("wordpressSourceStatus")}: {sourceStatus}</small>
+              {item.source_published_at && <small>{item.source_published_at}</small>}
+            </div>
+          </TableCell>
+          <TableCell className="compact-admin-metadata-column">{sourceStatus}<small>{item.source_published_at}</small></TableCell>
+          <TableCell>{statusKey ? t(statusKey) : t("wordpressRemovedContent")}</TableCell>
+        </TableRow>;
+      })}</TableBody>
     </Table></div>}
     {resource.data && <AdminListPager data={resource.data} createHref={pageHref} />}
   </section>;
 }
 
 function AdminWordPressAttachmentsPage() {
+  const { t } = useTranslation();
   const { resource, query, pageHref, applyFilters } = useAdminList("wordpress-attachment-transfers");
   const importer = useResource(getWordPressImporter, "wordpress-importer");
   const importerEnabled = importer.data?.enabled === true;
@@ -2278,17 +2789,17 @@ function AdminWordPressAttachmentsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  useDocumentTitle("WordPress attachment transfers");
+  useDocumentTitle(t("attachmentTransfers"));
   const stages: Record<string, string> = {
-    preflight: "Preflight", lookup: "Media lookup", local_file: "Local file check", upload: "Upload",
+    preflight: t("attachmentPreflight"), lookup: t("attachmentLookup"), local_file: t("attachmentLocalCheck"), upload: t("attachmentUpload"),
   };
-  const statuses = { uploaded: "Uploaded", already_imported: "Already imported", failed: "Failed" };
+  const statuses = { uploaded: t("attachmentUploaded"), already_imported: t("attachmentReused"), failed: t("publicationFailure") };
   async function retry(source: string, sourceId: string, form: HTMLFormElement) {
     const fields = new FormData(form);
     const file = fields.get("file");
-    if (!(file instanceof File) || file.size === 0) { setError("Choose the reviewed source file."); return; }
+    if (!(file instanceof File) || file.size === 0) { setError(t("chooseReviewedAttachment")); return; }
     const extension = wordpressAttachmentExtension(file.name);
-    if (!extension) { setError("Choose a file with a supported extension."); return; }
+    if (!extension) { setError(t("missingAttachmentExtension")); return; }
     const prefix = `wxr-${source}-${sourceId}.`;
     setBusy(true);
     setError("");
@@ -2298,11 +2809,11 @@ function AdminWordPressAttachmentsPage() {
     try {
       const result = await listAdminCollection("media", new URLSearchParams({ q: prefix, page_size: "100" }));
       const matches = result.items.filter(({ original_name }) => original_name.startsWith(prefix));
-      if (Number(result.total_pages) > 1 || matches.length > 1) throw new Error("Multiple media files match this attachment.");
+      if (Number(result.total_pages) > 1 || matches.length > 1) throw new Error(t("attachmentMatchesAmbiguous"));
       if (matches.length === 0) {
         stage = "local_file";
         if (file.size > uploadLimit) {
-          throw new Error(`This file is ${file.size.toLocaleString()} bytes. Choose a file of ${uploadLimitMiB} MiB or less.`);
+          throw new Error(t("attachmentTooLarge", { size: file.size.toLocaleString(), limit: uploadLimitMiB }));
         }
         stage = "upload";
         const upload = new FormData();
@@ -2323,7 +2834,7 @@ function AdminWordPressAttachmentsPage() {
         setBusy(false);
         return;
       }
-      setError(errorMessage(reason, "Unable to retry the attachment."));
+      setError(errorMessage(reason, t("attachmentRetryFailed")));
     }
 
     try {
@@ -2332,46 +2843,58 @@ function AdminWordPressAttachmentsPage() {
       });
       if (outcome !== "failed") {
         form.reset();
-        setNotice(outcome === "uploaded" ? "Attachment uploaded." : "Existing attachment reused.");
+        setNotice(outcome === "uploaded" ? t("attachmentUploadComplete") : t("attachmentReuseComplete"));
       }
       resource.retry();
     } catch (reason) {
-      setError(errorMessage(reason, "Unable to save the attachment result."));
+      setError(errorMessage(reason, t("attachmentResultSaveFailed")));
     } finally {
       setBusy(false);
     }
   }
 
   return <section className="content-column admin-page">
-    <Link to="/admin/wordpress-imports">← WordPress imports</Link>
-    <h1>Attachment transfers</h1>
+    <ShadcnButton asChild variant="ghost"><Link to="/admin/wordpress-imports">{t("wordpressImports")}</Link></ShadcnButton>
+    <h1>{t("attachmentTransfers")}</h1>
     {importer.data?.enabled === false && <WordPressImporterDisabledNotice />}
-    {importer.error !== null && <ErrorState error={importer.error} fallback="Unable to check the WordPress importer." retry={importer.retry} />}
+    {importer.error !== null && <ErrorState error={importer.error} fallback={t("wordpressImporterCheckFailed")} retry={importer.retry} />}
     <AdminListFilters query={query} apply={applyFilters} filters={[
-      { name: "status", label: "Result", options: [["", "All results"], ["failed", "Failed"], ["uploaded", "Uploaded"], ["already_imported", "Already imported"]] },
-      { name: "failure_stage", label: "Failure stage", options: [["", "All stages"], ...Object.entries(stages)] },
+      { name: "status", label: t("publicationResult"), options: [["", t("allPublicationResults")], ["failed", t("publicationFailure")], ["uploaded", t("attachmentUploaded")], ["already_imported", t("attachmentReused")]] },
+      { name: "failure_stage", label: t("attachmentStage"), options: [["", t("allAttachmentStages")], ...Object.entries(stages)] },
     ]} />
     {notice && <StatusPanel label={notice} />}
     {error && <StatusPanel label={error} tone="error" />}
-    {resource.loading && <StatusPanel label="Loading attachment transfers…" busy />}
-    {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load attachment transfers." retry={resource.retry} />}
-    {resource.data?.items.length === 0 && <StatusPanel label="No matching attachment transfers." />}
-    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table">
-      <TableHeader><TableRow><TableHead scope="col">Source</TableHead><TableHead scope="col">Attachment ID</TableHead><TableHead scope="col">Latest result</TableHead><TableHead scope="col">Failure stage</TableHead><TableHead scope="col">Updated (UTC)</TableHead><TableHead scope="col">Actions</TableHead></TableRow></TableHeader>
+    {resource.loading && <StatusPanel label={t("loading")} busy />}
+    {resource.error !== null && <ErrorState error={resource.error} fallback={t("attachmentTransfersLoadFailed")} retry={resource.retry} />}
+    {resource.data?.items.length === 0 && <StatusPanel label={t("noAttachmentTransfers")} />}
+    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table compact-admin-table wordpress-transfers-table">
+      <TableCaption className="sr-only">{t("attachmentTransfers")}</TableCaption>
+      <TableHeader><TableRow><TableHead className="compact-admin-metadata-column" scope="col">Source</TableHead><TableHead scope="col">{t("attachmentId")}</TableHead><TableHead className="compact-admin-metadata-column" scope="col">{t("attachmentLatestResult")}</TableHead><TableHead className="compact-admin-metadata-column" scope="col">{t("attachmentStage")}</TableHead><TableHead className="compact-admin-metadata-column" scope="col">{t("activityTime")}</TableHead><TableHead scope="col">{t("actions")}</TableHead></TableRow></TableHeader>
       <TableBody>{resource.data.items.map((item) => <TableRow key={JSON.stringify([item.source, item.source_id])}>
-        <TableCell>{item.source}</TableCell><TableCell>{item.source_id}</TableCell><TableCell>{statuses[item.status]}</TableCell>
-        <TableCell>{stages[item.failure_stage] ?? "—"}</TableCell><TableCell>{item.updated_at}</TableCell>
+        <TableCell className="compact-admin-metadata-column">{item.source}</TableCell>
+        <TableCell><span>{item.source_id}</span>
+          <div className="compact-admin-inline-metadata">
+            <small>{item.source}</small><small>{statuses[item.status]}</small>
+            {stages[item.failure_stage] && <small>{stages[item.failure_stage]}</small>}
+            <small>{item.updated_at} UTC</small>
+          </div>
+        </TableCell>
+        <TableCell className="compact-admin-metadata-column">{statuses[item.status]}</TableCell>
+        <TableCell className="compact-admin-metadata-column">{stages[item.failure_stage] ?? "—"}</TableCell>
+        <TableCell className="compact-admin-metadata-column">{item.updated_at}</TableCell>
         <TableCell>{canRetryWordPressAttachment(importerEnabled, item.status, item.failure_stage) &&
-          <Collapsible><CollapsibleTrigger>Retry with file</CollapsibleTrigger><CollapsibleContent forceMount>
-            <form aria-label={`Retry attachment ${item.source_id}`} onSubmit={(event) => {
+          <Collapsible><CollapsibleTrigger asChild>
+            <ShadcnButton type="button" variant="outline" disabled={busy}>{t("retryWithFile")}</ShadcnButton>
+          </CollapsibleTrigger><CollapsibleContent forceMount>
+            <form aria-label={t("retryAttachmentId", { id: item.source_id })} onSubmit={(event) => {
               event.preventDefault();
               if (!busy) void retry(item.source, item.source_id, event.currentTarget);
             }}>
               <FieldSet className="editor-fields" disabled={busy}>
-                <Label>Reviewed file (up to {uploadLimitMiB} MiB) <Input type="file" name="file" required /></Label>
-                <Label>Alt text <Input name="alt_text" /></Label>
-                <Label>Caption <Textarea name="caption" maxLength={500} rows={2} /></Label>
-                <ShadcnButton type="submit">Retry attachment</ShadcnButton>
+                <Label>{t("reviewedAttachmentFile", { limit: uploadLimitMiB })} <Input type="file" name="file" accept={wordpressAttachmentAccept} required /></Label>
+                <Label>{t("mediaAltText")} <Input name="alt_text" /></Label>
+                <Label>{t("mediaCaption")} <Textarea name="caption" maxLength={500} rows={2} /></Label>
+                <ShadcnButton type="submit">{t("retryAttachment")}</ShadcnButton>
               </FieldSet>
             </form>
           </CollapsibleContent></Collapsible>}
@@ -2389,6 +2912,7 @@ function AdminOssCleanupRoute() {
 }
 
 function AdminOssCleanupPage() {
+  const { t } = useTranslation();
   const { resource, query, pageHref, applyFilters } = useAdminList("oss-cleanup");
   useDocumentTitle("OSS cleanup");
   const [running, setRunning] = useState(false);
@@ -2418,7 +2942,7 @@ function AdminOssCleanupPage() {
     }
   }
   return <section className="content-column admin-page">
-    <Link to="/admin/plugins">← Plugins</Link>
+    <ShadcnButton asChild variant="ghost"><Link to="/admin/plugins">← {t("plugins")}</Link></ShadcnButton>
     <h1>OSS cleanup</h1>
     <AdminListFilters query={query} apply={applyFilters} filters={[
       { name: "status", label: "Status", options: [["", "All objects"], ["queued", "Queued for deletion"], ["expired", "Expired upload reservation"], ["failed", "Has recorded failure"]] },
@@ -2426,23 +2950,31 @@ function AdminOssCleanupPage() {
     ]} />
     <p>Run cleanup now processes one batch from the full queue.</p>
     <div className="admin-actions">
-      <ShadcnButton type="button" onClick={resource.retry} disabled={resource.loading || running}>Refresh queue</ShadcnButton>
       <ShadcnButton type="button" onClick={() => void runCleanup()} disabled={resource.loading || running || !resource.data}>
-        {running ? "Running cleanup…" : "Run cleanup now"}
+        {t(running ? "runningCleanup" : "runCleanup")}
       </ShadcnButton>
+      <ShadcnButton type="button" variant="outline" onClick={resource.retry} disabled={resource.loading || running}>{t("refreshQueue")}</ShadcnButton>
     </div>
     {notice && <StatusPanel label={notice} />}
     {failure && <StatusPanel label={failure} tone="error" />}
     {resource.loading && <StatusPanel label="Loading cleanup queue…" busy />}
     {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load the cleanup queue." retry={resource.retry} />}
     {resource.data?.items.length === 0 && <StatusPanel label="No objects awaiting cleanup." />}
-    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table">
-      <TableHeader><TableRow><TableHead scope="col">Object key</TableHead><TableHead scope="col">Status</TableHead><TableHead scope="col">Reservation expired (UTC)</TableHead><TableHead scope="col">Last failure (UTC)</TableHead><TableHead scope="col">Actions</TableHead></TableRow></TableHeader>
+    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table compact-admin-table">
+      <TableCaption className="sr-only">OSS cleanup queue</TableCaption>
+      <TableHeader><TableRow><TableHead scope="col">Object key</TableHead><TableHead scope="col">Status</TableHead><TableHead className="compact-admin-metadata-column" scope="col">Reservation expired (UTC)</TableHead><TableHead className="compact-admin-metadata-column" scope="col">Last failure (UTC)</TableHead><TableHead scope="col">Actions</TableHead></TableRow></TableHeader>
       <TableBody>{resource.data.items.map((item) => <TableRow key={item.object_key}>
-        <TableCell>{item.object_key}</TableCell><TableCell>{item.state === "queued" ? "Queued for deletion" : "Expired upload reservation"}</TableCell>
-        <TableCell>{item.expired_at || "—"}</TableCell><TableCell>{item.failed_at || "—"}</TableCell>
-        <TableCell><ShadcnButton type="button" disabled={running} aria-label={`${item.failed_at ? "Retry cleanup for" : "Clean up"} ${item.object_key}`}
-          onClick={() => void runCleanup(item.object_key)}>{item.failed_at ? "Retry" : "Clean up"}</ShadcnButton></TableCell>
+        <TableCell>{item.object_key}
+          <div className="compact-admin-inline-metadata">
+            {item.expired_at && <small>Expired {item.expired_at} UTC</small>}
+            {item.failed_at && <small>Failed {item.failed_at} UTC</small>}
+          </div>
+        </TableCell>
+        <TableCell>{item.state === "queued" ? "Queued for deletion" : "Expired upload reservation"}</TableCell>
+        <TableCell className="compact-admin-metadata-column">{item.expired_at || "—"}</TableCell>
+        <TableCell className="compact-admin-metadata-column">{item.failed_at || "—"}</TableCell>
+        <TableCell><ShadcnButton type="button" disabled={running} aria-label={t(item.failed_at ? "retryCleanupObject" : "cleanUpObject", { name: item.object_key })}
+          onClick={() => void runCleanup(item.object_key)}>{t(item.failed_at ? "retryAction" : "cleanUp")}</ShadcnButton></TableCell>
       </TableRow>)}</TableBody>
     </Table></div>}
     {resource.data && <AdminListPager data={resource.data} createHref={pageHref} />}
@@ -2450,6 +2982,7 @@ function AdminOssCleanupPage() {
 }
 
 function AdminMediaUploadHistoryPage() {
+  const { t } = useTranslation();
   const { user } = useAuth();
   const { state, search } = useLocation();
   const mediaListSearch = typeof state?.mediaListSearch === "string" ? state.mediaListSearch : "";
@@ -2459,7 +2992,7 @@ function AdminMediaUploadHistoryPage() {
     ["metadata_failed", "Metadata write failed"], ["confirmation_failed", "Upload could not be confirmed"]] as const;
   const labels = new Map<string, string>(outcomes);
   return <section className="content-column admin-page">
-    <Link to={{ pathname: "/admin/media", search: mediaListSearch }}>← Media library</Link>
+    <Link to={{ pathname: "/admin/media", search: mediaListSearch }}>← {t("mediaLibrary")}</Link>
     <h1>Media upload history</h1>
     <AdminListFilters query={query} apply={applyFilters} dateField="recorded" filters={[
       { name: "status", label: "Outcome", options: [["", "All outcomes"], ["needs_review", "Needs review"], ...outcomes] },
@@ -2470,16 +3003,24 @@ function AdminMediaUploadHistoryPage() {
     {resource.loading && <StatusPanel label="Loading upload history…" busy />}
     {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load upload history." retry={resource.retry} />}
     {resource.data?.items.length === 0 && <StatusPanel label="No matching upload attempts." />}
-    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table">
-      <TableHeader><TableRow><TableHead scope="col">File</TableHead><TableHead scope="col">Provider</TableHead><TableHead scope="col">Outcome</TableHead><TableHead scope="col">Media ID</TableHead><TableHead scope="col">Time (UTC)</TableHead></TableRow></TableHeader>
+    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table compact-admin-table">
+      <TableCaption className="sr-only">Recorded media uploads</TableCaption>
+      <TableHeader><TableRow><TableHead scope="col">File</TableHead><TableHead className="compact-admin-metadata-column" scope="col">Provider</TableHead><TableHead scope="col">Outcome</TableHead><TableHead scope="col">Media ID</TableHead><TableHead className="compact-admin-metadata-column" scope="col">Time (UTC)</TableHead></TableRow></TableHeader>
       <TableBody>{resource.data.items.map((item) => <TableRow key={item.id}>
-        <TableCell>{item.original_name}</TableCell><TableCell>{item.provider === "oss" ? "Alibaba Cloud OSS" : "Local filesystem"}</TableCell>
+        <TableCell>
+          <strong>{item.original_name}</strong>
+          <div className="compact-admin-inline-metadata">
+            <small>{item.provider === "oss" ? "Alibaba Cloud OSS" : "Local filesystem"}</small>
+            <small>{item.created_at} UTC</small>
+          </div>
+        </TableCell>
+        <TableCell className="compact-admin-metadata-column">{item.provider === "oss" ? "Alibaba Cloud OSS" : "Local filesystem"}</TableCell>
         <TableCell>{labels.get(item.outcome)}
-          {user?.role === "admin" && item.outcome === "storage_failed" && <small><Link to="/admin/plugins">Storage settings</Link></small>}
+          {user?.role === "admin" && item.outcome === "storage_failed" && <small><Link to="/admin/plugins">{t("storageSettings")}</Link></small>}
           {item.media_id === "0" && (item.outcome === "metadata_failed" || item.outcome === "confirmation_failed") &&
             <small><Link to={{ pathname: "/admin/media", search: new URLSearchParams({ q: item.original_name }).toString() }}
-              state={{ uploadHistorySearch: search, mediaListSearch }}>Find file in media library</Link></small>}
-        </TableCell><TableCell>{item.media_id === "0" ? "—" : <Link to={{ pathname: "/admin/media", search: mediaListSearch, hash: `#media-${item.media_id}` }}>{item.media_id}</Link>}</TableCell><TableCell>{item.created_at}</TableCell>
+              state={{ uploadHistorySearch: search, mediaListSearch }}>{t("findMediaFile")}</Link></small>}
+        </TableCell><TableCell>{item.media_id === "0" ? "—" : <Link to={{ pathname: "/admin/media", search: mediaListSearch, hash: `#media-${item.media_id}` }}>{item.media_id}</Link>}</TableCell><TableCell className="compact-admin-metadata-column">{item.created_at}</TableCell>
       </TableRow>)}</TableBody>
     </Table></div>}
     {resource.data && <AdminListPager data={resource.data} createHref={pageHref} />}
@@ -2487,46 +3028,51 @@ function AdminMediaUploadHistoryPage() {
 }
 
 function AdminPublicationRunsPage() {
+  const { t } = useTranslation();
   const { resource, query, pageHref, applyFilters } = useAdminList("publication-runs");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  useDocumentTitle("Publication runs");
+  const [publishedCount, setPublishedCount] = useState<number | null>(null);
+  useDocumentTitle(t("publicationRuns"));
 
   async function retryPublication() {
     setBusy(true);
     setError("");
-    setNotice("");
+    setPublishedCount(null);
     try {
       const result = await retryAdminPublication();
       if (result.status === "error") setError(result.message);
-      else setNotice(result.published_count === 0 ? "No scheduled posts are due." : `Published ${result.published_count} scheduled posts.`);
+      else setPublishedCount(result.published_count);
       resource.retry();
     } catch (reason) {
-      setError(errorMessage(reason, "Unable to run scheduled publication."));
+      setError(errorMessage(reason, t("runPublicationFailed")));
     } finally {
       setBusy(false);
     }
   }
 
   return <section className="content-column admin-page">
-    <div className="admin-heading">
-      <h1>Publication runs</h1>
-      <ShadcnButton type="button" disabled={busy} onClick={() => void retryPublication()}>{busy ? "Checking…" : "Run due publication"}</ShadcnButton>
+    <div className="admin-heading publication-runs-heading">
+      <h1>{t("publicationRuns")}</h1>
+      <ShadcnButton type="button" disabled={busy} onClick={() => void retryPublication()}>{busy ? t("checkingPublication") : t("runDuePublication")}</ShadcnButton>
     </div>
     <AdminListFilters query={query} apply={applyFilters} dateField="recorded" filters={[
-      { name: "status", label: "Result", options: [["", "All results"], ["ok", "Succeeded"], ["error", "Failed"]] },
-      { name: "sort", label: "Sort", options: [["", "Newest first"], ["oldest", "Oldest first"]] },
+      { name: "status", label: t("publicationResult"), options: [["", t("allPublicationResults")], ["ok", t("publicationSuccess")], ["error", t("publicationFailure")]] },
+      { name: "sort", label: t("sortBy"), options: [["", t("newestRun")], ["oldest", t("oldestRun")]] },
     ]} />
-    {notice && <StatusPanel label={notice} />}
+    {publishedCount !== null && <StatusPanel label={publishedCount === 0 ? t("noDuePublication") : t("publishedScheduledCount", { number: publishedCount })} />}
     {error && <StatusPanel label={error} tone="error" />}
-    {resource.loading && <StatusPanel label="Loading publication runs…" busy />}
-    {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load publication runs." retry={resource.retry} />}
-    {resource.data?.items.length === 0 && <StatusPanel label="No publication runs found." />}
-    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table">
-      <TableHeader><TableRow><TableHead scope="col">Time (UTC)</TableHead><TableHead scope="col">Result</TableHead><TableHead scope="col">Published</TableHead><TableHead scope="col">Details</TableHead></TableRow></TableHeader>
+    {resource.loading && <StatusPanel label={t("loading")} busy />}
+    {resource.error !== null && <ErrorState error={resource.error} fallback={t("loadPublicationRunsFailed")} retry={resource.retry} />}
+    {resource.data?.items.length === 0 && <StatusPanel label={t("noPublicationRuns")} />}
+    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table compact-admin-table">
+      <TableCaption className="sr-only">{t("recordedPublicationRuns")}</TableCaption>
+      <TableHeader><TableRow><TableHead className="compact-admin-metadata-column" scope="col">{t("activityTime")}</TableHead><TableHead scope="col">{t("publicationResult")}</TableHead><TableHead scope="col">{t("publishedPostColumn")}</TableHead><TableHead scope="col">{t("publicationRunDetails")}</TableHead></TableRow></TableHeader>
       <TableBody>{resource.data.items.map((run) => <TableRow key={run.id}>
-        <TableCell>{run.created_at}</TableCell><TableCell>{run.status === "ok" ? "Succeeded" : "Failed"}</TableCell><TableCell>{run.published_count}</TableCell><TableCell>{run.message}</TableCell>
+        <TableCell className="compact-admin-metadata-column">{run.created_at}</TableCell>
+        <TableCell>{run.status === "ok" ? t("publicationSuccess") : t("publicationFailure")}
+          <div className="compact-admin-inline-metadata"><small>{run.created_at} UTC</small></div>
+        </TableCell><TableCell>{run.published_count}</TableCell><TableCell>{run.status === "ok" && Number(run.published_count) === 0 ? t("noDuePublication") : run.message}</TableCell>
       </TableRow>)}</TableBody>
     </Table></div>}
     {resource.data && <AdminListPager data={resource.data} createHref={pageHref} />}
@@ -2534,24 +3080,35 @@ function AdminPublicationRunsPage() {
 }
 
 function AdminActivityPage() {
-  useDocumentTitle("Publication activity");
+  const { t } = useTranslation();
+  useDocumentTitle(t("publicationActivity"));
   const { resource, query, pageHref, applyFilters } = useAdminList("activity");
-  return <section className="admin-section">
-    <h1>Publication activity</h1>
+  const statusLabel = (value: string) => {
+    const key = postStatuses.find(([status]) => status === value)?.[1];
+    return key ? t(key) : value;
+  };
+  return <section className="content-column admin-page">
+    <h1>{t("publicationActivity")}</h1>
     <AdminListFilters query={query} apply={applyFilters} dateField="recorded" filters={[
-      { name: "kind", label: "Content type", options: [["", "All content"], ["post", "Posts"], ["page", "Pages"]] },
-      { name: "status", label: "Resulting status", options: [["", "All statuses"], ["draft", "Draft"], ["scheduled", "Scheduled"], ["published", "Published"], ["archived", "Archived"]] },
+      { name: "kind", label: t("contentType"), options: [["", t("allContent")], ["post", t("articles")], ["page", t("pages")]] },
+      { name: "status", label: t("resultingStatus"), options: [["", t("allStatuses")], ...postStatuses.filter(([value]) => value !== "" && value !== "trash").map(([value, key]) => [value, t(key)] as const)] },
     ]} />
-    {resource.loading && <StatusPanel label="Loading activity…" busy />}
-    {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load activity." retry={resource.retry} />}
-    {resource.data?.items.length === 0 && <StatusPanel label="No matching activity." />}
-    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table">
-      <TableCaption className="sr-only">Recorded publication status changes</TableCaption>
-      <TableHeader><TableRow><TableHead scope="col">Content</TableHead><TableHead scope="col">Previous status</TableHead><TableHead scope="col">Status</TableHead><TableHead scope="col">Account</TableHead><TableHead scope="col">Time (UTC)</TableHead></TableRow></TableHeader>
+    {resource.loading && <StatusPanel label={t("loading")} busy />}
+    {resource.error !== null && <ErrorState error={resource.error} fallback={t("activityLoadFailed")} retry={resource.retry} />}
+    {resource.data?.items.length === 0 && <StatusPanel label={t("noMatchingActivity")} />}
+    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table compact-admin-table">
+      <TableCaption className="sr-only">{t("publicationStatusChanges")}</TableCaption>
+      <TableHeader><TableRow><TableHead scope="col">{t("activityContent")}</TableHead><TableHead className="compact-admin-metadata-column" scope="col">{t("previousStatus")}</TableHead><TableHead className="compact-admin-metadata-column" scope="col">{t("status")}</TableHead><TableHead className="compact-admin-metadata-column" scope="col">{t("activityAccount")}</TableHead><TableHead className="compact-admin-metadata-column" scope="col">{t("activityTime")}</TableHead></TableRow></TableHeader>
       <TableBody>{resource.data.items.map((item) => <TableRow key={`${item.kind}:${item.revision_id}`}>
-        <TableCell><strong>{item.title}</strong><small>{item.kind} #{item.content_id}</small></TableCell>
-        <TableCell>{item.previous_status || "—"}</TableCell><TableCell>{item.status}</TableCell>
-        <TableCell>{item.actor}</TableCell><TableCell>{item.created_at}</TableCell>
+        <TableCell><strong>{item.title}</strong><small>{t(item.kind === "page" ? "pages" : "articles")} #{item.content_id}</small>
+          <div className="compact-admin-inline-metadata">
+            <small>{item.previous_status ? `${statusLabel(item.previous_status)} → ${statusLabel(item.status)}` : statusLabel(item.status)}</small>
+            <small>{item.actor}</small><small>{item.created_at} UTC</small>
+          </div>
+        </TableCell>
+        <TableCell className="compact-admin-metadata-column">{statusLabel(item.previous_status) || "—"}</TableCell>
+        <TableCell className="compact-admin-metadata-column">{statusLabel(item.status)}</TableCell>
+        <TableCell className="compact-admin-metadata-column">{item.actor}</TableCell><TableCell className="compact-admin-metadata-column">{item.created_at}</TableCell>
       </TableRow>)}</TableBody>
     </Table></div>}
     {resource.data && <AdminListPager data={resource.data} createHref={pageHref} />}
@@ -2566,6 +3123,7 @@ function AdminSettingsRoute() {
 }
 
 function HomePagePicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [search, setSearch] = useState({ q: "", page: 1 });
@@ -2576,10 +3134,10 @@ function HomePagePicker({ value, onChange }: { value: string; onChange: (id: str
   return <FieldSet>
     <FieldLegend>Homepage</FieldLegend>
     <p>{value === "0" ? "Latest articles" : selected?.title ?? (current.loading ? "Loading selected page…" : "Selected page unavailable")}</p>
-    {selected?.status === "published" && selected.is_private !== "1" && <Link to={`/pages/${encodeURIComponent(selected.slug)}`} target="_blank" rel="noreferrer">Preview selected page</Link>}
+    {selected?.status === "published" && selected.is_private !== "1" && <Link to={`/pages/${encodeURIComponent(selected.slug)}`} target="_blank" rel="noreferrer">{t("previewSelectedPage")}</Link>}
     <div className="admin-actions">
-      <ShadcnButton type="button" className="secondary-button" aria-expanded={open} onClick={() => setOpen(!open)}>Choose published page</ShadcnButton>
-      {value !== "0" && <ShadcnButton type="button" className="secondary-button" onClick={() => { onChange("0"); setOpen(false); }}>Use latest articles</ShadcnButton>}
+      <ShadcnButton type="button" variant="outline" className="secondary-button" aria-expanded={open} onClick={() => setOpen(!open)}>{t("choosePublishedPage")}</ShadcnButton>
+      {value !== "0" && <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={() => { onChange("0"); setOpen(false); }}>{t("useLatestArticles")}</ShadcnButton>}
     </div>
     {open && <section aria-label="Published pages">
       <div className="cms-filters">
@@ -2589,18 +3147,18 @@ function HomePagePicker({ value, onChange }: { value: string; onChange: (id: str
             setSearch({ q: input.trim(), page: 1 });
           }
         }} /></Label>
-        <ShadcnButton type="button" onClick={() => setSearch({ q: input.trim(), page: 1 })}>Search pages</ShadcnButton>
+        <ShadcnButton type="button" onClick={() => setSearch({ q: input.trim(), page: 1 })}>{t("searchPages")}</ShadcnButton>
       </div>
       {list.loading && <StatusPanel label="Loading published pages…" busy />}
       {list.error !== null && <ErrorState error={list.error} fallback="Unable to load published pages." retry={list.retry} />}
       {list.data?.items.length === 0 && <p>No matching published pages.</p>}
       {list.data && <>
         <ul>{list.data.items.map((page) => <li key={page.id}>
-          <ShadcnButton type="button" className="secondary-button" onClick={() => { onChange(page.id); setOpen(false); }}>{page.title}</ShadcnButton>
+          <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={() => { onChange(page.id); setOpen(false); }}>{page.title}</ShadcnButton>
         </li>)}</ul>
         {Number(list.data.total_pages) > 1 && <div className="admin-actions">
-          <ShadcnButton type="button" disabled={Number(list.data.page) <= 1} onClick={() => setSearch({ ...search, page: Number(list.data?.page) - 1 })}>Previous pages</ShadcnButton>
-          <ShadcnButton type="button" disabled={Number(list.data.page) >= Number(list.data.total_pages)} onClick={() => setSearch({ ...search, page: Number(list.data?.page) + 1 })}>Next pages</ShadcnButton>
+          <ShadcnButton type="button" disabled={Number(list.data.page) <= 1} onClick={() => setSearch({ ...search, page: Number(list.data?.page) - 1 })}>{t("previousPublishedPages")}</ShadcnButton>
+          <ShadcnButton type="button" disabled={Number(list.data.page) >= Number(list.data.total_pages)} onClick={() => setSearch({ ...search, page: Number(list.data?.page) + 1 })}>{t("nextPublishedPages")}</ShadcnButton>
         </div>}
       </>}
     </section>}
@@ -2608,6 +3166,7 @@ function HomePagePicker({ value, onChange }: { value: string; onChange: (id: str
 }
 
 function SettingsArticlePreview({ limit, tagline }: { limit: number; tagline: string }) {
+  const { t } = useTranslation();
   const [requestedPage, setRequestedPage] = useState(1);
   const posts = useResource(() => listPosts(requestedPage, limit), String(requestedPage));
   const currentPage = Number(posts.data?.page ?? requestedPage);
@@ -2624,14 +3183,15 @@ function SettingsArticlePreview({ limit, tagline }: { limit: number; tagline: st
     {posts.data?.items.length === 0 && <p>No posts yet.</p>}
     <div className="post-list">{posts.data?.items.map((post) => <PostCard key={post.id} post={post} preview />)}</div>
     {totalPages > 1 && <nav className="pagination" aria-label="Homepage preview pagination">
-      <ShadcnButton type="button" disabled={posts.loading || currentPage <= 1} onClick={() => setRequestedPage(currentPage - 1)}>Previous preview page</ShadcnButton>
+      <ShadcnButton type="button" disabled={posts.loading || currentPage <= 1} onClick={() => setRequestedPage(currentPage - 1)}>{t("previousPage")}</ShadcnButton>
       <span>Page {currentPage} of {totalPages}</span>
-      <ShadcnButton type="button" disabled={posts.loading || currentPage >= totalPages} onClick={() => setRequestedPage(currentPage + 1)}>Next preview page</ShadcnButton>
+      <ShadcnButton type="button" disabled={posts.loading || currentPage >= totalPages} onClick={() => setRequestedPage(currentPage + 1)}>{t("nextPage")}</ShadcnButton>
     </nav>}
   </div>;
 }
 
 function SettingsPreview({ settings }: { settings: Record<string, string> }) {
+  const { t } = useTranslation();
   const homeId = settings.home_page_id || "0";
   const logoId = settings.site_logo_media_id || "0";
   const iconId = settings.site_favicon_media_id || "0";
@@ -2685,7 +3245,7 @@ function SettingsPreview({ settings }: { settings: Record<string, string> }) {
     return <img src={styledMediaImage(media.storage_path, "thumb")} alt={media.alt_text} width={size} height={size} />;
   }
 
-  return <section className={`settings-preview${settings.public_theme === "classic" ? " classic-theme" : ""}`} aria-label="Unpublished homepage preview">
+  return <section className={`settings-preview${settings.public_theme === "classic" ? " classic-theme" : ""}`} aria-label={t("settingsPreview")}>
     <header className="site-header">
       <strong className="brand">{brandImage(logo.data?.media, 32)} {settings.site_title || "VJ Blog"}</strong>
       {icon.data && <span>Site icon {brandImage(icon.data.media, 20)}</span>}
@@ -2716,6 +3276,7 @@ function SettingsPreview({ settings }: { settings: Record<string, string> }) {
 }
 
 function NavigationDestinationPicker({ select }: { select: (href: string, label: string) => void }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [collection, setCollection] = useState<"categories" | "tags" | "posts" | "pages">("categories");
   const [input, setInput] = useState("");
@@ -2732,7 +3293,7 @@ function NavigationDestinationPicker({ select }: { select: (href: string, label:
   function find() { setSearch({ q: input.trim(), page: 1 }); }
 
   return <Collapsible open={open} onOpenChange={setOpen}>
-    <CollapsibleTrigger>Choose site content</CollapsibleTrigger><CollapsibleContent forceMount>
+    <DisclosureButton>{t("chooseSiteContent")}</DisclosureButton><CollapsibleContent forceMount>
     <div className="editor-fields">
       <Label>Destination type <NativeSelect value={collection} onChange={(event) => {
         setCollection(event.target.value as typeof collection);
@@ -2742,19 +3303,19 @@ function NavigationDestinationPicker({ select }: { select: (href: string, label:
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); find(); }
         }} /></Label>
-      <ShadcnButton type="button" className="secondary-button" onClick={find}>Find destinations</ShadcnButton>
+      <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={find}>{t("findDestinations")}</ShadcnButton>
       {resource.loading && <StatusPanel label="Loading destinations…" busy />}
       {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load destinations." retry={resource.retry} />}
       {resource.data?.items.length === 0 && <p>No matching destinations.</p>}
       {resource.data && <ul>{resource.data.items.map((item) => {
         const name = "name" in item ? item.name : item.title;
-        return <li key={item.id}><ShadcnButton type="button" className="secondary-button" disabled={!/^(?:[a-zA-Z0-9_-]|[^\x00-\x7F])+$/.test(item.slug)}
+        return <li key={item.id}><ShadcnButton type="button" variant="outline" className="secondary-button" disabled={!/^(?:[a-zA-Z0-9_-]|[^\x00-\x7F])+$/.test(item.slug)}
           onClick={() => { select(`/${collection}/${encodeURIComponent(item.slug)}`, name); setOpen(false); }}>{name}</ShadcnButton></li>;
       })}</ul>}
       {resource.data && total > 1 && <nav className="pagination" aria-label="Destination term results">
-        <ShadcnButton type="button" disabled={page <= 1} onClick={() => setSearch({ ...search, page: page - 1 })}>Previous terms</ShadcnButton>
+        <ShadcnButton type="button" disabled={page <= 1} onClick={() => setSearch({ ...search, page: page - 1 })}>{t("previousPage")}</ShadcnButton>
         <span>Page {page} of {total}</span>
-        <ShadcnButton type="button" disabled={page >= total} onClick={() => setSearch({ ...search, page: page + 1 })}>Next terms</ShadcnButton>
+        <ShadcnButton type="button" disabled={page >= total} onClick={() => setSearch({ ...search, page: page + 1 })}>{t("nextPage")}</ShadcnButton>
       </nav>}
     </div>
   </CollapsibleContent></Collapsible>;
@@ -2764,6 +3325,7 @@ type WordPressMenuLink = { menus: string[]; sourceId: string; parentId: string; 
 type WordPressMenuReview = { menus: string[]; label: string; reason: string };
 
 function WordPressMenuDraft({ links, append }: { links: NavigationLink[]; append: (links: NavigationLink[]) => void }) {
+  const { t } = useTranslation();
   const [candidates, setCandidates] = useState<WordPressMenuLink[]>([]);
   const [unavailable, setUnavailable] = useState<WordPressMenuReview[]>([]);
   const [menu, setMenu] = useState("");
@@ -2849,7 +3411,7 @@ function WordPressMenuDraft({ links, append }: { links: NavigationLink[]; append
   }
 
   return <Collapsible>
-    <CollapsibleTrigger>Import links from a WordPress migration report</CollapsibleTrigger><CollapsibleContent forceMount>
+    <DisclosureButton>{t("importWordPressMenu")}</DisclosureButton><CollapsibleContent forceMount>
     <Label>Migration report <Input type="file" accept=".json,application/json" onChange={(event) => {
       const file = event.currentTarget.files?.[0];
       if (file) void readReport(file);
@@ -2866,12 +3428,12 @@ function WordPressMenuDraft({ links, append }: { links: NavigationLink[]; append
       {navigation.loading && <StatusPanel label="Checking published parent pages…" busy />}
       {navigation.error !== null && <ErrorState error={navigation.error} retry={navigation.retry} fallback="Unable to check published parent pages." />}
       {needsReview.length > 0 && <Collapsible>
-        <CollapsibleTrigger>{needsReview.length} nested links need review</CollapsibleTrigger><CollapsibleContent forceMount>
+        <DisclosureButton>{t("reviewNestedLinks", { number: needsReview.length })}</DisclosureButton><CollapsibleContent forceMount>
         <p>These links need a parent page in the top level of the public navigation.</p>
         <ul>{needsReview.map(({ sourceId, link }, index) => <li key={`${sourceId}:${index}`}>{link.label} · {link.href}</li>)}</ul>
       </CollapsibleContent></Collapsible>}
       {reviewOnly.length > 0 && <Collapsible>
-        <CollapsibleTrigger>{reviewOnly.length} other items need review</CollapsibleTrigger><CollapsibleContent forceMount>
+        <DisclosureButton>{t("reviewOtherLinks", { number: reviewOnly.length })}</DisclosureButton><CollapsibleContent forceMount>
         <ul>{reviewOnly.map(({ label, reason }, index) => <li key={index}>{label} · {reason}</li>)}</ul>
       </CollapsibleContent></Collapsible>}
       {available.length > 0 && <FieldSet>
@@ -2887,12 +3449,13 @@ function WordPressMenuDraft({ links, append }: { links: NavigationLink[]; append
       </FieldSet>}
       <p>{additions.length} links selected. {20 - links.length} spaces available.</p>
       <ShadcnButton type="button" disabled={navigation.loading || navigation.error !== null || !additions.length || links.length + additions.length > 20}
-        onClick={() => append([...links, ...additions])}>Add links to draft</ShadcnButton>
+        onClick={() => append([...links, ...additions])}>{t("addLinksToDraft")}</ShadcnButton>
     </>}
   </CollapsibleContent></Collapsible>;
 }
 
-function NavigationLinkFields({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+function NavigationLinkFields({ value, onChange, disabled }: { value: string; onChange: (value: string) => void; disabled: boolean }) {
+  const { t } = useTranslation();
   const links: NavigationLink[] = JSON.parse(value || "[]");
   const orderedLinks = links.map((link, index) => ({ link, index }))
     .sort((left, right) => compareNavigationOrder(left.link, right.link));
@@ -2906,7 +3469,7 @@ function NavigationLinkFields({ value, onChange }: { value: string; onChange: (v
     next[target] = { ...links[index], order: links[target].order };
     setLinks(next);
   }
-  return <FieldSet>
+  return <FieldSet className="settings-navigation-fields" disabled={disabled}>
     <FieldLegend>Navigation links</FieldLegend>
     <WordPressMenuDraft links={links} append={setLinks} />
     <p>Lower order numbers appear first. Leave the order blank to place a link after page links.</p>
@@ -2926,18 +3489,19 @@ function NavigationLinkFields({ value, onChange }: { value: string; onChange: (v
           <Label>Navigation order <Input type="number" min="0" max="1000000" value={order ?? ""} onChange={(event) => update(index, "order", event.target.value)} /></Label>
           <NavigationParentPicker value={parent_slug ?? ""} onChange={(slug) => update(index, "parent_slug", slug)} />
           <div className="admin-actions">
-            <ShadcnButton type="button" className="secondary-button" disabled={!previous} onClick={() => move(index, previous.index)}>Move up</ShadcnButton>
-            <ShadcnButton type="button" className="secondary-button" disabled={!next} onClick={() => move(index, next.index)}>Move down</ShadcnButton>
-            <ShadcnButton type="button" className="secondary-button" onClick={() => setLinks(links.filter((_, position) => position !== index))}>Remove</ShadcnButton>
+            <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={!previous} onClick={() => move(index, previous.index)}>{t("moveUpAction")}</ShadcnButton>
+            <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={!next} onClick={() => move(index, next.index)}>{t("moveDownAction")}</ShadcnButton>
+            <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={() => setLinks(links.filter((_, position) => position !== index))}>{t("removeTerm")}</ShadcnButton>
           </div>
       </FieldSet>;
     })}
-    <ShadcnButton type="button" className="secondary-button" disabled={links.length >= 20}
-      onClick={() => setLinks([...links, { label: "", href: "" }])}>Add navigation link</ShadcnButton>
+    <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={links.length >= 20}
+      onClick={() => setLinks([...links, { label: "", href: "" }])}>{t("addNavigationLink")}</ShadcnButton>
   </FieldSet>;
 }
 
 function AdminSettingsPage() {
+  const { t, i18n } = useTranslation();
   const auth = useAuth();
   const resource = useResource(getAdminSettings, "admin-settings", auth.status === "signedIn");
   const draftKey = `vjblog.settings-draft.${auth.user?.id ?? ""}`;
@@ -2949,7 +3513,7 @@ function AdminSettingsPage() {
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(false);
-  useDocumentTitle("Admin settings");
+  useDocumentTitle(t("settings"));
   useEffect(() => {
     if (!resource.data) return;
     const latest = resource.data.settings;
@@ -2961,7 +3525,6 @@ function AdminSettingsPage() {
         setPublished(draft.published);
         if (draft.published.settings_revision !== latest.settings_revision) {
           setConflict(true);
-          setError("Settings were published elsewhere. Load the latest settings before publishing.");
         }
         return;
       }
@@ -2996,8 +3559,9 @@ function AdminSettingsPage() {
       setPublished(result.settings);
       setSaved(true);
     } catch (reason) {
-      setConflict(reason instanceof ApiError && reason.code === "settings_conflict");
-      setError(errorMessage(reason, "Unable to save settings."));
+      const hasConflict = reason instanceof ApiError && reason.code === "settings_conflict";
+      setConflict(hasConflict);
+      if (!hasConflict) setError(errorMessage(reason, t("settingsSaveFailed")));
     } finally {
       setBusy(false);
     }
@@ -3009,21 +3573,22 @@ function AdminSettingsPage() {
     setError("");
     try {
       const latest = (await getAdminSettings()).settings;
-      const edits = keepEdits ? Object.entries(form).filter(([key, value]) => value !== published[key]) : [];
-      const labels = new Map([...fields, ...assets, ["home_page_id", "Homepage"], ["navigation_links", "Navigation links"]]);
-      const overlap = edits.filter(([key, value]) => latest[key] !== published[key] && latest[key] !== value)
-        .map(([key]) => labels.get(key) ?? key);
       setPublished(latest);
-      setForm({ ...latest, ...Object.fromEntries(edits) });
       setConflict(false);
       if (keepEdits) {
+        const merged = mergeSettingsDraft(published, form, latest);
+        const labels = new Map([...fields, ...assets, ["home_page_id", "Homepage"], ["navigation_links", "Navigation links"]]);
+        const overlap = merged.overlappingFields.map((key) => labels.get(key) ?? key);
+        setForm(merged.form);
         setPreview(true);
         setRecoveryNotice(overlap.length
-          ? `Review fields edited in both sessions before publishing: ${overlap.join(", ")}.`
-          : "Your edits were applied to the latest published settings. Review the preview before publishing.");
+          ? t("settingsReviewOverlap", { fields: overlap.join(", ") })
+          : t("settingsReviewMerged"));
+      } else {
+        setForm(latest);
       }
     } catch (reason) {
-      setError(errorMessage(reason, "Unable to load the latest published settings."));
+      setError(errorMessage(reason, t("settingsRecoveryFailed")));
     } finally {
       setBusy(false);
     }
@@ -3033,29 +3598,30 @@ function AdminSettingsPage() {
   if (resource.error) return <section className="content-column"><ErrorState error={resource.error} fallback="Unable to load admin settings." retry={resource.retry} /></section>;
 
   const fields: [string, string][] = [
-    ["site_title", "Site title"], ["site_tagline", "Tagline"], ["site_description", "Description"],
-    ["site_footer_text", "Footer"], ["site_about_url", "About URL"], ["site_github_url", "GitHub URL"],
-    ["site_x_url", "X URL"], ["public_theme", "Public theme"], ["public_article_page_size", "Articles per page"],
-    ["public_comment_page_size", "Comment threads per page"],
-    ["default_accepting_comments", "Comments on new posts"],
-    ["author_display_name", "Author name"], ["author_bio", "Author bio"], ["author_website_url", "Author website"],
-    ["author_github_url", "Author GitHub URL"], ["author_x_url", "Author X URL"],
+    ["site_title", t("settingSiteTitle")], ["site_tagline", t("settingTagline")], ["site_description", t("settingDescription")],
+    ["site_footer_text", t("settingFooter")], ["site_about_url", t("settingAboutUrl")], ["site_github_url", t("settingGithubUrl")],
+    ["site_x_url", t("settingXUrl")], ["public_theme", t("settingTheme")], ["public_article_page_size", t("settingArticlePageSize")],
+    ["public_comment_page_size", t("settingCommentPageSize")],
+    ["default_accepting_comments", t("settingDefaultComments")],
+    ["author_display_name", t("settingAuthorName")], ["author_bio", t("settingAuthorBio")], ["author_website_url", t("settingAuthorWebsite")],
+    ["author_github_url", t("settingAuthorGithub")], ["author_x_url", t("settingAuthorX")],
   ];
-  const assets: [string, string][] = [["site_logo_media_id", "Site logo"], ["site_favicon_media_id", "Site icon"], ["author_avatar_media_id", "Author avatar"]];
+  const assets = [["site_logo_media_id", "mediaReferenceSiteLogo"], ["site_favicon_media_id", "mediaReferenceSiteIcon"], ["author_avatar_media_id", "authorAvatar"]] as const;
   return <section className="content-column admin-page">
-    <h1>Settings</h1>
+    <h1>{t("settings")}</h1>
     <form className="admin-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <FieldSet disabled={busy} className="editor-fields">
         {fields.map(([field, label]) => {
           const pageSize = field === "public_article_page_size" || field === "public_comment_page_size";
-          return <Label key={field} htmlFor={`setting-${field}`}>{label}
+          return <Label key={field} htmlFor={`setting-${field}`} className="grid min-w-0 gap-1.5">
+          <span>{label}</span>
           {field === "public_theme"
             ? <NativeSelect id={`setting-${field}`} value={form[field] ?? "default"} onChange={(event) => update(field, event.target.value)}>
-                <NativeSelectOption value="default">Default</NativeSelectOption><NativeSelectOption value="classic">Classic</NativeSelectOption>
+                <NativeSelectOption value="default">{t("settingThemeDefault")}</NativeSelectOption><NativeSelectOption value="classic">{t("settingThemeClassic")}</NativeSelectOption>
               </NativeSelect>
             : field === "default_accepting_comments"
               ? <NativeSelect id={`setting-${field}`} value={form[field] ?? "0"} onChange={(event) => update(field, event.target.value)}>
-                  <NativeSelectOption value="0">Closed</NativeSelectOption><NativeSelectOption value="1">Open</NativeSelectOption>
+                  <NativeSelectOption value="0">{t("settingCommentsClosed")}</NativeSelectOption><NativeSelectOption value="1">{t("settingCommentsOpen")}</NativeSelectOption>
                 </NativeSelect>
               : <Input id={`setting-${field}`} type={pageSize ? "number" : "text"}
                 min={1} max={50} value={form[field] ?? ""} onChange={(event) => update(field, event.target.value)}
@@ -3064,42 +3630,46 @@ function AdminSettingsPage() {
         })}
       </FieldSet>
       <FieldSet disabled={busy}><HomePagePicker value={form.home_page_id || "0"} onChange={(id) => update("home_page_id", id)} /></FieldSet>
-      <FieldSet disabled={busy}><NavigationLinkFields value={form.navigation_links ?? "[]"} onChange={(value) => update("navigation_links", value)} /></FieldSet>
+      <NavigationLinkFields disabled={busy} value={form.navigation_links ?? "[]"} onChange={(value) => update("navigation_links", value)} />
       <FieldSet disabled={busy}>
         <FieldLegend>Site and author images</FieldLegend>
         {assets.map(([field, label]) => <div key={field}>
-          <Label htmlFor={`setting-${field}`}>{label}</Label>
-          <CoverImageSelect id={`setting-${field}`} label={label.toLowerCase()} version={0}
+          <Label htmlFor={`setting-${field}`}>{t(label)}</Label>
+          <CoverImageSelect id={`setting-${field}`} label={t(label).toLocaleLowerCase(i18n.resolvedLanguage)} version={0}
             value={form[field] === "0" ? "" : form[field] ?? ""} onChange={(id) => update(field, id)} />
         </div>)}
       </FieldSet>
       {error && <StatusPanel label={error} tone="error" />}
+      {conflict && <StatusPanel label={t("settingsConflict")} tone="error" />}
       {conflict && <div className="admin-actions">
-        <ShadcnButton type="button" className="secondary-button" disabled={busy} onClick={() => void recoverSettings(true)}>Load latest settings and keep my edits</ShadcnButton>
-        <ShadcnButton type="button" className="secondary-button" disabled={busy} onClick={() => void recoverSettings(false)}>Discard edits and load published settings</ShadcnButton>
+        <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy} onClick={() => void recoverSettings(true)}>{t("settingsKeepEdits")}</ShadcnButton>
+        <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy} onClick={() => void recoverSettings(false)}>{t("settingsDiscardConflict")}</ShadcnButton>
       </div>}
       {recoveryNotice && <StatusPanel label={recoveryNotice} />}
-      {saved && <StatusPanel label="Settings saved." />}
-      {hasChanges && <p role="status">Unpublished changes</p>}
+      {saved && <StatusPanel label={t("settingsSaved")} />}
+      {hasChanges && <p role="status">{t("settingsUnsaved")}</p>}
       <div className="admin-actions">
-        <ShadcnButton type="button" className="secondary-button" aria-expanded={preview} onClick={() => setPreview(!preview)}>
-          {preview ? "Hide preview" : "Preview homepage"}
+        <ShadcnButton type="button" variant="outline" className="secondary-button" aria-expanded={preview} onClick={() => setPreview(!preview)}>
+          {preview ? t("hideHomepagePreview") : t("previewHomepage")}
         </ShadcnButton>
-        {hasChanges && <ShadcnButton type="button" className="secondary-button" disabled={busy} onClick={() => {
+        {hasChanges && <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy} onClick={() => {
           setForm(published);
           setRecoveryNotice("");
           setError("");
-        }}>Discard unpublished changes</ShadcnButton>}
-        <ShadcnButton type="submit" disabled={busy || conflict}>{busy ? "Publishing…" : "Publish settings"}</ShadcnButton>
+        }}>{t("discardSettings")}</ShadcnButton>}
+        <ShadcnButton type="submit" disabled={busy || conflict}>{busy ? t("publishingSettings") : t("publishSettings")}</ShadcnButton>
       </div>
     </form>
     {preview && <SettingsPreview settings={form} />}
   </section>;
 }
 
-const commentStatuses = [["pending", "Pending"], ["approved", "Approved"], ["spam", "Spam"], ["trash", "Trash"]] as const;
+const commentStatuses = {
+  pending: "statusPending", approved: "statusApproved", spam: "statusSpam", trash: "statusTrash",
+} as const;
 
 function AdminCommentsPage() {
+  const { t } = useTranslation();
   const { resource, query, pageHref, applyFilters } = useAdminList("comments");
   const { user } = useAuth();
   const exportPostId = query.get("post_id") ?? "";
@@ -3111,7 +3681,7 @@ function AdminCommentsPage() {
   const [replyNotice, setReplyNotice] = useState("");
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
-  const [outcomes, setOutcomes] = useState<{ id: string; outcome: string }[]>([]);
+  const [outcomes, setOutcomes] = useState<ContentBatchOutcome[]>([]);
   const scopeQuery = new URLSearchParams(query);
   scopeQuery.delete("page");
   const scope = scopeQuery.toString();
@@ -3119,25 +3689,29 @@ function AdminCommentsPage() {
   useEffect(() => {
     currentScope.current = scope;
     setSelected([]);
+    setStatus("");
     setOutcomes([]);
     setError("");
   }, [scope]);
-  useDocumentTitle("Comments");
+  useEffect(() => {
+    if (selected.length === 0) setStatus("");
+  }, [selected.length]);
+  useDocumentTitle(t("comments"));
+  const summary = moderationSummary(outcomes);
 
   async function applyStatus(action: ModerationAction | "erase", targets: AdminComment[]) {
     if (busy || targets.length === 0) return;
     const erase = action === "erase";
-    if (erase && !window.confirm(`Permanently remove the author details and text from ${targets.length} selected comments? Replies will be kept.`)) return;
     setBusy(true);
     setError("");
     try {
-      const items = moderationTargets(targets);
-      const { results } = action === "erase" ? await eraseAdminComments(items) : await moderateAdminComments(action, items);
+      const { results } = await executeCommentModeration(action, targets, {
+        moderate: moderateAdminComments,
+        erase: eraseAdminComments,
+      });
       if (currentScope.current === scope) {
         setOutcomes(results);
-        const affected = new Set(targets.map(({ id }) => id));
-        setSelected((rows) => [...rows.filter(({ id }) => !affected.has(id)),
-          ...retryableContentRows(targets.filter(({ id }) => rows.some((row) => row.id === id)), results)]);
+        setSelected((rows) => moderationSelectionAfterResults(rows, targets, results));
       }
       resource.retry();
     } catch (reason) {
@@ -3158,7 +3732,7 @@ function AdminCommentsPage() {
       await replyToAdminComment(replyTarget.id, replyBody, replyTarget.version);
       setReplyTarget(null);
       setReplyBody("");
-      setReplyNotice("Reply published.");
+      setReplyNotice(t("replyPublished"));
       resource.retry();
     } catch (reason) {
       setError(errorMessage(reason, "Unable to publish the reply."));
@@ -3189,70 +3763,100 @@ function AdminCommentsPage() {
   }
 
   return <section className="content-column admin-page">
-    <h1>Comments</h1>
+    <h1>{t("comments")}</h1>
     <AdminListFilters query={query} apply={applyFilters} postFilter filters={[
-      { name: "status", label: "Status", options: [["", "All statuses"], ...commentStatuses] },
+      { name: "status", label: t("status"), options: [["", t("allStatuses")], ...Object.entries(commentStatuses).map(([value, label]) => [value, t(label)] as const)] },
     ]} />
     {user?.role === "admin" && /^[1-9]\d*$/.test(exportPostId) &&
       <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={exporting}
-        onClick={() => void downloadComments()}>{exporting ? "Exporting…" : `Export all comments for post #${exportPostId}`}</ShadcnButton>}
-    {selected.length > 0 && <div className="admin-actions" aria-label="Selected comment actions">
-      <span role="status">{selected.length} comments selected</span>
-      <Label>Moderation action <NativeSelect value={status} disabled={busy} onChange={(event) => setStatus(event.target.value)}>
-        <NativeSelectOption value="">Choose action</NativeSelectOption>
-        {moderationActions.map(([value, label]) => <NativeSelectOption key={value} value={value}>{label}</NativeSelectOption>)}
-      </NativeSelect></Label>
-      <ShadcnButton type="button" disabled={busy || !moderationAction(status)} onClick={() => {
-        const action = moderationAction(status);
-        if (action) void applyStatus(action, selected);
-      }}>Apply moderation</ShadcnButton>
-      <ShadcnButton type="button" disabled={busy || selected.every((item) => item.status === "approved")}
-        onClick={() => void applyStatus("approved", selected.filter((item) => item.status !== "approved"))}>Approve selected</ShadcnButton>
-      {user?.role === "admin" && <ShadcnButton type="button" variant="destructive" className="danger-button" disabled={busy}
-        onClick={() => void applyStatus("erase", selected)}>Erase selected comment data</ShadcnButton>}
-      <ShadcnButton type="button" disabled={busy} variant="outline" className="secondary-button" onClick={() => setSelected([])}>Clear selection</ShadcnButton>
+        onClick={() => void downloadComments()}>{exporting ? t("exportingComments") : t("exportPostComments", { id: exportPostId })}</ShadcnButton>}
+    {selected.length > 0 && <div className="admin-actions comment-selection-actions" role="group" aria-label={t("selectedCommentActions")}>
+      <span role="status">{t("selectedComments", { number: selected.length })}</span>
+      <div className="cms-row-actions">
+        <ShadcnButton type="button" disabled={busy || selected.every((item) => item.status === "approved")}
+          onClick={() => void applyStatus("approved", selected.filter((item) => item.status !== "approved"))}>{t("approveSelected")}</ShadcnButton>
+        <ShadcnButton type="button" disabled={busy} variant="outline" className="secondary-button" onClick={() => setSelected([])}>{t("clearSelection")}</ShadcnButton>
+      </div>
+      <div className="cms-row-actions">
+        <NativeSelect aria-label={t("moderationAction")} value={status} disabled={busy} onChange={(event) => setStatus(event.target.value)}>
+          <NativeSelectOption value="">{t("chooseAction")}</NativeSelectOption>
+          {moderationActions.map(([value, label]) => <NativeSelectOption key={value} value={value}>{t(label)}</NativeSelectOption>)}
+        </NativeSelect>
+        <ShadcnButton type="button" variant="outline" disabled={busy || !moderationAction(status)} onClick={() => {
+          const action = moderationAction(status);
+          if (action) void applyStatus(action, selected);
+        }}>{t("applyModeration")}</ShadcnButton>
+      </div>
+      {user?.role === "admin" && <AlertDialog>
+        <AlertDialogTrigger asChild>
+          <ShadcnButton type="button" variant="outline" className="text-destructive" disabled={busy}>{t("eraseCommentData")}</ShadcnButton>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("eraseCommentTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>{t("eraseCommentDescription", { number: selected.length })}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("cancelAction")}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={busy} onClick={() => void applyStatus("erase", selected)}>
+              {t("confirmErase")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>}
     </div>}
     {error && <StatusPanel label={error} tone="error" />}
     {replyNotice && <StatusPanel label={replyNotice} />}
-    {replyTarget && <form className="admin-form" aria-label="Moderator reply" onSubmit={(event) => {
+    {replyTarget && <form className="admin-form" aria-label={t("moderatorReply")} onSubmit={(event) => {
       event.preventDefault();
       void publishReply();
     }}>
-      <Label htmlFor="moderator-reply">Reply to {replyTarget.author_name} (#{replyTarget.id})</Label>
+      <Label htmlFor="moderator-reply">{t("replyTo", { name: `${replyTarget.author_name} (#${replyTarget.id})` })}</Label>
       <Textarea id="moderator-reply" rows={4} required maxLength={4000} value={replyBody} disabled={busy}
         onChange={(event) => setReplyBody(event.target.value)} />
       <div className="admin-actions">
-        <ShadcnButton type="submit" disabled={busy}>Publish reply</ShadcnButton>
-        <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy} onClick={() => { setReplyTarget(null); setReplyBody(""); }}>Cancel reply</ShadcnButton>
+        <ShadcnButton type="submit" disabled={busy}>{t("publishReply")}</ShadcnButton>
+        <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy} onClick={() => { setReplyTarget(null); setReplyBody(""); }}>{t("cancelReply")}</ShadcnButton>
       </div>
     </form>}
-    {outcomes.length > 0 && <StatusPanel label={moderationSummary(outcomes)} tone={outcomes.some(({ outcome }) => outcome) ? "error" : undefined}>
-      <Collapsible><CollapsibleTrigger>Results by comment ID</CollapsibleTrigger><CollapsibleContent forceMount><ul>{outcomes.map(({ id, outcome }) => <li key={id}>#{id} · {outcome || "Completed"}</li>)}</ul></CollapsibleContent></Collapsible>
+    {outcomes.length > 0 && <StatusPanel label={t(summary.key, { updated: summary.updated, total: summary.total })} tone={outcomes.some(({ outcome }) => outcome) ? "error" : undefined}>
+      {outcomes.some(({ outcome }) => outcome) && <ul>
+        {outcomes.filter(({ outcome }) => outcome).map(({ id, outcome, error }) => <li key={id}>#{id} · {error === "comment_conflict" ? t("commentConflict") : outcome}</li>)}
+      </ul>}
+      {outcomes.some(({ outcome }) => !outcome) && <Collapsible>
+        <CollapsibleTrigger asChild><ShadcnButton type="button" variant="outline">{t("updatedCommentIds")}</ShadcnButton></CollapsibleTrigger>
+        <CollapsibleContent forceMount><ul>{outcomes.filter(({ outcome }) => !outcome).map(({ id }) => <li key={id}>#{id}</li>)}</ul></CollapsibleContent>
+      </Collapsible>}
     </StatusPanel>}
-    {resource.loading && <StatusPanel label="Loading comments…" busy />}
-    {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load comments." retry={resource.retry} />}
-    {resource.data?.items.length === 0 && <StatusPanel label="No matching comments." />}
-    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table">
-      <TableCaption className="sr-only">Comment moderation queue</TableCaption>
-      <TableHeader><TableRow><TableHead scope="col">Select</TableHead><TableHead scope="col">Comment</TableHead><TableHead scope="col">Post</TableHead><TableHead scope="col">Status</TableHead><TableHead scope="col">Submitted (UTC)</TableHead><TableHead scope="col">Actions</TableHead></TableRow></TableHeader>
+    {resource.loading && <StatusPanel label={t("loading")} busy />}
+    {resource.error !== null && <ReaderLoadError retry={resource.retry} />}
+    {resource.data?.items.length === 0 && <StatusPanel label={t("noMatchingComments")} />}
+    {!!resource.data?.items.length && <div className="admin-table-wrap"><Table className="admin-table compact-admin-table comment-moderation-table">
+      <TableCaption className="sr-only">{t("moderationQueue")}</TableCaption>
+      <TableHeader><TableRow><TableHead scope="col"><span className="compact-admin-select-label">{t("select")}</span></TableHead><TableHead scope="col">{t("comment")}</TableHead><TableHead className="compact-admin-metadata-column" scope="col">{t("post")}</TableHead><TableHead className="compact-admin-metadata-column" scope="col">{t("status")}</TableHead><TableHead className="compact-admin-metadata-column" scope="col">{t("submittedUtc")}</TableHead><TableHead scope="col">{t("actions")}</TableHead></TableRow></TableHeader>
       <TableBody>{resource.data.items.map((item) => <TableRow key={item.id}>
-        <TableCell><Checkbox aria-label={`Select comment ${item.id}`} checked={selected.some(({ id }) => id === item.id)} disabled={busy}
+        <TableCell><Checkbox aria-label={t("selectComment", { id: item.id })} checked={selected.some(({ id }) => id === item.id)} disabled={busy}
           onCheckedChange={(checked) => {
             if (checked === true && selected.length >= 100) { setError("You can select up to 100 comments."); return; }
             setError("");
             setSelected(checked === true ? [...selected, item] : selected.filter(({ id }) => id !== item.id));
           }} /></TableCell>
-        <TableCell><strong>{item.author_name}</strong><small>#{item.id}{item.parent_comment_id !== "0" && ` · Reply to #${item.parent_comment_id}`}</small><p>{item.body}</p></TableCell>
-        <TableCell><Link to={`/admin/comments?post_id=${item.post_id}`}>{item.post_title}</Link><small>#{item.post_id}</small></TableCell>
-        <TableCell>{item.status}</TableCell><TableCell>{item.created_at}</TableCell>
-        <TableCell>{item.status !== "approved" && <ShadcnButton type="button" variant="outline" className="secondary-button"
-          aria-label={`Approve comment ${item.id}`} disabled={busy}
-          onClick={() => void applyStatus("approved", [item])}>Approve</ShadcnButton>}
+        <TableCell><strong>{item.author_name}</strong><small>#{item.id}{item.parent_comment_id !== "0" && ` · Reply to #${item.parent_comment_id}`}</small><p>{item.body}</p>
+          <div className="compact-admin-inline-metadata">
+            <Link to={`/admin/comments?post_id=${item.post_id}`}>{item.post_title}</Link>
+            <small>{t(commentStatuses[item.status as keyof typeof commentStatuses], { defaultValue: item.status })} · {item.created_at}</small>
+          </div>
+        </TableCell>
+        <TableCell className="compact-admin-metadata-column"><Link to={`/admin/comments?post_id=${item.post_id}`}>{item.post_title}</Link><small>#{item.post_id}</small></TableCell>
+        <TableCell className="compact-admin-metadata-column">{t(commentStatuses[item.status as keyof typeof commentStatuses], { defaultValue: item.status })}</TableCell><TableCell className="compact-admin-metadata-column">{item.created_at}</TableCell>
+        <TableCell><div className="cms-row-actions">{item.status !== "approved" && <ShadcnButton type="button" variant="outline" className="secondary-button"
+          aria-label={t("approveCommentLabel", { id: item.id })} disabled={busy}
+          onClick={() => void applyStatus("approved", [item])}>{t("approveComment")}</ShadcnButton>}
           {item.status === "approved" && item.parent_comment_id === "0" && item.post_is_public === "1" &&
           <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy || !!replyTarget} onClick={() => {
             setReplyNotice("");
             setReplyTarget(item);
-          }}>Reply</ShadcnButton>}</TableCell>
+          }}>{t("reply")}</ShadcnButton>}</div></TableCell>
       </TableRow>)}</TableBody>
     </Table></div>}
     {resource.data && <AdminListPager data={resource.data} createHref={pageHref} />}
@@ -3260,47 +3864,56 @@ function AdminCommentsPage() {
 }
 
 function MediaReferenceBackLink() {
+  const { t } = useTranslation();
   const { state } = useLocation();
   const source = state?.mediaReferenceReturn;
   if (typeof source?.id !== "string" || !/^[1-9][0-9]*$/.test(source.id)) return null;
-  return <Link to={{ pathname: "/admin/media", search: source.search, hash: `#media-${source.id}` }}
-    state={{ mediaReferencePage: source }}>← Back to media references</Link>;
+  return <ShadcnButton asChild variant="outline"><Link
+    to={{ pathname: "/admin/media", search: source.search, hash: `#media-${source.id}` }}
+    state={{ mediaReferencePage: source }}>← {t("backToMediaReferences")}</Link></ShadcnButton>;
 }
 
+const mediaReferenceKindKeys = new Map<string, "articles" | "pages" | "revisions" | "mediaReferenceProfile" | "settings" | "mediaReferenceWorkingCopy" | "markdownTemplates">([
+  ["post", "articles"], ["page", "pages"], ["post_history", "revisions"], ["page_history", "revisions"],
+  ["profile", "mediaReferenceProfile"], ["setting", "settings"],
+  ["working_copy", "mediaReferenceWorkingCopy"], ["template", "markdownTemplates"],
+]);
+
 function MediaReferences({ id }: { id: string }) {
+  const { t } = useTranslation();
   const { user } = useAuth();
   const { search, state: locationState } = useLocation();
   const previous = locationState?.mediaReferencePage;
   const [page, setPage] = useState(() => previous?.id === id ? positivePage(String(previous.page)) : 1);
   const resource = useResource(() => listAdminMediaReferences(id, page), `${id}:${page}`);
-  return <section aria-label="Media references">
-    <h2>Where this file is used</h2>
-    {resource.loading && <StatusPanel label="Checking media references…" busy />}
-    {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load media references." retry={resource.retry} />}
-    {resource.data?.items.length === 0 && <p>No references found.</p>}
+  return <section aria-label={t("mediaReferenceHeading")}>
+    <h2>{t("mediaReferenceHeading")}</h2>
+    {resource.loading && <StatusPanel label={t("loading")} busy />}
+    {resource.error !== null && <ErrorState error={resource.error} fallback={t("mediaReferenceLoadFailed")} retry={resource.retry} />}
+    {resource.data?.items.length === 0 && <p>{t("mediaNoReferences")}</p>}
     {!!resource.data?.items.length && <ul>{resource.data.items.map(({ kind, id: ownerId, label, state }) => {
       const isContent = kind === "post" || kind === "page";
-      const target = isContent ? (state === "trash"
-        ? `/admin/${kind}s?status=trash&q=${encodeURIComponent(label)}`
-        : `/admin/${kind}s/${ownerId}`)
-        : kind === "post_history" || kind === "page_history" ? `/admin/${kind === "post_history" ? "posts" : "pages"}/${ownerId}/revisions`
-          : user?.role === "admin" && kind === "profile" ? `/admin/users?q=${encodeURIComponent(label)}`
-          : user?.role === "admin" && kind === "setting" ? "/admin/settings" : "";
+      const target = mediaReferenceTarget({ kind, id: ownerId, label, state }, user?.role);
+      const kindKey = mediaReferenceKindKeys.get(kind);
+      const stateKey = postStatuses.find(([value]) => value === state)?.[1];
+      const displayLabel = kind === "setting" ? t(ownerId === "site_logo_media_id" ? "mediaReferenceSiteLogo" : "mediaReferenceSiteIcon")
+        : kind === "working_copy" ? t(ownerId.includes(":posts:") ? "articles" : "pages") : label;
       return <li key={`${kind}:${ownerId}`}>
         {target ? <Link to={target} state={kind === "post_history" || kind === "page_history" || (isContent && state !== "trash")
-          ? { mediaReferenceReturn: { id, search, page: Number(resource.data?.page ?? page) } } : undefined}>{label}</Link> : label}
-        {" · "}{kind.replace("_", " ")}{state && ` · ${state}`}
+          ? { mediaReferenceReturn: { id, search, page: Number(resource.data?.page ?? page) } } : undefined}>{displayLabel}</Link> : displayLabel}
+        {kindKey && ` · ${t(kindKey)}`}{stateKey && ` · ${t(stateKey)}`}
       </li>;
     })}</ul>}
-    {resource.data && Number(resource.data.total_pages) > 1 && <nav className="pagination" aria-label="Media reference pages">
-      <ShadcnButton type="button" disabled={Number(resource.data.page) <= 1} onClick={() => setPage(Number(resource.data?.page) - 1)}>Previous references</ShadcnButton>
-      <span>Page {resource.data.page} of {resource.data.total_pages}</span>
-      <ShadcnButton type="button" disabled={resource.data.page === resource.data.total_pages} onClick={() => setPage(Number(resource.data?.page) + 1)}>Next references</ShadcnButton>
+    {resource.data && Number(resource.data.total_pages) > 1 && <nav className="pagination" aria-label={t("pagination")}>
+      <ShadcnButton type="button" disabled={Number(resource.data.page) <= 1} onClick={() => setPage(Number(resource.data?.page) - 1)}>{t("previousPage")}</ShadcnButton>
+      <span>{t("pageOf", { page: resource.data.page, total: resource.data.total_pages })}</span>
+      <ShadcnButton type="button" disabled={resource.data.page === resource.data.total_pages} onClick={() => setPage(Number(resource.data?.page) + 1)}>{t("nextPage")}</ShadcnButton>
     </nav>}
   </section>;
 }
 
 function MediaPublicLink({ path }: { path: string }) {
+  const { t } = useTranslation();
   const url = new URL(path, window.location.origin).href;
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "manual">("idle");
 
@@ -3315,17 +3928,26 @@ function MediaPublicLink({ path }: { path: string }) {
 
   return <>
     <div className="admin-actions">
-      <a href={path}>Open original file</a>
-      <ShadcnButton type="button" className="secondary-button" onClick={() => void copy()}>Copy file URL</ShadcnButton>
+      <a href={path}>{t("openOriginalFile")}</a>
+      <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={() => void copy()}>{t("copyFileUrl")}</ShadcnButton>
     </div>
-    {copyStatus === "copied" && <StatusPanel label="File URL copied." />}
-    {copyStatus === "manual" && <Label>Copy this file URL
+    {copyStatus === "copied" && <StatusPanel label={t("fileUrlCopied")} />}
+    {copyStatus === "manual" && <Label>{t("copyFileUrlManually")}
       <Input readOnly value={url} onFocus={(event) => event.currentTarget.select()} />
     </Label>}
   </>;
 }
 
+function mediaReferenceStatus(t: TFunction, status?: string) {
+  if (status === "referenced") return t("mediaReferenced");
+  if (status === "revision_only") return t("mediaRevisionOnly");
+  if (status === "no_current_reference") return t("mediaUnreferenced");
+  return "—";
+}
+
 function AdminMediaPage() {
+  const { t } = useTranslation();
+  const [confirmation, setConfirmation] = useState<ContentConfirmation | null>(null);
   const columns = useAdminColumns("media", mediaColumns);
   const { user } = useAuth();
   const location = useLocation();
@@ -3337,7 +3959,7 @@ function AdminMediaPage() {
   const viewPreference = useResource(() => adminMediaView(), viewKey);
   const [chosenView, setChosenView] = useState<{ key: string; view: "grid" | "list" }>();
   const [savingView, setSavingView] = useState(false);
-  const [viewError, setViewError] = useState("");
+  const [viewError, setViewError] = useState(false);
   const view = chosenView?.key === viewKey ? chosenView.view : viewPreference.data?.media_view ?? "grid";
   const { resource, query, pageHref, applyFilters } = useAdminList("media", view === "list" && columns.visible("Content reference"));
 
@@ -3345,12 +3967,12 @@ function AdminMediaPage() {
     if (viewPreference.loading || savingView || next === view) return;
     setChosenView({ key: viewKey, view: next });
     setSavingView(true);
-    setViewError("");
+    setViewError(false);
     try {
       await adminMediaView(next);
     } catch {
       setChosenView({ key: viewKey, view });
-      setViewError("Media view could not be saved.");
+      setViewError(true);
     } finally {
       setSavingView(false);
     }
@@ -3366,9 +3988,9 @@ function AdminMediaPage() {
   const [detailsError, setDetailsError] = useState("");
   const mediaHeading = useRef<HTMLHeadingElement>(null);
   const mediaDetailsTrigger = useRef<HTMLButtonElement | null>(null);
-  const mediaDetailsAlt = useRef<HTMLInputElement | null>(null);
+  const mediaDetailsHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (mediaDetails) mediaDetailsAlt.current?.focus();
+    if (mediaDetails) mediaDetailsHeading.current?.focus();
   }, [mediaDetails?.id]);
   function openMediaDetails(item: AdminMedia, trigger: HTMLButtonElement) {
     mediaDetailsTrigger.current = trigger;
@@ -3391,6 +4013,12 @@ function AdminMediaPage() {
   const scope = queryScope.toString();
   const selected = selection.scope === scope ? selection.ids : [];
   const setSelected = (ids: string[]) => setSelection({ scope, ids });
+  useEffect(() => {
+    if (selected.length !== 1) {
+      setReplacement(null);
+      if (replacementInput.current) replacementInput.current.value = "";
+    }
+  }, [selected.length]);
   useEffect(() => {
     setSelection((current) => current.scope === scope ? current : { scope, ids: [] });
   }, [scope]);
@@ -3484,7 +4112,7 @@ function AdminMediaPage() {
     setError("");
     setSelected(next);
   }
-  useDocumentTitle("Media");
+  useDocumentTitle(t("media"));
   const [uploadErrors, setUploadErrors] = useState<Record<number, string>>({});
   const [uploadedProviders, setUploadedProviders] = useState<Map<string, number>>(new Map());
 
@@ -3550,7 +4178,7 @@ function AdminMediaPage() {
       setBusy(false);
     }
   }
-  const deleteSelected = async () => { if (!selected.length) { setError("Select media first."); return; } if (!window.confirm(`Delete ${selected.length} selected media items?`)) return; setBusy(true); setError(""); setBulkResult(null); try { const result = await bulkDeleteAdminMedia(selected); setBulkResult(result);
+  const deleteSelected = async () => { if (!selected.length) { setError("Select media first."); return; } setBusy(true); setError(""); setBulkResult(null); try { const result = await bulkDeleteAdminMedia(selected); setBulkResult(result);
     const failedIds = result.results.filter((item) => item.status === "failed" || item.status === "referenced").map((item) => item.id);
     setSelection((current) => current.scope === scope ? { scope, ids: failedIds } : current);
     resource.retry(); } catch (reason) { setError(errorMessage(reason, "Unable to delete selected media.")); } finally { setBusy(false); } };
@@ -3580,68 +4208,89 @@ function AdminMediaPage() {
       setBusy(false);
     }
   }
-  return <section className="content-column admin-page"><h1 ref={mediaHeading} tabIndex={-1}>Media</h1>
+  return <section className="content-column admin-page">
+    <ContentConfirmationDialog confirmation={confirmation} dismiss={() => setConfirmation(null)} />
+    <h1 ref={mediaHeading} tabIndex={-1}>{t("media")}</h1>
   {typeof location.state?.uploadHistorySearch === "string" &&
     <Link to={{ pathname: "/admin/media/upload-history", search: location.state.uploadHistorySearch }}
-      state={{ mediaListSearch: location.state.mediaListSearch }}>← Back to upload history</Link>}
-  <Link to="/admin/media/upload-history" state={{ mediaListSearch: location.search }}>Upload history</Link>
+      state={{ mediaListSearch: location.state.mediaListSearch }}>← {t("backToUploadHistory")}</Link>}
+  <Link to="/admin/media/upload-history" state={{ mediaListSearch: location.search }}>{t("uploadHistory")}</Link>
   <form className="admin-form" onSubmit={(event) => { event.preventDefault(); if (!busy) void upload(event.currentTarget); }}>
     {storage.data && <p>
-      Default for new uploads: {storage.data.items.find((plugin) =>
-        plugin.id === storage.data?.default_media_storage)?.name ?? storage.data.default_media_storage}.{" "}
-      <Link to="/admin/plugins">Storage settings</Link>
+      {t("defaultUploadStorage", {
+        storage: storage.data.default_media_storage === "local" ? t("localFilesystem") :
+          storage.data.items.find((plugin) => plugin.id === storage.data?.default_media_storage)?.name ?? storage.data.default_media_storage,
+      })}{" "}
+      <Link to="/admin/plugins">{t("storageSettings")}</Link>
     </p>}
     <FieldSet className="editor-fields" disabled={busy}>
-      <Label>Upload files <Input id="media-file" type="file" multiple onChange={(event) => {
+      <Label>{t("uploadFiles")} <Input id="media-file" type="file" multiple onChange={(event) => {
         setFiles(Array.from(event.target.files ?? [], (file, id) => ({ id, file, altText: "", caption: "" })));
         setUploadErrors({});
         setUploadedProviders(new Map());
       }} /></Label>
       {uploadedProviders.size > 0 && <p role="status">
         {[...uploadedProviders].map(([provider, count]) => {
-          const destination = provider === "oss" ? " to Alibaba Cloud OSS" : provider === "local" ? " to the local filesystem" : "";
-          return `${count} ${count === 1 ? "file uploaded" : "files uploaded"}${destination}`;
+          const destination = provider === "oss" ? "Alibaba Cloud OSS" : provider === "local" ? t("localFilesystem") : provider;
+          return t("uploadedFileCount", { storage: destination, number: count });
         }).join(" · ")}
       </p>}
-      {files.length > 0 && <p role="status">{files.length} {files.length === 1 ? "file" : "files"} ready to upload</p>}
+      {files.length > 0 && <p role="status">{t("readyToUpload", { number: files.length })}</p>}
       {files.map(({ id, file, altText, caption }, index) => <FieldSet key={id} className="editor-fields">
         <FieldLegend>{file.name}</FieldLegend>
         {uploadErrors[id] && <p role="alert">{uploadErrors[id]}</p>}
-        <Label>Alt text <Input id={index === 0 ? "media-alt" : undefined} value={altText} onChange={(event) => changeUploadMetadata(id, "altText", event.target.value)} required /></Label>
-        <Label>Caption <Textarea rows={2} value={caption} onChange={(event) => changeUploadMetadata(id, "caption", event.target.value)} /></Label>
+        <Label>{t("mediaAltText")} <Input id={index === 0 ? "media-alt" : undefined} value={altText} onChange={(event) => changeUploadMetadata(id, "altText", event.target.value)} required /></Label>
+        <Label>{t("mediaCaption")} <Textarea rows={2} value={caption} onChange={(event) => changeUploadMetadata(id, "caption", event.target.value)} /></Label>
       </FieldSet>)}
-      <ShadcnButton type="submit" disabled={!files.length}>{busy ? "Uploading…" : Object.keys(uploadErrors).length ? "Retry remaining uploads" : "Upload media"}</ShadcnButton>
+      <ShadcnButton type="submit" disabled={!files.length}>{t(busy ? "uploadingFiles" : Object.keys(uploadErrors).length ? "retryRemainingUploads" : "uploadMedia")}</ShadcnButton>
     </FieldSet>
     {error && <StatusPanel label={error} tone="error" />}
   </form>
-  <div className="admin-form"><Label htmlFor="media-replacement">Replacement file for selected item</Label><Input id="media-replacement" ref={replacementInput} type="file" disabled={busy} onChange={(event) => {
-    setReplacement(event.target.files?.[0] ?? null);
-    setReplacementNotice("");
-  }} /><Label>Alt text for selected media <Input value={selectedAltText} disabled={busy} onChange={(event) => setSelectedAltText(event.target.value)} /></Label><p role="status">{selected.length} selected across pages</p>
-  {replacementNotice && <StatusPanel label={replacementNotice} />}
-  {selected.length > 0 && <ShadcnButton type="button" className="secondary-button" disabled={busy} onClick={() => setSelected([])}>Clear selection</ShadcnButton>}
-  <div className="admin-actions"><ShadcnButton type="button" disabled={busy} onClick={() => void updateSelected()}>Update selected alt text</ShadcnButton><ShadcnButton type="button" className="secondary-button" disabled={busy || selected.length !== 1} onClick={() => void replaceFirstSelected()}>Replace selected file</ShadcnButton><ShadcnButton type="button" className="danger-button" disabled={busy} onClick={() => void deleteSelected()}>Delete selected</ShadcnButton></div></div><AdminListFilters dateField="uploaded" query={query} apply={applyFilters} filters={[
-    { name: "reference", label: "CMS references", options: [["", "Any reference status"], ["referenced", "Currently referenced"], ["revision_only", "Revision history only"], ["no_current_reference", "No CMS references"]] },
-    { name: "provider", label: "Storage", options: [["", "All storage"], ["oss", "Alibaba Cloud OSS"], ["local", "Local filesystem"]] },
-    { name: "mime", label: "File type", options: [
-      ["", "All file types"], ["image", "Images"], ["audio", "Audio"], ["video", "Video"],
-      ["application/pdf", "PDF"], ["text", "Text and CSV"], ["application/json", "JSON"], ["application/zip", "ZIP"],
+  {selected.length > 0 && <div className="admin-form" role="group" aria-label="Selected media actions">
+    <p role="status">{selected.length} selected across pages</p>
+    {selected.length === 1 && <>
+      <Label htmlFor="media-replacement">Replacement file for selected item</Label>
+      <Input id="media-replacement" ref={replacementInput} type="file" disabled={busy} onChange={(event) => {
+        setReplacement(event.target.files?.[0] ?? null);
+        setReplacementNotice("");
+      }} />
+    </>}
+    <Label>{t("mediaAltText")} for selected media <Input value={selectedAltText} disabled={busy} onChange={(event) => setSelectedAltText(event.target.value)} /></Label>
+    <div className="admin-actions">
+      <ShadcnButton type="button" disabled={busy || !selectedAltText.trim()} onClick={() => void updateSelected()}>{t("updateSelectedAltText")}</ShadcnButton>
+      {selected.length === 1 && <ShadcnButton type="button" variant="outline" disabled={busy || !replacement || !selectedAltText.trim()}
+        onClick={() => void replaceFirstSelected()}>{t("replaceSelectedFile")}</ShadcnButton>}
+      <ShadcnButton type="button" variant="outline" disabled={busy} onClick={() => setConfirmation({
+        title: "Delete selected media?",
+        description: `Selected files (${selected.length}) will be deleted if they are unused.`,
+        action: "deleteFiles", apply: () => void deleteSelected(),
+      })}>{t("deleteSelectedFiles")}</ShadcnButton>
+      <ShadcnButton type="button" variant="ghost" disabled={busy} onClick={() => setSelected([])}>{t("clearSelection")}</ShadcnButton>
+    </div>
+  </div>}
+  <AdminListFilters dateField="uploaded" query={query} apply={applyFilters} filters={[
+    { name: "reference", label: t("mediaReferences"), options: [["", t("anyReferenceStatus")], ["referenced", t("mediaReferenced")], ["revision_only", t("mediaRevisionOnly")], ["no_current_reference", t("mediaUnreferenced")]] },
+    { name: "provider", label: t("mediaStorage"), options: [["", t("allStorage")], ["oss", "Alibaba Cloud OSS"], ["local", t("localFilesystem")]] },
+    { name: "mime", label: t("mediaFileType"), options: [
+      ["", t("allFileTypes")], ["image", t("imageFiles")], ["audio", t("audioFiles")], ["video", t("videoFiles")],
+      ["application/pdf", "PDF"], ["text", t("textCsvFiles")], ["application/json", "JSON"], ["application/zip", "ZIP"],
     ] },
-    { name: "sort", label: "Sort", options: [["", "Most recent"], ["oldest", "Oldest"], ["name", "File name"]] },
+    { name: "sort", label: t("sortBy"), options: [["", t("newestUpload")], ["oldest", t("oldestUpload")], ["name", t("fileName")]] },
   ]} />
   {query.get("reference") === "no_current_reference" &&
     <p>External sites may still link to these files. Check those links before deleting media.</p>}
+  {replacementNotice && <StatusPanel label={replacementNotice} />}
   {bulkResult && <StatusPanel label={bulkResult.ok ? "Media operation completed." : "Some media operations did not complete."}>
-    <Collapsible><CollapsibleTrigger>Results by media ID</CollapsibleTrigger><CollapsibleContent forceMount><ul>
+    <Collapsible><DisclosureButton>{t("mediaResultsById")}</DisclosureButton><CollapsibleContent forceMount><ul>
       {bulkResult.results.map(({ id, status }) => <li key={id}>#{id} · {status.replaceAll("_", " ")}</li>)}
     </ul></CollapsibleContent></Collapsible>
   </StatusPanel>}
   {!selectedMedia && linkedMedia.loading && <StatusPanel label="Loading media details…" busy />}
   {!selectedMedia && linkedMedia.error !== null && <div>
     <ErrorState error={linkedMedia.error} fallback="Unable to load media details." retry={linkedMedia.retry} />
-    <ShadcnButton type="button" className="secondary-button" onClick={closeMediaDetails}>Close details</ShadcnButton>
+    <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={closeMediaDetails}>{t("closeDetails")}</ShadcnButton>
   </div>}
-  {mediaDetails && <form key={mediaDetails.id} className="admin-form" aria-label="Media details" onSubmit={(event) => {
+  {mediaDetails && <form key={mediaDetails.id} className="admin-form" aria-label={t("editMediaDetails")} onSubmit={(event) => {
     event.preventDefault();
     if (busy) return;
     const fields = new FormData(event.currentTarget);
@@ -3655,71 +4304,79 @@ function AdminMediaPage() {
       .catch((reason: unknown) => setDetailsError(errorMessage(reason, "Unable to save media details.")))
       .finally(() => setBusy(false));
   }}>
-    <p>{mediaDetails.original_name}</p>
+    <h2 ref={mediaDetailsHeading} tabIndex={-1}>{mediaDetails.original_name}</h2>
     {isUploadedMediaPath(mediaDetails.storage_path) && <>
       {mediaDetails.mime_type.startsWith("image/") &&
         <img src={styledMediaImage(mediaDetails.storage_path, "card")} alt={mediaDetails.alt_text} width={320}
           onError={(event) => restoreOriginalMediaImage(event.currentTarget, mediaDetails.storage_path)} />}
       <MediaPublicLink path={mediaDetails.storage_path} />
     </>}
-    <Label>Alt text <Input name="alt_text" ref={mediaDetailsAlt} defaultValue={mediaDetails.alt_text} disabled={busy} /></Label>
-    <Label>Caption <Textarea name="caption" defaultValue={mediaDetails.caption} rows={2} disabled={busy} /></Label>
-    <MediaReferences id={mediaDetails.id} />
+    <Label>{t("mediaAltText")} <Input name="alt_text" defaultValue={mediaDetails.alt_text} disabled={busy} /></Label>
+    <Label>{t("mediaCaption")} <Textarea name="caption" defaultValue={mediaDetails.caption} rows={2} disabled={busy} /></Label>
     {detailsError && <StatusPanel label={detailsError} tone="error" />}
     <div className="admin-actions">
-      <ShadcnButton type="submit" disabled={busy}>Save details</ShadcnButton>
-      <ShadcnButton type="button" className="secondary-button" disabled={busy} onClick={closeMediaDetails}>Cancel</ShadcnButton>
+      <ShadcnButton type="submit" disabled={busy}>{t("saveChanges")}</ShadcnButton>
+      <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy} onClick={closeMediaDetails}>{t("cancelAction")}</ShadcnButton>
     </div>
+    <MediaReferences id={mediaDetails.id} />
   </form>}
-  {resource.loading && <StatusPanel label="Loading media…" busy />}
+  {resource.loading && <StatusPanel label={t("loading")} busy />}
   {resource.error !== null && <ErrorState error={resource.error} fallback="Unable to load media." retry={resource.retry} />}
-  {resource.data?.items.length === 0 && <StatusPanel label="No media found." />}
-  <div className="admin-actions" role="group" aria-label="Media view">
-    <ShadcnButton type="button" className="secondary-button" aria-pressed={view === "grid"} disabled={viewPreference.loading || savingView} onClick={() => void changeView("grid")}>Grid view</ShadcnButton>
-    <ShadcnButton type="button" className="secondary-button" aria-pressed={view === "list"} disabled={viewPreference.loading || savingView} onClick={() => void changeView("list")}>List view</ShadcnButton>
+  {resource.data?.items.length === 0 && <StatusPanel label={t("noMediaFound")} />}
+  <div className="admin-actions" role="group" aria-label={t("mediaView")}>
+    <ShadcnButton type="button" variant="outline" className="secondary-button" aria-pressed={view === "grid"} disabled={viewPreference.loading || savingView} onClick={() => void changeView("grid")}>{t("gridView")}</ShadcnButton>
+    <ShadcnButton type="button" variant="outline" className="secondary-button" aria-pressed={view === "list"} disabled={viewPreference.loading || savingView} onClick={() => void changeView("list")}>{t("listView")}</ShadcnButton>
   </div>
-  {(viewError || Boolean(viewPreference.error)) && <StatusPanel label={viewError || "Media view could not be loaded."} tone="error" />}
+  {(viewError || Boolean(viewPreference.error)) && <StatusPanel label={t(viewError ? "mediaViewSaveFailed" : "mediaViewLoadFailed")} tone="error" />}
   {view === "list" && columns.controls}
   {items.length > 0 && <div className="admin-actions">
-    <ShadcnButton type="button" className="secondary-button" disabled={busy} onClick={() => toggleSelection(pageIds, selectedOnPage)}>
-      {selectedOnPage === pageIds.length ? "Deselect current page" : "Select current page"}
+    <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy} onClick={() => toggleSelection(pageIds, selectedOnPage)}>
+      {selectedOnPage === pageIds.length ? t("deselectCurrentPage") : t("selectCurrentPage")}
     </ShadcnButton>
-    <span>{selectedOnPage} of {pageIds.length} selected on this page</span>
+    <span>{t("mediaPageSelection", { selected: selectedOnPage, total: pageIds.length })}</span>
     {view === "grid" && gridIds.length > pageIds.length && <>
-      <ShadcnButton type="button" className="secondary-button" disabled={busy}
+      <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy}
         onClick={() => toggleSelection(gridIds, selectedInGrid)}>
-        {selectedInGrid === gridIds.length ? "Deselect loaded files" : "Select loaded files"}
+        {selectedInGrid === gridIds.length ? t("deselectLoadedFiles") : t("selectLoadedFiles")}
       </ShadcnButton>
-      <span>{selectedInGrid} of {gridIds.length} loaded files selected</span>
+      <span>{t("mediaLoadedSelection", { selected: selectedInGrid, total: gridIds.length })}</span>
     </>}
   </div>}
   {items.length > 0 && (view === "grid" ? <div className="cms-media-grid">{gridItems.map((item) => <article className="taxonomy-card" key={item.id}>
-    <Label><Checkbox id={`media-grid-select-${item.id}`} aria-label={`Select ${item.original_name}`} checked={selected.includes(item.id)} disabled={busy} onCheckedChange={(checked) => selectItem(item.id, (checked === true))} /> Select</Label>
+    <Label><Checkbox id={`media-grid-select-${item.id}`} aria-label={t("selectMediaFile", { name: item.original_name })} checked={selected.includes(item.id)} disabled={busy} onCheckedChange={(checked) => selectItem(item.id, (checked === true))} /> {t("select")}</Label>
     {item.mime_type.startsWith("image/") && isUploadedMediaPath(item.storage_path) && <img loading="lazy" src={styledMediaImage(item.storage_path, "thumb")} alt={item.alt_text}
       onError={(event) => restoreOriginalMediaImage(event.currentTarget, item.storage_path)} />}
     <h2><a href={isUploadedMediaPath(item.storage_path) ? item.storage_path : undefined}>{item.original_name}</a></h2>
     <p>{item.mime_type} · {item.size_bytes} bytes</p><span>{item.alt_text}</span>
     {item.caption && <p>{item.caption}</p>}
-    <ShadcnButton type="button" className="secondary-button" disabled={busy} onClick={(event) => openMediaDetails(item, event.currentTarget)}>Edit details</ShadcnButton>
-  </article>)}</div> : <div className="admin-table-wrap"><Table className="admin-table">
-    <TableCaption className="sr-only">Media library</TableCaption>
-    <TableHeader><TableRow><TableHead scope="col">Select</TableHead><TableHead scope="col">File</TableHead>{columns.visible("Type") && <TableHead scope="col">Type</TableHead>}{columns.visible("Size") && <TableHead scope="col">Size</TableHead>}{columns.visible("Storage") && <TableHead scope="col">Storage</TableHead>}{columns.visible("Uploaded (UTC)") && <TableHead scope="col">Uploaded (UTC)</TableHead>}{columns.visible("Content reference") && <TableHead scope="col">Content reference</TableHead>}</TableRow></TableHeader>
+    <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy} onClick={(event) => openMediaDetails(item, event.currentTarget)}>{t("editMediaDetails")}</ShadcnButton>
+  </article>)}</div> : <div className="admin-table-wrap"><Table className="admin-table compact-admin-table media-library-table">
+    <TableCaption className="sr-only">{t("mediaLibrary")}</TableCaption>
+    <TableHeader><TableRow><TableHead scope="col"><span className="compact-admin-select-label">{t("select")}</span></TableHead><TableHead scope="col">{t("fileColumn")}</TableHead>{columns.visible("Type") && <TableHead className="compact-admin-metadata-column" scope="col">Type</TableHead>}{columns.visible("Size") && <TableHead className="compact-admin-metadata-column" scope="col">Size</TableHead>}{columns.visible("Storage") && <TableHead className="compact-admin-metadata-column" scope="col">{t("mediaStorage")}</TableHead>}{columns.visible("Uploaded (UTC)") && <TableHead className="compact-admin-metadata-column" scope="col">Uploaded (UTC)</TableHead>}{columns.visible("Content reference") && <TableHead className="compact-admin-metadata-column" scope="col">Content reference</TableHead>}</TableRow></TableHeader>
     <TableBody>{items.map((item) => <TableRow key={item.id}>
-      <TableCell><Checkbox aria-label={`Select ${item.original_name}`} checked={selected.includes(item.id)} disabled={busy} onCheckedChange={(checked) => selectItem(item.id, (checked === true))} /></TableCell>
+      <TableCell><Checkbox aria-label={t("selectMediaFile", { name: item.original_name })} checked={selected.includes(item.id)} disabled={busy} onCheckedChange={(checked) => selectItem(item.id, (checked === true))} /></TableCell>
       <TableCell><a href={isUploadedMediaPath(item.storage_path) ? item.storage_path : undefined}>{item.original_name}</a><small>{item.alt_text}</small>
         {item.caption && <small>{item.caption}</small>}
-        <ShadcnButton type="button" className="secondary-button" disabled={busy} onClick={(event) => openMediaDetails(item, event.currentTarget)}>Edit details</ShadcnButton>
+        <div className="compact-admin-inline-metadata">
+          {(columns.visible("Type") || columns.visible("Size")) && <small>{[
+            columns.visible("Type") && item.mime_type, columns.visible("Size") && `${item.size_bytes} bytes`,
+          ].filter(Boolean).join(" · ")}</small>}
+          {columns.visible("Storage") && <small>{item.storage_provider === "oss" ? "Alibaba Cloud OSS" : t("localFilesystem")}</small>}
+          {columns.visible("Uploaded (UTC)") && <small>{item.created_at}</small>}
+          {columns.visible("Content reference") && <small>{mediaReferenceStatus(t, item.reference_status)}</small>}
+        </div>
+        <ShadcnButton type="button" variant="outline" className="secondary-button" disabled={busy} onClick={(event) => openMediaDetails(item, event.currentTarget)}>{t("editMediaDetails")}</ShadcnButton>
       </TableCell>
-      {columns.visible("Type") && <TableCell>{item.mime_type}</TableCell>}{columns.visible("Size") && <TableCell>{item.size_bytes} bytes</TableCell>}
-      {columns.visible("Storage") && <TableCell>{item.storage_provider === "oss" ? "Alibaba Cloud OSS" : "Local filesystem"}</TableCell>}{columns.visible("Uploaded (UTC)") && <TableCell>{item.created_at}</TableCell>}
-      {columns.visible("Content reference") && <TableCell>{item.reference_status === "referenced" ? "Currently referenced" : item.reference_status === "revision_only" ? "Revision history only" : item.reference_status === "no_current_reference" ? "No CMS references" : "—"}</TableCell>}
+      {columns.visible("Type") && <TableCell className="compact-admin-metadata-column">{item.mime_type}</TableCell>}{columns.visible("Size") && <TableCell className="compact-admin-metadata-column">{item.size_bytes} bytes</TableCell>}
+      {columns.visible("Storage") && <TableCell className="compact-admin-metadata-column">{item.storage_provider === "oss" ? "Alibaba Cloud OSS" : t("localFilesystem")}</TableCell>}{columns.visible("Uploaded (UTC)") && <TableCell className="compact-admin-metadata-column">{item.created_at}</TableCell>}
+      {columns.visible("Content reference") && <TableCell className="compact-admin-metadata-column">{mediaReferenceStatus(t, item.reference_status)}</TableCell>}
     </TableRow>)}</TableBody>
   </Table></div>)}
   {view === "grid" && basePage && Number(basePage.total_pages) > Number(basePage.page) && <div className="admin-actions">
-    <ShadcnButton ref={nextMediaPageButton} type="button" className="secondary-button"
+    <ShadcnButton ref={nextMediaPageButton} type="button" variant="outline" className="secondary-button"
       disabled={busy || !!extra?.pending || gridPage >= gridLastPage}
       onClick={(event) => void loadMoreMedia(event.detail === 0)}>
-      {extra?.pending ? "Loading media…" : extra?.error ? "Retry loading next page" : "Load next media page"}
+      {t(extra?.pending ? "loadingMedia" : extra?.error ? "retryNextMediaPage" : "loadNextMediaPage")}
     </ShadcnButton>
     {extra?.error && <p role="alert">{extra.error}</p>}
     {!!extra?.items.length && <p role="status">{gridItems.length} files shown</p>}
@@ -3732,6 +4389,7 @@ function AdminContentRoute({ kind, isNew }: { kind: "post" | "page"; isNew: bool
 }
 
 function AdminPrivateReader({ collection }: { collection: "posts" | "pages" }) {
+  const { t } = useTranslation();
   const { id = "" } = useParams();
   const { user } = useAuth();
   const resource = useResource(
@@ -3739,13 +4397,13 @@ function AdminPrivateReader({ collection }: { collection: "posts" | "pages" }) {
     `private:${user?.id ?? ""}:${collection}:${id}`,
   );
   const item = resource.data;
-  useDocumentTitle(item?.is_private === "1" ? `${item.title} · Private` : "Private content");
-  if (resource.loading) return <StatusPanel label="Loading private content…" busy />;
-  if (resource.error !== null) return <ErrorState error={resource.error} fallback="Unable to load private content." retry={resource.retry} />;
+  useDocumentTitle(item?.is_private === "1" ? `${item.title} · ${t("privateVisibility")}` : t("privateContent"));
+  if (resource.loading) return <StatusPanel label={t("loading")} busy />;
+  if (resource.error !== null) return <ReaderLoadError retry={resource.retry} />;
   if (!item || item.is_private !== "1" || item.status !== "published") return <NotFoundPage />;
   return <article className="content-column post-detail">
-    <Link to={`/admin/${collection}/${id}`}>Back to editor</Link>
-    <p className="eyebrow">Private</p>
+    <Link to={`/admin/${collection}/${id}`}>{t("backToEditor")}</Link>
+    <p className="eyebrow">{t("privateVisibility")}</p>
     <h1>{item.title}</h1>
     <p className="lede">{item.excerpt}</p>
     <ContentCover item={item} />
@@ -3753,7 +4411,12 @@ function AdminPrivateReader({ collection }: { collection: "posts" | "pages" }) {
   </article>;
 }
 
+function contentEditorTitle(kind: "post" | "page", editing: boolean) {
+  return kind === "post" ? (editing ? "editPost" : "newPost") : (editing ? "editPage" : "newPage");
+}
+
 function AdminContentLoader({ kind, id }: { kind: "post" | "page"; id: string }) {
+  const { t } = useTranslation();
   const auth = useAuth();
   const author = auth.user?.role === "author";
   const resource = useResource(async () => {
@@ -3764,22 +4427,15 @@ function AdminContentLoader({ kind, id }: { kind: "post" | "page"; id: string })
     ]);
     return { item, draft };
   }, `admin-${kind}:${id}:${auth.user?.id ?? ""}`, auth.status === "signedIn");
-  useDocumentTitle(id ? `Edit ${kind}` : `New ${kind}`);
-  if (resource.loading) return <StatusPanel label="Loading editor…" busy />;
-  if (resource.error) return <ErrorState error={resource.error} fallback="Unable to load the editor." retry={resource.retry} />;
+  useDocumentTitle(t(contentEditorTitle(kind, !!id)));
+  if (resource.loading) return <StatusPanel label={t("loading")} busy />;
+  if (resource.error) return <ReaderLoadError retry={resource.retry} />;
   if (!resource.data) return null;
   return <AdminContentForm kind={kind} id={id} item={resource.data.item} recovered={resource.data.draft} author={author} />;
 }
 
-function localPublishTime(value: string) {
-  if (!value) return "";
-  const date = new Date(value.includes("T") ? value : value.replace(" ", "T") + "Z");
-  if (!Number.isFinite(date.getTime())) return "";
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
-}
-
-function sqlitePublishTime(local: string) {
-  return new Date(local).toISOString().slice(0, 19).replace("T", " ");
+function slugFromTitle(title: string) {
+  return slugify(title, { allowedChars: "a-zA-Z0-9-" });
 }
 
 function AdminContentForm({ kind, id, item, recovered, author }: {
@@ -3791,6 +4447,7 @@ function AdminContentForm({ kind, id, item, recovered, author }: {
 }) {
   const navigate = useNavigate();
   const { state } = useLocation();
+  const { t } = useTranslation();
   const isPost = kind === "post";
   const collection = isPost ? "posts" : "pages";
   const base = `/admin/${collection}`;
@@ -3798,27 +4455,9 @@ function AdminContentForm({ kind, id, item, recovered, author }: {
   const reviewQueueSearch = isPost && !author && typeof state?.reviewQueueSearch === "string" ? state.reviewQueueSearch : null;
   const listDestination = reviewQueueSearch === null ? { pathname: base, search: listSearch }
     : { pathname: "/admin/reviews", search: reviewQueueSearch };
-  const post = item && "published_at" in item ? item : null;
-  const page = item && "nav_order" in item ? item : null;
-  const [savedForm, setSavedForm] = useState({
-    title: item?.title ?? "",
-    slug: item?.slug ?? "",
-    excerpt: item?.excerpt ?? "",
-    body_source: item?.body_source ?? "",
-    status: item?.status ?? "draft",
-    is_private: item?.is_private ?? "0",
-    published_at: localPublishTime(post?.published_at ?? ""),
-    cover_media_id: item?.cover_media_id === "0" ? "" : item?.cover_media_id ?? "",
-    seo_title: item?.seo_title ?? "",
-    seo_description: item?.seo_description ?? "",
-    show_in_nav: page?.show_in_nav ?? "0",
-    nav_order: page?.nav_order ?? "0",
-    nav_label: page?.nav_label ?? "",
-    category_ids: post?.category_ids ?? [],
-    tag_ids: post?.tag_ids ?? [],
-    accepting_comments: post?.accepting_comments ?? "",
-  });
+  const [savedForm, setSavedForm] = useState(() => contentFormFromItem(item));
   const [form, setForm] = useState(savedForm);
+  const autoSlug = useRef(!id);
   const [baseUpdatedAt, setBaseUpdatedAt] = useState(item?.updated_at ?? "");
   const [draftVersion, setDraftVersion] = useState(recovered?.version ?? "0");
   const [recovery, setRecovery] = useState(recovered);
@@ -3826,7 +4465,7 @@ function AdminContentForm({ kind, id, item, recovered, author }: {
   const [draftSaving, setDraftSaving] = useState(false);
   const [draftError, setDraftError] = useState("");
   const [oldDraftVersion, setOldDraftVersion] = useState<string>(typeof state?.oldDraftVersion === "string" ? state.oldDraftVersion : "");
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<"" | "editorSaved" | "editorSavedNeedsDraft">("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -3869,16 +4508,9 @@ function AdminContentForm({ kind, id, item, recovered, author }: {
 
   function restoreDraft() {
     if (!recovery) return;
-    const restored = { ...savedForm };
-    for (const key of Object.keys(restored) as (keyof typeof restored)[]) {
-      const value = recovery.content[key];
-      if (key === "category_ids" || key === "tag_ids") {
-        if (Array.isArray(value) && value.every((id) => typeof id === "string")) restored[key] = value;
-      } else if (typeof value === "string") {
-        restored[key] = value;
-      }
-    }
-    setForm(restored);
+    const restored = restoreContentDraft(savedForm, recovery);
+    autoSlug.current = !id && !restored.slug;
+    setForm(autoSlug.current ? { ...restored, slug: slugFromTitle(restored.title) } : restored);
     setDraftSnapshot(JSON.stringify(restored));
     setRecovery(null);
   }
@@ -3919,14 +4551,18 @@ function AdminContentForm({ kind, id, item, recovered, author }: {
     return () => window.removeEventListener("beforeunload", confirm);
   }, [navigationRisk]);
 
-  useEffect(() => {
-    if (blocker.state !== "blocked") return;
-    if (window.confirm("Leave the editor before your changes are secured?")) blocker.proceed();
-    else blocker.reset();
-  }, [blocker]);
-
   function update<Key extends keyof typeof form>(key: Key, value: (typeof form)[Key]) {
     setForm((current) => ({ ...current, [key]: value }));
+    setMessage("");
+  }
+
+  function updateTitle(title: string) {
+    if (!autoSlug.current) {
+      update("title", title);
+      return;
+    }
+    const slug = slugFromTitle(title);
+    setForm((current) => ({ ...current, title, slug }));
     setMessage("");
   }
 
@@ -3971,11 +4607,11 @@ function AdminContentForm({ kind, id, item, recovered, author }: {
           allowNavigation.current = true;
           navigate(`${base}/${savedId}`, { replace: true, state: { ...state, oldDraftVersion: draftVersion } });
         } else {
-          setMessage("Changes saved. The working copy still needs attention.");
+          setMessage("editorSavedNeedsDraft");
         }
         return;
       }
-      setMessage("Changes saved.");
+      setMessage("editorSaved");
       if (returnToList) {
         allowNavigation.current = true;
         navigate(listDestination, { replace: true });
@@ -3990,16 +4626,35 @@ function AdminContentForm({ kind, id, item, recovered, author }: {
     }
   }
 
-  const saveLabel = form.status === "published" ? (item?.status === "published" ? "Update published content" : "Publish")
-    : form.status === "scheduled" ? "Schedule publication"
-    : form.status === "archived" ? "Archive post" : "Save draft";
+  const saveLabel = form.status === "published" ? (item?.status === "published" ? "updatePublished" : "publishContent")
+    : form.status === "scheduled" ? "schedulePublication"
+    : form.status === "archived" ? "archivePost" : "saveDraft";
 
   return <section className="content-column admin-page admin-editor-page">
-    <Link to={listDestination}>← {reviewQueueSearch !== null ? "Review queue" : author ? "My drafts" : isPost ? "Posts" : "Pages"}</Link>
-    <MediaReferenceBackLink />
-    <h1>{id ? `Edit ${kind}` : `New ${kind}`}</h1>
+    <AlertDialog open={blocker.state === "blocked"} onOpenChange={(open) => {
+      if (!open && blocker.state === "blocked") blocker.reset();
+    }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Leave the editor?</AlertDialogTitle>
+          <AlertDialogDescription>Recent changes may be lost if you leave before they are saved.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t("stayInEditor")}</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={(event) => {
+            event.preventDefault();
+            if (blocker.state === "blocked") blocker.proceed();
+          }}>{t("leaveEditor")}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    <div className="admin-back-actions">
+      <ShadcnButton asChild variant="ghost"><Link to={listDestination}>← {t(reviewQueueSearch !== null ? "reviewQueue" : author ? "myDrafts" : isPost ? "adminPosts" : "pages")}</Link></ShadcnButton>
+      <MediaReferenceBackLink />
+    </div>
+    <h1>{t(contentEditorTitle(kind, !!id))}</h1>
     {!author && !!id && savedForm.is_private === "1" && savedForm.status === "published" &&
-      <Link to={`${base}/${id}/read`}>Read private content</Link>}
+      <Link to={`${base}/${id}/read`}>{t("readPrivateContent")}</Link>}
     {oldDraftVersion && <StatusPanel label="Content saved. The working copy from the new editor still exists.">
       <ShadcnButton type="button" onClick={async () => {
         try {
@@ -4017,15 +4672,15 @@ function AdminContentForm({ kind, id, item, recovered, author }: {
         } catch (reason) {
           setError(errorMessage(reason, "Unable to clear the original working copy."));
         }
-      }}>Clear original working copy</ShadcnButton>
+      }}>{t("clearOriginalWorkingCopy")}</ShadcnButton>
     </StatusPanel>}
-    {recovery && <StatusPanel label="A working copy is available." detail={recovery.content.base_updated_at !== baseUpdatedAt ? "The saved article changed after this working copy was created. Review the recovered content before publishing." : "Resume your autosaved changes or discard the working copy."}>
+    {recovery && <StatusPanel label={t("workingCopyAvailable")} detail={t(recovery.content.base_updated_at !== baseUpdatedAt ? "workingCopyStale" : "workingCopyHelp")}>
       <div className="editor-save">
-        <ShadcnButton type="button" onClick={restoreDraft}>Restore working copy</ShadcnButton>
-        <ShadcnButton type="button" className="secondary-button" onClick={() => void discardDraft()}>Discard working copy</ShadcnButton>
+        <ShadcnButton type="button" onClick={restoreDraft}>{t("restoreWorkingCopy")}</ShadcnButton>
+        <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={() => void discardDraft()}>{t("discardWorkingCopy")}</ShadcnButton>
       </div>
     </StatusPanel>}
-    {draftError && <StatusPanel label={draftError} tone="error"><ShadcnButton type="button" onClick={() => void refreshDraft()}>Reload working copy</ShadcnButton></StatusPanel>}
+    {draftError && <StatusPanel label={draftError} tone="error"><ShadcnButton type="button" onClick={() => void refreshDraft()}>{t("reloadWorkingCopy")}</ShadcnButton></StatusPanel>}
     <form className="admin-form editor-form" data-testid={`admin-${kind}-editor`} onSubmit={(event) => {
       event.preventDefault();
       if (!busy && !uploading && !draftSaving && !recovery && !draftError) {
@@ -4034,9 +4689,9 @@ function AdminContentForm({ kind, id, item, recovered, author }: {
       }
     }}>
       <FieldSet className="editor-fields" disabled={busy || !!recovery}>
-        <Label htmlFor={`${kind}-title`}>Title</Label>
-        <Input id={`${kind}-title`} value={form.title} onChange={(event) => update("title", event.target.value)} required />
-        <Label htmlFor={`${kind}-body`}>Body (Markdown)</Label>
+        <Label htmlFor={`${kind}-title`}>{t("contentTitle")}</Label>
+        <Input id={`${kind}-title`} value={form.title} onChange={(event) => updateTitle(event.target.value)} required />
+        <Label htmlFor={`${kind}-body`}>{t("bodyMarkdown")}</Label>
         <Suspense fallback={<StatusPanel label="Loading Markdown editor…" busy />}>
           <MarkdownEditor id={`${kind}-body`} value={form.body_source} onChange={(value) => update("body_source", value)}
             privateDocument={form.is_private === "1" || savedForm.is_private === "1"
@@ -4044,24 +4699,27 @@ function AdminContentForm({ kind, id, item, recovered, author }: {
               : undefined}
             onBusyChange={setUploading} author={author} onUploaded={() => setMediaVersion((version) => version + 1)} />
         </Suspense>
-        <Label htmlFor={`${kind}-slug`}>Slug</Label>
-        <Input id={`${kind}-slug`} value={form.slug} onChange={(event) => update("slug", event.target.value)} required={!isPost} />
-        <Label htmlFor={`${kind}-excerpt`}>Excerpt</Label>
+        <Label htmlFor={`${kind}-slug`}>{t("contentSlug")}</Label>
+        <Input id={`${kind}-slug`} value={form.slug} onChange={(event) => {
+          autoSlug.current = false;
+          update("slug", event.target.value);
+        }} required={!id || !isPost} />
+        <Label htmlFor={`${kind}-excerpt`}>{t("contentExcerpt")}</Label>
         <Textarea id={`${kind}-excerpt`} value={form.excerpt} onChange={(event) => update("excerpt", event.target.value)} rows={3} />
         {!author && <>
-        <Label htmlFor={`${kind}-status`}>Status</Label>
+        <Label htmlFor={`${kind}-status`}>{t("status")}</Label>
         <NativeSelect id={`${kind}-status`} data-testid={`${kind}-status`} value={form.status} onChange={(event) => update("status", event.target.value)}>
-          <NativeSelectOption value="draft">Draft</NativeSelectOption><NativeSelectOption value="published">Published</NativeSelectOption>
-          {isPost && <><NativeSelectOption value="scheduled">Scheduled</NativeSelectOption><NativeSelectOption value="archived">Archived</NativeSelectOption></>}
+          <NativeSelectOption value="draft">{t("draftStatus")}</NativeSelectOption><NativeSelectOption value="published">{t("publishedStatus")}</NativeSelectOption>
+          {isPost && <><NativeSelectOption value="scheduled">{t("scheduledStatus")}</NativeSelectOption><NativeSelectOption value="archived">{t("archivedStatus")}</NativeSelectOption></>}
         </NativeSelect>
-        <Label htmlFor={`${kind}-visibility`}>Visibility</Label>
+        <Label htmlFor={`${kind}-visibility`}>{t("visibility")}</Label>
         <NativeSelect id={`${kind}-visibility`} value={form.is_private} disabled={uploading}
           aria-describedby={form.is_private === "1" ? `${kind}-private-media-help` : undefined}
           onChange={(event) => update("is_private", event.target.value)}>
-          <NativeSelectOption value="0">Public</NativeSelectOption><NativeSelectOption value="1">Private</NativeSelectOption>
+          <NativeSelectOption value="0">{t("publicVisibility")}</NativeSelectOption><NativeSelectOption value="1">{t("privateVisibility")}</NativeSelectOption>
         </NativeSelect>
         {form.is_private === "1" && <small id={`${kind}-private-media-help`}>
-          Only authorized staff can read this content. Files uploaded in the private editor are restricted. Shared media from the library keeps its existing public URL.
+          {t("privateEditorHelp")}
         </small>}
         </>}
         {isPost && form.status === "scheduled" && <>
@@ -4069,10 +4727,10 @@ function AdminContentForm({ kind, id, item, recovered, author }: {
           <Input id="post-publish-time" type="datetime-local" step="1" required value={form.published_at} onChange={(event) => update("published_at", event.target.value)} />
         </>}
         {isPost && <>
-          <Label htmlFor="post-comments">Comments</Label>
+          <Label htmlFor="post-comments">{t("comments")}</Label>
           <NativeSelect id="post-comments" value={form.accepting_comments} onChange={(event) => update("accepting_comments", event.target.value)}>
-            {!id && <NativeSelectOption value="">Use site default</NativeSelectOption>}
-            <NativeSelectOption value="0">Closed</NativeSelectOption><NativeSelectOption value="1">Open</NativeSelectOption>
+            {!id && <NativeSelectOption value="">{t("commentSiteDefault")}</NativeSelectOption>}
+            <NativeSelectOption value="0">{t("editorCommentsClosed")}</NativeSelectOption><NativeSelectOption value="1">{t("editorCommentsOpen")}</NativeSelectOption>
           </NativeSelect>
           <TaxonomyPicker collection="categories" selected={form.category_ids} onChange={(ids) => update("category_ids", ids)} />
           <TaxonomyPicker collection="tags" selected={form.tag_ids} onChange={(ids) => update("tag_ids", ids)} />
@@ -4086,10 +4744,12 @@ function AdminContentForm({ kind, id, item, recovered, author }: {
             <Input id="page-nav-order" type="number" min="0" value={form.nav_order} onChange={(event) => update("nav_order", event.target.value)} />
           </>}
         </div>}
-        <Label htmlFor={`${kind}-cover`}>Cover image</Label>
-        <CoverImageSelect id={`${kind}-cover`} value={form.cover_media_id} version={mediaVersion} onChange={(value) => update("cover_media_id", value)} />
+        <FieldSet className="editor-fields">
+          <FieldLegend>{t("coverImage")}</FieldLegend>
+          <CoverImageSelect id={`${kind}-cover`} value={form.cover_media_id} version={mediaVersion} onChange={(value) => update("cover_media_id", value)} />
+        </FieldSet>
         <Collapsible>
-          <CollapsibleTrigger>Search metadata</CollapsibleTrigger><CollapsibleContent forceMount>
+          <DisclosureButton>{t("searchMetadata")}</DisclosureButton><CollapsibleContent forceMount>
           <Label htmlFor={`${kind}-seo-title`}>Search title</Label>
           <Input id={`${kind}-seo-title`} value={form.seo_title} onChange={(event) => update("seo_title", event.target.value)} />
           <Label htmlFor={`${kind}-seo-description`}>Search description</Label>
@@ -4098,27 +4758,28 @@ function AdminContentForm({ kind, id, item, recovered, author }: {
       </FieldSet>
       {error && <StatusPanel label={error} tone="error" />}
       <div className="editor-save">
-        <ShadcnButton type="submit" data-testid={`admin-save-${kind}`} disabled={busy || uploading || draftSaving || !!recovery || !!draftError}>{busy ? "Saving…" : saveLabel}</ShadcnButton>
-        <ShadcnButton type="submit" value="return" className="secondary-button" disabled={busy || uploading || draftSaving || !!recovery || !!draftError}>Save and return to {author ? "drafts" : collection}</ShadcnButton>
-        <span role="status">{draftSaving ? "Autosaving…" : dirty ? (backedUp ? "Working copy saved" : "Unsaved changes") : message}</span>
+        <ShadcnButton type="submit" data-testid={`admin-save-${kind}`} disabled={busy || uploading || draftSaving || !!recovery || !!draftError}>{t(busy ? "savingContent" : saveLabel)}</ShadcnButton>
+        <ShadcnButton type="submit" value="return" variant="outline" className="secondary-button" disabled={busy || uploading || draftSaving || !!recovery || !!draftError}>{t(author ? "saveReturnDrafts" : isPost ? "saveReturnPosts" : "saveReturnPages")}</ShadcnButton>
+        <span role="status">{draftSaving ? t("autosaving") : dirty ? t(backedUp ? "workingCopySaved" : "unsavedChanges") : message && t(message)}</span>
       </div>
     </form>
   </section>;
 }
 
-function CoverImageSelect({ id, value, version, onChange, label = "cover image" }: { id: string; label?: string; value: string; version: number; onChange: (id: string) => void }) {
+function CoverImageSelect({ id, value, version, onChange, label }: { id: string; label?: string; value: string; version: number; onChange: (id: string) => void }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const item = useResource(() => getAdminMedia(value), `${value}:${version}`, !!value);
   return <>
-    {value && <p>{item.data?.media.original_name ?? (item.loading ? `Loading ${label}…` : `Current ${label}`)}</p>}
-    {item.error !== null && <ErrorState error={item.error} fallback={`Unable to resolve the ${label}.`} retry={item.retry} />}
+    {value && <p>{item.data?.media.original_name ?? (item.loading ? t("loading") : label ? `Current ${label}` : t("currentCoverImage"))}</p>}
+    {item.error !== null && <ReaderLoadError retry={item.retry} />}
     <div className="editor-save">
-      <ShadcnButton id={id} type="button" className="secondary-button" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {value ? `Change ${label}` : `Choose ${label}`}
+      <ShadcnButton id={id} type="button" variant="outline" className="secondary-button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {label ? t(value ? "changeNamedImage" : "chooseNamedImage", { name: label }) : t(value ? "changeCoverImage" : "chooseCoverImage")}
       </ShadcnButton>
-      {value && <ShadcnButton type="button" className="secondary-button" onClick={() => { onChange(""); setOpen(false); }}>Remove {label}</ShadcnButton>}
+      {value && <ShadcnButton type="button" variant="outline" className="secondary-button" onClick={() => { onChange(""); setOpen(false); }}>{label ? t("removeNamedImage", { name: label }) : t("removeCoverImage")}</ShadcnButton>}
     </div>
-    {open && <MediaImagePicker label={`Choose ${label} from media library`} version={version} onSelect={(media) => {
+    {open && <MediaImagePicker label={label ? t("chooseNamedImageFromLibrary", { name: label }) : t("chooseCoverFromLibrary")} version={version} onSelect={(media) => {
       onChange(media.id);
       setOpen(false);
     }} />}
@@ -4171,5 +4832,6 @@ const router = createBrowserRouter(createRoutesFromElements(
 ));
 
 export default function App() {
-  return <RouterProvider router={router} />;
+  const { i18n } = useTranslation();
+  return <Direction.Provider dir={i18n.dir()}><RouterProvider router={router} /></Direction.Provider>;
 }

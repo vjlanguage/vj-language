@@ -38,16 +38,38 @@ test("compares and restores earlier post and page revisions", { timeout: 45_000 
 
       await page.getByRole("link", { name: collection === "posts" ? "Posts" : "Pages", exact: true }).first().click();
       const row = page.getByRole("row").filter({ has: page.getByRole("link", { name: updatedTitle, exact: true }) });
-      await row.getByRole("link", { name: "Revisions", exact: true }).click();
-      const revision = page.getByRole("combobox", { name: "Revision" });
+      await row.getByRole("button", { name: `More actions for ${updatedTitle}` }).click();
+      await page.getByRole("menuitem", { name: "Revisions", exact: true }).click();
+      const chinese = collection === "pages";
+      if (chinese) {
+        await page.setViewportSize({ width: 360, height: 800 });
+        await page.getByRole("button", { name: "Language", exact: true }).click();
+        await page.getByRole("menuitemradio", { name: "简体中文", exact: true }).click();
+        await page.getByRole("heading", { name: "修订历史", exact: true }).waitFor();
+      }
+      const revision = page.getByRole("combobox", { name: chinese ? "修订版本" : "Revision", exact: true });
       const originalOption = revision.locator("option").filter({ hasText: originalTitle });
       await originalOption.waitFor({ state: "attached" });
       await revision.selectOption(await originalOption.getAttribute("value"));
-      const comparison = page.getByRole("table", { name: "Changed metadata" });
+      const comparison = page.getByRole("table", { name: chinese ? "变更的元数据" : "Changed metadata" });
       await comparison.getByRole("cell", { name: originalTitle }).waitFor();
       await comparison.getByRole("cell", { name: updatedTitle }).waitFor();
+      if (chinese) {
+        assert.equal(await comparison.evaluate((table) => {
+          const container = table.closest('[data-slot="table-container"]');
+          return container.scrollWidth <= container.clientWidth;
+        }), true);
+      }
       await page.getByText(originalBody, { exact: true }).waitFor();
       await page.getByText(updatedBody, { exact: true }).waitFor();
+      const restoreLabel = chinese ? "恢复修订版本" : "Restore revision";
+      const restore = page.getByRole("button", { name: restoreLabel, exact: true });
+      const confirmation = page.getByRole("alertdialog", { name: chinese ? "恢复此修订版本？" : "Restore this revision?" });
+      await restore.click();
+      await page.keyboard.press("Escape");
+      await confirmation.waitFor({ state: "hidden" });
+      await page.waitForFunction((label) => document.activeElement?.textContent === label, restoreLabel);
+      await comparison.getByRole("cell", { name: updatedTitle }).waitFor();
       if (collection === "posts") {
         const otherEditor = await context.newPage();
         await otherEditor.goto(editorUrl);
@@ -55,18 +77,20 @@ test("compares and restores earlier post and page revisions", { timeout: 45_000 
         await otherEditor.getByRole("button", { name: "Save draft", exact: true }).click();
         await otherEditor.getByText("Changes saved.", { exact: true }).waitFor();
         await otherEditor.close();
-        page.once("dialog", (dialog) => dialog.accept());
-        await page.getByRole("button", { name: "Restore revision", exact: true }).click();
+        await restore.click();
+        await confirmation.getByRole("button", { name: restoreLabel, exact: true }).click();
         await page.getByRole("button", { name: "Load current content" }).click();
         await page.getByText("## Saved from another tab", { exact: true }).waitFor();
       }
-      page.once("dialog", (dialog) => dialog.accept());
-      await page.getByRole("button", { name: "Restore revision", exact: true }).click();
-      await page.getByText("Revision restored.", { exact: true }).waitFor();
-      await page.getByRole("link", { name: /Back to editor/ }).click();
+      await restore.click();
+      await confirmation.getByRole("button", { name: restoreLabel, exact: true }).click();
+      await page.getByText(chinese ? "已恢复修订版本。" : "Revision restored.", { exact: true }).waitFor();
+      await page.getByRole("link", { name: chinese ? "返回编辑器" : "Back to editor", exact: true }).click();
       await page.reload();
-      assert.equal(await title.inputValue(), originalTitle);
-      assert.equal(await body.inputValue(), originalBody);
+      const restoredTitle = page.getByLabel(chinese ? "标题" : "Title", { exact: true });
+      const restoredBody = page.getByLabel(chinese ? "正文（Markdown）" : "Body (Markdown)");
+      assert.equal(await restoredTitle.inputValue(), originalTitle);
+      assert.equal(await restoredBody.inputValue(), originalBody);
     }
   } finally {
     await browser.close();

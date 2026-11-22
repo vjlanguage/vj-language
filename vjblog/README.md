@@ -126,8 +126,13 @@ matching VJ runtime and checked programs and prebuilt React assets. Follow the i
 reverse proxy setup, upgrades, and rollback. The [operations runbook](OPERATIONS.md)
 documents environment variables and service behavior.
 
-Keep the EdDSA JWT keys in the deployment secret manager. Supply a bcrypt
-administrator password hash when provisioning a new database.
+Set `VJBLOG_JWT_ALGORITHM=EdDSA`; the API accepts EdDSA JWTs only. Provide the
+128-character hexadecimal Ed25519 private key as
+`VJBLOG_JWT_PRIVATE_KEY_HEX` and its 64-character hexadecimal public key as
+`VJBLOG_JWT_PUBLIC_KEY_HEX`. Keep both keys in the deployment secret manager.
+Set `VJBLOG_JWT_ALLOW_EPHEMERAL=false` in production so startup fails when
+either key is missing instead of generating temporary signing keys. Supply a
+bcrypt administrator password hash when provisioning a new database.
 
 For a separate frontend origin, set `VITE_API_BASE_URL` at client build time
 and configure the exact frontend origin in `VJBLOG_CORS_ORIGIN`. Production

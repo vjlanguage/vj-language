@@ -3,6 +3,7 @@ import { Button as ShadcnButton } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { listAdminCollection, type AdminMedia } from "./api";
 import { restoreOriginalMediaImage, styledMediaImage } from "./mediaImages";
 import { useResource } from "./useResource";
@@ -14,6 +15,7 @@ export function MediaImagePicker({ label, disabled, version = 0, onSelect }: {
   version?: number;
   onSelect: (item: AdminMedia) => void;
 }) {
+  const { t } = useTranslation();
   const [search, setSearch] = useState({ q: "", provider: "", from: "", through: "", page: 1 });
   const [input, setInput] = useState("");
   const [from, setFrom] = useState("");
@@ -32,43 +34,43 @@ export function MediaImagePicker({ label, disabled, version = 0, onSelect }: {
   };
   return <section aria-label={label}>
     <div className="cms-filters">
-      <Label>Search images <Input type="search" value={input} onChange={(event) => setInput(event.target.value)}
+      <Label>{t("searchImages")} <Input type="search" value={input} onChange={(event) => setInput(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.nativeEvent.isComposing) {
             event.preventDefault();
             applySearch();
           }
         }} /></Label>
-      <Label>Uploaded from <Input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></Label>
-      <Label>Uploaded through <Input type="date" value={through} onChange={(event) => setThrough(event.target.value)} /></Label>
-      <ShadcnButton type="button" onClick={applySearch} disabled={invalidDates}>Search</ShadcnButton>
-      <Label>Storage
-        <NativeSelect value={search.provider} onChange={(event) => {
+      <Label>{t("uploadedDateFrom")} <Input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></Label>
+      <Label>{t("uploadedDateThrough")} <Input type="date" value={through} onChange={(event) => setThrough(event.target.value)} /></Label>
+      <ShadcnButton type="button" onClick={applySearch} disabled={invalidDates}>{t("search")}</ShadcnButton>
+      <Label>{t("mediaStorage")}
+        <NativeSelect aria-label={t("mediaStorage")} value={search.provider} onChange={(event) => {
           const provider = event.target.value;
           setSearch((current) => ({ ...current, provider, page: 1 }));
         }}>
-          <NativeSelectOption value="">All storage</NativeSelectOption>
+          <NativeSelectOption value="">{t("allStorage")}</NativeSelectOption>
           <NativeSelectOption value="oss">Alibaba Cloud OSS</NativeSelectOption>
-          <NativeSelectOption value="local">Local storage</NativeSelectOption>
+          <NativeSelectOption value="local">{t("localStorageLabel")}</NativeSelectOption>
         </NativeSelect>
       </Label>
     </div>
-    {invalidDates && <p role="alert">The upload end date must be on or after the start date.</p>}
-    {resource.loading && <p role="status">Loading images…</p>}
-    {resource.error !== null && <div role="alert">Unable to load images. <ShadcnButton type="button" onClick={resource.retry}>Try again</ShadcnButton></div>}
+    {invalidDates && <p role="alert">{t("invalidUploadDates")}</p>}
+    {resource.loading && <p role="status">{t("loading")}</p>}
+    {resource.error !== null && <div role="alert">{t("readerLoadFailed")} <ShadcnButton type="button" onClick={resource.retry}>{t("retry")}</ShadcnButton></div>}
     {data && <>
-      {data.items.length === 0 && <p>No matching images.</p>}
+      {data.items.length === 0 && <p>{t("noMatchingImages")}</p>}
       <div className="markdown-media">
-        {data.items.map((item) => <ShadcnButton type="button" key={item.id} className="secondary-button" disabled={disabled} onClick={() => onSelect(item)}>
+        {data.items.map((item) => <ShadcnButton type="button" key={item.id} variant="outline" className="secondary-button" disabled={disabled} onClick={() => onSelect(item)}>
           <img src={styledMediaImage(item.storage_path, "thumb")} alt="" loading="lazy"
             onError={(event) => restoreOriginalMediaImage(event.currentTarget, item.storage_path)} />
           <span>{item.original_name}</span>
         </ShadcnButton>)}
       </div>
-      {totalPages > 1 && <nav className="pagination" aria-label="Image pages">
-        <ShadcnButton type="button" disabled={currentPage <= 1} onClick={() => setSearch({ ...search, page: currentPage - 1 })}>Previous</ShadcnButton>
-        <span>Page {currentPage} of {totalPages}</span>
-        <ShadcnButton type="button" disabled={currentPage >= totalPages} onClick={() => setSearch({ ...search, page: currentPage + 1 })}>Next</ShadcnButton>
+      {totalPages > 1 && <nav className="pagination" aria-label={t("imagePages")}>
+        <ShadcnButton type="button" disabled={currentPage <= 1} onClick={() => setSearch({ ...search, page: currentPage - 1 })}>{t("previousPage")}</ShadcnButton>
+        <span>{t("pageOf", { page: currentPage, total: totalPages })}</span>
+        <ShadcnButton type="button" disabled={currentPage >= totalPages} onClick={() => setSearch({ ...search, page: currentPage + 1 })}>{t("nextPage")}</ShadcnButton>
       </nav>}
     </>}
   </section>;

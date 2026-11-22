@@ -26,6 +26,32 @@ test("public article pages use distinct backend results and survive refresh", { 
     await page.waitForURL((url) => !url.searchParams.has("page"));
     await pagination.getByLabel(/^Page 1 of /).waitFor();
     assert.equal(await page.locator("main article h2").first().textContent(), firstArticle);
+
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto(new URL("/?page=1", origin).href);
+    await page.getByRole("button", { name: "Language", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "বাংলা", exact: true }).click();
+    const main = page.getByRole("main");
+    const latest = main.getByRole("link", { name: "সর্বশেষ নিবন্ধ পড়ুন", exact: true });
+    assert.equal(await latest.evaluate((link) => {
+      const swatch = document.createElement("span");
+      swatch.style.color = "var(--primary-foreground)";
+      link.append(swatch);
+      const matches = getComputedStyle(link).color === getComputedStyle(swatch).color;
+      swatch.remove();
+      return matches;
+    }), true);
+    await latest.click();
+    await page.waitForURL((url) => url.hash === "#latest-articles");
+    const explore = main.getByRole("navigation", { name: "ব্লগ ঘুরে দেখুন", exact: true });
+    assert.equal(await explore.getByRole("link").evaluateAll(links =>
+      links.every((link) => link.scrollWidth <= link.clientWidth)), true);
+    await explore.getByRole("link", { name: "বিভাগ", exact: true }).click();
+    await main.getByRole("heading", { name: "বিভাগ", exact: true }).waitFor();
+    await page.goto(new URL("/posts?page=2", origin).href);
+    await main.getByRole("heading", { name: "নিবন্ধ", exact: true }).waitFor();
+    await main.getByText(/^\d+ পৃষ্ঠার মধ্যে 2$/).waitFor();
+    assert.equal(await page.locator("main article h2").first().textContent(), secondArticle);
   } finally {
     await browser.close();
   }

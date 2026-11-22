@@ -64,6 +64,7 @@ lib/
 !/scripts/lib/maintenance/evidence_request_inputs.py
 !/scripts/lib/maintenance/bounded_acquisition.py
 dist/
+.e2e/
 
 # Target-specific release vendor archives are generated build outputs.
 /.zig-cache/vj-release-targets/

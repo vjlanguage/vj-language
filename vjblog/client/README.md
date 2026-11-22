@@ -43,13 +43,52 @@ VJBLOG_BROWSER_EXECUTABLE=/path/to/chromium \
 npm run test:browser
 ```
 
+For a real Android browser flow, run the VJ API on host port `3101` with a
+disposable database and apply `tests/browserFixture.sql`. Start the Vite client
+on host port `5173` with `VJBLOG_API_URL=http://127.0.0.1:3101`, then forward
+both ports to the connected phone before running the mobile E2E suite:
+
+```bash
+VJBLOG_API_URL=http://127.0.0.1:3101 npm run dev -- --host 0.0.0.0
+# In another terminal:
+adb reverse tcp:3101 tcp:3101
+adb reverse tcp:5173 tcp:5173
+VJBLOG_MOBILE_E2E_URL=http://localhost:5173 npm run test:e2e:mobile
+```
+
+Vite serves the frontend and proxies `/api` requests to the VJ API; the API
+remains the only backend service in this setup.
+
+The mobile test targets the connected OPPO `PLD110` and its `com.heytap.browser`
+browser by default. Set `VJBLOG_MOBILE_E2E_DEVICE` or
+`VJBLOG_MOBILE_E2E_BROWSER` to select another Android device or browser, and
+`VJBLOG_MOBILE_E2E_URL` to change the local fixture URL. The suite uses the
+TesterArmy `e2e` Android engine and verifies comment submission, administrator
+login persistence when reopening a protected route, moderation, and public
+display in the device browser. Runner artifacts are written to `.e2e/mobile/`.
+
 The browser suite creates and moderates fixture comments, uploads a clipboard
 image, publishes and recovers a page, exercises public and administrative
-pagination, changes storage settings, revokes user sessions, and retries
-a WordPress attachment. Run each browser test file against a freshly
+pagination, changes storage settings, revokes user sessions, retries
+a WordPress attachment, and schedules publication from a non-UTC timezone.
+Run each browser test file against a freshly
 migrated database and its own listener when collecting acceptance evidence. Set
 `VJBLOG_BROWSER_ADMIN` and `VJBLOG_BROWSER_PASSWORD` if the local fixture
 uses credentials other than the development defaults.
+
+To run all browser specs against an Ubuntu x86_64 release archive, use
+Docker, SQLite, and curl from the client directory:
+
+```bash
+VJBLOG_BROWSER_EXECUTABLE=/path/to/chromium \
+bash scripts/test-browser-release.sh /path/to/vjblog.tar.gz
+```
+
+The runner creates a separate database and loopback-only listener for each
+spec, waits for the health endpoint, and removes the fixtures when the suite
+exits. It raises the general request limit for those listeners so shared
+loopback traffic does not interrupt browser scenarios. The comment-specific
+spam protections still apply.
 
 Run the private attachment browser test with the local HTTPS OSS fixture:
 
@@ -58,15 +97,23 @@ VJBLOG_BROWSER_EXECUTABLE=/path/to/chromium \
 python3 ../tests/integration/test_private_attachments_browser.py /path/to/vjblog.tar.gz
 ```
 
+Pass `--cleanup` to run the OSS cleanup queue browser test with seeded
+objects. It verifies that retrying a failed object and running a queue batch
+delete the corresponding objects from the local HTTPS fixture.
+
 ## Interface languages
 
-The public navigation, search dialog, and comment interface use bundled
+The homepage and article index controls, public navigation, search dialog and results page, pagination controls, article outline,
+return links, category and tag directories, archives, article metadata labels,
+not-found pages, and the comment interface use bundled
 English, Simplified Chinese, Hindi, Spanish, Modern Standard Arabic, French,
 and Bengali dictionaries in `src/i18n.ts`. Arabic uses right-to-left layout. The reader
 can choose a language in the header. The browser stores that preference
 locally and uses its language settings on the first visit. English is the
-fallback. Article content and administrative labels are separate from these
-dictionaries.
+fallback. The CMS language menu also applies to sign-in, navigation, list
+pagination, and the comment queue filters, status labels, moderation controls,
+and result summaries. Article content uses the
+language entered by its author.
 
 ## shadcn/ui
 

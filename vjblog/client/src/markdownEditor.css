@@ -20,9 +20,13 @@
 }
 
 .markdown-media button {
+  display: grid;
   min-width: 0;
+  height: auto;
   margin: 0;
-  text-align: left;
+  justify-content: stretch;
+  text-align: start;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 
@@ -30,7 +34,6 @@
   display: block;
   width: 100%;
   height: 4.5rem;
-  margin-bottom: 0.45rem;
   border-radius: 0.25rem;
   object-fit: cover;
 }
@@ -41,7 +44,8 @@
   gap: 1rem;
 }
 
-.markdown-preview {
+.markdown-preview.post-detail {
+  min-height: 0;
   max-height: 390px;
   overflow: auto;
   padding: 1rem;

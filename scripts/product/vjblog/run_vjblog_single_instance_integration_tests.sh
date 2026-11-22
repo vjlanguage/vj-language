@@ -1,12 +1,22 @@
 #!/usr/bin/env bash
-artifact_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$artifact_script_dir/../../lib/artifacts/require_root.sh"
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../" && pwd)"
+runner="$repo_root/scripts/checks/product/vjblog/run_ga_module.py"
+failures=()
+modules="$(python3 "$runner" --list)"
 
-# The former single-instance VJ host was retired with the old integration
-# architecture. The maintained GA command now owns the complete product
-# contract, including the current component runtime, artifact boundary,
-# schema lifecycle, worker cancellation, HTTP, JWT, and client gates.
-exec bash "$repo_root/scripts/checks/product/vjblog/check_vjblog_ga.sh"
+while IFS=$'\t' read -r module description; do
+    [[ -n "$module" ]] || continue
+    printf 'Running VJBlog integration module: %s — %s\n' "$module" "$description"
+    if ! python3 "$runner" --module "$module"; then
+        failures+=("$module")
+    fi
+done <<< "$modules"
+
+if ((${#failures[@]} > 0)); then
+    printf 'VJBlog integration modules failed: %s\n' "${failures[*]}" >&2
+    exit 1
+fi
+
+printf 'All VJBlog integration modules passed.\n'

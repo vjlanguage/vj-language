@@ -22,6 +22,7 @@ run_spec() (
     --platform linux/amd64 -v "$release:/release:ro" -v "$state:/state"
     -e VJBLOG_ROOT=/state -e VJ_ENV=development
     -e VJBLOG_PUBLIC_ORIGIN=https://blog.example.test
+    -e VJBLOG_RATE_LIMIT_MAX_REQUESTS=1000
   )
   docker run --rm "${options[@]}" "$image" /release/vjblog migrate
   sqlite3 "$state/data/vjblog.db" < "$client/tests/browserFixture.sql"
@@ -29,6 +30,11 @@ run_spec() (
     -e VJBLOG_API_HOST=0.0.0.0 "$image" /release/vjblog serve)"
   trap 'docker stop "$container" >/dev/null' EXIT
   port="$(docker port "$container" 3101 | cut -d: -f2)"
+  if ! curl --fail --silent --show-error --retry 10 --retry-all-errors \
+    --retry-delay 1 --max-time 2 "http://127.0.0.1:$port/health" >/dev/null; then
+    docker logs "$container"
+    exit 1
+  fi
   VJBLOG_BROWSER_URL="http://127.0.0.1:$port" \
     VJBLOG_BROWSER_CANONICAL_ORIGIN=https://blog.example.test \
     node --test "$spec"

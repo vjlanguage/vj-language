@@ -1811,7 +1811,7 @@ clean-vjblog-local:
 	@bash scripts/product/vjblog/clean_local.sh
 
 test-vjblog-integration:
-	@VJBLOG_SINGLE_INSTANCE_SUITE=full bash scripts/product/vjblog/run_vjblog_single_instance_integration_tests.sh
+	@bash scripts/product/vjblog/run_vjblog_single_instance_integration_tests.sh
 
 release-aux-tools-validate:
 	@bash scripts/build/tooling/release_aux_tools_validate.sh

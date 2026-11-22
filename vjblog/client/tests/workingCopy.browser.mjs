@@ -35,7 +35,12 @@ test("recovers and discards autosaved changes without altering the public post",
     await admin.reload();
     await admin.getByText("A working copy is available.", { exact: true }).waitFor();
     assert.equal(await title.inputValue(), originalTitle);
-    await admin.getByRole("button", { name: "Restore working copy", exact: true }).click();
+    await admin.getByRole("button", { name: "Language", exact: true }).click();
+    await admin.getByRole("menuitemradio", { name: "简体中文", exact: true }).click();
+    await admin.getByText("有可恢复的工作副本。", { exact: true }).waitFor();
+    await admin.getByRole("button", { name: "恢复工作副本", exact: true }).click();
+    await admin.getByRole("button", { name: "语言", exact: true }).click();
+    await admin.getByRole("menuitemradio", { name: "English", exact: true }).click();
     assert.equal(await title.inputValue(), draftTitle);
     assert.equal(await body.inputValue(), draftBody);
     await admin.getByText("Working copy saved", { exact: true }).waitFor();
@@ -50,6 +55,19 @@ test("recovers and discards autosaved changes without altering the public post",
     await reader.reload();
     await reader.getByRole("heading", { name: originalTitle, exact: true }).waitFor();
     assert.equal(await reader.getByRole("heading", { name: "Unsaved draft heading" }).count(), 0);
+    const editorUrl = admin.url();
+    const posts = admin.getByRole("link", { name: "Posts", exact: true }).first();
+    const confirmation = admin.getByRole("alertdialog", { name: "Leave the editor?" });
+    await body.fill("## Keep editing");
+    await posts.click();
+    await confirmation.getByRole("button", { name: "Stay in editor" }).click();
+    await confirmation.waitFor({ state: "hidden" });
+    assert.equal(admin.url(), editorUrl);
+    assert.equal(await body.inputValue(), "## Keep editing");
+    await body.fill("## Leave the editor");
+    await posts.click();
+    await confirmation.getByRole("button", { name: "Leave editor", exact: true }).click();
+    await admin.waitForURL((url) => url.pathname === "/admin/posts");
   } finally {
     await browser.close();
   }

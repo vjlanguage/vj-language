@@ -25,6 +25,13 @@ Run migration before starting the new service. The serving process validates
 the schema and JWT signing configuration at startup. Keep keys and initial
 administrator credentials in the deployment secret manager.
 
+Set `VJBLOG_JWT_ALGORITHM=EdDSA`; the API accepts EdDSA JWTs only. Configure
+`VJBLOG_JWT_PRIVATE_KEY_HEX` with the 128-character hexadecimal Ed25519 private
+key and `VJBLOG_JWT_PUBLIC_KEY_HEX` with its 64-character hexadecimal public
+key. Keep both values in the deployment secret manager. Set
+`VJBLOG_JWT_ALLOW_EPHEMERAL=false` in production so startup rejects missing
+keys instead of generating temporary signing keys.
+
 ### WAL on macOS ARM64
 
 For a database on local APFS, a macOS ARM64 supervisor can select
@@ -53,7 +60,23 @@ discovery routes, and media from that listener.
 Preserve the public `Host` header, cookies, and authorization. At the TLS
 terminator, set `X-Forwarded-Proto` to the incoming scheme and `X-Real-IP` to
 the client address seen by the terminator. VJBlog uses the forwarded scheme
-and address only for the configured HTTPS origin on the loopback ingress.
+and address only for the configured HTTPS origin on the loopback ingress. New
+visitor comments store this client IP in the comment record for moderation and
+abuse analysis. The administrator comment export includes the address. Public
+comment responses omit it, and erasing comment data clears it.
+
+Password login records failed credential checks by client IP. The third
+failure within 15 minutes blocks password login from that IP across all accounts
+and returns HTTP 429. The block remains in the site database until an operator
+clears it. Upgrade with the database migration before starting the service.
+Existing stored rows with three failures also count as blocks.
+
+To unblock one IP, run the following as an operator with write access to the
+site database. Substitute the deployed database path and the blocked address.
+
+```bash
+sqlite3 /var/lib/vjblog/data/vjblog.db "DELETE FROM login_ip_failures WHERE address = '192.0.2.21' AND failures >= 3;"
+```
 
 Check the deployed routes from the build host:
 

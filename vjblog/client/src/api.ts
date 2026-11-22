@@ -276,7 +276,7 @@ export function adminMediaView(view?: "grid" | "list"): Promise<{ media_view: "g
     : workerCall({ type: "request", path, method: "PATCH", body: { media_view: view } });
 }
 
-type ContentBatchOutcome = { id: string; outcome: string; retryable?: boolean };
+export type ContentBatchOutcome = { id: string; outcome: string; error?: string; retryable?: boolean };
 
 export function batchAdminContentTrash(collection: "posts" | "pages", operation: "trash" | "recover", items: { id: string; expected_updated_at: string }[],
 ): Promise<{ results: ContentBatchOutcome[] }> {

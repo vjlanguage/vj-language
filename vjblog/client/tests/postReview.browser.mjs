@@ -44,9 +44,18 @@ test("returns an author's draft, approves its replacement, and publishes it expl
     await draft.getByText("Review: submitted", { exact: true }).waitFor();
 
     await admin.getByRole("link", { name: "Reviews", exact: true }).click();
+    await admin.setViewportSize({ width: 360, height: 800 });
     const row = admin.getByRole("row").filter({ has: admin.getByRole("link", { name: title, exact: true }) });
-    await row.getByRole("button", { name: "Return for changes" }).click();
+    const returnButton = row.getByRole("button", { name: "Return for changes" });
+    await returnButton.waitFor();
+    const bounds = await returnButton.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 360);
+    await returnButton.click();
     await row.getByLabel("Review notes").fill("Add the final heading.");
+    assert.equal(await row.evaluate((element) => {
+      const container = element.closest('[data-slot="table-container"]');
+      return container.scrollWidth <= container.clientWidth;
+    }), true);
     await row.getByRole("button", { name: "Confirm return" }).click();
     await row.getByText("Add the final heading.", { exact: true }).waitFor();
     await author.reload();
@@ -61,6 +70,9 @@ test("returns an author's draft, approves its replacement, and publishes it expl
     await row.getByRole("button", { name: "Approve", exact: true }).click();
     const publish = row.getByRole("button", { name: "Publish approved draft" });
     await publish.waitFor();
+    assert.equal(await publish.textContent(), "Publish");
+    const publishBounds = await publish.boundingBox();
+    assert.ok(publishBounds && publishBounds.x >= 0 && publishBounds.x + publishBounds.width <= 360);
     await row.getByRole("link", { name: "Review history" }).click();
     await admin.getByRole("heading", { name: "Review history", exact: true }).waitFor();
     const history = admin.locator("main ol > li");

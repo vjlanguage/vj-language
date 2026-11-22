@@ -9,8 +9,10 @@ test("allows retries for reviewed files only when the importer is enabled", () =
   expect(canRetryWordPressAttachment(true, "uploaded", "")).toBe(false);
 });
 
-test("normalizes an attachment suffix and rejects a missing suffix", () => {
+test("normalizes supported attachment suffixes and rejects missing or unsupported suffixes", () => {
   expect(wordpressAttachmentExtension("review.copy.PNG")).toBe("png");
   expect(wordpressAttachmentExtension("photo")).toBeUndefined();
   expect(wordpressAttachmentExtension("report.")).toBeUndefined();
+  expect(wordpressAttachmentExtension("review.svg")).toBeUndefined();
+  expect(wordpressAttachmentExtension("movie.MOV")).toBe("mov");
 });

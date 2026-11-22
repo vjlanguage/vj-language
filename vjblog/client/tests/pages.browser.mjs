@@ -38,8 +38,29 @@ test("publishes a page in public navigation, trashes it, and restores it", { tim
 
     await admin.goto(new URL("/admin/pages", origin).href);
     const row = admin.getByRole("row").filter({ hasText: title });
-    admin.once("dialog", (dialog) => dialog.accept());
-    await row.getByRole("button", { name: "Move to Trash", exact: true }).click();
+    await admin.setViewportSize({ width: 360, height: 800 });
+    const actions = row.getByRole("button", { name: `More actions for ${title}`, exact: true });
+    await actions.waitFor();
+    const bounds = await actions.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 360);
+    await actions.click();
+    const confirmation = admin.getByRole("alertdialog", { name: "Move page to Trash?" });
+    await admin.getByRole("menuitem", { name: "Move to Trash", exact: true }).click();
+    const cancel = confirmation.getByRole("button", { name: "Cancel", exact: true });
+    const confirm = confirmation.getByRole("button", { name: "Move to Trash", exact: true });
+    const [cancelColor, confirmColor] = await Promise.all([
+      cancel.evaluate((element) => getComputedStyle(element).color),
+      confirm.evaluate((element) => getComputedStyle(element).color),
+    ]);
+    assert.notEqual(cancelColor, confirmColor);
+    await cancel.click();
+    await confirmation.waitFor({ state: "hidden" });
+    assert.equal(await row.isVisible(), true);
+    await admin.waitForFunction((title) => document.activeElement?.getAttribute("aria-label") === `More actions for ${title}`, title);
+    await actions.press("Enter");
+    const menu = admin.getByRole("menu", { name: `More actions for ${title}`, exact: true });
+    await menu.getByRole("menuitem", { name: "Move to Trash", exact: true }).click();
+    await confirmation.getByRole("button", { name: "Move to Trash", exact: true }).click();
     await row.waitFor({ state: "detached" });
     assert.equal((await reader.reload()).status(), 404);
     await reader.getByRole("heading", { name: "That page does not exist." }).waitFor();
@@ -50,6 +71,27 @@ test("publishes a page in public navigation, trashes it, and restores it", { tim
     assert.equal((await reader.reload()).status(), 200);
     await reader.getByRole("heading", { name: title, exact: true }).waitFor();
     await reader.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: navigationLabel }).waitFor();
+
+    await admin.goto(new URL("/admin/pages", origin).href);
+    await row.getByRole("checkbox").check();
+    await admin.getByRole("combobox", { name: /Change status/ }).selectOption("draft");
+    await admin.getByRole("button", { name: "Apply status", exact: true }).click();
+    await admin.getByRole("alertdialog", { name: "Change publication status?" }).getByRole("button", { name: "Change status" }).click();
+    await admin.getByText("1 of 1 pages updated.", { exact: true }).waitFor();
+    await row.getByText("Draft", { exact: true }).filter({ visible: true }).waitFor();
+    await row.getByRole("checkbox").check();
+    await admin.getByRole("button", { name: "Move selected to Trash", exact: true }).click();
+    const batchConfirmation = admin.getByRole("alertdialog", { name: "Move selected pages to Trash?" });
+    await batchConfirmation.getByRole("button", { name: "Move to Trash", exact: true }).click();
+    await row.waitFor({ state: "detached" });
+    await admin.getByRole("navigation", { name: "Publication status" }).getByRole("link", { name: /^Trash/ }).click();
+    await actions.click();
+    await admin.getByRole("menuitem", { name: "Delete permanently", exact: true }).click();
+    const permanentConfirmation = admin.getByRole("alertdialog", { name: "Delete page permanently?" });
+    await permanentConfirmation.getByRole("button", { name: "Delete permanently", exact: true }).click();
+    await row.waitFor({ state: "detached" });
+    await admin.reload();
+    await admin.getByText("No pages found.", { exact: true }).waitFor();
   } finally {
     await browser.close();
   }
@@ -58,14 +100,15 @@ test("publishes a page in public navigation, trashes it, and restores it", { tim
 test("preserves a nested page parent while saving with the parent picker closed", { timeout: 45_000 }, async () => {
   const browser = await chromium.launch({ executablePath: process.env.VJBLOG_BROWSER_EXECUTABLE });
   try {
-    const admin = await browser.newPage({ locale: "en-US" });
+    const admin = await browser.newPage({ locale: "en-US", viewport: { width: 390, height: 844 } });
     const reader = await browser.newPage({ locale: "en-US" });
     const name = "Navigation child fixture";
     await admin.goto(new URL("/admin/pages", origin).href);
     await admin.getByLabel("Username").fill(process.env.VJBLOG_BROWSER_ADMIN ?? "admin");
     await admin.getByLabel("Password").fill(process.env.VJBLOG_BROWSER_PASSWORD ?? "admin");
     await admin.getByRole("button", { name: "Sign in", exact: true }).click();
-    await admin.getByRole("row").filter({ hasText: name }).getByRole("button", { name: "Edit navigation" }).click();
+    await admin.getByRole("row").filter({ hasText: name }).getByRole("button", { name: `More actions for ${name}` }).click();
+    await admin.getByRole("menuitem", { name: "Edit navigation" }).click();
     const form = admin.getByRole("form", { name: `Navigation for ${name}` });
     assert.equal(await form.getByRole("button", { name: "Parent menu · browser-nav-parent" }).getAttribute("aria-expanded"), "false");
     await form.getByLabel("Navigation label", { exact: true }).fill("Updated nested link");
