@@ -250,9 +250,15 @@ export func invalidBatch() -> Response {
 }
 
 export func batchResult(id: int, result: Response) -> JsonValue {
-    mut message = ""
-    if result.status != 200 { message = jsonText(json.parseValue(result.body), "message"); }
-    mut fields = [field("id", strings.fromInt(id)), field("outcome", message)]
+    mut fields = [field("id", strings.fromInt(id))]
+    if result.status != 200 {
+        let body = json.parseValue(result.body)
+        fields.append(field("outcome", jsonText(body, "message")))
+        let code = jsonText(body, "error")
+        if code != "" { fields.append(field("error", code)); }
+    } else {
+        fields.append(field("outcome", ""))
+    }
     if result.status >= 500 { fields.append(JsonField { key: "retryable", value: JsonValue::Bool(true) }); }
     return JsonValue::Object(fields)
 }

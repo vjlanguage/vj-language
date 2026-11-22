@@ -1,14 +1,15 @@
-"""Run the private attachment browser test against the local HTTPS OSS fixture."""
+"""Run an OSS browser test against the local HTTPS fixture."""
 
 import argparse
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
 from test_nodefree_deployment import (
-    ACCESS_KEY, BUCKET, PREFIX, REGION, ROLE, SECRET, acceptance_image,
+    ACCESS_KEY, BUCKET, IMAGE, PREFIX, REGION, ROLE, SECRET, acceptance_image,
     application, docker, extract, oss_fixture,
 )
 
@@ -16,10 +17,12 @@ from test_nodefree_deployment import (
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="single executable Linux x86_64 release archive")
+    parser.add_argument("--cleanup", action="store_true", help="exercise the admin OSS cleanup queue")
     args = parser.parse_args()
     archive = args.archive.resolve()
-    spec = Path(__file__).resolve().parents[2] / "client/tests/privateAttachments.oss.mjs"
-    with TemporaryDirectory(prefix="vjblog-private-browser-") as scratch:
+    spec_name = "ossCleanup.oss.mjs" if args.cleanup else "privateAttachments.oss.mjs"
+    spec = Path(__file__).resolve().parents[2] / "client/tests" / spec_name
+    with TemporaryDirectory(prefix="vjblog-oss-browser-") as scratch:
         work = Path(scratch)
         extract(archive, work)
         state = work / "state"
@@ -41,13 +44,24 @@ def main():
             }
             env = [arg for key, value in variables.items() for arg in ("-e", f"{key}={value}")]
             docker("run", "--rm", *setup, *env, image, "/release/vjblog", "migrate")
+            if args.cleanup:
+                with sqlite3.connect(state / "data/vjblog.db") as database:
+                    database.executemany("INSERT INTO media_upload_reservations VALUES (?, 0)",
+                                         [("retry-fixture.png",), ("batch-fixture.png",)])
+                    database.execute("INSERT INTO media_cleanup_failures VALUES ('retry-fixture.png', unixepoch())")
+                for key in ("retry-fixture.png", "batch-fixture.png"):
+                    fixture.objects[f"/{BUCKET}/{PREFIX}/{key}"] = (IMAGE, "image/png")
             gateway = ["--add-host", "host.docker.internal:host-gateway"] if sys.platform == "linux" else []
             with application(setup, env, gateway, image, single=True) as (port, _):
                 subprocess.run(
                     ["node", "--test", str(spec)], check=True,
                     env={**os.environ, "VJBLOG_BROWSER_URL": f"http://127.0.0.1:{port}"},
                 )
-            assert len(fixture.objects) == 1 and not fixture.rejected
+            assert len(fixture.objects) == (0 if args.cleanup else 2) and not fixture.rejected
+            if args.cleanup:
+                with sqlite3.connect(state / "data/vjblog.db") as database:
+                    assert database.execute("SELECT COUNT(*) FROM media_upload_reservations").fetchone() == (0,)
+                    assert database.execute("SELECT COUNT(*) FROM media_cleanup_failures").fetchone() == (0,)
 
 
 if __name__ == "__main__":

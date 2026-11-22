@@ -58,6 +58,8 @@ func schemaStatements() -> [string] {
         "CREATE TABLE IF NOT EXISTS site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS vjblog_schema_migrations (id INTEGER PRIMARY KEY CHECK(id = 1), version INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS refresh_tokens (id INTEGER PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, family_id TEXT NOT NULL, user_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, expires_at TEXT NOT NULL, used_at TEXT NOT NULL DEFAULT '', revoked_at TEXT NOT NULL DEFAULT '', replaced_by_hash TEXT NOT NULL DEFAULT '', created_ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '')",
+        "CREATE TABLE IF NOT EXISTS login_ip_failures (address TEXT PRIMARY KEY, failures INTEGER NOT NULL, expires_at INTEGER NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS idx_login_ip_failures_expires ON login_ip_failures(expires_at)",
         "CREATE TABLE IF NOT EXISTS contact_messages (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new' CHECK(status IN ('new','handled')), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS wxr_attachment_upload_claims (prefix TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at INTEGER NOT NULL)",
         "CREATE TABLE IF NOT EXISTS wxr_attachment_transfers (source TEXT NOT NULL, source_id TEXT NOT NULL, status TEXT NOT NULL, failure_stage TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(source,source_id))",

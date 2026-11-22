@@ -7,6 +7,7 @@ import taxonomyMutations from "vjblog/src/api/taxonomyMutationRoutes"
 import settingsMutations from "vjblog/src/api/settingsMutationRoutes"
 import plugins from "vjblog/src/api/pluginRoutes"
 import oss from "vjblog/src/api/ossMediaRoutes"
+import discovery from "vjblog/src/api/publicDiscoveryRoutes"
 import publicRoutes from "vjblog/src/api/publicApplicationRoutes"
 import pageMutations from "vjblog/src/api/pageMutationRoutes"
 import postMutations from "vjblog/src/api/postMutationRoutes"
@@ -34,7 +35,7 @@ export func applicationRoutes(services: ApplicationServices, schemaReadyAtStartu
     for route in oss.ossMediaRoutes(services.database, services.rootDir, services.loginConfig) {
         routes.append(route)
     }
-    for route in auth.authLoginRoutes(services.database, services.loginConfig) {
+    for route in auth.authLoginRoutes(services.database, services.loginConfig, services.environment, discovery.publicOrigin(services.environment)) {
         routes.append(route)
     }
     for route in admin.adminReadRoutes(services.database, services.loginConfig) {

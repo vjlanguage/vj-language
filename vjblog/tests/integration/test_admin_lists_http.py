@@ -720,7 +720,7 @@ def run_fixture(runtime, api, migration, root):
         else:
             raise AssertionError("Accepted a reply to a pending thread")
         with sqlite3.connect(root / "data/vjblog.db") as db:
-            assert db.execute("SELECT status, author_email, author_ip FROM comments WHERE body='Awaiting moderation'").fetchone() == ("pending", "", "")
+            assert db.execute("SELECT status, author_email, author_ip FROM comments WHERE body='Awaiting moderation'").fetchone() == ("pending", "", "127.0.0.1")
         queue = listing("comments", post_id=post_id, status="pending", q="Awaiting moderation", page_size=1)
         assert queue["total_items"] == "1"
         comment_id = queue["items"][0]["id"]

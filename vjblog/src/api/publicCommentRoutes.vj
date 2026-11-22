@@ -7,6 +7,7 @@ import { JsonValue } from "std.jsonValue"
 import strings from "std.string"
 import url from "std.url"
 import feed from "vjblog/src/api/publicFeedRoutes"
+import { requestClientAddress } from "vjblog/src/api/httpPolicies"
 
 func response(status: int, body: string) -> Response {
     return Response {
@@ -75,7 +76,7 @@ func field(value: JsonValue, name: string) -> string {
     return ""
 }
 
-async func submitComment(database: Database, request: Request, slug: string) -> Response {
+async func submitComment(database: Database, request: Request, slug: string, environment: string, publicOrigin: string) -> Response {
     if strings.byteLen(request.body) > 32768 {
         return response(413, "{\"error\":\"comment_too_large\",\"message\":\"The comment submission is too large.\"}")
     }
@@ -93,12 +94,12 @@ async func submitComment(database: Database, request: Request, slug: string) -> 
     }
     let parentId = SqlValue::Integer(parent)
     let inserted = await db.executeOrNull(database,
-        "INSERT INTO comments(post_id, parent_comment_id, author_name, author_email, body, status) " +
-        "SELECT posts.id, ?, ?, '', ?, 'pending' FROM posts JOIN post_discussion ON post_discussion.post_id = posts.id " +
+        "INSERT INTO comments(post_id, parent_comment_id, author_name, author_email, author_ip, body, status) " +
+        "SELECT posts.id, ?, ?, '', ?, ?, 'pending' FROM posts JOIN post_discussion ON post_discussion.post_id = posts.id " +
         "WHERE posts.slug = ? AND " + feed.publicFeedPostCondition() +
         " AND (? = 0 OR EXISTS (SELECT 1 FROM comments WHERE id = ? AND post_id = posts.id AND parent_comment_id = 0 AND status = 'approved'))" +
         " AND NOT EXISTS (SELECT 1 FROM comments WHERE post_id = posts.id AND parent_comment_id = ? AND author_name = ? AND body = ? AND status IN ('pending','approved') AND created_at >= datetime('now','-10 minutes'))",
-        [parentId, SqlValue::String(name), SqlValue::String(body), SqlValue::String(slug), parentId, parentId, parentId, SqlValue::String(name), SqlValue::String(body)])
+        [parentId, SqlValue::String(name), SqlValue::String(requestClientAddress(request, environment, publicOrigin)), SqlValue::String(body), SqlValue::String(slug), parentId, parentId, parentId, SqlValue::String(name), SqlValue::String(body)])
     if inserted == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"Comment could not be saved.\"}"); }
     if (inserted ?? 0) != 1 {
         return response(409, "{\"error\":\"discussion_unavailable\",\"message\":\"Comments are closed, the reply target is unavailable, or this comment was already submitted.\"}")
@@ -106,9 +107,9 @@ async func submitComment(database: Database, request: Request, slug: string) -> 
     return response(201, "{\"status\":\"pending\"}")
 }
 
-export func publicCommentRoutes(database: Database) -> [Route] {
+export func publicCommentRoutes(database: Database, environment: string, publicOrigin: string) -> [Route] {
     return [
         Route { method: "GET", pattern: "/api/posts/:slug/comments", handler: (request: Request, parameters: [PathParameter]) => postComments(database, request, parameter(parameters, "slug")) },
-        Route { method: "POST", pattern: "/api/posts/:slug/comments", handler: (request: Request, parameters: [PathParameter]) => submitComment(database, request, parameter(parameters, "slug")) },
+        Route { method: "POST", pattern: "/api/posts/:slug/comments", handler: (request: Request, parameters: [PathParameter]) => submitComment(database, request, parameter(parameters, "slug"), environment, publicOrigin) },
     ]
 }

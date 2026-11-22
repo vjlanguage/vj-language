@@ -187,7 +187,7 @@ func isLocalHttpsIngress(request: Request, host: string, publicOrigin: string) -
     return false
 }
 
-func rateLimitAddress(request: Request, localHttpsIngress: bool) -> string {
+func clientAddressForIngress(request: Request, localHttpsIngress: bool) -> string {
     if localHttpsIngress {
         for header in request.headers {
             if header.name == "x-real-ip" {
@@ -201,6 +201,13 @@ func rateLimitAddress(request: Request, localHttpsIngress: bool) -> string {
         }
     }
     return request.remoteAddress
+}
+
+export func requestClientAddress(request: Request, environment: string, publicOrigin: string) -> string {
+    let mode = strings.toLower(environment)
+    let trustedIngress = (mode == "production" || mode == "prod") &&
+        isLocalHttpsIngress(request, requestMetadata(request).host, publicOrigin)
+    return clientAddressForIngress(request, trustedIngress)
 }
 
 func isCommentSubmission(request: Request) -> bool {
@@ -234,7 +241,7 @@ async func applyApiPolicies(next: Handler, request: Request, environment: string
     } else if isProduction && !request.isSecure && !isLocalHost(metadata.host) && !localHttpsIngress {
         response = errorResponse(400, "https_required", "HTTPS is required for API requests outside localhost.")
     } else {
-        let address = rateLimitAddress(request, localHttpsIngress)
+        let address = clientAddressForIngress(request, localHttpsIngress)
         let decision = http.rateLimitConsume("vjblog-api", address, 60000, rateLimitMaximum)
         if !decision.allowed {
             response = rateLimited(decision.retryAfterMilliseconds)

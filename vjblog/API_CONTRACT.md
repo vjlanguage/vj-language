@@ -193,7 +193,9 @@ The authenticated `GET /api/v1/admin/comments` queue supports `page`,
 `PATCH /api/v1/admin/comments/moderate` request applies one of
 `pending`, `approved`, `spam`, or `trash` to up to 100 distinct items,
 each with an `id` and the row's opaque `version` as `expected_version`.
-Outcomes are reported per item.
+Each result includes the comment ID and an `outcome` message. The message
+is empty on success. A failed result can also include an `error` code, such
+as `comment_conflict` when the supplied version is stale.
 
 `POST /api/v1/admin/comments/:id/reply` takes a plain-text `body` and
 `expected_version` for an approved top-level comment on a public article.

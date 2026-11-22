@@ -36,7 +36,7 @@ export func publicApplicationRoutes(database: Database, rootDir: string, environ
     for route in details.publicDetailRoutes(database) {
         routes.append(route)
     }
-    for route in comments.publicCommentRoutes(database) { routes.append(route); }
+    for route in comments.publicCommentRoutes(database, environment, discovery.publicOrigin(environment)) { routes.append(route); }
     for route in search.publicSearchRoutes(database) {
         routes.append(route)
     }
