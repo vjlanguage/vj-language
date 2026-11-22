@@ -1268,29 +1268,48 @@ private:
         // replaced after source publication, and replacement never adds a
         // lazy row. An entirely eager table is immutable for its lifetime.
         const auto source_bodies = result->source_->functions();
-        using StableBodies = CheckedProgramTables::CandidateVector<CheckedFunctionTables>;
+        using StableBodies = CheckedProgramTables::CandidateVector<
+            std::shared_ptr<const CheckedFunctionTables>>;
         std::shared_ptr<StableBodies> stable_bodies;
         if (std::any_of(source_bodies.begin(), source_bodies.end(), [](const auto& body) {
                 return body.descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY;
             })) {
             stable_bodies = std::allocate_shared<StableBodies>(
                 ComponentCandidateAllocator<StableBodies>{result->candidate_memory_},
-                ComponentCandidateAllocator<CheckedFunctionTables>{result->candidate_memory_});
+                ComponentCandidateAllocator<std::shared_ptr<const CheckedFunctionTables>>{
+                    result->candidate_memory_});
             stable_bodies->reserve(source_bodies.size());
-            for (const auto& body : source_bodies) {
-                if (result->candidate_memory_)
-                    stable_bodies->push_back(body.clone_into(result->candidate_memory_));
-                else
-                    stable_bodies->push_back(body);
+            for (std::size_t index = 0; index < source_bodies.size(); ++index) {
+                const auto& body = source_bodies[index];
+                if (body.descriptor.entry_block != VJ_CPP_LAZY_FUNCTION_ENTRY) {
+                    // Eager body snapshots are immutable and cached by the
+                    // publication view. Reuse those owners instead of retaining
+                    // a second deep copy.
+                    auto snapshot = publication.eager_body(static_cast<std::uint32_t>(index));
+                    if (!snapshot) {
+                        error = "component eager body has no stable publication snapshot";
+                        return {};
+                    }
+                    stable_bodies->push_back(std::move(snapshot));
+                } else if (result->candidate_memory_) {
+                    auto snapshot = component_candidate_make_shared<CheckedFunctionTables>(
+                        result->candidate_memory_, body.clone_into(result->candidate_memory_));
+                    stable_bodies->push_back(std::move(snapshot));
+                } else {
+                    stable_bodies->push_back(std::make_shared<const CheckedFunctionTables>(body));
+                }
             }
         }
-        const auto bodies = stable_bodies ? std::span<const CheckedFunctionTables>(*stable_bodies) : source_bodies;
+        const auto body_count = source_bodies.size();
+        const auto body_at = [&](std::size_t index) -> const CheckedFunctionTables& {
+            return stable_bodies ? *(*stable_bodies)[index] : source_bodies[index];
+        };
         if (profile && profile->event) {
             constexpr char prefix[] = "cpp.runtime-function.count.";
             char phase[sizeof(prefix) + std::numeric_limits<std::size_t>::digits10 + 1];
             auto* number = std::copy_n(prefix, sizeof(prefix) - 1, phase);
             const auto [end, conversion_error] = std::to_chars(number,
-                phase + sizeof(phase) - 1, bodies.size());
+                phase + sizeof(phase) - 1, body_count);
             if (conversion_error != std::errc{}) std::terminate();
             *end = '\0';
             profile->event(profile->context, phase, 0.0);
@@ -1303,26 +1322,26 @@ private:
         // rejected during admission, rather than surviving until the first
         // request reaches the runtime.
         if (!result->source_->lowering_context() && result->source_->storage_sources().empty()) {
-            const auto deferred = std::find_if(bodies.begin(), bodies.end(), [](const auto& body) {
+            const auto deferred = std::find_if(source_bodies.begin(), source_bodies.end(), [](const auto& body) {
                 return body.descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY;
             });
-            if (deferred != bodies.end()) {
+            if (deferred != source_bodies.end()) {
                 error = "component deferred body has no authenticated source or package owner";
                 return {};
             }
         }
         if constexpr (image_restore) {
             const auto& image = *result->execution_image_;
-            if (image.frames.size() != bodies.size() || image.operations.size() != bodies.size() ||
-                image.native_instructions.size() != bodies.size()) {
+            if (image.frames.size() != body_count || image.operations.size() != body_count ||
+                image.native_instructions.size() != body_count) {
                 error = "image hydration requires frame, operation, and native records for every function";
                 return {};
             }
-            for (std::size_t function = 0; function < bodies.size(); ++function) {
+            for (std::size_t function = 0; function < body_count; ++function) {
             if ((!image.operations[function].empty() &&
-                    image.operations[function].size() != bodies[function].instructions.size()) ||
+                    image.operations[function].size() != body_at(function).instructions.size()) ||
                 (!image.native_instructions[function].empty() &&
-                    image.native_instructions[function].size() != bodies[function].instructions.size())) {
+                    image.native_instructions[function].size() != body_at(function).instructions.size())) {
                     error = "image hydration instruction metadata does not cover every function instruction";
                     return {};
                 }
@@ -1333,8 +1352,8 @@ private:
         CandidateVector<std::uint32_t> signatures(signature_words.begin(), signature_words.end(),
             ComponentCandidateAllocator<std::uint32_t>{result->candidate_memory_});
         const auto completions = result->source_->function_result_type_indices();
-        if (facts.values.size() != bodies.size() || facts.locals.size() != bodies.size() ||
-            signatures.size() != bodies.size() || completions.size() != bodies.size()) {
+        if (facts.values.size() != body_count || facts.locals.size() != body_count ||
+            signatures.size() != body_count || completions.size() != body_count) {
             error = "component program body and admitted type tables differ"; return {};
         }
         // Closure bodies may not have a declaration-level function signature:
@@ -1342,14 +1361,14 @@ private:
         // in the enclosing body. Publish that shape once, before descriptors
         // and lazy plans are created, so closure sites, frames, and root
         // admission all authenticate the same immutable signature.
-        for (std::size_t caller = 0; caller < bodies.size(); ++caller) {
-            for (const auto& instruction : bodies[caller].instructions) {
+        for (std::size_t caller = 0; caller < body_count; ++caller) {
+            for (const auto& instruction : body_at(caller).instructions) {
                 if (instruction.opcode != VJ_CPP_OPCODE_MAKE_CLOSURE ||
                     instruction.target_function >= signatures.size() ||
                     instruction.result >= facts.values[caller].size()) continue;
-                const auto inferred = instruction.result < bodies[caller].value_type_roots.size() &&
-                    bodies[caller].value_type_roots[instruction.result]
-                    ? bodies[caller].value_type_roots[instruction.result]
+                const auto inferred = instruction.result < body_at(caller).value_type_roots.size() &&
+                    body_at(caller).value_type_roots[instruction.result]
+                    ? body_at(caller).value_type_roots[instruction.result]
                     : facts.values[caller][instruction.result];
                 if (!inferred) continue;
                 if (!signatures[instruction.target_function]) {
@@ -1366,14 +1385,14 @@ private:
             ComponentCandidateAllocator<CandidateVector<std::uint8_t>>{result->candidate_memory_}};
         if constexpr (image_restore) {
             const auto& image = *result->execution_image_;
-            if (image.frames.size() != bodies.size()) {
+            if (image.frames.size() != body_count) {
                 error = "serialized image frames do not match admitted bodies";
                 return {};
             }
-            shared_locals.reserve(bodies.size());
-            for (std::size_t index = 0; index < bodies.size(); ++index) {
+            shared_locals.reserve(body_count);
+            for (std::size_t index = 0; index < body_count; ++index) {
                 const auto& frame = image.frames[index];
-                const auto expected = bodies[index].descriptor.value_count + bodies[index].descriptor.local_count;
+                const auto expected = body_at(index).descriptor.value_count + body_at(index).descriptor.local_count;
                 if ((!frame.ranges.empty() && frame.ranges.size() != expected) ||
                     (!frame.binding_indices.empty() && frame.binding_indices.size() != frame.ranges.size())) {
                     error = "serialized image frame state count differs from admitted body";
@@ -1381,15 +1400,15 @@ private:
                 }
                 CandidateVector<std::uint8_t> local_words(
                     ComponentCandidateAllocator<std::uint8_t>{result->candidate_memory_});
-                local_words.assign(bodies[index].descriptor.local_count, 0);
+                local_words.assign(body_at(index).descriptor.local_count, 0);
                 if (!frame.binding_indices.empty())
                     for (std::size_t local = 0; local < local_words.size(); ++local)
-                        if (frame.binding_indices[bodies[index].descriptor.value_count + local] != UINT32_MAX)
+                        if (frame.binding_indices[body_at(index).descriptor.value_count + local] != UINT32_MAX)
                             local_words[local] = 1;
                 shared_locals.push_back(std::move(local_words));
             }
         } else if (const auto& baseline = result->source_->precomputed_frame_baseline()) {
-            if (baseline->type_words.size() != bodies.size() || baseline->shared_locals.size() != bodies.size()) {
+            if (baseline->type_words.size() != body_count || baseline->shared_locals.size() != body_count) {
                 error = "serialized frame baseline does not match admitted bodies";
                 return {};
             }
@@ -1405,26 +1424,26 @@ private:
             // classify shared locals. The relationship is derived at the same
             // demand boundary as the frame plan, so an unentered function does
             // not force CFG/capture traversal during startup.
-            shared_locals.resize(bodies.size());
+            shared_locals.resize(body_count);
         }
         profile_phase("cpp.freeze.shared-local-state-gates");
-        result->functions_.resize(bodies.size());
-        result->shared_local_states_.resize(bodies.size());
+        result->functions_.resize(body_count);
+        result->shared_local_states_.resize(body_count);
         for (auto& state : result->shared_local_states_)
             state = component_candidate_make_shared<SharedLocalsState>(
                 result->candidate_memory_, result->candidate_memory_);
-        result->call_site_states_.reserve(bodies.size());
-        result->call_site_instruction_kinds_.reserve(bodies.size());
-        result->function_plan_states_.reserve(bodies.size());
+        result->call_site_states_.reserve(body_count);
+        result->call_site_instruction_kinds_.reserve(body_count);
+        result->function_plan_states_.reserve(body_count);
         CandidateVector<std::shared_ptr<CallSiteIndexStorage>> mutable_site_indices{
             ComponentCandidateAllocator<std::shared_ptr<CallSiteIndexStorage>>{
                 result->candidate_memory_}};
-        mutable_site_indices.reserve(bodies.size());
+        mutable_site_indices.reserve(body_count);
         auto shared_locals_owner = component_candidate_make_shared<
             CandidateVector<CandidateVector<std::uint8_t>>>(
                 result->candidate_memory_, std::move(shared_locals));
-        for (std::size_t index = 0; index < bodies.size(); ++index) {
-            const auto& body = bodies[index];
+        for (std::size_t index = 0; index < body_count; ++index) {
+            const auto& body = body_at(index);
             const bool lazy_body = body.descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY;
             if (!lazy_body && (facts.values[index].size() != body.descriptor.value_count ||
                 facts.locals[index].size() != body.descriptor.local_count ||
@@ -1490,15 +1509,10 @@ private:
                 ? publication.eager_body(static_cast<std::uint32_t>(index)) : nullptr;
             if (!lazy_body) {
                 if(!source_body){error="component eager body has no source snapshot";return {};}
-                if (!materialized.body && publication.new_eager_body_uses_memory(result->candidate_memory_)) {
-                    published_body = source_body;
-                } else if (result->candidate_memory_) {
-                    auto admitted_body = source_body->clone_into(result->candidate_memory_);
-                    published_body = component_candidate_make_shared<CheckedFunctionTables>(
-                        result->candidate_memory_, std::move(admitted_body));
-                } else {
-                    published_body = std::make_shared<const CheckedFunctionTables>(*source_body);
-                }
+                // Eager source snapshots are immutable and retained by source_.
+                // Keep their existing owner instead of charging a duplicate body
+                // copy to the candidate-generation quota.
+                published_body = source_body;
             }
             BodyCertificate certificate{
                 descriptor.signature, descriptor.completion, descriptor.local_base,
@@ -1926,21 +1940,6 @@ private:
                 }
                 // Validate every immutable record before publication, but do
                 // not allocate runtime operation objects for unused functions.
-                const auto slot_for = [&](std::uint32_t value) {
-                    NativeValueSlot slot;
-                    slot.value = value;
-                    if (value == UINT32_MAX || value >= function.frame->ranges().values.size()) return slot;
-                    const auto range = function.frame->ranges().values[value];
-                    if (range.shape == UINT32_MAX) return slot;
-                    const auto& owner = *function.frame->owner();
-                    slot.shape = range.shape;
-                    slot.offset = range.offset;
-                    slot.words = owner.layouts()[range.shape].words;
-                    slot.binding = function.frame->binding_index(value);
-                    slot.scalar = owner.layouts()[range.shape].kind == ValueLayoutKind::Scalar;
-                    slot.boolean = owner.graph().nodes()[range.shape].kind == IR_TYPE_I1;
-                    return slot;
-                };
                 CandidateVector<NativeInstruction> restored_native(
                     ComponentCandidateAllocator<NativeInstruction>{allocation_memory});
                 restored_native.reserve(image->native_instructions[index].size());
@@ -2012,50 +2011,16 @@ private:
                     if (measure_function_parts)
                         operation_restore_ms += elapsed_ms(operation_restore_started, Clock::now());
                     const auto native_decode_started = measure_function_parts ? Clock::now() : Clock::time_point{};
-                    NativeInstruction native = image->native_instructions[index][instruction];
-                    // Slots are derived from the authenticated current frame;
-                    // the image stores instruction identity, not stale offsets
-                    // from an earlier frame packing generation.
-                    native.result_slot = slot_for(native.result);
-                    native.left_slot = slot_for(native.left);
-                    native.right_slot = slot_for(native.right);
-                    native.result_binding = native.result_slot.binding;
-                    native.left_binding = native.left_slot.binding;
-                    native.right_binding = native.right_slot.binding;
-                    if (!native.valid_tags()) {
+                    const auto& image_native = image->native_instructions[index][instruction];
+                    if (!image_native.valid_tags()) {
                         error = "execution image native instruction kind is invalid";
-                        return false;
-                    }
-                    const auto valid_slot = [&](const NativeValueSlot& slot) {
-                        if (slot.value == UINT32_MAX || slot.shape == UINT32_MAX) return true;
-                        const auto& ranges = function.frame->ranges().values;
-                        if (slot.value >= ranges.size() || ranges[slot.value].shape == UINT32_MAX ||
-                            ranges[slot.value].shape != slot.shape) return false;
-                        const auto& layout = function.frame->owner()->layouts()[slot.shape];
-                        return slot.offset == ranges[slot.value].offset && slot.words == layout.words &&
-                            slot.binding == function.frame->binding_index(slot.value);
-                    };
-                    // Boundary instructions are dispatched through the
-                    // checked host/runtime contract and do not consume native
-                    // value slots. Their result may intentionally be a
-                    // semantic handle whose frame shape is resolved by the
-                    // boundary executor rather than this scalar fast path.
-                    const bool slots_required = native.kind != NativeInstruction::Kind::Boundary;
-                    if (slots_required && (!valid_slot(native.result_slot) || !valid_slot(native.left_slot) ||
-                        !valid_slot(native.right_slot))) {
-                        error = "execution image native slot differs from its frame (function=" +
-                            std::to_string(index) + ", instruction=" + std::to_string(instruction) +
-                            ", result=" + std::to_string(native.result_slot.value) + "/" +
-                            std::to_string(native.result_slot.shape) + ", left=" +
-                            std::to_string(native.left_slot.value) + "/" +
-                            std::to_string(native.left_slot.shape) + ", right=" +
-                            std::to_string(native.right_slot.value) + "/" +
-                            std::to_string(native.right_slot.shape) + ")";
                         return false;
                     }
                     if (measure_function_parts)
                         native_decode_ms += elapsed_ms(native_decode_started, Clock::now());
-                    restored_native.push_back(native);
+                    restored_native.push_back(NativeInstruction{
+                        image_native.kind, image_native.binary, image_native.result,
+                        image_native.left, image_native.right, image_native.target});
                     normalized_operations->push_back(std::move(normalized_operation));
                 }
                 const auto frame = function.frame;
@@ -2103,29 +2068,6 @@ private:
                                operation->operands().size() == 1) {
                         decoded.left = operation->operands()[0].value;
                     }
-                    const auto binding_for = [&](std::uint32_t value) {
-                        return value == UINT32_MAX ? UINT32_MAX : function.frame->binding_index(value);
-                    };
-                    const auto slot_for = [&](std::uint32_t value) {
-                        NativeValueSlot slot;
-                        slot.value = value;
-                        if (value == UINT32_MAX || value >= function.frame->ranges().values.size()) return slot;
-                        const auto range = function.frame->ranges().values[value];
-                        if (range.shape == UINT32_MAX) return slot;
-                        const auto& owner = *function.frame->owner();
-                        slot.shape = range.shape; slot.offset = range.offset;
-                        slot.words = owner.layouts()[range.shape].words;
-                        slot.binding = function.frame->binding_index(value);
-                        slot.scalar = owner.layouts()[range.shape].kind == ValueLayoutKind::Scalar;
-                        slot.boolean = owner.graph().nodes()[range.shape].kind == IR_TYPE_I1;
-                        return slot;
-                    };
-                    decoded.result_binding = binding_for(decoded.result);
-                    decoded.left_binding = binding_for(decoded.left);
-                    decoded.right_binding = binding_for(decoded.right);
-                    decoded.result_slot = slot_for(decoded.result);
-                    decoded.left_slot = slot_for(decoded.left);
-                    decoded.right_slot = slot_for(decoded.right);
                     switch (op.opcode) {
                     case VJ_CPP_OPCODE_CALL_DIRECT: decoded.kind = NativeInstruction::Kind::DirectCall; break;
                     case VJ_CPP_OPCODE_STORE_LOCAL: decoded.kind = NativeInstruction::Kind::StoreLocal; break;
@@ -2280,7 +2222,7 @@ private:
                 }
             }
         }
-        for (std::uint32_t function = 0; function < bodies.size(); ++function) {
+        for (std::uint32_t function = 0; function < body_count; ++function) {
             const auto materialized = publication.materialized(function);
             if (materialized.body && !result->validate_materialized_references(function,
                     *materialized.body, materialized.references, error)) return {};
@@ -2290,10 +2232,10 @@ private:
                 if (reference.kind!=CheckedFunctionReferenceKind::FunctionValue) continue;
                 const auto caller=result->linked_program_->function_index(reference.caller);
                 const auto target=result->linked_program_->function_index(reference.target);
-                if (!caller || !target || *caller>=bodies.size() || *target>=bodies.size()) {
+                if (!caller || !target || *caller>=body_count || *target>=body_count) {
                     error="function-value reference has no canonical owner index";return {};
                 }
-                const auto& body=bodies[*caller];
+                const auto& body=body_at(*caller);
                 if (body.descriptor.entry_block==VJ_CPP_LAZY_FUNCTION_ENTRY) continue;
                 if (reference.caller_instruction>=body.instructions.size()) {
                     error="function-value reference instruction is outside its owner";return {};
@@ -2303,10 +2245,10 @@ private:
                     error="function-value reference differs from its canonical instruction";return {};
                 }
             }
-            for (std::uint32_t caller=0;caller<bodies.size();++caller) {
+            for (std::uint32_t caller=0;caller<body_count;++caller) {
                 const auto owner=result->linked_program_->function_identity(caller);
-                for (std::uint32_t index=0;index<bodies[caller].instructions.size();++index) {
-                    const auto& op=bodies[caller].instructions[index];
+                for (std::uint32_t index=0;index<body_at(caller).instructions.size();++index) {
+                    const auto& op=body_at(caller).instructions[index];
                     if (op.opcode!=VJ_CPP_OPCODE_FUNCTION_ID) continue;
                     const auto target=result->linked_program_->function_identity(op.target_function);
                     if (!owner || !target || op.immediate!=op.target_function) {
@@ -2351,9 +2293,9 @@ private:
                 // A body/table generation remains authoritative; stale or
                 // partial records are discarded and rebuilt at the first real
                 // entry instead of making image hydration fail before launch.
-                if (encoded.caller >= bodies.size() ||
-                    encoded.instruction >= bodies[encoded.caller].instructions.size()) continue;
-                const auto opcode = bodies[encoded.caller].instructions[encoded.instruction].opcode;
+                if (encoded.caller >= body_count ||
+                    encoded.instruction >= body_at(encoded.caller).instructions.size()) continue;
+                const auto opcode = body_at(encoded.caller).instructions[encoded.instruction].opcode;
                 const auto expected = encoded.kind == 0 ? VJ_CPP_OPCODE_CALL_DIRECT :
                     (encoded.kind == 1 ? VJ_CPP_OPCODE_CALL_INDIRECT : VJ_CPP_OPCODE_MAKE_CLOSURE);
                 if (opcode != expected) continue;
@@ -2369,9 +2311,9 @@ private:
             // admitted call, but leave the site itself demand-driven.  This
             // lets the first real entry materialize its own site without
             // rebuilding every frame/call edge during image load.
-            for (std::size_t caller = 0; caller < bodies.size(); ++caller) {
-                for (std::size_t index = 0; index < bodies[caller].instructions.size(); ++index) {
-                    const auto opcode = bodies[caller].instructions[index].opcode;
+            for (std::size_t caller = 0; caller < body_count; ++caller) {
+                for (std::size_t index = 0; index < body_at(caller).instructions.size(); ++index) {
+                    const auto opcode = body_at(caller).instructions[index].opcode;
                     if (opcode != VJ_CPP_OPCODE_MAKE_CLOSURE &&
                         opcode != VJ_CPP_OPCODE_CALL_INDIRECT &&
                         opcode != VJ_CPP_OPCODE_CALL_DIRECT) continue;
@@ -2380,11 +2322,11 @@ private:
                 }
             }
         } else {
-            for (std::size_t caller = 0; caller < bodies.size(); ++caller)
-                for (std::size_t index = 0; index < bodies[caller].instructions.size(); ++index)
-                    if (bodies[caller].instructions[index].opcode == VJ_CPP_OPCODE_MAKE_CLOSURE ||
-                        bodies[caller].instructions[index].opcode == VJ_CPP_OPCODE_CALL_INDIRECT ||
-                        bodies[caller].instructions[index].opcode == VJ_CPP_OPCODE_CALL_DIRECT)
+            for (std::size_t caller = 0; caller < body_count; ++caller)
+                for (std::size_t index = 0; index < body_at(caller).instructions.size(); ++index)
+                    if (body_at(caller).instructions[index].opcode == VJ_CPP_OPCODE_MAKE_CLOSURE ||
+                        body_at(caller).instructions[index].opcode == VJ_CPP_OPCODE_CALL_INDIRECT ||
+                        body_at(caller).instructions[index].opcode == VJ_CPP_OPCODE_CALL_DIRECT)
                         call_indices.emplace_back(caller, index);
         }
         // Reserve deterministic, stable slots up front. Per-caller builders
@@ -2397,7 +2339,7 @@ private:
             return static_cast<std::uint32_t>(count++);
         };
         for (const auto [caller, index] : call_indices) {
-            const auto& call = bodies[caller].instructions[index];
+            const auto& call = body_at(caller).instructions[index];
             auto& site_indices = mutable_site_indices[caller];
             if (!site_indices || index >= site_indices->by_instruction.size())
                 throw std::logic_error("component call-site index storage is missing");
@@ -2434,7 +2376,11 @@ private:
         auto result = weak_result.lock();
         if (!result) { error = "call-site owner retired before materialization"; return false; }
         const auto allocation_memory = requested_memory ? requested_memory : result->candidate_memory_;
-        const auto bodies = stable_bodies ? std::span<const CheckedFunctionTables>(*stable_bodies) : source->functions();
+        const auto source_bodies = source->functions();
+        const auto body_count = stable_bodies ? stable_bodies->size() : source_bodies.size();
+        const auto body_at = [&](std::size_t index) -> const CheckedFunctionTables& {
+            return stable_bodies ? *(*stable_bodies)[index] : source_bodies[index];
+        };
         // Closure metadata depends on the checked body and stable site index,
         // not on a frame or operation plan. Keep those plans demand-driven
         // until the caller actually executes.
@@ -2743,14 +2689,14 @@ private:
                     continue;
                 }
                 if (call.opcode != VJ_CPP_OPCODE_CALL_DIRECT) continue;
-                if (caller >= bodies.size() || caller >= result->functions_.size() ||
+                if (caller >= body_count || caller >= result->functions_.size() ||
                     !result->functions_[caller].site_indices ||
                     index >= result->functions_[caller].site_indices->by_instruction.size()) {
                     error = "direct call caller has no admitted body or site index";
                     return {};
                 }
                 auto target = call.target_function;
-                if (target >= bodies.size() && result->linked_program_) {
+                if (target >= body_count && result->linked_program_) {
                     const auto caller_identity = result->linked_program_->function_identity(caller);
                     if (caller_identity) {
                         if (const auto* target_identity = result->linked_program_->relocation_target(
@@ -2761,10 +2707,10 @@ private:
                     }
 
                 }
-                if (target >= bodies.size()) {
+                if (target >= body_count) {
                     error = "component call target is outside admitted bodies (caller=" +
                         std::to_string(caller) + ", target=" + std::to_string(target) +
-                        ", bodies=" + std::to_string(bodies.size()) + ")";
+                        ", bodies=" + std::to_string(body_count) + ")";
                     return {};
                 }
                 // Semantic publication uses the checked signature and package
@@ -2778,16 +2724,16 @@ private:
                     ? std::nullopt : std::optional<std::uint32_t>(call.result);
                 auto site=ComponentCallSite::freeze_caller(caller_plan->frame,
                     signatures[target],arguments,receiver,error,nullptr,
-                    bodies[target].descriptor.asynchronous!=0);
+                    body_at(target).descriptor.asynchronous!=0);
                 if (!site) return {};
                 bool continuation_fusion_candidate = false;
                 if (caller_owner->descriptor.asynchronous &&
-                    bodies[target].descriptor.asynchronous) {
+                    body_at(target).descriptor.asynchronous) {
                     // Checked await lowers to a suspend terminator followed
                     // by RESUME_VALUE. Only the exact call-to-terminator
                     // shape is classified; aliases, branches, host effects,
                     // and intervening operations keep the ordinary protocol.
-                    for (const auto& block : bodies[caller].blocks) {
+                    for (const auto& block : body_at(caller).blocks) {
                         const auto block_end = block.first_instruction + block.instruction_count;
                         if (index + 1 == block_end &&
                             block.terminator.kind == VJ_CPP_TERMINATOR_SUSPEND &&
@@ -2802,7 +2748,7 @@ private:
                     error = "direct call site slot is outside the admitted catalog";
                     return {};
                 }
-                const auto dispatch_class = bodies[target].descriptor.asynchronous
+                const auto dispatch_class = body_at(target).descriptor.asynchronous
                     ? DirectDispatchClass::Asynchronous : DirectDispatchClass::Synchronous;
                 result->direct_sites_[direct_slot]=DirectSite{static_cast<std::uint32_t>(caller),
                     static_cast<std::uint32_t>(index), target, call.left,
@@ -2863,7 +2809,7 @@ private:
                 // as an existing executable body: doing so makes the body
                 // registry satisfy a later demand with UINT32_MAX entry data
                 // and bypasses the compiler lowerer entirely.
-                if (bodies[index].descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY)
+                if (body_at(index).descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY)
                     continue;
                 const auto generation = generation_for(owner->package);
                 if (!generation) {
@@ -3733,7 +3679,7 @@ public:
     [[nodiscard]] std::shared_ptr<ComponentCandidateMemory> promotion_memory_owner() const {
         std::lock_guard guard(promotion_memory_mutex_);
         if (promotion_memory_) return promotion_memory_;
-        constexpr std::size_t promotion_limit = 64U * 1024U * 1024U;
+        constexpr std::size_t promotion_limit = 128U * 1024U * 1024U;
         constexpr std::size_t owner_bytes = sizeof(ComponentCandidateMemory);
         auto memory = std::make_shared<ComponentCandidateMemory>(promotion_limit - owner_bytes);
         auto reservation = memory->reserve_external(owner_bytes);
@@ -4432,6 +4378,20 @@ public:
             }
             auto& native = image->native_instructions[function];
             native.reserve(layout->native_instructions.size());
+            const auto slot_for = [&](std::uint32_t value) {
+                NativeValueSlot slot;
+                slot.value = value;
+                if (value == UINT32_MAX || value >= layout->frame->ranges().values.size()) return slot;
+                const auto range = layout->frame->ranges().values[value];
+                if (range.shape == UINT32_MAX) return slot;
+                const auto& owner = *layout->frame->owner();
+                slot.shape = range.shape; slot.offset = range.offset;
+                slot.words = owner.layouts()[range.shape].words;
+                slot.binding = layout->frame->binding_index(value);
+                slot.scalar = owner.layouts()[range.shape].kind == ValueLayoutKind::Scalar;
+                slot.boolean = owner.graph().nodes()[range.shape].kind == IR_TYPE_I1;
+                return slot;
+            };
             for (const auto& instruction : layout->native_instructions) {
                 CheckedSourceProgram::ExecutionImage::NativeInstruction encoded;
                 encoded.kind = instruction.kind;
@@ -4440,22 +4400,12 @@ public:
                 encoded.left = instruction.left;
                 encoded.right = instruction.right;
                 encoded.target = instruction.target;
-                encoded.result_binding = instruction.result_binding;
-                encoded.left_binding = instruction.left_binding;
-                encoded.right_binding = instruction.right_binding;
-                const auto copy_slot = [](const NativeValueSlot& source,
-                    NativeValueSlot& target) {
-                    target.value = source.value;
-                    target.shape = source.shape;
-                    target.offset = source.offset;
-                    target.words = source.words;
-                    target.binding = source.binding;
-                    target.scalar = source.scalar;
-                    target.boolean = source.boolean;
-                };
-                copy_slot(instruction.result_slot, encoded.result_slot);
-                copy_slot(instruction.left_slot, encoded.left_slot);
-                copy_slot(instruction.right_slot, encoded.right_slot);
+                encoded.result_slot = slot_for(instruction.result);
+                encoded.left_slot = slot_for(instruction.left);
+                encoded.right_slot = slot_for(instruction.right);
+                encoded.result_binding = encoded.result_slot.binding;
+                encoded.left_binding = encoded.left_slot.binding;
+                encoded.right_binding = encoded.right_slot.binding;
                 native.push_back(std::move(encoded));
             }
         }

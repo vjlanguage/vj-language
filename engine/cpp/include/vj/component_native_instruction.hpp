@@ -5,9 +5,9 @@
 
 namespace vj::engine::cpp {
 
-// The process-independent native instruction record is also the runtime
-// record.  Keeping one representation avoids decoding an authenticated image
-// into a second per-instruction vector during ordinary artifact startup.
+// Runtime plans retain only the fields consumed by native admission and
+// execution. Frame slots are derived from the checked frame when an execution
+// image is materialized, rather than copied into every candidate instruction.
 struct ComponentNativeInstruction final {
     enum class Kind : std::uint8_t { Invalid, Boundary, DirectCall,
         StoreLocal, LoadLocal, LoadGlobal, ScalarConstant, FunctionConstant,
@@ -22,6 +22,26 @@ struct ComponentNativeInstruction final {
     [[nodiscard]] constexpr bool valid_tags() const noexcept {
         return static_cast<std::uint8_t>(kind) < static_cast<std::uint8_t>(Kind::Count) &&
                static_cast<std::uint8_t>(binary) < static_cast<std::uint8_t>(Binary::Count);
+    }
+    Kind kind = Kind::Invalid;
+    Binary binary = Binary::None;
+    std::uint32_t result = UINT32_MAX;
+    std::uint32_t left = UINT32_MAX;
+    std::uint32_t right = UINT32_MAX;
+    std::uint32_t target = UINT32_MAX;
+};
+
+static_assert(sizeof(ComponentNativeInstruction) <= 20,
+    "candidate native instruction records must not retain derived frame slots");
+
+// Authenticated execution images preserve the full frame relation on disk.
+// This larger record is transient artifact metadata, not candidate-plan state.
+struct ComponentNativeInstructionImageRecord final {
+    using Kind = ComponentNativeInstruction::Kind;
+    using Binary = ComponentNativeInstruction::Binary;
+    [[nodiscard]] constexpr bool valid_tags() const noexcept {
+        return static_cast<std::uint8_t>(kind) < static_cast<std::uint8_t>(ComponentNativeInstruction::Kind::Count) &&
+               static_cast<std::uint8_t>(binary) < static_cast<std::uint8_t>(ComponentNativeInstruction::Binary::Count);
     }
     Kind kind = Kind::Invalid;
     Binary binary = Binary::None;

@@ -127,7 +127,7 @@ static void moves_preserve_published_identity_and_capture_lifetime() {
         source.set_lazy(1, [frame, operands, &calls](auto& values) {
             ++calls;
             values.push_back(ComponentOperationPlan::restore_authenticated(
-                7, 11, ComponentOperationPlan::Kind::Boundary, UINT32_MAX,
+                7, 11, ComponentOperationPlan::Kind::Literal, UINT32_MAX,
                 0, 0, 91, static_cast<VJCompilerHostIdentity>(0), 0, *frame, *operands));
         });
         frame.reset();

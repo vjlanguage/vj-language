@@ -44,25 +44,38 @@ public:
         p.instruction_ = instruction;
         p.result_ = result;
         p.result_shape_ = result_shape;
-        p.aggregate_shape_ = aggregate_shape;
-        p.literal_ = literal;
-        p.string_ = string;
+        if (kind == Kind::Literal) {
+            p.payload_.literal = literal;
+        } else {
+            p.payload_.plan.aggregate_shape = aggregate_shape;
+            p.payload_.plan.host_function = static_cast<std::uint32_t>(string);
+        }
         // For CALL_HOST records, string_identity carries the authenticated
         // host ordinal as well.  Keeping the ordinal on the immutable plan
         // lets the hot direct-host path validate identity without reloading
         // the owning body on every invocation.
-        p.host_function_ = static_cast<std::uint32_t>(string);
         p.module_ = module;
         p.frame_ = &frame;
         p.operands_ = operands;
         return p;
     }
 private:
+    // Literals carry an immediate; other kinds carry aggregate and host
+    // dispatch facts. The payloads are mutually exclusive by Kind.
+    union Payload {
+        struct Plan final {
+            std::uint32_t aggregate_shape;
+            std::uint32_t host_function;
+        } plan;
+        std::int64_t literal;
+
+        constexpr Payload() noexcept : plan{0, 0} {}
+    };
+
     Kind kind_ = Kind::Boundary;
     std::uint32_t function_ = 0, instruction_ = 0, result_ = UINT32_MAX, module_ = 0;
-    std::uint32_t result_shape_ = 0, aggregate_shape_ = 0, host_function_ = 0;
-    std::int64_t literal_ = 0;
-    VJCompilerHostIdentity string_{};
+    std::uint32_t result_shape_ = 0;
+    Payload payload_{};
     const ComponentFrameLayout* frame_ = nullptr;
     std::span<const VjCppScalarCfgCallArgument> operands_;
     static std::optional<ComponentOperationPlan> resolve(std::uint32_t function,
@@ -72,7 +85,7 @@ private:
         ComponentOperationPlan p;
         p.function_=function; p.instruction_=instruction; p.frame_=&frame;
         p.module_=op.host_module_index;
-        p.host_function_=op.host_function_ordinal;
+        p.payload_.plan.host_function=op.host_function_ordinal;
         switch(op.opcode) {
         case VJ_CPP_OPCODE_STRING_CONSTANT: p.kind_=Kind::Literal; break;
         case VJ_CPP_OPCODE_RECORD_PRIMITIVE:
@@ -113,11 +126,11 @@ private:
                 default:error="optional plan has an unsupported admitted operation";return {};
                 }
             } else {
-                p.string_=static_cast<VJCompilerHostIdentity>(op.host_function_ordinal);
-                const auto* c=vj_compiler_host_contract(p.string_);
+                const auto string=static_cast<VJCompilerHostIdentity>(op.host_function_ordinal);
+                const auto* c=vj_compiler_host_contract(string);
                 const bool language_string = op.host_module_index == language_value_module &&
-                    ComponentStringContract::supports(p.string_);
-                if((c && c->module==op.host_module_index && ComponentStringContract::supports(p.string_)) || language_string)
+                    ComponentStringContract::supports(string);
+                if((c && c->module==op.host_module_index && ComponentStringContract::supports(string)) || language_string)
                     p.kind_=Kind::String;
             } break;
         default:break;
@@ -146,8 +159,10 @@ private:
         }
         if(p.kind_!=Kind::Literal)
             p.operands_=arguments.subspan(op.first_call_argument,op.call_argument_count);
+        else
+            p.payload_.literal=op.immediate;
         if(p.kind_==Kind::Boundary)return p;
-        p.result_=op.result;p.result_shape_=ranges[op.result].shape;p.literal_=op.immediate;
+        p.result_=op.result;p.result_shape_=ranges[op.result].shape;
         for(const auto arg:p.operands_)if(arg.value>=ranges.size()){
             error="operation plan operand is outside its admitted frame";return {};
         }
@@ -157,7 +172,7 @@ private:
             if(!construct && p.operands_.empty()){
                 error="operation plan lacks its admitted source";return {};
             }
-            p.aggregate_shape_=construct?p.result_shape_:ranges[p.operands_[0].value].shape;
+            p.payload_.plan.aggregate_shape=construct?p.result_shape_:ranges[p.operands_[0].value].shape;
         }
         return p;
     }
@@ -175,10 +190,12 @@ public:
         p.instruction_ = instruction;
         p.result_ = result;
         p.result_shape_ = result_shape;
-        p.aggregate_shape_ = aggregate_shape;
-        p.literal_ = literal;
-        p.string_ = string;
-        p.host_function_ = static_cast<std::uint32_t>(string);
+        if (kind == Kind::Literal) {
+            p.payload_.literal = literal;
+        } else {
+            p.payload_.plan.aggregate_shape = aggregate_shape;
+            p.payload_.plan.host_function = static_cast<std::uint32_t>(string);
+        }
         p.module_ = module;
         p.frame_ = &frame;
         const auto& ranges = frame.ranges().values;
@@ -204,7 +221,7 @@ public:
     bool requires_allocation() const noexcept {
         switch(kind_){
         case Kind::Literal:return true;
-        case Kind::String:return ComponentStringContract::allocates(string_);
+        case Kind::String:return ComponentStringContract::allocates(string_identity());
         case Kind::ArrayBuild:case Kind::ArrayUpdate:case Kind::ArrayAppend:case Kind::ArrayExtend:return true;
         default:return false;
         }
@@ -216,14 +233,28 @@ public:
     std::uint32_t instruction() const noexcept { return instruction_; }
     std::uint32_t result() const noexcept { return result_; }
     std::uint32_t result_shape() const noexcept { return result_shape_; }
-    std::uint32_t aggregate_shape() const noexcept { return aggregate_shape_; }
-    std::int64_t literal() const noexcept { return literal_; }
-    VJCompilerHostIdentity string_identity() const noexcept { return string_; }
+    std::uint32_t aggregate_shape() const noexcept {
+        return kind_ == Kind::Literal ? 0 : payload_.plan.aggregate_shape;
+    }
+    // Non-literal immediates are represented by their admitted operation kind
+    // or remain in the checked body; only literal plans retain the value here.
+    std::int64_t literal() const noexcept {
+        return kind_ == Kind::Literal ? payload_.literal : 0;
+    }
+    VJCompilerHostIdentity string_identity() const noexcept {
+        return kind_ == Kind::String || kind_ == Kind::Boundary
+            ? static_cast<VJCompilerHostIdentity>(payload_.plan.host_function)
+            : VJCompilerHostIdentity{};
+    }
     std::uint32_t module() const noexcept { return module_; }
-    std::uint32_t host_function() const noexcept { return host_function_; }
+    std::uint32_t host_function() const noexcept {
+        return kind_ == Kind::Literal ? 0 : payload_.plan.host_function;
+    }
     const ComponentFrameLayout* frame() const noexcept { return frame_; }
     auto operands() const noexcept { return operands_; }
 };
+
+static_assert(sizeof(ComponentOperationPlan) <= 56);
 
 // A function's operation table is eager for source publication and lazy for
 // authenticated artifact hydration. Its vector-compatible surface keeps the

@@ -159,7 +159,7 @@ public:
             // vector during artifact startup.
             std::vector<VjCppScalarCfgCallArgument> operands;
         };
-        using NativeInstruction = ComponentNativeInstruction;
+        using NativeInstruction = ComponentNativeInstructionImageRecord;
         struct Frame {
             std::vector<ValueRange> ranges;
             std::uint32_t words = 0;
@@ -427,10 +427,6 @@ public:
         [[nodiscard]] MaterializedBody materialized(std::uint32_t function) const noexcept {
             return function < source_.materialized_body_snapshots_.size()
                 ? source_.materialized_body_snapshots_[function] : MaterializedBody{};
-        }
-        [[nodiscard]] bool new_eager_body_uses_memory(
-            const std::shared_ptr<ComponentCandidateMemory>& memory) const noexcept {
-            return memory && source_.candidate_memory_owner_ == memory;
         }
         // The publication lock selects one independent eager payload across
         // concurrent freezes and retries interrupted during registry install.
