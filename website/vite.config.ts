@@ -15,7 +15,6 @@ export default defineConfig({
     include: ['react', 'react-dom', 'react-router-dom']
   },
   build: {
-    sourcemap: true,
     rollupOptions: {
       output: {
         manualChunks: {
