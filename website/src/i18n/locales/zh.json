@@ -5,7 +5,9 @@
     "examples": "代码示例",
     "download": "下载",
     "github": "GitHub",
-    "language": "语言"
+    "language": "语言",
+    "openMenu": "打开导航",
+    "closeMenu": "关闭导航"
   },
   "hero": {
     "badge": "Stage 10 公开网站定位收口中",
@@ -90,5 +92,6 @@
   },
   "common": {
     "comingSoon": "敬请期待"
-  }
+  },
+  "historicalPage": "本页保留早期产品资料。VJ 源码目前为私有，页面中的版本、安装和特性说明对应当时的项目范围。"
 }

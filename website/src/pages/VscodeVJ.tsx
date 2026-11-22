@@ -1,3 +1,4 @@
+import ExternalEntry from '../components/ExternalEntry'
 import React from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -317,10 +318,10 @@ const VscodeVJPage: React.FC = () => {
 
                 <div className="flex flex-wrap items-center justify-center gap-3">
                   <Button variant="gradient" size="lg" asChild>
-                    <a href={MARKETPLACE_URL} target="_blank" rel="noopener noreferrer">
+                    <ExternalEntry href={MARKETPLACE_URL} target="_blank" rel="noopener noreferrer">
                       {isZh ? '打开 Marketplace' : 'Open Marketplace'}
                       <ExternalLink className="ml-2 h-4 w-4" />
-                    </a>
+                    </ExternalEntry>
                   </Button>
                   <Button variant="outline" size="lg" asChild>
                     <a href="#install-lanes">
@@ -329,10 +330,10 @@ const VscodeVJPage: React.FC = () => {
                     </a>
                   </Button>
                   <Button variant="outline" size="lg" asChild>
-                    <a href={README_URL} target="_blank" rel="noopener noreferrer">
+                    <ExternalEntry href={README_URL} target="_blank" rel="noopener noreferrer">
                       {isZh ? '查看扩展 README' : 'Read extension README'}
                       <ExternalLink className="ml-2 h-4 w-4" />
-                    </a>
+                    </ExternalEntry>
                   </Button>
                 </div>
               </div>
@@ -385,10 +386,10 @@ const VscodeVJPage: React.FC = () => {
                   </CardHeader>
                   <CardContent>
                     <Button variant="outline" asChild>
-                      <a href={item.href}>
+                      <ExternalEntry href={item.href}>
                         {item.actionLabel}
                         <ArrowRight className="ml-2 h-4 w-4" />
-                      </a>
+                      </ExternalEntry>
                     </Button>
                   </CardContent>
                 </Card>
@@ -446,7 +447,7 @@ const VscodeVJPage: React.FC = () => {
                     <CardDescription>{item.body}</CardDescription>
                   </CardHeader>
                   <CardContent>
-                    <a
+                    <ExternalEntry
                       href={item.href}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -454,7 +455,7 @@ const VscodeVJPage: React.FC = () => {
                     >
                       {isZh ? '打开来源' : 'Open source'}
                       <ExternalLink className="h-4 w-4" />
-                    </a>
+                    </ExternalEntry>
                   </CardContent>
                 </Card>
               ))}
@@ -528,10 +529,10 @@ const VscodeVJPage: React.FC = () => {
                       </div>
                     ) : null}
                     <Button variant="outline" asChild>
-                      <a href={item.href} target="_blank" rel="noopener noreferrer">
+                      <ExternalEntry href={item.href} target="_blank" rel="noopener noreferrer">
                         {item.actionLabel}
                         <ExternalLink className="ml-2 h-4 w-4" />
-                      </a>
+                      </ExternalEntry>
                     </Button>
                   </CardContent>
                 </Card>
@@ -656,10 +657,10 @@ const VscodeVJPage: React.FC = () => {
                 </div>
                 <div className="pt-2">
                   <Button variant="outline" asChild>
-                    <a href={ISSUES_URL} target="_blank" rel="noopener noreferrer">
+                    <ExternalEntry href={ISSUES_URL} target="_blank" rel="noopener noreferrer">
                       {isZh ? '提交问题或查看反馈' : 'Open issues and feedback'}
                       <ExternalLink className="ml-2 h-4 w-4" />
-                    </a>
+                    </ExternalEntry>
                   </Button>
                 </div>
               </CardContent>

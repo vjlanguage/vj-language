@@ -1,3 +1,4 @@
+import ExternalEntry from '../components/ExternalEntry'
 import React from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -216,11 +217,11 @@ const DocsEntryPage: React.FC = () => {
 
                 <div className="flex flex-wrap items-center justify-center gap-3">
                   <Button variant="gradient" size="lg" asChild>
-                    <a href={`${DOCS_ROOT}/README.md`} target="_blank" rel="noopener noreferrer">
+                    <ExternalEntry href={`${DOCS_ROOT}/README.md`} target="_blank" rel="noopener noreferrer">
                       <BookOpen className="w-4 h-4 mr-2" />
                       {isChinese ? '打开 docs/README.md' : 'Open docs/README.md'}
                       <ExternalLink className="w-4 h-4 ml-2" />
-                    </a>
+                    </ExternalEntry>
                   </Button>
                   <Button variant="outline" size="lg" asChild>
                     <Link to={SITE_PATHS['getting-started']}>
@@ -249,10 +250,10 @@ const DocsEntryPage: React.FC = () => {
                 </CardHeader>
                 <CardContent>
                   <Button variant="outline" size="sm" asChild>
-                    <a href={source.href} target="_blank" rel="noopener noreferrer">
+                    <ExternalEntry href={source.href} target="_blank" rel="noopener noreferrer">
                       {isChinese ? '查看 owner 文档' : 'Open owner doc'}
                       <ExternalLink className="w-4 h-4 ml-2" />
-                    </a>
+                    </ExternalEntry>
                   </Button>
                 </CardContent>
               </Card>
@@ -313,10 +314,10 @@ const DocsEntryPage: React.FC = () => {
                       </CardHeader>
                       <CardContent>
                         <Button variant="outline" size="sm" asChild>
-                          <a href={entry.href} target="_blank" rel="noopener noreferrer">
+                          <ExternalEntry href={entry.href} target="_blank" rel="noopener noreferrer">
                             {isChinese ? '打开文档' : 'Open doc'}
                             <ExternalLink className="w-4 h-4 ml-2" />
-                          </a>
+                          </ExternalEntry>
                         </Button>
                       </CardContent>
                     </Card>

@@ -1,3 +1,4 @@
+import ExternalEntry from '../components/ExternalEntry'
 import React from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -145,11 +146,11 @@ const ReleasesPage: React.FC = () => {
 
                 <div className="flex flex-wrap items-center justify-center gap-3">
                   <Button variant="gradient" size="lg" asChild>
-                    <a href="https://github.com/vjlanguage/vj/releases" target="_blank" rel="noopener noreferrer">
+                    <ExternalEntry href="https://github.com/vjlanguage/vj/releases" target="_blank" rel="noopener noreferrer">
                       <Download className="w-4 h-4 mr-2" />
                       {isChinese ? '打开 GitHub Releases' : 'Open GitHub Releases'}
                       <ExternalLink className="w-4 h-4 ml-2" />
-                    </a>
+                    </ExternalEntry>
                   </Button>
                   <Button variant="outline" size="lg" asChild>
                     <Link to={SITE_PATHS.download}>
@@ -294,10 +295,10 @@ const ReleasesPage: React.FC = () => {
                     </Link>
                   </Button>
                   <Button variant="gradient" asChild>
-                    <a href="https://github.com/vjlanguage/vj/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">
+                    <ExternalEntry href="https://github.com/vjlanguage/vj/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">
                       {isChinese ? '打开 Changelog' : 'Open changelog'}
                       <ExternalLink className="w-4 h-4 ml-2" />
-                    </a>
+                    </ExternalEntry>
                   </Button>
                 </div>
               </CardContent>

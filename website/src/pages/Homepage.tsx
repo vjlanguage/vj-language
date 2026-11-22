@@ -1,3 +1,4 @@
+import ExternalEntry from '../components/ExternalEntry'
 import { Link } from 'react-router-dom'
 
 export default function Homepage() {
@@ -18,7 +19,7 @@ export default function Homepage() {
       </div>
       <p>This is the product direction, not a claim of complete language support or release readiness. Earlier product pages retain historical examples and release records under their original scope.</p>
       <div className="flex flex-wrap gap-6">
-        <a className="underline" href="https://github.com/vjlanguage/vj">Browse the repository</a>
+        <ExternalEntry className="underline" href="https://github.com/vjlanguage/vj">Browse the repository</ExternalEntry>
         <Link className="underline" to="/roadmap">Read the development priorities</Link>
       </div>
     </section>

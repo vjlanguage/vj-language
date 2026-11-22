@@ -5,7 +5,9 @@
     "examples": "Examples",
     "download": "Download",
     "github": "GitHub",
-    "language": "Language"
+    "language": "Language",
+    "openMenu": "Open navigation",
+    "closeMenu": "Close navigation"
   },
   "hero": {
     "badge": "Stage 10 public website alignment in progress",
@@ -90,5 +92,6 @@
   },
   "common": {
     "comingSoon": "Coming Soon"
-  }
+  },
+  "historicalPage": "Archived product material. VJ source is currently private. Release, installation, and feature details on this page reflect earlier project scope."
 }

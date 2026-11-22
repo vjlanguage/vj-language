@@ -1,3 +1,4 @@
+import ExternalEntry from '../components/ExternalEntry'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import { Heart, Code2, GitPullRequest, Bug, BookOpen, Users, MessageSquare } from 'lucide-react'
@@ -364,14 +365,14 @@ git push origin feature/my-new-feature
 
             <div className="mt-8 flex flex-col sm:flex-row gap-4 justify-center">
               <Button variant="gradient" size="lg" asChild>
-                <a href="https://github.com/vjlanguage/vj" target="_blank" rel="noopener noreferrer">
+                <ExternalEntry href="https://github.com/vjlanguage/vj" target="_blank" rel="noopener noreferrer">
                   {i18n.language === 'zh' ? '访问 GitHub' : 'Visit GitHub'}
-                </a>
+                </ExternalEntry>
               </Button>
               <Button variant="outline" size="lg" asChild>
-                <a href="https://discord.gg/vj-lang" target="_blank" rel="noopener noreferrer">
+                <ExternalEntry href="https://discord.gg/vj-lang" target="_blank" rel="noopener noreferrer">
                   {i18n.language === 'zh' ? '加入 Discord' : 'Join Discord'}
-                </a>
+                </ExternalEntry>
               </Button>
             </div>
           </div>

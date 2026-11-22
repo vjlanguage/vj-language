@@ -1,3 +1,4 @@
+import ExternalEntry from '../components/ExternalEntry'
 import React from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -453,7 +454,7 @@ const Blog: React.FC = () => {
                   : 'This `/blog` route is no longer just a note about something not being integrated. It now acts as the public front desk for the real `vjblog` surface: public home, post detail, scheduled visibility, admin boundary, and content contract.'}
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-                <a
+                <ExternalEntry
                   href={VJBLOG_ROOT_URL}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -461,7 +462,7 @@ const Blog: React.FC = () => {
                 >
                   {isZh ? '打开 vjblog 产品源' : 'Open vjblog product source'}
                   <ExternalLink className="h-4 w-4" />
-                </a>
+                </ExternalEntry>
                 <Link
                   to={SITE_PATHS.roadmap}
                   className="inline-flex items-center justify-center gap-2 rounded-lg border border-border/70 px-4 py-3 text-sm font-medium transition hover:bg-accent/60"
@@ -793,7 +794,7 @@ const Blog: React.FC = () => {
                 {evidenceLinks.map((item) => {
                   const Icon = item.icon
                   return (
-                    <a
+                    <ExternalEntry
                       key={item.href}
                       href={item.href}
                       target="_blank"
@@ -807,7 +808,7 @@ const Blog: React.FC = () => {
                       <p className="mt-2 text-sm leading-7 text-muted-foreground">
                         {isZh ? item.bodyZh : item.body}
                       </p>
-                    </a>
+                    </ExternalEntry>
                   )
                 })}
               </CardContent>

@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import Navigation from './Navigation'
 import { useTranslation } from 'react-i18next'
 import { getBrandContent } from '../lib/brand'
-import { getFooterGroups } from '../lib/site-map'
+import { getFooterGroups, SITE_PATHS } from '../lib/site-map'
 
 interface LayoutProps {
   children: React.ReactNode
@@ -12,18 +12,18 @@ interface LayoutProps {
 const Layout: React.FC<LayoutProps> = ({ children }) => {
   const { t, i18n } = useTranslation()
   const { pathname } = useLocation()
-  const currentPath = pathname.replace(/\/+$/, '') || '/'
-  const historicalPage = currentPath !== '/' && currentPath !== '/roadmap'
+  const path = pathname.replace(/\/+$/, '') || '/'
+  const showHistoricalNotice = path !== SITE_PATHS.home && path !== SITE_PATHS.roadmap
   const brand = getBrandContent(i18n.language)
   const footerGroups = getFooterGroups(i18n.language)
 
   return (
-    <div className="min-h-screen bg-background antialiased">
+    <div className="flex min-h-screen flex-col bg-background antialiased">
       <Navigation />
-      <main className="relative">
-        {historicalPage && (
-          <aside aria-label="Historical page scope" className="mx-auto max-w-7xl border-b px-6 py-6 text-sm leading-7">
-            <strong>Historical product page.</strong> The content below retains earlier implementation, example, and release scope. Present-tense feature, installation, version, and stage claims are historical and have not been requalified for the current direction. Read the <Link className="underline" to="/">current product direction</Link> and <Link className="underline" to="/roadmap">development priorities</Link> before using these records.
+      <main className="relative grow">
+        {showHistoricalNotice && (
+          <aside className="mx-auto max-w-7xl border-b px-6 py-4 text-sm leading-7 text-muted-foreground">
+            {t('historicalPage')}
           </aside>
         )}
         {children}
@@ -54,27 +54,16 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                 <ul className="space-y-3 text-sm text-muted-foreground">
                   {group.links.map((link) => (
                     <li key={link.href + link.label}>
-                      {link.href.startsWith('http') ? (
-                        <a
-                          href={link.href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="transition-colors hover:text-foreground"
-                        >
-                          {link.label}
-                        </a>
-                      ) : (
-                        <Link to={link.href} className="transition-colors hover:text-foreground">
-                          {link.label}
-                        </Link>
-                      )}
+                      <Link to={link.href} className="transition-colors hover:text-foreground">
+                        {link.label}
+                      </Link>
                     </li>
                   ))}
                 </ul>
               </div>
             ))}
           </div>
-          
+
           <div className="mt-10 flex flex-wrap justify-between gap-3 border-t pt-6 text-sm text-muted-foreground">
             <p>{t('footer.copyright')}</p>
             <a

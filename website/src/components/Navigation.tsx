@@ -1,13 +1,13 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
-import { Menu, X, Github, Download, BookOpen, Code, FileText } from 'lucide-react'
+import { Menu, X, Download, BookOpen, Code, FileText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from './ui/button'
 import { cn } from '@/lib/utils'
 import LanguageSwitcher from './LanguageSwitcher'
 import ThemeToggle from './ThemeToggle'
 import { getBrandContent } from '../lib/brand'
-import { getPrimaryNavigation } from '../lib/site-map'
+import { getPrimaryNavigation, SITE_PATHS } from '../lib/site-map'
 
 interface NavigationProps {
   className?: string
@@ -50,7 +50,7 @@ const Navigation: React.FC<NavigationProps> = ({ className }) => {
             </div>
           </Link>
 
-          <nav className="hidden items-center gap-5 md:flex">
+          <nav className="hidden items-center gap-5 lg:flex">
             {navigationItems.map((item) => {
               const Icon = item.icon
               return (
@@ -66,16 +66,11 @@ const Navigation: React.FC<NavigationProps> = ({ className }) => {
             })}
           </nav>
 
-          <div className="hidden items-center gap-3 md:flex">
-            <Button variant="ghost" size="sm" asChild>
-              <a href="https://github.com/vjlanguage/vj" target="_blank" rel="noopener noreferrer">
-                <Github className="w-4 h-4" />
-              </a>
-            </Button>
+          <div className="hidden items-center gap-3 lg:flex">
             <LanguageSwitcher />
             <ThemeToggle />
             <Button variant="gradient" size="sm" className="min-w-[10rem]" asChild>
-              <Link to="/getting-started">
+              <Link to={SITE_PATHS.examples}>
                 {brand.heroPrimaryCta}
               </Link>
             </Button>
@@ -84,7 +79,9 @@ const Navigation: React.FC<NavigationProps> = ({ className }) => {
           <Button
             variant="ghost"
             size="sm"
-            className="md:hidden"
+            className="lg:hidden"
+            aria-label={isOpen ? t('nav.closeMenu') : t('nav.openMenu')}
+            aria-expanded={isOpen}
             onClick={() => setIsOpen(!isOpen)}
           >
             {isOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -92,7 +89,7 @@ const Navigation: React.FC<NavigationProps> = ({ className }) => {
         </div>
 
         {isOpen && (
-          <div className="md:hidden">
+          <div className="lg:hidden">
             <div className="vj-mobile-nav space-y-1 border-t px-2 pb-4 pt-3">
               {navigationItems.map((item) => {
                 const Icon = item.icon
@@ -109,12 +106,6 @@ const Navigation: React.FC<NavigationProps> = ({ className }) => {
                 )
               })}
               <div className="flex items-center justify-between space-x-2 px-3 py-2">
-                <Button variant="ghost" size="sm" className="flex-1" asChild>
-                  <a href="https://github.com/vjlanguage/vj" target="_blank" rel="noopener noreferrer">
-                    <Github className="w-4 h-4 mr-2" />
-                    {t('nav.github')}
-                  </a>
-                </Button>
                 <div className="flex items-center space-x-2">
                   <LanguageSwitcher />
                   <ThemeToggle />
@@ -122,7 +113,7 @@ const Navigation: React.FC<NavigationProps> = ({ className }) => {
               </div>
               <div className="px-3 pt-1">
                 <Button variant="gradient" size="sm" className="w-full" asChild>
-                  <Link to="/getting-started">
+                  <Link to={SITE_PATHS.examples} onClick={() => setIsOpen(false)}>
                     {brand.heroPrimaryCta}
                   </Link>
                 </Button>
