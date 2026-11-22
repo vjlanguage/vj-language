@@ -23,6 +23,17 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def target_triple_from_artifact_path(binary_path: Path) -> str:
+    parts = binary_path.parts
+    target_roots = [index for index, part in enumerate(parts) if part == "targets"]
+    if not target_roots:
+        raise SystemExit("--binary must be inside a target-isolated zig-out/targets/<triple> root")
+    target_index = target_roots[-1]
+    if target_index + 1 >= len(parts):
+        raise SystemExit("--binary target-isolated artifact root has no target triple")
+    return parts[target_index + 1]
+
+
 def startup_end(path: Path) -> dict:
     records = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     end = next((record for record in records if record.get("phase") == "startup.end"), None)
@@ -153,10 +164,7 @@ def main() -> int:
     fixture_path = args.fixture.relative_to(ROOT)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     binary_path = args.binary.resolve()
-    parts = binary_path.parts
-    if "targets" not in parts or parts.index("targets") + 1 >= len(parts):
-        raise SystemExit("--binary must be inside a target-isolated zig-out/targets/<triple> root")
-    target_triple = parts[parts.index("targets") + 1]
+    target_triple = target_triple_from_artifact_path(binary_path)
     build_info = json.loads(subprocess.run(
         [str(args.binary), "build-info"], check=True, capture_output=True, text=True,
     ).stdout)

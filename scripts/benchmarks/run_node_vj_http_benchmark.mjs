@@ -9,6 +9,13 @@ import http from "node:http";
 import { nativeServerPortPlan, assertPortAvailable } from "./server_port_plan.mjs";
 import { requireCollectorExecution, requireNodeExecution } from "./node_execution_contract.mjs";
 import {
+  compareHostProcessSnapshots,
+  externalBusyCpuCapacityShare,
+  hostDelta,
+  hostProcessSnapshot,
+  hostSnapshot,
+} from "./host_metrics.mjs";
+import {
   prepareProcessResourceObserver,
   readProcessCpuTimeMs,
   readProcessResourceSnapshot,
@@ -449,12 +456,19 @@ async function runRound(name, command, args, port, round, concurrency, environme
       }
     }
     const cpuStartedMs = processObserver ? null : readProcessCpuTimeMs(child.pid);
+    const hostProcessesBefore = hostProcessSnapshot([child.pid, process.pid]);
+    const hostBefore = hostSnapshot();
+    const collectorCpuStarted = process.cpuUsage();
     const resourceStarted = observeResources("loadStart");
     const loadStarted = nowNs();
     await Promise.all(Array.from({ length: concurrency }, worker));
     const loadDurationMs = milliseconds(loadStarted);
     const cpuEndedMs = processObserver ? null : readProcessCpuTimeMs(child.pid);
     const resourceEnded = observeResources("loadEnd");
+    const hostAfter = hostSnapshot();
+    const collectorCpuDelta = process.cpuUsage(collectorCpuStarted);
+    const hostCpuDelta = hostDelta(hostBefore, hostAfter);
+    const hostProcessesAfter = hostProcessSnapshot([child.pid, process.pid]);
     if (nodeExecution) {
       nodeExecution.after = requireNodeExecution(child.pid, command, args);
       if (nodeExecution.before.startTicksBefore !== nodeExecution.after.startTicksBefore) {
@@ -478,6 +492,9 @@ async function runRound(name, command, args, port, round, concurrency, environme
             loadDurationMs * 100,
         }
       : summarizeProcessCpu(cpuStartedMs, cpuEndedMs, loadDurationMs);
+    const hostProcessDelta = compareHostProcessSnapshots(hostProcessesBefore, hostProcessesAfter);
+    const collectorCpuMs = (collectorCpuDelta.user + collectorCpuDelta.system) / 1000;
+    const externalBusyCpu = externalBusyCpuCapacityShare(hostCpuDelta, cpu.processTimeMs, collectorCpuMs);
     const shutdownStarted = nowNs();
     shutdown = await stopChild(child);
     const shutdownDurationMs = milliseconds(shutdownStarted);
@@ -573,6 +590,17 @@ async function runRound(name, command, args, port, round, concurrency, environme
         processId: child.pid,
         snapshots: resourceSnapshots,
       } : null,
+      hostTelemetry: {
+        source: "node-os-cpus-and-ps/v1",
+        hostCpu: hostCpuDelta,
+        processCpu: hostProcessDelta,
+        processIds: { application: child.pid, collector: process.pid },
+        applicationCpuMs: cpu.processTimeMs,
+        applicationCpuSource: processObserver ? "darwin-task-info/v1" : "ps-process-cpu-time",
+        collectorCpuMs,
+        externalBusyCpu,
+        assessment: "diagnostic only; P3 has no frozen host-load threshold",
+      },
       loadDurationMs,
       promotionPreloadMs,
       middlewareSideEffect: statefulMiddlewareWorkload ? {

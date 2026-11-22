@@ -34,6 +34,22 @@ class StartupConfidenceTests(unittest.TestCase):
 
 
 class SourceColdIsolationTests(unittest.TestCase):
+    def test_target_triple_uses_innermost_target_root(self):
+        self.assertEqual(
+            BENCH.target_triple_from_artifact_path(
+                Path("/build/zig-out/targets/release-root/targets/aarch64-macos/bin/vj")
+            ),
+            "aarch64-macos",
+        )
+
+    def test_target_triple_accepts_single_target_root(self):
+        self.assertEqual(
+            BENCH.target_triple_from_artifact_path(
+                Path("/build/zig-out/targets/aarch64-linux/bin/vj")
+            ),
+            "aarch64-linux",
+        )
+
     def test_run_uses_private_cache_and_ignores_inherited_product_settings(self):
         observed = {}
 
