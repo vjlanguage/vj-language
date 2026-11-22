@@ -20,13 +20,14 @@ i18n
   .init({
     resources,
     fallbackLng: 'en',
-    lng: 'en', // default language
+    supportedLngs: ['en', 'zh'],
+    load: 'languageOnly',
     
     debug: import.meta.env.DEV,
 
     detection: {
-      order: ['path', 'cookie', 'htmlTag', 'localStorage', 'subdomain'],
-      caches: ['cookie', 'localStorage'],
+      order: ['localStorage', 'navigator'],
+      caches: ['localStorage'],
     },
 
     interpolation: {

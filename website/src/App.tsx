@@ -1,3 +1,5 @@
+import { useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom'
 import Layout from './components/Layout'
 import Homepage from './pages/Homepage'
@@ -21,6 +23,12 @@ const routerBase = import.meta.env.BASE_URL.endsWith('/')
   : import.meta.env.BASE_URL
 
 function App() {
+  const { i18n } = useTranslation()
+
+  useEffect(() => {
+    document.documentElement.lang = i18n.resolvedLanguage === 'zh' ? 'zh-CN' : 'en'
+  }, [i18n.resolvedLanguage])
+
   return (
     <ThemeProvider defaultTheme="system">
       <Router basename={routerBase}>

@@ -12,12 +12,12 @@ const LanguageSwitcher: React.FC = () => {
   ]
 
   const toggleLanguage = () => {
-    const currentLang = i18n.language
+    const currentLang = i18n.resolvedLanguage
     const newLang = currentLang === 'en' ? 'zh' : 'en'
     i18n.changeLanguage(newLang)
   }
 
-  const currentLang = languages.find(lang => lang.code === i18n.language) || languages[0]
+  const currentLang = languages.find(lang => lang.code === i18n.resolvedLanguage) || languages[0]
 
   return (
     <Button variant="ghost" size="sm" onClick={toggleLanguage} className="h-9 px-3">
