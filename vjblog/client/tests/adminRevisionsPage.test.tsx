@@ -151,3 +151,17 @@ test("keeps a selected revision in the URL while paging and offers a revision fr
   await waitFor(() => expect(new URLSearchParams(window.location.search).has("revision")).toBe(false));
   expect(new URLSearchParams(window.location.search).get("page")).toBe("2");
 });
+
+test("jumps to a valid revision-list page while preserving the selected revision", async () => {
+  const user = await renderRevisionsPage("/admin/posts/52/revisions?revision=7&page=1");
+  const pager = screen.getByRole("navigation", { name: "List pagination" });
+  const pageNumber = within(pager).getByRole("spinbutton", { name: "Page" });
+
+  await user.clear(pageNumber);
+  await user.type(pageNumber, "2");
+  await user.click(within(pager).getByRole("button", { name: "Go", exact: true }));
+
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get("page")).toBe("2"));
+  expect(new URLSearchParams(window.location.search).get("revision")).toBe("7");
+  expect(await screen.findByRole("option", { name: /Second revision/ })).toBeTruthy();
+});

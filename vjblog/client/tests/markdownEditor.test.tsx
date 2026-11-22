@@ -167,6 +167,38 @@ test("assigns a compatible filename to a pasted image without an extension", asy
   expect((api.uploadAdminMedia.mock.calls[0][0] as FormData).get("file")).toMatchObject({ name: "clipboard-image.png" });
 });
 
+test("ignores empty drags and prevents a second image drop while an upload is active", async () => {
+  let finishUpload!: (result: { media: { id: string; original_name: string; storage_path: string; mime_type: string; size_bytes: string; alt_text: string; caption: string; storage_provider: string }[] }) => void;
+  api.uploadAdminMedia.mockReturnValueOnce(new Promise((resolve) => { finishUpload = resolve; }));
+  const { container } = render(<MarkdownEditor id="post-body" value="Draft" onChange={vi.fn()}
+    onBusyChange={vi.fn()} onUploaded={vi.fn()} />);
+  const field = container.querySelector("textarea")!;
+
+  const plainTextDrag = createEvent.dragOver(field, { dataTransfer: { files: [], types: ["text/plain"] } });
+  fireEvent(field, plainTextDrag);
+  expect(plainTextDrag.defaultPrevented).toBe(false);
+  const emptyDrop = createEvent.drop(field, { dataTransfer: { files: [], types: ["Files"] } });
+  fireEvent(field, emptyDrop);
+  expect(emptyDrop.defaultPrevented).toBe(false);
+  expect(api.uploadAdminMedia).not.toHaveBeenCalled();
+
+  const firstImage = new File(["first"], "first.png", { type: "image/png" });
+  fireEvent(field, createEvent.drop(field, { dataTransfer: { files: [firstImage], types: ["Files"] } }));
+  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Uploading file 1 of 1: first.png"));
+  const secondDrop = createEvent.drop(field, {
+    dataTransfer: { files: [new File(["second"], "second.png", { type: "image/png" })], types: ["Files"] },
+  });
+  fireEvent(field, secondDrop);
+
+  expect(secondDrop.defaultPrevented).toBe(true);
+  expect(api.uploadAdminMedia).toHaveBeenCalledOnce();
+  finishUpload({ media: [{
+    id: "31", original_name: "first.png", storage_path: "/media/uploads/first.png", mime_type: "image/png",
+    size_bytes: "5", alt_text: "first.png", caption: "", storage_provider: "local",
+  }] });
+  await waitFor(() => expect(screen.getByRole("status").textContent).toBe(""));
+});
+
 test("inserts an escaped media caption from the library at the current selection", async () => {
   api.listAdminCollection.mockResolvedValue({
     items: [{

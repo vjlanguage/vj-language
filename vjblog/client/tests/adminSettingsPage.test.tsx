@@ -147,6 +147,18 @@ test("persists a settings draft and publishes it with the revision it was based 
   expect(sessionStorage.getItem("vjblog.settings-draft.1")).toBeNull();
 });
 
+test("restores a saved settings draft when the editor is reopened", async () => {
+  sessionStorage.setItem("vjblog.settings-draft.1", JSON.stringify({
+    form: { ...defaultSettings, site_title: "Recovered title" },
+    published: { ...defaultSettings },
+  }));
+  await renderSettingsPage();
+
+  expect((screen.getByRole("textbox", { name: "Site title" }) as HTMLInputElement).value).toBe("Recovered title");
+  expect(screen.getByRole("status").textContent).toBe("Unpublished changes");
+  expect(sessionStorage.getItem("vjblog.settings-draft.1")).toContain("Recovered title");
+});
+
 test("chooses a category destination for a navigation link", async () => {
   const user = await renderSettingsPage();
   await user.click(screen.getByRole("button", { name: "Add navigation link" }));
@@ -182,6 +194,22 @@ test("merges local settings edits after a revision conflict and saves against th
     body: { site_title: "Local title", site_tagline: "Changed by another editor", expected_settings_revision: "revision-2" },
   });
   expect(await screen.findByText("Settings saved.")).toBeTruthy();
+});
+
+test("lets an administrator discard a stale settings draft and load the published values", async () => {
+  settings = { ...defaultSettings, site_tagline: "Updated elsewhere", settings_revision: "revision-2" };
+  sessionStorage.setItem("vjblog.settings-draft.1", JSON.stringify({
+    form: { ...defaultSettings, site_title: "Offline title" },
+    published: { ...defaultSettings },
+  }));
+  const user = await renderSettingsPage();
+
+  expect(await screen.findByText("Settings were published elsewhere. Load the latest settings before publishing.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Discard edits and load published settings" }));
+
+  expect((screen.getByRole("textbox", { name: "Site title" }) as HTMLInputElement).value).toBe("VJ Blog");
+  expect((screen.getByRole("textbox", { name: "Tagline" }) as HTMLInputElement).value).toBe("Updated elsewhere");
+  expect(screen.queryByText("Settings were published elsewhere. Load the latest settings before publishing.")).toBeNull();
 });
 
 test("adds a published category as a navigation destination and keeps it in the settings draft", async () => {

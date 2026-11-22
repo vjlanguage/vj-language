@@ -14,14 +14,20 @@ let initialCommentStatus = "pending";
 let moderationFailure: { status: number; code: string; message: string } | null = null;
 let exportFailure = false;
 let replyFailure = false;
+let sessionRole: "admin" | "author" = "admin";
+let moderationResults: { id: string; outcome: string; error?: string; retryable?: boolean }[] | null = null;
 
 class ApiWorker extends EventTarget {
   postMessage(message: WorkerMessage) {
     let value: unknown;
     if (message.type === "session") {
-      value = { authenticated: true, user: { id: "1", username: "admin", role: "admin", display_name: "Admin" } };
+      value = { authenticated: true, user: { id: "1", username: sessionRole, role: sessionRole, display_name: sessionRole } };
     } else if (message.path?.startsWith("/api/v1/admin/preferences/comments")) {
       value = { page_size: "20" };
+    } else if (message.path?.startsWith("/api/v1/admin/preferences/posts")) {
+      value = { page_size: "20" };
+    } else if (message.path?.startsWith("/api/v1/admin/posts?")) {
+      value = { items: [], page: "1", page_size: "20", total_items: "0", total_pages: "1", status_counts: {} };
     } else if (message.path === "/api/v1/admin/comments/42/reply") {
       replyRequests.push(message);
       value = { status: "approved" };
@@ -31,8 +37,8 @@ class ApiWorker extends EventTarget {
     } else if (message.path?.startsWith("/api/v1/admin/comments/moderate")) {
       moderationRequests.push(message);
       if (!moderationFailure) {
-        commentStatus = String((message.body as { status: string }).status);
-        value = { results: [{ id: "42", outcome: "" }] };
+        if (!moderationResults) commentStatus = String((message.body as { status: string }).status);
+        value = { results: moderationResults ?? [{ id: "42", outcome: "" }] };
       }
     } else if (message.path === "/api/v1/admin/comments/erase") {
       eraseRequests.push(message);
@@ -74,9 +80,11 @@ afterEach(() => {
   moderationFailure = null;
   exportFailure = false;
   replyFailure = false;
+  sessionRole = "admin";
+  moderationResults = null;
 });
 
-async function renderCommentsPage(path = "/admin/comments?status=pending") {
+async function renderCommentsPage(path = "/admin/comments?status=pending", authorRedirect = false) {
   commentStatus = initialCommentStatus;
   vi.stubGlobal("Worker", ApiWorker);
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -101,7 +109,8 @@ async function renderCommentsPage(path = "/admin/comments?status=pending") {
   const { default: App } = await import("../src/App");
   const user = userEvent.setup();
   render(<App />);
-  await screen.findByText("Please approve this comment.");
+  if (authorRedirect) await screen.findByRole("heading", { name: "My drafts" });
+  else await screen.findByText("Please approve this comment.");
   return user;
 }
 
@@ -151,6 +160,17 @@ test("the row-level approve button submits approval without requiring selection"
   await waitFor(() => expect(screen.getByRole("row", { name: /Reader.*Approved/ })).toBeTruthy());
 });
 
+test("redirects authors away from comment moderation to their drafts", async () => {
+  sessionRole = "author";
+  await renderCommentsPage("/admin/comments?post_id=7&status=pending", true);
+
+  expect(await screen.findByRole("heading", { name: "My drafts" })).toBeTruthy();
+  expect(window.location.pathname).toBe("/admin/posts");
+  expect(screen.queryByRole("heading", { name: "Comments" })).toBeNull();
+  expect(exportRequests).toHaveLength(0);
+  expect(eraseRequests).toHaveLength(0);
+});
+
 test("keeps a comment pending and selected when approval is rejected", async () => {
   moderationFailure = {
     status: 409,
@@ -166,6 +186,18 @@ test("keeps a comment pending and selected when approval is rejected", async () 
   expect(screen.getByRole("checkbox", { name: "Select comment 42" }).getAttribute("aria-checked")).toBe("true");
   expect(screen.getByRole("row", { name: /Reader.*Pending/ })).toBeTruthy();
   expect(moderationRequests).toHaveLength(1);
+});
+
+test("retains retryable comments and explains partial moderation conflicts", async () => {
+  moderationResults = [{ id: "42", outcome: "conflict", error: "comment_conflict", retryable: true }];
+  const user = await renderCommentsPage();
+
+  await user.click(screen.getByRole("checkbox", { name: "Select comment 42" }));
+  await user.click(screen.getByRole("button", { name: "Approve selected" }));
+
+  expect(await screen.findByText("0 of 1 comments updated. Review the results below.")).toBeTruthy();
+  expect(screen.getByText("#42 · Comment changed or was removed. Reload the queue.")).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "Select comment 42" }).getAttribute("aria-checked")).toBe("true");
 });
 
 test("applies the selected spam action with the comment version and refreshes the row", async () => {

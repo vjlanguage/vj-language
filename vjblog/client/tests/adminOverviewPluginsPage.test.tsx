@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 
@@ -35,7 +35,7 @@ afterEach(() => {
   requests.length = 0;
 });
 
-async function renderAdminRoute(path: string) {
+async function renderAdminRoute(path: string, narrowHeader = false) {
   vi.stubGlobal("Worker", AdminDashboardWorker);
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const payload = String(input) === "/api/metadata"
@@ -43,7 +43,7 @@ async function renderAdminRoute(path: string) {
       : {};
     return new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
   }));
-  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: narrowHeader, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
   window.history.replaceState({}, "", path);
   const { default: i18n, i18nReady } = await import("../src/i18n");
   await i18nReady;
@@ -71,4 +71,21 @@ test("loads plugin status and refreshes it from the page action", async () => {
   expect(requests.filter((request) => request.path === "/api/v1/admin/plugins")).toHaveLength(1);
   await user.click(screen.getByRole("button", { name: "Refresh status" }));
   await vi.waitFor(() => expect(requests.filter((request) => request.path === "/api/v1/admin/plugins")).toHaveLength(2));
+});
+
+test("keeps the mobile admin menu open for modified navigation and closes it after a normal selection", async () => {
+  const user = await renderAdminRoute("/admin", true);
+  const trigger = await screen.findByRole("button", { name: "Admin sections" });
+  await user.click(trigger);
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+
+  const navigation = screen.getByRole("navigation", { name: "Admin sections" });
+  const overviewLink = within(navigation).getByRole("link", { name: "Overview" });
+  await user.keyboard("{Control>}");
+  await user.click(overviewLink);
+  await user.keyboard("{/Control}");
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+
+  await user.click(overviewLink);
+  await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
 });

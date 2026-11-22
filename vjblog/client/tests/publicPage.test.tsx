@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 
 class PublicPageWorker extends EventTarget {
@@ -12,7 +13,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-async function renderPage(path: string, homePageSlug = "", missingPageSlug = "") {
+async function renderPage(path: string, homePageSlug = "", missingPageSlug = "", navigation = { items: [], links: [] }) {
   vi.stubGlobal("Worker", PublicPageWorker);
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -24,7 +25,7 @@ async function renderPage(path: string, homePageSlug = "", missingPageSlug = "")
     }
     let payload: unknown = {};
     if (url === "/api/metadata") payload = { site_title: "VJ Journal", site_tagline: "", home_page_slug: homePageSlug };
-    else if (url === "/api/navigation") payload = { items: [], links: [] };
+    else if (url === "/api/navigation") payload = navigation;
     else if (url === "/api/pages/about") payload = { page: {
       id: "12", slug: "about", title: "About this journal", excerpt: "A short introduction.",
       body_html: "<h2>Purpose</h2><p>Notes for curious readers.</p>", body_image_widths: [], body_page: "1",
@@ -54,6 +55,26 @@ test("renders the configured static page as the site homepage", async () => {
   await renderPage("/", "about");
   expect(await screen.findByRole("heading", { name: "About this journal" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "All posts" }).getAttribute("href")).toBe("/posts");
+});
+
+test("closes a nested navigation menu on Escape and returns focus to its trigger", async () => {
+  await renderPage("/pages/about", "", "", {
+    items: [
+      { slug: "resources", label: "Resources", order: "1" },
+      { slug: "guide", label: "Guide", order: "2", parent_slug: "resources" },
+    ],
+    links: [],
+  });
+  const user = userEvent.setup();
+  const trigger = await screen.findByRole("button", { name: "Resources" });
+
+  await user.click(trigger);
+  const childLink = screen.getByRole("link", { name: "Guide" });
+  expect(childLink).toBeTruthy();
+  await user.keyboard("{Escape}");
+
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(trigger);
 });
 
 test("renders the not found page for an unknown public route", async () => {

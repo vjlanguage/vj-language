@@ -98,10 +98,14 @@ class MediaLibraryApiWorker extends EventTarget {
         for (const item of media.filter((candidate) => body.ids.includes(candidate.id))) item.alt_text = body.alt_text ?? "";
         value = { ok: true, results: body.ids.map((id) => ({ id, status: "updated" })) };
       }
-    } else if (message.path === "/api/v1/admin/media/77/preview") {
-      value = { media: { ...media[0] } };
+    } else if (message.path?.match(/^\/api\/v1\/admin\/media\/[0-9]+\/preview$/)) {
+      const id = message.path.split("/").at(-2);
+      const item = id === nextPageMedia.id ? nextPageMedia : media.find((candidate) => candidate.id === id);
+      value = { media: item ? { ...item } : undefined };
     } else if (message.path?.match(/^\/api\/v1\/admin\/media\/[0-9]+$/) && message.method === "PATCH") {
-      const item = media.find((candidate) => candidate.id === message.path?.split("/").at(-1))!;
+      const id = message.path.split("/").at(-1);
+      const item = id === nextPageMedia.id ? nextPageMedia : media.find((candidate) => candidate.id === id);
+      if (!item) throw new Error(`Unexpected media id ${id}`);
       if (message.multipart) {
         const form = new Map(message.multipart);
         item.alt_text = String(form.get("alt_text") ?? item.alt_text);
@@ -372,6 +376,23 @@ test("loads and appends the next media page in grid view", async () => {
   expect(nextPageRequest).toBeTruthy();
   expect(new URLSearchParams(nextPageRequest?.path?.split("?")[1]).get("page_size")).toBe("20");
   expect(screen.getByText("2 files shown")).toBeTruthy();
+});
+
+test("keeps saved details for an item loaded from the next grid page", async () => {
+  mediaHasNextPage = true;
+  const user = await renderMediaLibrary();
+  await user.click(screen.getByRole("button", { name: "Load next media page" }));
+  const card = await screen.findByRole("img", { name: "Next page image" }).then((image) => image.closest("article")!);
+  await user.click(within(card).getByRole("button", { name: "Edit details" }));
+  const form = await screen.findByRole("form", { name: "Edit details" });
+  const altText = within(form).getByLabelText("Alt text");
+  await user.clear(altText);
+  await user.type(altText, "Updated next page description");
+  await user.click(within(form).getByRole("button", { name: "Save changes" }));
+
+  expect(await screen.findByText("Updated next page description")).toBeTruthy();
+  expect(screen.getByText("2 files shown")).toBeTruthy();
+  expect(requests.filter((request) => request.path?.startsWith("/api/v1/admin/media?")).map((request) => request.path)).toHaveLength(2);
 });
 
 test("selects media across loaded grid pages and clears the combined selection", async () => {

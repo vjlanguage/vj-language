@@ -30,7 +30,7 @@ class PageEditorApiWorker extends EventTarget {
         workingCopy = { content: (message.body as { content: Record<string, unknown> }).content, version: "1", updated_at: "2026-11-22T03:00:00Z" };
         value = { draft: workingCopy };
       } else value = { draft: null };
-    } else if (message.path === "/api/v1/admin/working-copies/pages/new" && message.method === "DELETE") {
+    } else if (message.path?.startsWith("/api/v1/admin/working-copies/pages/") && message.method === "DELETE") {
       workingCopyDeletes.push(message);
       if (originalWorkingCopyConflict) error = { status: 409, code: "working_copy_conflict", message: "Working copy changed." };
       else if (workingCopyDeleteFailure) error = { status: 503, code: "storage_unavailable", message: "Working copy could not be discarded." };
@@ -67,7 +67,7 @@ class PageEditorApiWorker extends EventTarget {
         cover_media_id: "0", seo_title: "", seo_description: "", updated_at: "v1",
       } };
     } else if (message.path === "/api/v1/admin/working-copies/pages/page-42") {
-      value = { draft: null };
+      value = { draft: workingCopy };
     } else if (message.path === "/api/v1/admin/working-copies/pages/page-99") {
       value = { draft: null };
     } else if (message.path?.startsWith("/api/v1/admin/media?")) {
@@ -210,6 +210,46 @@ test("updates an existing page with the version that was loaded by the editor", 
     body: { title: "Updated help", slug: "help", excerpt: "Updated page summary", expected_updated_at: "v1" },
   });
   expect(window.location.pathname).toBe("/admin/pages/page-42");
+});
+
+test("keeps an existing page editor open when its saved working copy cannot be removed", async () => {
+  workingCopyDeleteFailure = true;
+  workingCopy = {
+    version: "9", updated_at: "2026-11-22T03:00:00Z",
+    content: { title: "Recovered help", slug: "help", excerpt: "Recovered summary", body_source: "Recovered body", status: "draft", category_ids: [], tag_ids: [] },
+  };
+  vi.stubGlobal("Worker", PageEditorApiWorker);
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const payload = String(input) === "/api/metadata"
+      ? { site_title: "VJ Blog", site_tagline: "", home_page_slug: "" }
+      : {};
+    return new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
+  }));
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  window.history.replaceState({}, "", "/admin/pages/page-42");
+  const { default: i18n, i18nReady } = await import("../src/i18n");
+  await i18nReady;
+  await i18n.changeLanguage("en");
+  const { default: App } = await import("../src/App");
+  const user = userEvent.setup();
+  render(<App />);
+
+  expect(await screen.findByText("A working copy is available.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Restore working copy" }));
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+
+  expect(await screen.findByText("Changes saved. The working copy still needs attention.")).toBeTruthy();
+  expect(window.location.pathname).toBe("/admin/pages/page-42");
+  expect(pageUpdateRequests).toHaveLength(1);
+  expect(pageUpdateRequests[0]).toMatchObject({
+    path: "/api/v1/admin/pages/page-42", method: "PATCH",
+    body: { title: "Recovered help", expected_updated_at: "v1" },
+  });
+  expect(workingCopyDeletes).toHaveLength(1);
+  expect(workingCopyDeletes[0]).toMatchObject({
+    path: "/api/v1/admin/working-copies/pages/page-42", method: "DELETE", body: { version: "9" },
+  });
 });
 
 test("preserves editor changes when another user updates the page first", async () => {
@@ -698,6 +738,32 @@ test("reports that an original working copy changed during cleanup", async () =>
   expect(window.location.pathname).toBe("/admin/pages/page-99");
   expect(workingCopyDeletes).toHaveLength(1);
   expect(workingCopyDeletes[0]).toMatchObject({ body: { version: "1" } });
+});
+
+test("keeps the original working copy notice when clearing it fails", async () => {
+  workingCopyDeleteFailure = true;
+  window.history.replaceState({ usr: { oldDraftVersion: "1" }, key: "legacy-draft" }, "", "/admin/pages/page-99");
+  vi.stubGlobal("Worker", PageEditorApiWorker);
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const payload = String(input) === "/api/metadata"
+      ? { site_title: "VJ Blog", site_tagline: "", home_page_slug: "" }
+      : {};
+    return new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
+  }));
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const { default: i18n, i18nReady } = await import("../src/i18n");
+  await i18nReady;
+  await i18n.changeLanguage("en");
+  const { default: App } = await import("../src/App");
+  const user = userEvent.setup();
+  render(<App />);
+
+  await user.click(await screen.findByRole("button", { name: "Clear original working copy" }));
+
+  expect((await screen.findByRole("alert")).textContent).toContain("Working copy could not be discarded.");
+  expect(screen.getByText("Content saved. The working copy from the new editor still exists.")).toBeTruthy();
+  expect(workingCopyDeletes).toHaveLength(1);
 });
 
 test("requires confirmation before leaving an editor with unsaved changes", async () => {

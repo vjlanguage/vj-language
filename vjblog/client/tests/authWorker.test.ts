@@ -352,6 +352,93 @@ test("shares one access-token refresh across concurrent expired requests", async
   )).toHaveLength(2);
 });
 
+test("shares a failed session restore across requests and allows a later restore retry", async () => {
+  let finishFirstRestore!: (response: Response) => void;
+  const firstRestore = new Promise<Response>((resolve) => { finishFirstRestore = resolve; });
+  let restoreAttempts = 0;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input), "http://localhost:3101").pathname;
+    if (path === "/api/auth/login") return Response.json({ access_token: "expired-access", user: { id: "17" } });
+    if (path === "/api/auth/restore") {
+      restoreAttempts += 1;
+      return restoreAttempts === 1
+        ? firstRestore
+        : Response.json({ access_token: "recovered-access", user: { id: "17" } });
+    }
+    if (path === "/api/v1/admin/one" || path === "/api/v1/admin/two" || path === "/api/v1/admin/after-recovery") {
+      const authorization = new Headers(init?.headers).get("Authorization");
+      if (authorization === "Bearer expired-access") {
+        return Response.json({ error: "access_expired", message: "Access token expired" }, { status: 401 });
+      }
+      return Response.json({ ok: true });
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  const worker = bootWorker(fetchMock);
+  await import("../src/authWorker");
+
+  worker.dispatch({ id: 1, type: "login", username: "admin", password: "secret" });
+  await worker.waitForResult(1);
+  worker.dispatch({ id: 2, type: "request", path: "/api/v1/admin/one" });
+  worker.dispatch({ id: 3, type: "request", path: "/api/v1/admin/two" });
+  await vi.waitFor(() => expect(restoreAttempts).toBe(1));
+  finishFirstRestore(Response.json({ error: "restore_unavailable", message: "Session restore is temporarily unavailable." }, { status: 503 }));
+
+  const [first, second] = await Promise.all([worker.waitForResult(2), worker.waitForResult(3)]);
+  expect(first).toMatchObject({ id: 2, ok: false, error: { status: 503, code: "restore_unavailable" } });
+  expect(second).toMatchObject({ id: 3, ok: false, error: { status: 503, code: "restore_unavailable" } });
+  expect(restoreAttempts).toBe(1);
+
+  worker.dispatch({ id: 4, type: "request", path: "/api/v1/admin/after-recovery" });
+  expect(await worker.waitForResult(4)).toMatchObject({ id: 4, ok: true, value: { ok: true } });
+  expect(restoreAttempts).toBe(2);
+});
+
+test("reuses a refreshed token when a concurrent request returns an old expiry response", async () => {
+  let finishSlowRequest!: (response: Response) => void;
+  const slowResponse = new Promise<Response>((resolve) => { finishSlowRequest = resolve; });
+  let restoreAttempts = 0;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input), "http://localhost:3101").pathname;
+    const authorization = new Headers(init?.headers).get("Authorization");
+    if (path === "/api/auth/login") return Response.json({ access_token: "expired-access", user: { id: "17" } });
+    if (path === "/api/auth/restore") {
+      restoreAttempts += 1;
+      return Response.json({ access_token: "fresh-access", user: { id: "17" } });
+    }
+    if (path === "/api/v1/admin/slow") {
+      return authorization === "Bearer expired-access" ? slowResponse : Response.json({ ok: true });
+    }
+    if (path === "/api/v1/admin/refreshing") {
+      return authorization === "Bearer expired-access"
+        ? Response.json({ error: "access_expired" }, { status: 401 })
+        : Response.json({ ok: true });
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  const worker = bootWorker(fetchMock);
+  await import("../src/authWorker");
+
+  worker.dispatch({ id: 1, type: "login", username: "admin", password: "secret" });
+  await worker.waitForResult(1);
+  worker.dispatch({ id: 2, type: "request", path: "/api/v1/admin/slow" });
+  await vi.waitFor(() => expect(fetchMock.mock.calls.some(([input]) =>
+    new URL(String(input), "http://localhost:3101").pathname === "/api/v1/admin/slow",
+  )).toBe(true));
+
+  worker.dispatch({ id: 3, type: "request", path: "/api/v1/admin/refreshing" });
+  expect(await worker.waitForResult(3)).toMatchObject({ id: 3, ok: true, value: { ok: true } });
+  expect(restoreAttempts).toBe(1);
+  finishSlowRequest(Response.json({ error: "access_expired" }, { status: 401 }));
+
+  expect(await worker.waitForResult(2)).toMatchObject({ id: 2, ok: true, value: { ok: true } });
+  expect(restoreAttempts).toBe(1);
+  expect(fetchMock.mock.calls.filter(([input, init]) =>
+    new URL(String(input), "http://localhost:3101").pathname === "/api/v1/admin/slow" &&
+    new Headers(init?.headers).get("Authorization") === "Bearer fresh-access",
+  )).toHaveLength(1);
+});
+
 test("rejects a refresh token response that belongs to a different account", async () => {
   vi.stubEnv("VITE_API_BASE_URL", "https://api.example.test");
   let privateRequests = 0;

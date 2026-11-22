@@ -23,6 +23,7 @@ let postExists = true;
 let reviewState = "";
 let quickEditFailure = false;
 let batchTrashFailure = false;
+let batchTrashResults: { id: string; outcome: string; retryable?: boolean }[] | null = null;
 let sessionRole: "admin" | "author" = "admin";
 let postAuthorId = "1";
 let postAuthorName = "Admin";
@@ -91,8 +92,8 @@ class PostsApiWorker extends EventTarget {
       };
     } else if (message.path?.startsWith("/api/v1/admin/posts/batch-trash")) {
       batchRequests.push(message);
-      postStatus = (message.body as { operation: string }).operation === "trash" ? "trash" : "draft";
-      value = { results: [{ id: "52", outcome: "" }] };
+      if (!batchTrashResults) postStatus = (message.body as { operation: string }).operation === "trash" ? "trash" : "draft";
+      value = { results: batchTrashResults ?? [{ id: "52", outcome: "" }] };
     } else if (message.path === "/api/v1/admin/posts/52/quick-edit") {
       quickEditRequests.push(message);
       if (!quickEditFailure) {
@@ -149,6 +150,7 @@ afterEach(() => {
   reviewState = "";
   quickEditFailure = false;
   batchTrashFailure = false;
+  batchTrashResults = null;
   sessionRole = "admin";
   postAuthorId = "1";
   postAuthorName = "Admin";
@@ -243,6 +245,21 @@ test("keeps selected posts visible and reports an error when batch trash fails",
 
   expect(await screen.findByText("Unable to update selected posts.")).toBeTruthy();
   expect(screen.getByRole("checkbox", { name: "Select Batch fixture" }).getAttribute("data-state")).toBe("checked");
+  expect(batchRequests).toHaveLength(1);
+});
+
+test("keeps retryable posts selected after a partial batch trash conflict", async () => {
+  batchTrashResults = [{ id: "52", outcome: "This post changed before it could be moved to Trash.", retryable: true }];
+  const user = await renderAdminPostsPage();
+  await user.click(screen.getByRole("checkbox", { name: "Select Batch fixture" }));
+  await user.click(screen.getByRole("button", { name: "Move selected to Trash" }));
+  await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Move to Trash" }));
+
+  expect(await screen.findByText("0 of 1 posts updated.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Results by post" }));
+  expect(screen.getByText("Batch fixture · This post changed before it could be moved to Trash.")).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "Select Batch fixture" }).getAttribute("data-state")).toBe("checked");
+  expect(screen.getByRole("row", { name: /Batch fixture.*Draft/ })).toBeTruthy();
   expect(batchRequests).toHaveLength(1);
 });
 
@@ -410,7 +427,7 @@ test("locks quick edit after a version conflict until the list is reloaded", asy
   expect(screen.getByText("Batch fixture")).toBeTruthy();
 });
 
-test("closes comments from the row menu and reflects the new discussion state", async () => {
+test("closes and reopens comments from the row menu with the current discussion state", async () => {
   const user = await renderAdminPostsPage();
   await user.click(screen.getByRole("button", { name: "More actions for Batch fixture" }));
   await user.click(screen.getByRole("menuitem", { name: "Close comments" }));
@@ -423,7 +440,15 @@ test("closes comments from the row menu and reflects the new discussion state", 
   });
 
   await user.click(screen.getByRole("button", { name: "More actions for Batch fixture" }));
-  expect(await screen.findByRole("menuitem", { name: "Open comments" })).toBeTruthy();
+  await user.click(await screen.findByRole("menuitem", { name: "Open comments" }));
+  await waitFor(() => expect(discussionRequests).toHaveLength(2));
+  expect(discussionRequests[1]).toMatchObject({
+    path: "/api/v1/admin/posts/52/discussion",
+    method: "PATCH",
+    body: { accepting_comments: "1", expected_updated_at: "2026-11-22T02:00:00Z" },
+  });
+  await user.click(screen.getByRole("button", { name: "More actions for Batch fixture" }));
+  expect(await screen.findByRole("menuitem", { name: "Close comments" })).toBeTruthy();
 });
 
 test("requires confirmation before permanently deleting a trashed post", async () => {
