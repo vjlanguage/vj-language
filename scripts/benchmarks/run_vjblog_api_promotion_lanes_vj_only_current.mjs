@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
 import os from "node:os";
-import { nativeServerPortPlan, assertPortAvailable } from "./server_port_plan.mjs";
+import { nativeServerPortPlan, withServerPortLease } from "./server_port_plan.mjs";
 import { readProcessCpuTimeMs, readProcessResourceSnapshot, summarizeProcessCpu,
   validateProcessResourceSequence } from "./process_metrics.mjs";
 import { requireCollectorExecution, requireNodeExecution } from "./node_execution_contract.mjs";
@@ -401,7 +401,7 @@ function databaseState(database, profile, finalItems) {
   } finally { db.close(); }
 }
 
-async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roundNumber, concurrency, port) {
+async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roundNumber, concurrency, portCandidates, reservedPorts) {
   const caseRoot = resolve(workRoot, `${lane}-c${concurrency}-r${roundNumber}`);
   const runtimeRoot = resolve(caseRoot, "runtime"); const database = resolve(runtimeRoot, "data/vjblog.db");
   await mkdir(dirname(database), { recursive: true }); await copyFile(seed, database);
@@ -413,7 +413,6 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
   const seedSha256 = sha(await readFile(database));
   const command = lane === "node-equivalent" ? process.execPath : config.binary;
   const arguments_ = lane === "node-equivalent" ? [nodeApplication] : ["run", lane === "source" ? config.application : artifacts[lane].path];
-  await assertPortAvailable(port);
   const diagnosticCostPath = config.componentCostProfileDir && lane !== "node-equivalent"
     ? resolve(config.componentCostProfileDir, `${lane}-c${concurrency}-r${roundNumber}.json`) : null;
   if (diagnosticCostPath) await mkdir(dirname(diagnosticCostPath), { recursive: true });
@@ -423,199 +422,211 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
   const cppCodeProfilePath = config.cppCodeProfileDir && lane !== "node-equivalent"
     ? resolve(config.cppCodeProfileDir, `${lane}-c${concurrency}-r${roundNumber}.jsonl`) : null;
   if (cppCodeProfilePath) await mkdir(dirname(cppCodeProfilePath), { recursive: true });
-  const environment = { ...process.env, VJ_ENV: "development", VJBLOG_ROOT: runtimeRoot, VJBLOG_PACKAGE_ROOT: resolve(config.sourceRoot, "vjblog"),
-    VJBLOG_PORT: String(port), VJBLOG_CORS_ORIGIN: "", VJBLOG_REQUEST_LOG: "0", VJBLOG_SQLITE_PROFILE: "rollback-full",
-    VJBLOG_SQLITE_DIAGNOSTIC: "1", VJBLOG_RATE_LIMIT_MAX_REQUESTS: String(Math.max(config.requests * 2 + 256, 100)),
-    ...(httpProfileEnabled(process.env.VJ_HTTP_PROFILE) && lane !== "node-equivalent" ? httpProfileSettings(config.requests) : {}),
-    ...(diagnosticCostPath ? { VJ_COMPONENT_COST_PROFILE_FILE: diagnosticCostPath } : {}),
-    ...(cppCodeProfilePath ? { VJ_CPP_CODE_PROFILE_FILE: cppCodeProfilePath } : {}),
-    ...(startupTracePath ? { VJ_STARTUP_TRACE_FILE: startupTracePath,
-      VJ_STARTUP_TRACE_MAX_BYTES: String(config.startupTraceMaxBytes), VJ_STARTUP_TRACE_MAX_EVENTS: "100000" } : {}),
-    ...(lane === "source" ? { VJ_RUN_USE_ADJACENT_ARTIFACT: "0" } : {}) };
-  if (!startupTracePath) delete environment.VJ_STARTUP_TRACE_FILE;
-  const started = now(); const child = spawn(command, arguments_, { cwd: childWorkingDirectory, env: environment, stdio: ["ignore", "pipe", "pipe"] });
-  let stdout = ""; let stderr = ""; let logOverflow = false; let spawnError;
-  child.once("error", error => { spawnError = error; });
-  for (const [stream, capture] of [[child.stdout, true], [child.stderr, false]]) stream.on("data", bytes => {
-    if (Buffer.byteLength(stdout) + Buffer.byteLength(stderr) + bytes.length > 1048576) { logOverflow = true; child.kill("SIGTERM"); return; }
-    if (capture) stdout += bytes; else stderr += bytes;
-  });
-  const agent = new http.Agent({ keepAlive: true, maxSockets: concurrency }); let retired = false; let termination = null;
-  const writeProfile = ["category-edit", "post-edit"].includes(config.profile);
-  const authenticated = config.profile !== "public-read" && config.profile !== "public-search";
-  const processResourceSnapshots = [];
-  try {
-    const readiness = await ready(port, child, started, agent, runtimeRoot);
-    const readyMemory = config.mode === "performance" ? memory(child.pid, config, processResourceSnapshots) : null;
-    assert.ifError(spawnError);
-    const nodeExecution = lane === "node-equivalent" ? { before: requireNodeExecution(child.pid, command, arguments_) } : null;
-    let authorization;
-    if (authenticated) {
-      const credentials = config.profile === "admin-read" ? adminReadCredentials() : mutationCredentials;
-      const login = await request(port, { path: "/api/auth/login", method: "POST", body: JSON.stringify(credentials) }, agent);
-      validateFixtureHeaders("/api/auth/login", login.rawHeaders); assert.equal(login.statusCode, 200);
-      const session = JSON.parse(login.body);
-      assert.equal(session.user?.username, credentials.username); assert.equal(session.user?.role, "admin");
-      assert.ok(typeof session.access_token === "string" && session.access_token.length > 0 && typeof session.refresh_token === "string" && session.refresh_token.length > 0);
-      authorization = `Bearer ${session.access_token}`;
-    }
-    const qualificationCount = writeProfile ? concurrency : config.profile === "admin-read" ? adminReadPaths.length :
-      config.profile === "public-search" ? 1 : 3;
-    for (let index = 0; index < qualificationCount; index++) {
-      const spec = descriptor(config.profile, index, index, 0);
-      validateResponse(config.profile, spec, await request(port, spec, agent, authorization), fixedFixture.metadataContract, fixedFixture.publicResponseContract);
-    }
-    const allPathsReadyMs = milliseconds(started); let warmupRequests = 0;
-    if (config.preloadMs > 0) {
-      const warmupStarted = now();
-      // A post-warmup acquisition must actually expose the same ordinary
-      // workload volume that drives feedback.  The old fixed 48-request
-      // probe left optimized publication mixed into the measured phase for
-      // 8192-request workloads.  Keep warmup responses fully validated and
-      // separate from measured samples; this is a measurement boundary, not
-      // a runtime tier selector.
-      const preloadRequests = Math.max(config.requests, qualificationCount);
-      for (let index = 0; index < preloadRequests; index++) {
-        const spec = descriptor(config.profile, index, index % concurrency, 0);
-        validateResponse(config.profile, spec, await request(port, spec, agent, authorization), fixedFixture.metadataContract, fixedFixture.publicResponseContract); warmupRequests++;
+  return withServerPortLease(portCandidates, { reserved: reservedPorts }, async portLease => {
+    const port = portLease.port;
+    let child;
+    let agent;
+    let started;
+    let retired = false;
+    let termination = null;
+    let stdout = ""; let stderr = ""; let logOverflow = false; let spawnError;
+    const writeProfile = ["category-edit", "post-edit"].includes(config.profile);
+    const authenticated = config.profile !== "public-read" && config.profile !== "public-search";
+    const processResourceSnapshots = [];
+    try {
+      const environment = { ...process.env, VJ_ENV: "development", VJBLOG_ROOT: runtimeRoot, VJBLOG_PACKAGE_ROOT: resolve(config.sourceRoot, "vjblog"),
+        VJBLOG_PORT: String(port), VJBLOG_CORS_ORIGIN: "", VJBLOG_REQUEST_LOG: "0", VJBLOG_SQLITE_PROFILE: "rollback-full",
+        VJBLOG_SQLITE_DIAGNOSTIC: "1", VJBLOG_RATE_LIMIT_MAX_REQUESTS: String(Math.max(config.requests * 2 + 256, 100)),
+        ...(httpProfileEnabled(process.env.VJ_HTTP_PROFILE) && lane !== "node-equivalent" ? httpProfileSettings(config.requests) : {}),
+        ...(diagnosticCostPath ? { VJ_COMPONENT_COST_PROFILE_FILE: diagnosticCostPath } : {}),
+        ...(cppCodeProfilePath ? { VJ_CPP_CODE_PROFILE_FILE: cppCodeProfilePath } : {}),
+        ...(startupTracePath ? { VJ_STARTUP_TRACE_FILE: startupTracePath,
+          VJ_STARTUP_TRACE_MAX_BYTES: String(config.startupTraceMaxBytes), VJ_STARTUP_TRACE_MAX_EVENTS: "100000" } : {}),
+        ...(lane === "source" ? { VJ_RUN_USE_ADJACENT_ARTIFACT: "0" } : {}) };
+      if (!startupTracePath) delete environment.VJ_STARTUP_TRACE_FILE;
+      started = now();
+      child = spawn(command, arguments_, { cwd: childWorkingDirectory, env: environment, stdio: ["ignore", "pipe", "pipe"] });
+      child.once("error", error => { spawnError = error; });
+      for (const [stream, capture] of [[child.stdout, true], [child.stderr, false]]) stream.on("data", bytes => {
+        if (Buffer.byteLength(stdout) + Buffer.byteLength(stderr) + bytes.length > 1048576) { logOverflow = true; child.kill("SIGTERM"); return; }
+        if (capture) stdout += bytes; else stderr += bytes;
+      });
+      agent = new http.Agent({ keepAlive: true, maxSockets: concurrency });
+      const readiness = await ready(port, child, started, agent, runtimeRoot);
+      const readyMemory = config.mode === "performance" ? memory(child.pid, config, processResourceSnapshots) : null;
+      assert.ifError(spawnError);
+      const nodeExecution = lane === "node-equivalent" ? { before: requireNodeExecution(child.pid, command, arguments_) } : null;
+      let authorization;
+      if (authenticated) {
+        const credentials = config.profile === "admin-read" ? adminReadCredentials() : mutationCredentials;
+        const login = await request(port, { path: "/api/auth/login", method: "POST", body: JSON.stringify(credentials) }, agent);
+        validateFixtureHeaders("/api/auth/login", login.rawHeaders); assert.equal(login.statusCode, 200);
+        const session = JSON.parse(login.body);
+        assert.equal(session.user?.username, credentials.username); assert.equal(session.user?.role, "admin");
+        assert.ok(typeof session.access_token === "string" && session.access_token.length > 0 && typeof session.refresh_token === "string" && session.refresh_token.length > 0);
+        authorization = `Bearer ${session.access_token}`;
       }
-      const remaining = config.preloadMs - milliseconds(warmupStarted); if (remaining > 0) await pause(remaining);
-    }
-    const loadStartMemory = config.mode === "performance" ? memory(child.pid, config, processResourceSnapshots) : null;
-    const cpuStart = config.mode === "performance"
-      ? loadStartMemory.cpuTimeMs ?? readProcessCpuTimeMs(child.pid) : null;
-    const samples = []; const finalItems = writeProfile ? Array(concurrency) : null;
-    let next = 0; let failure; let firstLoadResponseMs = null;
-    const hostProcessesBefore = config.mode === "performance" ? hostProcessSnapshot([child.pid, process.pid]) : null;
-    const hostLoadBefore = config.mode === "performance" ? hostSnapshot() : null;
-    const loadStartedAtUtc = config.mode === "performance" ? new Date().toISOString() : null;
-    const loadStart = now();
-    const clientCpuStart = config.mode === "performance" ? process.cpuUsage() : null;
-    async function worker(client) {
-      const limit = writeProfile ? Math.floor(config.requests / concurrency) + (client < config.requests % concurrency ? 1 : 0) : Infinity;
-      for (let version = 1; version <= limit && !failure; version++) {
-        const index = writeProfile ? client + (version - 1) * concurrency : next++;
-        if (index >= config.requests) return;
-        const spec = descriptor(config.profile, index, client, version);
-        const requestStartedFromLoadMs = milliseconds(loadStart);
+      const qualificationCount = writeProfile ? concurrency : config.profile === "admin-read" ? adminReadPaths.length :
+        config.profile === "public-search" ? 1 : 3;
+      for (let index = 0; index < qualificationCount; index++) {
+        const spec = descriptor(config.profile, index, index, 0);
+        validateResponse(config.profile, spec, await request(port, spec, agent, authorization), fixedFixture.metadataContract, fixedFixture.publicResponseContract);
+      }
+      const allPathsReadyMs = milliseconds(started); let warmupRequests = 0;
+      if (config.preloadMs > 0) {
+        const warmupStarted = now();
+        // A post-warmup acquisition must actually expose the same ordinary
+        // workload volume that drives feedback.  The old fixed 48-request
+        // probe left optimized publication mixed into the measured phase for
+        // 8192-request workloads.  Keep warmup responses fully validated and
+        // separate from measured samples; this is a measurement boundary, not
+        // a runtime tier selector.
+        const preloadRequests = Math.max(config.requests, qualificationCount);
+        for (let index = 0; index < preloadRequests; index++) {
+          const spec = descriptor(config.profile, index, index % concurrency, 0);
+          validateResponse(config.profile, spec, await request(port, spec, agent, authorization), fixedFixture.metadataContract, fixedFixture.publicResponseContract); warmupRequests++;
+        }
+        const remaining = config.preloadMs - milliseconds(warmupStarted); if (remaining > 0) await pause(remaining);
+      }
+      const loadStartMemory = config.mode === "performance" ? memory(child.pid, config, processResourceSnapshots) : null;
+      const cpuStart = config.mode === "performance"
+        ? loadStartMemory.cpuTimeMs ?? readProcessCpuTimeMs(child.pid) : null;
+      const samples = []; const finalItems = writeProfile ? Array(concurrency) : null;
+      let next = 0; let failure; let firstLoadResponseMs = null;
+      const hostProcessesBefore = config.mode === "performance" ? hostProcessSnapshot([child.pid, process.pid]) : null;
+      const hostLoadBefore = config.mode === "performance" ? hostSnapshot() : null;
+      const loadStartedAtUtc = config.mode === "performance" ? new Date().toISOString() : null;
+      const loadStart = now();
+      const clientCpuStart = config.mode === "performance" ? process.cpuUsage() : null;
+      async function worker(client) {
+        const limit = writeProfile ? Math.floor(config.requests / concurrency) + (client < config.requests % concurrency ? 1 : 0) : Infinity;
+        for (let version = 1; version <= limit && !failure; version++) {
+          const index = writeProfile ? client + (version - 1) * concurrency : next++;
+          if (index >= config.requests) return;
+          const spec = descriptor(config.profile, index, client, version);
+          const requestStartedFromLoadMs = milliseconds(loadStart);
+          try {
+            const response = await request(port, spec, agent, authorization);
+            samples.push({ index, client, version, path: spec.path, method: spec.method, requestBody: spec.body,
+              statusCode: response.statusCode, body: response.body, rawHeaders: response.rawHeaders,
+              ...(config.mode === "performance" ? { requestStartedFromLoadMs, latencyMs: response.latencyMs } : {}) });
+            validateResponse(config.profile, spec, response, fixedFixture.metadataContract, fixedFixture.publicResponseContract);
+            firstLoadResponseMs ??= milliseconds(started, response.completedAtNs);
+            if (writeProfile) finalItems[client] = config.profile === "post-edit" ? spec.expected.persistence : spec.expected.item;
+          } catch (error) { failure = error; }
+        }
+      }
+      await Promise.all(Array.from({ length: concurrency }, (_, client) => worker(client)));
+      const loadDurationMs = milliseconds(loadStart);
+      const hostLoadAfter = config.mode === "performance" ? hostSnapshot() : null;
+      const hostProcessesAfter = config.mode === "performance" ? hostProcessSnapshot([child.pid, process.pid]) : null;
+      const loadEndedAtUtc = hostLoadAfter?.capturedAtUtc ?? null;
+      const clientCpu = config.mode === "performance" ? process.cpuUsage(clientCpuStart) : null;
+      const loadEndMemory = config.mode === "performance" ? memory(child.pid, config, processResourceSnapshots) : null;
+      const cpuEnd = config.mode === "performance"
+        ? loadEndMemory.cpuTimeMs ?? readProcessCpuTimeMs(child.pid) : null;
+      const rawPath = resolve(caseRoot, "responses.json.gz");
+      const raw = await compress(Buffer.from(`${JSON.stringify({ schema: "vj-blog-response-evidence/v1", mode: config.mode, profile: config.profile,
+        lane, round: roundNumber, concurrency, requests: config.requests, samples })}\n`));
+      await writeFile(rawPath, raw, { flag: "wx" });
+      if (nodeExecution) {
+        nodeExecution.after = requireNodeExecution(child.pid, command, arguments_);
+        assert.equal(nodeExecution.before.startTicksBefore, nodeExecution.after.startTicksBefore);
+      }
+      assert.ifError(failure); assert.equal(samples.length, config.requests); assert.ok(!logOverflow, "Application diagnostics exceeded the declared bound");
+      const beforeShutdown = databaseState(database, config.profile, finalItems);
+      if (config.profile === "post-edit") assert.equal(beforeShutdown.revisionCount, qualificationCount + warmupRequests + config.requests, "Every successful post write retains its full revision effect");
+      if (config.profile === "category-edit") validateMutationPublicRead(await request(port, { path: "/api/categories" }, agent), finalItems);
+      const preShutdownMemory = config.mode === "performance" ? memory(child.pid, config, processResourceSnapshots) : null;
+      if (config.processResourceObserver) {
+        assert.equal(processResourceSnapshots.length, 4, "Expected readiness, load-start, load-end and pre-shutdown resource samples");
+        validateProcessResourceSequence(processResourceSnapshots);
+      }
+      const shutdown = termination = await stop(child); retired = true; requireCleanShutdown(shutdown);
+      let httpSpanEvidence = null;
+      if (httpProfileEnabled(process.env.VJ_HTTP_PROFILE) && lane !== "node-equivalent") {
+        const lines = stderr.split("\n").filter(line => line.startsWith("[VJ_HTTP_PROFILE]"));
+        const bytes = Buffer.from(lines.join("\n") + "\n");
+        const path = resolve(caseRoot, "http-profile.log");
+        await writeFile(path, bytes, { flag: "wx" });
+        httpSpanEvidence = { path, sha256: sha(bytes), bytes: bytes.length };
+      }
+      const afterShutdown = databaseState(database, config.profile, finalItems); assert.deepEqual(afterShutdown, beforeShutdown, "Committed business state survives shutdown");
+      const sqlite = qualifySqliteProfile("rollback-full", stderr, config.expectedSqliteConnections);
+      let componentCostProfile = null;
+      if (diagnosticCostPath) {
+        try { const bytes = await readFile(diagnosticCostPath); componentCostProfile = { path: diagnosticCostPath, sha256: sha(bytes), bytes: bytes.length }; }
+        catch { componentCostProfile = { path: diagnosticCostPath, missing: true }; }
+      }
+      let cppCodeProfile = null;
+      if (cppCodeProfilePath) {
         try {
-          const response = await request(port, spec, agent, authorization);
-          samples.push({ index, client, version, path: spec.path, method: spec.method, requestBody: spec.body,
-            statusCode: response.statusCode, body: response.body, rawHeaders: response.rawHeaders,
-            ...(config.mode === "performance" ? { requestStartedFromLoadMs, latencyMs: response.latencyMs } : {}) });
-          validateResponse(config.profile, spec, response, fixedFixture.metadataContract, fixedFixture.publicResponseContract);
-          firstLoadResponseMs ??= milliseconds(started, response.completedAtNs);
-          if (writeProfile) finalItems[client] = config.profile === "post-edit" ? spec.expected.persistence : spec.expected.item;
-        } catch (error) { failure = error; }
+          const bytes = await readFile(cppCodeProfilePath);
+          assert.ok(bytes.length <= 16777216, "C++ code profile exceeded the 16 MiB acquisition bound");
+          cppCodeProfile = { path: cppCodeProfilePath, sha256: sha(bytes), bytes: bytes.length };
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+          cppCodeProfile = { path: cppCodeProfilePath, missing: true };
+        }
       }
-    }
-    await Promise.all(Array.from({ length: concurrency }, (_, client) => worker(client)));
-    const loadDurationMs = milliseconds(loadStart);
-    const hostLoadAfter = config.mode === "performance" ? hostSnapshot() : null;
-    const hostProcessesAfter = config.mode === "performance" ? hostProcessSnapshot([child.pid, process.pid]) : null;
-    const loadEndedAtUtc = hostLoadAfter?.capturedAtUtc ?? null;
-    const clientCpu = config.mode === "performance" ? process.cpuUsage(clientCpuStart) : null;
-    const loadEndMemory = config.mode === "performance" ? memory(child.pid, config, processResourceSnapshots) : null;
-    const cpuEnd = config.mode === "performance"
-      ? loadEndMemory.cpuTimeMs ?? readProcessCpuTimeMs(child.pid) : null;
-    const rawPath = resolve(caseRoot, "responses.json.gz");
-    const raw = await compress(Buffer.from(`${JSON.stringify({ schema: "vj-blog-response-evidence/v1", mode: config.mode, profile: config.profile,
-      lane, round: roundNumber, concurrency, requests: config.requests, samples })}\n`));
-    await writeFile(rawPath, raw, { flag: "wx" });
-    if (nodeExecution) {
-      nodeExecution.after = requireNodeExecution(child.pid, command, arguments_);
-      assert.equal(nodeExecution.before.startTicksBefore, nodeExecution.after.startTicksBefore);
-    }
-    assert.ifError(failure); assert.equal(samples.length, config.requests); assert.ok(!logOverflow, "Application diagnostics exceeded the declared bound");
-    const beforeShutdown = databaseState(database, config.profile, finalItems);
-    if (config.profile === "post-edit") assert.equal(beforeShutdown.revisionCount, qualificationCount + warmupRequests + config.requests, "Every successful post write retains its full revision effect");
-    if (config.profile === "category-edit") validateMutationPublicRead(await request(port, { path: "/api/categories" }, agent), finalItems);
-    const preShutdownMemory = config.mode === "performance" ? memory(child.pid, config, processResourceSnapshots) : null;
-    if (config.processResourceObserver) {
-      assert.equal(processResourceSnapshots.length, 4, "Expected readiness, load-start, load-end and pre-shutdown resource samples");
-      validateProcessResourceSequence(processResourceSnapshots);
-    }
-    const shutdown = termination = await stop(child); retired = true; requireCleanShutdown(shutdown);
-    let httpSpanEvidence = null;
-    if (httpProfileEnabled(process.env.VJ_HTTP_PROFILE) && lane !== "node-equivalent") {
-      const lines = stderr.split("\n").filter(line => line.startsWith("[VJ_HTTP_PROFILE]"));
-      const bytes = Buffer.from(lines.join("\n") + "\n");
-      const path = resolve(caseRoot, "http-profile.log");
-      await writeFile(path, bytes, { flag: "wx" });
-      httpSpanEvidence = { path, sha256: sha(bytes), bytes: bytes.length };
-    }
-    const afterShutdown = databaseState(database, config.profile, finalItems); assert.deepEqual(afterShutdown, beforeShutdown, "Committed business state survives shutdown");
-    const sqlite = qualifySqliteProfile("rollback-full", stderr, config.expectedSqliteConnections);
-    let componentCostProfile = null;
-    if (diagnosticCostPath) {
-      try { const bytes = await readFile(diagnosticCostPath); componentCostProfile = { path: diagnosticCostPath, sha256: sha(bytes), bytes: bytes.length }; }
-      catch { componentCostProfile = { path: diagnosticCostPath, missing: true }; }
-    }
-    let cppCodeProfile = null;
-    if (cppCodeProfilePath) {
-      try {
-        const bytes = await readFile(cppCodeProfilePath);
-        assert.ok(bytes.length <= 16777216, "C++ code profile exceeded the 16 MiB acquisition bound");
-        cppCodeProfile = { path: cppCodeProfilePath, sha256: sha(bytes), bytes: bytes.length };
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-        cppCodeProfile = { path: cppCodeProfilePath, missing: true };
+      const databaseArchive = JSON.parse(execFileSync("python3", ["-B", resolve(config.evidenceRepositoryRoot, "scripts/maintenance/archive_owned_database.py"),
+        "--repository", config.evidenceRepositoryRoot, "--owned-root", workRoot, "--database", database, "--output", resolve(caseRoot, "database.db.gz"),
+        "--expected-sha256", sha(await readFile(database))], { encoding: "utf8", timeout: 60000 }));
+      let startupTrace = null;
+      if (startupTracePath) {
+        try {
+          const traceBytes = await readFile(startupTracePath);
+          startupTrace = { path: startupTracePath, sha256: sha(traceBytes), bytes: traceBytes.length };
+        } catch { startupTrace = { path: startupTracePath, missing: true }; }
       }
+      const cpu = summarizeProcessCpu(cpuStart, cpuEnd, loadDurationMs);
+      const sorted = samples.map(s => s.latencyMs).sort((a, b) => a - b);
+      const databaseAsyncProfile = parseDatabaseAsyncProfile(stderr);
+      const result = { schema: "vj-blog-server-round/v2", mode: config.mode, profile: config.profile, phase: config.phase,
+        runtime: lane === "node-equivalent" ? "node-vjblog-equivalent" : `vjblog-api-${lane}`, lane, round: roundNumber, concurrency,
+        invocation: { command, arguments: arguments_ }, childPid: child.pid, nodeExecution, nodeDatabaseImplementation: lane === "node-equivalent" ? "native-async-pool" : null,
+        requests: config.requests, validatedResponseBodies: samples.length, validatedResponseHeaders: samples.length, equivalenceValidated: true,
+        readiness: { response: { statusCode: readiness.response.statusCode, body: readiness.response.body, rawHeaders: readiness.response.rawHeaders }, attempts: readiness.attempts },
+        warmupRequests, promotionPreloadMs: config.preloadMs, childPid: child.pid, port, shutdown, sqlite,
+        fixture: { manifestSha256: sha(await readFile(config.fixtureManifest)), metadataContract: fixedFixture.metadataContract, publicResponseContract: fixedFixture.publicResponseContract, sourceSeedSha256: fixedFixture.seed.sha256, seedSha256, databaseArchive, beforeShutdown, afterShutdown },
+        ...(parseHttpProfile(stderr) ? { httpTransportProfile: parseHttpProfile(stderr) } : {}),
+        ...(httpSpanEvidence ? { httpSpanEvidence } : {}),
+        ...(databaseAsyncProfile ? { databaseAsyncProfile } : {}),
+        ...(componentCostProfile ? { componentCostProfile } : {}),
+        ...(cppCodeProfile ? { cppCodeProfile } : {}),
+        ...(startupTrace ? { startupTrace } : {}),
+        ...(config.processResourceObserver ? { processResources: {
+          schema: "darwin-task-info/v1", observer: config.processResourceObserver,
+          observerSha256: config.processResourceObserverSha256, processId: child.pid,
+          snapshots: processResourceSnapshots.map(snapshot => snapshot.raw),
+        } } : {}),
+        responseEvidence: { path: rawPath, sha256: sha(raw), codec: "gzip-json", records: samples.length },
+        metrics: config.mode !== "performance" ? null : { timeToApplicationReadyMs: readiness.applicationReadyMs, timeToFirstValidResponseMs: readiness.firstValidMs,
+          timeToAllPathsReadyMs: allPathsReadyMs, timeToFirstLoadResponseMs: firstLoadResponseMs, readinessRssBytes: readyMemory.rssBytes,
+          loadStartRssBytes: loadStartMemory.rssBytes, rssEndBytes: loadEndMemory.rssBytes, peakRssBytesThroughLoad: loadEndMemory.peakRssBytes,
+          peakRssBytesBeforeShutdown: preShutdownMemory.peakRssBytes, loadDurationMs,
+          clientCpuMs: (clientCpu.user + clientCpu.system) / 1000, clientCpuUtilizationPercent: (clientCpu.user + clientCpu.system) / 1000 / loadDurationMs * 100,
+          hostTelemetry: { scope: "host-wide CPU/load and bounded top-256 ps process snapshots plus exact VJ/collector PIDs bracketing the validated measured-request phase; process CPU deltas use per-PID cumulative ps time; not a thermal sensor and command arguments are not collected",
+            measuredPhaseStartUtc: loadStartedAtUtc, measuredPhaseEndUtc: loadEndedAtUtc,
+            start: hostLoadBefore, end: hostLoadAfter, delta: hostDelta(hostLoadBefore, hostLoadAfter),
+            processStart: hostProcessesBefore, processEnd: hostProcessesAfter,
+            processCpuDelta: compareHostProcessSnapshots(hostProcessesBefore, hostProcessesAfter) },
+          cpuObservations: { startProcessMs: cpuStart, endProcessMs: cpuEnd }, cpuProcessTimeMs: cpu.processTimeMs,
+          cpuMsPerValidatedResponse: cpu.processTimeMs === null ? null : cpu.processTimeMs / samples.length,
+          throughputRequestsPerSecond: samples.length * 1000 / loadDurationMs,
+          latencyMs: Object.fromEntries([["p50", .5], ["p95", .95], ["p99", .99], ["max", 1]].map(([name, p]) => [name, sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]])) } };
+      await persist(resolve(caseRoot, "result.json"), result);
+      await persist(resolve(caseRoot, "diagnostics.json"), { stdout, stderr });
+      return result;
+    } catch (error) {
+      const shutdown = termination ?? (retired || !child ? null : await stop(child)); retired = true;
+      await persist(resolve(caseRoot, "failure.json"), { message: error.message, port, shutdown, stdout, stderr, logOverflow });
+      throw error;
+    } finally {
+      try { if (child && !retired) await stop(child); }
+      finally { agent?.destroy(); }
     }
-    const databaseArchive = JSON.parse(execFileSync("python3", ["-B", resolve(config.evidenceRepositoryRoot, "scripts/maintenance/archive_owned_database.py"),
-      "--repository", config.evidenceRepositoryRoot, "--owned-root", workRoot, "--database", database, "--output", resolve(caseRoot, "database.db.gz"),
-      "--expected-sha256", sha(await readFile(database))], { encoding: "utf8", timeout: 60000 }));
-    let startupTrace = null;
-    if (startupTracePath) {
-      try {
-        const traceBytes = await readFile(startupTracePath);
-        startupTrace = { path: startupTracePath, sha256: sha(traceBytes), bytes: traceBytes.length };
-      } catch { startupTrace = { path: startupTracePath, missing: true }; }
-    }
-    const cpu = summarizeProcessCpu(cpuStart, cpuEnd, loadDurationMs);
-    const sorted = samples.map(s => s.latencyMs).sort((a, b) => a - b);
-    const databaseAsyncProfile = parseDatabaseAsyncProfile(stderr);
-    const result = { schema: "vj-blog-server-round/v2", mode: config.mode, profile: config.profile, phase: config.phase,
-      runtime: lane === "node-equivalent" ? "node-vjblog-equivalent" : `vjblog-api-${lane}`, lane, round: roundNumber, concurrency,
-      invocation: { command, arguments: arguments_ }, childPid: child.pid, nodeExecution, nodeDatabaseImplementation: lane === "node-equivalent" ? "native-async-pool" : null,
-      requests: config.requests, validatedResponseBodies: samples.length, validatedResponseHeaders: samples.length, equivalenceValidated: true,
-      readiness: { response: { statusCode: readiness.response.statusCode, body: readiness.response.body, rawHeaders: readiness.response.rawHeaders }, attempts: readiness.attempts },
-      warmupRequests, promotionPreloadMs: config.preloadMs, childPid: child.pid, port, shutdown, sqlite,
-      fixture: { manifestSha256: sha(await readFile(config.fixtureManifest)), metadataContract: fixedFixture.metadataContract, publicResponseContract: fixedFixture.publicResponseContract, sourceSeedSha256: fixedFixture.seed.sha256, seedSha256, databaseArchive, beforeShutdown, afterShutdown },
-      ...(parseHttpProfile(stderr) ? { httpTransportProfile: parseHttpProfile(stderr) } : {}),
-      ...(httpSpanEvidence ? { httpSpanEvidence } : {}),
-      ...(databaseAsyncProfile ? { databaseAsyncProfile } : {}),
-      ...(componentCostProfile ? { componentCostProfile } : {}),
-      ...(cppCodeProfile ? { cppCodeProfile } : {}),
-      ...(startupTrace ? { startupTrace } : {}),
-      ...(config.processResourceObserver ? { processResources: {
-        schema: "darwin-task-info/v1", observer: config.processResourceObserver,
-        observerSha256: config.processResourceObserverSha256, processId: child.pid,
-        snapshots: processResourceSnapshots.map(snapshot => snapshot.raw),
-      } } : {}),
-      responseEvidence: { path: rawPath, sha256: sha(raw), codec: "gzip-json", records: samples.length },
-      metrics: config.mode !== "performance" ? null : { timeToApplicationReadyMs: readiness.applicationReadyMs, timeToFirstValidResponseMs: readiness.firstValidMs,
-        timeToAllPathsReadyMs: allPathsReadyMs, timeToFirstLoadResponseMs: firstLoadResponseMs, readinessRssBytes: readyMemory.rssBytes,
-        loadStartRssBytes: loadStartMemory.rssBytes, rssEndBytes: loadEndMemory.rssBytes, peakRssBytesThroughLoad: loadEndMemory.peakRssBytes,
-        peakRssBytesBeforeShutdown: preShutdownMemory.peakRssBytes, loadDurationMs,
-        clientCpuMs: (clientCpu.user + clientCpu.system) / 1000, clientCpuUtilizationPercent: (clientCpu.user + clientCpu.system) / 1000 / loadDurationMs * 100,
-        hostTelemetry: { scope: "host-wide CPU/load and bounded top-256 ps process snapshots plus exact VJ/collector PIDs bracketing the validated measured-request phase; process CPU deltas use per-PID cumulative ps time; not a thermal sensor and command arguments are not collected",
-          measuredPhaseStartUtc: loadStartedAtUtc, measuredPhaseEndUtc: loadEndedAtUtc,
-          start: hostLoadBefore, end: hostLoadAfter, delta: hostDelta(hostLoadBefore, hostLoadAfter),
-          processStart: hostProcessesBefore, processEnd: hostProcessesAfter,
-          processCpuDelta: compareHostProcessSnapshots(hostProcessesBefore, hostProcessesAfter) },
-        cpuObservations: { startProcessMs: cpuStart, endProcessMs: cpuEnd }, cpuProcessTimeMs: cpu.processTimeMs,
-        cpuMsPerValidatedResponse: cpu.processTimeMs === null ? null : cpu.processTimeMs / samples.length,
-        throughputRequestsPerSecond: samples.length * 1000 / loadDurationMs,
-        latencyMs: Object.fromEntries([["p50", .5], ["p95", .95], ["p99", .99], ["max", 1]].map(([name, p]) => [name, sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]])) } };
-    await persist(resolve(caseRoot, "result.json"), result);
-    await persist(resolve(caseRoot, "diagnostics.json"), { stdout, stderr });
-    return result;
-  } catch (error) {
-    const shutdown = termination ?? (retired ? null : await stop(child)); retired = true;
-    await persist(resolve(caseRoot, "failure.json"), { message: error.message, port, shutdown, stdout, stderr, logOverflow });
-    throw error;
-  } finally { if (!retired) await stop(child); agent.destroy(); }
+  });
 }
 
 export async function main(environment = process.env) {
@@ -636,7 +647,8 @@ export async function main(environment = process.env) {
     assert.ok(producerHeaderBytes >= 8 && producerHeader.subarray(0, 4).equals(Buffer.from([0xcf, 0xfa, 0xed, 0xfe])), "Native VJ Mach-O identity is required");
     assert.equal(producerHeader.readUInt32LE(4), collectorExecution.elfIdentity.machine, "VJ and Node must execute on the same native architecture");
   }
-  const networkPortPlan = nativeServerPortPlan(config.rounds * config.concurrencies.length * config.lanes.length);
+  const networkPortPlan = { ...nativeServerPortPlan(config.rounds * config.concurrencies.length * config.lanes.length),
+    leasePolicy: "cross-process exclusive lease; unique port per acquisition round" };
   execFileSync("lsof", ["-v"], { stdio: "pipe" });
   await mkdir(config.parent, { recursive: true }); await mkdir(dirname(config.output), { recursive: true });
   const workRoot = await mkdtemp(resolve(config.parent, `blog-${config.profile}-`));
@@ -658,10 +670,10 @@ export async function main(environment = process.env) {
       { cwd: childWorkingDirectory, env: fixtureEnvironment, stdio: "pipe", timeout: 120000 });
     artifacts[lane] = packageIdentity(path, lane);
   }
-  const results = []; let sequence = 0;
+  const results = []; const reservedPorts = new Set();
   for (const concurrency of config.concurrencies) for (let roundNumber = 1; roundNumber <= config.rounds; roundNumber++) {
     for (const lane of roundNumber % 2 ? config.lanes : config.lanes.toReversed()) {
-      results.push(await round(config, workRoot, seed, fixedFixture, artifacts, lane, roundNumber, concurrency, networkPortPlan.ports[sequence++]));
+      results.push(await round(config, workRoot, seed, fixedFixture, artifacts, lane, roundNumber, concurrency, networkPortPlan.ports, reservedPorts));
     }
   }
   const report = { schema: "vjblog-api-baseline/v2", repoRoot, collectorPid: process.pid, collectorExecution, nodeVersion: process.version,
