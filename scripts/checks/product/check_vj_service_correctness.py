@@ -53,11 +53,12 @@ CANONICAL_RESPONSE_PROJECTIONS: dict[tuple[str, str, str], JSON] = {}
 
 
 def expected_service_response_counts(diagnostic_tiers: bool) -> dict[str, int]:
-    """Response populations for the ordinary Express and Blog API workloads."""
+    """Response populations for isolated service workload selectors."""
     hot_requests = 32 if diagnostic_tiers else 0
     return {
         "expressValidatedResponses": 8 + hot_requests,
         "blogValidatedResponses": 107 + hot_requests,
+        "blogPublicReadValidatedResponses": 3 * (1 + hot_requests),
     }
 
 
@@ -334,7 +335,7 @@ def validate_package_root(path: Path, selected_workloads: list[str] | None = Non
     required = ["vj.json"]
     if "express" in workloads:
         required.append("benchmarks/http/vjExpressBenchmarkServer.vj")
-    if "blog" in workloads or "blog-cancellation" in workloads:
+    if "blog" in workloads or "blog-cancellation" in workloads or "blog-public-read" in workloads:
         blog_root = resolve_blog_package_root(root)
         prefix = "vjblog/" if blog_root != root else ""
         required.extend(prefix + name for name in ("migrate.vj", "api.vj"))
@@ -2052,14 +2053,18 @@ def compare_cross_lane_responses(directory: Path, lanes: list[str],
 
 def response_comparison_workloads(selected_workloads: list[str]) -> tuple[str, ...]:
     """Map service selectors to the directories that own request receipts."""
-    workload_roots = {"express": "express", "blog": "blog/api"}
-    return tuple(workload_roots[name] for name in ("express", "blog") if name in selected_workloads)
+    workload_roots = {"express": "express", "blog": "blog/api",
+                      "blog-public-read": "blog-public-read/api"}
+    return tuple(workload_roots[name] for name in ("express", "blog", "blog-public-read")
+                 if name in selected_workloads)
 
 
 def program_names_for_workloads(selected_workloads: list[str]) -> set[str]:
     names = {"express"} if "express" in selected_workloads else set()
     if "blog" in selected_workloads:
         names.update(("migration", "api", "worker"))
+    if "blog-public-read" in selected_workloads:
+        names.update(("migration", "api"))
     if "blog-cancellation" in selected_workloads:
         names.update(("migration", "api"))
     return names
@@ -2277,6 +2282,88 @@ def blog_contract(binary: Path, programs: dict[str, Path], directory: Path, lane
             gc_stress=gc_stress,
             function_timing=function_timing,
         )
+
+
+def blog_public_read_contract(binary: Path, programs: dict[str, Path], directory: Path, lane: str, *,
+                              diagnostic_tiers: bool = False, coordinated_tiers: bool = False,
+                              baseline_tier_only: bool = False, mid_tier_only: bool = False,
+                              gc_stress: bool | None = None,
+                              function_timing: bool = False) -> int:
+    """Validate only the frozen public-read routes in a private Blog runtime."""
+    with tempfile.TemporaryDirectory(prefix="vj-blog-public-read-") as temporary:
+        root = Path(temporary)
+        runtime = root / "runtime"
+        runtime.mkdir()
+        env_file = root / "shared.env"
+        port = leased_port("VJBLOG_PORT")
+        env = {"VJ_ARTIFACT_ROOT": str(binary.parent.parent), "VJ_ENV": "development",
+               "VJBLOG_ROOT": str(runtime), "VJBLOG_PACKAGE_ROOT": str(BLOG_PACKAGE_ROOT),
+               "VJBLOG_PORT": str(port), "VJBLOG_JWT_ALLOW_EPHEMERAL": "1",
+               "VJBLOG_ADMIN_USERNAME": "admin", "VJBLOG_ADMIN_PASSWORD": "admin",
+               "VJBLOG_RATE_LIMIT_MAX_REQUESTS": "256"}
+        env_file.write_text("\n".join(f"{key}={value}" for key, value in env.items()
+                                      if key != "VJ_ARTIFACT_ROOT") + "\n", encoding="utf-8")
+        process_env = blog_process_environment(env, PACKAGE_ROOT)
+        with Process(directory / "migration", [str(binary), "run", str(programs["migration"])], process_env,
+                     diagnostic_tiers=diagnostic_tiers, function_timing=function_timing,
+                     env_file=env_file) as migration:
+            migration.finish(120)
+
+        database = runtime / "data/vjblog.db"
+        require(rows(database, "PRAGMA integrity_check") == [("ok",)],
+                "public-read fixture migration database is corrupt")
+        require(rows(database, "SELECT slug,status FROM posts ORDER BY id") ==
+                [("hello-vjblog", "published"), ("scheduled-example", "scheduled")],
+                "public-read fixture seeds differ")
+        normalize_blog_seed_timestamps(database)
+
+        def database_snapshot() -> list[str]:
+            with closing(sqlite3.connect(database, timeout=5)) as connection:
+                return list(connection.iterdump())
+
+        before_requests = database_snapshot()
+        with Process(directory / "api", [str(binary), "run", str(programs["api"])], process_env,
+                     diagnostic_tiers=diagnostic_tiers, coordinated_tiers=coordinated_tiers,
+                     baseline_tier_only=baseline_tier_only, mid_tier_only=mid_tier_only,
+                     gc_stress=gc_stress, function_timing=function_timing,
+                     env_file=env_file) as api:
+            client = Client(api, port, blog=True, lane=lane, workload="blog-public-read/api")
+            healthy = lambda value: value["status"] == "ok" and \
+                value["database"]["schema_ready"] is True and \
+                value["database"]["url"] == "sqlite:" + str(database) and \
+                value["app"]["root_dir"] == str(runtime)
+            client.ready(healthy)
+            cycles = 33 if diagnostic_tiers else 1
+            for _ in range(cycles):
+                client.expect("GET", "/health", 200, healthy)
+                client.expect("GET", "/api/posts", 200,
+                              lambda value: value["total_items"] == "1" and
+                              [post["slug"] for post in value["items"]] == ["hello-vjblog"])
+                client.expect("GET", "/api/metadata", 200,
+                              lambda value: "site_title" in value and
+                              "site_description" in value)
+            count = len(client.responses)
+
+        after_requests = database_snapshot()
+        require(before_requests == after_requests,
+                "public-read HTTP workload changed the isolated database")
+        require(rows(database, "PRAGMA integrity_check") == [("ok",)],
+                "public-read fixture database failed after API shutdown")
+        state_summary = database_state_summary(database)
+        require(state_summary["integrity"] == "ok", "public-read database integrity summary failed")
+        write_json(directory / "database.json", state_summary)
+        write_json(directory / "public-read.json", {
+            "schema": "vjblog.public-read-correctness.v1",
+            "status": "passed",
+            "lane": lane,
+            "routes": ["/health", "/api/posts", "/api/metadata"],
+            "cycles": cycles,
+            "validatedResponses": count,
+            "databaseUnchangedByRequests": True,
+        })
+        for name in ("migration", "api"):
+            verify_lane_trace(directory / name, lane, diagnostic_tiers=diagnostic_tiers)
+        return count
 
 
 def blog_http_cancellation_contract(binary: Path, programs: dict[str, Path], directory: Path, lane: str, *,
@@ -2876,7 +2963,8 @@ def main() -> int:
                         help="reuse a fully verified current core byte capsule; retains acquisition source overlays")
     parser.add_argument("--lanes", nargs="+", choices=["source", "program", "aot"], default=["source", "program", "aot"])
     parser.add_argument("--workloads", nargs="+",
-                        choices=["express", "blog", "blog-cancellation"], default=["express", "blog"],
+                        choices=["express", "blog", "blog-public-read", "blog-cancellation"],
+                        default=["express", "blog"],
                         help="run selected isolated service workloads independently")
     parser.add_argument("--diagnostic-tiers", action="store_true",
                         help="retain actual service execution counters; excluded from performance acceptance")
@@ -2897,6 +2985,8 @@ def main() -> int:
     args = parser.parse_args()
     require(len(set(args.lanes)) == len(args.lanes), "execution lanes must be unique")
     require(len(set(args.workloads)) == len(args.workloads), "service workloads must be unique")
+    require(not {"blog", "blog-public-read"} <= set(args.workloads),
+            "run the full Blog and public-read modules in separate acquisitions")
     global PACKAGE_ROOT, BLOG_PACKAGE_ROOT, BLOG_APPLICATION_CONTRACT
     PACKAGE_ROOT = validate_package_root(args.package_root, args.workloads)
     BLOG_PACKAGE_ROOT = resolve_blog_package_root(PACKAGE_ROOT)
@@ -2958,6 +3048,15 @@ def main() -> int:
                     mid_tier_only=args.mid_tier_only,
                     gc_stress=args.gc_stress,
                     function_timing=args.function_timing)
+            if "blog-public-read" in args.workloads:
+                lane_result["blogPublicReadValidatedResponses"] = blog_public_read_contract(
+                    binary, selected, directory / lane / "blog-public-read", lane,
+                    diagnostic_tiers=args.diagnostic_tiers,
+                    coordinated_tiers=args.coordinated_tiers,
+                    baseline_tier_only=args.baseline_tier_only,
+                    mid_tier_only=args.mid_tier_only,
+                    gc_stress=args.gc_stress,
+                    function_timing=args.function_timing)
             if "blog-cancellation" in args.workloads:
                 lane_result["blogCancellationValidatedResponses"] = blog_http_cancellation_contract(
                     binary, selected, directory / lane / "blog-cancellation", lane,
@@ -2971,6 +3070,8 @@ def main() -> int:
                 entry_names = (["express"] if "express" in args.workloads else [])
                 if "blog" in args.workloads:
                     entry_names.extend(("blog/migration", "blog/api", "blog/worker"))
+                if "blog-public-read" in args.workloads:
+                    entry_names.extend(("blog-public-read/migration", "blog-public-read/api"))
                 if "blog-cancellation" in args.workloads:
                     entry_names.extend(("blog-cancellation/migration", "blog-cancellation/api"))
                 entries = {name: directory / lane / name / "tier-observations.json"
@@ -2987,9 +3088,10 @@ def main() -> int:
             report["lanes"][lane] = lane_result
             write_json(directory / "acceptance.json", report)
         if len(args.lanes) > 1:
-            if "blog" in args.workloads:
+            if "blog" in args.workloads or "blog-public-read" in args.workloads:
+                blog_directory = "blog" if "blog" in args.workloads else "blog-public-read"
                 database_summaries = {
-                    lane: strict_json((directory / lane / "blog" / "database.json").read_bytes())
+                    lane: strict_json((directory / lane / blog_directory / "database.json").read_bytes())
                     for lane in args.lanes
                 }
                 cross_lane_state = compare_database_state_summaries(database_summaries)
