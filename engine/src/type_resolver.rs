@@ -1759,6 +1759,40 @@ mod tests {
     }
 
     #[test]
+    fn body_analysis_allows_optional_null_presence_checks_without_payload_equality() {
+        let tree = TempTree::new();
+        let entry = tree.write(
+            "main.vj",
+            "func isMissing(value: [[int]]?) -> bool { return value == null; }\nfunc isPresent(value: [[int]]?) -> bool { return null != value; }\nfunc compare(left: [[int]]?, right: [[int]]?) -> bool { return left == right; }\n",
+        );
+        let graph = tree.graph(&entry);
+        let mut analysis = crate::module_analysis::analyze_modules(
+            &graph,
+            &crate::semantic::PreludeSymbols::default(),
+        )
+        .unwrap();
+        let Err(diagnostics) = crate::body_analysis::analyze_bodies(&graph, &mut analysis) else {
+            panic!("equality between optional dynamic-array values was accepted");
+        };
+        assert!(diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == SemanticDiagnosticCode::TypeMismatch
+                && diagnostic.message.contains("equality is not defined")
+        }));
+
+        let presence_entry = tree.write(
+            "presence.vj",
+            "func isMissing(value: [[int]]?) -> bool { return value == null; }\nfunc isPresent(value: [[int]]?) -> bool { return null != value; }\n",
+        );
+        let presence_graph = tree.graph(&presence_entry);
+        let mut presence_analysis = crate::module_analysis::analyze_modules(
+            &presence_graph,
+            &crate::semantic::PreludeSymbols::default(),
+        )
+        .unwrap();
+        crate::body_analysis::analyze_bodies(&presence_graph, &mut presence_analysis).unwrap();
+    }
+
+    #[test]
     fn body_analysis_rejects_dynamic_indexing_without_a_runtime_rule() {
         let tree = TempTree::new();
         let entry = tree.write(

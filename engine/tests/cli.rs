@@ -1343,6 +1343,56 @@ func main() -> int {
 }
 
 #[test]
+#[cfg(feature = "solution-native-baseline")]
+fn native_baseline_rejects_real_http_router_route_handler_before_host_effects() {
+    let package = TemporaryPackage::new("");
+    let effect_path = package.0.join("route-pre-effect-marker");
+    let source = format!(
+        r#"
+import fs from "std.fs"
+import {{ Request, Response, ServerConfig }} from "std.http"
+import {{ PathParameter, Route }} from "std.httpRouter"
+import httpRouter from "std.httpRouter"
+
+async func routeHandler(request: Request, _parameters: [PathParameter]) -> Response {{
+    return Response {{ status: 200, headers: [], body: "ok", filePath: "", removeFileAfterOpen: false }}
+}}
+
+func main() -> int {{
+    fs.createDirectory("{}")
+    let routes: [Route] = [Route {{
+        method: "GET",
+        pattern: "/health",
+        handler: routeHandler,
+    }}]
+    let serveTask = httpRouter.serve(
+        ServerConfig {{ host: "127.0.0.1", port: 0, maxRequestBodyBytes: 1024 }},
+        routes,
+    )
+    return 0
+}}
+"#,
+        effect_path.display()
+    );
+    fs::write(package.entry(), source).unwrap();
+
+    let result = run_package(&package).output().unwrap();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains(
+            "native baseline rejects function-valued nominal struct fields before execution"
+        ),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        !effect_path.exists(),
+        "filesystem host effect ran before Route handler rejection"
+    );
+}
+
+#[test]
 fn ordinary_run_serves_an_http_request_through_the_vj_handler() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();

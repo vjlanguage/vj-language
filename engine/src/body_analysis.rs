@@ -1587,6 +1587,17 @@ impl FunctionBodyChecker<'_> {
         left: &Expr,
         right: &Expr,
     ) -> Option<TypeId> {
+        if matches!(operator, "==" | "!=") && matches!(&left.kind, ExprKind::Null) {
+            let right_type = self.expression(right, None)?;
+            if matches!(self.types.get(right_type), Ok(TypeKind::Optional(_))) {
+                return self.builtin(BuiltinType::Bool, expression.span.start);
+            }
+            self.mismatch(
+                expression.span.start,
+                "null equality requires an optional value",
+            );
+            return None;
+        }
         let left_type = self.expression(left, None)?;
         let left_kind = self.types.get(left_type).ok()?.clone();
         let right_expected = if operator == "??" {
@@ -1613,6 +1624,11 @@ impl FunctionBodyChecker<'_> {
             return self.builtin(BuiltinType::Bool, expression.span.start);
         }
         if matches!(operator, "==" | "!=") {
+            if matches!(&right.kind, ExprKind::Null)
+                && matches!(self.types.get(left_type), Ok(TypeKind::Optional(_)))
+            {
+                return self.builtin(BuiltinType::Bool, expression.span.start);
+            }
             match is_equality_comparable(left_type, self.definitions, self.types) {
                 Ok(true) => {}
                 Ok(false) => {

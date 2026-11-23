@@ -8,9 +8,21 @@
 
 use crate::execution::RuntimeValue;
 use crate::native_abi::{VJ_VALUE_HEAP_HANDLE, VjValue};
+use bytes::Bytes;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+
+pub(crate) const MAX_NATIVE_INT_ARRAY_LENGTH: usize = 4096;
+const MAX_NATIVE_ARRAYS_PER_SESSION: usize = 65_536;
+const MAX_NATIVE_ARRAY_ELEMENTS_PER_SESSION: usize = 262_144;
+const MAX_NATIVE_BYTES_PER_SESSION: usize = 65_536;
+const MAX_NATIVE_BYTE_PAYLOADS_PER_SESSION: usize = 67_108_864;
+pub(crate) const MAX_NATIVE_STRUCT_FIELDS: usize = 64;
+const MAX_NATIVE_STRUCTS_PER_SESSION: usize = 65_536;
+const MAX_NATIVE_STRUCT_FIELDS_PER_SESSION: usize = 262_144;
+const MAX_NATIVE_ENUMS_PER_SESSION: usize = 65_536;
+const MAX_NATIVE_ENUM_PAYLOADS_PER_SESSION: usize = 262_144;
 
 static NEXT_NATIVE_VALUE_ARENA: AtomicU32 = AtomicU32::new(1);
 
@@ -21,12 +33,29 @@ pub(crate) enum NativeValueError {
     InvalidTag,
     ForeignArena,
     StaleOrInvalidHandle,
+    CapacityExceeded,
+    InvalidValue,
+    InvalidIndex,
 }
 
 struct Slot {
     generation: u32,
     value: Option<RuntimeValue>,
     retired: bool,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum NominalStructFieldKey {
+    Integer(i64),
+    Boolean(bool),
+    String(Arc<str>),
+    Function(crate::semantic::DeclarationId),
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct NominalStructKey {
+    declaration: crate::semantic::DeclarationId,
+    fields: Vec<(String, NominalStructFieldKey)>,
 }
 
 /// Owns dynamic Rust values referenced by one native execution session.
@@ -40,6 +69,15 @@ pub(crate) struct NativeValueStore {
     free: Vec<u32>,
     live: usize,
     interned_strings: HashMap<Arc<str>, VjValue>,
+    nominal_structs: HashMap<NominalStructKey, VjValue>,
+    array_count: usize,
+    array_element_count: usize,
+    byte_payload_count: usize,
+    byte_payload_bytes: usize,
+    struct_count: usize,
+    struct_field_count: usize,
+    enum_count: usize,
+    enum_payload_count: usize,
 }
 
 impl NativeValueStore {
@@ -55,6 +93,15 @@ impl NativeValueStore {
             free: Vec::new(),
             live: 0,
             interned_strings: HashMap::new(),
+            nominal_structs: HashMap::new(),
+            array_count: 0,
+            array_element_count: 0,
+            byte_payload_count: 0,
+            byte_payload_bytes: 0,
+            struct_count: 0,
+            struct_field_count: 0,
+            enum_count: 0,
+            enum_payload_count: 0,
         })
     }
 
@@ -116,6 +163,282 @@ impl NativeValueStore {
         Ok(self.handle(slot_id, 0))
     }
 
+    /// Store an immutable array of supported scalar/nominal/callable values behind an
+    /// owner-local heap handle. Arrays are retained until the execution owner
+    /// is dropped; cumulative limits bound that session lifetime because
+    /// native-value sweeping is not enabled.
+    pub(crate) fn insert_array(
+        &mut self,
+        values: Vec<RuntimeValue>,
+    ) -> Result<VjValue, NativeValueError> {
+        if values.len() > MAX_NATIVE_INT_ARRAY_LENGTH
+            || self.array_count >= MAX_NATIVE_ARRAYS_PER_SESSION
+            || self
+                .array_element_count
+                .checked_add(values.len())
+                .is_none_or(|total| total > MAX_NATIVE_ARRAY_ELEMENTS_PER_SESSION)
+        {
+            return Err(NativeValueError::CapacityExceeded);
+        }
+        if values.iter().any(|value| match value {
+            RuntimeValue::Null
+            | RuntimeValue::Boolean(_)
+            | RuntimeValue::Integer(_)
+            | RuntimeValue::Float(_)
+            | RuntimeValue::String(_)
+            | RuntimeValue::Bytes(_)
+            | RuntimeValue::Array(_)
+            | RuntimeValue::Enum { .. }
+            | RuntimeValue::Function(_) => false,
+            RuntimeValue::Struct { type_arguments, .. } => !type_arguments.is_empty(),
+            _ => true,
+        }) {
+            return Err(NativeValueError::InvalidValue);
+        }
+        let element_count = values.len();
+        let handle = self.insert(RuntimeValue::Array(Arc::new(values)))?;
+        self.array_count += 1;
+        self.array_element_count += element_count;
+        Ok(handle)
+    }
+
+    pub(crate) fn insert_int_array(
+        &mut self,
+        values: Vec<i64>,
+    ) -> Result<VjValue, NativeValueError> {
+        self.insert_array(values.into_iter().map(RuntimeValue::Integer).collect())
+    }
+
+    /// Store a bounded immutable Bytes payload behind an owner-local handle.
+    /// Byte payloads are retained until execution-state drop, so both object
+    /// count and cumulative payload bytes have session limits.
+    pub(crate) fn insert_bytes(&mut self, value: Bytes) -> Result<VjValue, NativeValueError> {
+        if self.byte_payload_count >= MAX_NATIVE_BYTES_PER_SESSION
+            || self
+                .byte_payload_bytes
+                .checked_add(value.len())
+                .is_none_or(|total| total > MAX_NATIVE_BYTE_PAYLOADS_PER_SESSION)
+        {
+            return Err(NativeValueError::CapacityExceeded);
+        }
+        let byte_count = value.len();
+        let handle = self.insert(RuntimeValue::Bytes(value))?;
+        self.byte_payload_count += 1;
+        self.byte_payload_bytes += byte_count;
+        Ok(handle)
+    }
+
+    /// Store one checked enum value in its execution owner's handle arena.
+    /// Payload values are immutable and bounded for the lifetime of the owner;
+    /// a foreign or stale handle can never be interpreted as a Rust enum.
+    pub(crate) fn insert_enum(
+        &mut self,
+        declaration: crate::semantic::DeclarationId,
+        variant: usize,
+        payload: Vec<RuntimeValue>,
+    ) -> Result<VjValue, NativeValueError> {
+        if payload.len() > MAX_NATIVE_STRUCT_FIELDS
+            || self.enum_count >= MAX_NATIVE_ENUMS_PER_SESSION
+            || self
+                .enum_payload_count
+                .checked_add(payload.len())
+                .is_none_or(|total| total > MAX_NATIVE_ENUM_PAYLOADS_PER_SESSION)
+        {
+            return Err(NativeValueError::CapacityExceeded);
+        }
+        if payload.iter().any(|value| {
+            !matches!(
+                value,
+                RuntimeValue::Null
+                    | RuntimeValue::Boolean(_)
+                    | RuntimeValue::Integer(_)
+                    | RuntimeValue::Float(_)
+                    | RuntimeValue::String(_)
+                    | RuntimeValue::Bytes(_)
+                    | RuntimeValue::Array(_)
+                    | RuntimeValue::Object(_)
+                    | RuntimeValue::Struct { .. }
+                    | RuntimeValue::Enum { .. }
+                    | RuntimeValue::Function(_)
+                    | RuntimeValue::Closure(_)
+                    | RuntimeValue::Task(_)
+            )
+        }) {
+            return Err(NativeValueError::InvalidValue);
+        }
+        let payload_count = payload.len();
+        let handle = self.insert(RuntimeValue::Enum {
+            declaration,
+            variant,
+            payload: Arc::from(payload),
+        })?;
+        self.enum_count += 1;
+        self.enum_payload_count += payload_count;
+        Ok(handle)
+    }
+
+    pub(crate) fn insert_nominal_struct_array(
+        &mut self,
+        declaration: crate::semantic::DeclarationId,
+        values: Vec<RuntimeValue>,
+    ) -> Result<VjValue, NativeValueError> {
+        if values.iter().any(|value| {
+            !matches!(
+                value,
+                RuntimeValue::Struct {
+                    declaration: actual,
+                    type_arguments,
+                    ..
+                } if *actual == declaration && type_arguments.is_empty()
+            )
+        }) {
+            return Err(NativeValueError::InvalidValue);
+        }
+        self.insert_array(values)
+    }
+
+    pub(crate) fn append_array_value(
+        &mut self,
+        handle: VjValue,
+        value: RuntimeValue,
+    ) -> Result<(), NativeValueError> {
+        let supported = match &value {
+            RuntimeValue::Null
+            | RuntimeValue::Boolean(_)
+            | RuntimeValue::Integer(_)
+            | RuntimeValue::Float(_)
+            | RuntimeValue::String(_)
+            | RuntimeValue::Bytes(_)
+            | RuntimeValue::Array(_)
+            | RuntimeValue::Enum { .. } => true,
+            RuntimeValue::Struct { type_arguments, .. } => type_arguments.is_empty(),
+            _ => false,
+        };
+        if !supported {
+            return Err(NativeValueError::InvalidValue);
+        }
+        if self.array_element_count >= MAX_NATIVE_ARRAY_ELEMENTS_PER_SESSION {
+            return Err(NativeValueError::CapacityExceeded);
+        }
+        let array_length = match self.get(handle)? {
+            RuntimeValue::Array(values) => values.len(),
+            _ => return Err(NativeValueError::InvalidValue),
+        };
+        if array_length >= MAX_NATIVE_INT_ARRAY_LENGTH {
+            return Err(NativeValueError::CapacityExceeded);
+        }
+        let RuntimeValue::Array(values) = self.get_mut(handle)? else {
+            return Err(NativeValueError::InvalidValue);
+        };
+        Arc::make_mut(values).push(value);
+        self.array_element_count += 1;
+        Ok(())
+    }
+
+    /// Store an immutable nongeneric struct behind an owner-local handle.
+    /// Structs whose fields cannot be compared structurally are retained
+    /// without interning. All structs consume the same bounded session budget.
+    pub(crate) fn insert_nominal_struct(
+        &mut self,
+        declaration: crate::semantic::DeclarationId,
+        fields: Vec<(String, RuntimeValue)>,
+    ) -> Result<VjValue, NativeValueError> {
+        if fields.len() > MAX_NATIVE_STRUCT_FIELDS
+            || self.struct_count >= MAX_NATIVE_STRUCTS_PER_SESSION
+            || self
+                .struct_field_count
+                .checked_add(fields.len())
+                .is_none_or(|total| total > MAX_NATIVE_STRUCT_FIELDS_PER_SESSION)
+        {
+            return Err(NativeValueError::CapacityExceeded);
+        }
+        let field_count = fields.len();
+        let mut field_names = HashSet::with_capacity(field_count);
+        if fields.iter().any(|(name, value)| {
+            name.is_empty()
+                || !field_names.insert(name.as_str())
+                || !matches!(
+                    value,
+                    RuntimeValue::Null
+                        | RuntimeValue::Integer(_)
+                        | RuntimeValue::Boolean(_)
+                        | RuntimeValue::Float(_)
+                        | RuntimeValue::String(_)
+                        | RuntimeValue::Function(_)
+                        | RuntimeValue::Closure(_)
+                        | RuntimeValue::Array(_)
+                        | RuntimeValue::Struct { .. }
+                        | RuntimeValue::Enum { .. }
+                        | RuntimeValue::Bytes(_)
+                )
+        }) {
+            return Err(NativeValueError::InvalidValue);
+        }
+        let key = fields
+            .iter()
+            .map(|(name, value)| {
+                let field = match value {
+                    RuntimeValue::Integer(value) => Some(NominalStructFieldKey::Integer(*value)),
+                    RuntimeValue::Boolean(value) => Some(NominalStructFieldKey::Boolean(*value)),
+                    RuntimeValue::String(value) => {
+                        Some(NominalStructFieldKey::String(value.clone()))
+                    }
+                    RuntimeValue::Function(declaration) => {
+                        Some(NominalStructFieldKey::Function(*declaration))
+                    }
+                    RuntimeValue::Closure(_)
+                    | RuntimeValue::Float(_)
+                    | RuntimeValue::Enum { .. }
+                    | RuntimeValue::Null
+                    | RuntimeValue::Array(_)
+                    | RuntimeValue::Struct { .. }
+                    | RuntimeValue::Bytes(_) => None,
+                    _ => unreachable!("field values were checked above"),
+                }?;
+                Some((name.clone(), field))
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(|fields| NominalStructKey {
+                declaration,
+                fields,
+            });
+        if let Some(key) = &key {
+            if let Some(handle) = self.nominal_structs.get(key).copied() {
+                if self.get(handle).is_ok() {
+                    return Ok(handle);
+                }
+                self.nominal_structs.remove(key);
+            }
+        }
+        let value = RuntimeValue::Struct {
+            declaration,
+            type_arguments: Arc::from([]),
+            fields: Arc::from(fields),
+        };
+        let handle = self.insert(value)?;
+        self.struct_count += 1;
+        self.struct_field_count += field_count;
+        if let Some(key) = key {
+            self.nominal_structs.insert(key, handle);
+        }
+        Ok(handle)
+    }
+
+    pub(crate) fn array_element(
+        &self,
+        handle: VjValue,
+        index: i64,
+    ) -> Result<RuntimeValue, NativeValueError> {
+        let RuntimeValue::Array(values) = self.get(handle)? else {
+            return Err(NativeValueError::InvalidValue);
+        };
+        let index = usize::try_from(index).map_err(|_| NativeValueError::InvalidIndex)?;
+        values
+            .get(index)
+            .cloned()
+            .ok_or(NativeValueError::InvalidIndex)
+    }
+
     pub(crate) fn get(&self, handle: VjValue) -> Result<&RuntimeValue, NativeValueError> {
         let slot = self.slot(handle)?;
         slot.value
@@ -171,6 +494,8 @@ impl NativeValueStore {
         }
 
         self.interned_strings
+            .retain(|_, handle| live_handles.contains(&handle.payload));
+        self.nominal_structs
             .retain(|_, handle| live_handles.contains(&handle.payload));
 
         let dead_handles = self
@@ -268,6 +593,128 @@ mod tests {
             store.release(handle),
             Err(NativeValueError::StaleOrInvalidHandle)
         );
+    }
+
+    #[test]
+    fn int_array_handles_are_owner_scoped_and_session_bounded() {
+        let mut store = NativeValueStore::new().unwrap();
+        let handle = store.insert_int_array(vec![3, 5]).unwrap();
+
+        assert_eq!(handle.tag, VJ_VALUE_HEAP_HANDLE);
+        assert_eq!(
+            store.get(handle).unwrap(),
+            &RuntimeValue::Array(Arc::new(vec![
+                RuntimeValue::Integer(3),
+                RuntimeValue::Integer(5),
+            ]))
+        );
+        assert_eq!(store.live_len(), 1);
+        assert_eq!(
+            store.insert_int_array(vec![0; MAX_NATIVE_INT_ARRAY_LENGTH + 1]),
+            Err(NativeValueError::CapacityExceeded)
+        );
+        assert_eq!(store.live_len(), 1);
+
+        let mut bounded_store = NativeValueStore::new().unwrap();
+        for _ in 0..(MAX_NATIVE_ARRAY_ELEMENTS_PER_SESSION / MAX_NATIVE_INT_ARRAY_LENGTH) {
+            bounded_store
+                .insert_int_array(vec![0; MAX_NATIVE_INT_ARRAY_LENGTH])
+                .unwrap();
+        }
+        assert_eq!(
+            bounded_store.insert_int_array(vec![0]),
+            Err(NativeValueError::CapacityExceeded)
+        );
+        assert_eq!(
+            bounded_store.live_len(),
+            MAX_NATIVE_ARRAY_ELEMENTS_PER_SESSION / MAX_NATIVE_INT_ARRAY_LENGTH
+        );
+    }
+
+    #[test]
+    fn nominal_struct_handles_preserve_identity_int_and_string_fields() {
+        let declaration = crate::semantic::DeclarationId {
+            module: crate::module_graph::ModuleId::from_index(1),
+            item_index: 4,
+        };
+        let mut owner = NativeValueStore::new().unwrap();
+        let foreign_owner = NativeValueStore::new().unwrap();
+        let handle = owner
+            .insert_nominal_struct(
+                declaration,
+                vec![
+                    ("right".to_owned(), RuntimeValue::Integer(20)),
+                    ("name".to_owned(), string("payload")),
+                ],
+            )
+            .unwrap();
+
+        assert_eq!(handle.tag, VJ_VALUE_HEAP_HANDLE);
+        assert_eq!(
+            owner.get(handle).unwrap(),
+            &RuntimeValue::Struct {
+                declaration,
+                type_arguments: Arc::from([]),
+                fields: Arc::from([
+                    ("right".to_owned(), RuntimeValue::Integer(20)),
+                    ("name".to_owned(), string("payload")),
+                ]),
+            }
+        );
+        assert_eq!(
+            foreign_owner.get(handle),
+            Err(NativeValueError::ForeignArena)
+        );
+        assert_eq!(
+            owner.insert_nominal_struct(
+                declaration,
+                (0..=MAX_NATIVE_STRUCT_FIELDS)
+                    .map(|index| { (format!("field{index}"), RuntimeValue::Integer(index as i64)) })
+                    .collect(),
+            ),
+            Err(NativeValueError::CapacityExceeded)
+        );
+        assert_eq!(owner.live_len(), 1);
+    }
+
+    #[test]
+    fn enum_handles_are_owner_scoped_and_payload_bounded() {
+        let declaration = crate::semantic::DeclarationId {
+            module: crate::module_graph::ModuleId::from_index(2),
+            item_index: 7,
+        };
+        let mut owner = NativeValueStore::new().unwrap();
+        let foreign_owner = NativeValueStore::new().unwrap();
+        let handle = owner
+            .insert_enum(
+                declaration,
+                3,
+                vec![RuntimeValue::Float(1.5), string("value")],
+            )
+            .unwrap();
+
+        assert_eq!(handle.tag, VJ_VALUE_HEAP_HANDLE);
+        assert_eq!(
+            owner.get(handle).unwrap(),
+            &RuntimeValue::Enum {
+                declaration,
+                variant: 3,
+                payload: Arc::from([RuntimeValue::Float(1.5), string("value")]),
+            }
+        );
+        assert_eq!(
+            foreign_owner.get(handle),
+            Err(NativeValueError::ForeignArena)
+        );
+        assert_eq!(
+            owner.insert_enum(
+                declaration,
+                0,
+                vec![RuntimeValue::Integer(0); MAX_NATIVE_STRUCT_FIELDS + 1],
+            ),
+            Err(NativeValueError::CapacityExceeded)
+        );
+        assert_eq!(owner.live_len(), 1);
     }
 
     #[test]

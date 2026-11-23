@@ -176,7 +176,7 @@ impl RuntimeError {
         }
     }
 
-    fn global(kind: RuntimeErrorKind) -> Self {
+    pub(crate) fn global(kind: RuntimeErrorKind) -> Self {
         Self {
             module: None,
             span: None,
@@ -843,6 +843,480 @@ impl<'program> ExecutionState<'program> {
             .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle))
     }
 
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn insert_native_bytes(
+        &mut self,
+        value: Bytes,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        self.native_values.insert_bytes(value).map_err(|error| {
+            RuntimeError::global(match error {
+                crate::native_values::NativeValueError::CapacityExceeded => {
+                    RuntimeErrorKind::HeapHandleExhausted
+                }
+                _ => RuntimeErrorKind::InvalidHeapHandle,
+            })
+        })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn create_native_int_array(
+        &mut self,
+        values: Vec<i64>,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        // Generated code receives only a generation-checked arena handle.
+        // Native values are currently retained until this ExecutionState is
+        // dropped; safepoint roots publish liveness, but no native-value sweep
+        // is enabled yet. The value arena applies cumulative per-session array
+        // limits so repeated native entries cannot grow this owner without bound.
+        self.native_values
+            .insert_int_array(values)
+            .map_err(|error| {
+                RuntimeError::global(match error {
+                    crate::native_values::NativeValueError::CapacityExceeded => {
+                        RuntimeErrorKind::HeapHandleExhausted
+                    }
+                    _ => RuntimeErrorKind::InvalidHeapHandle,
+                })
+            })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn create_native_struct(
+        &mut self,
+        declaration: DeclarationId,
+        fields: Vec<(String, RuntimeValue)>,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        self.native_values
+            .insert_nominal_struct(declaration, fields)
+            .map_err(|error| {
+                RuntimeError::global(match error {
+                    crate::native_values::NativeValueError::CapacityExceeded => {
+                        RuntimeErrorKind::HeapHandleExhausted
+                    }
+                    crate::native_values::NativeValueError::InvalidValue => {
+                        RuntimeErrorKind::InvalidStructValue
+                    }
+                    _ => RuntimeErrorKind::InvalidHeapHandle,
+                })
+            })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn create_native_closure(
+        &mut self,
+        types: &TypeStore,
+        code: ClosureCodeId,
+        captures: Vec<RuntimeValue>,
+        module: ModuleId,
+        span: Span,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        let closure = self.allocate_closure(types, code, captures, module, span)?;
+        self.native_values.insert(closure).map_err(|error| {
+            RuntimeError::global(match error {
+                crate::native_values::NativeValueError::CapacityExceeded => {
+                    RuntimeErrorKind::HeapHandleExhausted
+                }
+                _ => RuntimeErrorKind::InvalidHeapHandle,
+            })
+        })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn encode_native_closure_reference(
+        &mut self,
+        closure: HeapId,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        self.native_values
+            .insert(RuntimeValue::Closure(closure))
+            .map_err(|error| {
+                RuntimeError::global(match error {
+                    crate::native_values::NativeValueError::CapacityExceeded => {
+                        RuntimeErrorKind::HeapHandleExhausted
+                    }
+                    _ => RuntimeErrorKind::InvalidHeapHandle,
+                })
+            })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_closure_capture(
+        &self,
+        value: crate::native_abi::VjValue,
+        expected_code: ClosureCodeId,
+        capture_index: usize,
+        capture_type: TypeId,
+        types: &TypeStore,
+    ) -> Result<RuntimeValue, RuntimeError> {
+        let RuntimeValue::Closure(handle) = self.decode_native_heap_value(value)? else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
+        };
+        let RuntimeHeapObject::Closure { code, captures } =
+            self.heap.get(handle).map_err(heap_error)?
+        else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
+        };
+        if *code != expected_code {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidControlFlow));
+        }
+        let function = self
+            .closure_function(code)
+            .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::MissingFunction))?;
+        if captures.len() != function.captures.len() {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidControlFlow));
+        }
+        let Some(capture) = function.captures.get(capture_index) else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidControlFlow));
+        };
+        let Some(value) = captures.get(capture_index) else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidControlFlow));
+        };
+        if capture.mode != CaptureMode::Value
+            || capture.ty != capture_type
+            || !runtime_value_matches_type(types, &self.tasks, value, capture_type)
+        {
+            return Err(RuntimeError::global(RuntimeErrorKind::ArgumentTypeMismatch));
+        }
+        Ok(value.clone())
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_closure_matches(
+        &self,
+        value: crate::native_abi::VjValue,
+        expected_code: ClosureCodeId,
+    ) -> Result<bool, RuntimeError> {
+        let value = self.decode_native_heap_value(value)?;
+        let RuntimeValue::Closure(handle) = value else {
+            return Ok(false);
+        };
+        match self.heap.get(handle).map_err(heap_error)? {
+            RuntimeHeapObject::Closure { code, .. } => Ok(*code == expected_code),
+            _ => Ok(false),
+        }
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_struct_field(
+        &self,
+        handle: crate::native_abi::VjValue,
+        expected_declaration: DeclarationId,
+        name: &str,
+    ) -> Result<RuntimeValue, RuntimeError> {
+        let value = self.decode_native_heap_value(handle)?;
+        let RuntimeValue::Struct {
+            declaration,
+            type_arguments,
+            fields,
+        } = value
+        else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidStructValue));
+        };
+        if declaration != expected_declaration || !type_arguments.is_empty() {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidStructValue));
+        }
+        match fields.iter().find(|(field_name, _)| field_name == name) {
+            Some((
+                _,
+                value @ (RuntimeValue::Integer(_)
+                | RuntimeValue::Boolean(_)
+                | RuntimeValue::Float(_)
+                | RuntimeValue::String(_)
+                | RuntimeValue::Bytes(_)
+                | RuntimeValue::Array(_)
+                | RuntimeValue::Struct { .. }
+                | RuntimeValue::Enum { .. }
+                | RuntimeValue::Function(_)
+                | RuntimeValue::Closure(_)),
+            )) => Ok(value.clone()),
+            Some(_) => Err(RuntimeError::global(RuntimeErrorKind::InvalidStructValue)),
+            None => Err(RuntimeError::global(RuntimeErrorKind::MissingStructField)),
+        }
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn create_native_array(
+        &mut self,
+        values: Vec<RuntimeValue>,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        self.native_values.insert_array(values).map_err(|error| {
+            RuntimeError::global(match error {
+                crate::native_values::NativeValueError::CapacityExceeded => {
+                    RuntimeErrorKind::HeapHandleExhausted
+                }
+                _ => RuntimeErrorKind::InvalidHeapHandle,
+            })
+        })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn create_native_enum(
+        &mut self,
+        declaration: DeclarationId,
+        variant: usize,
+        payload: Vec<RuntimeValue>,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        self.native_values
+            .insert_enum(declaration, variant, payload)
+            .map_err(|error| {
+                RuntimeError::global(match error {
+                    crate::native_values::NativeValueError::CapacityExceeded => {
+                        RuntimeErrorKind::HeapHandleExhausted
+                    }
+                    _ => RuntimeErrorKind::InvalidEnumValue,
+                })
+            })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_enum_payload(
+        &self,
+        handle: crate::native_abi::VjValue,
+        declaration: DeclarationId,
+        variant: usize,
+        payload_index: usize,
+        expected_payload_count: usize,
+        expected_type: TypeId,
+        types: &TypeStore,
+    ) -> Result<RuntimeValue, RuntimeError> {
+        let value = self.decode_native_heap_value(handle)?;
+        let RuntimeValue::Enum {
+            declaration: actual_declaration,
+            variant: actual_variant,
+            payload,
+        } = value
+        else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidEnumValue));
+        };
+        if actual_declaration != declaration
+            || actual_variant != variant
+            || payload.len() != expected_payload_count
+        {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidEnumValue));
+        }
+        let value = payload
+            .get(payload_index)
+            .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::InvalidEnumValue))?;
+        if !runtime_value_matches_type(types, &self.tasks, value, expected_type) {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidEnumValue));
+        }
+        Ok(value.clone())
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_value_matches_type(
+        &self,
+        value: &RuntimeValue,
+        ty: TypeId,
+        types: &TypeStore,
+    ) -> bool {
+        runtime_value_matches_type(types, &self.tasks, value, ty)
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_array_length(
+        &self,
+        handle: crate::native_abi::VjValue,
+    ) -> Result<usize, RuntimeError> {
+        match self.decode_native_heap_value(handle)? {
+            RuntimeValue::Array(values) => Ok(values.len()),
+            _ => Err(RuntimeError::global(RuntimeErrorKind::InvalidOperand)),
+        }
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_array_element(
+        &self,
+        handle: crate::native_abi::VjValue,
+        index: i64,
+    ) -> Result<RuntimeValue, RuntimeError> {
+        let handle = self.normalize_native_heap_handle(handle)?;
+        self.native_values
+            .array_element(handle, index)
+            .map_err(|error| {
+                RuntimeError::global(match error {
+                    crate::native_values::NativeValueError::InvalidIndex => {
+                        RuntimeErrorKind::InvalidIndex
+                    }
+                    crate::native_values::NativeValueError::InvalidValue => {
+                        RuntimeErrorKind::InvalidOperand
+                    }
+                    _ => RuntimeErrorKind::InvalidHeapHandle,
+                })
+            })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_string_array_index(
+        &mut self,
+        handle: crate::native_abi::VjValue,
+        index: i64,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        let index = usize::try_from(index)
+            .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidIndex))?;
+        let value = self.decode_native_heap_value(handle)?;
+        let RuntimeValue::Array(values) = value else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidOperand));
+        };
+        let Some(RuntimeValue::String(value)) = values.get(index) else {
+            return Err(RuntimeError::global(if index >= values.len() {
+                RuntimeErrorKind::InvalidIndex
+            } else {
+                RuntimeErrorKind::InvalidOperand
+            }));
+        };
+        self.intern_native_string(value.clone())
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn append_native_array_value(
+        &mut self,
+        array: crate::native_abi::VjValue,
+        value: RuntimeValue,
+    ) -> Result<(), RuntimeError> {
+        let array = self.normalize_native_heap_handle(array)?;
+        self.native_values
+            .append_array_value(array, value)
+            .map_err(|error| {
+                RuntimeError::global(match error {
+                    crate::native_values::NativeValueError::CapacityExceeded => {
+                        RuntimeErrorKind::HeapHandleExhausted
+                    }
+                    crate::native_values::NativeValueError::InvalidValue => {
+                        RuntimeErrorKind::InvalidOperand
+                    }
+                    _ => RuntimeErrorKind::InvalidHeapHandle,
+                })
+            })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_int_array_index(
+        &self,
+        handle: crate::native_abi::VjValue,
+        index: i64,
+    ) -> Result<i64, RuntimeError> {
+        let array = self.decode_native_heap_value(handle)?;
+        let RuntimeValue::Array(values) = array else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidOperand));
+        };
+        let index = usize::try_from(index)
+            .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidIndex))?;
+        match values.get(index) {
+            Some(RuntimeValue::Integer(value)) => Ok(*value),
+            Some(_) => Err(RuntimeError::global(RuntimeErrorKind::InvalidOperand)),
+            None => Err(RuntimeError::global(RuntimeErrorKind::InvalidIndex)),
+        }
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_function_array_index(
+        &self,
+        handle: crate::native_abi::VjValue,
+        index: i64,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        let array = self.decode_native_heap_value(handle)?;
+        let RuntimeValue::Array(values) = array else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidOperand));
+        };
+        let index = usize::try_from(index)
+            .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidIndex))?;
+        match values.get(index) {
+            Some(RuntimeValue::Function(declaration)) => {
+                let module = u32::try_from(declaration.module.index())
+                    .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidOperand))?;
+                let item = u32::try_from(declaration.item_index)
+                    .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidOperand))?;
+                Ok(crate::native_abi::VjValue::function_id(module, item))
+            }
+            Some(_) => Err(RuntimeError::global(RuntimeErrorKind::InvalidOperand)),
+            None => Err(RuntimeError::global(RuntimeErrorKind::InvalidIndex)),
+        }
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn create_native_nominal_struct_array(
+        &mut self,
+        declaration: DeclarationId,
+        handles: Vec<crate::native_abi::VjValue>,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        let mut values = Vec::with_capacity(handles.len());
+        for handle in handles {
+            let value = self.decode_native_heap_value(handle)?;
+            if !matches!(
+                &value,
+                RuntimeValue::Struct {
+                    declaration: actual,
+                    type_arguments,
+                    ..
+                } if *actual == declaration && type_arguments.is_empty()
+            ) {
+                return Err(RuntimeError::global(RuntimeErrorKind::InvalidStructValue));
+            }
+            values.push(value);
+        }
+        self.native_values
+            .insert_nominal_struct_array(declaration, values)
+            .map_err(|error| {
+                RuntimeError::global(match error {
+                    crate::native_values::NativeValueError::CapacityExceeded => {
+                        RuntimeErrorKind::HeapHandleExhausted
+                    }
+                    crate::native_values::NativeValueError::InvalidValue => {
+                        RuntimeErrorKind::InvalidStructValue
+                    }
+                    _ => RuntimeErrorKind::InvalidHeapHandle,
+                })
+            })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_nominal_struct_array_index(
+        &mut self,
+        array: crate::native_abi::VjValue,
+        index: i64,
+        expected_declaration: DeclarationId,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        let array = self.normalize_native_heap_handle(array)?;
+        let value = self
+            .native_values
+            .array_element(array, index)
+            .map_err(|error| {
+                RuntimeError::global(match error {
+                    crate::native_values::NativeValueError::InvalidIndex => {
+                        RuntimeErrorKind::InvalidIndex
+                    }
+                    crate::native_values::NativeValueError::InvalidValue => {
+                        RuntimeErrorKind::InvalidOperand
+                    }
+                    _ => RuntimeErrorKind::InvalidHeapHandle,
+                })
+            })?;
+        let RuntimeValue::Struct {
+            declaration,
+            type_arguments,
+            fields,
+        } = value
+        else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidOperand));
+        };
+        if declaration != expected_declaration || !type_arguments.is_empty() {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidStructValue));
+        }
+        self.native_values
+            .insert_nominal_struct(declaration, fields.to_vec())
+            .map_err(|error| {
+                RuntimeError::global(match error {
+                    crate::native_values::NativeValueError::CapacityExceeded => {
+                        RuntimeErrorKind::HeapHandleExhausted
+                    }
+                    crate::native_values::NativeValueError::InvalidValue => {
+                        RuntimeErrorKind::InvalidStructValue
+                    }
+                    _ => RuntimeErrorKind::InvalidHeapHandle,
+                })
+            })
+    }
+
     #[cfg(any())]
     pub(crate) fn sweep_native_values(
         &mut self,
@@ -923,6 +1397,7 @@ impl<'program> ExecutionState<'program> {
         &mut self,
         function: &'program TypedCfgFunction,
         arguments: Vec<RuntimeValue>,
+        captures: Vec<RuntimeValue>,
         activation: crate::native_baseline::NativeActivation,
         entry: crate::native_abi::VjNativeStepFn,
         types: &TypeStore,
@@ -941,6 +1416,13 @@ impl<'program> ExecutionState<'program> {
                 RuntimeErrorKind::ArgumentCount,
             ));
         }
+        if captures.len() != function.captures.len() {
+            return Err(RuntimeError::at(
+                function.module,
+                UNKNOWN_SPAN,
+                RuntimeErrorKind::InvalidControlFlow,
+            ));
+        }
         if arguments
             .iter()
             .zip(&function.parameters)
@@ -953,6 +1435,29 @@ impl<'program> ExecutionState<'program> {
                 UNKNOWN_SPAN,
                 RuntimeErrorKind::ArgumentTypeMismatch,
             ));
+        }
+        for (capture, value) in function.captures.iter().zip(&captures) {
+            let valid = match capture.mode {
+                CaptureMode::Value => {
+                    runtime_value_matches_type(types, &self.tasks, value, capture.ty)
+                }
+                CaptureMode::SharedCell => match value {
+                    RuntimeValue::Cell(handle) => match self.heap.get(*handle) {
+                        Ok(RuntimeHeapObject::Cell(contents)) => {
+                            runtime_value_matches_type(types, &self.tasks, contents, capture.ty)
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                },
+            };
+            if !valid {
+                return Err(RuntimeError::at(
+                    function.module,
+                    UNKNOWN_SPAN,
+                    RuntimeErrorKind::ArgumentTypeMismatch,
+                ));
+            }
         }
         let identity = function_identity(function)
             .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::InvalidControlFlow))?;
@@ -1045,6 +1550,20 @@ impl<'program> ExecutionState<'program> {
             record.waiting_on = None;
             std::mem::take(&mut record.waiters)
         };
+        #[cfg(feature = "solution-native-baseline")]
+        let native_outcome = waiters
+            .iter()
+            .any(|waiter| {
+                self.tasks.get(*waiter).is_some_and(|record| {
+                    matches!(&record.continuation, Some(TaskContinuation::Native { .. }))
+                })
+            })
+            .then(|| match &outcome {
+                Ok(value) => {
+                    crate::native_baseline::encode_native_resume_value(self, value.clone())
+                }
+                Err(error) => Err(error.clone()),
+            });
         for waiter in waiters {
             let Some(record) = self.tasks.get_mut(waiter) else {
                 continue;
@@ -1063,7 +1582,11 @@ impl<'program> ExecutionState<'program> {
                 }
                 #[cfg(feature = "solution-native-baseline")]
                 TaskContinuation::Native { activation, .. } => {
-                    activation.set_resume_outcome(outcome.clone());
+                    if let Some(encoded) = &native_outcome {
+                        activation.set_encoded_resume_outcome(encoded.clone());
+                    } else {
+                        activation.set_resume_outcome(outcome.clone());
+                    }
                 }
             }
             record.waiting_on = None;
@@ -2106,6 +2629,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                             self.note_http_completion();
                         }
                     }
+                    self.run_ready_tasks();
                 }
                 HostEventPoll::Event(HostEvent::CallbackRelease(callback)) => {
                     if callback_tasks
@@ -2119,7 +2643,11 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     let closure = self.state.callbacks.remove(&callback).ok_or_else(|| {
                         RuntimeError::global(RuntimeErrorKind::ClosureNotExternallyRooted)
                     })?;
-                    release_external_closure(&mut self.state.external_closure_roots, &closure)?;
+                    if matches!(closure, RuntimeValue::Closure(_)) {
+                        release_external_closure(&mut self.state.external_closure_roots, &closure)?;
+                    } else if !matches!(closure, RuntimeValue::Function(_)) {
+                        return Err(RuntimeError::global(RuntimeErrorKind::UnsupportedHostValue));
+                    }
                 }
                 HostEventPoll::TimedOut => {
                     self.process_cancellations();
@@ -2321,7 +2849,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         closure: &RuntimeValue,
         arguments: Vec<RuntimeValue>,
     ) -> Result<RuntimeValue, RuntimeError> {
-        let (function, span) = match closure {
+        let (function, span, captures) = match closure {
             RuntimeValue::Closure(handle) => {
                 let (module, span) = match self.state.heap.get(*handle).map_err(heap_error)? {
                     RuntimeHeapObject::Closure { code, .. } => (code.module, code.span),
@@ -2329,7 +2857,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                         return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
                     }
                 };
-                (self.closure_target(*handle, module, span)?.0, span)
+                let (function, captures) = self.closure_target(*handle, module, span)?;
+                (function, span, captures)
             }
             RuntimeValue::Function(declaration) => {
                 let function = self
@@ -2343,7 +2872,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     .map(|instruction| instruction.source)
                     .next()
                     .unwrap_or(Span { start: 0, end: 0 });
-                (function, span)
+                (function, span, Vec::new())
             }
             _ => return Err(RuntimeError::global(RuntimeErrorKind::UnsupportedHostValue)),
         };
@@ -2367,17 +2896,92 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         }
         let previous_scope =
             scope.and_then(|scope| self.state.active_cancellation_scope.replace(scope.clone()));
-        let result = self.call_value(
-            closure.clone(),
-            arguments,
-            function.module,
-            span,
-            if function.asynchronous {
-                None
+        let result = {
+            #[cfg(feature = "solution-native-baseline")]
+            if let Some(declaration) = function.declaration.or_else(|| {
+                function
+                    .closure_code
+                    .and_then(crate::native_baseline::synthetic_closure_declaration)
+            }) && let Some(entry) = self.state.native_task_entry(&declaration)
+            {
+                let mut native_arguments = arguments
+                    .iter()
+                    .chain(&captures)
+                    .cloned()
+                    .map(|value| {
+                        crate::native_baseline::encode_native_resume_value(&mut self.state, value)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                for value in &mut native_arguments {
+                    if value.tag == crate::native_abi::VJ_VALUE_HEAP_HANDLE {
+                        value.auxiliary = 0;
+                    }
+                }
+                let mut activation = crate::native_baseline::NativeActivation::for_native_task(
+                    entry.continuation_slot_count,
+                    native_arguments,
+                );
+                if function.asynchronous {
+                    self.state
+                        .create_native_task(
+                            function,
+                            arguments,
+                            captures,
+                            activation,
+                            entry.step,
+                            self.program.types(),
+                        )
+                        .map(RuntimeValue::Task)
+                } else {
+                    let result_type = function.result.ok_or_else(|| {
+                        RuntimeError::global(RuntimeErrorKind::InvalidControlFlow)
+                    })?;
+                    match crate::native_baseline::NativeBaselineBackend::execute_task_step(
+                        self.program,
+                        &mut self.state,
+                        &mut *self.host,
+                        entry.step,
+                        &mut activation,
+                        result_type,
+                    )? {
+                        crate::native_baseline::NativeStepOutcome::Returned(value) => Ok(value),
+                        crate::native_baseline::NativeStepOutcome::Pending { .. } => {
+                            Err(RuntimeError::at(
+                                function.module,
+                                span,
+                                RuntimeErrorKind::InvalidControlFlow,
+                            ))
+                        }
+                    }
+                }
             } else {
-                function.result
-            },
-        );
+                self.call_value(
+                    closure.clone(),
+                    arguments,
+                    function.module,
+                    span,
+                    if function.asynchronous {
+                        None
+                    } else {
+                        function.result
+                    },
+                )
+            }
+            #[cfg(not(feature = "solution-native-baseline"))]
+            {
+                self.call_value(
+                    closure.clone(),
+                    arguments,
+                    function.module,
+                    span,
+                    if function.asynchronous {
+                        None
+                    } else {
+                        function.result
+                    },
+                )
+            }
+        };
         if scope.is_some() {
             self.state.active_cancellation_scope = previous_scope;
         }
@@ -3223,7 +3827,11 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     };
                     match dependency_state {
                         RuntimeTaskState::Fulfilled(value) => {
-                            activation.set_resume_outcome(Ok(value));
+                            let encoded = crate::native_baseline::encode_native_resume_value(
+                                &mut self.state,
+                                value,
+                            );
+                            activation.set_encoded_resume_outcome(encoded);
                         }
                         RuntimeTaskState::Failed(error) => {
                             activation.set_resume_outcome(Err(error));
