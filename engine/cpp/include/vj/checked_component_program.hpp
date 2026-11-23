@@ -3679,7 +3679,7 @@ public:
     [[nodiscard]] std::shared_ptr<ComponentCandidateMemory> promotion_memory_owner() const {
         std::lock_guard guard(promotion_memory_mutex_);
         if (promotion_memory_) return promotion_memory_;
-        constexpr std::size_t promotion_limit = 128U * 1024U * 1024U;
+        constexpr std::size_t promotion_limit = 64U * 1024U * 1024U;
         constexpr std::size_t owner_bytes = sizeof(ComponentCandidateMemory);
         auto memory = std::make_shared<ComponentCandidateMemory>(promotion_limit - owner_bytes);
         auto reservation = memory->reserve_external(owner_bytes);

@@ -60,6 +60,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <spawn.h>
 #include <unistd.h>
@@ -2531,6 +2532,143 @@ static void native_baseline_lazy_entry_publication_is_thread_safe() {
     for (std::size_t i = 0; i < thread_count; ++i)
         VJ_TEST_REQUIRE(passed[i] && errors[i].empty());
     std::cout << "concurrent lazy baseline entry publication preserves owner lifetime and result passed\n";
+}
+static std::shared_ptr<const CheckedComponentProgram> p1_causal_program() {
+    std::string error;
+    auto graph=CheckedTypeGraph::admit_owned(
+        {fixture::node(IR_TYPE_I64),fixture::node(IR_TYPE_FUNCTION,{0})},{1},error);
+    VJ_TEST_REQUIRE(graph && error.empty());
+    CheckedProgramTables tables;
+    tables.checked_types_=*graph;
+    tables.function_signatures_={*graph->identity(1)};
+    tables.function_results_={*graph->identity(0)};
+    tables.function_names_={"main"};
+    tables.functions_.resize(1);
+    auto& body=tables.functions_[0];
+    body.descriptor.value_count=5;
+    body.descriptor.result_type=VJ_CPP_SCALAR_INT;
+    body.value_type_roots.resize(5,0);
+    body.instructions={
+        {.opcode=VJ_CPP_OPCODE_INT_CONSTANT,.result=0,.result_type=VJ_CPP_SCALAR_INT,.immediate=40},
+        {.opcode=VJ_CPP_OPCODE_INT_CONSTANT,.result=1,.result_type=VJ_CPP_SCALAR_INT,.immediate=2},
+        {.opcode=VJ_CPP_OPCODE_ADD_INT,.result=2,.result_type=VJ_CPP_SCALAR_INT,.left=0,.right=1},
+        {.opcode=VJ_CPP_OPCODE_INT_CONSTANT,.result=3,.result_type=VJ_CPP_SCALAR_INT,.immediate=0},
+        {.opcode=VJ_CPP_OPCODE_ADD_INT,.result=4,.result_type=VJ_CPP_SCALAR_INT,.left=2,.right=3}};
+    body.blocks={{.instruction_count=5,.terminator={.kind=VJ_CPP_TERMINATOR_RETURN,
+        .value=4,.result_type=VJ_CPP_SCALAR_INT}}};
+    CheckedPackageId package{};package.digest[0]=241;
+    auto metadata=std::make_shared<CheckedLinkedProgramMetadata>();
+    VJ_TEST_REQUIRE(metadata->add_package(package,error));
+    VJ_TEST_REQUIRE(metadata->add_body({package,0},error));
+    metadata->set_primary_package(package,1);
+    auto source=CheckedSourceProgram::publish_tables(std::move(tables),error,nullptr,
+        CheckedSourceProgram::PublicationTier::Baseline,nullptr,{},{},{},metadata);
+    VJ_TEST_REQUIRE(source && source->product_entry_admitted() && error.empty());
+    auto program=CheckedComponentProgram::freeze(source,4096,error);
+    VJ_TEST_REQUIRE(program && error.empty());
+    return program;
+}
+static std::vector<std::uint64_t> run_p1_baseline_causal_arm(
+    const std::filesystem::path& evidence_root, bool enable_promotion,
+    bool prepare_baseline, bool capture_process_peak) {
+    const auto name=enable_promotion?"candidate":"typed-slot-control";
+    const auto profile_path=evidence_root/name/"cost.json";
+    std::filesystem::create_directories(profile_path.parent_path());
+    VJ_TEST_REQUIRE(!std::filesystem::exists(profile_path));
+    std::optional<std::string> prior_profile,prior_sampling;
+    if(const char* value=std::getenv("VJ_COMPONENT_COST_PROFILE_FILE"))prior_profile=value;
+    if(const char* value=std::getenv("VJ_COMPONENT_COST_SAMPLE_PERIOD"))prior_sampling=value;
+    VJ_TEST_REQUIRE(::setenv("VJ_COMPONENT_COST_PROFILE_FILE",profile_path.c_str(),1)==0);
+    VJ_TEST_REQUIRE(::unsetenv("VJ_COMPONENT_COST_SAMPLE_PERIOD")==0);
+    std::string error;
+    auto program=p1_causal_program();
+    VJ_TEST_REQUIRE(program && program->source()->entry_function()==0);
+    auto runtime=ComponentJobRuntime::create(program,8,4096,error);
+    VJ_TEST_REQUIRE(runtime && error.empty());
+    if(prepare_baseline){
+        VJ_TEST_REQUIRE(await_test_baseline(runtime->tiers(),error) && error.empty());
+        VJ_TEST_REQUIRE(runtime->tiers()->native_baseline_dispatch());
+    }else{
+        VJ_TEST_REQUIRE(!runtime->tiers()->native_baseline_dispatch());
+    }
+    if(enable_promotion)runtime->tiers()->enable_native_promotion();
+    VJ_TEST_REQUIRE(runtime->tiers()->promotion_enabled()==enable_promotion);
+
+    const std::array<std::span<const std::uint64_t>,0> arguments{};
+    std::vector<std::uint64_t> outputs;
+    std::vector<ComponentJobScheduler::Id> completed;
+    ComponentJobPump pump(*runtime,{},[&](auto id,auto failure){
+        VJ_TEST_REQUIRE(failure==ComponentTaskStore::FailureKind::None);
+        completed.push_back(id);
+    });
+    constexpr unsigned activation_count=24;
+    for(unsigned activation=0;activation<activation_count;++activation){
+        auto submitted=runtime->scheduler().submit_synchronous_root(
+            0,arguments,error,runtime->tiers(),runtime->operations());
+        VJ_TEST_REQUIRE(submitted && error.empty());
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+        while(completed.size()<=activation && std::chrono::steady_clock::now()<deadline)
+            VJ_TEST_REQUIRE(pump.pump(ComponentJobRuntime::product_quantum,error));
+        VJ_TEST_REQUIRE(completed.size()==activation+1 && completed.back()==submitted->id);
+        VJ_TEST_REQUIRE(submitted->synchronous_result && submitted->synchronous_result->size()==1);
+        outputs.push_back(submitted->synchronous_result->front());
+    }
+    VJ_TEST_REQUIRE(runtime->scheduler().shutdown(error) && error.empty());
+    runtime.reset();
+    if(capture_process_peak){
+#if defined(__APPLE__)
+        struct rusage usage{};
+        VJ_TEST_REQUIRE(::getrusage(RUSAGE_SELF,&usage)==0 && usage.ru_maxrss>0);
+        const auto memory_path=profile_path.parent_path()/"memory.json";
+        VJ_TEST_REQUIRE(!std::filesystem::exists(memory_path));
+        std::ofstream memory(memory_path);
+        VJ_TEST_REQUIRE(memory.good());
+        memory << "{\"schema\":\"vj.p1.causal-process-peak-rss/v1\",\"arm\":\""
+               << name << "\",\"processId\":" << ::getpid()
+               << ",\"peakResidentSetBytes\":" << static_cast<std::uint64_t>(usage.ru_maxrss)
+               << ",\"observer\":\"getrusage(RUSAGE_SELF).ru_maxrss (Darwin bytes)\"}\n";
+        memory.close();
+        VJ_TEST_REQUIRE(memory.good());
+#else
+        VJ_TEST_REQUIRE(false && "P1 memory attribution requires native Darwin ru_maxrss");
+#endif
+    }
+    if(prior_profile)VJ_TEST_REQUIRE(::setenv("VJ_COMPONENT_COST_PROFILE_FILE",prior_profile->c_str(),1)==0);
+    else VJ_TEST_REQUIRE(::unsetenv("VJ_COMPONENT_COST_PROFILE_FILE")==0);
+    if(prior_sampling)VJ_TEST_REQUIRE(::setenv("VJ_COMPONENT_COST_SAMPLE_PERIOD",prior_sampling->c_str(),1)==0);
+    else VJ_TEST_REQUIRE(::unsetenv("VJ_COMPONENT_COST_SAMPLE_PERIOD")==0);
+    VJ_TEST_REQUIRE(std::filesystem::is_regular_file(profile_path));
+    return outputs;
+}
+static void p1_typed_slot_to_native_baseline_causal_attribution() {
+    const char* configured_root=std::getenv("VJ_P1_CAUSAL_EVIDENCE_ROOT");
+    VJ_TEST_REQUIRE(configured_root && *configured_root);
+    const auto evidence_root=std::filesystem::absolute(configured_root);
+    VJ_TEST_REQUIRE(std::filesystem::is_directory(evidence_root));
+    if(const char* arm=std::getenv("VJ_P1_CAUSAL_ARM");arm && *arm){
+        const bool candidate_arm=std::string_view(arm)=="candidate";
+        VJ_TEST_REQUIRE(candidate_arm || std::string_view(arm)=="typed-slot-control");
+        const auto outputs=run_p1_baseline_causal_arm(evidence_root,candidate_arm,
+            candidate_arm,true);
+        VJ_TEST_REQUIRE(outputs.size()==24);
+        for(const auto output:outputs)VJ_TEST_REQUIRE(output==42);
+        std::cout << "p1_memory_arm=" << arm
+                  << " process_peak_captured=true"
+                  << " baselinePrepared=" << candidate_arm
+                  << " outputs=24x42\n";
+        return;
+    }
+    const auto candidate=run_p1_baseline_causal_arm(evidence_root,true,true,false);
+    const auto control=run_p1_baseline_causal_arm(evidence_root,false,true,false);
+    VJ_TEST_REQUIRE(control==candidate && control.size()==24);
+    for(std::size_t index=0;index<control.size();++index)
+        VJ_TEST_REQUIRE(control[index]==42);
+    std::cout << "p1_causal_attribution=passed"
+              << " producer_mode=single-binary-matched-runtime"
+              << " activations_per_arm=" << control.size()
+              << " typed_slot_control=native-promotion-disabled"
+              << " candidate=native-baseline-promotion-enabled"
+              << " outputs=identical\n";
 }
 static void initializer_failure_faults_product_before_entry() {
     for(const auto failure:{CounterInitializerFailure::Pump,CounterInitializerFailure::Terminal}){
@@ -8784,6 +8922,9 @@ static void candidate_scheduler_publication_keeps_existing_roots(){
         VJ_TEST_REQUIRE(profile.find("\"cancelled\":{\"attempts\":0,")!=std::string::npos);
     }
     auto background_program=counter_program();VJ_TEST_REQUIRE(background_program);
+    const auto promotion_memory=background_program->promotion_memory_owner();
+    VJ_TEST_REQUIRE(promotion_memory && promotion_memory->limit_bytes()+sizeof(ComponentCandidateMemory)==
+        64U*1024U*1024U);
     auto background=ComponentJobRuntime::create(background_program,16,4096,error);VJ_TEST_REQUIRE(background);
     auto* candidate_pool=background_program->compiler_pool();VJ_TEST_REQUIRE(candidate_pool);
     auto candidate_stack_memory=std::make_shared<ComponentCandidateMemory>(16U*1024U*1024U);
@@ -8946,6 +9087,43 @@ static void candidate_scheduler_publication_keeps_existing_roots(){
         VJ_TEST_REQUIRE(worker_step->boundary->action==ComponentJobFrames::Action::Return && worker_runtime->scheduler().finish(*worker_id,error));
     else VJ_TEST_REQUIRE(worker_step->finished);
     VJ_TEST_REQUIRE(worker_survivor->synchronous_result && worker_survivor->synchronous_result->at(0)==73);
+
+    auto final_owner_program=counter_program();VJ_TEST_REQUIRE(final_owner_program);
+    const std::weak_ptr<const CheckedComponentProgram> final_owner_lifetime=final_owner_program;
+    auto final_owner_runtime=ComponentJobRuntime::create(final_owner_program,16,4096,error);
+    VJ_TEST_REQUIRE(final_owner_runtime);
+    auto* final_owner_pool=final_owner_program->compiler_pool();VJ_TEST_REQUIRE(final_owner_pool);
+    std::atomic<unsigned> blocked_workers{0},completed_blockers{0};
+    std::atomic<bool> release_workers{false},teardown_started{false};
+    const auto enqueue_blocker=[&]{
+        final_owner_pool->submit_task([&]{
+            blocked_workers.fetch_add(1,std::memory_order_release);
+            while(!release_workers.load(std::memory_order_acquire))std::this_thread::yield();
+            completed_blockers.fetch_add(1,std::memory_order_release);
+        },{},CheckedComponentProgram::CompilerPool::WorkKind::Compiler);
+    };
+    for(unsigned i=0;i<16;++i)enqueue_blocker();
+    const auto workers_ready_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+    while(blocked_workers.load(std::memory_order_acquire)<final_owner_pool->worker_count() &&
+          std::chrono::steady_clock::now()<workers_ready_deadline)std::this_thread::yield();
+    VJ_TEST_REQUIRE(blocked_workers.load(std::memory_order_acquire)==final_owner_pool->worker_count());
+    final_owner_runtime->tiers()->enable_native_promotion();
+    for(std::uint32_t i=0;i<ComponentExecutionTiers::optimized_promotion_threshold;++i)
+        (void)final_owner_runtime->tiers()->promote_native_for_invocation(4);
+    VJ_TEST_REQUIRE(final_owner_runtime->start_candidate_work(error));
+    VJ_TEST_REQUIRE(final_owner_pool->pending_jobs()>0);
+    for(unsigned i=0;i<16;++i)enqueue_blocker();
+    final_owner_program.reset();
+    std::thread release_on_teardown([&]{
+        while(!teardown_started.load(std::memory_order_acquire))std::this_thread::yield();
+        release_workers.store(true,std::memory_order_release);
+    });
+    teardown_started.store(true,std::memory_order_release);
+    final_owner_runtime.reset();
+    release_on_teardown.join();
+    VJ_TEST_REQUIRE(completed_blockers.load(std::memory_order_acquire)==32);
+    VJ_TEST_REQUIRE(final_owner_lifetime.expired());
+    std::cout << "candidate_program_final_owner_shutdown=passed\n";
 }
 static void candidate_completion_wakes_owner_loop(){
     std::string error;
@@ -15610,6 +15788,7 @@ int main(int argc,char** argv){
     run_test_module("coalesced_publication_preserves_terminal_kind", [] { coalesced_publication_preserves_terminal_kind(); });
     run_test_module("cold_aot_uses_packaged_code_without_hot_feedback", [] { cold_aot_uses_packaged_code_without_hot_feedback(); });
     run_test_module("native_baseline_lazy_entry_publication_is_thread_safe", [] { native_baseline_lazy_entry_publication_is_thread_safe(); });
+    run_test_module("p1_typed_slot_to_native_baseline_causal_attribution", [] { p1_typed_slot_to_native_baseline_causal_attribution(); });
     run_test_module("source_feedback_publishes_optimized_catalog_through_sync_jit", [] { source_feedback_publishes_optimized_catalog_through_sync_jit(); });
     run_test_module("source_feedback_publishes_optimized_catalog_through_async_jit", [] { source_feedback_publishes_optimized_catalog_through_async_jit(); });
     run_test_module("jit_version_capacity_keeps_last_published_code", [] { jit_version_capacity_keeps_last_published_code(); });
