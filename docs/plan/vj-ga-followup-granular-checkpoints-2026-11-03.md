@@ -1,7 +1,12 @@
 # VJ Follow-up: Granular Checkpoints
 
+> **Historical snapshot.** The checkpoint family remains a view of the canonical
+> GA ledger. P1–P7 optimization-contract counts and next-step descriptions below
+> refer to the retired route, not the active runtime plan. New backend work is
+> tracked in the [runtime backend validation plan](vj-runtime-backend-validation-reset-2026-11-23.md).
+
 <!-- GA-MODULE-FOLLOWUP-SCORE:BEGIN -->
-Current snapshot: 2026-11-21. Follow-up modules accepted: **35/35 (100.00%)**. 0 modules remain open: none.
+Current snapshot: 2026-11-22. Follow-up modules accepted: **35/35 (100.00%)**. 0 modules remain open: none.
 Each checkpoint is one row in the master GA module ledger and contributes one point when accepted. This family view is derived from those rows and is not a second overall score.
 <!-- GA-MODULE-FOLLOWUP-SCORE:END -->
 The 2026-11-06 and 2026-11-11 values below are dated historical snapshots.
@@ -17,7 +22,7 @@ open. Preserve the reason and evidence whenever a status changes.
 | Measure | Current | Next measurable target | Evidence |
 |---|---:|---:|---|
 | Follow-up module family view | See generated score above | The 7 open checkpoints each map to one pending module in the shared ledger | [Module source](vj-ga-module-progress-2026-11-12.json) |
-| Optimization-contract module family view | 3/7 | Four one-point contract modules remain open; parent P1/P2 closures are status-only and add no points | [Shared module ledger](vj-ga-module-progress-2026-11-12.json) |
+| Former optimization-contract view | 3/7 (historical) | Retired P1–P7 snapshot; not a current scored module family or active work queue | [Archive](archive/optimization-p1-p7/README.md) · [Active backend plan](vj-runtime-backend-validation-reset-2026-11-23.md) |
 | Service lanes in scoped candidate check | 3/3 | Full applicable correctness gate, separately inventoried | [Current ARM64 service result](evidence/native-arm64-p1-current-coordinated-tier-profile-v82-20261105-local/result.json) |
 | HTTP cancellation scenarios observed | 9/9 scoped | Retain scenario pass and establish exact-request JIT execution in both source and program lanes | [Current ARM64 cancellation result](evidence/native-arm64-p2-http-cancel-current-producer-v86-20261105-local/result.json) |
 | Source/program cancellation JIT lanes proven | 0/2 | 2/2, with request-bound raw execution evidence | [Attribution](evidence/x86-region-suspend-http-cancellation-20261103-local/tier-attribution.json) |

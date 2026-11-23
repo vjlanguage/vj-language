@@ -22,9 +22,10 @@ python3 scripts/checks/runtime/check_vj_node_capability_acceptance_matrix.py --l
 ```
 
 The registry is the single acceptance-row source. The baseline inventory holds
-the explanatory Node boundary and observed status; the Runtime Superset plan
-owns task order; later P1-P7 tasks replace `open:` rows with real focused
-fixtures rather than adding duplicate aliases.
+the explanatory Node boundary and observed status. The former P1–P7 sequence
+that once followed this matrix is retired; the matrix remains a historical
+capability registry. Current runtime/backend validation is tracked in the
+[active validation plan](../plan/vj-runtime-backend-validation-reset-2026-11-23.md).
 
 ## Row contract
 

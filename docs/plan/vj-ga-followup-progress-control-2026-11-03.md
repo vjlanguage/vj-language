@@ -2,9 +2,15 @@
 
 Snapshot date: 2026-11-13 (Asia/Singapore)
 
+> **Historical snapshot.** This document preserves the GA accounting and
+> optimization terminology used at that date. Its P1–P7 route is retired; it is
+> not an active implementation queue. Use the [current module ledger](vj-ga-module-progress-2026-11-12.json)
+> for score facts and the [runtime backend validation plan](vj-runtime-backend-validation-reset-2026-11-23.md)
+> for active backend work.
+
 ## Overall modular progress
 
-**341/341 acceptance modules accepted (100.00%).** The [master module ledger](vj-ga-module-progress-2026-11-12.json) is the sole overall progress source. It includes each VJBlog acceptance module, follow-up checkpoint, release gate, P1/P2 diagnostic, lifecycle or performance-measurement module, and all seven top-level optimization contracts as unique one-point rows. Family totals are views of this shared score, not parallel scores. The optimization-contract count is a view of its scored module family; parent P1/P2 performance-closure values remain status-only.
+**341/341 acceptance modules accepted (100.00%).** This is a dated snapshot; use the [master module ledger](vj-ga-module-progress-2026-11-12.json) for current score facts. This snapshot's old wording that counted P1–P7 parent optimization contracts as one-point rows is superseded: they are status-only rollups, not atomic modules. Their former route is archived; active backend work follows the [runtime backend validation plan](vj-runtime-backend-validation-reset-2026-11-23.md).
 
 <!-- GA-MODULE-FAMILIES:BEGIN -->
 | Module family | Accepted modules | Share of family |

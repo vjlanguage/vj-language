@@ -1,0 +1,394 @@
+{
+  "schema": "vj.archived-evidence-purge.v1",
+  "date": "2026-11-23",
+  "status": "completed",
+  "authorization": "The user explicitly retired the P1-P7 route and requested removal of its related evidence and data.",
+  "scope": [
+    {
+      "path": "docs/plan/evidence/ga-modules/optimization-p1",
+      "files": 35761,
+      "bytes": 1289209303
+    },
+    {
+      "path": "docs/plan/evidence/ga-modules/optimization-p2",
+      "files": 2012777,
+      "bytes": 41678930185
+    },
+    {
+      "path": "docs/plan/evidence/ga-modules/optimization-p3",
+      "files": 493374,
+      "bytes": 21595093249
+    },
+    {
+      "path": "docs/plan/evidence/ga-modules/optimization-p4",
+      "files": 967384,
+      "bytes": 29187180053
+    },
+    {
+      "path": "docs/plan/evidence/ga-modules/optimization-p5",
+      "files": 304662,
+      "bytes": 18075140054
+    },
+    {
+      "path": "docs/plan/evidence/ga-modules/optimization-p6",
+      "files": 14436,
+      "bytes": 3699583688
+    },
+    {
+      "path": "docs/plan/evidence/ga-modules/optimization-p7",
+      "files": 470,
+      "bytes": 58750788
+    }
+  ],
+  "expectedTotals": {
+    "files": 3828864,
+    "bytes": 115583887320
+  },
+  "nonterminalAcquisitionsRetiredByUserRequest": [
+    {
+      "status": "in-progress",
+      "path": "docs/plan/evidence/ga-modules/optimization-p2/current-worktree-arm64-blog-tier-program-20261121-compact-plan-run23-local/acquisition-plan.json"
+    },
+    {
+      "status": "correctness-running",
+      "path": "docs/plan/evidence/ga-modules/optimization-p2/current-source-api-aligned-correctness-arm64-20261121-local/acquisition-plan.json"
+    },
+    {
+      "status": "running",
+      "path": "docs/plan/evidence/ga-modules/optimization-p2/current-source-response-api-aligned-performance-arm64-20261121-admission-v1-local/source-promotion-attribution/acquisition-plan.json"
+    },
+    {
+      "status": "building-candidate",
+      "path": "docs/plan/evidence/ga-modules/optimization-p3/trace-budget-optimized-retry-55qkFBSq/matched-rebuild/acquisition-plan.json"
+    },
+    {
+      "status": "running",
+      "path": "docs/plan/evidence/ga-modules/optimization-p4/literal-pool-graph-domain-arm64-releasefast-20261120-local/causal-isolation/acquisition-plan.json"
+    },
+    {
+      "status": "in-progress",
+      "path": "docs/plan/evidence/ga-modules/optimization-p5/admitted-provider-chunked-scan-source-cold-abba-arm64-20261116-local/acquisition-plan.json"
+    }
+  ],
+  "preRemovalChecks": {
+    "openFileHandlesFound": false,
+    "check": "lsof -nP | rg '/docs/plan/evidence/.*(optimization-p[1-7]|p[1-7]-|native-arm64-p[1-7])'",
+    "exitCode": 1,
+    "interpretation": "No matching open handles were reported. Nonterminal acquisition records were explicitly retired by the user's route-reset authorization."
+  },
+  "retained": [
+    "Archived P1-P7 status and quantitative acceptance summaries",
+    "Canonical docs/plan/vj-ga-module-progress-2026-11-12.json ledger",
+    "Other GA atomic-module evidence outside the seven optimization-pN roots",
+    "New runtime-backend-validation evidence",
+    "Rust Cargo target caches and other build products"
+  ],
+  "previousAttempt": {
+    "status": "timed-out-and-terminated",
+    "timeoutSeconds": 120,
+    "permissionError": "PermissionError: [Errno 13] Permission denied: '/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/ga-modules/optimization-p1/current-ga1-arm64-peak-rss-20261120/runner-root/scripts/benchmarks'",
+    "remainingAfterAttempt": [
+      {
+        "path": "docs/plan/evidence/ga-modules/optimization-p1",
+        "files": 1604,
+        "bytes": 411946576
+      },
+      {
+        "path": "docs/plan/evidence/ga-modules/optimization-p2",
+        "files": 1616142,
+        "bytes": 33914624002
+      }
+    ],
+    "estimatedRemovedBeforeRetry": {
+      "files": 430792,
+      "bytes": 8641568910
+    },
+    "rootResults": [
+      {
+        "path": "docs/plan/evidence/ga-modules/optimization-p1",
+        "status": "removed",
+        "filesAtRetry": 1604,
+        "bytesAtRetry": 411946576,
+        "filesRemovedBeforeRetry": 34157,
+        "bytesRemovedBeforeRetry": 877262727,
+        "totalFilesRemoved": 35761,
+        "totalBytesRemoved": 1289209303
+      },
+      {
+        "path": "docs/plan/evidence/ga-modules/optimization-p2",
+        "status": "failed",
+        "filesAtRetry": 1616142,
+        "bytesAtRetry": 33914624002,
+        "filesRemovedBeforeRetry": 396635,
+        "bytesRemovedBeforeRetry": 7764306183,
+        "error": "PermissionError: [Errno 13] Permission denied: '/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/ga-modules/optimization-p2/p2-posts-pagination-single-pass-arm64-20261117-local/inputs/control/src/public/handlers'",
+        "filesStillPresent": 927255,
+        "bytesStillPresent": 18877848536,
+        "totalFilesRemoved": 1085522,
+        "totalBytesRemoved": 22801081649
+      },
+      {
+        "path": "docs/plan/evidence/ga-modules/optimization-p3",
+        "status": "removing",
+        "filesAtRetry": 493374,
+        "bytesAtRetry": 21595093249,
+        "filesRemovedBeforeRetry": 0,
+        "bytesRemovedBeforeRetry": 0
+      }
+    ]
+  },
+  "completion": {
+    "removedRoots": [
+      {
+        "path": "docs/plan/evidence/ga-modules/optimization-p1",
+        "status": "already-removed",
+        "filesRemainingBeforeFinalPass": 0,
+        "bytesRemainingBeforeFinalPass": 0,
+        "totalFilesRemovedFromOriginalRoot": 35761,
+        "totalBytesRemovedFromOriginalRoot": 1289209303
+      },
+      {
+        "path": "docs/plan/evidence/ga-modules/optimization-p2",
+        "status": "removed",
+        "filesRemainingBeforeFinalPass": 927255,
+        "bytesRemainingBeforeFinalPass": 18877848536,
+        "filesRemovedBeforeFinalPass": 1085522,
+        "bytesRemovedBeforeFinalPass": 22801081649,
+        "filesRemovedThisPass": 927255,
+        "bytesRemovedThisPass": 18877848536,
+        "totalFilesRemovedFromOriginalRoot": 2012777,
+        "totalBytesRemovedFromOriginalRoot": 41678930185
+      },
+      {
+        "path": "docs/plan/evidence/ga-modules/optimization-p3",
+        "status": "removed",
+        "filesRemainingBeforeFinalPass": 366486,
+        "bytesRemainingBeforeFinalPass": 13492615886,
+        "filesRemovedBeforeFinalPass": 126888,
+        "bytesRemovedBeforeFinalPass": 8102477363,
+        "filesRemovedThisPass": 366486,
+        "bytesRemovedThisPass": 13492615886,
+        "totalFilesRemovedFromOriginalRoot": 493374,
+        "totalBytesRemovedFromOriginalRoot": 21595093249
+      },
+      {
+        "path": "docs/plan/evidence/ga-modules/optimization-p4",
+        "status": "removed",
+        "filesRemainingBeforeFinalPass": 967384,
+        "bytesRemainingBeforeFinalPass": 29187180053,
+        "filesRemovedBeforeFinalPass": 0,
+        "bytesRemovedBeforeFinalPass": 0,
+        "filesRemovedThisPass": 967384,
+        "bytesRemovedThisPass": 29187180053,
+        "totalFilesRemovedFromOriginalRoot": 967384,
+        "totalBytesRemovedFromOriginalRoot": 29187180053
+      },
+      {
+        "path": "docs/plan/evidence/ga-modules/optimization-p5",
+        "status": "removed",
+        "filesRemainingBeforeFinalPass": 304662,
+        "bytesRemainingBeforeFinalPass": 18075140054,
+        "filesRemovedBeforeFinalPass": 0,
+        "bytesRemovedBeforeFinalPass": 0,
+        "filesRemovedThisPass": 304662,
+        "bytesRemovedThisPass": 18075140054,
+        "totalFilesRemovedFromOriginalRoot": 304662,
+        "totalBytesRemovedFromOriginalRoot": 18075140054
+      },
+      {
+        "path": "docs/plan/evidence/ga-modules/optimization-p6",
+        "status": "removed",
+        "filesRemainingBeforeFinalPass": 14436,
+        "bytesRemainingBeforeFinalPass": 3699583688,
+        "filesRemovedBeforeFinalPass": 0,
+        "bytesRemovedBeforeFinalPass": 0,
+        "filesRemovedThisPass": 14436,
+        "bytesRemovedThisPass": 3699583688,
+        "totalFilesRemovedFromOriginalRoot": 14436,
+        "totalBytesRemovedFromOriginalRoot": 3699583688
+      },
+      {
+        "path": "docs/plan/evidence/ga-modules/optimization-p7",
+        "status": "removed",
+        "filesRemainingBeforeFinalPass": 470,
+        "bytesRemainingBeforeFinalPass": 58750788,
+        "filesRemovedBeforeFinalPass": 0,
+        "bytesRemovedBeforeFinalPass": 0,
+        "filesRemovedThisPass": 470,
+        "bytesRemovedThisPass": 58750788,
+        "totalFilesRemovedFromOriginalRoot": 470,
+        "totalBytesRemovedFromOriginalRoot": 58750788
+      }
+    ],
+    "actualFilesRemoved": 3828864,
+    "actualBytesRemoved": 115583887320
+  },
+  "preflight": [
+    {
+      "path": "docs/plan/evidence/ga-modules/optimization-p1",
+      "status": "ok",
+      "files": 35761,
+      "bytes": 1289209303
+    },
+    {
+      "path": "docs/plan/evidence/ga-modules/optimization-p2",
+      "status": "ok",
+      "files": 2012777,
+      "bytes": 41678930185
+    },
+    {
+      "path": "docs/plan/evidence/ga-modules/optimization-p3",
+      "status": "ok",
+      "files": 493374,
+      "bytes": 21595093249
+    },
+    {
+      "path": "docs/plan/evidence/ga-modules/optimization-p4",
+      "status": "ok",
+      "files": 967384,
+      "bytes": 29187180053
+    },
+    {
+      "path": "docs/plan/evidence/ga-modules/optimization-p5",
+      "status": "ok",
+      "files": 304662,
+      "bytes": 18075140054
+    },
+    {
+      "path": "docs/plan/evidence/ga-modules/optimization-p6",
+      "status": "ok",
+      "files": 14436,
+      "bytes": 3699583688
+    },
+    {
+      "path": "docs/plan/evidence/ga-modules/optimization-p7",
+      "status": "ok",
+      "files": 470,
+      "bytes": 58750788
+    }
+  ],
+  "diskBytesBefore": {
+    "total": 1023999787008,
+    "used": 148579631104,
+    "free": 875420155904
+  },
+  "permissionRepairs": [
+    "docs/plan/evidence/ga-modules/optimization-p1/current-ga1-arm64-peak-rss-20261120/runner-root/scripts/benchmarks",
+    "docs/plan/evidence/ga-modules/optimization-p1/current-ga1-arm64-peak-rss-20261120/runner-root/scripts/benchmarks/fixtures",
+    "docs/plan/evidence/ga-modules/optimization-p1/current-ga1-arm64-peak-rss-20261120/runner-root/scripts/benchmarks/__pycache__",
+    "docs/plan/evidence/ga-modules/optimization-p2/p2-posts-pagination-single-pass-arm64-20261117-local/inputs/control",
+    "docs/plan/evidence/ga-modules/optimization-p2/p2-posts-pagination-single-pass-arm64-20261117-local/inputs/control/src",
+    "docs/plan/evidence/ga-modules/optimization-p2/p2-posts-pagination-single-pass-arm64-20261117-local/inputs/control/src/services",
+    "docs/plan/evidence/ga-modules/optimization-p2/p2-posts-pagination-single-pass-arm64-20261117-local/inputs/control/src/domain",
+    "docs/plan/evidence/ga-modules/optimization-p2/p2-posts-pagination-single-pass-arm64-20261117-local/inputs/control/src/api",
+    "docs/plan/evidence/ga-modules/optimization-p2/p2-posts-pagination-single-pass-arm64-20261117-local/inputs/control/src/db",
+    "docs/plan/evidence/ga-modules/optimization-p2/p2-posts-pagination-single-pass-arm64-20261117-local/inputs/control/src/db/repositories",
+    "docs/plan/evidence/ga-modules/optimization-p2/p2-posts-pagination-single-pass-arm64-20261117-local/inputs/control/src/public/handlers"
+  ],
+  "retryDiskBytesBefore": {
+    "total": 1023999787008,
+    "used": 145631506432,
+    "free": 878368280576
+  },
+  "permissionUnlock": {
+    "roots": [],
+    "ownerWriteAddedToFiles": 214,
+    "ownerRwxAddedToDirectories": 128,
+    "symlinksSkipped": 1543,
+    "errors": []
+  },
+  "resumeDiskBytesBefore": {
+    "total": 1023999787008,
+    "used": 128989495296,
+    "free": 895010291712
+  },
+  "resumeDiskBytesAfter": {
+    "total": 1023999787008,
+    "used": 128992231424,
+    "free": 895007555584
+  },
+  "previousAttempts": [
+    {
+      "status": "permission-unlock-pass-finished; purge-stage-failed-on-missing-inventory-helper",
+      "rootResults": [
+        {
+          "path": "docs/plan/evidence/ga-modules/optimization-p1",
+          "status": "already-removed",
+          "filesRemainingAtResume": 0,
+          "bytesRemainingAtResume": 0
+        },
+        {
+          "path": "docs/plan/evidence/ga-modules/optimization-p2",
+          "status": "failed",
+          "ownerFilesUnlocked": 190,
+          "ownerDirectoriesUnlocked": 128,
+          "symlinksSkipped": 381,
+          "error": "NameError: name 'inventory' is not defined",
+          "postFailureInventoryError": "NameError: name 'inventory' is not defined"
+        },
+        {
+          "path": "docs/plan/evidence/ga-modules/optimization-p3",
+          "status": "failed",
+          "ownerFilesUnlocked": 0,
+          "ownerDirectoriesUnlocked": 0,
+          "symlinksSkipped": 305,
+          "error": "NameError: name 'inventory' is not defined",
+          "postFailureInventoryError": "NameError: name 'inventory' is not defined"
+        },
+        {
+          "path": "docs/plan/evidence/ga-modules/optimization-p4",
+          "status": "failed",
+          "ownerFilesUnlocked": 7,
+          "ownerDirectoriesUnlocked": 0,
+          "symlinksSkipped": 725,
+          "error": "NameError: name 'inventory' is not defined",
+          "postFailureInventoryError": "NameError: name 'inventory' is not defined"
+        },
+        {
+          "path": "docs/plan/evidence/ga-modules/optimization-p5",
+          "status": "failed",
+          "ownerFilesUnlocked": 17,
+          "ownerDirectoriesUnlocked": 0,
+          "symlinksSkipped": 132,
+          "error": "NameError: name 'inventory' is not defined",
+          "postFailureInventoryError": "NameError: name 'inventory' is not defined"
+        },
+        {
+          "path": "docs/plan/evidence/ga-modules/optimization-p6",
+          "status": "failed",
+          "ownerFilesUnlocked": 0,
+          "ownerDirectoriesUnlocked": 0,
+          "symlinksSkipped": 0,
+          "error": "NameError: name 'inventory' is not defined",
+          "postFailureInventoryError": "NameError: name 'inventory' is not defined"
+        },
+        {
+          "path": "docs/plan/evidence/ga-modules/optimization-p7",
+          "status": "failed",
+          "ownerFilesUnlocked": 0,
+          "ownerDirectoriesUnlocked": 0,
+          "symlinksSkipped": 0,
+          "error": "NameError: name 'inventory' is not defined",
+          "postFailureInventoryError": "NameError: name 'inventory' is not defined"
+        }
+      ],
+      "permissionUnlock": {
+        "roots": [],
+        "ownerWriteAddedToFiles": 214,
+        "ownerRwxAddedToDirectories": 128,
+        "symlinksSkipped": 1543,
+        "errors": []
+      }
+    }
+  ],
+  "finalPassDiskBytesBefore": {
+    "total": 1023999787008,
+    "used": 128992231424,
+    "free": 895007555584
+  },
+  "finalPassDiskBytesAfter": {
+    "total": 1023999787008,
+    "used": 79311822848,
+    "free": 944687964160
+  }
+}

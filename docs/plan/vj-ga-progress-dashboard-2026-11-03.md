@@ -1,11 +1,17 @@
 # VJ GA Progress Dashboard
 
+> **Historical dashboard snapshot.** Use the [canonical module ledger](vj-ga-module-progress-2026-11-12.json)
+> for current atomic-module scores. Optimization-contract/P1–P7 passages below
+> are historical and are not an active runtime roadmap; new backend work is
+> tracked in the [runtime backend validation plan](vj-runtime-backend-validation-reset-2026-11-23.md).
+
 ## Overall modular progress
 
-**341/341 acceptance modules accepted (100.00%).** The
-[master module ledger](vj-ga-module-progress-2026-11-12.json) records
-one point per accepted module. Its optimization contract rows link to their
-producer- and workload-scoped acceptance evidence.
+**341/341 acceptance modules accepted (100.00%).**
+The [master module ledger](vj-ga-module-progress-2026-11-12.json) records
+one point per accepted atomic module. The former P1–P7 rollups are status-only
+history; their raw experiment trees were purged. New backend work is tracked in
+the [runtime backend validation plan](vj-runtime-backend-validation-reset-2026-11-23.md).
 
 <!-- GA-MODULE-FAMILIES:BEGIN -->
 | Module family | Accepted modules | Share of family |
@@ -127,7 +133,7 @@ declared targets.
 | Cumulative verified release gates | **18/26** | Included as individually identified modules; evidence remains target/producer scoped |
 | Latest ARM64 macOS candidate | **15 unresolved gates** | Producer `4b64d974…c2db487`; release qualification only |
 | Scoped follow-up checkpoints | **21/35** | 14 open checkpoints are separate modules; included in overall modules | [Current ledger](vj-ga-followup-granular-checkpoints-2026-11-03.md) · [Remaining module contract](vj-ga-remaining-modular-acceptance-2026-11-12.md) |
-| Optimization-contract modules | **3/7** | Included in the overall score; P1/P2 closure rollups add no separate points |
+| Former optimization-contract view | **3/7 (historical)** | P1–P7 rollups are not atomic score modules or an active roadmap; see the [archive](archive/optimization-p1-p7/README.md) |
 | Linux ARM64 C09 gate | **4/4 — passed** | GC roots, cancellation, checked fallback and deoptimization pass on producer `945a5641…` |
 | Cumulative X05 Blog concurrency | **passed** | 262,144 response validations on producer `585d8f54…`; frozen candidate remains unqualified |
 | Superseded legacy four-axis score | 83.06% (archived) | Historical fixed-workstream average; superseded by the module ledger and contributes no points |
@@ -136,7 +142,7 @@ declared targets.
 The cumulative gate IDs are C01–C09, X01–X05, R01, R04, L01 and D01. Performance,
 language scope and remaining release delivery gates remain unresolved. Linux correctness is
 tracked only for the exact Linux producer and target; macOS ARM64 evidence does
-not qualify Linux. x86_64 Linux evidence is correctness-only for optimization acceptance; its performance measurements do not qualify ARM64 or advance the active ARM64 optimization contracts. The x86 P1 complete-performance checkpoint is therefore open. Priority 2 optimized-promotion acceptance is the next active target. Other targets remain separate and require their own evidence.
+not qualify Linux. x86_64 Linux evidence is correctness-only; its performance measurements do not qualify ARM64. The former P1–P7 optimization route is retired. Current backend work follows the [runtime backend validation plan](vj-runtime-backend-validation-reset-2026-11-23.md). Other targets remain separate and require their own evidence.
 
 The 2026-11-10 follow-up ledger is **20/35 checkpoints (57.14%)** after excluding x86 performance acceptance. The earlier x86 correctness, eligibility and boundary evidence remains retained; ARM64 P1 remains 0/1, P2 remains 0/1, and cumulative GA coverage remains 18/26 (69.23%).
 

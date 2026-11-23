@@ -5,6 +5,7 @@
 - [Accepted direction and change review](design/vj-agent-first-direction-2026-10-02.md)
 - [Repository rules](../AGENTS.md)
 - [Current source state and implementation scopes](design/vj-current-state-2026-10-02.md)
+- [Active runtime backend validation plan](plan/vj-runtime-backend-validation-reset-2026-11-23.md)
 - [Contribution policy](CONTRIBUTING.md)
 - [Source setup](guides/first-time-setup.md)
 - [Testing and evidence](guides/TESTING.md)
