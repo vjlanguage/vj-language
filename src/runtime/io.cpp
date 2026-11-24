@@ -9,6 +9,8 @@
 
 #include "vj/io.hpp"
 
+#include "runtime/fs_create_directory.hpp"
+
 #include <cstdarg>
 #include <cerrno>
 #include <cstddef>
@@ -17,11 +19,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <sys/stat.h>
-
-#ifdef _WIN32
-#include <direct.h>
-#define mkdir(path, mode) _mkdir(path)
-#endif
 
 namespace vj::runtime {
 
@@ -316,13 +313,7 @@ bool is_directory_impl(const char* path) {
 }
 
 bool mkdir_impl(const char* path) {
-    if (!path) return false;
-
-#ifdef _WIN32
-    return _mkdir(path) == 0 || errno == EEXIST;
-#else
-    return mkdir(path, 0755) == 0 || errno == EEXIST;
-#endif
+    return fs_create_directory(path);
 }
 
 bool remove_impl(const char* path) {

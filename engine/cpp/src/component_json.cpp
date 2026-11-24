@@ -1,9 +1,10 @@
 #include "vj/component_json.hpp"
 #include "vj/checked_host_nominal_shapes.hpp"
+#include "vj/json_number.hpp"
+#include "vj/json_string.hpp"
 #include "yyjson.h"
 #include <charconv>
 #include <cmath>
-#include <cstdio>
 #include <limits>
 
 namespace vj::engine::cpp {
@@ -36,38 +37,6 @@ bool count_entries(yyjson_val* input, std::size_t& entries, unsigned depth, std:
         }
     }
     return true;
-}
-void quote(std::string_view value, std::string& output) {
-    constexpr char hex[] = "0123456789abcdef";
-    output.push_back('"');
-    std::size_t span_begin = 0;
-    for (std::size_t index = 0; index < value.size(); ++index) {
-        const auto c = static_cast<unsigned char>(value[index]);
-        std::string_view escape;
-        switch (c) {
-        case '"': escape = "\\\""; break;
-        case '\\': escape = "\\\\"; break;
-        case '\b': escape = "\\b"; break;
-        case '\f': escape = "\\f"; break;
-        case '\n': escape = "\\n"; break;
-        case '\r': escape = "\\r"; break;
-        case '\t': escape = "\\t"; break;
-        default: break;
-        }
-        if (!escape.empty()) {
-            if (span_begin < index) output.append(value.data() + span_begin, index - span_begin);
-            output.append(escape);
-            span_begin = index + 1;
-        } else if (c < 0x20) {
-            if (span_begin < index) output.append(value.data() + span_begin, index - span_begin);
-            output.append("\\u00");
-            output.push_back(hex[c >> 4]);
-            output.push_back(hex[c & 15]);
-            span_begin = index + 1;
-        }
-    }
-    if (span_begin < value.size()) output.append(value.data() + span_begin, value.size() - span_begin);
-    output.push_back('"');
 }
 }
 
@@ -141,9 +110,9 @@ bool ComponentJson::parse(std::string_view text, ValueConstruction& output, std:
         if (!document && failure.code == YYJSON_READ_ERROR_MEMORY_ALLOCATION) {
             error = "JSON parsing allocation failed"; return false;
         }
+        if (!document) { error = "invalid JSON"; return false; }
         std::array<std::uint64_t, 2> pending{};
-        if (document) { if (!decode(yyjson_doc_get_root(document.get()), pending, 0, error)) return false; }
-        else pending[0] = std::bit_cast<std::uint64_t>(tags_[0]);
+        if (!decode(yyjson_doc_get_root(document.get()), pending, 0, error)) return false;
         return output.write_unchecked(pending, error);
     } catch (const std::bad_alloc&) { error = "JSON value construction allocation failed"; return false; }
     catch (const std::length_error&) { error = "JSON value construction exceeds the container size limit"; return false; }
@@ -164,8 +133,12 @@ ComponentJson::BoundedParseResult ComponentJson::parse_bounded(
             error = "JSON parsing allocation failed";
             return BoundedParseResult::Failed;
         }
+        if (!document) {
+            error = "invalid JSON";
+            return BoundedParseResult::Failed;
+        }
         std::size_t demand = 0;
-        if (document && !count_entries(yyjson_doc_get_root(document.get()), demand, 0, error))
+        if (!count_entries(yyjson_doc_get_root(document.get()), demand, 0, error))
             return BoundedParseResult::Failed;
         const auto available = heap_->available_entries(error);
         if (!available) return BoundedParseResult::Failed;
@@ -174,12 +147,8 @@ ComponentJson::BoundedParseResult ComponentJson::parse_bounded(
             return BoundedParseResult::InsufficientCapacity;
         }
         std::array<std::uint64_t, 2> pending{};
-        if (document) {
-            if (!decode(yyjson_doc_get_root(document.get()), pending, 0, error))
-                return BoundedParseResult::Failed;
-        } else {
-            pending[0] = std::bit_cast<std::uint64_t>(tags_[0]);
-        }
+        if (!decode(yyjson_doc_get_root(document.get()), pending, 0, error))
+            return BoundedParseResult::Failed;
         return output.write_unchecked(pending, error)
             ? BoundedParseResult::Completed : BoundedParseResult::Failed;
     } catch (const std::bad_alloc&) {
@@ -266,9 +235,9 @@ bool ComponentJson::encode(std::span<const std::uint64_t> value, std::string& ou
         else {
             const auto number = std::bit_cast<double>(value[1]);
             if (!std::isfinite(number)) { error = "JSON cannot encode a non-finite number"; return false; }
-            const int length = std::snprintf(buffer, sizeof(buffer), "%.17g", number);
-            if (length < 0 || static_cast<std::size_t>(length) >= sizeof(buffer)) { error = "JsonValue number formatting failed"; return false; }
-            output.append(buffer, static_cast<std::size_t>(length)); return true;
+            const auto formatted = format_json_float(number, buffer, buffer + sizeof(buffer));
+            if (formatted.ec != std::errc{}) { error = "JsonValue number formatting failed"; return false; }
+            output.append(buffer, formatted.ptr); return true;
         }
         if (formatted.ec != std::errc{}) { error = "JsonValue number formatting failed"; return false; }
         output.append(buffer, formatted.ptr); return true;
@@ -277,7 +246,11 @@ bool ComponentJson::encode(std::span<const std::uint64_t> value, std::string& ou
     if (!heap_->validate(payloads_[kind], reference, error)) return false;
     if (kind == 4) {
         const auto text = heap_->string(reference, error); if (!text) return false;
-        quote(*text, output); return true;
+        if (!append_json_string(*text, output)) {
+            error = "JSON string contains invalid UTF-8";
+            return false;
+        }
+        return true;
     }
     const auto count = heap_->array_count(reference, error); if (!count) return false;
     output.push_back(kind == 5 ? '[' : '{');
@@ -287,7 +260,11 @@ bool ComponentJson::encode(std::span<const std::uint64_t> value, std::string& ou
         if (kind == 5) { if (!encode(*element, output, depth + 1, error)) return false; }
         else {
             const auto key = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), (*element)[key_offset_]}, error); if (!key) return false;
-            quote(*key, output); output.push_back(':');
+            if (!append_json_string(*key, output)) {
+                error = "JSON object key contains invalid UTF-8";
+                return false;
+            }
+            output.push_back(':');
             if (!encode(element->subspan(value_offset_, heap_->shapes()->layouts()[value_].words), output, depth + 1, error)) return false;
         }
     }

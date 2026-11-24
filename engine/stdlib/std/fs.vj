@@ -72,7 +72,8 @@ export func writeBytesNew(path: string, contents: Bytes) -> bool {
     return runtimeWriteBytesNew(path, contents)
 }
 
-/// Remove a regular file. A missing file also counts as success.
+/// Remove a regular-file or symbolic-link entry. Missing paths count as success;
+/// directories and other non-file entries return false.
 export func removeFile(path: string) -> bool {
     return runtimeRemoveFile(path)
 }

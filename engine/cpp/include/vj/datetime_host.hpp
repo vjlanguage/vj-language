@@ -9,9 +9,53 @@
 #include <locale>
 #include <optional>
 #include <sstream>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace vj::engine::cpp {
+[[nodiscard]] inline bool format_datetime_utc(std::int64_t seconds,
+    std::string_view format, std::string& output, std::string& error) {
+    error.clear();
+    if (format.find('\0') != std::string_view::npos) {
+        error = "UTC date-time format contains NUL";
+        return false;
+    }
+    if (!std::in_range<std::time_t>(seconds)) {
+        error = "UTC timestamp is outside the platform range";
+        return false;
+    }
+    const auto timestamp = static_cast<std::time_t>(seconds);
+    std::tm calendar{};
+#if defined(_WIN32)
+    if (gmtime_s(&calendar, &timestamp) != 0) {
+#else
+    if (!gmtime_r(&timestamp, &calendar)) {
+#endif
+        error = "UTC timestamp conversion failed";
+        return false;
+    }
+    if (format.empty()) {
+        output.clear();
+        return true;
+    }
+    const std::string owned_format(format);
+    std::vector<char> buffer(128);
+    for (;;) {
+        const auto length = std::strftime(buffer.data(), buffer.size(), owned_format.c_str(), &calendar);
+        if (length) {
+            output.assign(buffer.data(), length);
+            return true;
+        }
+        if (buffer.size() == 65536) {
+            error = "UTC format is invalid or exceeds the output limit";
+            return false;
+        }
+        buffer.resize(buffer.size() * 2);
+    }
+}
+
 [[nodiscard]] inline std::optional<std::int64_t> parse_datetime_utc(
     std::string_view text, std::string_view format) {
     if (text.empty() || format.empty() || text.find('\0') != std::string_view::npos ||
@@ -59,28 +103,9 @@ namespace vj::engine::cpp {
     if (identity == VJCompilerHostIdentity::DatetimeFormatUtc) {
         if (arguments[0].tag != VJ_VALUE_INT || arguments[0].auxiliary != 0)
             return fail("C++ UTC formatting requires an integer timestamp");
-        if (format->find('\0') != std::string_view::npos)
-            return fail("UTC date-time format contains NUL");
         const auto seconds = std::bit_cast<std::int64_t>(arguments[0].payload);
-        if (!std::in_range<std::time_t>(seconds)) return fail("UTC timestamp is outside the platform range");
-        const auto timestamp = static_cast<std::time_t>(seconds);
-        std::tm calendar{};
-#if defined(_WIN32)
-        if (gmtime_s(&calendar, &timestamp) != 0) return fail("UTC timestamp conversion failed");
-#else
-        if (!gmtime_r(&timestamp, &calendar)) return fail("UTC timestamp conversion failed");
-#endif
         std::string output;
-        if (!format->empty()) {
-            const std::string owned_format(*format);
-            std::vector<char> buffer(128);
-            for (;;) {
-                const auto length = std::strftime(buffer.data(), buffer.size(), owned_format.c_str(), &calendar);
-                if (length) { output.assign(buffer.data(), length); break; }
-                if (buffer.size() == 65536) return fail("UTC format is invalid or exceeds the output limit");
-                buffer.resize(buffer.size() * 2);
-            }
-        }
+        if (!format_datetime_utc(seconds, *format, output, error)) return VJ_STATUS_FAILED;
         const auto value = values.make_string(output, error);
         if (!value) return VJ_STATUS_FAILED;
         result = *value; return VJ_STATUS_OK;

@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/utf8_scalars.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <limits>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <variant>
 #if defined(__unix__) || defined(__APPLE__)
@@ -51,16 +53,24 @@ inline NativeFilesystemResult native_filesystem_call(NativeFilesystemOperation o
         const bool private_replace = operation == O::WritePrivateBytes;
         struct TemporaryPath {
             std::string name;
-            ~TemporaryPath() { if (!name.empty()) ::unlink(name.c_str()); }
+            bool remove_on_failure = false;
+            ~TemporaryPath() {
+                if (remove_on_failure && !name.empty()) ::unlink(name.c_str());
+            }
         } temporary;
         int fd;
         if (private_replace) {
             std::string pattern = native + ".XXXXXX";
             fd = ::mkstemp(pattern.data());
-            if (fd >= 0) temporary.name = std::move(pattern);
+            if (fd >= 0) {
+                temporary.name = std::move(pattern);
+                temporary.remove_on_failure = true;
+            }
         } else {
+            if (exclusive) temporary.name = native;
             do { fd = ::open(native.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC |
                 (exclusive ? O_EXCL : O_TRUNC), 0666); } while (fd < 0 && errno == EINTR);
+            if (fd >= 0 && exclusive) temporary.remove_on_failure = true;
         }
         if (fd < 0) {
             if (exclusive && errno == EEXIST) return false;
@@ -82,19 +92,26 @@ inline NativeFilesystemResult native_filesystem_call(NativeFilesystemOperation o
         if (::close(fd) < 0) return os_error(errno);
         if (private_replace) {
             if (::rename(temporary.name.c_str(), native.c_str()) < 0) return os_error(errno);
-            temporary.name.clear();
         }
+        temporary.remove_on_failure = false;
         return true;
     }
     struct stat status{};
     int queried;
-    do { queried = ::stat(native.c_str(), &status); } while (queried < 0 && errno == EINTR);
+    if (operation == O::RemoveFile) {
+        do { queried = ::lstat(native.c_str(), &status); } while (queried < 0 && errno == EINTR);
+    } else {
+        do { queried = ::stat(native.c_str(), &status); } while (queried < 0 && errno == EINTR);
+    }
     if (operation == O::CreateDirectory) {
         if (queried == 0 && S_ISDIR(status.st_mode)) return true;
+        if (queried == 0) return false;
         if (::mkdir(native.c_str(), 0777) == 0) return true;
         const auto failure = errno;
-        if (failure == EEXIST && ::stat(native.c_str(), &status) == 0 && S_ISDIR(status.st_mode))
-            return true;
+        if (failure == EEXIST) {
+            do { queried = ::stat(native.c_str(), &status); } while (queried < 0 && errno == EINTR);
+            if (queried == 0) return S_ISDIR(status.st_mode);
+        }
         return os_error(failure);
     }
     if (queried < 0) {
@@ -113,13 +130,15 @@ inline NativeFilesystemResult native_filesystem_call(NativeFilesystemOperation o
         std::string data(static_cast<std::size_t>(length), '\0');
         if (!file.seekg(0) || !file.read(data.data(), static_cast<std::streamsize>(data.size())))
             return std::make_error_code(std::errc::io_error);
+        if (!valid_utf8(data))
+            return std::make_error_code(std::errc::illegal_byte_sequence);
         return data;
     }
     case O::Exists: return true;
     case O::IsFile: return bool(S_ISREG(status.st_mode));
     case O::IsDirectory: return bool(S_ISDIR(status.st_mode));
     case O::RemoveFile:
-        if (!S_ISREG(status.st_mode)) return std::make_error_code(std::errc::invalid_argument);
+        if (!S_ISREG(status.st_mode) && !S_ISLNK(status.st_mode)) return false;
         if (::unlink(native.c_str()) < 0 && errno != ENOENT) return os_error(errno);
         return true;
     case O::Metadata:

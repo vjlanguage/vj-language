@@ -21,6 +21,11 @@ inline std::optional<std::string> percent_decode(std::string_view text, bool for
     }
     return result;
 }
+inline std::optional<std::string> decode_path_segment(std::string_view text) {
+    auto decoded = percent_decode(text, false);
+    if (!decoded || !valid_utf8(*decoded)) return std::nullopt;
+    return decoded;
+}
 // WHATWG replacement decoding preserves BOM and consumes each maximal valid
 // prefix of an incomplete sequence before emitting U+FFFD.
 inline std::string replacement_utf8(std::string_view bytes) {
@@ -52,8 +57,8 @@ inline VjStatus decode_url_path_segment(ValueStore& values, std::span<const VjVa
     if (args.size() != 1) { error = "C++ URL path decode requires one argument"; return VJ_STATUS_FAILED; }
     const auto text = values.string_view(args[0], error);
     if (!text) return VJ_STATUS_FAILED;
-    const auto decoded = url_detail::percent_decode(*text, false);
-    if (!decoded || !valid_utf8(*decoded)) { result = {VJ_VALUE_NULL, 0, 0}; return VJ_STATUS_OK; }
+    const auto decoded = url_detail::decode_path_segment(*text);
+    if (!decoded) { result = {VJ_VALUE_NULL, 0, 0}; return VJ_STATUS_OK; }
     const auto value = values.make_string(*decoded, error);
     if (!value) return VJ_STATUS_FAILED;
     result = *value;

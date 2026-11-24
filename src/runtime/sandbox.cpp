@@ -588,18 +588,20 @@ SandboxState* sandbox_current_state(void) {
 
 bool sandbox_path_matches_state(const char* pattern, const char* path) {
     if (!pattern || !path) return false;
-    
+
 #ifndef _WIN32
-    return fnmatch(pattern, path, FNM_PATHNAME) == 0;
-#else
-    // Simple glob matching for Windows
+    if (std::strstr(pattern, "**") == nullptr) {
+        return fnmatch(pattern, path, FNM_PATHNAME) == 0;
+    }
+#endif
+
     const char* p = pattern;
     const char* s = path;
-    
+
     while (*p && *s) {
         if (*p == '*') {
             if (*(p + 1) == '*') {
-                // ** matches anything including /
+                // ** matches across path separators.
                 p += 2;
                 if (*p == '\0') return true;
                 while (*s) {
@@ -608,18 +610,53 @@ bool sandbox_path_matches_state(const char* pattern, const char* path) {
                 }
                 return false;
             } else {
-                // * matches anything except /
+                // * matches one path component.
                 p++;
-                while (*s && *s != '/' && *s != '\\') {
+                while (*s && *s != '/' 
+#ifdef _WIN32
+                       && *s != '\\'
+#endif
+                ) {
                     if (sandbox_path_matches_state(p, s)) return true;
                     s++;
                 }
                 continue;
             }
         } else if (*p == '?') {
-            if (*s == '/' || *s == '\\') return false;
+            if (*s == '/'
+#ifdef _WIN32
+                || *s == '\\'
+#endif
+            ) return false;
             p++;
             s++;
+#ifndef _WIN32
+        } else if (*p == '[') {
+            const char* const class_start = p + 1;
+            const char* cursor = class_start;
+            bool const negate = *cursor == '!' || *cursor == '^';
+            if (negate) cursor++;
+
+            bool matched = false;
+            for (; *cursor && *cursor != ']'; cursor++) {
+                if (cursor[1] == '-' && cursor[2] && cursor[2] != ']') {
+                    matched |= static_cast<unsigned char>(*s) >= static_cast<unsigned char>(cursor[0]) &&
+                               static_cast<unsigned char>(*s) <= static_cast<unsigned char>(cursor[2]);
+                    cursor += 2;
+                } else {
+                    matched |= *cursor == *s;
+                }
+            }
+            if (*cursor != ']') {
+                if (*p != *s) return false;
+                p++;
+                s++;
+            } else {
+                if (*s == '/' || (matched == negate)) return false;
+                p = cursor + 1;
+                s++;
+            }
+#endif
         } else {
             if (*p != *s) return false;
             p++;
@@ -629,7 +666,6 @@ bool sandbox_path_matches_state(const char* pattern, const char* path) {
     
     while (*p == '*') p++;
     return *p == '\0' && *s == '\0';
-#endif
 }
 
 bool sandbox_host_matches_state(const char* pattern, const char* host) {

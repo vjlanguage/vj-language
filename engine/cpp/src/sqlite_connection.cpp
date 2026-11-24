@@ -1,8 +1,10 @@
 #include "vj/sqlite_connection.hpp"
+#include "vj/utf8_scalars.hpp"
 #include "sqlite3.h"
 #include "sqlite_cost_profile.hpp"
 #include <climits>
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <cstring>
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -93,11 +95,15 @@ bool configure_storage(sqlite3* db, bool memory, SqliteStorageConfig config,
     const std::string_view expected = memory ? "memory" : policy->journal_mode;
     if (value != expected) return fail(error, SQLITE_ERROR, "SQLite refused the requested journal mode");
     effective.journal_mode = value;
+    int rc = sqlite3_exec(db, "PRAGMA foreign_keys=ON", nullptr, nullptr, nullptr);
+    if (rc != SQLITE_OK) return sqlite_fail(db, error, rc);
+    if (!setup_scalar(db, "PRAGMA foreign_keys", value, number, error)) return false;
+    if (number != 1) return fail(error, SQLITE_ERROR, "SQLite refused foreign-key enforcement");
     if (!memory) {
         if (!setup_scalar(db, "PRAGMA locking_mode=NORMAL", value, number, error)) return false;
         if (value != "normal") return fail(error, SQLITE_ERROR, "SQLite refused normal connection locking");
     }
-    int rc = sqlite3_exec(db, "PRAGMA synchronous=FULL", nullptr, nullptr, nullptr);
+    rc = sqlite3_exec(db, "PRAGMA synchronous=FULL", nullptr, nullptr, nullptr);
     if (rc != SQLITE_OK) return sqlite_fail(db, error, rc);
     if (!setup_scalar(db, "PRAGMA synchronous", value, number, error)) return false;
     if (number != 2) return fail(error, SQLITE_ERROR, "SQLite refused FULL synchronization");
@@ -159,15 +165,24 @@ bool bind(sqlite3* db, sqlite3_stmt* statement, std::span<const SqliteValue> par
     }
     SqliteCostProfile::Scope binding_cost(profile, SqliteCostProfile::Phase::Bind);
     for (std::size_t i=0; i<parameters.size(); ++i) {
+        bool non_finite_float = false;
         const int rc = std::visit([&](const auto& value) -> int {
             using T = std::decay_t<decltype(value)>; const int index = static_cast<int>(i+1);
             if constexpr (std::is_same_v<T, std::monostate>) return sqlite3_bind_null(statement, index);
             else if constexpr (std::is_same_v<T, bool>) return sqlite3_bind_int(statement, index, value);
             else if constexpr (std::is_same_v<T, std::int64_t>) return sqlite3_bind_int64(statement, index, value);
-            else if constexpr (std::is_same_v<T, double>) return sqlite3_bind_double(statement, index, value);
+            else if constexpr (std::is_same_v<T, double>) {
+                if (!std::isfinite(value)) { non_finite_float = true; return SQLITE_MISMATCH; }
+                return sqlite3_bind_double(statement, index, value);
+            }
             else return sqlite3_bind_text64(statement, index, value.data(), value.size(), SQLITE_TRANSIENT, SQLITE_UTF8);
         }, parameters[i]);
-        if (rc != SQLITE_OK) { sqlite_fail(db, error, rc); return false; }
+        if (rc != SQLITE_OK) {
+            if (non_finite_float)
+                fail(error, SQLITE_MISMATCH, "SQLite parameters cannot contain non-finite floats");
+            else sqlite_fail(db, error, rc);
+            return false;
+        }
     }
     return true;
 }
@@ -475,7 +490,12 @@ SqliteConnection::Query::Progress SqliteConnection::Query::poll_locked(Wait wait
                     const auto* text = sqlite3_column_text(impl_->statement.get(), i);
                     const int length = sqlite3_column_bytes(impl_->statement.get(), i);
                     if (!text) { sqlite_fail(owner.db, error, SQLITE_NOMEM); return rejected(); }
-                    row.emplace_back(std::string(reinterpret_cast<const char*>(text), static_cast<std::size_t>(length))); break;
+                    const std::string_view value(reinterpret_cast<const char*>(text), static_cast<std::size_t>(length));
+                    if (!valid_utf8(value)) {
+                        fail(error, SQLITE_MISMATCH, "SQLite TEXT result is not valid UTF-8");
+                        return rejected();
+                    }
+                    row.emplace_back(std::string(value)); break;
                 }
                 default: fail(error, SQLITE_MISMATCH, "SQLite BLOB has no public SqlValue alternative"); return rejected();
             }

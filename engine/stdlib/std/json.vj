@@ -18,6 +18,7 @@ export func isValid(text: string) -> bool {
 }
 
 /// Parse JSON into the recursive, statically checked JSON value type.
+/// Invalid input is a runtime error.
 export func parseValue(text: string) -> JsonValue {
     return parseJsonValue(text)
 }

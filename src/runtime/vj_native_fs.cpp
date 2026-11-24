@@ -21,6 +21,11 @@
 #include <vector>
 
 #include "runtime/fs_error_contract.hpp"
+#include "runtime/fs_absolute_path.hpp"
+#include "runtime/fs_create_directory.hpp"
+#include "runtime/fs_exists_entry.hpp"
+#include "runtime/fs_remove_entry.hpp"
+#include "runtime/fs_write_entry.hpp"
 #include "vj/runtime/native_resource_token.hpp"
 #include "runtime/vj_native_runtime.hpp"
 
@@ -122,7 +127,12 @@ static int64_t native_fs_register(NativeFsHandleRecord* record) {
 
 static bool native_fs_string_valid(const VjNativeString* value) {
     return (value != nullptr) && value->length >= 0 &&
-           std::strlen(value->chars) == static_cast<size_t>(value->length);
+           fs_string_matches_length(value->chars, static_cast<size_t>(value->length));
+}
+
+static bool native_fs_path_valid(const VjNativeString* value) {
+    return value && value->length > 0 &&
+           fs_path_matches_length(value->chars, static_cast<size_t>(value->length));
 }
 
 static const char* native_fs_mode_string(const VjNativeString* value) {
@@ -204,7 +214,7 @@ void fs_handle_cleanup_impl(void) {
 
 int64_t fs_open_impl(const VjNativeString* path, const VjNativeString* mode) {
     const char* native_mode = native_fs_mode_string(mode);
-    if (!native_fs_string_valid(path) || !native_mode) return 0;
+    if (!native_fs_path_valid(path) || !native_mode) return 0;
     FILE* file = std::fopen(path->chars, native_mode);
     if (!file) return 0;
     auto* record = new (std::nothrow) NativeFsHandleRecord();
@@ -218,7 +228,7 @@ int64_t fs_open_impl(const VjNativeString* path, const VjNativeString* mode) {
 }
 
 int64_t fs_open_dir_impl(const VjNativeString* path) {
-    if (!native_fs_string_valid(path)) return 0;
+    if (!native_fs_path_valid(path)) return 0;
     auto* record = new (std::nothrow) NativeFsHandleRecord();
     if (!record) return 0;
     record->kind = NativeFsHandleKind::DIRECTORY;
@@ -272,7 +282,7 @@ VjNativeString* fs_read_chunk_impl(int64_t handle, int64_t max_bytes) {
 }
 
 int64_t fs_write_chunk_impl(int64_t handle, const VjNativeString* content) {
-    if (!content || content->length < 0) return -1;
+    if (!content || content->length < 0 || !vj_native_string_data(content)) return -1;
     std::lock_guard<std::mutex> const lock(native_fs_handle_mutex());
     NativeFsHandleRecord const* record = native_fs_find_locked(handle);
     if (!record || record->closed || record->kind != NativeFsHandleKind::FILE || !record->file) {
@@ -376,7 +386,9 @@ VjNativeString* fs_read_dir_next_impl(int64_t handle) {
 }
 
 VjNativeString* fs_read_file_impl(const VjNativeString* path) {
-    if (!path) return native_make_string_impl("", 0);
+    if (!native_fs_path_valid(path)) {
+        return native_make_string_impl("", 0);
+    }
     FILE* f = fopen(path->chars, "rb");
     if (!f) return native_make_string_impl("", 0);
     if (!native_fs_seek_file(f, 0, SEEK_END)) {
@@ -550,9 +562,7 @@ static void native_fs_list_dir_async_destroy(void* user_data) {
 }
 
 int64_t fs_read_async_impl(const VjNativeString* path) {
-    if (!vj_task_uv_available() || !path || path->length < 0 ||
-        !vj_native_string_data(path) ||
-        std::strlen(vj_native_string_data(path)) != static_cast<size_t>(path->length)) {
+    if (!vj_task_uv_available() || !native_fs_path_valid(path)) {
         return 0;
     }
 
@@ -594,8 +604,7 @@ int64_t fs_read_async_impl(const VjNativeString* path) {
 int64_t fs_write_async_impl(const VjNativeString* path, const VjNativeString* content) {
     if (!vj_task_uv_available() || !path || !content || path->length < 0 || content->length < 0 ||
         !vj_native_string_data(path) || !vj_native_string_data(content) ||
-        std::strlen(vj_native_string_data(path)) != static_cast<size_t>(path->length) ||
-        std::strlen(vj_native_string_data(content)) != static_cast<size_t>(content->length)) {
+        !fs_path_matches_length(vj_native_string_data(path), static_cast<size_t>(path->length))) {
         return 0;
     }
 
@@ -636,9 +645,7 @@ int64_t fs_write_async_impl(const VjNativeString* path, const VjNativeString* co
 }
 
 int64_t fs_list_dir_async_impl(const VjNativeString* path) {
-    if (!vj_task_uv_available() || !path || path->length < 0 ||
-        !vj_native_string_data(path) ||
-        std::strlen(vj_native_string_data(path)) != static_cast<size_t>(path->length)) {
+    if (!vj_task_uv_available() || !native_fs_path_valid(path)) {
         return 0;
     }
     auto* const context = new (std::nothrow) NativeFsListDirAsyncContext();
@@ -676,13 +683,14 @@ int64_t fs_read_dir_impl(const VjNativeString* path) {
     if (!entries) {
         return 0;
     }
-    if (!path) {
+    if (!path || path->length <= 0 ||
+        static_cast<uint64_t>(path->length) >= static_cast<uint64_t>(PATH_MAX) ||
+        !native_fs_path_valid(path)) {
         return entries;
     }
 
     char dir_buf[PATH_MAX];
-    size_t const copy_len =
-        (size_t)path->length < sizeof(dir_buf) - 1 ? (size_t)path->length : sizeof(dir_buf) - 1;
+    size_t const copy_len = static_cast<size_t>(path->length);
     memcpy(dir_buf, path->chars, copy_len);
     dir_buf[copy_len] = '\0';
     std::vector<std::string> names;
@@ -734,48 +742,47 @@ int64_t fs_read_dir_impl(const VjNativeString* path) {
 
 int64_t fs_write_file_impl(const VjNativeString* path, const VjNativeString* content) {
     if (!path || !content) return 0;
-    FILE* f = fopen(path->chars, "wb");
-    if (!f) return 0;
-    size_t const len = (size_t)content->length;
-    size_t const written = fwrite(content->chars, 1, len, f);
-    fclose(f);
-    return (int64_t)(written == len);
+    if (path->length < 0 || content->length < 0) return 0;
+    return fs_write_entry(
+        path->chars,
+        static_cast<size_t>(path->length),
+        content->chars,
+        static_cast<size_t>(content->length),
+        false
+    ) ? 1 : 0;
 }
 
 int64_t fs_append_file_impl(const VjNativeString* path, const VjNativeString* content) {
     if (!path || !content) return 0;
-    FILE* f = fopen(path->chars, "ab");
-    if (!f) return 0;
-    size_t const len = (size_t)content->length;
-    size_t const written = fwrite(content->chars, 1, len, f);
-    fclose(f);
-    return (int64_t)(written == len);
+    if (path->length < 0 || content->length < 0) return 0;
+    return fs_write_entry(
+        path->chars,
+        static_cast<size_t>(path->length),
+        content->chars,
+        static_cast<size_t>(content->length),
+        true
+    ) ? 1 : 0;
 }
 
 int64_t fs_exists_impl(const VjNativeString* path) {
-    if (!path) return 0;
-    struct stat st;
-    return stat(path->chars, &st) == 0 ? 1 : 0;
+    if (!path || path->length < 0) return 0;
+    return fs_exists_entry(path->chars, static_cast<size_t>(path->length)) ? 1 : 0;
 }
 
 int64_t fs_mkdir_impl(const VjNativeString* path) {
-    if (!path) return 0;
-#ifdef _WIN32
-    return mkdir(path->chars) == 0 ? 1 : 0;
-#else
-    return mkdir(path->chars, 0755) == 0 ? 1 : 0;
-#endif
+    if (!path || path->length < 0) return 0;
+    return fs_create_directory(path->chars, static_cast<size_t>(path->length)) ? 1 : 0;
 }
 
 int64_t fs_mkdir_all_impl(const VjNativeString* path) {
-    if (!path || strlen(path->chars) != (size_t)path->length) return 0;
+    if (!native_fs_path_valid(path)) return 0;
     std::error_code ec;
     std::filesystem::create_directories(path->chars, ec);
     return !ec && std::filesystem::is_directory(path->chars, ec) && !ec ? 1 : 0;
 }
 
 int64_t fs_permissions_impl(const VjNativeString* path) {
-    if (!path || strlen(path->chars) != (size_t)path->length) return -1;
+    if (!native_fs_path_valid(path)) return -1;
     struct stat st;
     if (stat(path->chars, &st) != 0) return -1;
     int mode = 0;
@@ -797,7 +804,7 @@ int64_t fs_permissions_impl(const VjNativeString* path) {
 }
 
 int64_t fs_set_permissions_impl(const VjNativeString* path, int64_t mode) {
-    if (!path || strlen(path->chars) != (size_t)path->length || mode < 0 || mode > 0x1ff) return 0;
+    if (!native_fs_path_valid(path) || mode < 0 || mode > 0x1ff) return 0;
 #ifdef _WIN32
     return 0;
 #else
@@ -1112,7 +1119,7 @@ int64_t fs_close_handle_checked_impl(int64_t handle) {
 }
 
 int64_t fs_write_chunk_checked_impl(int64_t handle, const VjNativeString* content) {
-    if (!native_fs_string_valid(content)) {
+    if (!content || content->length < 0 || !vj_native_string_data(content)) {
         native_fs_raise_string(vj_fs_invalid_argument_error("writeChunk"));
         return -1;
     }
@@ -1142,7 +1149,7 @@ int64_t fs_write_chunk_checked_impl(int64_t handle, const VjNativeString* conten
 }
 
 int64_t fs_open_dir_checked_impl(const VjNativeString* path) {
-    if (!path || path->length <= 0 || !native_fs_string_valid(path)) {
+    if (!native_fs_path_valid(path)) {
         native_fs_raise_string(vj_fs_invalid_path_error("openDir", path ? path->chars : ""));
         return 0;
     }
@@ -1185,7 +1192,7 @@ int64_t fs_open_dir_checked_impl(const VjNativeString* path) {
 }
 
 int64_t fs_open_checked_impl(const VjNativeString* path, const VjNativeString* mode) {
-    if (!path || path->length <= 0 || !native_fs_string_valid(path)) {
+    if (!native_fs_path_valid(path)) {
         native_fs_raise_string(vj_fs_invalid_path_error("open", path ? path->chars : ""));
         return 0;
     }
@@ -1220,8 +1227,8 @@ int64_t fs_open_checked_impl(const VjNativeString* path, const VjNativeString* m
 }
 
 int64_t fs_append_file_checked_impl(const VjNativeString* path, const VjNativeString* content) {
-    if (!path || !content || path->length <= 0 || content->length < 0 ||
-        std::strlen(path->chars) != static_cast<size_t>(path->length)) {
+    if (!native_fs_path_valid(path) || !content || content->length < 0 ||
+        !vj_native_string_data(content)) {
         native_fs_raise_string(vj_fs_invalid_path_error("append", path ? path->chars : ""));
         return 0;
     }
@@ -1241,21 +1248,20 @@ int64_t fs_append_file_checked_impl(const VjNativeString* path, const VjNativeSt
 }
 
 int64_t fs_exists_checked_impl(const VjNativeString* path) {
-    if (!path || path->length <= 0 ||
-        std::strlen(path->chars) != static_cast<size_t>(path->length)) {
+    if (!native_fs_path_valid(path)) {
         native_fs_raise_string(vj_fs_invalid_path_error("exists", path ? path->chars : ""));
         return 0;
     }
     struct stat st;
     if (stat(path->chars, &st) == 0) return 1;
     int const error = errno ? errno : EIO;
-    if (error == ENOENT) return 0;
+    if (error == ENOENT || error == ENOTDIR) return 0;
     native_fs_raise_string(vj_fs_error_from_errno("exists", path->chars, "", error));
     return 0;
 }
 
 VjNativeString* fs_read_checked_impl(const VjNativeString* path) {
-    if (!path || strlen(path->chars) != (size_t)path->length) {
+    if (!native_fs_path_valid(path)) {
         VjFsErrorRecord const record = vj_fs_invalid_path_error("read", path ? path->chars : "");
         return native_fs_raise_string(record);
     }
@@ -1289,7 +1295,8 @@ VjNativeString* fs_read_checked_impl(const VjNativeString* path) {
 }
 
 int64_t fs_write_checked_impl(const VjNativeString* path, const VjNativeString* content) {
-    if (!path || !content || strlen(path->chars) != (size_t)path->length) {
+    if (!native_fs_path_valid(path) || !content || content->length < 0 ||
+        !vj_native_string_data(content)) {
         native_fs_raise_string(vj_fs_invalid_path_error("write", path ? path->chars : ""));
         return 0;
     }
@@ -1305,7 +1312,7 @@ int64_t fs_write_checked_impl(const VjNativeString* path, const VjNativeString* 
 }
 
 int64_t fs_list_dir_checked_impl(const VjNativeString* path) {
-    if (!path || strlen(path->chars) != (size_t)path->length) {
+    if (!native_fs_path_valid(path)) {
         native_fs_raise_string(vj_fs_invalid_path_error("listDir", path ? path->chars : "")); return 0;
     }
 #ifndef _WIN32
@@ -1335,7 +1342,7 @@ int64_t fs_list_dir_checked_impl(const VjNativeString* path) {
 }
 
 int64_t fs_mkdir_all_checked_impl(const VjNativeString* path) {
-    if (!path || strlen(path->chars) != (size_t)path->length) { native_fs_raise_string(vj_fs_invalid_path_error("mkdirAll", path ? path->chars : "")); return 0; }
+    if (!native_fs_path_valid(path)) { native_fs_raise_string(vj_fs_invalid_path_error("mkdirAll", path ? path->chars : "")); return 0; }
     std::error_code ec;
     std::filesystem::create_directories(path->chars, ec);
     if (ec || !std::filesystem::is_directory(path->chars, ec) || ec) {
@@ -1345,7 +1352,7 @@ int64_t fs_mkdir_all_checked_impl(const VjNativeString* path) {
 }
 
 int64_t fs_delete_checked_impl(const VjNativeString* path) {
-    if (!path || strlen(path->chars) != (size_t)path->length) { native_fs_raise_string(vj_fs_invalid_path_error("delete", path ? path->chars : "")); return 0; }
+    if (!native_fs_path_valid(path)) { native_fs_raise_string(vj_fs_invalid_path_error("delete", path ? path->chars : "")); return 0; }
     if (remove(path->chars) == 0 || rmdir(path->chars) == 0) return 1;
     native_fs_raise_string(vj_fs_error_from_errno("delete", path->chars)); return 0;
 }
@@ -1378,33 +1385,41 @@ VjNativeString* fs_temp_dir_checked_impl(const VjNativeString* prefix) {
 
 int64_t fs_remove_impl(const VjNativeString* path) {
     if (!path) return 0;
-    if (remove(path->chars) == 0) return 1;
-    return rmdir(path->chars) == 0 ? 1 : 0;
+    int64_t const result = fs_remove_entry(path->chars, path->length);
+    if (result == static_cast<int64_t>(FsRemoveEntryResult::IoFailure)) {
+        native_fs_raise_string(vj_fs_error_from_errno("removeFile", path->chars));
+        return 0;
+    }
+    if (result == static_cast<int64_t>(FsRemoveEntryResult::InvalidPath)) {
+        native_fs_raise_string(vj_fs_invalid_path_error("removeFile", path->chars));
+        return 0;
+    }
+    return result;
 }
 
 int64_t fs_is_file_impl(const VjNativeString* path) {
-    if (!path) return 0;
+    if (!native_fs_path_valid(path)) return 0;
     struct stat st;
     if (stat(path->chars, &st) != 0) return 0;
     return S_ISREG(st.st_mode) ? 1 : 0;
 }
 
 int64_t fs_is_dir_impl(const VjNativeString* path) {
-    if (!path) return 0;
+    if (!native_fs_path_valid(path)) return 0;
     struct stat st;
     if (stat(path->chars, &st) != 0) return 0;
     return S_ISDIR(st.st_mode) ? 1 : 0;
 }
 
 int64_t fs_file_size_impl(const VjNativeString* path) {
-    if (!path) return -1;
+    if (!native_fs_path_valid(path)) return -1;
     struct stat st;
     if (stat(path->chars, &st) != 0) return -1;
     return (int64_t)st.st_size;
 }
 
 int64_t fs_file_size_checked_impl(const VjNativeString* path) {
-    if (!path || strlen(path->chars) != (size_t)path->length) {
+    if (!native_fs_path_valid(path)) {
         native_fs_raise_string(vj_fs_invalid_path_error("fileSize", path ? path->chars : ""));
         return 0;
     }
@@ -1417,14 +1432,14 @@ int64_t fs_file_size_checked_impl(const VjNativeString* path) {
 }
 
 int64_t fs_last_modified_impl(const VjNativeString* path) {
-    if (!path) return -1;
+    if (!native_fs_path_valid(path)) return -1;
     struct stat st;
     if (stat(path->chars, &st) != 0) return -1;
     return (int64_t)st.st_mtime;
 }
 
 int64_t fs_last_modified_checked_impl(const VjNativeString* path) {
-    if (!path || strlen(path->chars) != (size_t)path->length) {
+    if (!native_fs_path_valid(path)) {
         native_fs_raise_string(vj_fs_invalid_path_error("lastModified", path ? path->chars : ""));
         return 0;
     }
@@ -1437,7 +1452,7 @@ int64_t fs_last_modified_checked_impl(const VjNativeString* path) {
 }
 
 int64_t fs_is_file_checked_impl(const VjNativeString* path) {
-    if (!path || strlen(path->chars) != (size_t)path->length) {
+    if (!native_fs_path_valid(path)) {
         native_fs_raise_string(vj_fs_invalid_path_error("isFile", path ? path->chars : ""));
         return 0;
     }
@@ -1450,7 +1465,7 @@ int64_t fs_is_file_checked_impl(const VjNativeString* path) {
 }
 
 int64_t fs_is_dir_checked_impl(const VjNativeString* path) {
-    if (!path || strlen(path->chars) != (size_t)path->length) {
+    if (!native_fs_path_valid(path)) {
         native_fs_raise_string(vj_fs_invalid_path_error("isDir", path ? path->chars : ""));
         return 0;
     }
@@ -1463,7 +1478,9 @@ int64_t fs_is_dir_checked_impl(const VjNativeString* path) {
 }
 
 int64_t fs_copy_file_impl(const VjNativeString* src, const VjNativeString* dst) {
-    if (!src || !dst) return 0;
+    if (!native_fs_path_valid(src) || !native_fs_path_valid(dst)) {
+        return 0;
+    }
     FILE* fin = fopen(src->chars, "rb");
     if (!fin) return 0;
     FILE* fout = fopen(dst->chars, "wb");
@@ -1481,8 +1498,7 @@ int64_t fs_copy_file_impl(const VjNativeString* src, const VjNativeString* dst) 
 }
 
 int64_t fs_copy_file_checked_impl(const VjNativeString* src, const VjNativeString* dst) {
-    if (!src || !dst || strlen(src->chars) != (size_t)src->length ||
-        strlen(dst->chars) != (size_t)dst->length) {
+    if (!native_fs_path_valid(src) || !native_fs_path_valid(dst)) {
         native_fs_raise_string(vj_fs_invalid_path_error("copyFile", src ? src->chars : ""));
         return 0;
     }
@@ -1522,13 +1538,14 @@ int64_t fs_copy_file_checked_impl(const VjNativeString* src, const VjNativeStrin
 }
 
 int64_t fs_rename_impl(const VjNativeString* old_path, const VjNativeString* new_path) {
-    if (!old_path || !new_path) return 0;
+    if (!native_fs_path_valid(old_path) || !native_fs_path_valid(new_path)) {
+        return 0;
+    }
     return rename(old_path->chars, new_path->chars) == 0 ? 1 : 0;
 }
 
 int64_t fs_rename_checked_impl(const VjNativeString* old_path, const VjNativeString* new_path) {
-    if (!old_path || !new_path || strlen(old_path->chars) != (size_t)old_path->length ||
-        strlen(new_path->chars) != (size_t)new_path->length) {
+    if (!native_fs_path_valid(old_path) || !native_fs_path_valid(new_path)) {
         native_fs_raise_string(vj_fs_invalid_path_error(
             "rename", old_path ? old_path->chars : ""));
         return 0;
@@ -1539,24 +1556,20 @@ int64_t fs_rename_checked_impl(const VjNativeString* old_path, const VjNativeStr
 }
 
 VjNativeString* fs_absolute_path_impl(const VjNativeString* path) {
-    if (!path) return native_make_string_impl("", 0);
-#ifdef _WIN32
-    char buf[MAX_PATH];
-    if (_fullpath(buf, path->chars, MAX_PATH)) return native_make_string_cstr_impl(buf);
-    return string_clone_impl(path);
-#else
-    char buf[PATH_MAX];
-    char const* result = realpath(path->chars, buf);
-    if (result) return native_make_string_cstr_impl(result);
-    std::error_code weak_error;
-    std::filesystem::path const weak =
-        std::filesystem::weakly_canonical(std::filesystem::path(path->chars), weak_error);
-    if (!weak_error && !weak.empty()) {
-        std::string const normalized = weak.string();
-        return native_make_string_impl(normalized.data(), normalized.size());
+    if (!native_fs_path_valid(path)) {
+        return native_make_string_impl("", 0);
     }
-    return string_clone_impl(path);
-#endif
+    std::error_code error;
+    const auto current_directory = std::filesystem::current_path(error);
+    if (error) return string_clone_impl(path);
+    const auto absolute = fs_absolute_path(
+        current_directory,
+        path->chars,
+        static_cast<size_t>(path->length)
+    );
+    if (!absolute) return string_clone_impl(path);
+    const std::string normalized = absolute->string();
+    return native_make_string_impl(normalized.data(), normalized.size());
 }
 
 // NOLINTEND(misc-include-cleaner)

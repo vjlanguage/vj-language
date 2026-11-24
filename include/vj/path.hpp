@@ -206,6 +206,9 @@ bool vj_path_starts_with(const char* path, const char* prefix);
 
 // These three names are also owned by the platform facade and retain its
 // exported C ABI until that shared boundary is migrated.
+#ifdef __cplusplus
+extern "C" {
+#endif
 /**
  * @brief Check if path exists
  */
@@ -220,6 +223,9 @@ bool vj_path_is_file(const char* path);
  * @brief Check if path is a directory
  */
 bool vj_path_is_dir(const char* path);
+#ifdef __cplusplus
+}
+#endif
 
 /**
  * @brief Check if path is a symbolic link

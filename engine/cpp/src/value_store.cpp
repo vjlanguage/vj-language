@@ -1,5 +1,6 @@
 #include "vj/value_store.hpp"
 #include "vj/root_source.hpp"
+#include "value_store_generation.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -156,6 +157,7 @@ struct HeapEntry {
     std::uint32_t generation = 1;
     bool marked = false;
     bool live = false;
+    bool retired = false;
     HeapKind kind = HeapKind::String;
     std::uint32_t array_layout = 0;
     HeapData data = std::string{};
@@ -172,11 +174,6 @@ std::uint32_t handle_index(std::uint64_t handle) {
 
 std::uint32_t handle_generation(std::uint64_t handle) {
     return static_cast<std::uint32_t>(handle >> 32);
-}
-
-std::uint32_t next_generation(std::uint32_t generation) {
-    ++generation;
-    return generation == 0 ? 1 : generation;
 }
 
 void set_error(std::string& error, std::string_view message) {
@@ -282,6 +279,7 @@ struct ValueStore::Impl {
             free_entries.pop_back();
         }
         HeapEntry& entry = entries[index];
+        assert(!entry.live && !entry.retired);
         entry.live = true;
         entry.marked = false;
         entry.kind = kind;
@@ -1303,8 +1301,9 @@ bool ValueStore::sweep_traced(std::span<const VjValue> reachable) noexcept {
             entry.data = std::string{};
             entry.live = false;
             if (impl_->live_allocations != 0) --impl_->live_allocations;
-            entry.generation = next_generation(entry.generation);
-            impl_->free_entries.push_back(index);
+            if (detail::advance_value_store_generation(entry.generation, entry.retired)) {
+                impl_->free_entries.push_back(index);
+            }
         }
         entry.marked = false;
     }

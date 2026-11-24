@@ -1,5 +1,6 @@
 #pragma once
 #include "vj/component_heap.hpp"
+#include "vj/component_environment_generation.hpp"
 #include "vj/value_construction.hpp"
 #include "vj/process_environment.hpp"
 #include "vj/compiler_host_contract.hpp"
@@ -12,7 +13,7 @@ class ComponentProcessEnvironment final {
         std::size_t operator()(std::string_view key) const noexcept{return std::hash<std::string_view>{}(key);}
     };
     std::unordered_map<std::string,std::string,Hash,std::equal_to<>> values_;
-    std::uint64_t generation_ = 1;
+    ComponentEnvironmentGeneration generation_;
     std::shared_ptr<ComponentHeap> heap_;
     std::shared_ptr<const ComponentReferenceOwner> references_;
     std::shared_ptr<ConstructionRoots> roots_;
@@ -50,7 +51,7 @@ public:
         const auto& graph=heap_->shapes()->graph();const auto kind=graph.nodes()[result_word-1].kind;
         if(identity==I::EnvironmentGeneration){
             if(kind!=IR_TYPE_I64){error="environment Generation requires Int result";return false;}
-            const std::uint64_t words[]{generation_};
+            const std::uint64_t words[]{static_cast<std::uint64_t>(generation_.value())};
             return output.write({},words,error);
         }
         auto name=heap_->string(ref(arguments[0][0]),error);if(!name)return false;
@@ -62,14 +63,14 @@ public:
             std::string key(*name),pending(*value);
             if(!output.write({},std::span<const std::uint64_t>{},error))return false;
             values_.insert_or_assign(std::move(key),std::move(pending));
-            if (generation_ != UINT64_MAX) ++generation_;
+            generation_.advance();
             return true;
         }
         auto found=values_.find(*name);
         if(identity==I::EnvironmentRemove){
             if(kind!=IR_TYPE_I1){error="environment Remove requires Bool result";return false;}
             const std::uint64_t words[]{found!=values_.end()};if(!output.write({},words,error))return false;
-            if(found!=values_.end()) { values_.erase(found); if (generation_ != UINT64_MAX) ++generation_; }
+            if(found!=values_.end()) { values_.erase(found); generation_.advance(); }
             return true;
         }
         unsigned string_word=result_word;std::optional<ComponentOptionalLayout> optional;

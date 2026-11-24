@@ -71,6 +71,8 @@ class ComponentHostExecutor final : public ComponentInlineHost {
     std::unique_ptr<ProgramBindings> program_bindings_;
     std::unique_ptr<ComponentJson> json_;
     std::shared_ptr<ComponentTaskStore> tasks_;
+    std::shared_ptr<ComponentFilesystemOwnership> filesystem_ownership_ =
+        std::make_shared<ComponentFilesystemOwnership>();
     std::unique_ptr<ComponentFilesystemService> filesystem_;
     std::unique_ptr<ComponentFilesystemService> https_;
     std::shared_ptr<NativeHostWake> wake_=std::make_shared<NativeHostWake>();
@@ -772,13 +774,13 @@ public:
             if (!error.empty() || input.size() != 1) return ComponentInlineHostResult::Failed;
             const auto text = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input[0]}, error);
             if (!text) return ComponentInlineHostResult::Failed;
-            const auto decoded = url_detail::percent_decode(*text, false);
+            const auto decoded = url_detail::decode_path_segment(*text);
             const auto available = heap_->available_entries(error);
             if (!available) return ComponentInlineHostResult::Failed;
             // A valid decoded string publishes one bounded heap entry. An
             // invalid escape/UTF-8 produces the nullable empty value and does
             // not allocate.
-            if (decoded && valid_utf8(*decoded) && *available < 1) {
+            if (decoded && *available < 1) {
                 error.clear();
                 return ComponentInlineHostResult::Unsupported;
             }
@@ -1719,12 +1721,9 @@ public:
             const auto timestamp = frame.read(expected_body->call_arguments[op.first_call_argument].value, error); if (!error.empty() || timestamp.size() != 1) return false;
             const auto format_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error); if (!error.empty() || format_words.size() != 1) return false;
             const auto format = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), format_words[0]}, error); if (!format) return false;
-            std::tm calendar{}; const auto seconds = std::bit_cast<std::int64_t>(timestamp[0]); const auto instant = static_cast<std::time_t>(seconds);
-            if (!gmtime_r(&instant, &calendar)) { error = "UTC date-time conversion failed"; return false; }
-            std::vector<char> buffer(128); std::size_t length = 0;
-            for (;;) { length = std::strftime(buffer.data(), buffer.size(), std::string(*format).c_str(), &calendar); if (length || buffer.size() >= 65536) break; buffer.resize(buffer.size() * 2); }
-            if (!length) { error = "UTC date-time format is invalid or exceeds the output limit"; return false; }
-            auto value = heap_->make_string(binding.result_word, std::string_view(buffer.data(), length), error); if (!value) return false;
+            std::string output;
+            if (!format_datetime_utc(std::bit_cast<std::int64_t>(timestamp[0]), *format, output, error)) return false;
+            auto value = heap_->make_string(binding.result_word, output, error); if (!value) return false;
             return publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
         }
         if (host.module_index == vj_datetime_host_module && identity == VJCompilerHostIdentity::DatetimeParseUtc) {
@@ -1822,7 +1821,13 @@ public:
                 if (!bytes) return false;
                 contents = *bytes;
             }
-            const auto native=native_filesystem_call(operation,std::filesystem::path(*cwd),*path,contents);
+            const auto cwd_path = std::filesystem::path(*cwd);
+            const bool mutating = operation == NativeFilesystemOperation::WriteBytes ||
+                operation == NativeFilesystemOperation::WriteBytesNew ||
+                operation == NativeFilesystemOperation::RemoveFile;
+            const auto native = mutating
+                ? ComponentFilesystemService::run_sync(filesystem_ownership_, cwd_path, operation, *path, contents)
+                : native_filesystem_call(operation, cwd_path, *path, contents);
             if(const auto* failure=std::get_if<std::error_code>(&native)){error=failure->message();return false;}
             if(const auto* text=std::get_if<std::string>(&native)){
                 auto value=heap_->make_string(binding.result_word,*text,error);if(!value)return false;
@@ -1995,14 +2000,14 @@ public:
             if(!error.empty() || input.size()!=1)return false;
             const auto text=heap_->string({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),input[0]},error);
             if(!text)return false;
-            const auto decoded=url_detail::percent_decode(*text,false);
+            const auto decoded=url_detail::decode_path_segment(*text);
             auto output=ValueConstruction::create(program_->shapes(),roots_,binding.result_word,error);
             if(!output)return false;
             const auto shape=binding.result_word-1;
             const auto optional=component_optional_layout(*program_->shapes(),shape,error);
             if(!optional)return false;
             std::vector<std::uint64_t> words(program_->shapes()->layouts()[shape].words,0);
-            if(decoded && valid_utf8(*decoded)){
+            if(decoded){
                 const auto child_word=program_->shapes()->graph().identity(
                     program_->shapes()->graph().nodes()[shape].children[optional->child]);
                 if(!child_word){error="job URL path decode lacks a canonical String child";return false;}
@@ -2125,7 +2130,8 @@ public:
             }
             auto& service = host.module_index == vj_https_host_module ? https_ : filesystem_;
             if(!service){
-                service=ComponentFilesystemService::create(program_->shapes(),references_,roots_,tasks_,filesystem_task_word_,error);
+                service=ComponentFilesystemService::create(program_->shapes(),references_,roots_,tasks_,filesystem_task_word_,error,
+                    2,256,128 * 1024 * 1024,filesystem_ownership_);
                 if(!service || !service->set_wakeup(wake_,error))return false;
             }
             const auto task=service->submit(identity,*path,bytes,error,

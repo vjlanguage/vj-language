@@ -41,9 +41,8 @@ VjStatus JsonValueHost::parse(ValueStore& values, VjValue input,
         if (!document && failure.code == YYJSON_READ_ERROR_MEMORY_ALLOCATION) {
             error = "JSON parsing allocation failed"; return VJ_STATUS_FAILED;
         }
-        const auto result = document
-            ? decode(values, yyjson_doc_get_root(document.get()), 0, error)
-            : values.make_variant(variant_layout_, tags_[0], std::nullopt, error);
+        if (!document) { error = "invalid JSON"; return VJ_STATUS_FAILED; }
+        const auto result = decode(values, yyjson_doc_get_root(document.get()), 0, error);
         if (!result) return VJ_STATUS_FAILED;
         output = *result;
         return VJ_STATUS_OK;

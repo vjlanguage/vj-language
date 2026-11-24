@@ -3,10 +3,11 @@
 
 #include "vj/checked_host_record.hpp"
 #include "vj/compiler_host_contract.hpp"
+#include "vj/json_number.hpp"
+#include "vj/json_string.hpp"
 #include <bit>
 #include <charconv>
 #include <cmath>
-#include <cstdio>
 
 struct yyjson_val;
 
@@ -166,45 +167,6 @@ private:
     std::array<std::int64_t,7> tags_{};
     std::uint32_t variant_layout_ = 0, field_layout_ = 0, array_layout_ = 0, object_layout_ = 0;
 
-    static bool valid_utf8(std::string_view s) noexcept {
-        const auto* bytes = reinterpret_cast<const unsigned char*>(s.data());
-        std::size_t i = 0;
-        while (i < s.size()) {
-            const unsigned char lead = bytes[i++];
-            if (lead <= 0x7f) continue;
-            unsigned count = 0;
-            std::uint32_t code = 0;
-            if (lead >= 0xc2 && lead <= 0xdf) { count = 1; code = lead & 0x1f; }
-            else if (lead >= 0xe0 && lead <= 0xef) { count = 2; code = lead & 0x0f; }
-            else if (lead >= 0xf0 && lead <= 0xf4) { count = 3; code = lead & 0x07; }
-            else return false;
-            if (count > s.size() - i) return false;
-            for (unsigned j = 0; j < count; ++j) {
-                const unsigned char next = bytes[i++];
-                if ((next & 0xc0) != 0x80) return false;
-                code = (code << 6) | (next & 0x3f);
-            }
-            if ((count == 2 && code < 0x800) || (count == 3 && code < 0x10000) ||
-                (code >= 0xd800 && code <= 0xdfff) || code > 0x10ffff) return false;
-        }
-        return true;
-    }
-    static bool quote(std::string_view s, std::string& out) {
-        if (!valid_utf8(s)) return false;
-        constexpr char hex[] = "0123456789abcdef";
-        out.push_back('"');
-        for (unsigned char c : s) {
-            switch (c) {
-            case '"': out += "\\\""; break; case '\\': out += "\\\\"; break;
-            case '\b': out += "\\b"; break; case '\f': out += "\\f"; break;
-            case '\n': out += "\\n"; break; case '\r': out += "\\r"; break; case '\t': out += "\\t"; break;
-            default: if (c < 0x20) { out += "\\u00"; out.push_back(hex[c >> 4]); out.push_back(hex[c & 15]); } else out.push_back(static_cast<char>(c));
-            }
-        }
-        out.push_back('"');
-        return true;
-    }
-
     bool encode(ValueStore& values, VjValue value, std::string& out, std::string& error, unsigned depth) const {
         if (depth > 512) { error = "JsonValue nesting exceeds the serialization depth limit"; return false; }
         const auto tag = values.variant_tag(value, variant_layout_, error); if (!tag) return false;
@@ -215,8 +177,8 @@ private:
         auto payload = values.variant_payload(value, variant_layout_, *tag, error); if (!payload) return false;
         if (kind == 1) { if (payload->tag != VJ_VALUE_BOOL || payload->auxiliary || payload->payload > 1) { error="JsonValue Bool payload is invalid"; return false; } out += payload->payload ? "true" : "false"; return true; }
         if (kind == 2) { if (payload->tag != VJ_VALUE_INT || payload->auxiliary) { error="JsonValue Integer payload is invalid"; return false; } char buffer[32]; auto r=std::to_chars(buffer,buffer+sizeof(buffer),std::bit_cast<std::int64_t>(payload->payload)); if(r.ec!=std::errc{}) { error="JsonValue Integer formatting failed"; return false; } out.append(buffer,r.ptr); return true; }
-        if (kind == 3) { if (payload->tag != VJ_VALUE_FLOAT64 || payload->auxiliary) { error="JsonValue Float payload is invalid"; return false; } const double d=std::bit_cast<double>(payload->payload); if (!std::isfinite(d)) { error="JSON cannot encode a non-finite number"; return false; } char buffer[64]; const int length=std::snprintf(buffer,sizeof(buffer),"%.17g",d); if(length < 0 || static_cast<std::size_t>(length) >= sizeof(buffer)) { error="JsonValue Float formatting failed"; return false; } out.append(buffer,static_cast<std::size_t>(length)); return true; }
-        if (kind == 4) { auto s=values.string_view(*payload,error); if(!s) return false; if(!quote(*s,out)) { error="JSON string contains invalid UTF-8"; return false; } return true; }
+        if (kind == 3) { if (payload->tag != VJ_VALUE_FLOAT64 || payload->auxiliary) { error="JsonValue Float payload is invalid"; return false; } const double d=std::bit_cast<double>(payload->payload); if (!std::isfinite(d)) { error="JSON cannot encode a non-finite number"; return false; } char buffer[64]; const auto formatted=format_json_float(d,buffer,buffer+sizeof(buffer)); if(formatted.ec!=std::errc{}) { error="JsonValue Float formatting failed"; return false; } out.append(buffer,formatted.ptr); return true; }
+        if (kind == 4) { auto s=values.string_view(*payload,error); if(!s) return false; if(!append_json_string(*s,out)) { error="JSON string contains invalid UTF-8"; return false; } return true; }
         const std::uint32_t expected = kind == 5 ? array_layout_ : object_layout_;
         auto actual=values.array_layout(*payload,error); if(!actual || *actual != expected) { if(error.empty()) error="JsonValue array layout mismatch"; return false; }
         auto length=values.array_length(*payload,error); if(!length) return false;
@@ -225,7 +187,7 @@ private:
             if(i) out.push_back(',');
             auto item=values.inspect_array_element(*payload,i,error); if(!item) return false;
             if(kind==5) { if(!encode(values,*item,out,error,depth+1)) return false; }
-            else { auto key=values.inspect_record_field(*item,field_layout_,field_indices_[0],error); if(!key) return false; auto s=values.string_view(*key,error); if(!s) return false; if(!quote(*s,out)) { error="JSON object key contains invalid UTF-8"; return false; } out.push_back(':'); auto child=values.inspect_record_field(*item,field_layout_,field_indices_[1],error); if(!child || !encode(values,*child,out,error,depth+1)) return false; }
+            else { auto key=values.inspect_record_field(*item,field_layout_,field_indices_[0],error); if(!key) return false; auto s=values.string_view(*key,error); if(!s) return false; if(!append_json_string(*s,out)) { error="JSON object key contains invalid UTF-8"; return false; } out.push_back(':'); auto child=values.inspect_record_field(*item,field_layout_,field_indices_[1],error); if(!child || !encode(values,*child,out,error,depth+1)) return false; }
         }
         out.push_back(kind == 5 ? ']' : '}'); return true;
     }

@@ -11,6 +11,7 @@
 #include "vj/io.hpp"
 #include "vj/value.hpp"
 #include "vj/io_lib_impl.hpp"
+#include "runtime/fs_create_directory.hpp"
 
 #include <cstdio>
 #include <cstdint>
@@ -526,8 +527,10 @@ VjValue vj_io_mkdir(VjVM* vm, VjValue* args, int arg_count) {
     if (arg_count < 1 || !vj_is_string(args[0])) {
         return vj_bool_value(false);
     }
-    
-    return vj_bool_value(vj_mkdir(vj_as_cstring(args[0])));
+
+    VjString* const path = vj_as_string(args[0]);
+    return vj_bool_value(path && vj::runtime::fs_create_directory(
+                                     path->chars, path->length));
 }
 
 VjValue vj_io_remove(VjVM* vm, VjValue* args, int arg_count) {
