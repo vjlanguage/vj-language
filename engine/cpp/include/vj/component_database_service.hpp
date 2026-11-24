@@ -213,6 +213,9 @@ public:
         }else{
             if(transaction(identity)){input.transaction=capabilities_->transaction(reference(0),error);if(!input.transaction){error="database transaction admission for host "+std::to_string(static_cast<unsigned>(identity))+": "+error;return false;}}
             else{input.database=capabilities_->database(reference(0),error);if(!input.database){error="database resource admission for host "+std::to_string(static_cast<unsigned>(identity))+": "+error;return false;}}
+            if(identity==I::DbClose && input.database->status().closing){
+                error="SQLite database capability is stale or invalid";return false;
+            }
             if (identity == I::DbExecuteBatchOrNull) {
                 const auto sqls = reference(1);
                 const auto parameter_rows = reference(2);
@@ -277,9 +280,10 @@ public:
             if(arguments[i].size()!=heap_->shapes()->layouts()[selected->parameters[i]-1].words){error="database operand width differs";return false;}
         const auto reference=[&](std::size_t i){return VjValue{VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),arguments[i][0]};};
         auto database=capabilities_->database(reference(0),error);if(!database)return false;
+        if(database->status().closing){error="SQLite database capability is stale or invalid";return false;}
         auto sql=heap_->string(reference(1),error);if(!sql || sql->size()>budget_){if(error.empty())error="database input budget exhausted";return false;}
         auto parameters=codec_->detach_parameters(reference(2),error,budget_-sql->size());if(!parameters)return false;
-        SqliteError native_error;auto lease=database->acquire_accepted(native_error);
+        SqliteError native_error;auto lease=database->acquire(native_error);
         if(!lease){error=native_error.message.empty()?"synchronous database query admission failed":native_error.message;return false;}
         bool needs_writer=false;auto rows=lease->query_with_admission(*sql,*parameters,native_error,false,needs_writer);
         if(needs_writer){error="synchronous database query requires a read-only SQL statement";return false;}

@@ -908,6 +908,39 @@ static void execution_scope_database_isolation(){
     REQUIRE_UNARY(f.finish(f.call(I::DbClose,{db})).empty());f.service->close();
     std::cout<<"execution scopes: database cancellation, independent operation and recovery passed\n";
 }
+static void duplicate_database_close_is_rejected(){
+    Fixture f;const auto db=f.database();auto first=f.call(I::DbClose,{db});
+    const auto* binding=f.service->binding(I::DbClose);REQUIRE_UNARY(binding);
+    auto second=ValueConstruction::create(f.shapes,f.roots,binding->task,f.error);REQUIRE_UNARY(second);
+    const std::uint64_t words[]{db};const std::span<const std::uint64_t> arguments[]{words};
+    REQUIRE_UNARY(!f.service->submit(I::DbClose,arguments,*second,f.error));
+    REQUIRE_UNARY(f.error=="SQLite database capability is stale or invalid");
+    REQUIRE_UNARY(!second->seal(f.error));
+    REQUIRE_UNARY(f.finish(first).empty());
+    f.service->close();
+}
+static void synchronous_query_is_rejected_after_close_admission(){
+    Fixture f;const auto file=(vj::test::module_temp_root()/
+        ("vj-sync-query-close-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".sqlite")).string();
+    const auto db=f.finish(f.call(I::DbOpen,{f.text("sqlite:"+file)}))[0];
+    const auto resource=f.domain->heap->resource(
+        {VJ_VALUE_HEAP_HANDLE,f.domain->heap->arena_id(),db},f.word(T::DbDatabase),f.error);
+    const auto native=std::dynamic_pointer_cast<DatabaseResource>(resource);REQUIRE_UNARY(native);
+    SqliteError lease_error;auto held=native->acquire(lease_error);REQUIRE_UNARY(held && !lease_error.code);
+    const auto close=f.call(I::DbClose,{db});
+    const auto* binding=f.service->binding(I::DbQuerySync);REQUIRE_UNARY(binding);
+    const std::uint64_t database_word[]{db};
+    const std::uint64_t sql_word[]{f.text("SELECT 1")};
+    const std::uint64_t parameters_word[]{f.empty_parameters()};
+    const std::span<const std::uint64_t> arguments[]{database_word,sql_word,parameters_word};
+    auto output=ValueConstruction::create(f.shapes,f.roots,binding->task,f.error);REQUIRE_UNARY(output);
+    REQUIRE_UNARY(!f.service->query_sync(I::DbQuerySync,arguments,*output,f.error));
+    REQUIRE_UNARY(f.error=="SQLite database capability is stale or invalid");
+    held.reset();
+    REQUIRE_UNARY(f.finish(close).empty());
+    f.service->close();
+    REQUIRE_UNARY(std::filesystem::remove(file));
+}
 static void rejected_output(){
     Fixture f;const auto db=f.database();f.finish(f.call(I::DbClose,{db}));
     auto output=ValueConstruction::create(f.shapes,f.roots,f.service->binding(I::DbQuery)->task,f.error);REQUIRE_UNARY(output);
@@ -984,6 +1017,14 @@ TEST_CASE("uncancelled_busy_budget_expires_and_recovers") {
 
 TEST_CASE("execution_scope_database_isolation") {
     execution_scope_database_isolation();
+}
+
+TEST_CASE("duplicate_database_close_is_rejected") {
+    duplicate_database_close_is_rejected();
+}
+
+TEST_CASE("synchronous_query_is_rejected_after_close_admission") {
+    synchronous_query_is_rejected_after_close_admission();
 }
 
 TEST_CASE("contracts_and_values") {
