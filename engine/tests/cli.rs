@@ -3823,6 +3823,91 @@ async func main() {{
 
 #[cfg(feature = "solution-native-baseline")]
 #[test]
+fn native_backend_serves_vjblog_public_feed_with_node_equivalent_json() {
+    let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+    let package = TemporaryPackage::new("");
+    let database_path = package.0.join("feed.sqlite");
+    let source = format!(
+        r#"
+import db from "std.db"
+import {{ Database }} from "std.db"
+import {{ ServerConfig }} from "std.http"
+import httpRouter from "std.httpRouter"
+import feed from "vjblog/src/api/publicFeedRoutes"
+
+async func main() {{
+    let database: Database = await db.open("sqlite:{}")
+    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT NOT NULL, published_at TEXT, created_at TEXT NOT NULL, title TEXT NOT NULL, slug TEXT NOT NULL, excerpt TEXT NOT NULL, author_id INTEGER, cover_media_id INTEGER, updated_at TEXT, is_private INTEGER NOT NULL DEFAULT 0)", [])
+    let _ = await db.execute(database, "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL, display_name TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT NOT NULL, alt_text TEXT NOT NULL, mime_type TEXT NOT NULL, intrinsic_width INTEGER)", [])
+    let _ = await db.execute(database, "CREATE TABLE post_trash (post_id INTEGER PRIMARY KEY, previous_status TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE pages (id INTEGER PRIMARY KEY, slug TEXT NOT NULL, status TEXT NOT NULL, is_private INTEGER NOT NULL DEFAULT 0)", [])
+    let _ = await db.execute(database, "CREATE TABLE page_trash (page_id INTEGER PRIMARY KEY, previous_status TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "INSERT INTO users VALUES (1, 'writer', 'Writer Name')", [])
+    let _ = await db.execute(database, "INSERT INTO media(id, storage_path, alt_text, mime_type) VALUES (7, 'uploads/cover.webp', 'Cover text', 'image/webp')", [])
+    let _ = await db.execute(database, "INSERT INTO site_settings VALUES ('site_title', 'Example Site'), ('site_tagline', 'Fallback tagline'), ('site_description', 'Primary description')", [])
+    let _ = await db.execute(database, "INSERT INTO posts(id, status, published_at, created_at, title, slug, excerpt, author_id, cover_media_id, updated_at) VALUES (1, 'published', '2025-03-20 12:00:00', '2025-03-20 12:00:00', 'March A', 'march-a', 'A', 1, 7, '2025-03-21 12:00:00'), (2, 'scheduled', '2025-03-10 12:00:00', '2025-03-10 12:00:00', 'March B', 'march-b', 'B', 1, NULL, '2025-03-11 12:00:00'), (3, 'draft', NULL, '2025-03-05 12:00:00', 'Draft', 'draft', 'D', 1, NULL, '2025-03-06 12:00:00'), (4, 'scheduled', '2999-01-01 00:00:00', '2025-03-01 12:00:00', 'Future', 'future', 'F', 1, NULL, '2025-03-02 12:00:00')", [])
+    await httpRouter.serve(ServerConfig {{ host: "127.0.0.1", port: {}, maxRequestBodyBytes: 1048576 }}, feed.publicFeedRoutes(database))
+}}
+"#,
+        database_path.display(),
+        port
+    );
+    let workspace_source = TemporaryWorkspaceSource::new(&source);
+    let mut child = KillOnDrop(Some(
+        Command::new(env!("CARGO_BIN_EXE_vj"))
+            .args(["run"])
+            .arg(&workspace_source.0)
+            .env("VJ_CACHE_DIR", package.0.join("cache"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let response = loop {
+        if let Some(status) = child.0.as_mut().unwrap().try_wait().unwrap() {
+            let output = child.0.take().unwrap().wait_with_output().unwrap();
+            panic!(
+                "native VJBlog public feed process exited before accepting a request ({status}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(stream) => break send_http_request(stream, b"GET /api/feed"),
+            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            Err(error) => panic!("VJBlog public feed listener did not become ready: {error}"),
+        }
+    };
+    let metadata_response = send_http_request(
+        TcpStream::connect(("127.0.0.1", port)).unwrap(),
+        b"GET /api/metadata",
+    );
+    let mut process = child.0.take().unwrap();
+    process.kill().unwrap();
+    let server_output = process.wait_with_output().unwrap();
+    let expected = r#"{"site_title":"Example Site","site_description":"Primary description","limit":"20","items":[{"id":"1","title":"March A","slug":"march-a","excerpt":"A","published_at":"2025-03-20 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_media_id":"7","cover_storage_path":"uploads/cover.webp","cover_alt_text":"Cover text","cover_mime_type":"image/webp","updated_at":"2025-03-21 12:00:00","cover_intrinsic_width":""},{"id":"2","title":"March B","slug":"march-b","excerpt":"B","published_at":"2025-03-10 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_media_id":"0","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","updated_at":"2025-03-11 12:00:00","cover_intrinsic_width":""}]}"#;
+    assert!(
+        response.starts_with("HTTP/1.1 200 OK\r\n")
+            && response
+                .to_ascii_lowercase()
+                .contains("content-type: application/json; charset=utf-8")
+            && response.ends_with(expected),
+        "{response:?}; server stderr: {}",
+        String::from_utf8_lossy(&server_output.stderr)
+    );
+    assert!(
+        metadata_response.starts_with("HTTP/1.1 200 OK\r\n")
+            && metadata_response.ends_with(r#"{"site_title":"Example Site","site_tagline":"Fallback tagline","site_description":"Primary description","site_about_url":"","site_github_url":"","site_x_url":"","site_footer_text":"","site_logo_storage_path":"","site_logo_alt_text":"","site_favicon_storage_path":"","home_page_slug":"","public_theme":"default"}"#),
+        "{metadata_response:?}"
+    );
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[test]
 fn native_backend_serves_vjblog_public_feed_metadata_with_nullable_sql_rows() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
