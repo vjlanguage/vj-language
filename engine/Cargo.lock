@@ -1621,6 +1621,8 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
+ "libsqlite3-sys",
  "multer",
  "pulldown-cmark",
  "ring",

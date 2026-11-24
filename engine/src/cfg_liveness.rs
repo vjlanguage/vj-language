@@ -644,6 +644,7 @@ fn instruction_uses(kind: &CfgInstructionKind) -> (Vec<LocalSlotId>, Vec<CfgValu
         | CfgInstructionKind::StoreGlobal { value, .. }
         | CfgInstructionKind::ArrayAppend { value, .. }
         | CfgInstructionKind::Unary { operand: value, .. }
+        | CfgInstructionKind::OptionalUnwrap(value)
         | CfgInstructionKind::EnumPayload { value, .. }
         | CfgInstructionKind::ArrayLength(value)
         | CfgInstructionKind::StructField {

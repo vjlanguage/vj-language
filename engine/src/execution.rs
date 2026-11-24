@@ -51,8 +51,15 @@ pub struct CancellationScope {
     state: Arc<CancellationState>,
 }
 
+#[derive(Clone)]
+pub(crate) struct WeakCancellationScope {
+    identity: usize,
+    state: std::sync::Weak<CancellationState>,
+    cancellation_flags: Arc<[Arc<AtomicBool>]>,
+}
+
 struct CancellationState {
-    cancelled: AtomicBool,
+    cancelled: Arc<AtomicBool>,
     parent: Option<Arc<CancellationState>>,
 }
 
@@ -74,16 +81,46 @@ impl CancellationScope {
         false
     }
 
+    pub(crate) fn downgrade(&self) -> WeakCancellationScope {
+        let mut cancellation_flags = Vec::new();
+        let mut state = Some(self.state.as_ref());
+        while let Some(current) = state {
+            cancellation_flags.push(current.cancelled.clone());
+            state = current.parent.as_deref();
+        }
+        WeakCancellationScope {
+            identity: Arc::as_ptr(&self.state) as usize,
+            state: Arc::downgrade(&self.state),
+            cancellation_flags: cancellation_flags.into(),
+        }
+    }
+
     /// Create a child scope. Parent cancellation is inherited, while child
     /// cancellation does not affect its parent or siblings.
     pub fn child(&self) -> Self {
         Self {
             arena: self.arena,
             state: Arc::new(CancellationState {
-                cancelled: AtomicBool::new(false),
+                cancelled: Arc::new(AtomicBool::new(false)),
                 parent: Some(self.state.clone()),
             }),
         }
+    }
+}
+
+impl WeakCancellationScope {
+    pub(crate) fn identity(&self) -> usize {
+        self.identity
+    }
+
+    pub(crate) fn is_alive(&self) -> bool {
+        self.state.strong_count() != 0
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancellation_flags
+            .iter()
+            .any(|flag| flag.load(Ordering::Acquire))
     }
 }
 
@@ -111,11 +148,52 @@ pub enum RuntimeValue {
         declaration: DeclarationId,
         variant: usize,
     },
+    /// Opaque, session-local route metadata returned by the HTTP router host.
+    /// Its source-visible `routeCount` field is retained, while matching
+    /// authority remains in the immutable host-owned index.
+    HttpRouteIndex(HttpRouteIndexValue),
     Function(DeclarationId),
     Closure(HeapId),
     Cell(HeapId),
     HostCallable(ResolvedValue),
     Task(TaskId),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HttpRouteIndexValue {
+    declaration: DeclarationId,
+    owner: u32,
+    index: Arc<crate::http_route_index::HttpRouteIndex>,
+}
+
+impl HttpRouteIndexValue {
+    pub(crate) fn new(
+        declaration: DeclarationId,
+        owner: u32,
+        index: crate::http_route_index::HttpRouteIndex,
+    ) -> Self {
+        Self {
+            declaration,
+            owner,
+            index: Arc::new(index),
+        }
+    }
+
+    pub(crate) fn declaration(&self) -> DeclarationId {
+        self.declaration
+    }
+
+    fn is_owned_by(&self, owner: u32) -> bool {
+        self.owner == owner
+    }
+
+    pub(crate) fn match_route(&self, method: &str, path: &str) -> Option<usize> {
+        self.index.match_route(method, path)
+    }
+
+    pub(crate) fn route_count(&self) -> usize {
+        self.index.route_count()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -308,6 +386,11 @@ pub struct HostCallContext<'tasks> {
 }
 
 impl HostCallContext<'_> {
+    pub(crate) fn materialize_host_result(&self, value: &HostValue) -> Option<RuntimeValue> {
+        let expected = self.call_result_type?;
+        materialize_host_value(self.types, self.tasks, value, expected)
+    }
+
     /// Resolve a stable host ABI type key to this program's nominal declaration.
     /// The returned identity is valid only for the owning interpreter session.
     pub fn external_nominal_declaration(
@@ -364,6 +447,26 @@ impl HostCallContext<'_> {
             type_arguments: Arc::from(arguments.clone()),
             fields: Arc::from(canonical),
         })
+    }
+
+    pub(crate) fn http_route_index_value(
+        &self,
+        key: &ExternalNominalType,
+        index: crate::http_route_index::HttpRouteIndex,
+    ) -> Result<RuntimeValue, RuntimeError> {
+        let declaration = self
+            .types
+            .external_nominal_declaration(key)
+            .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::InvalidHostStruct))?;
+        Ok(RuntimeValue::HttpRouteIndex(HttpRouteIndexValue::new(
+            declaration,
+            self.tasks.id,
+            index,
+        )))
+    }
+
+    pub(crate) fn owns_http_route_index(&self, index: &HttpRouteIndexValue) -> bool {
+        index.is_owned_by(self.tasks.id)
     }
 
     /// Register a closure retained by a host callback or route table. Pair
@@ -859,15 +962,48 @@ impl<'program> ExecutionState<'program> {
     }
 
     #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn insert_native_optional_int(
+        &mut self,
+        value: i64,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        self.native_values
+            .insert(RuntimeValue::Integer(value))
+            .map_err(|error| {
+                RuntimeError::global(match error {
+                    crate::native_values::NativeValueError::CapacityExceeded
+                    | crate::native_values::NativeValueError::SlotIdExhausted => {
+                        RuntimeErrorKind::HeapHandleExhausted
+                    }
+                    _ => RuntimeErrorKind::InvalidHeapHandle,
+                })
+            })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn insert_native_http_route_index(
+        &mut self,
+        value: HttpRouteIndexValue,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        self.native_values
+            .insert(RuntimeValue::HttpRouteIndex(value))
+            .map_err(|error| {
+                RuntimeError::global(match error {
+                    crate::native_values::NativeValueError::CapacityExceeded => {
+                        RuntimeErrorKind::HeapHandleExhausted
+                    }
+                    _ => RuntimeErrorKind::InvalidHeapHandle,
+                })
+            })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
     pub(crate) fn create_native_int_array(
         &mut self,
         values: Vec<i64>,
     ) -> Result<crate::native_abi::VjValue, RuntimeError> {
         // Generated code receives only a generation-checked arena handle.
-        // Native values are currently retained until this ExecutionState is
-        // dropped; safepoint roots publish liveness, but no native-value sweep
-        // is enabled yet. The value arena applies cumulative per-session array
-        // limits so repeated native entries cannot grow this owner without bound.
+        // Safepoint root maps let the owner reclaim dead arrays and reuse the
+        // bounded live-value budget during a long-running execution.
         self.native_values
             .insert_int_array(values)
             .map_err(|error| {
@@ -1003,6 +1139,14 @@ impl<'program> ExecutionState<'program> {
         name: &str,
     ) -> Result<RuntimeValue, RuntimeError> {
         let value = self.decode_native_heap_value(handle)?;
+        if let RuntimeValue::HttpRouteIndex(index) = value {
+            if index.declaration() != expected_declaration || name != "routeCount" {
+                return Err(RuntimeError::global(RuntimeErrorKind::InvalidStructValue));
+            }
+            return i64::try_from(index.route_count())
+                .map(RuntimeValue::Integer)
+                .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidStructValue));
+        }
         let RuntimeValue::Struct {
             declaration,
             type_arguments,
@@ -1026,6 +1170,7 @@ impl<'program> ExecutionState<'program> {
                 | RuntimeValue::Struct { .. }
                 | RuntimeValue::Enum { .. }
                 | RuntimeValue::Function(_)
+                | RuntimeValue::HttpRouteIndex(_)
                 | RuntimeValue::Closure(_)),
             )) => Ok(value.clone()),
             Some(_) => Err(RuntimeError::global(RuntimeErrorKind::InvalidStructValue)),
@@ -1172,7 +1317,7 @@ impl<'program> ExecutionState<'program> {
         &mut self,
         array: crate::native_abi::VjValue,
         value: RuntimeValue,
-    ) -> Result<(), RuntimeError> {
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
         let array = self.normalize_native_heap_handle(array)?;
         self.native_values
             .append_array_value(array, value)
@@ -1317,10 +1462,27 @@ impl<'program> ExecutionState<'program> {
             })
     }
 
-    #[cfg(any())]
+    #[cfg(feature = "solution-native-baseline")]
     pub(crate) fn sweep_native_values(
         &mut self,
-        additional_roots: &[crate::native_abi::VjValue],
+        marked_tasks: &HashSet<TaskId>,
+    ) -> Result<usize, RuntimeError> {
+        self.sweep_native_values_for_tasks(marked_tasks.iter().copied())
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn sweep_native_values_if_due(&mut self) -> Result<(), RuntimeError> {
+        if !self.native_values.collection_due() {
+            return Ok(());
+        }
+        let tasks = self.tasks.ids().collect::<Vec<_>>();
+        self.sweep_native_values_for_tasks(tasks).map(|_| ())
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    fn sweep_native_values_for_tasks(
+        &mut self,
+        tasks: impl IntoIterator<Item = TaskId>,
     ) -> Result<usize, RuntimeError> {
         let mut roots = self
             .active_native_roots
@@ -1328,12 +1490,21 @@ impl<'program> ExecutionState<'program> {
             .flat_map(|frame| frame.iter().copied())
             .filter(|root| root.tag == crate::native_abi::VJ_VALUE_HEAP_HANDLE)
             .collect::<Vec<_>>();
-        roots.extend(
-            additional_roots
-                .iter()
-                .copied()
-                .filter(|root| root.tag == crate::native_abi::VJ_VALUE_HEAP_HANDLE),
-        );
+        for task in tasks {
+            let Some(record) = self.tasks.get(task) else {
+                continue;
+            };
+            if let Some(TaskContinuation::Native { activation, .. }) = &record.continuation {
+                if !activation.is_root_safe() {
+                    return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
+                }
+                roots.extend(
+                    activation
+                        .runtime_value_handles()
+                        .filter(|root| root.tag == crate::native_abi::VJ_VALUE_HEAP_HANDLE),
+                );
+            }
+        }
         self.native_values
             .sweep_unrooted(&roots)
             .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle))
@@ -1551,19 +1722,27 @@ impl<'program> ExecutionState<'program> {
             std::mem::take(&mut record.waiters)
         };
         #[cfg(feature = "solution-native-baseline")]
-        let native_outcome = waiters
-            .iter()
-            .any(|waiter| {
-                self.tasks.get(*waiter).is_some_and(|record| {
-                    matches!(&record.continuation, Some(TaskContinuation::Native { .. }))
+        let native_resume_optional_int = waiters.iter().find_map(|waiter| {
+            self.tasks
+                .get(*waiter)
+                .and_then(|record| match &record.continuation {
+                    Some(TaskContinuation::Native { activation, .. }) => {
+                        Some(activation.resume_optional_int())
+                    }
+                    _ => None,
                 })
-            })
-            .then(|| match &outcome {
-                Ok(value) => {
-                    crate::native_baseline::encode_native_resume_value(self, value.clone())
-                }
-                Err(error) => Err(error.clone()),
-            });
+        });
+        #[cfg(feature = "solution-native-baseline")]
+        let native_outcome = native_resume_optional_int.map(|optional_int| match &outcome {
+            Ok(value) => self.sweep_native_values_if_due().and_then(|()| {
+                crate::native_baseline::encode_native_resume_value(
+                    self,
+                    value.clone(),
+                    optional_int,
+                )
+            }),
+            Err(error) => Err(error.clone()),
+        });
         for waiter in waiters {
             let Some(record) = self.tasks.get_mut(waiter) else {
                 continue;
@@ -2276,7 +2455,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         CancellationScope {
             arena: self.state.tasks.id,
             state: Arc::new(CancellationState {
-                cancelled: AtomicBool::new(false),
+                cancelled: Arc::new(AtomicBool::new(false)),
                 parent: None,
             }),
         }
@@ -2904,14 +3083,21 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     .and_then(crate::native_baseline::synthetic_closure_declaration)
             }) && let Some(entry) = self.state.native_task_entry(&declaration)
             {
-                let mut native_arguments = arguments
-                    .iter()
-                    .chain(&captures)
-                    .cloned()
-                    .map(|value| {
-                        crate::native_baseline::encode_native_resume_value(&mut self.state, value)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut native_arguments = Vec::with_capacity(arguments.len() + captures.len());
+                for (value, parameter) in arguments.iter().zip(&function.parameters) {
+                    native_arguments.push(crate::native_baseline::encode_native_resume_value(
+                        &mut self.state,
+                        value.clone(),
+                        crate::native_baseline::is_native_optional_int(self.program, parameter.ty),
+                    )?);
+                }
+                for (value, capture) in captures.iter().zip(&function.captures) {
+                    native_arguments.push(crate::native_baseline::encode_native_resume_value(
+                        &mut self.state,
+                        value.clone(),
+                        crate::native_baseline::is_native_optional_int(self.program, capture.ty),
+                    )?);
+                }
                 for value in &mut native_arguments {
                     if value.tag == crate::native_abi::VJ_VALUE_HEAP_HANDLE {
                         value.auxiliary = 0;
@@ -3027,6 +3213,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         current_frame: Option<&ExecutionFrame>,
     ) -> Result<(usize, usize), RuntimeError> {
         let (marked_tasks, marked_heap) = self.mark_runtime_graph(current_frame)?;
+        #[cfg(feature = "solution-native-baseline")]
+        self.state.sweep_native_values(&marked_tasks)?;
         let reclaimed_heap = self
             .state
             .heap
@@ -3797,6 +3985,12 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     dependency,
                     result_type: awaited_result_type,
                 }) => {
+                    activation.set_resume_optional_int(
+                        crate::native_baseline::is_native_optional_int(
+                            self.program,
+                            awaited_result_type,
+                        ),
+                    );
                     if self.would_create_wait_cycle(task, dependency) {
                         self.state.settle_task(
                             task,
@@ -3827,10 +4021,20 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     };
                     match dependency_state {
                         RuntimeTaskState::Fulfilled(value) => {
-                            let encoded = crate::native_baseline::encode_native_resume_value(
-                                &mut self.state,
-                                value,
-                            );
+                            let native_roots = activation.runtime_value_handles().collect();
+                            self.state.begin_native_safepoint(native_roots);
+                            let encoded = self.state.sweep_native_values_if_due().and_then(|()| {
+                                crate::native_baseline::encode_native_resume_value(
+                                    &mut self.state,
+                                    value,
+                                    crate::native_baseline::is_native_optional_int(
+                                        self.program,
+                                        awaited_result_type,
+                                    ),
+                                )
+                            });
+                            let root_scope = self.state.end_native_safepoint();
+                            let encoded = root_scope.and(encoded);
                             activation.set_encoded_resume_outcome(encoded);
                         }
                         RuntimeTaskState::Failed(error) => {
@@ -5017,6 +5221,12 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 let operand = self.value(values, *operand, function.module, instruction.source)?;
                 Some(unary(operator, operand).map_err(&fail)?)
             }
+            CfgInstructionKind::OptionalUnwrap(operand) => {
+                match self.value(values, *operand, function.module, instruction.source)? {
+                    RuntimeValue::Null => return Err(fail(RuntimeErrorKind::InvalidOperand)),
+                    value => Some(value),
+                }
+            }
             CfgInstructionKind::Binary {
                 operator,
                 left,
@@ -5141,14 +5351,20 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             CfgInstructionKind::StructField { receiver, name } => {
                 let receiver =
                     self.value(values, *receiver, function.module, instruction.source)?;
-                let RuntimeValue::Struct { fields, .. } = receiver else {
-                    return Err(fail(RuntimeErrorKind::InvalidStructValue));
-                };
-                let field = fields
-                    .iter()
-                    .find(|(field_name, _)| field_name == name)
-                    .map(|(_, value)| value.clone())
-                    .ok_or_else(|| fail(RuntimeErrorKind::MissingStructField))?;
+                let field = match receiver {
+                    RuntimeValue::Struct { fields, .. } => fields
+                        .iter()
+                        .find(|(field_name, _)| field_name == name)
+                        .map(|(_, value)| value.clone()),
+                    RuntimeValue::HttpRouteIndex(index) if name == "routeCount" => {
+                        Some(RuntimeValue::Integer(
+                            i64::try_from(index.route_count())
+                                .map_err(|_| fail(RuntimeErrorKind::InvalidStructValue))?,
+                        ))
+                    }
+                    _ => return Err(fail(RuntimeErrorKind::InvalidStructValue)),
+                }
+                .ok_or_else(|| fail(RuntimeErrorKind::MissingStructField))?;
                 Some(field)
             }
             CfgInstructionKind::EnumPayload {
@@ -5454,6 +5670,11 @@ fn runtime_value_matches_type(
                 type_arguments,
                 ..
             } => value_declaration == declaration && type_arguments.as_ref() == arguments,
+            RuntimeValue::HttpRouteIndex(index) => {
+                index.declaration() == *declaration
+                    && index.is_owned_by(tasks.id)
+                    && arguments.is_empty()
+            }
             _ => false,
         },
         Ok(TypeKind::Function { .. }) => {
@@ -5699,6 +5920,7 @@ fn collect_runtime_references(
         | RuntimeValue::String(_)
         | RuntimeValue::Bytes(_)
         | RuntimeValue::EnumConstructor { .. }
+        | RuntimeValue::HttpRouteIndex(_)
         | RuntimeValue::Function(_)
         | RuntimeValue::HostCallable(_) => {}
     }
@@ -5921,8 +6143,6 @@ fn binary(
         (">=", RuntimeValue::String(left), RuntimeValue::String(right)) => {
             Ok(RuntimeValue::Boolean(left >= right))
         }
-        ("??", RuntimeValue::Null, right) => Ok(right),
-        ("??", left, _) => Ok(left),
         ("&&" | "||", _, _) | ("===" | "!==", _, _) => Err(RuntimeErrorKind::InvalidOperand),
         _ => Err(RuntimeErrorKind::InvalidOperand),
     }
@@ -5960,6 +6180,7 @@ fn display_value(value: &RuntimeValue) -> String {
             .join(","),
         RuntimeValue::Object(_) => "[object Object]".to_owned(),
         RuntimeValue::Struct { .. } => "[object Object]".to_owned(),
+        RuntimeValue::HttpRouteIndex(_) => "[object Object]".to_owned(),
         RuntimeValue::Enum { .. } => "[enum]".to_owned(),
         RuntimeValue::EnumConstructor { .. } => "[function]".to_owned(),
         RuntimeValue::Function(_) | RuntimeValue::Closure(_) | RuntimeValue::HostCallable(_) => {
@@ -5983,6 +6204,23 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn http_route_index_value_is_bound_to_its_task_arena() {
+        let owner = TaskArena::new().unwrap();
+        let foreign = TaskArena::new().unwrap();
+        let index = HttpRouteIndexValue::new(
+            DeclarationId {
+                module: ModuleId::from_index(0),
+                item_index: 0,
+            },
+            owner.id,
+            crate::http_route_index::HttpRouteIndex::default(),
+        );
+
+        assert!(index.is_owned_by(owner.id));
+        assert!(!index.is_owned_by(foreign.id));
+    }
 
     #[test]
     fn host_struct_construction_checks_layout_and_canonicalizes_field_order() {
@@ -7103,19 +7341,6 @@ mod tests {
         assert!(interpreter.state.heap.get(closure).is_ok());
         assert!(interpreter.state.heap.get(cell).is_ok());
 
-        interpreter
-            .state
-            .native_values
-            .release(closure_value)
-            .unwrap();
-        assert_eq!(
-            interpreter
-                .visit_task_roots(task, &mut |_| {})
-                .unwrap_err()
-                .kind,
-            RuntimeErrorKind::InvalidHeapHandle,
-            "a stale activation handle must fail collection instead of being ignored"
-        );
         let Some(TaskContinuation::Native { activation, .. }) = interpreter
             .state
             .tasks
@@ -7128,6 +7353,10 @@ mod tests {
 
         let (_, reclaimed_heap) = interpreter.collect_unreachable_runtime().unwrap();
         assert_eq!(reclaimed_heap, 2);
+        assert_eq!(
+            interpreter.state.native_values.get(closure_value),
+            Err(crate::native_values::NativeValueError::StaleOrInvalidHandle)
+        );
         assert!(interpreter.state.heap.get(closure).is_err());
         assert!(interpreter.state.heap.get(cell).is_err());
     }
@@ -7166,8 +7395,29 @@ mod tests {
             .native_values
             .insert(RuntimeValue::Closure(closure))
             .unwrap();
+        let transient = (0..1_024)
+            .map(|index| {
+                interpreter
+                    .state
+                    .native_values
+                    .insert(RuntimeValue::String(Arc::from(format!(
+                        "transient-{index}"
+                    ))))
+                    .unwrap()
+            })
+            .last()
+            .unwrap();
 
         interpreter.state.begin_native_safepoint(vec![handle]);
+        interpreter
+            .state
+            .sweep_native_values_if_due()
+            .expect("native-value pressure sweeps against active and parked roots");
+        assert_eq!(interpreter.state.native_values.live_len(), 1);
+        assert_eq!(
+            interpreter.state.native_values.get(transient),
+            Err(crate::native_values::NativeValueError::StaleOrInvalidHandle)
+        );
         interpreter
             .collect_unreachable_runtime()
             .expect("an active native helper handle is a precise root");
@@ -7175,9 +7425,12 @@ mod tests {
         assert!(interpreter.state.heap.get(cell).is_ok());
 
         interpreter.state.end_native_safepoint().unwrap();
-        interpreter.state.native_values.release(handle).unwrap();
         let (_, reclaimed_heap) = interpreter.collect_unreachable_runtime().unwrap();
         assert_eq!(reclaimed_heap, 2);
+        assert_eq!(
+            interpreter.state.native_values.get(handle),
+            Err(crate::native_values::NativeValueError::StaleOrInvalidHandle)
+        );
         assert!(interpreter.state.heap.get(closure).is_err());
         assert!(interpreter.state.heap.get(cell).is_err());
     }
@@ -7393,6 +7646,137 @@ mod tests {
             Some(Ok(RuntimeValue::Integer(20))),
             "cancellation cannot rewrite a task that already reached its terminal result"
         );
+    }
+
+    #[test]
+    fn cancelled_file_scope_does_not_delete_a_sibling_replacement() {
+        let root = std::env::temp_dir().join(format!(
+            "vj-filesystem-scope-replacement-{}-{}",
+            std::process::id(),
+            NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).expect("create isolated filesystem scope test root");
+        struct Root(PathBuf);
+        impl Drop for Root {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _root = Root(root.clone());
+        let path = root.join("provisional");
+        let path = path.to_str().expect("temporary path is UTF-8");
+        let first_scope = CancellationScope {
+            arena: 0,
+            state: Arc::new(CancellationState {
+                cancelled: Arc::new(AtomicBool::new(false)),
+                parent: None,
+            }),
+        };
+        let resources =
+            std::sync::Mutex::new(crate::filesystem_runtime::ScopedResources::default());
+        let cwd = root.as_path();
+
+        assert!(
+            crate::filesystem_runtime::run_async(
+                cwd,
+                &first_scope.downgrade(),
+                crate::filesystem_runtime::AsyncOperation::WriteBytesNew,
+                path,
+                b"first",
+                &resources,
+            )
+            .expect("first scope creates provisional file")
+        );
+        assert!(
+            crate::filesystem_runtime::run_sync(
+                cwd,
+                crate::filesystem_runtime::AsyncOperation::RemoveFile,
+                path,
+                &[],
+                &resources,
+            )
+            .expect("sibling removes provisional file")
+        );
+        assert!(
+            crate::filesystem_runtime::run_sync(
+                cwd,
+                crate::filesystem_runtime::AsyncOperation::WriteBytesNew,
+                path,
+                b"replacement",
+                &resources,
+            )
+            .expect("sibling creates replacement")
+        );
+
+        first_scope.cancel();
+        crate::filesystem_runtime::prune_scopes(&resources);
+
+        assert_eq!(fs::read(root.join("provisional")).unwrap(), b"replacement");
+    }
+
+    #[test]
+    fn cancelled_file_scope_does_not_delete_a_path_alias_replacement() {
+        let root = std::env::temp_dir().join(format!(
+            "vj-filesystem-scope-alias-replacement-{}-{}",
+            std::process::id(),
+            NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).expect("create isolated filesystem scope test root");
+        struct Root(PathBuf);
+        impl Drop for Root {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _root = Root(root.clone());
+        fs::create_dir(root.join("sub")).expect("create existing path component");
+        let first_scope = CancellationScope {
+            arena: 0,
+            state: Arc::new(CancellationState {
+                cancelled: Arc::new(AtomicBool::new(false)),
+                parent: None,
+            }),
+        };
+        let resources =
+            std::sync::Mutex::new(crate::filesystem_runtime::ScopedResources::default());
+        let cwd = root.as_path();
+
+        assert!(
+            crate::filesystem_runtime::run_async(
+                cwd,
+                &first_scope.downgrade(),
+                crate::filesystem_runtime::AsyncOperation::WriteBytesNew,
+                "sub/../provisional",
+                b"first",
+                &resources,
+            )
+            .expect("first scope creates provisional file through a path alias")
+        );
+        assert!(
+            crate::filesystem_runtime::run_sync(
+                cwd,
+                crate::filesystem_runtime::AsyncOperation::RemoveFile,
+                "provisional",
+                &[],
+                &resources,
+            )
+            .expect("sibling removes provisional file through canonical path")
+        );
+        assert!(
+            crate::filesystem_runtime::run_sync(
+                cwd,
+                crate::filesystem_runtime::AsyncOperation::WriteBytesNew,
+                "provisional",
+                b"replacement",
+                &resources,
+            )
+            .expect("sibling creates replacement through canonical path")
+        );
+
+        first_scope.cancel();
+        crate::filesystem_runtime::prune_scopes(&resources);
+
+        assert_eq!(fs::read(root.join("provisional")).unwrap(), b"replacement");
     }
 
     #[test]

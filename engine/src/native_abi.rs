@@ -26,7 +26,8 @@ pub const VJ_VALUE_TASK_HANDLE: u32 = 8;
 ///
 /// `payload` contains immediate bits or an opaque owner-validated identity.
 /// Runtime heap-value handles use `auxiliary` as the owning native-value arena
-/// and the low/high 32-bit halves of `payload` as slot/generation. Function
+/// and the low/high 32-bit halves of `payload` as slot-plus-one/generation,
+/// reserving a zero low word for nullable handles. Function
 /// IDs pack the checked module and declaration indices into the high and low
 /// payload words and require `auxiliary` to be zero. Task handles use
 /// `auxiliary` as the owning `TaskArena` identity and the low/high payload

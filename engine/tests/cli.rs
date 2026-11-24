@@ -1311,10 +1311,7 @@ fn ordinary_run_round_trips_nested_json_without_reordering_object_keys() {
     assert!(result.stderr.is_empty());
 }
 
-#[test]
-fn ordinary_run_uses_binary_byte_operations_and_filesystem_write() {
-    let package = TemporaryPackage::new(
-        r#"
+const BINARY_FILESYSTEM_PROGRAM: &str = r#"
 import bytes from "std.bytes"
 import fs from "std.fs"
 
@@ -1326,9 +1323,70 @@ func main() -> int {
     if bytes.len(middle) != 2 || bytes.at(middle, 0) == null { return 3; }
     let path = fs.entryDirectory() + "/payload.bin"
     if !fs.writeBytes(path, payload) || fs.metadata(path).length != 4 { return 4; }
+    if fs.readText(path) != "ABCD" { return 5; }
+    let base = fs.entryDirectory()
+    if fs.readText(fs.canonicalize(base + "/link/../marker")) != "target" { return 8; }
+    if fs.absolutePath("link/../marker") != fs.absolutePath("marker") { return 9; }
     let exclusivePath = fs.entryDirectory() + "/exclusive.bin"
-    if !fs.writeBytesNew(exclusivePath, payload) || fs.writeBytesNew(exclusivePath, bytes.fromString("X")) { return 5; }
-    if fs.metadata(exclusivePath).length != 4 || !fs.removeFile(exclusivePath) || !fs.removeFile(exclusivePath) { return 6; }
+    if !fs.writeBytesNew(exclusivePath, payload) || fs.writeBytesNew(exclusivePath, bytes.fromString("X")) { return 6; }
+    if fs.metadata(exclusivePath).length != 4 || !fs.removeFile(exclusivePath) || !fs.removeFile(exclusivePath) { return 7; }
+    return 0
+}
+"#;
+
+#[test]
+#[cfg(feature = "solution-specialized-interpreter")]
+fn ordinary_run_uses_binary_byte_operations_and_filesystem_write() {
+    let package = TemporaryPackage::new(BINARY_FILESYSTEM_PROGRAM);
+    fs::create_dir_all(package.0.join("real/deep")).unwrap();
+    fs::write(package.0.join("real/marker"), b"target").unwrap();
+    fs::write(package.0.join("marker"), b"lexical").unwrap();
+    std::os::unix::fs::symlink(package.0.join("real/deep"), package.0.join("link")).unwrap();
+    let result = run_package(&package).output().unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read(package.0.join("payload.bin")).unwrap(), b"ABCD");
+    assert!(!package.0.join("exclusive.bin").exists());
+}
+
+#[test]
+#[cfg(feature = "solution-native-baseline")]
+fn native_baseline_runs_binary_filesystem_workload() {
+    let package = TemporaryPackage::new(BINARY_FILESYSTEM_PROGRAM);
+    fs::create_dir_all(package.0.join("real/deep")).unwrap();
+    fs::write(package.0.join("real/marker"), b"target").unwrap();
+    fs::write(package.0.join("marker"), b"lexical").unwrap();
+    std::os::unix::fs::symlink(package.0.join("real/deep"), package.0.join("link")).unwrap();
+    let result = run_package(&package).output().unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read(package.0.join("payload.bin")).unwrap(), b"ABCD");
+    assert!(!package.0.join("exclusive.bin").exists());
+}
+
+#[test]
+#[cfg(feature = "solution-native-baseline")]
+fn native_baseline_resumes_optional_int_task_result() {
+    let package = TemporaryPackage::new(
+        r#"
+import bytes from "std.bytes"
+
+async func firstByte(payload: Bytes) -> int? {
+    return bytes.at(payload, 0)
+}
+
+async func main() -> int {
+    let present: int? = await firstByte(bytes.fromString("Z"))
+    let missing: int? = await firstByte(bytes.fromString(""))
+    if present == null || missing != null { return 1; }
     return 0
 }
 "#,
@@ -1344,7 +1402,120 @@ func main() -> int {
 
 #[test]
 #[cfg(feature = "solution-native-baseline")]
-fn native_baseline_rejects_real_http_router_route_handler_before_host_effects() {
+fn native_baseline_coalesces_optional_int_results() {
+    let package = TemporaryPackage::new(
+        r#"
+import bytes from "std.bytes"
+import fs from "std.fs"
+
+func fallback() -> int {
+    let path = fs.entryDirectory() + "/fallback.txt"
+    if fs.writeBytesNew(path, bytes.fromString("ran")) { return 41; }
+    return 42
+}
+
+func main() -> int {
+    let present: int? = bytes.at(bytes.fromString("Z"), 0)
+    let missing: int? = bytes.at(bytes.fromString(""), 0)
+    if (present ?? fallback()) != 90 { return 1; }
+    if (missing ?? fallback()) != 41 { return 2; }
+    return 0
+}
+"#,
+    );
+    let result = run_package(&package).output().unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.stdout, b"");
+    assert_eq!(fs::read(package.0.join("fallback.txt")).unwrap(), b"ran");
+}
+
+#[test]
+#[cfg(feature = "solution-specialized-interpreter")]
+fn interpreter_coalesces_optional_int_results_lazily() {
+    let package = TemporaryPackage::new(
+        r#"
+import bytes from "std.bytes"
+import fs from "std.fs"
+
+func fallback() -> int {
+    let path = fs.entryDirectory() + "/fallback.txt"
+    if fs.writeBytesNew(path, bytes.fromString("ran")) { return 41; }
+    return 42
+}
+
+func main() -> int {
+    let present: int? = bytes.at(bytes.fromString("Z"), 0)
+    let missing: int? = bytes.at(bytes.fromString(""), 0)
+    if (present ?? fallback()) != 90 { return 1; }
+    if (missing ?? fallback()) != 41 { return 2; }
+    return 0
+}
+"#,
+    );
+    let result = run_package(&package).output().unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.stdout, b"");
+    assert_eq!(fs::read(package.0.join("fallback.txt")).unwrap(), b"ran");
+}
+
+#[test]
+#[cfg(unix)]
+fn ordinary_run_uses_isolated_async_filesystem_scope_resources() {
+    let package = TemporaryPackage::new(
+        r#"
+import bytes from "std.bytes"
+import fs from "std.fs"
+
+async func main() -> int {
+    let base = fs.entryDirectory()
+    let path = base + "/scoped.bin"
+    let payload = bytes.fromString("committed")
+    if !await fs.writeBytesNewAsync(path, payload) { return 1; }
+    if await fs.writeBytesNewAsync(path, bytes.fromString("duplicate")) { return 2; }
+    if !await fs.commitFileAsync(path) { return 3; }
+    if !await fs.existsAsync(path) || fs.readText(path) != "committed" { return 4; }
+    let lockPath = base + "/scope.lock"
+    if !await fs.tryLockAsync(lockPath) { return 5; }
+    if !await fs.unlockAsync(lockPath) { return 6; }
+    if await fs.unlockAsync(lockPath) { return 7; }
+    if !await fs.writePrivateBytesAsync(path, bytes.fromString("private")) { return 8; }
+    if fs.readText(path) != "private" { return 9; }
+    return 0
+}
+"#,
+    );
+    let result = run_package(&package).output().unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(result.stdout.is_empty());
+    assert!(result.stderr.is_empty());
+    let private_path = package.0.join("scoped.bin");
+    assert_eq!(fs::read(&private_path).unwrap(), b"private");
+    use std::os::unix::fs::PermissionsExt as _;
+    assert_eq!(
+        fs::metadata(private_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(package.0.join("scope.lock").is_file());
+}
+
+#[test]
+#[cfg(feature = "solution-native-baseline")]
+fn native_baseline_rejects_stored_server_task_before_filesystem_effects() {
     let package = TemporaryPackage::new("");
     let effect_path = package.0.join("route-pre-effect-marker");
     let source = format!(
@@ -1380,15 +1551,98 @@ func main() -> int {{
     assert!(!result.status.success());
     assert!(result.stdout.is_empty());
     assert!(
-        String::from_utf8_lossy(&result.stderr).contains(
-            "native baseline rejects function-valued nominal struct fields before execution"
-        ),
+        String::from_utf8_lossy(&result.stderr)
+            .contains("native baseline local stores require supported scalar/heap values"),
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
     assert!(
         !effect_path.exists(),
-        "filesystem host effect ran before Route handler rejection"
+        "filesystem host effect ran before the unsupported Task<void> local was rejected"
+    );
+}
+
+#[test]
+fn ordinary_run_serves_one_dynamic_http_request_through_vj_router() {
+    let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+    let package = TemporaryPackage::new(&format!(
+        r#"
+import {{ Request, Response, ServerConfig }} from "std.http"
+import {{ PathParameter, Route }} from "std.httpRouter"
+import httpRouter from "std.httpRouter"
+
+async func respond(request: Request, parameters: [PathParameter]) -> Response {{
+    let id = httpRouter.parameter(parameters, "id")
+    return Response {{
+        filePath: "",
+        removeFileAfterOpen: false,
+        status: 200,
+        headers: [],
+        body: "id=" + id + " path=" + request.path,
+    }}
+}}
+
+async func main() {{
+    let routes: [Route] = [Route {{
+        method: "GET",
+        pattern: "/users/:id",
+        handler: respond,
+    }}]
+    await httpRouter.serve(
+        ServerConfig {{ host: "127.0.0.1", port: {port}, maxRequestBodyBytes: 1024 }},
+        routes,
+    )
+}}
+"#
+    ));
+    let cache = package.0.join("cache");
+    let mut child = KillOnDrop(Some(
+        Command::new(env!("CARGO_BIN_EXE_vj"))
+            .args(["run"])
+            .arg(package.entry())
+            .env("VJ_CACHE_DIR", cache)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let response = loop {
+        if let Some(status) = child.0.as_mut().unwrap().try_wait().unwrap() {
+            let output = child.0.take().unwrap().wait_with_output().unwrap();
+            panic!(
+                "VJ HTTP server exited before accepting a request ({status}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(stream) => break send_http_request(stream, b"GET /users/4%32"),
+            Err(error) if Instant::now() < deadline => {
+                let _ = error;
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => {
+                let mut process = child.0.take().unwrap();
+                process.kill().unwrap();
+                let output = process.wait_with_output().unwrap();
+                panic!(
+                    "VJ HTTP listener did not become ready: {error}; server stderr: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+        }
+    };
+
+    let mut process = child.0.take().unwrap();
+    process.kill().unwrap();
+    let output = process.wait_with_output().unwrap();
+    assert!(
+        response.starts_with("HTTP/1.1 200 OK\r\n") && response.ends_with("id=42 path=/users/4%32"),
+        "{response:?}; server stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 
@@ -1407,6 +1661,8 @@ async func respond(request: Request, prefix: string) -> Response {{
     mut secure = "false"
     if request.isSecure {{ secure = "true"; }}
     return Response {{
+        filePath: "",
+        removeFileAfterOpen: false,
         status: 200,
         headers: [Header {{ name: "content-type", value: "text/plain" }}],
         body: prefix + " " + request.method + " " + request.path + "?" + request.query + " peer=" + request.remoteAddress + " secure=" + secure,
@@ -1415,8 +1671,10 @@ async func respond(request: Request, prefix: string) -> Response {{
 
 async func respondWithId(request: Request, parameters: [PathParameter]) -> Response {{
     let id = httpRouter.parameter(parameters, "id")
-    if id == "" {{ return Response {{ status: 500, headers: [], body: "missing route parameter" }}; }}
+    if id == "" {{ return Response {{ filePath: "", removeFileAfterOpen: false, status: 500, headers: [], body: "missing route parameter" }}; }}
     return Response {{
+        filePath: "",
+        removeFileAfterOpen: false,
         status: 200,
         headers: [Header {{ name: "content-type", value: "text/plain" }}],
         body: "item " + id + " " + request.path,
@@ -1878,12 +2136,13 @@ import taxonomy from "vjblog/src/api/publicTaxonomyRoutes"
 
 async func main() {{
     let database: Database = await db.open("sqlite:{}")
-    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT NOT NULL, published_at TEXT)", [])
+    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT NOT NULL, published_at TEXT, is_private INTEGER NOT NULL DEFAULT 0)", [])
+    let _ = await db.execute(database, "CREATE TABLE post_trash (post_id INTEGER PRIMARY KEY, previous_status TEXT NOT NULL)", [])
     let _ = await db.execute(database, "CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, slug TEXT NOT NULL UNIQUE)", [])
     let _ = await db.execute(database, "CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, slug TEXT NOT NULL UNIQUE, description TEXT NOT NULL)", [])
     let _ = await db.execute(database, "CREATE TABLE post_tags (tag_id INTEGER NOT NULL, post_id INTEGER NOT NULL)", [])
     let _ = await db.execute(database, "CREATE TABLE post_categories (category_id INTEGER NOT NULL, post_id INTEGER NOT NULL)", [])
-    let _ = await db.execute(database, "INSERT INTO posts VALUES (1, 'published', NULL), (2, 'scheduled', '2000-01-01 00:00:00'), (3, 'draft', NULL), (4, 'scheduled', '2999-01-01 00:00:00')", [])
+    let _ = await db.execute(database, "INSERT INTO posts(id, status, published_at) VALUES (1, 'published', NULL), (2, 'scheduled', '2000-01-01 00:00:00'), (3, 'draft', NULL), (4, 'scheduled', '2999-01-01 00:00:00')", [])
     let _ = await db.execute(database, "INSERT INTO tags VALUES (10, 'beta', 'beta'), (11, 'Alpha', 'alpha'), (12, 'Hidden', 'hidden')", [])
     let _ = await db.execute(database, "INSERT INTO categories VALUES (20, 'News', 'news', 'Public category'), (21, 'Hidden', 'hidden', 'Private category')", [])
     let _ = await db.execute(database, "INSERT INTO post_tags VALUES (10, 1), (10, 2), (10, 3), (10, 4), (11, 1), (12, 3)", [])
@@ -1933,8 +2192,8 @@ async func main() {{
     let mut process = child.0.take().unwrap();
     process.kill().unwrap();
     let server_output = process.wait_with_output().unwrap();
-    let expected = r#"{"items":[{"id":"11","name":"Alpha","slug":"alpha","description":"","public_post_count":"1"},{"id":"10","name":"beta","slug":"beta","description":"","public_post_count":"2"}]}"#;
-    let expected_categories = r#"{"items":[{"id":"20","name":"News","slug":"news","description":"Public category","public_post_count":"2"}]}"#;
+    let expected = r#"{"items":[{"id":"11","name":"Alpha","slug":"alpha","description":"","public_post_count":"1"},{"id":"10","name":"beta","slug":"beta","description":"","public_post_count":"2"}],"page":"1","page_size":"10","total_items":"2","total_pages":"1"}"#;
+    let expected_categories = r#"{"items":[{"id":"20","name":"News","slug":"news","description":"Public category","public_post_count":"2"}],"page":"1","page_size":"10","total_items":"1","total_pages":"1"}"#;
     assert!(
         response.starts_with("HTTP/1.1 200 OK\r\n")
             && response
@@ -3380,10 +3639,13 @@ import archive from "vjblog/src/api/publicArchiveRoutes"
 
 async func main() {{
     let database: Database = await db.open("sqlite:{}")
-    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT NOT NULL, published_at TEXT, created_at TEXT NOT NULL, title TEXT NOT NULL, slug TEXT NOT NULL, excerpt TEXT NOT NULL, author_id INTEGER)", [])
+    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT NOT NULL, published_at TEXT, created_at TEXT NOT NULL, title TEXT NOT NULL, slug TEXT NOT NULL, excerpt TEXT NOT NULL, author_id INTEGER, is_private INTEGER NOT NULL DEFAULT 0, cover_media_id INTEGER)", [])
     let _ = await db.execute(database, "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL, display_name TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT NOT NULL, alt_text TEXT NOT NULL DEFAULT '', mime_type TEXT NOT NULL DEFAULT '', intrinsic_width INTEGER)", [])
+    let _ = await db.execute(database, "CREATE TABLE post_trash (post_id INTEGER PRIMARY KEY, previous_status TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)", [])
     let _ = await db.execute(database, "INSERT INTO users VALUES (1, 'writer', 'Writer Name')", [])
-    let _ = await db.execute(database, "INSERT INTO posts VALUES (1, 'published', '2025-03-20 12:00:00', '2025-03-20 12:00:00', 'March A', 'march-a', 'A', 1), (2, 'scheduled', '2025-03-10 12:00:00', '2025-03-10 12:00:00', 'March B', 'march-b', 'B', 1), (3, 'draft', NULL, '2025-03-05 12:00:00', 'Draft', 'draft', 'D', 1), (4, 'scheduled', '2999-01-01 00:00:00', '2025-03-01 12:00:00', 'Future', 'future', 'F', 1), (5, 'published', NULL, '2025-02-15 12:00:00', 'February', 'february', 'E', 1), (6, 'published', NULL, '2024-12-31 12:00:00', 'Last Year', 'last-year', 'Y', 1)", [])
+    let _ = await db.execute(database, "INSERT INTO posts(id, status, published_at, created_at, title, slug, excerpt, author_id) VALUES (1, 'published', '2025-03-20 12:00:00', '2025-03-20 12:00:00', 'March A', 'march-a', 'A', 1), (2, 'scheduled', '2025-03-10 12:00:00', '2025-03-10 12:00:00', 'March B', 'march-b', 'B', 1), (3, 'draft', NULL, '2025-03-05 12:00:00', 'Draft', 'draft', 'D', 1), (4, 'scheduled', '2999-01-01 00:00:00', '2025-03-01 12:00:00', 'Future', 'future', 'F', 1), (5, 'published', NULL, '2025-02-15 12:00:00', 'February', 'february', 'E', 1), (6, 'published', NULL, '2024-12-31 12:00:00', 'Last Year', 'last-year', 'Y', 1)", [])
     await httpRouter.serve(ServerConfig {{ host: "127.0.0.1", port: {}, maxRequestBodyBytes: 1048576 }}, archive.publicArchiveRoutes(database))
 }}
 "#,
@@ -3441,8 +3703,8 @@ async func main() {{
                 .to_ascii_lowercase()
                 .contains("content-type: application/json; charset=utf-8")
     };
-    let expected_index = r#"{"items":[{"year":"2025","month":"03","post_count":"2","label":"2025-03"},{"year":"2025","month":"02","post_count":"1","label":"2025-02"},{"year":"2024","month":"12","post_count":"1","label":"2024-12"}]}"#;
-    let expected_posts = r#"[{"id":"1","title":"March A","slug":"march-a","excerpt":"A","published_at":"2025-03-20 12:00:00","author_username":"writer","author_display_name":"Writer Name"},{"id":"2","title":"March B","slug":"march-b","excerpt":"B","published_at":"2025-03-10 12:00:00","author_username":"writer","author_display_name":"Writer Name"},{"id":"5","title":"February","slug":"february","excerpt":"E","published_at":"2025-02-15 12:00:00","author_username":"writer","author_display_name":"Writer Name"}]"#;
+    let expected_index = r#"{"items":[{"year":"2025","month":"03","post_count":"2","label":"2025-03"},{"year":"2025","month":"02","post_count":"1","label":"2025-02"},{"year":"2024","month":"12","post_count":"1","label":"2024-12"}],"page":"1","page_size":"10","total_items":"3","total_pages":"1"}"#;
+    let expected_posts = r#"[{"id":"1","title":"March A","slug":"march-a","excerpt":"A","published_at":"2025-03-20 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","cover_intrinsic_width":""},{"id":"2","title":"March B","slug":"march-b","excerpt":"B","published_at":"2025-03-10 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","cover_intrinsic_width":""},{"id":"5","title":"February","slug":"february","excerpt":"E","published_at":"2025-02-15 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","cover_intrinsic_width":""}]"#;
     assert!(
         headers_ok(&index_response, "HTTP/1.1 200 OK\r\n")
             && index_response.ends_with(expected_index),
@@ -3459,7 +3721,7 @@ async func main() {{
             && trimmed_year_response.ends_with(&format!("{{\"items\":{expected_posts},\"page\":\"1\",\"page_size\":\"10\",\"total_items\":\"3\",\"total_pages\":\"1\",\"year\":\"2025\",\"month\":\"\"}}")),
         "{trimmed_year_response:?}"
     );
-    let expected_month_posts = r#"[{"id":"1","title":"March A","slug":"march-a","excerpt":"A","published_at":"2025-03-20 12:00:00","author_username":"writer","author_display_name":"Writer Name"},{"id":"2","title":"March B","slug":"march-b","excerpt":"B","published_at":"2025-03-10 12:00:00","author_username":"writer","author_display_name":"Writer Name"}]"#;
+    let expected_month_posts = r#"[{"id":"1","title":"March A","slug":"march-a","excerpt":"A","published_at":"2025-03-20 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","cover_intrinsic_width":""},{"id":"2","title":"March B","slug":"march-b","excerpt":"B","published_at":"2025-03-10 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","cover_intrinsic_width":""}]"#;
     assert!(
         headers_ok(&month_response, "HTTP/1.1 200 OK\r\n")
             && month_response.ends_with(&format!("{{\"items\":{expected_month_posts},\"page\":\"1\",\"page_size\":\"10\",\"total_items\":\"2\",\"total_pages\":\"1\",\"year\":\"2025\",\"month\":\"03\"}}")),
@@ -3474,6 +3736,7 @@ async func main() {{
     );
 }
 
+#[cfg(feature = "solution-specialized-interpreter")]
 #[test]
 fn ordinary_run_serves_vjblog_public_feed_with_node_equivalent_json() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -3491,14 +3754,17 @@ import feed from "vjblog/src/api/publicFeedRoutes"
 
 async func main() {{
     let database: Database = await db.open("sqlite:{}")
-    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT NOT NULL, published_at TEXT, created_at TEXT NOT NULL, title TEXT NOT NULL, slug TEXT NOT NULL, excerpt TEXT NOT NULL, author_id INTEGER, cover_media_id INTEGER, updated_at TEXT)", [])
+    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT NOT NULL, published_at TEXT, created_at TEXT NOT NULL, title TEXT NOT NULL, slug TEXT NOT NULL, excerpt TEXT NOT NULL, author_id INTEGER, cover_media_id INTEGER, updated_at TEXT, is_private INTEGER NOT NULL DEFAULT 0)", [])
     let _ = await db.execute(database, "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL, display_name TEXT NOT NULL)", [])
-    let _ = await db.execute(database, "CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT NOT NULL, alt_text TEXT NOT NULL, mime_type TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT NOT NULL, alt_text TEXT NOT NULL, mime_type TEXT NOT NULL, intrinsic_width INTEGER)", [])
+    let _ = await db.execute(database, "CREATE TABLE post_trash (post_id INTEGER PRIMARY KEY, previous_status TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE pages (id INTEGER PRIMARY KEY, slug TEXT NOT NULL, status TEXT NOT NULL, is_private INTEGER NOT NULL DEFAULT 0)", [])
+    let _ = await db.execute(database, "CREATE TABLE page_trash (page_id INTEGER PRIMARY KEY, previous_status TEXT NOT NULL)", [])
     let _ = await db.execute(database, "CREATE TABLE site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)", [])
     let _ = await db.execute(database, "INSERT INTO users VALUES (1, 'writer', 'Writer Name')", [])
-    let _ = await db.execute(database, "INSERT INTO media VALUES (7, 'uploads/cover.webp', 'Cover text', 'image/webp')", [])
+    let _ = await db.execute(database, "INSERT INTO media(id, storage_path, alt_text, mime_type) VALUES (7, 'uploads/cover.webp', 'Cover text', 'image/webp')", [])
     let _ = await db.execute(database, "INSERT INTO site_settings VALUES ('site_title', 'Example Site'), ('site_tagline', 'Fallback tagline'), ('site_description', 'Primary description')", [])
-    let _ = await db.execute(database, "INSERT INTO posts VALUES (1, 'published', '2025-03-20 12:00:00', '2025-03-20 12:00:00', 'March A', 'march-a', 'A', 1, 7, '2025-03-21 12:00:00'), (2, 'scheduled', '2025-03-10 12:00:00', '2025-03-10 12:00:00', 'March B', 'march-b', 'B', 1, NULL, '2025-03-11 12:00:00'), (3, 'draft', NULL, '2025-03-05 12:00:00', 'Draft', 'draft', 'D', 1, NULL, '2025-03-06 12:00:00'), (4, 'scheduled', '2999-01-01 00:00:00', '2025-03-01 12:00:00', 'Future', 'future', 'F', 1, NULL, '2025-03-02 12:00:00')", [])
+    let _ = await db.execute(database, "INSERT INTO posts(id, status, published_at, created_at, title, slug, excerpt, author_id, cover_media_id, updated_at) VALUES (1, 'published', '2025-03-20 12:00:00', '2025-03-20 12:00:00', 'March A', 'march-a', 'A', 1, 7, '2025-03-21 12:00:00'), (2, 'scheduled', '2025-03-10 12:00:00', '2025-03-10 12:00:00', 'March B', 'march-b', 'B', 1, NULL, '2025-03-11 12:00:00'), (3, 'draft', NULL, '2025-03-05 12:00:00', 'Draft', 'draft', 'D', 1, NULL, '2025-03-06 12:00:00'), (4, 'scheduled', '2999-01-01 00:00:00', '2025-03-01 12:00:00', 'Future', 'future', 'F', 1, NULL, '2025-03-02 12:00:00')", [])
     await httpRouter.serve(ServerConfig {{ host: "127.0.0.1", port: {}, maxRequestBodyBytes: 1048576 }}, feed.publicFeedRoutes(database))
 }}
 "#,
@@ -3538,7 +3804,7 @@ async func main() {{
     let mut process = child.0.take().unwrap();
     process.kill().unwrap();
     let server_output = process.wait_with_output().unwrap();
-    let expected = r#"{"site_title":"Example Site","site_description":"Primary description","limit":"20","items":[{"id":"1","title":"March A","slug":"march-a","excerpt":"A","published_at":"2025-03-20 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_media_id":"7","cover_storage_path":"uploads/cover.webp","cover_alt_text":"Cover text","cover_mime_type":"image/webp","updated_at":"2025-03-21 12:00:00"},{"id":"2","title":"March B","slug":"march-b","excerpt":"B","published_at":"2025-03-10 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_media_id":"0","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","updated_at":"2025-03-11 12:00:00"}]}"#;
+    let expected = r#"{"site_title":"Example Site","site_description":"Primary description","limit":"20","items":[{"id":"1","title":"March A","slug":"march-a","excerpt":"A","published_at":"2025-03-20 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_media_id":"7","cover_storage_path":"uploads/cover.webp","cover_alt_text":"Cover text","cover_mime_type":"image/webp","updated_at":"2025-03-21 12:00:00","cover_intrinsic_width":""},{"id":"2","title":"March B","slug":"march-b","excerpt":"B","published_at":"2025-03-10 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_media_id":"0","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","updated_at":"2025-03-11 12:00:00","cover_intrinsic_width":""}]}"#;
     assert!(
         response.starts_with("HTTP/1.1 200 OK\r\n")
             && response
@@ -3550,8 +3816,97 @@ async func main() {{
     );
     assert!(
         metadata_response.starts_with("HTTP/1.1 200 OK\r\n")
-            && metadata_response.ends_with(r#"{"site_title":"Example Site","site_tagline":"Fallback tagline","site_description":"Primary description","site_about_url":"","site_github_url":"","site_x_url":""}"#),
+            && metadata_response.ends_with(r#"{"site_title":"Example Site","site_tagline":"Fallback tagline","site_description":"Primary description","site_about_url":"","site_github_url":"","site_x_url":"","site_footer_text":"","site_logo_storage_path":"","site_logo_alt_text":"","site_favicon_storage_path":"","home_page_slug":"","public_theme":"default"}"#),
         "{metadata_response:?}"
+    );
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[test]
+fn native_backend_serves_vjblog_public_feed_metadata_with_nullable_sql_rows() {
+    let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+    let package = TemporaryPackage::new("");
+    let database_path = package.0.join("feed.sqlite");
+    let workspace_source = TemporaryWorkspaceSource::new(&format!(
+        r#"
+import db from "std.db"
+import {{ Database }} from "std.db"
+import {{ ServerConfig }} from "std.http"
+import httpRouter from "std.httpRouter"
+import feed from "vjblog/src/api/publicFeedRoutes"
+
+async func main() {{
+    let database: Database = await db.open("sqlite:{}")
+    let _ = await db.execute(database, "CREATE TABLE site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT NOT NULL, alt_text TEXT NOT NULL, mime_type TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE pages (id INTEGER PRIMARY KEY, slug TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL, is_private INTEGER NOT NULL DEFAULT 0, show_in_nav INTEGER NOT NULL DEFAULT 0, nav_parent_id INTEGER, nav_order INTEGER, nav_label TEXT)", [])
+    let _ = await db.execute(database, "CREATE TABLE page_trash (page_id INTEGER PRIMARY KEY, previous_status TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "INSERT INTO site_settings VALUES ('site_title', 'Native Feed'), ('site_tagline', 'Native tagline'), ('site_description', 'Native description')", [])
+    let _ = await db.execute(database, "INSERT INTO pages VALUES (1, 'home', 'Home', 'published', 0, 1, NULL, NULL, '')", [])
+    await httpRouter.serve(ServerConfig {{ host: "127.0.0.1", port: {}, maxRequestBodyBytes: 1048576 }}, feed.publicFeedRoutes(database))
+}}
+"#,
+        database_path.display(),
+        port
+    ));
+    let mut child = KillOnDrop(Some(
+        Command::new(env!("CARGO_BIN_EXE_vj"))
+            .args(["run"])
+            .arg(&workspace_source.0)
+            .env("VJ_CACHE_DIR", package.0.join("cache"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let response = loop {
+        if let Some(status) = child.0.as_mut().unwrap().try_wait().unwrap() {
+            let output = child.0.take().unwrap().wait_with_output().unwrap();
+            panic!(
+                "native VJBlog public feed process exited before accepting a request ({status}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(stream) => break send_http_request(stream, b"GET /api/metadata"),
+            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            Err(error) => panic!("native VJBlog feed listener did not become ready: {error}"),
+        }
+    };
+    let navigation_response = send_http_request(
+        TcpStream::connect(("127.0.0.1", port)).unwrap(),
+        b"GET /api/navigation",
+    );
+    let mut process = child.0.take().unwrap();
+    process.kill().unwrap();
+    let server_output = process.wait_with_output().unwrap();
+    assert!(
+        database_path.exists(),
+        "native route did not open its own database"
+    );
+    assert!(
+        response.starts_with("HTTP/1.1 200 OK\r\n")
+            && response
+                .to_ascii_lowercase()
+                .contains("content-type: application/json; charset=utf-8")
+            && response.ends_with(
+                r#"{"site_title":"Native Feed","site_tagline":"Native tagline","site_description":"Native description","site_about_url":"","site_github_url":"","site_x_url":"","site_footer_text":"","site_logo_storage_path":"","site_logo_alt_text":"","site_favicon_storage_path":"","home_page_slug":"","public_theme":"default"}"#
+            ),
+        "{response:?}; server stderr: {}",
+        String::from_utf8_lossy(&server_output.stderr)
+    );
+    assert!(
+        navigation_response.starts_with("HTTP/1.1 200 OK\r\n")
+            && navigation_response
+                .to_ascii_lowercase()
+                .contains("content-type: application/json; charset=utf-8")
+            && navigation_response
+                .ends_with(r#"{"items":[{"slug":"home","label":"Home","order":""}]}"#),
+        "{navigation_response:?}; server stderr: {}",
+        String::from_utf8_lossy(&server_output.stderr)
     );
 }
 
@@ -3956,6 +4311,295 @@ async func main() -> int {
     )
     .unwrap();
     let result = run_package(&package).output().unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(42),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        result.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[cfg(any(
+    feature = "solution-specialized-interpreter",
+    feature = "solution-native-baseline"
+))]
+#[test]
+fn executes_atomic_database_batches() {
+    let package = TemporaryPackage::new("");
+    let database = package.0.join("sync-and-batch.sqlite");
+    let source = format!(
+        r#"
+import db from "std.db"
+import {{ SqlValue }} from "std.db"
+
+async func main() -> int {{
+    let database = await db.open("sqlite:{}")
+    let _ = await db.execute(database, "CREATE TABLE values_table (value INTEGER NOT NULL)", [])
+    let escaped = await db.executeBatchOrNull(database,
+        ["INSERT INTO values_table VALUES (1)", "COMMIT", "INSERT INTO values_table VALUES (2)"], [[], [], []])
+    if escaped != null {{ return 40; }}
+    let multiple = await db.executeBatchOrNull(database,
+        ["INSERT INTO values_table VALUES (1); INSERT INTO values_table VALUES (2)"], [[]])
+    if multiple != null {{ return 51; }}
+    let empty = await db.query(database, "SELECT COUNT(*) FROM values_table", [])
+    match empty[0][0] {{
+        SqlValue::Integer(count) => {{ if count != 0 {{ return 52; }} }}
+        _ => {{ return 42; }}
+    }}
+    let failed = await db.executeBatchOrNull(database,
+        ["INSERT INTO values_table VALUES (1)", "INSERT INTO missing_table VALUES (2)"], [[], []])
+    if failed != null {{ return 43; }}
+    let rolled_back = await db.query(database, "SELECT COUNT(*) FROM values_table", [])
+    match rolled_back[0][0] {{
+        SqlValue::Integer(count) => {{ if count != 0 {{ return 44; }} }}
+        _ => {{ return 45; }}
+    }}
+    let committed = await db.executeBatchOrNull(database,
+        ["INSERT INTO values_table VALUES (?); -- trailing line comment\n", "INSERT INTO values_table VALUES (?); /* trailing block comment */"],
+        [[SqlValue::Integer(3)], [SqlValue::Integer(4)]])
+    if (committed ?? -1) != 0 {{ return 46; }}
+    let rows = await db.query(database, "SELECT COUNT(*) FROM values_table", [])
+    await db.close(database)
+    match rows[0][0] {{
+        SqlValue::Integer(count) => {{ if count == 2 {{ return 49; }} else {{ return 47; }} }}
+        _ => {{ return 48; }}
+    }}
+    return 50
+}}
+"#,
+        database.display()
+    );
+    fs::write(package.entry(), source).unwrap();
+
+    let result = run_package(&package).output().unwrap();
+
+    assert_eq!(
+        result.status.code(),
+        Some(49),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        result.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[cfg(feature = "solution-specialized-interpreter")]
+#[test]
+fn specialized_interpreter_runs_sync_database_reads() {
+    let package = TemporaryPackage::new("");
+    let database = package.0.join("sync-read.sqlite");
+    let source = format!(
+        r#"
+import db from "std.db"
+import {{ SqlValue }} from "std.db"
+
+async func main() -> int {{
+    let database = await db.open("sqlite:{}")
+    let _ = await db.execute(database, "CREATE TABLE values_table (value INTEGER NOT NULL)", [])
+    let _ = await db.execute(database, "INSERT INTO values_table VALUES (42)", [])
+    let rows = db.querySync(database, "SELECT value FROM values_table", [])
+    await db.close(database)
+    match rows[0][0] {{
+        SqlValue::Integer(value) => {{ if value == 42 {{ return 42; }} }}
+        _ => {{ return 1; }}
+    }}
+    return 1
+}}
+"#,
+        database.display()
+    );
+    fs::write(package.entry(), source).unwrap();
+
+    let result = run_package(&package).output().unwrap();
+
+    assert_eq!(
+        result.status.code(),
+        Some(42),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        result.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[cfg(feature = "solution-specialized-interpreter")]
+#[test]
+fn specialized_interpreter_rejects_row_producing_transaction_execute() {
+    let package = TemporaryPackage::new("");
+    let database = package.0.join("transaction-execute-returning.sqlite");
+    let source = format!(
+        r#"
+import db from "std.db"
+import {{ SqlValue }} from "std.db"
+
+async func main() -> int {{
+    let database = await db.open("sqlite:{}")
+    let _ = await db.execute(database, "CREATE TABLE values_table (value INTEGER NOT NULL)", [])
+    let transaction = await db.begin(database)
+    let result = await db.executeTransactionOrNull(
+        transaction,
+        "INSERT INTO values_table VALUES (1) RETURNING value",
+        [])
+    await db.commit(transaction)
+    let rows = await db.query(database, "SELECT COUNT(*) FROM values_table", [])
+    await db.close(database)
+    if result != null {{ return 40; }}
+    match rows[0][0] {{
+        SqlValue::Integer(count) => {{ if count == 0 {{ return 42; }} else {{ return 41; }} }}
+        _ => {{ return 1; }}
+    }}
+}}
+"#,
+        database.display()
+    );
+    fs::write(package.entry(), source).unwrap();
+
+    let result = run_package(&package).output().unwrap();
+
+    assert_eq!(
+        result.status.code(),
+        Some(42),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        result.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn ordinary_run_rejects_writes_from_sync_database_query() {
+    let package = TemporaryPackage::new("");
+    let database = package.0.join("sync-read-only.sqlite");
+    let source = format!(
+        r#"
+import db from "std.db"
+
+async func main() {{
+    let database = await db.open("sqlite:{}")
+    let _ = await db.execute(database, "CREATE TABLE values_table (value INTEGER NOT NULL)", [])
+    let _ = db.querySync(database, "INSERT INTO values_table VALUES (1)", [])
+}}
+"#,
+        database.display()
+    );
+    fs::write(package.entry(), source).unwrap();
+
+    let result = run_package(&package).output().unwrap();
+
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("SQLite synchronous query failed"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn ordinary_run_rejects_connection_configuration_sql() {
+    let package = TemporaryPackage::new("");
+    let database = package.0.join("database-authorizer.sqlite");
+    let source = format!(
+        r#"
+import db from "std.db"
+
+async func main() {{
+    let database = await db.open("sqlite:{}")
+    let _ = await db.execute(database, "PRAGMA query_only = OFF", [])
+}}
+"#,
+        database.display()
+    );
+    fs::write(package.entry(), source).unwrap();
+
+    let result = run_package(&package).output().unwrap();
+
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("SQLite execute failed"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn ordinary_run_rejects_row_producing_sql_before_execute_effect() {
+    let package = TemporaryPackage::new("");
+    let database = package.0.join("execute-returning.sqlite");
+    let source = format!(
+        r#"
+import db from "std.db"
+
+async func main() {{
+    let database = await db.open("sqlite:{}")
+    let _ = await db.execute(database, "CREATE TABLE values_table (value INTEGER NOT NULL)", [])
+    let _ = await db.execute(database, "INSERT INTO values_table VALUES (1) RETURNING value", [])
+}}
+"#,
+        database.display()
+    );
+    fs::write(package.entry(), source).unwrap();
+
+    let result = run_package(&package).output().unwrap();
+
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("Row-producing SQL requires query"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let sqlite_options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&database)
+        .create_if_missing(false);
+    let pool = runtime
+        .block_on(sqlx::sqlite::SqlitePoolOptions::new().connect_with(sqlite_options))
+        .unwrap();
+    let count = runtime
+        .block_on(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM values_table").fetch_one(&pool),
+        )
+        .unwrap();
+    runtime.block_on(pool.close());
+    assert_eq!(count, 0, "execute must reject RETURNING before the write");
+}
+
+#[test]
+fn ordinary_run_supports_the_complete_standard_string_host_surface() {
+    let package = TemporaryPackage::new(
+        r#"
+import strings from "std.string"
+
+func main() -> int {
+    if strings.concatParts(["VJ", "", "Blog"]) != "VJBlog" { return 1; }
+    if strings.indexOfFrom("αβγα", "α", 1) != 3 { return 1; }
+    if strings.indexOfFrom("αβγ", "missing", 0) != -1 { return 1; }
+    if !strings.allAsciiIn("route_42", "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") { return 1; }
+    if strings.allAsciiIn("café", "abcdefghijklmnopqrstuvwxyz") { return 1; }
+    return 42
+}
+"#,
+    );
+
+    let result = run_package(&package).output().unwrap();
+
     assert_eq!(
         result.status.code(),
         Some(42),

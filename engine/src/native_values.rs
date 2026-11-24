@@ -23,6 +23,7 @@ const MAX_NATIVE_STRUCTS_PER_SESSION: usize = 65_536;
 const MAX_NATIVE_STRUCT_FIELDS_PER_SESSION: usize = 262_144;
 const MAX_NATIVE_ENUMS_PER_SESSION: usize = 65_536;
 const MAX_NATIVE_ENUM_PAYLOADS_PER_SESSION: usize = 262_144;
+const NATIVE_VALUE_SWEEP_INTERVAL: usize = 1_024;
 
 static NEXT_NATIVE_VALUE_ARENA: AtomicU32 = AtomicU32::new(1);
 
@@ -61,13 +62,14 @@ struct NominalStructKey {
 /// Owns dynamic Rust values referenced by one native execution session.
 ///
 /// Handles are capabilities: they may only be decoded by the arena that
-/// created them. A slot stays owned until its activation releases the handle;
-/// root-map integration must release dead values at CFG-proven last uses.
+/// created them. Live slots remain owned while published in native root maps;
+/// safepoint collection reclaims slots absent from the complete root snapshot.
 pub(crate) struct NativeValueStore {
     arena: u32,
     slots: Vec<Slot>,
     free: Vec<u32>,
     live: usize,
+    allocations_since_sweep: usize,
     interned_strings: HashMap<Arc<str>, VjValue>,
     nominal_structs: HashMap<NominalStructKey, VjValue>,
     array_count: usize,
@@ -92,6 +94,7 @@ impl NativeValueStore {
             slots: Vec::new(),
             free: Vec::new(),
             live: 0,
+            allocations_since_sweep: 0,
             interned_strings: HashMap::new(),
             nominal_structs: HashMap::new(),
             array_count: 0,
@@ -149,24 +152,31 @@ impl NativeValueStore {
                 slot.generation
             };
             self.live = live;
+            self.allocations_since_sweep = self.allocations_since_sweep.saturating_add(1);
             return Ok(self.handle(slot_id, generation));
         }
 
-        let slot_id =
-            u32::try_from(self.slots.len()).map_err(|_| NativeValueError::SlotIdExhausted)?;
+        let slot_id = u32::try_from(self.slots.len())
+            .ok()
+            .filter(|slot_id| slot_id.checked_add(1).is_some())
+            .ok_or(NativeValueError::SlotIdExhausted)?;
         self.slots.push(Slot {
             generation: 0,
             value: Some(value),
             retired: false,
         });
         self.live = live;
+        self.allocations_since_sweep = self.allocations_since_sweep.saturating_add(1);
         Ok(self.handle(slot_id, 0))
     }
 
+    pub(crate) fn collection_due(&self) -> bool {
+        self.allocations_since_sweep >= NATIVE_VALUE_SWEEP_INTERVAL
+    }
+
     /// Store an immutable array of supported scalar/nominal/callable values behind an
-    /// owner-local heap handle. Arrays are retained until the execution owner
-    /// is dropped; cumulative limits bound that session lifetime because
-    /// native-value sweeping is not enabled.
+    /// owner-local heap handle. Session limits apply to live values; runtime
+    /// safepoints reclaim values absent from native and task root maps.
     pub(crate) fn insert_array(
         &mut self,
         values: Vec<RuntimeValue>,
@@ -210,8 +220,7 @@ impl NativeValueStore {
     }
 
     /// Store a bounded immutable Bytes payload behind an owner-local handle.
-    /// Byte payloads are retained until execution-state drop, so both object
-    /// count and cumulative payload bytes have session limits.
+    /// Object count and payload bytes are bounded across live session values.
     pub(crate) fn insert_bytes(&mut self, value: Bytes) -> Result<VjValue, NativeValueError> {
         if self.byte_payload_count >= MAX_NATIVE_BYTES_PER_SESSION
             || self
@@ -301,7 +310,7 @@ impl NativeValueStore {
         &mut self,
         handle: VjValue,
         value: RuntimeValue,
-    ) -> Result<(), NativeValueError> {
+    ) -> Result<VjValue, NativeValueError> {
         let supported = match &value {
             RuntimeValue::Null
             | RuntimeValue::Boolean(_)
@@ -320,19 +329,15 @@ impl NativeValueStore {
         if self.array_element_count >= MAX_NATIVE_ARRAY_ELEMENTS_PER_SESSION {
             return Err(NativeValueError::CapacityExceeded);
         }
-        let array_length = match self.get(handle)? {
-            RuntimeValue::Array(values) => values.len(),
+        let mut values = match self.get(handle)? {
+            RuntimeValue::Array(values) => values.as_ref().clone(),
             _ => return Err(NativeValueError::InvalidValue),
         };
-        if array_length >= MAX_NATIVE_INT_ARRAY_LENGTH {
+        if values.len() >= MAX_NATIVE_INT_ARRAY_LENGTH {
             return Err(NativeValueError::CapacityExceeded);
         }
-        let RuntimeValue::Array(values) = self.get_mut(handle)? else {
-            return Err(NativeValueError::InvalidValue);
-        };
-        Arc::make_mut(values).push(value);
-        self.array_element_count += 1;
-        Ok(())
+        values.push(value);
+        self.insert_array(values)
     }
 
     /// Store an immutable nongeneric struct behind an owner-local handle.
@@ -368,6 +373,7 @@ impl NativeValueStore {
                         | RuntimeValue::Closure(_)
                         | RuntimeValue::Array(_)
                         | RuntimeValue::Struct { .. }
+                        | RuntimeValue::HttpRouteIndex(_)
                         | RuntimeValue::Enum { .. }
                         | RuntimeValue::Bytes(_)
                 )
@@ -387,6 +393,7 @@ impl NativeValueStore {
                         Some(NominalStructFieldKey::Function(*declaration))
                     }
                     RuntimeValue::Closure(_)
+                    | RuntimeValue::HttpRouteIndex(_)
                     | RuntimeValue::Float(_)
                     | RuntimeValue::Enum { .. }
                     | RuntimeValue::Null
@@ -470,6 +477,25 @@ impl NativeValueStore {
             .take()
             .ok_or(NativeValueError::StaleOrInvalidHandle)?;
         self.live -= 1;
+        match &value {
+            RuntimeValue::Array(values) => {
+                self.array_count -= 1;
+                self.array_element_count -= values.len();
+            }
+            RuntimeValue::Bytes(value) => {
+                self.byte_payload_count -= 1;
+                self.byte_payload_bytes -= value.len();
+            }
+            RuntimeValue::Struct { fields, .. } => {
+                self.struct_count -= 1;
+                self.struct_field_count -= fields.len();
+            }
+            RuntimeValue::Enum { payload, .. } => {
+                self.enum_count -= 1;
+                self.enum_payload_count -= payload.len();
+            }
+            _ => {}
+        }
         if let Some(next_generation) = slot.generation.checked_add(1) {
             slot.generation = next_generation;
             self.free.push(slot_id);
@@ -504,7 +530,7 @@ impl NativeValueStore {
             .enumerate()
             .filter_map(|(slot_id, slot)| {
                 let value = slot.value.as_ref()?;
-                let payload = (u64::from(slot.generation) << 32) | slot_id as u64;
+                let payload = (u64::from(slot.generation) << 32) | (slot_id as u64 + 1);
                 if live_handles.contains(&payload) {
                     return None;
                 }
@@ -521,6 +547,7 @@ impl NativeValueStore {
         for handle in dead_handles {
             self.release(handle)?;
         }
+        self.allocations_since_sweep = 0;
         Ok(reclaimed)
     }
 
@@ -528,7 +555,9 @@ impl NativeValueStore {
         VjValue {
             tag: VJ_VALUE_HEAP_HANDLE,
             auxiliary: self.arena,
-            payload: (u64::from(generation) << 32) | u64::from(slot),
+            // Keep zero available as the native nullable-handle sentinel, in
+            // agreement with the C++ value store's index-plus-one encoding.
+            payload: (u64::from(generation) << 32) | (u64::from(slot) + 1),
         }
     }
 
@@ -539,7 +568,9 @@ impl NativeValueStore {
         if handle.auxiliary != self.arena {
             return Err(NativeValueError::ForeignArena);
         }
-        Ok(handle.payload as u32)
+        (handle.payload as u32)
+            .checked_sub(1)
+            .ok_or(NativeValueError::StaleOrInvalidHandle)
     }
 
     fn slot(&self, handle: VjValue) -> Result<&Slot, NativeValueError> {
@@ -745,6 +776,19 @@ mod tests {
     }
 
     #[test]
+    fn first_handle_payload_is_reserved_away_from_null() {
+        let mut store = NativeValueStore::new().unwrap();
+        let handle = store.insert(string("first")).unwrap();
+
+        assert_ne!(handle.payload, 0);
+        assert_eq!(store.get(handle).unwrap(), &string("first"));
+        assert_eq!(
+            store.get(VjValue::null()),
+            Err(NativeValueError::InvalidTag)
+        );
+    }
+
+    #[test]
     fn mutable_access_changes_the_owned_runtime_value() {
         let mut store = NativeValueStore::new().unwrap();
         let handle = store.insert(string("before")).unwrap();
@@ -771,6 +815,49 @@ mod tests {
     }
 
     #[test]
+    fn sweeping_releases_live_resource_budgets_for_reuse() {
+        let mut store = NativeValueStore::new().unwrap();
+        store.insert_int_array(vec![1, 2, 3]).unwrap();
+        store.insert_bytes(Bytes::from_static(b"payload")).unwrap();
+        store
+            .insert_nominal_struct(
+                crate::semantic::DeclarationId {
+                    module: crate::module_graph::ModuleId::from_index(1),
+                    item_index: 2,
+                },
+                vec![("value".to_owned(), RuntimeValue::Integer(7))],
+            )
+            .unwrap();
+        store
+            .insert_enum(
+                crate::semantic::DeclarationId {
+                    module: crate::module_graph::ModuleId::from_index(1),
+                    item_index: 3,
+                },
+                0,
+                vec![RuntimeValue::Integer(9)],
+            )
+            .unwrap();
+
+        assert_eq!(store.sweep_unrooted(&[]).unwrap(), 4);
+        assert_eq!(store.array_count, 0);
+        assert_eq!(store.array_element_count, 0);
+        assert_eq!(store.byte_payload_count, 0);
+        assert_eq!(store.byte_payload_bytes, 0);
+        assert_eq!(store.struct_count, 0);
+        assert_eq!(store.struct_field_count, 0);
+        assert_eq!(store.enum_count, 0);
+        assert_eq!(store.enum_payload_count, 0);
+
+        store.insert_int_array(vec![4]).unwrap();
+        store.insert_bytes(Bytes::from_static(b"next")).unwrap();
+        assert_eq!(store.array_count, 1);
+        assert_eq!(store.array_element_count, 1);
+        assert_eq!(store.byte_payload_count, 1);
+        assert_eq!(store.byte_payload_bytes, 4);
+    }
+
+    #[test]
     fn sweep_rejects_invalid_roots_without_releasing_live_values() {
         let mut store = NativeValueStore::new().unwrap();
         let value = store.insert(string("kept")).unwrap();
@@ -787,8 +874,9 @@ mod tests {
     fn exhausted_generations_retire_slots_instead_of_revalidating_stale_handles() {
         let mut store = NativeValueStore::new().unwrap();
         let initial = store.insert(string("last generation")).unwrap();
-        store.slots[initial.payload as u32 as usize].generation = u32::MAX;
-        let final_generation = store.handle(initial.payload as u32, u32::MAX);
+        let slot = store.decode_slot(initial).unwrap();
+        store.slots[slot as usize].generation = u32::MAX;
+        let final_generation = store.handle(slot, u32::MAX);
 
         store.release(final_generation).unwrap();
         let next = store.insert(string("new slot")).unwrap();

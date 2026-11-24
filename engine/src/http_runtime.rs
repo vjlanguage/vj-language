@@ -7,17 +7,20 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use bytes::{Bytes, BytesMut};
-use http_body_util::{BodyExt, Full};
-use hyper::body::Incoming;
+use futures_util::TryStreamExt;
+use http_body_util::{BodyExt, Full, StreamBody, combinators::BoxBody};
+use hyper::body::{Frame, Incoming};
 use hyper::header::{HeaderName, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
@@ -34,7 +37,11 @@ pub struct HttpResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: String,
+    pub file_path: String,
+    pub remove_file_after_open: bool,
 }
+
+type HttpBody = BoxBody<Bytes, io::Error>;
 
 type ReplySender = oneshot::Sender<Result<HttpResponse, String>>;
 
@@ -136,7 +143,7 @@ impl HttpDispatcher {
         callback: HostCallbackHandle,
         peer: SocketAddr,
         max_request_body_bytes: usize,
-    ) -> Result<Response<Full<Bytes>>, io::Error> {
+    ) -> Result<Response<HttpBody>, io::Error> {
         let (parts, mut body) = request.into_parts();
         let mut body_bytes = BytesMut::new();
         while let Some(frame) = body.frame().await {
@@ -273,7 +280,7 @@ impl HttpDispatcher {
             .await
             .map_err(io::Error::other)?;
         match reply.await {
-            Ok(Ok(response)) => build_response(response),
+            Ok(Ok(response)) => build_response(response).await,
             Ok(Err(error)) => {
                 eprintln!("VJ HTTP request handler failed: {error}");
                 Ok(text_response(
@@ -322,12 +329,45 @@ async fn accept_connections(
     }
 }
 
-fn build_response(response: HttpResponse) -> Result<Response<Full<Bytes>>, io::Error> {
+async fn build_response(mut response: HttpResponse) -> Result<Response<HttpBody>, io::Error> {
+    let body = if response.file_path.is_empty() {
+        full_body(Bytes::from(response.body))
+    } else {
+        if !response.body.is_empty() || response.file_path.contains('\0') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "HTTP file response requires a valid file path and empty text body",
+            ));
+        }
+        match open_response_file(&response.file_path, response.remove_file_after_open).await? {
+            Some(file) => {
+                let chunks = futures_util::stream::try_unfold(file, |mut file| async move {
+                    let mut buffer = vec![0; 64 * 1024];
+                    let read = file.read(&mut buffer).await?;
+                    if read == 0 {
+                        return Ok(None);
+                    }
+                    buffer.truncate(read);
+                    Ok(Some((Bytes::from(buffer), file)))
+                })
+                .map_ok(Frame::data);
+                StreamBody::new(chunks).boxed()
+            }
+            None => {
+                response.status = 404;
+                response.headers = vec![(
+                    "content-type".to_owned(),
+                    "text/plain; charset=utf-8".to_owned(),
+                )];
+                full_body(Bytes::from_static(b"not found"))
+            }
+        }
+    };
     let status = StatusCode::from_u16(response.status)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     let mut result = Response::builder()
         .status(status)
-        .body(Full::new(Bytes::from(response.body)))
+        .body(body)
         .map_err(io::Error::other)?;
     for (name, value) in response.headers {
         let name = HeaderName::from_bytes(name.as_bytes()).map_err(io::Error::other)?;
@@ -337,11 +377,47 @@ fn build_response(response: HttpResponse) -> Result<Response<Full<Bytes>>, io::E
     Ok(result)
 }
 
-fn text_response(status: StatusCode, body: &str) -> Response<Full<Bytes>> {
+async fn open_response_file(
+    path: &str,
+    remove_file_after_open: bool,
+) -> Result<Option<tokio::fs::File>, io::Error> {
+    let file = match tokio::fs::File::open(path).await {
+        Ok(file) => file,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    if !file.metadata().await?.is_file() {
+        return Ok(None);
+    }
+    if remove_file_after_open {
+        tokio::fs::remove_file(Path::new(path))
+            .await
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("HTTP temporary file could not be removed after opening: {error}"),
+                )
+            })?;
+    }
+    Ok(Some(file))
+}
+
+fn full_body(bytes: Bytes) -> HttpBody {
+    Full::new(bytes).map_err(|never| match never {}).boxed()
+}
+
+fn text_response(status: StatusCode, body: &str) -> Response<HttpBody> {
     Response::builder()
         .status(status)
         .header(hyper::header::CONTENT_TYPE, "text/plain; charset=utf-8")
-        .body(Full::new(Bytes::copy_from_slice(body.as_bytes())))
+        .body(full_body(Bytes::copy_from_slice(body.as_bytes())))
         .expect("static response is valid")
 }
 
@@ -384,5 +460,46 @@ fn multipart_error_code(error: crate::multipart_runtime::MultipartError) -> &'st
         MultipartError::FieldTooLarge => "field_too_large",
         MultipartError::FileTooLarge => "file_too_large",
         MultipartError::BodyTooLarge => "body_too_large",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
+
+    struct TemporaryFile(PathBuf);
+
+    impl Drop for TemporaryFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn file_response_streams_opened_file_before_removing_its_path() {
+        let path = std::env::temp_dir().join(format!(
+            "vj-http-response-{}-{}.txt",
+            std::process::id(),
+            NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::write(&path, b"temporary response").unwrap();
+        let _cleanup = TemporaryFile(path.clone());
+
+        let response = build_response(HttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: String::new(),
+            file_path: path.to_string_lossy().into_owned(),
+            remove_file_after_open: true,
+        })
+        .await
+        .unwrap();
+        assert!(!path.exists());
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&body[..], b"temporary response");
     }
 }

@@ -59,7 +59,9 @@ type NativeStringConcat = unsafe extern "C" fn(*mut NativeRuntimeContext, i64, i
 #[cfg(feature = "solution-native-baseline")]
 type NativeIntegerDivision = unsafe extern "C" fn(*mut NativeRuntimeContext, i64, i64, u32) -> i64;
 #[cfg(feature = "solution-native-baseline")]
-type NativeStringCompare = unsafe extern "C" fn(*mut NativeRuntimeContext, i64, i64, u32) -> i64;
+type NativeOptionalIntUnwrap = unsafe extern "C" fn(*mut NativeRuntimeContext, i64) -> i64;
+#[cfg(feature = "solution-native-baseline")]
+type NativeStringCompare = unsafe extern "C" fn(*mut NativeRuntimeContext, i64, i64) -> i64;
 #[cfg(feature = "solution-native-baseline")]
 type NativeIntArrayLiteral =
     unsafe extern "C" fn(*mut NativeRuntimeContext, *const VjValue, u64) -> i64;
@@ -116,7 +118,7 @@ type NativeStructArrayLiteral =
 #[cfg(feature = "solution-native-baseline")]
 type NativeStructArrayIndex = unsafe extern "C" fn(*mut NativeRuntimeContext, i64, i64, u32) -> i64;
 #[cfg(feature = "solution-native-baseline")]
-type NativeArrayAppend = unsafe extern "C" fn(*mut NativeRuntimeContext, i64, u32, u32, i64) -> i32;
+type NativeArrayAppend = unsafe extern "C" fn(*mut NativeRuntimeContext, i64, u32, u32, i64) -> i64;
 type NativeEmptyFunctionArray = unsafe extern "C" fn(*mut NativeRuntimeContext, u32) -> i64;
 #[cfg(feature = "solution-native-baseline")]
 type NativeClosureCreate = unsafe extern "C" fn(
@@ -521,6 +523,7 @@ pub(crate) struct NativeActivation {
     pub(crate) awaited_task: VjValue,
     resume_value: VjValue,
     resume_error: Option<RuntimeError>,
+    resume_optional_int: bool,
     result: VjValue,
 }
 
@@ -533,6 +536,7 @@ impl Default for NativeActivation {
             awaited_task: VjValue::null(),
             resume_value: VjValue::null(),
             resume_error: None,
+            resume_optional_int: false,
             result: VjValue::default(),
         }
     }
@@ -570,6 +574,16 @@ impl NativeActivation {
     #[cfg(feature = "solution-native-baseline")]
     pub(crate) fn set_resume_outcome(&mut self, outcome: Result<RuntimeValue, RuntimeError>) {
         self.set_encoded_resume_outcome(outcome.and_then(encode_native_value));
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn set_resume_optional_int(&mut self, optional_int: bool) {
+        self.resume_optional_int = optional_int;
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn resume_optional_int(&self) -> bool {
+        self.resume_optional_int
     }
 
     #[cfg(feature = "solution-native-baseline")]
@@ -1055,6 +1069,11 @@ impl NativeCompiledFunction {
         );
         #[cfg(feature = "solution-native-baseline")]
         jit_builder.symbol(
+            "vj_native_optional_int_unwrap",
+            native_optional_int_unwrap as *const u8,
+        );
+        #[cfg(feature = "solution-native-baseline")]
+        jit_builder.symbol(
             "vj_native_string_compare",
             native_string_compare as *const u8,
         );
@@ -1232,6 +1251,23 @@ impl NativeCompiledFunction {
                 &integer_division_signature,
             )
             .map_err(|error| NativeCompileError::new(function.module, None, error.to_string()))?;
+        let mut optional_int_unwrap_signature = module.make_signature();
+        optional_int_unwrap_signature
+            .returns
+            .push(AbiParam::new(types::I64));
+        optional_int_unwrap_signature
+            .params
+            .push(AbiParam::new(pointer_type));
+        optional_int_unwrap_signature
+            .params
+            .push(AbiParam::new(types::I64));
+        let optional_int_unwrap_id = module
+            .declare_function(
+                "vj_native_optional_int_unwrap",
+                Linkage::Import,
+                &optional_int_unwrap_signature,
+            )
+            .map_err(|error| NativeCompileError::new(function.module, None, error.to_string()))?;
         let mut string_compare_signature = module.make_signature();
         string_compare_signature
             .params
@@ -1242,9 +1278,6 @@ impl NativeCompiledFunction {
         string_compare_signature
             .params
             .push(AbiParam::new(types::I64));
-        string_compare_signature
-            .params
-            .push(AbiParam::new(types::I32));
         string_compare_signature
             .returns
             .push(AbiParam::new(types::I64));
@@ -1661,7 +1694,7 @@ impl NativeCompiledFunction {
             .push(AbiParam::new(types::I64));
         array_append_signature
             .returns
-            .push(AbiParam::new(types::I32));
+            .push(AbiParam::new(types::I64));
         let array_append_id = module
             .declare_function(
                 "vj_native_array_append",
@@ -1886,6 +1919,7 @@ impl NativeCompiledFunction {
                 string_literal_id,
                 string_concat_id,
                 integer_division_id,
+                optional_int_unwrap_id,
                 string_compare_id,
                 int_array_literal_id,
                 int_array_index_id,
@@ -2563,7 +2597,7 @@ fn lower_host_call(
         VJ_VALUE_BOOL
     } else if is_builtin(program, Some(result.ty), BuiltinType::String)
         || is_builtin(program, Some(result.ty), BuiltinType::Bytes)
-        || is_native_optional_string(program, result.ty)
+        || is_native_optional_heap_value(program, result.ty)
         || is_native_int_array(program, result.ty)
         || is_native_string_array(program, result.ty)
         || is_native_function_array(program, result.ty)
@@ -2578,7 +2612,7 @@ fn lower_host_call(
         VJ_VALUE_TASK_HANDLE
     } else {
         return Err(fail(
-            "native host calls currently support Int, Bool, String, optional String, Bytes, and Task results",
+            "native host calls currently support Int, Bool, String, Optional<Int>, Optional<String>, Bytes, and Task results",
         ));
     };
 
@@ -3309,6 +3343,8 @@ unsafe extern "C" fn native_host_call_thunk(
         adapter.state.begin_native_safepoint(native_roots);
     }
     let outcome = catch_unwind(AssertUnwindSafe(|| {
+        #[cfg(feature = "solution-native-baseline")]
+        adapter.state.sweep_native_values_if_due()?;
         adapter.call(
             module_index,
             ordinal,
@@ -3391,21 +3427,16 @@ unsafe extern "C" fn native_string_literal(
             .user_data
             .cast::<NativeHostAdapter<'_, '_>>()
     };
-    match catch_unwind(AssertUnwindSafe(|| {
-        adapter
-            .state
-            .intern_native_string(std::sync::Arc::<str>::from(text))
-    })) {
-        Ok(Ok(handle)) => handle.payload as i64,
-        Ok(Err(error)) => {
+    match with_native_helper_roots(
+        runtime_context,
+        adapter.state,
+        &[],
+        "panic while interning a native string literal",
+        |state| state.intern_native_string(std::sync::Arc::<str>::from(text)),
+    ) {
+        Ok(handle) => handle.payload as i64,
+        Err(error) => {
             adapter.error = Some(error);
-            runtime_context.status = VjStatus::FAILED.0;
-            0
-        }
-        Err(_) => {
-            adapter.error = Some(native_abi_error(
-                "panic while interning a native string literal",
-            ));
             runtime_context.status = VjStatus::FAILED.0;
             0
         }
@@ -3520,18 +3551,68 @@ unsafe extern "C" fn native_integer_division(
 }
 
 #[cfg(feature = "solution-native-baseline")]
-unsafe extern "C" fn native_string_compare(
+unsafe extern "C" fn native_optional_int_unwrap(
     context: *mut NativeRuntimeContext,
-    left_payload: i64,
-    right_payload: i64,
-    is_not_equal: u32,
+    optional_payload: i64,
 ) -> i64 {
     if context.is_null() {
         return 0;
     }
     // SAFETY: generated code passes the invocation-local context.
     let runtime_context = unsafe { &mut *context };
-    if runtime_context.user_data.is_null() || is_not_equal > 1 {
+    if runtime_context.user_data.is_null() {
+        runtime_context.status = VjStatus::FAILED.0;
+        return 0;
+    }
+    // SAFETY: user_data points to the adapter paired with this invocation.
+    let adapter = unsafe {
+        &mut *runtime_context
+            .user_data
+            .cast::<NativeHostAdapter<'_, '_>>()
+    };
+    let handle = VjValue {
+        tag: VJ_VALUE_HEAP_HANDLE,
+        auxiliary: adapter.state.native_value_arena_id(),
+        payload: optional_payload as u64,
+    };
+    let result = if optional_payload == 0 {
+        Err(RuntimeError::global(RuntimeErrorKind::InvalidOperand))
+    } else {
+        with_native_helper_roots(
+            runtime_context,
+            adapter.state,
+            &[handle],
+            "panic while unwrapping native Optional<Int>",
+            |state| match state.decode_native_heap_value(handle)? {
+                RuntimeValue::Integer(value) => Ok(value),
+                _ => Err(native_abi_error(
+                    "native Optional<Int> contains a non-Int heap value",
+                )),
+            },
+        )
+    };
+    match result {
+        Ok(value) => value,
+        Err(error) => {
+            adapter.error = Some(error);
+            runtime_context.status = VjStatus::FAILED.0;
+            0
+        }
+    }
+}
+
+#[cfg(feature = "solution-native-baseline")]
+unsafe extern "C" fn native_string_compare(
+    context: *mut NativeRuntimeContext,
+    left_payload: i64,
+    right_payload: i64,
+) -> i64 {
+    if context.is_null() {
+        return 0;
+    }
+    // SAFETY: generated code passes the invocation-local context.
+    let runtime_context = unsafe { &mut *context };
+    if runtime_context.user_data.is_null() {
         runtime_context.status = VjStatus::FAILED.0;
         return 0;
     }
@@ -3565,7 +3646,11 @@ unsafe extern "C" fn native_string_compare(
                     "native String comparison received a non-String value",
                 ));
             };
-            Ok(i64::from((left != right) == (is_not_equal != 0)))
+            Ok(match left.cmp(&right) {
+                std::cmp::Ordering::Less => -1,
+                std::cmp::Ordering::Equal => 0,
+                std::cmp::Ordering::Greater => 1,
+            })
         },
     ) {
         Ok(value) => value,
@@ -3627,17 +3712,16 @@ unsafe extern "C" fn native_int_array_literal(
         };
         integers.push(integer);
     }
-    match catch_unwind(AssertUnwindSafe(|| {
-        adapter.state.create_native_int_array(integers)
-    })) {
-        Ok(Ok(handle)) => handle.payload as i64,
-        Ok(Err(error)) => {
+    match with_native_helper_roots(
+        runtime_context,
+        adapter.state,
+        values,
+        "panic while creating a native Int array",
+        |state| state.create_native_int_array(integers),
+    ) {
+        Ok(handle) => handle.payload as i64,
+        Err(error) => {
             adapter.error = Some(error);
-            runtime_context.status = VjStatus::FAILED.0;
-            0
-        }
-        Err(_) => {
-            adapter.error = Some(native_abi_error("panic while creating a native Int array"));
             runtime_context.status = VjStatus::FAILED.0;
             0
         }
@@ -4133,19 +4217,16 @@ unsafe extern "C" fn native_empty_function_array(
         runtime_context.status = VjStatus::FAILED.0;
         return 0;
     }
-    match catch_unwind(AssertUnwindSafe(|| {
-        adapter.state.create_native_array(Vec::new())
-    })) {
-        Ok(Ok(handle)) => handle.payload as i64,
-        Ok(Err(error)) => {
+    match with_native_helper_roots(
+        runtime_context,
+        adapter.state,
+        &[],
+        "panic while creating an empty native function array",
+        |state| state.create_native_array(Vec::new()),
+    ) {
+        Ok(handle) => handle.payload as i64,
+        Err(error) => {
             adapter.error = Some(error);
-            runtime_context.status = VjStatus::FAILED.0;
-            0
-        }
-        Err(_) => {
-            adapter.error = Some(native_abi_error(
-                "panic while creating an empty native function array",
-            ));
             runtime_context.status = VjStatus::FAILED.0;
             0
         }
@@ -4244,19 +4325,16 @@ unsafe extern "C" fn native_function_array_literal(
         }
         values.push(RuntimeValue::Function(declaration));
     }
-    match catch_unwind(AssertUnwindSafe(|| {
-        adapter.state.create_native_array(values)
-    })) {
-        Ok(Ok(handle)) => handle.payload as i64,
-        Ok(Err(error)) => {
+    match with_native_helper_roots(
+        runtime_context,
+        adapter.state,
+        &[],
+        "panic while creating a native function array",
+        |state| state.create_native_array(values),
+    ) {
+        Ok(handle) => handle.payload as i64,
+        Err(error) => {
             adapter.error = Some(error);
-            runtime_context.status = VjStatus::FAILED.0;
-            0
-        }
-        Err(_) => {
-            adapter.error = Some(native_abi_error(
-                "panic while creating a native function array",
-            ));
             runtime_context.status = VjStatus::FAILED.0;
             0
         }
@@ -4367,15 +4445,15 @@ unsafe extern "C" fn native_array_append(
     array_type_index: u32,
     value_tag: u32,
     value_payload: i64,
-) -> i32 {
+) -> i64 {
     if context.is_null() {
-        return 1;
+        return 0;
     }
     // SAFETY: generated code passes the invocation-local context.
     let runtime_context = unsafe { &mut *context };
     if runtime_context.user_data.is_null() {
         runtime_context.status = VjStatus::FAILED.0;
-        return 1;
+        return 0;
     }
     // SAFETY: user_data points to the adapter paired with this invocation.
     let adapter = unsafe {
@@ -4386,12 +4464,12 @@ unsafe extern "C" fn native_array_append(
     let Some(array_type) = adapter.program.types().type_id_at_index(array_type_index) else {
         adapter.error = Some(native_abi_error("native appended array type is invalid"));
         runtime_context.status = VjStatus::FAILED.0;
-        return 1;
+        return 0;
     };
     let Ok(TypeKind::Array(element_type)) = adapter.program.types().get(array_type) else {
         adapter.error = Some(native_abi_error("native append target is not an array"));
         runtime_context.status = VjStatus::FAILED.0;
-        return 1;
+        return 0;
     };
     if !is_native_int_array(adapter.program, array_type)
         && !is_native_string_array(adapter.program, array_type)
@@ -4403,7 +4481,7 @@ unsafe extern "C" fn native_array_append(
             "native append target or element does not match a supported checked array type",
         ));
         runtime_context.status = VjStatus::FAILED.0;
-        return 1;
+        return 0;
     }
     let value_arena_id = adapter.state.native_value_arena_id();
     let array_handle = VjValue {
@@ -4446,16 +4524,16 @@ unsafe extern "C" fn native_array_append(
         )
     }));
     match outcome {
-        Ok(Ok(())) => 0,
+        Ok(Ok(updated)) => updated.payload as i64,
         Ok(Err(error)) => {
             adapter.error = Some(error);
             runtime_context.status = VjStatus::FAILED.0;
-            1
+            0
         }
         Err(_) => {
             adapter.error = Some(native_abi_error("panic in native array append helper"));
             runtime_context.status = VjStatus::FAILED.0;
-            1
+            0
         }
     }
 }
@@ -4478,7 +4556,10 @@ fn with_native_helper_roots<T>(
         )
     }?;
     state.begin_native_safepoint(roots);
-    let outcome = catch_unwind(AssertUnwindSafe(|| operation(state)));
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        state.sweep_native_values_if_due()?;
+        operation(state)
+    }));
     state.end_native_safepoint()?;
     match outcome {
         Ok(result) => result,
@@ -5015,7 +5096,11 @@ unsafe extern "C" fn native_closure_capture(
                     native_abi_error("unit-enum closure capture discriminant exceeds ABI range")
                 })?))
             } else {
-                encode_native_resume_value(state, value)
+                encode_native_resume_value(
+                    state,
+                    value,
+                    is_native_optional_int(adapter.program, capture.ty),
+                )
             }
         },
     ) {
@@ -5243,7 +5328,12 @@ unsafe extern "C" fn native_struct_field(
                 if field_kind == 4
                     && native_runtime_value_matches_field_type(program, &value, field_type) =>
             {
-                encode_native_resume_value(state, value).map(|value| value.payload as i64)
+                encode_native_resume_value(
+                    state,
+                    value,
+                    is_native_optional_int(program, field_type),
+                )
+                .map(|value| value.payload as i64)
             }
             _ => Err(RuntimeError {
                 module: None,
@@ -5327,8 +5417,15 @@ unsafe extern "C" fn native_enum_construct(
         return 0;
     }
     // SAFETY: generated code passes `count` payload records in a live stack
-    // slot; count is bounded above before forming this slice.
-    let payloads = unsafe { std::slice::from_raw_parts(payloads, count) };
+    // slot; count is bounded above before forming this slice. Zero-payload
+    // enum variants use a null pointer and an empty slice.
+    let payloads = if count == 0 {
+        &[]
+    } else {
+        // SAFETY: nonzero count was checked above and the generated stack slot
+        // contains exactly this many ABI records.
+        unsafe { std::slice::from_raw_parts(payloads, count) }
+    };
     let mut handles = Vec::with_capacity(count);
     let mut values = Vec::with_capacity(count);
     for payload in payloads {
@@ -5347,7 +5444,7 @@ unsafe extern "C" fn native_enum_construct(
             return 0;
         };
         let expected_tag = native_value_tag(adapter.program, payload_type);
-        let nullable_null = is_native_optional_string(adapter.program, payload_type)
+        let nullable_null = is_native_optional_heap_value(adapter.program, payload_type)
             && payload.value_tag == VJ_VALUE_NULL
             && payload.value_auxiliary == 0
             && payload.value_payload == 0;
@@ -5778,6 +5875,8 @@ const _: NativeStringLiteral = native_string_literal;
 const _: NativeStringConcat = native_string_concat;
 #[cfg(feature = "solution-native-baseline")]
 const _: NativeIntegerDivision = native_integer_division;
+#[cfg(feature = "solution-native-baseline")]
+const _: NativeOptionalIntUnwrap = native_optional_int_unwrap;
 #[cfg(feature = "solution-native-baseline")]
 const _: NativeStringCompare = native_string_compare;
 #[cfg(feature = "solution-native-baseline")]
@@ -6255,6 +6354,9 @@ unsafe extern "C" fn native_resume_value(
         VJ_VALUE_INT => value.as_integer().map(|_| value.payload as i64),
         VJ_VALUE_BOOL => value.as_boolean().map(i64::from),
         VJ_VALUE_FLOAT64 => value.as_float64().map(|_| value.payload as i64),
+        VJ_VALUE_HEAP_HANDLE if value == VjValue::null() => expected_type
+            .filter(|ty| is_native_optional_heap_value(adapter.program, *ty))
+            .map(|_| 0),
         VJ_VALUE_HEAP_HANDLE if value.auxiliary == adapter.state.native_value_arena_id() => {
             expected_type.and_then(|expected_type| {
                 adapter
@@ -6347,10 +6449,10 @@ impl NativeHostAdapter<'_, '_> {
                 kind: RuntimeErrorKind::HostFailure(message),
             })?;
         let encoded = encode_host_result(value, self.state, self.program, result_type)?;
-        let nullable_string = is_native_optional_string(self.program, result_type)
+        let nullable_heap_value = is_native_optional_heap_value(self.program, result_type)
             && encoded.tag == VJ_VALUE_NULL
             && encoded == VjValue::null();
-        if encoded.tag != expected_tag && !nullable_string {
+        if encoded.tag != expected_tag && !nullable_heap_value {
             return Err(RuntimeError {
                 module: None,
                 span: None,
@@ -6425,8 +6527,20 @@ fn encode_host_result(
 ) -> Result<VjValue, RuntimeError> {
     match value {
         RuntimeValue::Task(task) => state.encode_native_task(task),
+        RuntimeValue::Integer(value) if is_native_optional_int(program, result_type) => {
+            state.insert_native_optional_int(value)
+        }
         RuntimeValue::String(value) => state.intern_native_string(value),
         RuntimeValue::Bytes(value) => state.insert_native_bytes(value),
+        RuntimeValue::HttpRouteIndex(index)
+            if matches!(
+                program.types().get(result_type),
+                Ok(TypeKind::Nominal { declaration, arguments })
+                    if *declaration == index.declaration() && arguments.is_empty()
+            ) =>
+        {
+            state.insert_native_http_route_index(index)
+        }
         #[cfg(feature = "solution-native-baseline")]
         RuntimeValue::Array(values)
             if matches!(program.types().get(result_type), Ok(TypeKind::Array(_)))
@@ -6473,13 +6587,17 @@ fn encode_host_result(
     }
 }
 
+#[cfg(feature = "solution-native-baseline")]
 pub(crate) fn encode_native_resume_value(
     state: &mut ExecutionState<'_>,
     value: RuntimeValue,
+    optional_int: bool,
 ) -> Result<VjValue, RuntimeError> {
     match value {
+        RuntimeValue::Integer(value) if optional_int => state.insert_native_optional_int(value),
         RuntimeValue::String(value) => state.intern_native_string(value),
         RuntimeValue::Bytes(value) => state.insert_native_bytes(value),
+        RuntimeValue::HttpRouteIndex(value) => state.insert_native_http_route_index(value),
         RuntimeValue::Array(values) => state.create_native_array(values.as_ref().clone()),
         RuntimeValue::Struct {
             declaration,
@@ -6587,6 +6705,7 @@ fn lower_function(
     string_literal_id: FuncId,
     string_concat_id: FuncId,
     integer_division_id: FuncId,
+    optional_int_unwrap_id: FuncId,
     string_compare_id: FuncId,
     int_array_literal_id: FuncId,
     int_array_index_id: FuncId,
@@ -6624,6 +6743,7 @@ fn lower_function(
         string_literal_id,
         string_concat_id,
         integer_division_id,
+        optional_int_unwrap_id,
         string_compare_id,
     );
     let fail =
@@ -7007,6 +7127,7 @@ fn lower_function(
                     && !is_builtin(program, Some(value.ty), BuiltinType::Bool)
                     && !is_builtin(program, Some(value.ty), BuiltinType::Float)
                     && !is_builtin(program, Some(value.ty), BuiltinType::String)
+                    && !is_builtin(program, Some(value.ty), BuiltinType::Bytes)
                     && !is_native_int_array(program, value.ty)
                     && !is_native_string_array(program, value.ty)
                     && !is_native_function_array(program, value.ty)
@@ -7014,13 +7135,13 @@ fn lower_function(
                     && !is_native_generic_array(program, value.ty)
                     && !is_native_supported_struct(program, value.ty)
                     && !is_native_payload_enum(program, value.ty)
-                    && !is_native_optional_string(program, value.ty)
+                    && !is_native_optional_heap_value(program, value.ty)
                     && !is_native_callable_result(program, value.ty)
                     && !function_target_values.contains_key(&value.id)
                 {
                     return Err(fail(
                         Some(instruction.source),
-                        "native baseline local stores require supported scalar/array/struct values or statically resolved functions",
+                        "native baseline local stores require supported scalar/heap values or statically resolved functions",
                     ));
                 }
                 let Some(variable) = local_variables.get(slot.0).copied() else {
@@ -7223,10 +7344,10 @@ fn lower_function(
                     builder.ins().iconst(types::I64, i64::from(*value))
                 }
                 CfgInstructionKind::Literal(CfgLiteral::Null) => {
-                    if !is_native_optional_string(program, result.ty) {
+                    if !is_native_optional_heap_value(program, result.ty) {
                         return Err(fail(
                             Some(instruction.source),
-                            "native null literals currently support optional String fields only",
+                            "native null literals require a supported optional heap value",
                         ));
                     }
                     builder.ins().iconst(types::I64, 0)
@@ -8576,15 +8697,44 @@ fn lower_function(
                         }
                     }
                 }
+                CfgInstructionKind::OptionalUnwrap(operand) => {
+                    let Some(result) = instruction.result else {
+                        return Err(fail(
+                            Some(instruction.source),
+                            "native Optional unwrap has no result type",
+                        ));
+                    };
+                    if native_optional_heap_inner_type(program, operand.ty) == Some(result.ty) {
+                        use_value(&mut builder, &value_variables, operand.id, function)
+                            .map_err(|message| fail(Some(instruction.source), &message))?
+                    } else if is_native_optional_int(program, operand.ty)
+                        && is_builtin(program, Some(result.ty), BuiltinType::Int)
+                    {
+                        let optional =
+                            use_value(&mut builder, &value_variables, operand.id, function)
+                                .map_err(|message| fail(Some(instruction.source), &message))?;
+                        let helper =
+                            module.declare_func_in_func(optional_int_unwrap_id, builder.func);
+                        let call = builder.ins().call(helper, &[native_context, optional]);
+                        guard_native_status(&mut builder, native_context, error_block);
+                        *builder.inst_results(call).first().ok_or_else(|| {
+                            fail(
+                                Some(instruction.source),
+                                "native Optional<Int> unwrap helper returned no value",
+                            )
+                        })?
+                    } else {
+                        return Err(fail(
+                            Some(instruction.source),
+                            "native baseline cannot unwrap this optional representation",
+                        ));
+                    }
+                }
                 CfgInstructionKind::Binary {
                     operator,
                     left,
                     right,
                 } => {
-                    let optional_string_coalesce = operator == "??"
-                        && is_native_optional_string(program, left.ty)
-                        && is_builtin(program, Some(right.ty), BuiltinType::String)
-                        && result_is_string;
                     let string_concatenation = operator == "+"
                         && result_is_string
                         && is_builtin(program, Some(left.ty), BuiltinType::String)
@@ -8603,25 +8753,17 @@ fn lower_function(
                                 "native String-concatenation helper returned no handle",
                             )
                         })?
-                    } else if optional_string_coalesce {
-                        let optional = use_value(&mut builder, &value_variables, left.id, function)
-                            .map_err(|message| fail(Some(instruction.source), &message))?;
-                        let fallback =
-                            use_value(&mut builder, &value_variables, right.id, function)
-                                .map_err(|message| fail(Some(instruction.source), &message))?;
-                        let present = builder.ins().icmp_imm_s(IntCC::NotEqual, optional, 0);
-                        builder.ins().select(present, optional, fallback)
                     } else {
                         let optional_null_comparison = result_is_bool
                             && matches!(operator.as_str(), "==" | "!=")
-                            && ((is_native_optional_string(program, left.ty)
+                            && ((is_native_optional_heap_value(program, left.ty)
                                 && native_struct_field_value_tag_with_targets(
                                     program,
                                     function,
                                     right,
                                     function_target_values,
                                 ) == Some(VJ_VALUE_NULL))
-                                || (is_native_optional_string(program, right.ty)
+                                || (is_native_optional_heap_value(program, right.ty)
                                     && native_struct_field_value_tag_with_targets(
                                         program,
                                         function,
@@ -8629,7 +8771,7 @@ fn lower_function(
                                         function_target_values,
                                     ) == Some(VJ_VALUE_NULL)));
                         if optional_null_comparison {
-                            let optional = if is_native_optional_string(program, left.ty) {
+                            let optional = if is_native_optional_heap_value(program, left.ty) {
                                 left
                             } else {
                                 right
@@ -8637,15 +8779,15 @@ fn lower_function(
                             let value =
                                 use_value(&mut builder, &value_variables, optional.id, function)
                                     .map_err(|message| fail(Some(instruction.source), &message))?;
-                            let is_null = builder.ins().icmp_imm_s(IntCC::Equal, value, 0);
-                            let comparison = if operator == "==" {
-                                is_null
+                            let condition = if operator == "==" {
+                                IntCC::Equal
                             } else {
-                                builder.ins().bnot(is_null)
+                                IntCC::NotEqual
                             };
+                            let comparison = builder.ins().icmp_imm_s(condition, value, 0);
                             builder.ins().uextend(types::I64, comparison)
                         } else if result_is_bool
-                            && matches!(operator.as_str(), "==" | "!=")
+                            && matches!(operator.as_str(), "==" | "!=" | "<" | ">" | "<=" | ">=")
                             && is_builtin(program, Some(left.ty), BuiltinType::String)
                             && is_builtin(program, Some(right.ty), BuiltinType::String)
                         {
@@ -8656,19 +8798,26 @@ fn lower_function(
                                     .map_err(|message| fail(Some(instruction.source), &message))?;
                             let helper =
                                 module.declare_func_in_func(string_compare_id, builder.func);
-                            let is_not_equal = builder
-                                .ins()
-                                .iconst(types::I32, i64::from(operator == "!="));
-                            let call = builder
-                                .ins()
-                                .call(helper, &[native_context, left, right, is_not_equal]);
+                            let call = builder.ins().call(helper, &[native_context, left, right]);
                             guard_native_status(&mut builder, native_context, error_block);
-                            *builder.inst_results(call).first().ok_or_else(|| {
-                                fail(
-                                    Some(instruction.source),
-                                    "native String comparison helper returned no value",
-                                )
-                            })?
+                            let ordering =
+                                *builder.inst_results(call).first().ok_or_else(|| {
+                                    fail(
+                                        Some(instruction.source),
+                                        "native String comparison helper returned no value",
+                                    )
+                                })?;
+                            let condition = match operator.as_str() {
+                                "==" => IntCC::Equal,
+                                "!=" => IntCC::NotEqual,
+                                "<" => IntCC::SignedLessThan,
+                                ">" => IntCC::SignedGreaterThan,
+                                "<=" => IntCC::SignedLessThanOrEqual,
+                                ">=" => IntCC::SignedGreaterThanOrEqual,
+                                _ => unreachable!("String comparison operator was checked"),
+                            };
+                            let comparison = builder.ins().icmp_imm_s(condition, ordering, 0);
+                            builder.ins().uextend(types::I64, comparison)
                         } else {
                             let float_operands =
                                 is_builtin(program, Some(left.ty), BuiltinType::Float)
@@ -9005,27 +9154,52 @@ fn lower_function(
                         // function value.
                         builder.ins().iconst(types::I64, 0)
                     } else {
-                        if !is_native_unit_enum(program, result.ty)
-                            || !matches!(
+                        if is_native_payload_enum(program, result.ty)
+                            && matches!(
                                 program.types().get(result.ty),
-                                Ok(TypeKind::Nominal { declaration: actual, .. })
-                                    if actual == declaration
+                                Ok(TypeKind::Nominal { declaration: actual, arguments })
+                                    if actual == declaration && arguments.is_empty()
                             )
-                            || program.enum_variant_payload_count(*declaration, *variant_index)
-                                != Some(0)
+                            && program.enum_variant_payload_count(*declaration, *variant_index)
+                                == Some(0)
                         {
-                            return Err(fail(
-                                Some(instruction.source),
-                                "native baseline supports only checked unit-enum variants",
-                            ));
+                            lower_native_empty_payload_enum_variant(
+                                program,
+                                function,
+                                instruction.source,
+                                result.ty,
+                                *declaration,
+                                *variant_index,
+                                native_context,
+                                pointer_type,
+                                module,
+                                enum_construct_id,
+                                error_block,
+                                &mut builder,
+                            )?
+                        } else {
+                            if !is_native_unit_enum(program, result.ty)
+                                || !matches!(
+                                    program.types().get(result.ty),
+                                    Ok(TypeKind::Nominal { declaration: actual, .. })
+                                        if actual == declaration
+                                )
+                                || program.enum_variant_payload_count(*declaration, *variant_index)
+                                    != Some(0)
+                            {
+                                return Err(fail(
+                                    Some(instruction.source),
+                                    "native baseline supports only checked unit-enum variants",
+                                ));
+                            }
+                            let discriminant = i64::try_from(*variant_index).map_err(|_| {
+                                fail(
+                                    Some(instruction.source),
+                                    "native unit-enum discriminant exceeds ABI range",
+                                )
+                            })?;
+                            builder.ins().iconst(types::I64, discriminant)
                         }
-                        let discriminant = i64::try_from(*variant_index).map_err(|_| {
-                            fail(
-                                Some(instruction.source),
-                                "native unit-enum discriminant exceeds ABI range",
-                            )
-                        })?;
-                        builder.ins().iconst(types::I64, discriminant)
                     }
                 }
                 CfgInstructionKind::LoadResolved(ResolvedValue::Module(
@@ -9130,12 +9304,14 @@ fn lower_function(
                             ],
                         );
                         guard_native_status(&mut builder, native_context, error_block);
-                        if builder.inst_results(call).is_empty() {
-                            return Err(fail(
-                                Some(instruction.source),
-                                "native array append helper returned no status",
-                            ));
-                        }
+                        let updated_array =
+                            builder.inst_results(call).first().copied().ok_or_else(|| {
+                                fail(
+                                    Some(instruction.source),
+                                    "native array append helper returned no updated array",
+                                )
+                            })?;
+                        builder.def_var(array_variable, updated_array);
                         builder.ins().iconst(types::I64, 0)
                     }
                 }
@@ -10121,6 +10297,71 @@ fn unlink_native_safepoint_roots(
 
 #[cfg(feature = "solution-native-baseline")]
 #[allow(clippy::too_many_arguments)]
+fn lower_native_empty_payload_enum_variant(
+    program: &TypedCfgProgram<'_>,
+    function: &TypedCfgFunction,
+    source: crate::syntax::Span,
+    result_type: crate::types::TypeId,
+    declaration: DeclarationId,
+    variant: usize,
+    native_context: cranelift_codegen::ir::Value,
+    pointer_type: cranelift_codegen::ir::Type,
+    module: &mut JITModule,
+    enum_construct_id: FuncId,
+    error_block: cranelift_codegen::ir::Block,
+    builder: &mut FunctionBuilder<'_>,
+) -> Result<cranelift_codegen::ir::Value, NativeCompileError> {
+    let fail =
+        |message: &str| NativeCompileError::new(function.module, Some(source), message.to_owned());
+    if !is_native_payload_enum(program, result_type)
+        || program.enum_variant_payload_count(declaration, variant) != Some(0)
+        || !matches!(
+            program.types().get(result_type),
+            Ok(TypeKind::Nominal { declaration: actual, arguments })
+                if *actual == declaration && arguments.is_empty()
+        )
+    {
+        return Err(fail(
+            "native empty-payload enum value has an invalid checked type",
+        ));
+    }
+    let module_index = u32::try_from(declaration.module.index())
+        .map_err(|_| fail("native enum module identity exceeds ABI range"))?;
+    let item_index = u32::try_from(declaration.item_index)
+        .map_err(|_| fail("native enum declaration identity exceeds ABI range"))?;
+    let variant = u32::try_from(variant)
+        .map_err(|_| fail("native enum variant identity exceeds ABI range"))?;
+    let module_index = builder.ins().iconst(types::I32, i64::from(module_index));
+    let item_index = builder.ins().iconst(types::I32, i64::from(item_index));
+    let variant = builder.ins().iconst(types::I32, i64::from(variant));
+    let type_index = builder
+        .ins()
+        .iconst(types::I32, i64::from(result_type.index()));
+    let payloads = builder.ins().iconst(pointer_type, 0);
+    let count = builder.ins().iconst(types::I64, 0);
+    let helper = module.declare_func_in_func(enum_construct_id, builder.func);
+    let call = builder.ins().call(
+        helper,
+        &[
+            native_context,
+            module_index,
+            item_index,
+            variant,
+            type_index,
+            payloads,
+            count,
+        ],
+    );
+    guard_native_status(builder, native_context, error_block);
+    builder
+        .inst_results(call)
+        .first()
+        .copied()
+        .ok_or_else(|| fail("native enum constructor returned no heap handle"))
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(clippy::too_many_arguments)]
 fn lower_native_enum_constructor(
     program: &TypedCfgProgram<'_>,
     function: &TypedCfgFunction,
@@ -10333,7 +10574,7 @@ fn native_value_tag(program: &TypedCfgProgram<'_>, ty: crate::types::TypeId) -> 
             None
         }
     } else if is_builtin(program, Some(ty), BuiltinType::Bytes)
-        || is_native_optional_string(program, ty)
+        || is_native_optional_heap_value(program, ty)
     {
         #[cfg(feature = "solution-native-baseline")]
         {
@@ -10480,6 +10721,35 @@ fn is_native_optional_string(program: &TypedCfgProgram<'_>, ty: crate::types::Ty
         program.types().get(ty),
         Ok(TypeKind::Optional(inner)) if is_builtin(program, Some(*inner), BuiltinType::String)
     )
+}
+
+pub(crate) fn is_native_optional_int(
+    program: &TypedCfgProgram<'_>,
+    ty: crate::types::TypeId,
+) -> bool {
+    matches!(
+        program.types().get(ty),
+        Ok(TypeKind::Optional(inner)) if is_builtin(program, Some(*inner), BuiltinType::Int)
+    )
+}
+
+fn native_optional_heap_inner_type(
+    program: &TypedCfgProgram<'_>,
+    ty: crate::types::TypeId,
+) -> Option<crate::types::TypeId> {
+    let Ok(TypeKind::Optional(inner)) = program.types().get(ty) else {
+        return None;
+    };
+    if matches!(program.types().get(*inner), Ok(TypeKind::Optional(_)))
+        || native_value_tag(program, *inner) != Some(VJ_VALUE_HEAP_HANDLE)
+    {
+        return None;
+    }
+    Some(*inner)
+}
+
+fn is_native_optional_heap_value(program: &TypedCfgProgram<'_>, ty: crate::types::TypeId) -> bool {
+    native_optional_heap_inner_type(program, ty).is_some() || is_native_optional_int(program, ty)
 }
 
 #[cfg(feature = "solution-native-baseline")]
@@ -10730,14 +11000,14 @@ fn native_struct_field_value_supported(
     value: &crate::cfg_ir::CfgValue,
 ) -> bool {
     match native_struct_field_value_tag(program, function, value) {
-        Some(VJ_VALUE_NULL) => is_native_optional_string(program, value.ty),
+        Some(VJ_VALUE_NULL) => is_native_optional_heap_value(program, value.ty),
         Some(VJ_VALUE_INT) => is_builtin(program, Some(value.ty), BuiltinType::Int),
         Some(VJ_VALUE_BOOL) => is_builtin(program, Some(value.ty), BuiltinType::Bool),
         Some(VJ_VALUE_FUNCTION_ID) => is_function_type(program, value.ty),
         Some(VJ_VALUE_HEAP_HANDLE) => {
             is_builtin(program, Some(value.ty), BuiltinType::String)
                 || is_builtin(program, Some(value.ty), BuiltinType::Bytes)
-                || is_native_optional_string(program, value.ty)
+                || is_native_optional_heap_value(program, value.ty)
                 || is_native_int_array(program, value.ty)
                 || is_native_string_array(program, value.ty)
                 || is_native_struct_array(program, value.ty)
@@ -10770,7 +11040,7 @@ fn native_struct_field_value_tag(
     if matches!(
         &definition.kind,
         CfgInstructionKind::Literal(CfgLiteral::Null)
-    ) && is_native_optional_string(program, value.ty)
+    ) && is_native_optional_heap_value(program, value.ty)
     {
         Some(VJ_VALUE_NULL)
     } else if is_function_type(program, value.ty)
@@ -10842,6 +11112,7 @@ fn native_leaf_struct_field_value_supported(
         || is_builtin(program, Some(value.ty), BuiltinType::String)
         || is_builtin(program, Some(value.ty), BuiltinType::Bytes)
         || is_native_optional_string(program, value.ty)
+        || is_native_optional_int(program, value.ty)
         || is_native_int_array(program, value.ty)
         || is_native_string_array(program, value.ty)
         || is_function_type(program, value.ty)
@@ -10855,7 +11126,7 @@ fn native_struct_heap_field_type_supported(
     is_function_type(program, ty)
         || is_builtin(program, Some(ty), BuiltinType::String)
         || is_builtin(program, Some(ty), BuiltinType::Bytes)
-        || is_native_optional_string(program, ty)
+        || is_native_optional_heap_value(program, ty)
         || is_native_int_array(program, ty)
         || is_native_string_array(program, ty)
         || is_native_struct_array(program, ty)
@@ -10871,7 +11142,7 @@ fn native_struct_null_field_type_supported(
     program: &TypedCfgProgram<'_>,
     ty: crate::types::TypeId,
 ) -> bool {
-    is_native_optional_string(program, ty)
+    is_native_optional_heap_value(program, ty)
 }
 
 #[cfg(feature = "solution-native-baseline")]
@@ -10888,8 +11159,9 @@ fn native_runtime_value_matches_field_type(
         Ok(TypeKind::Builtin(BuiltinType::Bool)) => matches!(value, RuntimeValue::Boolean(_)),
         Ok(TypeKind::Builtin(BuiltinType::Float)) => matches!(value, RuntimeValue::Float(_)),
         Ok(TypeKind::Builtin(BuiltinType::String)) => matches!(value, RuntimeValue::String(_)),
-        Ok(TypeKind::Optional(_)) if is_native_optional_string(program, ty) => {
-            matches!(value, RuntimeValue::Null | RuntimeValue::String(_))
+        Ok(TypeKind::Optional(inner_type)) if is_native_optional_heap_value(program, ty) => {
+            matches!(value, RuntimeValue::Null)
+                || native_runtime_value_matches_field_type(program, value, *inner_type)
         }
         Ok(TypeKind::Builtin(BuiltinType::Bytes)) => matches!(value, RuntimeValue::Bytes(_)),
         Ok(TypeKind::Array(element_type)) => {
@@ -10942,6 +11214,9 @@ fn native_runtime_value_matches_field_type(
         }) => {
             if !arguments.is_empty() {
                 return false;
+            }
+            if let RuntimeValue::HttpRouteIndex(index) = value {
+                return index.declaration() == *declaration;
             }
             if is_native_payload_enum(program, ty) {
                 let RuntimeValue::Enum {
@@ -11058,6 +11333,23 @@ fn decode_native_result(
         Ok(TypeKind::Builtin(BuiltinType::Bytes)) if value.tag == VJ_VALUE_HEAP_HANDLE => {
             state.decode_native_heap_value(value)
         }
+        Ok(TypeKind::Optional(_))
+            if value == VjValue::null()
+                || (value.tag == VJ_VALUE_HEAP_HANDLE
+                    && value.auxiliary == 0
+                    && value.payload == 0) =>
+        {
+            Ok(RuntimeValue::Null)
+        }
+        #[cfg(feature = "solution-native-baseline")]
+        Ok(TypeKind::Optional(inner)) if value.tag == VJ_VALUE_HEAP_HANDLE => {
+            let decoded = state.decode_native_heap_value(value)?;
+            if native_runtime_value_matches_field_type(program, &decoded, *inner) {
+                Ok(decoded)
+            } else {
+                Err(native_task_result_mismatch())
+            }
+        }
         #[cfg(feature = "solution-native-baseline")]
         Ok(TypeKind::Nominal { .. }) if value.tag == VJ_VALUE_HEAP_HANDLE => {
             let decoded = state.decode_native_heap_value(value)?;
@@ -11115,9 +11407,10 @@ fn validate_native_signature(
             .is_some_and(|ty| native_value_tag(program, ty).is_some())
         && !(allow_void_result && function.result.is_some_and(|ty| is_task_type(program, ty)))
     {
-        return Err(fail(
-            "native baseline direct calls require a supported result type",
-        ));
+        return Err(fail(&format!(
+            "native baseline direct calls require a supported result type; got {:?}",
+            function.result.map(|ty| program.types().get(ty))
+        )));
     }
     if function.parameters.iter().any(|parameter| {
         parameter.variadic

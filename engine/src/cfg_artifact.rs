@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 6;
+pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 7;
 const MAX_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -364,7 +364,7 @@ fn remap_instruction_types(
         | Kind::ClearArrayIteration(_)
         | Kind::ResumeValue => {}
         Kind::StoreLocal { value, .. } | Kind::StoreGlobal { value, .. } => remap(value)?,
-        Kind::Unary { operand, .. } => remap(operand)?,
+        Kind::Unary { operand, .. } | Kind::OptionalUnwrap(operand) => remap(operand)?,
         Kind::Binary { left, right, .. }
         | Kind::ArraySet {
             index: left,
@@ -551,8 +551,10 @@ fn validate_function(
                 CfgInstructionKind::ArraySet { slot, index, value } => {
                     local_slot_valid(*slot) && value_valid(*index) && value_valid(*value)
                 }
-                CfgInstructionKind::Unary { operand, .. } => value_valid(*operand),
+                CfgInstructionKind::Unary { operand, .. }
+                | CfgInstructionKind::OptionalUnwrap(operand) => value_valid(*operand),
                 CfgInstructionKind::ArrayLength(operand) => value_valid(*operand),
+                CfgInstructionKind::Binary { operator, .. } if operator == "??" => false,
                 CfgInstructionKind::Binary { left, right, .. } => {
                     value_valid(*left) && value_valid(*right)
                 }

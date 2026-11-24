@@ -20,6 +20,7 @@ use crate::execution::{
     HostCallContext, HostFunctions, HostValue, RuntimeError, RuntimeErrorKind, RuntimeValue,
 };
 use crate::host_service_runtime::HostServiceRuntime;
+use crate::http_route_index::{HttpRouteIndex, HttpRoutePattern};
 use crate::http_runtime::{HttpDispatcher, HttpResponse};
 use crate::module_graph::{
     HostFunctionId, HostFunctionSpec, HostModule, HostModuleId, HostModuleKey, HostModuleSpec,
@@ -35,6 +36,7 @@ const IO_MODULE_NAME: &str = "intrinsic.io";
 const TASK_MODULE_NAME: &str = "intrinsic.task";
 const JSON_MODULE_NAME: &str = "intrinsic.json";
 const HTTP_MODULE_NAME: &str = "intrinsic.http";
+const HTTP_ROUTER_MODULE_NAME: &str = "intrinsic.httpRouter";
 const DATABASE_MODULE_NAME: &str = "intrinsic.db";
 const STRING_MODULE_NAME: &str = "intrinsic.string";
 const BYTES_MODULE_NAME: &str = "intrinsic.bytes";
@@ -77,6 +79,13 @@ fn http_type_key(name: &str) -> ExternalNominalType {
     }
 }
 
+fn http_router_type_key(name: &str) -> ExternalNominalType {
+    ExternalNominalType {
+        module: "std.httpRouterTypes".to_owned(),
+        name: name.to_owned(),
+    }
+}
+
 fn database_type_key(name: &str) -> ExternalNominalType {
     ExternalNominalType {
         module: "std.db".to_owned(),
@@ -104,6 +113,7 @@ pub fn modules() -> Vec<HostModuleSpec> {
         task_module(),
         json_module(),
         http_module(),
+        http_router_module(),
         database_module(),
         string_module(),
         bytes_module(),
@@ -152,6 +162,8 @@ pub struct ProcessHost {
     json_field: Option<crate::semantic::DeclarationId>,
     http_module: Option<HostModuleId>,
     http_abi: Option<HttpAbi>,
+    http_router_module: Option<HostModuleId>,
+    http_route_index: Option<crate::semantic::DeclarationId>,
     rate_limiter: crate::http_rate_limit::RateLimitTable,
     database_module: Option<HostModuleId>,
     database_abi: Option<DatabaseAbi>,
@@ -191,6 +203,8 @@ impl Default for ProcessHost {
             json_field: None,
             http_module: None,
             http_abi: None,
+            http_router_module: None,
+            http_route_index: None,
             rate_limiter: crate::http_rate_limit::RateLimitTable::default(),
             database_module: None,
             database_abi: None,
@@ -237,6 +251,8 @@ impl HostFunctions for ProcessHost {
         self.json_field = None;
         self.http_module = None;
         self.http_abi = None;
+        self.http_router_module = None;
+        self.http_route_index = None;
         self.rate_limiter.clear();
         self.database_module = None;
         self.database_abi = None;
@@ -283,6 +299,10 @@ impl HostFunctions for ProcessHost {
                     self.http_dispatcher
                         .get_or_insert_with(|| HttpDispatcher::new(services.event_sender()));
                     self.http_module = Some(module.id);
+                }
+                HTTP_ROUTER_MODULE_NAME if module.spec == http_router_module() => {
+                    self.http_route_index = Some(validate_http_route_index_layout(types)?);
+                    self.http_router_module = Some(module.id);
                 }
                 DATABASE_MODULE_NAME if module.spec == database_module() => {
                     self.database_abi = Some(validate_database_layout(types)?);
@@ -333,6 +353,7 @@ impl HostFunctions for ProcessHost {
                 | TASK_MODULE_NAME
                 | JSON_MODULE_NAME
                 | HTTP_MODULE_NAME
+                | HTTP_ROUTER_MODULE_NAME
                 | DATABASE_MODULE_NAME
                 | STRING_MODULE_NAME
                 | BYTES_MODULE_NAME
@@ -393,6 +414,9 @@ impl HostFunctions for ProcessHost {
         }
         if Some(function.module()) == self.http_module {
             return self.call_http(function, arguments, tasks);
+        }
+        if Some(function.module()) == self.http_router_module {
+            return self.call_http_router(function, arguments, tasks);
         }
         if Some(function.module()) == self.database_module {
             return self.call_database(function, arguments, tasks);
@@ -652,22 +676,50 @@ impl ProcessHost {
         Err("could not allocate a unique cryptographic capability ID".to_owned())
     }
 
+    fn run_filesystem_mutation(
+        &self,
+        cwd: &Path,
+        operation: crate::filesystem_runtime::AsyncOperation,
+        raw_path: &str,
+        contents: &[u8],
+    ) -> Result<bool, String> {
+        if let Some(services) = &self.services {
+            return services.run_filesystem_sync(cwd, operation, raw_path, contents);
+        }
+        let path = crate::filesystem_runtime::resolve_path(cwd, raw_path)
+            .map_err(|error| error.to_string())?;
+        match operation {
+            crate::filesystem_runtime::AsyncOperation::WriteBytes => {
+                crate::filesystem_runtime::write_bytes(&path, contents)
+                    .map(|()| true)
+                    .map_err(|error| error.to_string())
+            }
+            crate::filesystem_runtime::AsyncOperation::WriteBytesNew => {
+                crate::filesystem_runtime::write_bytes_new(&path, contents)
+                    .map_err(|error| error.to_string())
+            }
+            crate::filesystem_runtime::AsyncOperation::RemoveFile => {
+                crate::filesystem_runtime::remove_file(&path).map_err(|error| error.to_string())
+            }
+            _ => Err("unsupported synchronous filesystem mutation".to_owned()),
+        }
+    }
+
     fn call_filesystem(
         &self,
         function: HostFunctionId,
         arguments: &[RuntimeValue],
     ) -> Result<RuntimeValue, String> {
+        let cwd = self
+            .current_directory
+            .as_deref()
+            .ok_or_else(|| "process working directory is unavailable".to_owned())?;
         let path_string = |path: &Path| {
             path.to_str()
                 .map(|value| RuntimeValue::String(Arc::from(value)))
                 .ok_or_else(|| {
                     "filesystem path cannot be represented as a VJ UTF-8 string".to_owned()
                 })
-        };
-        let argument_path = || match arguments {
-            [RuntimeValue::String(path)] if !path.contains('\0') => Ok(Path::new(path.as_ref())),
-            [RuntimeValue::String(_)] => Err("filesystem path cannot contain NUL".to_owned()),
-            _ => Err("intrinsic.fs expects one path string".to_owned()),
         };
         match function.ordinal() {
             0 if arguments.is_empty() => {
@@ -681,21 +733,49 @@ impl ProcessHost {
                     .ok_or_else(|| "process working directory is unavailable".to_owned())?,
             ),
             2 if arguments.len() == 1 => {
-                let absolute = std::path::absolute(argument_path()?)
-                    .map_err(|error| format!("could not make path absolute: {error}"))?;
+                let absolute = crate::filesystem_runtime::absolute_path(
+                    cwd,
+                    match &arguments[0] {
+                        RuntimeValue::String(path) => path,
+                        _ => unreachable!(),
+                    },
+                )
+                .map_err(|error| format!("could not make path absolute: {error}"))?;
                 path_string(&absolute)
             }
             3 if arguments.len() == 1 => {
-                let canonical = std::fs::canonicalize(argument_path()?)
+                let path = crate::filesystem_runtime::resolve_path(
+                    cwd,
+                    match &arguments[0] {
+                        RuntimeValue::String(path) => path,
+                        _ => unreachable!(),
+                    },
+                )
+                .map_err(|error| format!("could not resolve filesystem path: {error}"))?;
+                let canonical = std::fs::canonicalize(path)
                     .map_err(|error| format!("could not canonicalize path: {error}"))?;
                 path_string(&canonical)
             }
-            4 if arguments.len() == 1 => argument_path()?
-                .try_exists()
-                .map(RuntimeValue::Boolean)
-                .map_err(|error| format!("could not inspect path existence: {error}")),
+            4 if arguments.len() == 1 => crate::filesystem_runtime::resolve_path(
+                cwd,
+                match &arguments[0] {
+                    RuntimeValue::String(path) => path,
+                    _ => unreachable!(),
+                },
+            )
+            .and_then(|path| crate::filesystem_runtime::exists(&path))
+            .map(RuntimeValue::Boolean)
+            .map_err(|error| format!("could not inspect path existence: {error}")),
             5 if arguments.len() == 1 => {
-                let metadata = std::fs::metadata(argument_path()?)
+                let path = crate::filesystem_runtime::resolve_path(
+                    cwd,
+                    match &arguments[0] {
+                        RuntimeValue::String(path) => path,
+                        _ => unreachable!(),
+                    },
+                )
+                .map_err(|error| format!("could not resolve filesystem path: {error}"))?;
+                let metadata = crate::filesystem_runtime::metadata(&path)
                     .map_err(|error| format!("could not read filesystem metadata: {error}"))?;
                 let length = i64::try_from(metadata.len())
                     .map_err(|_| "filesystem entry size exceeds VJ integer range".to_owned())?;
@@ -726,76 +806,88 @@ impl ProcessHost {
                 })
             }
             6 | 7 if arguments.len() == 1 => {
-                let metadata = match std::fs::metadata(argument_path()?) {
-                    Ok(metadata) => metadata,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        return Ok(RuntimeValue::Boolean(false));
-                    }
-                    Err(error) => {
-                        return Err(format!("could not read filesystem metadata: {error}"));
-                    }
-                };
-                Ok(RuntimeValue::Boolean(if function.ordinal() == 6 {
-                    metadata.is_file()
+                let path = crate::filesystem_runtime::resolve_path(
+                    cwd,
+                    match &arguments[0] {
+                        RuntimeValue::String(path) => path,
+                        _ => unreachable!(),
+                    },
+                )
+                .map_err(|error| format!("could not resolve filesystem path: {error}"))?;
+                let result = if function.ordinal() == 6 {
+                    crate::filesystem_runtime::is_file(&path)
                 } else {
-                    metadata.is_dir()
-                }))
+                    crate::filesystem_runtime::is_directory(&path)
+                };
+                result
+                    .map(RuntimeValue::Boolean)
+                    .map_err(|error| format!("could not inspect filesystem entry: {error}"))
             }
-            8 if arguments.len() == 1 => match std::fs::create_dir(argument_path()?) {
-                Ok(()) => Ok(RuntimeValue::Boolean(true)),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    match std::fs::metadata(argument_path()?) {
-                        Ok(metadata) => Ok(RuntimeValue::Boolean(metadata.is_dir())),
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                            Ok(RuntimeValue::Boolean(false))
-                        }
-                        Err(error) => Err(format!("could not inspect existing directory: {error}")),
-                    }
-                }
-                Err(_) => Ok(RuntimeValue::Boolean(false)),
-            },
+            8 if arguments.len() == 1 => {
+                let path = crate::filesystem_runtime::resolve_path(
+                    cwd,
+                    match &arguments[0] {
+                        RuntimeValue::String(path) => path,
+                        _ => unreachable!(),
+                    },
+                )
+                .map_err(|error| format!("could not resolve filesystem path: {error}"))?;
+                crate::filesystem_runtime::create_directory(&path)
+                    .map(RuntimeValue::Boolean)
+                    .map_err(|error| format!("could not create directory: {error}"))
+            }
             9 if arguments.len() == 2 => {
                 let [RuntimeValue::String(path), RuntimeValue::Bytes(contents)] = arguments else {
                     return Err("std.fs.writeBytes expects a path and Bytes value".to_owned());
                 };
-                if path.contains('\0') {
-                    return Err("filesystem path cannot contain NUL".to_owned());
-                }
-                Ok(RuntimeValue::Boolean(
-                    std::fs::write(path.as_ref(), contents).is_ok(),
-                ))
+                self.run_filesystem_mutation(
+                    cwd,
+                    crate::filesystem_runtime::AsyncOperation::WriteBytes,
+                    path,
+                    contents,
+                )
+                .map(RuntimeValue::Boolean)
+                .map_err(|error| format!("could not write filesystem file: {error}"))
             }
             10 if arguments.len() == 2 => {
                 let [RuntimeValue::String(path), RuntimeValue::Bytes(contents)] = arguments else {
                     return Err("std.fs.writeBytesNew expects a path and Bytes value".to_owned());
                 };
-                if path.contains('\0') {
-                    return Err("filesystem path cannot contain NUL".to_owned());
-                }
-                let result = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(path.as_ref());
-                match result {
-                    Ok(mut file) => match file.write_all(contents) {
-                        Ok(()) => Ok(RuntimeValue::Boolean(true)),
-                        Err(_) => {
-                            let _ = std::fs::remove_file(path.as_ref());
-                            Ok(RuntimeValue::Boolean(false))
-                        }
-                    },
-                    Err(_) => Ok(RuntimeValue::Boolean(false)),
-                }
+                self.run_filesystem_mutation(
+                    cwd,
+                    crate::filesystem_runtime::AsyncOperation::WriteBytesNew,
+                    path,
+                    contents,
+                )
+                .map(RuntimeValue::Boolean)
+                .map_err(|error| format!("could not write new filesystem file: {error}"))
             }
             11 if arguments.len() == 1 => {
-                let path = argument_path()?;
-                match std::fs::remove_file(path) {
-                    Ok(()) => Ok(RuntimeValue::Boolean(true)),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        Ok(RuntimeValue::Boolean(true))
-                    }
-                    Err(_) => Ok(RuntimeValue::Boolean(false)),
-                }
+                let raw_path = match &arguments[0] {
+                    RuntimeValue::String(path) => path,
+                    _ => unreachable!(),
+                };
+                self.run_filesystem_mutation(
+                    cwd,
+                    crate::filesystem_runtime::AsyncOperation::RemoveFile,
+                    raw_path,
+                    &[],
+                )
+                .map(RuntimeValue::Boolean)
+                .map_err(|error| format!("could not remove filesystem file: {error}"))
+            }
+            12 if arguments.len() == 1 => {
+                let path = crate::filesystem_runtime::resolve_path(
+                    cwd,
+                    match &arguments[0] {
+                        RuntimeValue::String(path) => path,
+                        _ => unreachable!(),
+                    },
+                )
+                .map_err(|error| format!("could not resolve filesystem path: {error}"))?;
+                crate::filesystem_runtime::read_text(&path)
+                    .map(|contents| RuntimeValue::String(Arc::from(contents)))
+                    .map_err(|error| format!("could not read filesystem text: {error}"))
             }
             _ => Err("intrinsic.fs function identity or arguments are invalid".to_owned()),
         }
@@ -807,34 +899,47 @@ impl ProcessHost {
         arguments: &[RuntimeValue],
         tasks: &mut HostCallContext<'_>,
     ) -> Result<RuntimeValue, String> {
+        let operation = match function.ordinal() {
+            0 => crate::filesystem_runtime::AsyncOperation::Exists,
+            1 => crate::filesystem_runtime::AsyncOperation::IsFile,
+            2 => crate::filesystem_runtime::AsyncOperation::IsDirectory,
+            3 => crate::filesystem_runtime::AsyncOperation::CreateDirectory,
+            4 => crate::filesystem_runtime::AsyncOperation::WriteBytes,
+            5 => crate::filesystem_runtime::AsyncOperation::WritePrivateBytes,
+            6 => crate::filesystem_runtime::AsyncOperation::WriteBytesNew,
+            7 => crate::filesystem_runtime::AsyncOperation::RemoveFile,
+            8 => crate::filesystem_runtime::AsyncOperation::CommitFile,
+            9 => crate::filesystem_runtime::AsyncOperation::TryLock,
+            10 => crate::filesystem_runtime::AsyncOperation::Unlock,
+            _ => return Err("intrinsic.fsAsync function identity is invalid".to_owned()),
+        };
+        let (path, contents) = match arguments {
+            [RuntimeValue::String(path)] => (path.to_string(), bytes::Bytes::new()),
+            [RuntimeValue::String(path), RuntimeValue::Bytes(contents)] => {
+                (path.to_string(), contents.clone())
+            }
+            _ => return Err("intrinsic.fsAsync received invalid arguments".to_owned()),
+        };
+        let scope = tasks
+            .cancellation_scope()
+            .ok_or_else(|| "filesystem task has no cancellation scope".to_owned())?
+            .downgrade();
+        let cwd = self
+            .current_directory
+            .clone()
+            .ok_or_else(|| "process working directory is unavailable".to_owned())?;
+        if self.services.is_none() {
+            return Err("host service runtime was not initialized".to_owned());
+        }
         let task = tasks
             .create_pending_task_for_call()
             .map_err(|_| "could not create filesystem task".to_owned())?;
-        let sync_ordinal = match function.ordinal() {
-            0 => 4,
-            1 => 6,
-            2 => 7,
-            3 => 8,
-            4 => 9,
-            5 => 10,
-            6 => 11,
-            _ => return Err("intrinsic.fsAsync function identity is invalid".to_owned()),
-        };
-        let sync_module = self
-            .filesystem_module
-            .ok_or_else(|| "filesystem host ABI is not linked".to_owned())?;
-        let outcome =
-            self.call_filesystem(HostFunctionId::new(sync_module, sync_ordinal), arguments);
-        tasks
-            .settle_created_task(
-                task,
-                outcome.map_err(|message| RuntimeError {
-                    module: None,
-                    span: None,
-                    kind: RuntimeErrorKind::HostFailure(message),
-                }),
-            )
-            .map_err(|_| "could not settle filesystem task".to_owned())?;
+        let submitted = self
+            .services
+            .as_mut()
+            .expect("filesystem service availability was checked")
+            .submit_filesystem(operation, path, contents, cwd, scope, task);
+        settle_host_task_submission(tasks, task, submitted)?;
         Ok(RuntimeValue::Task(task))
     }
 
@@ -952,6 +1057,72 @@ impl ProcessHost {
                 let submitted = services.submit_database_open(url.to_string(), task);
                 settle_host_task_submission(tasks, task, submitted)?
             }
+            13 => {
+                let [
+                    capability,
+                    RuntimeValue::String(sql),
+                    RuntimeValue::Array(parameters),
+                ] = arguments
+                else {
+                    return Err(
+                        "intrinsic.db.queryDatabaseSync expects Database, SQL, and parameters"
+                            .to_owned(),
+                    );
+                };
+                let token = database_token(capability, abi)?;
+                let parameters = parameters
+                    .iter()
+                    .map(|value| runtime_database_parameter(value, abi))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let rows = services.query_database_sync(token, sql.to_string(), parameters)?;
+                tasks.materialize_host_result(&rows).ok_or_else(|| {
+                    "synchronous database query result differs from its checked signature"
+                        .to_owned()
+                })?
+            }
+            14 => {
+                let [
+                    capability,
+                    RuntimeValue::Array(statements),
+                    RuntimeValue::Array(parameter_rows),
+                ] = arguments
+                else {
+                    return Err("intrinsic.db.executeDatabaseBatchOrNull expects Database, statements, and parameter rows".to_owned());
+                };
+                let token = database_token(capability, abi)?;
+                if statements.is_empty() || statements.len() != parameter_rows.len() {
+                    return Err(
+                        "database batch requires matching nonempty statements and parameter rows"
+                            .to_owned(),
+                    );
+                }
+                let batch = statements
+                    .iter()
+                    .zip(parameter_rows.iter())
+                    .map(|(statement, row)| {
+                        let RuntimeValue::String(statement) = statement else {
+                            return Err("database batch statement is not a string".to_owned());
+                        };
+                        let RuntimeValue::Array(parameters) = row else {
+                            return Err("database batch parameter row is not an array".to_owned());
+                        };
+                        let parameters = parameters
+                            .iter()
+                            .map(|value| runtime_database_parameter(value, abi))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        Ok((statement.to_string(), parameters))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                let task = tasks.create_pending_task_for_call().map_err(|error| {
+                    format!("could not create database-batch task: {:?}", error.kind)
+                })?;
+                let scope = tasks
+                    .cancellation_scope()
+                    .ok_or_else(|| "database batch has no cancellation scope".to_owned())?
+                    .downgrade();
+                let submitted = services.submit_database_batch_or_null(token, batch, scope, task);
+                settle_host_task_submission(tasks, task, submitted)?
+            }
             1 | 2 | 5 | 6 | 9 | 10 | 11 | 12 => {
                 let [
                     capability,
@@ -973,46 +1144,68 @@ impl ProcessHost {
                     .iter()
                     .map(|value| runtime_database_parameter(value, abi))
                     .collect::<Result<Vec<_>, _>>()?;
+                let scope = tasks
+                    .cancellation_scope()
+                    .ok_or_else(|| "database operation has no cancellation scope".to_owned())?
+                    .downgrade();
                 let task = tasks.create_pending_task_for_call().map_err(|error| {
                     format!("could not create database-operation task: {:?}", error.kind)
                 })?;
                 let submitted = match function.ordinal() {
-                    1 => services.submit_database_query(token, sql.to_string(), parameters, task),
+                    1 => services.submit_database_query(
+                        token,
+                        sql.to_string(),
+                        parameters,
+                        scope.clone(),
+                        task,
+                    ),
                     9 => services.submit_database_query_or_null(
                         token,
                         sql.to_string(),
                         parameters,
+                        scope.clone(),
                         task,
                     ),
                     10 => services.submit_database_execute_or_null(
                         token,
                         sql.to_string(),
                         parameters,
+                        scope.clone(),
                         task,
                     ),
                     11 => services.submit_database_transaction_execute_or_null(
                         token,
                         sql.to_string(),
                         parameters,
+                        scope.clone(),
                         task,
                     ),
                     12 => services.submit_database_transaction_query_or_null(
                         token,
                         sql.to_string(),
                         parameters,
+                        scope.clone(),
                         task,
                     ),
-                    2 => services.submit_database_execute(token, sql.to_string(), parameters, task),
+                    2 => services.submit_database_execute(
+                        token,
+                        sql.to_string(),
+                        parameters,
+                        scope,
+                        task,
+                    ),
                     5 => services.submit_database_transaction_query(
                         token,
                         sql.to_string(),
                         parameters,
+                        scope.clone(),
                         task,
                     ),
                     6 => services.submit_database_transaction_execute(
                         token,
                         sql.to_string(),
                         parameters,
+                        scope,
                         task,
                     ),
                     _ => unreachable!(),
@@ -1037,13 +1230,19 @@ impl ProcessHost {
                     );
                 };
                 let token = database_token(database, abi)?;
+                let scope = tasks
+                    .cancellation_scope()
+                    .ok_or_else(|| {
+                        "database transaction begin has no cancellation scope".to_owned()
+                    })?
+                    .downgrade();
                 let task = tasks.create_pending_task_for_call().map_err(|error| {
                     format!(
                         "could not create database-transaction task: {:?}",
                         error.kind
                     )
                 })?;
-                let submitted = services.submit_database_transaction_begin(token, task);
+                let submitted = services.submit_database_transaction_begin(token, scope, task);
                 settle_host_task_submission(tasks, task, submitted)?
             }
             7 | 8 => {
@@ -1053,6 +1252,12 @@ impl ProcessHost {
                     );
                 };
                 let token = transaction_token(transaction, abi)?;
+                let scope = tasks
+                    .cancellation_scope()
+                    .ok_or_else(|| {
+                        "database transaction finish has no cancellation scope".to_owned()
+                    })?
+                    .downgrade();
                 let task = tasks.create_pending_task_for_call().map_err(|error| {
                     format!(
                         "could not create database-transaction task: {:?}",
@@ -1062,6 +1267,7 @@ impl ProcessHost {
                 let submitted = services.submit_database_transaction_finish(
                     token,
                     function.ordinal() == 7,
+                    scope,
                     task,
                 );
                 settle_host_task_submission(tasks, task, submitted)?
@@ -1156,6 +1362,72 @@ impl ProcessHost {
                 })?;
         }
         Ok(RuntimeValue::Task(task))
+    }
+
+    fn call_http_router(
+        &self,
+        function: HostFunctionId,
+        arguments: &[RuntimeValue],
+        tasks: &mut HostCallContext<'_>,
+    ) -> Result<RuntimeValue, String> {
+        let declaration = self
+            .http_route_index
+            .ok_or_else(|| "HTTP router host ABI is not linked".to_owned())?;
+        match function.ordinal() {
+            0 => {
+                let [RuntimeValue::Array(methods), RuntimeValue::Array(patterns)] = arguments
+                else {
+                    return Err(
+                        "intrinsic.httpRouter.compileRoutes expects two string arrays".to_owned(),
+                    );
+                };
+                if methods.len() != patterns.len() {
+                    return Err("HTTP router method and pattern counts differ".to_owned());
+                }
+                let mut routes = Vec::with_capacity(methods.len());
+                for (method, pattern) in methods.iter().zip(patterns.iter()) {
+                    let (RuntimeValue::String(method), RuntimeValue::String(pattern)) =
+                        (method, pattern)
+                    else {
+                        return Err("HTTP router methods and patterns must be strings".to_owned());
+                    };
+                    routes.push(HttpRoutePattern {
+                        method: method.to_string(),
+                        pattern: pattern.to_string(),
+                    });
+                }
+                tasks
+                    .http_route_index_value(
+                        &http_router_type_key("RouteIndex"),
+                        HttpRouteIndex::new(&routes),
+                    )
+                    .map_err(|error| format!("could not create HTTP route index: {:?}", error.kind))
+            }
+            1 => {
+                let [
+                    RuntimeValue::HttpRouteIndex(index),
+                    RuntimeValue::String(method),
+                    RuntimeValue::String(path),
+                ] = arguments
+                else {
+                    return Err(
+                        "intrinsic.httpRouter.matchRoute expects a route index, method, and path"
+                            .to_owned(),
+                    );
+                };
+                if index.declaration() != declaration || !tasks.owns_http_route_index(index) {
+                    return Err("HTTP route index has the wrong nominal type".to_owned());
+                }
+                let result = index
+                    .match_route(method, path)
+                    .map(i64::try_from)
+                    .transpose()
+                    .map_err(|_| "HTTP route index exceeds the VJ integer range".to_owned())?
+                    .unwrap_or(-1);
+                Ok(RuntimeValue::Integer(result))
+            }
+            _ => Err("intrinsic.httpRouter function identity is invalid".to_owned()),
+        }
     }
 
     fn call_http_rate_limit_consume(
@@ -1632,12 +1904,17 @@ fn validate_http_layout(types: &TypeStore) -> Result<HttpAbi, String> {
         return Err("HTTP ABI field 'isSecure' must be bool".to_owned());
     }
     let response_fields = fields(types, &response_key)?;
-    if response_fields.len() != 3 {
-        return Err("Response must contain status, headers, and body".to_owned());
+    if response_fields.len() != 5 {
+        return Err(
+            "Response must contain status, headers, body, filePath, and removeFileAfterOpen"
+                .to_owned(),
+        );
     }
     int_field(types, response_fields, "status")?;
     headers_field(types, response_fields, header)?;
     string_field(types, response_fields, "body")?;
+    string_field(types, response_fields, "filePath")?;
+    bool_field(types, response_fields, "removeFileAfterOpen")?;
     let decision_fields = fields(types, &rate_limit_decision_key)?;
     if decision_fields.len() != 3 {
         return Err(
@@ -1654,6 +1931,29 @@ fn validate_http_layout(types: &TypeStore) -> Result<HttpAbi, String> {
         response,
         rate_limit_decision,
     })
+}
+
+fn validate_http_route_index_layout(
+    types: &TypeStore,
+) -> Result<crate::semantic::DeclarationId, String> {
+    let key = http_router_type_key("RouteIndex");
+    let declaration = types
+        .external_nominal_declaration(&key)
+        .ok_or_else(|| "std.httpRouterTypes.RouteIndex is not linked".to_owned())?;
+    let fields = match types.external_nominal_layout(&key) {
+        Some(ExternalNominalLayout::Struct(fields)) => fields,
+        _ => return Err("std.httpRouterTypes.RouteIndex must have a struct layout".to_owned()),
+    };
+    if fields.len() != 1
+        || fields[0].name != "routeCount"
+        || !matches!(
+            types.get(fields[0].ty),
+            Ok(TypeKind::Builtin(BuiltinType::Int))
+        )
+    {
+        return Err("std.httpRouterTypes.RouteIndex must contain only routeCount: int".to_owned());
+    }
+    Ok(declaration)
 }
 
 fn validate_database_layout(types: &TypeStore) -> Result<DatabaseAbi, String> {
@@ -1748,13 +2048,27 @@ fn runtime_http_response(value: RuntimeValue, abi: HttpAbi) -> Result<HttpRespon
         Ok(value)
     }
     let status = match field(&fields, "status")? {
-        RuntimeValue::Integer(status) => u16::try_from(*status)
-            .map_err(|_| "HTTP status must be in the range 0..65535".to_owned())?,
+        RuntimeValue::Integer(status) => {
+            let status = u16::try_from(*status)
+                .map_err(|_| "HTTP status must be in the range 200..599".to_owned())?;
+            if !(200..=599).contains(&status) {
+                return Err("HTTP final response status must be in the range 200..599".to_owned());
+            }
+            status
+        }
         _ => return Err("HTTP response status must be int".to_owned()),
     };
     let body = match field(&fields, "body")? {
         RuntimeValue::String(body) => body.to_string(),
         _ => return Err("HTTP response body must be string".to_owned()),
+    };
+    let file_path = match field(&fields, "filePath")? {
+        RuntimeValue::String(path) => path.to_string(),
+        _ => return Err("HTTP response filePath must be string".to_owned()),
+    };
+    let remove_file_after_open = match field(&fields, "removeFileAfterOpen")? {
+        RuntimeValue::Boolean(remove) => *remove,
+        _ => return Err("HTTP response removeFileAfterOpen must be bool".to_owned()),
     };
     let headers = match field(&fields, "headers")? {
         RuntimeValue::Array(headers) => headers,
@@ -1789,6 +2103,8 @@ fn runtime_http_response(value: RuntimeValue, abi: HttpAbi) -> Result<HttpRespon
         status,
         headers,
         body,
+        file_path,
+        remove_file_after_open,
     })
 }
 
@@ -1890,6 +2206,33 @@ fn http_module() -> HostModuleSpec {
     }
 }
 
+fn http_router_module() -> HostModuleSpec {
+    let route_index = ExternalType::Nominal(http_router_type_key("RouteIndex"));
+    HostModuleSpec {
+        key: module_key(HTTP_ROUTER_MODULE_NAME),
+        nominal_types: vec![http_router_type_key("RouteIndex")],
+        functions: vec![
+            function(
+                "compileRoutes",
+                vec![
+                    ExternalType::Array(Box::new(builtin(BuiltinType::String))),
+                    ExternalType::Array(Box::new(builtin(BuiltinType::String))),
+                ],
+                route_index.clone(),
+            ),
+            function(
+                "matchRoute",
+                vec![
+                    route_index,
+                    builtin(BuiltinType::String),
+                    builtin(BuiltinType::String),
+                ],
+                builtin(BuiltinType::Int),
+            ),
+        ],
+    }
+}
+
 fn database_module() -> HostModuleSpec {
     let database = ExternalType::Nominal(database_type_key("Database"));
     let transaction = ExternalType::Nominal(database_type_key("Transaction"));
@@ -1929,7 +2272,7 @@ fn database_module() -> HostModuleSpec {
             ),
             function(
                 "closeDatabase",
-                vec![database],
+                vec![database.clone()],
                 ExternalType::Task(Box::new(builtin(BuiltinType::Void))),
             ),
             function(
@@ -1951,7 +2294,7 @@ fn database_module() -> HostModuleSpec {
                 vec![
                     transaction.clone(),
                     builtin(BuiltinType::String),
-                    parameters,
+                    parameters.clone(),
                 ],
                 ExternalType::Task(Box::new(builtin(BuiltinType::Int))),
             ),
@@ -2021,6 +2364,26 @@ fn database_module() -> HostModuleSpec {
                     )))),
                 )))),
             ),
+            function(
+                "queryDatabaseSync",
+                vec![
+                    database.clone(),
+                    builtin(BuiltinType::String),
+                    parameters.clone(),
+                ],
+                rows.clone(),
+            ),
+            function(
+                "executeDatabaseBatchOrNull",
+                vec![
+                    database,
+                    ExternalType::Array(Box::new(builtin(BuiltinType::String))),
+                    ExternalType::Array(Box::new(parameters)),
+                ],
+                ExternalType::Task(Box::new(ExternalType::Optional(Box::new(builtin(
+                    BuiltinType::Int,
+                ))))),
+            ),
         ],
     }
 }
@@ -2079,6 +2442,25 @@ fn string_module() -> HostModuleSpec {
                 ExternalType::Array(Box::new(builtin(BuiltinType::String))),
             ),
             function("integerToString", vec![integer], string),
+            function(
+                "concatParts",
+                vec![ExternalType::Array(Box::new(builtin(BuiltinType::String)))],
+                builtin(BuiltinType::String),
+            ),
+            function(
+                "indexOfFrom",
+                vec![
+                    builtin(BuiltinType::String),
+                    builtin(BuiltinType::String),
+                    builtin(BuiltinType::Int),
+                ],
+                builtin(BuiltinType::Int),
+            ),
+            function(
+                "allAsciiIn",
+                vec![builtin(BuiltinType::String), builtin(BuiltinType::String)],
+                builtin(BuiltinType::Bool),
+            ),
         ],
     }
 }
@@ -2243,6 +2625,11 @@ fn filesystem_module() -> HostModuleSpec {
                 vec![builtin(BuiltinType::String)],
                 builtin(BuiltinType::Bool),
             ),
+            function(
+                "readText",
+                vec![builtin(BuiltinType::String)],
+                builtin(BuiltinType::String),
+            ),
         ],
     }
 }
@@ -2281,12 +2668,32 @@ fn filesystem_async_module() -> HostModuleSpec {
                 task(builtin(BuiltinType::Bool)),
             ),
             function(
+                "writePrivateBytesAsync",
+                vec![string.clone(), bytes.clone()],
+                task(builtin(BuiltinType::Bool)),
+            ),
+            function(
                 "writeBytesNewAsync",
-                vec![string.clone(), bytes],
+                vec![string.clone(), bytes.clone()],
                 task(builtin(BuiltinType::Bool)),
             ),
             function(
                 "removeFileAsync",
+                vec![string.clone()],
+                task(builtin(BuiltinType::Bool)),
+            ),
+            function(
+                "commitFileAsync",
+                vec![string.clone()],
+                task(builtin(BuiltinType::Bool)),
+            ),
+            function(
+                "tryLockAsync",
+                vec![string.clone()],
+                task(builtin(BuiltinType::Bool)),
+            ),
+            function(
+                "unlockAsync",
                 vec![string],
                 task(builtin(BuiltinType::Bool)),
             ),
@@ -2603,28 +3010,115 @@ fn call_datetime(
     function: HostFunctionId,
     arguments: &[RuntimeValue],
 ) -> Result<RuntimeValue, String> {
-    let text = |index: usize| match arguments.get(index) {
-        Some(RuntimeValue::String(value)) => Ok(value.as_ref()),
-        _ => Err("intrinsic.datetime expects string arguments".to_owned()),
-    };
     match (function.ordinal(), arguments) {
-        (0, [RuntimeValue::Integer(seconds), RuntimeValue::String(format)]) => {
-            let timestamp = chrono::DateTime::from_timestamp(*seconds, 0).ok_or_else(|| {
-                "UTC timestamp is outside the supported calendar range".to_owned()
-            })?;
-            Ok(RuntimeValue::String(Arc::from(
-                timestamp.format(format).to_string(),
-            )))
-        }
-        (1, [RuntimeValue::String(_), RuntimeValue::String(_)]) => {
-            let parsed = chrono::NaiveDateTime::parse_from_str(text(0)?, text(1)?)
-                .ok()
-                .and_then(|datetime| datetime.and_local_timezone(chrono::Utc).single())
-                .map(|datetime| RuntimeValue::Integer(datetime.timestamp()))
+        (0, [RuntimeValue::Integer(seconds), RuntimeValue::String(format)]) => Ok(
+            RuntimeValue::String(Arc::from(format_datetime_utc(*seconds, format)?)),
+        ),
+        (1, [RuntimeValue::String(value), RuntimeValue::String(format)]) => {
+            let parsed = parse_datetime_utc(value, format)
+                .map(RuntimeValue::Integer)
                 .unwrap_or(RuntimeValue::Null);
             Ok(parsed)
         }
         _ => Err("intrinsic.datetime received invalid arguments".to_owned()),
+    }
+}
+
+fn format_datetime_utc(seconds: i64, format: &str) -> Result<String, String> {
+    if format.contains('\0') {
+        return Err("UTC date-time format contains NUL".to_owned());
+    }
+    let timestamp = chrono::DateTime::from_timestamp(seconds, 0)
+        .ok_or_else(|| "UTC timestamp is outside the supported calendar range".to_owned())?;
+    Ok(timestamp.format(format).to_string())
+}
+
+fn parse_datetime_utc(value: &str, format: &str) -> Option<i64> {
+    if value.contains('\0') || format.contains('\0') {
+        return None;
+    }
+    let mut directives = format.chars();
+    while let Some(character) = directives.next() {
+        if character != '%' {
+            continue;
+        }
+        let mut directive = directives.next()?;
+        if matches!(directive, 'E' | 'O') {
+            directive = directives.next()?;
+        }
+        if "zZjUWGgVs".contains(directive) {
+            return None;
+        }
+    }
+
+    let mut parsed = chrono::format::Parsed::new();
+    chrono::format::parse(
+        &mut parsed,
+        value,
+        chrono::format::StrftimeItems::new(format),
+    )
+    .ok()?;
+    if parsed.year.is_none() && parsed.year_div_100.is_none() && parsed.year_mod_100.is_none() {
+        parsed.year = Some(1970);
+    }
+    if parsed.month.is_none() && parsed.ordinal.is_none() {
+        parsed.month = Some(1);
+    }
+    if parsed.day.is_none() && parsed.ordinal.is_none() {
+        parsed.day = Some(1);
+    }
+    if parsed.hour_div_12.is_none() && parsed.hour_mod_12.is_none() {
+        parsed.hour_div_12 = Some(0);
+        parsed.hour_mod_12 = Some(0);
+    }
+    if parsed.minute.is_none() {
+        parsed.minute = Some(0);
+    }
+    // std::get_time records weekday directives but the UTC conversion uses
+    // only calendar fields, so Chrono must not impose an additional check.
+    parsed.weekday = None;
+    parsed
+        .to_naive_datetime_with_offset(0)
+        .ok()
+        .map(|datetime| datetime.and_utc().timestamp())
+}
+
+#[cfg(test)]
+mod datetime_host_tests {
+    use super::{format_datetime_utc, parse_datetime_utc};
+
+    #[test]
+    fn utc_format_and_parse_match_the_host_string_boundary() {
+        assert_eq!(format_datetime_utc(0, "").unwrap(), "");
+        assert_eq!(
+            format_datetime_utc(0, "%Y-%m-%d %H:%M:%S").unwrap(),
+            "1970-01-01 00:00:00"
+        );
+        assert_eq!(
+            parse_datetime_utc("1970-01-01 00:00:00", "%Y-%m-%d %H:%M:%S"),
+            Some(0)
+        );
+        assert_eq!(
+            parse_datetime_utc("1969-12-31 23:59:59", "%Y-%m-%d %H:%M:%S"),
+            Some(-1)
+        );
+        assert_eq!(
+            parse_datetime_utc("2000-02-29", "%Y-%m-%d"),
+            Some(951_782_400)
+        );
+        assert_eq!(parse_datetime_utc("1971", "%Y"), Some(31_536_000));
+        assert_eq!(parse_datetime_utc("2024-02-30", "%Y-%m-%d"), None);
+        assert_eq!(parse_datetime_utc("+0000", "%z"), None);
+        assert_eq!(parse_datetime_utc("2024-060", "%Y-%j"), None);
+        assert_eq!(parse_datetime_utc("2024-09", "%Y-%U"), None);
+        assert_eq!(parse_datetime_utc("2024-09", "%Y-%W"), None);
+        assert_eq!(parse_datetime_utc("2024-09-4", "%G-%V-%u"), None);
+        assert_eq!(parse_datetime_utc("1970-01-01\0tail", "%Y-%m-%d"), None);
+        assert_eq!(parse_datetime_utc("1970-01-01", "%Y-%m-%d\0%H"), None);
+        assert_eq!(
+            format_datetime_utc(0, "%Y\0-%m").unwrap_err(),
+            "UTC date-time format contains NUL"
+        );
     }
 }
 
@@ -2651,7 +3145,7 @@ fn call_url(function: HostFunctionId, arguments: &[RuntimeValue]) -> Result<Runt
     }
 }
 
-fn decode_path_segment(segment: &str) -> Option<String> {
+pub(crate) fn decode_path_segment(segment: &str) -> Option<String> {
     let bytes = segment.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -2671,6 +3165,147 @@ fn decode_path_segment(segment: &str) -> Option<String> {
         index += 3;
     }
     String::from_utf8(decoded).ok()
+}
+
+#[cfg(test)]
+mod url_path_segment_tests {
+    use super::decode_path_segment;
+
+    #[test]
+    fn decoding_matches_strict_utf8_contract() {
+        let valid = [
+            ("a+b%20%C3%A9", "a+b é"),
+            ("%2B%252F", "+%2F"),
+            ("raw+plus", "raw+plus"),
+            ("é", "é"),
+        ];
+        for (encoded, expected) in valid {
+            assert_eq!(decode_path_segment(encoded).as_deref(), Some(expected));
+        }
+
+        let invalid = [
+            "%",
+            "%ZZ",
+            "%ED%A0%80",
+            "%F0%9F",
+            "%C0%AF",
+            "%E0%80%AF",
+            "%F4%90%80%80",
+        ];
+        for encoded in invalid {
+            assert_eq!(decode_path_segment(encoded), None, "{encoded:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod json_duplicate_key_tests {
+    use super::{RuntimeValue, parse_json, stringify_json};
+
+    #[test]
+    fn parsing_preserves_duplicate_object_members_and_order() {
+        let input = r#"{"dup":1,"middle":0,"dup":2}"#;
+        let value = parse_json(input).expect("parse duplicate-key JSON object");
+        let RuntimeValue::Object(properties) = &value else {
+            panic!("JSON object must remain an object");
+        };
+        assert_eq!(properties.len(), 3);
+        assert_eq!(properties[0].0, "dup");
+        assert!(matches!(properties[0].1, RuntimeValue::Integer(1)));
+        assert_eq!(properties[1].0, "middle");
+        assert!(matches!(properties[1].1, RuntimeValue::Integer(0)));
+        assert_eq!(properties[2].0, "dup");
+        assert!(matches!(properties[2].1, RuntimeValue::Integer(2)));
+        assert_eq!(
+            stringify_json(&value).expect("stringify parsed object"),
+            input
+        );
+    }
+}
+
+#[cfg(test)]
+mod json_integer_range_tests {
+    use super::{RuntimeValue, parse_json, stringify_json};
+
+    #[test]
+    fn unsigned_integer_above_i64_max_uses_json_float_contract() {
+        let input = "9223372036854775808";
+        let value = parse_json(input).expect("parse unsigned JSON integer above i64 range");
+        let RuntimeValue::Float(number) = value else {
+            panic!("out-of-range signed integer must use the JSON float representation");
+        };
+        assert_eq!(number, 9_223_372_036_854_776_000.0);
+        assert_eq!(
+            stringify_json(&RuntimeValue::Float(number)).expect("serialize JSON float"),
+            "9.223372036854776e+18"
+        );
+
+        let negative_zero = parse_json("-0.0").expect("parse negative JSON zero");
+        let RuntimeValue::Float(negative_zero) = negative_zero else {
+            panic!("fractional JSON number must remain a Float");
+        };
+        assert_eq!(negative_zero.to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(
+            stringify_json(&RuntimeValue::Float(negative_zero)).expect("serialize negative zero"),
+            "-0.0"
+        );
+
+        for (number, expected) in [
+            (1e-5, "0.00001"),
+            (1e-4, "0.0001"),
+            (1e-6, "1e-6"),
+            (1e-7, "1e-7"),
+            (1e15, "1000000000000000.0"),
+            (1.25e15, "1250000000000000.0"),
+            (1.234567890123456e15, "1234567890123456.0"),
+            (1e16, "1e+16"),
+            (1.25e-5, "0.0000125"),
+            (1.2345e-5, "0.000012345"),
+            (-1.25e-5, "-0.0000125"),
+            (1e20, "1e+20"),
+            (1e21, "1e+21"),
+        ] {
+            assert_eq!(
+                stringify_json(&RuntimeValue::Float(number)).expect("serialize exponent value"),
+                expected
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod json_string_encoding_tests {
+    use std::sync::Arc;
+
+    use super::{RuntimeValue, stringify_json};
+
+    #[test]
+    fn strings_use_the_shared_json_escape_contract() {
+        for (value, expected) in [
+            ("quote\" slash/ back\\", "\"quote\\\" slash/ back\\\\\""),
+            ("\0\u{1}\u{1f}", "\"\\u0000\\u0001\\u001f\""),
+            ("\u{8}\u{c}\n\r\t", "\"\\b\\f\\n\\r\\t\""),
+            ("café 🚀 \u{2028}\u{2029}", "\"café 🚀 \u{2028}\u{2029}\""),
+            ("</script><>&", "\"</script><>&\""),
+        ] {
+            assert_eq!(
+                stringify_json(&RuntimeValue::String(Arc::from(value)))
+                    .expect("serialize JSON string"),
+                expected
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod json_parse_error_tests {
+    use super::parse_json;
+
+    #[test]
+    fn malformed_input_returns_invalid_json_error() {
+        let error = parse_json("{").expect_err("malformed JSON must not become JsonValue::Null");
+        assert!(error.starts_with("invalid JSON:"), "{error}");
+    }
 }
 
 fn hex_digit(value: u8) -> Option<u8> {
@@ -2787,6 +3422,64 @@ fn call_string(
             }
             _ => return Err(invalid()),
         },
+        14 if arguments.len() == 1 => {
+            let Some(RuntimeValue::Array(parts)) = arguments.first() else {
+                return Err(invalid());
+            };
+            let mut total = 0usize;
+            let mut borrowed = Vec::with_capacity(parts.len());
+            for part in parts.iter() {
+                let RuntimeValue::String(part) = part else {
+                    return Err(invalid());
+                };
+                total = total
+                    .checked_add(part.len())
+                    .ok_or_else(|| "string concat-parts length overflows".to_owned())?;
+                borrowed.push(part.as_ref());
+            }
+            let mut joined = String::new();
+            joined
+                .try_reserve_exact(total)
+                .map_err(|_| "string concat-parts allocation failed".to_owned())?;
+            for part in borrowed {
+                joined.push_str(part);
+            }
+            RuntimeValue::String(Arc::from(joined))
+        }
+        15 if arguments.len() == 3 => {
+            let haystack = text(0)?;
+            let needle = text(1)?;
+            let start = match arguments.get(2) {
+                Some(RuntimeValue::Integer(value)) => usize::try_from(*value)
+                    .map_err(|_| "string index start is negative".to_owned())?,
+                _ => return Err(invalid()),
+            };
+            let mut scalar_count = 0usize;
+            let mut byte_start = None;
+            for (byte, _) in haystack.char_indices() {
+                if scalar_count == start {
+                    byte_start = Some(byte);
+                    break;
+                }
+                scalar_count += 1;
+            }
+            let byte_start = byte_start
+                .or_else(|| (scalar_count == start).then_some(haystack.len()))
+                .ok_or_else(|| "string scalar index is out of bounds".to_owned())?;
+            let found = haystack[byte_start..]
+                .find(needle)
+                .map(|offset| byte_start + offset);
+            RuntimeValue::Integer(found.map_or(-1, |byte| haystack[..byte].chars().count() as i64))
+        }
+        16 if arguments.len() == 2 => {
+            let value = text(0)?;
+            let allowed = text(1)?;
+            RuntimeValue::Boolean(
+                value
+                    .bytes()
+                    .all(|byte| byte.is_ascii() && allowed.as_bytes().contains(&byte)),
+            )
+        }
         _ => return Err(invalid()),
     };
     Ok(output)
@@ -3107,6 +3800,7 @@ fn write_json(value: &RuntimeValue, output: &mut String) -> Result<(), String> {
         RuntimeValue::Enum { .. }
         | RuntimeValue::Struct { .. }
         | RuntimeValue::EnumConstructor { .. }
+        | RuntimeValue::HttpRouteIndex(_)
         | RuntimeValue::Function(_)
         | RuntimeValue::Closure(_)
         | RuntimeValue::Cell(_)
@@ -3164,9 +3858,10 @@ impl<'de> Visitor<'de> for RuntimeJsonVisitor {
     where
         E: serde::de::Error,
     {
-        let integer = i64::try_from(value)
-            .map_err(|_| E::custom("integer is outside the VJ signed 64-bit range"))?;
-        Ok(RuntimeJson(RuntimeValue::Integer(integer)))
+        match i64::try_from(value) {
+            Ok(integer) => Ok(RuntimeJson(RuntimeValue::Integer(integer))),
+            Err(_) => Ok(RuntimeJson(RuntimeValue::Float(value as f64))),
+        }
     }
 
     fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
@@ -3203,14 +3898,8 @@ impl<'de> Visitor<'de> for RuntimeJsonVisitor {
         A: MapAccess<'de>,
     {
         let mut properties = Vec::<(String, RuntimeValue)>::new();
-        let mut indices = HashMap::<String, usize>::new();
         while let Some((key, RuntimeJson(value))) = object.next_entry::<String, RuntimeJson>()? {
-            if let Some(index) = indices.get(&key).copied() {
-                properties[index].1 = value;
-            } else {
-                indices.insert(key.clone(), properties.len());
-                properties.push((key, value));
-            }
+            properties.push((key, value));
         }
         Ok(RuntimeJson(RuntimeValue::Object(Arc::from(properties))))
     }

@@ -585,6 +585,7 @@ fn runtime_value_contains_interpreter_owned_state(value: &RuntimeValue) -> bool 
         | RuntimeValue::String(_)
         | RuntimeValue::Bytes(_)
         | RuntimeValue::EnumConstructor { .. }
+        | RuntimeValue::HttpRouteIndex(_)
         | RuntimeValue::Function(_)
         | RuntimeValue::HostCallable(_) => false,
     }
@@ -757,51 +758,6 @@ mod tests {
     }
 
     #[cfg(feature = "solution-native-baseline")]
-    fn vjblog_route_index_host_module() -> HostModuleSpec {
-        let route_index = ExternalType::Nominal(ExternalNominalType {
-            module: "std.httpRouterTypes".to_owned(),
-            name: "RouteIndex".to_owned(),
-        });
-        HostModuleSpec {
-            key: HostModuleKey {
-                name: "intrinsic.httpRouter".to_owned(),
-                abi_version: 1,
-            },
-            nominal_types: vec![ExternalNominalType {
-                module: "std.httpRouterTypes".to_owned(),
-                name: "RouteIndex".to_owned(),
-            }],
-            functions: vec![
-                HostFunctionSpec {
-                    name: "compileRoutes".to_owned(),
-                    signature: ExternalFunctionSignature {
-                        parameters: vec![
-                            ExternalType::Array(Box::new(ExternalType::Builtin(
-                                BuiltinType::String,
-                            ))),
-                            ExternalType::Array(Box::new(ExternalType::Builtin(
-                                BuiltinType::String,
-                            ))),
-                        ],
-                        result: route_index.clone(),
-                    },
-                },
-                HostFunctionSpec {
-                    name: "matchRoute".to_owned(),
-                    signature: ExternalFunctionSignature {
-                        parameters: vec![
-                            route_index,
-                            ExternalType::Builtin(BuiltinType::String),
-                            ExternalType::Builtin(BuiltinType::String),
-                        ],
-                        result: ExternalType::Builtin(BuiltinType::Int),
-                    },
-                },
-            ],
-        }
-    }
-
-    #[cfg(feature = "solution-native-baseline")]
     fn vjblog_workspace_host_modules() -> Vec<HostModuleSpec> {
         let mut modules = crate::host::modules();
         let string_module = modules
@@ -885,7 +841,6 @@ mod tests {
                 },
             },
         ]);
-        modules.push(vjblog_route_index_host_module());
         modules
     }
 
@@ -982,7 +937,7 @@ mod tests {
         fn link(
             &mut self,
             modules: &[crate::module_graph::HostModule],
-            _types: &crate::types::TypeStore,
+            types: &crate::types::TypeStore,
         ) -> Result<(), String> {
             let standard_specs = crate::host::modules();
             let mut standard_modules = Vec::new();
@@ -1035,10 +990,7 @@ mod tests {
                 }
                 if matches!(
                     module.spec.key.name.as_str(),
-                    "intrinsic.db"
-                        | "intrinsic.http"
-                        | "intrinsic.httpRouter"
-                        | "intrinsic.taxonomyTest"
+                    "intrinsic.db" | "intrinsic.http" | "intrinsic.taxonomyTest"
                 ) {
                     continue;
                 }
@@ -1056,7 +1008,7 @@ mod tests {
                     spec: standard_spec.clone(),
                 });
             }
-            self.standard.link(&standard_modules, _types)?;
+            self.standard.link(&standard_modules, types)?;
             if self.query.is_some()
                 && self.route_module.is_some()
                 && self.compile_routes.is_some()
@@ -1100,73 +1052,6 @@ mod tests {
                 );
                 self.server_task = Some(task);
                 return Ok(RuntimeValue::Task(task));
-            }
-            if self.route_module == Some(id.module().index())
-                && self.compile_routes == Some(id.ordinal())
-            {
-                let [RuntimeValue::Array(methods), RuntimeValue::Array(patterns)] = arguments
-                else {
-                    return Err("compileRoutes expects method and pattern arrays".to_owned());
-                };
-                if methods.len() != patterns.len() {
-                    return Err("compileRoutes received mismatched route arrays".to_owned());
-                }
-                let method_strings = methods
-                    .iter()
-                    .map(|method| match method {
-                        RuntimeValue::String(method) => Ok(method.to_string()),
-                        _ => Err("compileRoutes method is not a String".to_owned()),
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let pattern_strings = patterns
-                    .iter()
-                    .map(|pattern| match pattern {
-                        RuntimeValue::String(pattern) => Ok(pattern.to_string()),
-                        _ => Err("compileRoutes pattern is not a String".to_owned()),
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                if method_strings.first().is_some_and(|method| method != "*") {
-                    self.route_methods = method_strings;
-                    self.route_patterns = pattern_strings;
-                }
-                return tasks
-                    .external_struct_value(
-                        &ExternalNominalType {
-                            module: "std.httpRouterTypes".to_owned(),
-                            name: "RouteIndex".to_owned(),
-                        },
-                        &[(
-                            "routeCount".to_owned(),
-                            RuntimeValue::Integer(methods.len() as i64),
-                        )],
-                    )
-                    .map_err(|error| format!("{error:?}"));
-            }
-            if self.route_module == Some(id.module().index())
-                && self.match_route == Some(id.ordinal())
-            {
-                let [
-                    RuntimeValue::Struct { .. },
-                    RuntimeValue::String(method),
-                    RuntimeValue::String(path),
-                ] = arguments
-                else {
-                    return Err("matchRoute arguments are malformed".to_owned());
-                };
-                let selected =
-                    self.route_patterns
-                        .iter()
-                        .enumerate()
-                        .find(|(index, pattern)| {
-                            pattern.as_str() == path.as_ref()
-                                && (method.as_ref() == "*"
-                                    || self.route_methods.get(*index).is_some_and(|route_method| {
-                                        route_method == method.as_ref()
-                                    }))
-                        })
-                        .map(|(index, _)| index as i64)
-                        .unwrap_or(-1);
-                return Ok(RuntimeValue::Integer(selected));
             }
             if Some(identity) == self.make_bytes {
                 let [RuntimeValue::String(value)] = arguments else {
@@ -1226,6 +1111,36 @@ mod tests {
                     .settle_created_task(task, Ok(RuntimeValue::Array(Arc::new(Vec::new()))))
                     .map_err(|error| format!("could not settle query task: {error:?}"))?;
                 return Ok(RuntimeValue::Task(task));
+            }
+            if self.route_module == Some(id.module().index()) {
+                let result = self.standard.call(
+                    ResolvedValue::Module(ModuleBinding::HostFunction(id)),
+                    arguments,
+                    tasks,
+                )?;
+                if self.compile_routes == Some(id.ordinal())
+                    && let [RuntimeValue::Array(methods), RuntimeValue::Array(patterns)] =
+                        arguments
+                    && methods.first().is_some_and(|method| {
+                        !matches!(method, RuntimeValue::String(value) if value.as_ref() == "*")
+                    })
+                {
+                    self.route_methods = methods
+                        .iter()
+                        .filter_map(|value| match value {
+                            RuntimeValue::String(value) => Some(value.to_string()),
+                            _ => None,
+                        })
+                        .collect();
+                    self.route_patterns = patterns
+                        .iter()
+                        .filter_map(|value| match value {
+                            RuntimeValue::String(value) => Some(value.to_string()),
+                            _ => None,
+                        })
+                        .collect();
+                }
+                return Ok(result);
             }
             self.standard.call(function, arguments, tasks)
         }
@@ -2669,6 +2584,158 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_backend_matches_string_ordering_for_all_comparison_operators() {
+        let package = TempPackage::new(
+            r#"func main() -> int {
+                if ("a" == "a") { } else { return 1; }
+                if ("a" != "b") { } else { return 2; }
+                if ("a" < "b") { } else { return 3; }
+                if ("b" > "a") { } else { return 4; }
+                if ("a" <= "a") { } else { return 5; }
+                if ("a" <= "b") { } else { return 6; }
+                if ("b" >= "b") { } else { return 7; }
+                if ("b" >= "a") { } else { return 8; }
+                if ("z" < "é") { } else { return 9; }
+                if ("a" == "b") { return 10; }
+                if ("a" != "a") { return 11; }
+                if ("b" < "a") { return 12; }
+                if ("a" > "b") { return 13; }
+                if ("b" <= "a") { return 14; }
+                if ("a" >= "b") { return 15; }
+                return 42;
+            }"#,
+        );
+        let mut interpreter_host = NoHostFunctions;
+        let mut native_host = NoHostFunctions;
+        let (interpreted, native) = run_interpreter_and_native_entry_with_host(
+            &package,
+            Vec::new(),
+            &PreludeSymbols::default(),
+            &mut interpreter_host,
+            &mut native_host,
+        );
+        assert_eq!(interpreted, RuntimeValue::Integer(42));
+        assert_eq!(native, interpreted);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_backend_matches_nullable_nested_array_task_result() {
+        fn module_spec() -> HostModuleSpec {
+            HostModuleSpec {
+                key: HostModuleKey {
+                    name: "intrinsic.arrayQuery".to_owned(),
+                    abi_version: 1,
+                },
+                nominal_types: Vec::new(),
+                functions: ["query", "queryNull"]
+                    .into_iter()
+                    .map(|name| HostFunctionSpec {
+                        name: name.to_owned(),
+                        signature: ExternalFunctionSignature {
+                            parameters: Vec::new(),
+                            result: ExternalType::Task(Box::new(ExternalType::Optional(Box::new(
+                                ExternalType::Array(Box::new(ExternalType::Array(Box::new(
+                                    ExternalType::Builtin(BuiltinType::Int),
+                                )))),
+                            )))),
+                        },
+                    })
+                    .collect(),
+            }
+        }
+
+        struct ArrayQueryHost;
+        impl HostFunctions for ArrayQueryHost {
+            fn link(
+                &mut self,
+                modules: &[crate::module_graph::HostModule],
+                _types: &crate::types::TypeStore,
+            ) -> Result<(), String> {
+                if modules.len() == 1 && modules[0].spec == module_spec() {
+                    Ok(())
+                } else {
+                    Err("unexpected nullable-array host ABI".to_owned())
+                }
+            }
+
+            fn call(
+                &mut self,
+                function: ResolvedValue,
+                arguments: &[RuntimeValue],
+                tasks: &mut HostCallContext<'_>,
+            ) -> Result<RuntimeValue, String> {
+                let ResolvedValue::Module(ModuleBinding::HostFunction(id)) = function else {
+                    return Err("unexpected nullable-array host call".to_owned());
+                };
+                if id.module().index() != 0 || id.ordinal() > 1 || !arguments.is_empty() {
+                    return Err("unexpected nullable-array host call".to_owned());
+                }
+                let task = tasks
+                    .create_pending_task_for_call()
+                    .map_err(|error| format!("could not create query task: {error:?}"))?;
+                let result = if id.ordinal() == 0 {
+                    RuntimeValue::Array(Arc::new(vec![RuntimeValue::Array(Arc::new(vec![
+                        RuntimeValue::Integer(7),
+                        RuntimeValue::Integer(11),
+                    ]))]))
+                } else {
+                    RuntimeValue::Null
+                };
+                tasks
+                    .settle_created_task(task, Ok(result))
+                    .map_err(|error| format!("could not settle query task: {error:?}"))?;
+                Ok(RuntimeValue::Task(task))
+            }
+        }
+
+        let package = TempPackage::new(
+            r#"import { queryRows, queryNullRows } from "std.arrayQuery";
+            async func main() -> int {
+                let queried = await queryRows();
+                let rows = queried ?? [];
+                if rows.length != 1 { return 2; }
+                if rows[0][1] != 11 { return 3; }
+                let absent = await queryNullRows();
+                if absent != null { return 4; }
+                let empty = absent ?? [];
+                if empty.length != 0 { return 5; }
+                return 42;
+            }"#,
+        );
+        fs::write(
+            package.stdlib().join("arrayQuery.vj"),
+            "import { query, queryNull } from \"intrinsic.arrayQuery\"; export func queryRows() -> Task<[[int]]?> { return query(); } export func queryNullRows() -> Task<[[int]]?> { return queryNull(); }",
+        )
+        .unwrap();
+        let resolver = PackageResolver::load(package.entry(), package.stdlib(), [module_spec()])
+            .expect("nullable-array package resolves");
+        let session = CompilationSession::load(package.entry(), &VjSourceParser, &resolver)
+            .expect("nullable-array package graph loads");
+        let checked = CheckedProgram::check(&session, &PreludeSymbols::default())
+            .expect("nullable-array package checks");
+        let entry_module = session.graph().entry();
+        let entry = checked.module_analysis().module_symbols[entry_module.index()]
+            .declaration("main")
+            .expect("checked entry exists");
+        let cfg = checked.lower_typed_cfg().expect("checked CFG lowers");
+        let mut interpreter_host = ArrayQueryHost;
+        let mut native_host = ArrayQueryHost;
+        let interpreted = {
+            let mut interpreter = crate::execution::Interpreter::new(&cfg, &mut interpreter_host)
+                .expect("interpreter links nullable-array ABI");
+            interpreter
+                .run_entry_to_completion(entry, Vec::new())
+                .expect("interpreter async entry completes")
+        };
+        let native = crate::execution_backend::execute_entry(&cfg, entry, &mut native_host, true)
+            .expect("Cranelift async entry completes");
+        assert_eq!(interpreted, RuntimeValue::Integer(42));
+        assert_eq!(native, interpreted);
+    }
+
     #[test]
     fn native_backend_passes_string_literals_to_host_calls() {
         fn text_module_spec() -> HostModuleSpec {
@@ -2923,6 +2990,25 @@ mod tests {
             .expect("native async entry completes")
         };
         assert_eq!(interpreted, RuntimeValue::Integer(42));
+        assert_eq!(native, interpreted);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_array_append_preserves_copied_array_snapshot() {
+        let package = TempPackage::new(
+            "func main() -> int { mut values: [int] = [1]; let snapshot = values; values.append(2); return snapshot.length * 10 + values.length; }",
+        );
+        let mut interpreter_host = NoHostFunctions;
+        let mut native_host = NoHostFunctions;
+        let (interpreted, native) = run_interpreter_and_native_entry_with_host(
+            &package,
+            Vec::new(),
+            &PreludeSymbols::default(),
+            &mut interpreter_host,
+            &mut native_host,
+        );
+        assert_eq!(interpreted, RuntimeValue::Integer(12));
         assert_eq!(native, interpreted);
     }
 
@@ -5226,50 +5312,6 @@ async func main() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_runs_public_http_router_callback_path() {
-        fn route_index_module_spec() -> HostModuleSpec {
-            let route_index = ExternalType::Nominal(ExternalNominalType {
-                module: "std.httpRouterTypes".to_owned(),
-                name: "RouteIndex".to_owned(),
-            });
-            HostModuleSpec {
-                key: HostModuleKey {
-                    name: "intrinsic.httpRouter".to_owned(),
-                    abi_version: 1,
-                },
-                nominal_types: vec![ExternalNominalType {
-                    module: "std.httpRouterTypes".to_owned(),
-                    name: "RouteIndex".to_owned(),
-                }],
-                functions: vec![
-                    HostFunctionSpec {
-                        name: "compileRoutes".to_owned(),
-                        signature: ExternalFunctionSignature {
-                            parameters: vec![
-                                ExternalType::Array(Box::new(ExternalType::Builtin(
-                                    BuiltinType::String,
-                                ))),
-                                ExternalType::Array(Box::new(ExternalType::Builtin(
-                                    BuiltinType::String,
-                                ))),
-                            ],
-                            result: route_index.clone(),
-                        },
-                    },
-                    HostFunctionSpec {
-                        name: "matchRoute".to_owned(),
-                        signature: ExternalFunctionSignature {
-                            parameters: vec![
-                                route_index,
-                                ExternalType::Builtin(BuiltinType::String),
-                                ExternalType::Builtin(BuiltinType::String),
-                            ],
-                            result: ExternalType::Builtin(BuiltinType::Int),
-                        },
-                    },
-                ],
-            }
-        }
-
         #[derive(Default)]
         struct ServePathHost {
             string_module: Option<usize>,
@@ -5277,6 +5319,8 @@ async func main() -> int {
             starts_with: Option<usize>,
             scalar_length: Option<usize>,
             slice_scalars: Option<usize>,
+            url_module: Option<usize>,
+            decode_path_segment: Option<usize>,
             route_module: Option<usize>,
             compile_routes: Option<usize>,
             match_route: Option<usize>,
@@ -5322,7 +5366,7 @@ async func main() -> int {
                                 .iter()
                                 .position(|function| function.name == "sliceScalars");
                         }
-                        "intrinsic.httpRouter" if module.spec == route_index_module_spec() => {
+                        "intrinsic.httpRouter" => {
                             self.route_module = Some(module.id.index());
                             self.compile_routes = module
                                 .spec
@@ -5334,6 +5378,14 @@ async func main() -> int {
                                 .functions
                                 .iter()
                                 .position(|function| function.name == "matchRoute");
+                        }
+                        "intrinsic.url" => {
+                            self.url_module = Some(module.id.index());
+                            self.decode_path_segment = module
+                                .spec
+                                .functions
+                                .iter()
+                                .position(|function| function.name == "decodePathSegment");
                         }
                         "intrinsic.http" => {
                             self.http_module = Some(module.id.index());
@@ -5351,6 +5403,8 @@ async func main() -> int {
                     && self.starts_with.is_some()
                     && self.scalar_length.is_some()
                     && self.slice_scalars.is_some()
+                    && self.url_module.is_some()
+                    && self.decode_path_segment.is_some()
                     && self.route_module.is_some()
                     && self.compile_routes.is_some()
                     && self.match_route.is_some()
@@ -5359,7 +5413,21 @@ async func main() -> int {
                 {
                     Ok(())
                 } else {
-                    Err("serve-path test host ABI is incomplete".to_owned())
+                    Err(format!(
+                        "serve-path test host ABI is incomplete (string={:?}, split={:?}, startsWith={:?}, scalarLength={:?}, sliceScalars={:?}, url={:?}, decodePathSegment={:?}, router={:?}, compileRoutes={:?}, matchRoute={:?}, http={:?}, serveHttp={:?})",
+                        self.string_module,
+                        self.split,
+                        self.starts_with,
+                        self.scalar_length,
+                        self.slice_scalars,
+                        self.url_module,
+                        self.decode_path_segment,
+                        self.route_module,
+                        self.compile_routes,
+                        self.match_route,
+                        self.http_module,
+                        self.serve_http,
+                    ))
                 }
             }
 
@@ -5372,6 +5440,16 @@ async func main() -> int {
                 let ResolvedValue::Module(ModuleBinding::HostFunction(id)) = function else {
                     return Err("unexpected serve-path host callable".to_owned());
                 };
+                if Some(id.module().index()) == self.url_module
+                    && Some(id.ordinal()) == self.decode_path_segment
+                {
+                    let [RuntimeValue::String(segment)] = arguments else {
+                        return Err("decodePathSegment expects one String".to_owned());
+                    };
+                    return Ok(crate::host::decode_path_segment(segment)
+                        .map(|value| RuntimeValue::String(Arc::from(value)))
+                        .unwrap_or(RuntimeValue::Null));
+                }
                 if Some(id.module().index()) == self.http_module
                     && Some(id.ordinal()) == self.serve_http
                 {
@@ -5394,20 +5472,34 @@ async func main() -> int {
                 if Some(id.module().index()) == self.route_module
                     && Some(id.ordinal()) == self.compile_routes
                 {
-                    let [RuntimeValue::Array(methods), RuntimeValue::Array(_patterns)] = arguments
+                    let [RuntimeValue::Array(methods), RuntimeValue::Array(patterns)] = arguments
                     else {
                         return Err("compileRoutes expects two String arrays".to_owned());
                     };
+                    if methods.len() != patterns.len() {
+                        return Err("HTTP router method and pattern counts differ".to_owned());
+                    }
+                    let mut routes = Vec::with_capacity(methods.len());
+                    for (method, pattern) in methods.iter().zip(patterns.iter()) {
+                        let (RuntimeValue::String(method), RuntimeValue::String(pattern)) =
+                            (method, pattern)
+                        else {
+                            return Err(
+                                "HTTP router methods and patterns must be strings".to_owned()
+                            );
+                        };
+                        routes.push(crate::http_route_index::HttpRoutePattern {
+                            method: method.to_string(),
+                            pattern: pattern.to_string(),
+                        });
+                    }
                     return tasks
-                        .external_struct_value(
+                        .http_route_index_value(
                             &ExternalNominalType {
                                 module: "std.httpRouterTypes".to_owned(),
                                 name: "RouteIndex".to_owned(),
                             },
-                            &[(
-                                "routeCount".to_owned(),
-                                RuntimeValue::Integer(methods.len() as i64),
-                            )],
+                            crate::http_route_index::HttpRouteIndex::new(&routes),
                         )
                         .map_err(|error| format!("{error:?}"));
                 }
@@ -5415,16 +5507,25 @@ async func main() -> int {
                     && Some(id.ordinal()) == self.match_route
                 {
                     let [
-                        RuntimeValue::Struct { .. },
+                        RuntimeValue::HttpRouteIndex(index),
                         RuntimeValue::String(method),
                         RuntimeValue::String(path),
                     ] = arguments
                     else {
                         return Err("matchRoute arguments are malformed".to_owned());
                     };
-                    return Ok(RuntimeValue::Integer(i64::from(
-                        method.as_ref() == "GET" && path.as_ref() == "/selected",
-                    )));
+                    if !tasks.owns_http_route_index(index) {
+                        return Err(
+                            "HTTP route index belongs to another execution owner".to_owned()
+                        );
+                    }
+                    let result = index
+                        .match_route(method, path)
+                        .map(i64::try_from)
+                        .transpose()
+                        .map_err(|_| "HTTP route index exceeds the VJ integer range".to_owned())?
+                        .unwrap_or(-1);
+                    return Ok(RuntimeValue::Integer(result));
                 }
                 if Some(id.module().index()) == self.string_module
                     && Some(id.ordinal()) == self.split
@@ -5501,7 +5602,10 @@ async func main() -> int {
                                 },
                                 fields: vec![
                                     ("method".to_owned(), HostValue::String(Arc::from("GET"))),
-                                    ("path".to_owned(), HostValue::String(Arc::from("/selected"))),
+                                    (
+                                        "path".to_owned(),
+                                        HostValue::String(Arc::from("/users/4%32")),
+                                    ),
                                     ("query".to_owned(), HostValue::String(Arc::from(""))),
                                     ("headers".to_owned(), HostValue::Array(Vec::new())),
                                     ("body".to_owned(), HostValue::String(Arc::from(""))),
@@ -5555,7 +5659,50 @@ async func main() -> int {
         }
 
         let package = TempPackage::new(
-            "import { Header, Request, Response, ServerConfig } from \"std.httpTypes\"; import { Handler } from \"std.http\"; import { Middleware, PathParameter, Route, serveWithMiddleware } from \"std.httpRouter\"; import { scalarLen } from \"std.string\"; async func health(request: Request, parameters: [PathParameter]) -> Response { return Response { status: 200, headers: [Header { name: \"content-type\", value: \"text/plain\" }], body: \"health\", filePath: \"\", removeFileAfterOpen: false }; } async func selected(request: Request, parameters: [PathParameter]) -> Response { let pathLength = scalarLen(request.path); return Response { status: 200, headers: [Header { name: \"x-path-length\", value: \"9\" }], body: request.path, filePath: \"\", removeFileAfterOpen: false }; } func passThrough(next: Handler) -> Handler { return next; } async func main() -> int { let routes: [Route] = [Route { method: \"GET\", pattern: \"/health\", handler: health }, Route { method: \"GET\", pattern: \"/selected\", handler: selected }]; let middleware: [Middleware] = [passThrough]; await serveWithMiddleware(ServerConfig { host: \"127.0.0.1\", port: 0, maxRequestBodyBytes: 4096 }, routes, middleware); return 1; }",
+            r#"
+import { Header, Request, Response, ServerConfig } from "std.httpTypes"
+import { Handler } from "std.http"
+import { Middleware, PathParameter, Route, serveWithMiddleware } from "std.httpRouter"
+import { scalarLen } from "std.string"
+
+async func health(request: Request, parameters: [PathParameter]) -> Response {
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "text/plain" }],
+        body: "health",
+        filePath: "",
+        removeFileAfterOpen: false,
+    }
+}
+
+async func selected(request: Request, parameters: [PathParameter]) -> Response {
+    let pathLength = scalarLen(request.path)
+    let parameterLength = scalarLen(parameters[0].value)
+    return Response {
+        status: pathLength + parameterLength,
+        headers: [Header { name: "x-path-length", value: "9" }],
+        body: parameters[0].value,
+        filePath: "",
+        removeFileAfterOpen: false,
+    }
+}
+
+func passThrough(next: Handler) -> Handler { return next }
+
+async func main() -> int {
+    let routes: [Route] = [
+        Route { method: "GET", pattern: "/health", handler: health },
+        Route { method: "GET", pattern: "/users/:id", handler: selected },
+    ]
+    let middleware: [Middleware] = [passThrough]
+    await serveWithMiddleware(
+        ServerConfig { host: "127.0.0.1", port: 0, maxRequestBodyBytes: 4096 },
+        routes,
+        middleware,
+    )
+    return 1
+}
+"#,
         );
         let stdlib_root = package.stdlib();
         for (name, contents) in [
@@ -5571,46 +5718,10 @@ async func main() -> int {
         ] {
             fs::write(stdlib_root.join(name), contents).unwrap();
         }
-        let mut host_modules = crate::host::modules();
-        let string_module = host_modules
-            .iter_mut()
-            .find(|module| module.key.name == "intrinsic.string")
-            .expect("toolchain string host module exists");
-        for function in [
-            HostFunctionSpec {
-                name: "indexOfFrom".to_owned(),
-                signature: ExternalFunctionSignature {
-                    parameters: vec![
-                        ExternalType::Builtin(BuiltinType::String),
-                        ExternalType::Builtin(BuiltinType::String),
-                        ExternalType::Builtin(BuiltinType::Int),
-                    ],
-                    result: ExternalType::Builtin(BuiltinType::Int),
-                },
-            },
-            HostFunctionSpec {
-                name: "allAsciiIn".to_owned(),
-                signature: ExternalFunctionSignature {
-                    parameters: vec![
-                        ExternalType::Builtin(BuiltinType::String),
-                        ExternalType::Builtin(BuiltinType::String),
-                    ],
-                    result: ExternalType::Builtin(BuiltinType::Bool),
-                },
-            },
-            HostFunctionSpec {
-                name: "concatParts".to_owned(),
-                signature: ExternalFunctionSignature {
-                    parameters: vec![ExternalType::Array(Box::new(ExternalType::Builtin(
-                        BuiltinType::String,
-                    )))],
-                    result: ExternalType::Builtin(BuiltinType::String),
-                },
-            },
-        ] {
-            string_module.functions.push(function);
-        }
-        host_modules.push(route_index_module_spec());
+        // This fixture uses the production stdlib and must consume its
+        // canonical Host ABI unchanged. Appending duplicate declarations
+        // makes linking fail before router behavior is tested.
+        let host_modules = crate::host::modules();
         let resolver = PackageResolver::load(package.entry(), &stdlib_root, host_modules)
             .expect("actual std.httpRouter dependencies resolve");
         let session = CompilationSession::load(package.entry(), &VjSourceParser, &resolver)
@@ -5633,8 +5744,9 @@ async func main() -> int {
                 .run_entry_to_completion(main, Vec::new())
                 .expect("interpreter serves one Request through the route callback");
             assert!(
-                host.scalar_inputs.contains(&"/selected".to_owned()),
-                "the selected handler should observe the callback Request"
+                host.scalar_inputs.contains(&"/users/4%32".to_owned())
+                    && host.scalar_inputs.contains(&"42".to_owned()),
+                "the selected handler should observe the callback Request and decoded route parameter"
             );
             assert!(host.callback_released);
             assert!(host.server_completion_sent);
@@ -5645,8 +5757,13 @@ async func main() -> int {
                 panic!("HTTP callback result is a Response struct");
             };
             assert!(fields.iter().any(|(name, value)| {
-                name == "body" && value == &RuntimeValue::String(Arc::from("/selected"))
+                name == "body" && value == &RuntimeValue::String(Arc::from("42"))
             }));
+            assert!(
+                fields.iter().any(|(name, value)| {
+                    name == "status" && value == &RuntimeValue::Integer(13)
+                })
+            );
             result
         };
         let native = {
@@ -5654,8 +5771,9 @@ async func main() -> int {
             let result = crate::execution_backend::execute_entry(&cfg, main, &mut host, true)
                 .expect("Cranelift serves one Request through the native route callback");
             assert!(
-                host.scalar_inputs.contains(&"/selected".to_owned()),
-                "the selected native handler should observe the Request"
+                host.scalar_inputs.contains(&"/users/4%32".to_owned())
+                    && host.scalar_inputs.contains(&"42".to_owned()),
+                "the selected native handler should observe the Request and decoded route parameter"
             );
             assert!(host.callback_released);
             assert!(host.server_completion_sent);
@@ -5666,8 +5784,13 @@ async func main() -> int {
                 panic!("native HTTP callback result is a Response struct");
             };
             assert!(fields.iter().any(|(name, value)| {
-                name == "body" && value == &RuntimeValue::String(Arc::from("/selected"))
+                name == "body" && value == &RuntimeValue::String(Arc::from("42"))
             }));
+            assert!(
+                fields.iter().any(|(name, value)| {
+                    name == "status" && value == &RuntimeValue::Integer(13)
+                })
+            );
             result
         };
         assert_eq!(interpreted, RuntimeValue::Integer(1));
@@ -5807,6 +5930,18 @@ async func main() -> int {
             interpreter_host.database_tokens,
             native_host.database_tokens
         );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_backend_reclaims_transient_arrays_in_a_long_lived_session() {
+        let package = TempPackage::new(
+            "func main() -> int { mut iteration = 0; mut last = 0; while (iteration < 66000) { let values = [iteration]; last = values[0]; iteration = iteration + 1; } return last; }",
+        );
+        let (interpreted, native) = run_interpreter_and_native_entry(&package);
+
+        assert_eq!(interpreted, RuntimeValue::Integer(65_999));
+        assert_eq!(native, interpreted);
     }
 
     #[test]

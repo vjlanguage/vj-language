@@ -208,6 +208,7 @@ pub enum CfgInstructionKind {
         operator: String,
         operand: CfgValue,
     },
+    OptionalUnwrap(CfgValue),
     Binary {
         operator: String,
         left: CfgValue,
@@ -1096,6 +1097,11 @@ impl<'a> FunctionBuilder<'a> {
                 operator,
                 left,
                 right,
+            } if operator == "??" => self.coalesce(expression, left, right),
+            TypedExprKind::Binary {
+                operator,
+                left,
+                right,
             } => {
                 let left = self.expression(left)?;
                 let right = self.expression(right)?;
@@ -1320,6 +1326,78 @@ impl<'a> FunctionBuilder<'a> {
                 CfgPhiInput {
                     predecessor: short_predecessor,
                     value: short_value,
+                },
+            ]),
+        )?
+        .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+    }
+
+    fn coalesce(
+        &mut self,
+        expression: &TypedExpr,
+        left: &TypedExpr,
+        right: &TypedExpr,
+    ) -> Result<CfgValue, CfgLoweringError> {
+        let optional = self.expression(left)?;
+        let null = self
+            .emit(
+                left.span,
+                Some(optional.ty),
+                CfgInstructionKind::Literal(CfgLiteral::Null),
+            )?
+            .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+        let bool_type = self
+            .types
+            .builtin(BuiltinType::Bool)
+            .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+        let is_null = self
+            .emit(
+                expression.span,
+                Some(bool_type),
+                CfgInstructionKind::Binary {
+                    operator: "==".to_owned(),
+                    left: optional,
+                    right: null,
+                },
+            )?
+            .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+        let missing = self.new_block()?;
+        let present = self.new_block()?;
+        let merge = self.new_block()?;
+        self.terminate(CfgTerminator::Branch {
+            condition: is_null,
+            if_true: missing,
+            if_false: present,
+        })?;
+
+        self.current = Some(present);
+        let unwrapped = self
+            .emit(
+                expression.span,
+                Some(expression.ty),
+                CfgInstructionKind::OptionalUnwrap(optional),
+            )?
+            .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+        let present_predecessor = self.current.ok_or(CfgLoweringError::NoOpenBlock)?;
+        self.terminate(CfgTerminator::Jump(merge))?;
+
+        self.current = Some(missing);
+        let fallback = self.expression(right)?;
+        let missing_predecessor = self.current.ok_or(CfgLoweringError::NoOpenBlock)?;
+        self.terminate(CfgTerminator::Jump(merge))?;
+
+        self.current = Some(merge);
+        self.emit(
+            expression.span,
+            Some(expression.ty),
+            CfgInstructionKind::Phi(vec![
+                CfgPhiInput {
+                    predecessor: present_predecessor,
+                    value: unwrapped,
+                },
+                CfgPhiInput {
+                    predecessor: missing_predecessor,
+                    value: fallback,
                 },
             ]),
         )?

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const COMPILER_ABI_VERSION: u32 = 6;
+pub const COMPILER_ABI_VERSION: u32 = 7;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ModuleSourceFingerprint {
