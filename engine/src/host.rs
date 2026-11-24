@@ -3024,25 +3024,167 @@ fn format_datetime_utc(seconds: i64, format: &str) -> Result<String, String> {
     if format.contains('\0') {
         return Err("UTC date-time format contains NUL".to_owned());
     }
+    let normalized_format = normalize_datetime_locale_directives(format)?;
+    if has_unsupported_datetime_format_directive(&normalized_format) {
+        return Err("UTC date-time format uses an unsupported directive".to_owned());
+    }
     let timestamp = chrono::DateTime::from_timestamp(seconds, 0)
         .ok_or_else(|| "UTC timestamp is outside the supported calendar range".to_owned())?;
-    Ok(timestamp.format(format).to_string())
+    let year = chrono::Datelike::year(&timestamp);
+    if !(-32767..=32767).contains(&year) {
+        return Err("UTC timestamp is outside the supported calendar range".to_owned());
+    }
+    Ok(timestamp.format(&normalized_format).to_string())
+}
+
+fn normalize_datetime_locale_directives(format: &str) -> Result<String, String> {
+    let bytes = format.as_bytes();
+    let mut normalized = String::with_capacity(format.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'%' {
+            let start = index;
+            while index < bytes.len() && bytes[index] != b'%' {
+                index += format[index..].chars().next().unwrap().len_utf8();
+            }
+            normalized.push_str(&format[start..index]);
+            continue;
+        }
+        index += 1;
+        let Some(directive) = bytes.get(index).copied() else {
+            return Err("UTC date-time format uses an unsupported directive".to_owned());
+        };
+        if directive == b'%' {
+            normalized.push_str("%%");
+            index += 1;
+            continue;
+        }
+        if matches!(directive, b'E' | b'O') {
+            let Some(locale_directive) = bytes.get(index + 1).copied() else {
+                return Err("UTC date-time format uses an unsupported directive".to_owned());
+            };
+            let allowed = match directive {
+                b'E' => b"cCxXyY".contains(&locale_directive),
+                b'O' => b"deHImMSuUVwWy".contains(&locale_directive),
+                _ => false,
+            };
+            if !allowed {
+                return Err("UTC date-time format uses an unsupported directive".to_owned());
+            }
+            normalized.push('%');
+            normalized.push(char::from(locale_directive));
+            index += 2;
+            continue;
+        }
+        normalized.push('%');
+        if directive.is_ascii() {
+            normalized.push(char::from(directive));
+            index += 1;
+        } else {
+            let character = format[index..].chars().next().unwrap();
+            normalized.push(character);
+            index += character.len_utf8();
+        }
+    }
+    Ok(normalized)
+}
+
+fn has_unsupported_datetime_format_directive(format: &str) -> bool {
+    let format_bytes = format.as_bytes();
+    let mut index = 0;
+    while index < format_bytes.len() {
+        if format_bytes[index] != b'%' {
+            index += 1;
+            continue;
+        }
+        let directive_start = index;
+        index += 1;
+        let Some(mut directive) = format_bytes.get(index).copied() else {
+            return true;
+        };
+        index += 1;
+        let mut has_modifier = false;
+        let mut colon_count = 0;
+        if matches!(directive, b'E' | b'O') {
+            has_modifier = true;
+            let Some(next) = format_bytes.get(index).copied() else {
+                return true;
+            };
+            directive = next;
+            index += 1;
+        }
+        while matches!(directive, b':' | b'#' | b'-' | b'_' | b'^' | b'0' | b'.')
+            || directive.is_ascii_digit()
+        {
+            has_modifier = true;
+            colon_count += usize::from(directive == b':');
+            let Some(next) = format_bytes.get(index).copied() else {
+                return true;
+            };
+            directive = next;
+            index += 1;
+        }
+        if matches!(directive, b'f' | b'+') {
+            return true;
+        }
+        if matches!(directive, b'P' | b's') && has_modifier {
+            return true;
+        }
+        if directive == b'Z' && has_modifier {
+            return true;
+        }
+        if directive == b'z'
+            && has_modifier
+            && !(colon_count > 0 && colon_count <= 3 && colon_count == index - directive_start - 2)
+        {
+            return true;
+        }
+        if !b"aAbBcCdDeFgGhHIjklmMnprRsStTuUVwWxXyYZzP%".contains(&directive) {
+            return true;
+        }
+        if has_modifier
+            && directive != b'z'
+            && !(index - directive_start == 3
+                && matches!(format_bytes[directive_start + 1], b'-' | b'_' | b'0'))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn parse_datetime_utc(value: &str, format: &str) -> Option<i64> {
-    if value.contains('\0') || format.contains('\0') {
+    if value.is_empty() || format.is_empty() || value.contains('\0') || format.contains('\0') {
         return None;
     }
-    let mut directives = format.chars();
-    while let Some(character) = directives.next() {
-        if character != '%' {
+    let normalized_format = normalize_datetime_locale_directives(format).ok()?;
+    if has_unsupported_datetime_format_directive(&normalized_format) {
+        return None;
+    }
+    let format_bytes = normalized_format.as_bytes();
+    let mut index = 0;
+    while index < format_bytes.len() {
+        if format_bytes[index] != b'%' {
+            index += 1;
             continue;
         }
-        let mut directive = directives.next()?;
-        if matches!(directive, 'E' | 'O') {
-            directive = directives.next()?;
+        index += 1;
+        let mut directive = *format_bytes.get(index)?;
+        index += 1;
+        if matches!(directive, b'E' | b'O') {
+            directive = *format_bytes.get(index)?;
+            index += 1;
         }
-        if "zZjUWGgVs".contains(directive) {
+        while matches!(directive, b':' | b'#' | b'-' | b'_' | b'^' | b'0' | b'.')
+            || directive.is_ascii_digit()
+        {
+            directive = *format_bytes.get(index)?;
+            index += 1;
+        }
+        // Chrono accepts directives beyond the strftime/get_time contract,
+        // including offsets it would otherwise leave unused and fractions
+        // that the integer-seconds API cannot preserve.
+        if b"zZjUWGgVsP".contains(&directive) || matches!(directive, b'f' | b'+') {
             return None;
         }
     }
@@ -3051,9 +3193,14 @@ fn parse_datetime_utc(value: &str, format: &str) -> Option<i64> {
     chrono::format::parse(
         &mut parsed,
         value,
-        chrono::format::StrftimeItems::new(format),
+        chrono::format::StrftimeItems::new(&normalized_format),
     )
     .ok()?;
+    // Chrono accepts second 60 as a leap second and normalizes it into the
+    // following timestamp. The C++ host contract accepts only 0..=59.
+    if parsed.second.is_some_and(|second| second > 59) {
+        return None;
+    }
     if parsed.year.is_none() && parsed.year_div_100.is_none() && parsed.year_mod_100.is_none() {
         parsed.year = Some(1970);
     }
@@ -3073,10 +3220,11 @@ fn parse_datetime_utc(value: &str, format: &str) -> Option<i64> {
     // std::get_time records weekday directives but the UTC conversion uses
     // only calendar fields, so Chrono must not impose an additional check.
     parsed.weekday = None;
-    parsed
-        .to_naive_datetime_with_offset(0)
-        .ok()
-        .map(|datetime| datetime.and_utc().timestamp())
+    let datetime = parsed.to_naive_datetime_with_offset(0).ok()?;
+    if !(-32767..=32767).contains(&chrono::Datelike::year(&datetime)) {
+        return None;
+    }
+    Some(datetime.and_utc().timestamp())
 }
 
 #[cfg(test)]
@@ -3091,6 +3239,66 @@ mod datetime_host_tests {
             "1970-01-01 00:00:00"
         );
         assert_eq!(
+            format_datetime_utc(1_750_000_000, "%Ec").unwrap(),
+            "Sun Jun 15 15:06:40 2025"
+        );
+        assert_eq!(
+            format_datetime_utc(1_750_000_000, "%EY-%Om-%Od").unwrap(),
+            "2025-06-15"
+        );
+        for (format, expected) in [("%-d", "1"), ("%_d", " 1"), ("%0d", "01")] {
+            assert_eq!(format_datetime_utc(0, format).unwrap(), expected);
+        }
+        assert_eq!(
+            format_datetime_utc(0, "%Eq").unwrap_err(),
+            "UTC date-time format uses an unsupported directive"
+        );
+        for format in ["%Q", "%^B", "%5Y", "%#d"] {
+            assert_eq!(
+                format_datetime_utc(0, format).unwrap_err(),
+                "UTC date-time format uses an unsupported directive",
+                "format {format:?}"
+            );
+        }
+        let chrono_epoch = chrono::DateTime::from_timestamp(0, 0).unwrap();
+        assert_eq!(chrono_epoch.format("%f").to_string(), "000000000");
+        assert_eq!(chrono_epoch.format("%.3f").to_string(), ".000");
+        assert_eq!(chrono_epoch.format("%z").to_string(), "+0000");
+        assert_eq!(chrono_epoch.format("%:z").to_string(), "+00:00");
+        assert_eq!(
+            chrono_epoch.format("%+").to_string(),
+            "1970-01-01T00:00:00+00:00"
+        );
+        for format in ["%f", "%.f", "%.3f", "%+", "%", "%E", "%O", "%5z", "%Ez"] {
+            assert_eq!(
+                format_datetime_utc(0, format).unwrap_err(),
+                "UTC date-time format uses an unsupported directive",
+                "format {format:?}"
+            );
+        }
+        for (format, expected) in [("%s", "0"), ("%P", "am")] {
+            assert_eq!(format_datetime_utc(0, format).unwrap(), expected);
+        }
+        assert_eq!(format_datetime_utc(-1, "%s").unwrap(), "-1");
+        assert_eq!(format_datetime_utc(-1, "%P").unwrap(), "pm");
+        assert_eq!(format_datetime_utc(43_200, "%P").unwrap(), "pm");
+        for format in ["%0s", "%^P"] {
+            assert_eq!(
+                format_datetime_utc(0, format).unwrap_err(),
+                "UTC date-time format uses an unsupported directive",
+                "format {format:?}"
+            );
+        }
+        for (format, expected) in [
+            ("%z", "+0000"),
+            ("%:z", "+00:00"),
+            ("%::z", "+00:00:00"),
+            ("%:::z", "+00"),
+            ("%Z", "UTC"),
+        ] {
+            assert_eq!(format_datetime_utc(0, format).unwrap(), expected);
+        }
+        assert_eq!(
             parse_datetime_utc("1970-01-01 00:00:00", "%Y-%m-%d %H:%M:%S"),
             Some(0)
         );
@@ -3103,7 +3311,90 @@ mod datetime_host_tests {
             Some(951_782_400)
         );
         assert_eq!(parse_datetime_utc("1971", "%Y"), Some(31_536_000));
+        assert_eq!(
+            parse_datetime_utc("+32767-01-01", "%Y-%m-%d"),
+            Some(971_859_427_200)
+        );
+        assert_eq!(
+            parse_datetime_utc("-32767-01-01", "%Y-%m-%d"),
+            Some(-1_096_193_779_200)
+        );
+        assert_eq!(parse_datetime_utc("+32768-01-01", "%Y-%m-%d"), None);
+        assert_eq!(parse_datetime_utc("-32768-01-01", "%Y-%m-%d"), None);
+        assert_eq!(
+            format_datetime_utc(971_859_427_200, "%Y-%m-%d").unwrap(),
+            "+32767-01-01"
+        );
+        assert_eq!(
+            format_datetime_utc(-1_096_193_779_200, "%Y-%m-%d").unwrap(),
+            "-32767-01-01"
+        );
+        assert_eq!(
+            format_datetime_utc(971_890_963_200, "%Y-%m-%d").unwrap_err(),
+            "UTC timestamp is outside the supported calendar range"
+        );
+        assert_eq!(
+            format_datetime_utc(-1_096_225_401_600, "%Y-%m-%d").unwrap_err(),
+            "UTC timestamp is outside the supported calendar range"
+        );
+        assert_eq!(
+            format_datetime_utc(i64::MIN, "%Y").unwrap_err(),
+            "UTC timestamp is outside the supported calendar range"
+        );
+        assert_eq!(
+            format_datetime_utc(i64::MAX, "%Y").unwrap_err(),
+            "UTC timestamp is outside the supported calendar range"
+        );
+        assert_eq!(
+            format_datetime_utc(i64::MAX, "%Q").unwrap_err(),
+            "UTC date-time format uses an unsupported directive"
+        );
+        assert!(parse_datetime_utc("+32767-01-01", "%Y-%m-%d").is_some());
+        assert!(parse_datetime_utc("-32767-01-01", "%Y-%m-%d").is_some());
+        assert_eq!(parse_datetime_utc("+32768-01-01", "%Y-%m-%d"), None);
+        assert_eq!(parse_datetime_utc("-32768-01-01", "%Y-%m-%d"), None);
+        assert_eq!(
+            parse_datetime_utc("2025-06-15", "%EY-%Om-%Od"),
+            Some(1_749_945_600)
+        );
+        assert_eq!(parse_datetime_utc("2025", "%Eq"), None);
+        assert_eq!(parse_datetime_utc("2025", "%Q"), None);
+        assert_eq!(parse_datetime_utc("", "%Y-%m-%d"), None);
+        assert_eq!(parse_datetime_utc("2024-01-01", ""), None);
         assert_eq!(parse_datetime_utc("2024-02-30", "%Y-%m-%d"), None);
+        assert_eq!(
+            parse_datetime_utc("2024-01-01 24:00:00", "%Y-%m-%d %H:%M:%S"),
+            None
+        );
+        assert_eq!(
+            parse_datetime_utc("2024-01-01 12:60:00", "%Y-%m-%d %H:%M:%S"),
+            None
+        );
+        assert_eq!(
+            parse_datetime_utc("2024-01-01 12:00:60", "%Y-%m-%d %H:%M:%S"),
+            None
+        );
+        assert_eq!(
+            parse_datetime_utc("1970-01-01 00:00:00.5", "%Y-%m-%d %H:%M:%S.%f"),
+            None
+        );
+        assert_eq!(
+            parse_datetime_utc("1970-01-01 00:00:00.5", "%Y-%m-%d %H:%M:%S%.f"),
+            None
+        );
+        assert_eq!(
+            parse_datetime_utc("1970-01-01 00:00:00.500", "%Y-%m-%d %H:%M:%S%.3f"),
+            None
+        );
+        assert_eq!(
+            parse_datetime_utc("1970-01-01 00:00:00+09:00", "%Y-%m-%d %H:%M:%S%:z"),
+            None
+        );
+        assert_eq!(
+            parse_datetime_utc("1970-01-01 00:00:00+09", "%Y-%m-%d %H:%M:%S%:::z"),
+            None
+        );
+        assert_eq!(parse_datetime_utc("1970-01-01T09:00:00+09:00", "%+"), None);
         assert_eq!(parse_datetime_utc("+0000", "%z"), None);
         assert_eq!(parse_datetime_utc("2024-060", "%Y-%j"), None);
         assert_eq!(parse_datetime_utc("2024-09", "%Y-%U"), None);
