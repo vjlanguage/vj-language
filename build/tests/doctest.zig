@@ -1625,6 +1625,121 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     _ = addModule(b, all, multipart_decoding, "test-doctest-http-multipart-decoding", "Run HTTP multipart decoding doctest cases");
 
+    const decoded_request = b.addExecutable(.{
+        .name = "test_doctest_http_decoded_request",
+        .root_module = b.createModule(.{
+            .target = base.target,
+            .optimize = base.optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    addIsolatedRunner(b, decoded_request, base.cpp_flags);
+    decoded_request.root_module.addIncludePath(b.path("engine/cpp/include"));
+    decoded_request.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_decoded_request_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    _ = addModule(
+        b,
+        all,
+        decoded_request,
+        "test-doctest-http-decoded-request",
+        "Run HTTP decoded request doctest cases",
+    );
+
+    const multipart_limits = b.addExecutable(.{
+        .name = "test_doctest_http_multipart_limits",
+        .root_module = b.createModule(.{
+            .target = base.target,
+            .optimize = base.optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    addIsolatedRunner(b, multipart_limits, base.cpp_flags);
+    multipart_limits.root_module.addIncludePath(b.path("engine/cpp/include"));
+    multipart_limits.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_multipart_limits_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    _ = addModule(
+        b,
+        all,
+        multipart_limits,
+        "test-doctest-http-multipart-limits",
+        "Run HTTP multipart limits doctest cases",
+    );
+
+    const request_body_limit = b.addExecutable(.{
+        .name = "test_doctest_http_request_body_limit",
+        .root_module = b.createModule(.{
+            .target = base.target,
+            .optimize = base.optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    addIsolatedRunner(b, request_body_limit, base.cpp_flags);
+    request_body_limit.root_module.addIncludePath(b.path("engine/cpp/include"));
+    request_body_limit.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_request_body_limit_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    _ = addModule(
+        b,
+        all,
+        request_body_limit,
+        "test-doctest-http-request-body-limit",
+        "Run HTTP request body limit doctest cases",
+    );
+
+    const request_framing = b.addExecutable(.{
+        .name = "test_doctest_http_request_framing",
+        .root_module = b.createModule(.{
+            .target = base.target,
+            .optimize = base.optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    addIsolatedRunner(b, request_framing, base.cpp_flags);
+    request_framing.root_module.addIncludePath(b.path("engine/cpp/include"));
+    request_framing.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_request_framing_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    _ = addModule(
+        b,
+        all,
+        request_framing,
+        "test-doctest-http-request-framing",
+        "Run HTTP request framing doctest cases",
+    );
+
+    const response_headers = b.addExecutable(.{
+        .name = "test_doctest_http_response_headers",
+        .root_module = b.createModule(.{
+            .target = base.target,
+            .optimize = base.optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    addIsolatedRunner(b, response_headers, base.cpp_flags);
+    response_headers.root_module.addIncludePath(b.path("engine/cpp/include"));
+    response_headers.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_response_headers_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    _ = addModule(
+        b,
+        all,
+        response_headers,
+        "test-doctest-http-response-headers",
+        "Run HTTP response header validation doctest cases",
+    );
+
     const native_filesystem = b.addExecutable(.{
         .name = "test_doctest_native_filesystem",
         .root_module = b.createModule(.{

@@ -1,4 +1,7 @@
 #include "vj/http_transport.hpp"
+#include "vj/http_request_body_limit.hpp"
+#include "vj/http_request_framing.hpp"
+#include "vj/http_response_headers.hpp"
 #include "vj/runtime/startup_trace_impl.hpp"
 #include "App.h"
 #include <algorithm>
@@ -52,26 +55,6 @@ void finish_bodyless_response(uWS::HttpResponse<false>* response,
     // length. HEAD/304 carry that length without writing representation bytes.
     response->overrideWriteOffset(representation_length.value_or(0));
     response->endWithoutBody(representation_length, close);
-}
-bool header_name_is(std::string_view name, std::string_view lower) {
-    return name.size() == lower.size() &&
-        std::equal(name.begin(), name.end(), lower.begin(), [](unsigned char a, unsigned char b) {
-            return std::tolower(a) == b;
-        });
-}
-bool valid_header(const std::pair<std::string, std::string>& header) {
-    if (header.first.empty()) return false;
-    std::string lowered;
-    for (unsigned char c : header.first) {
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-              (c >= '0' && c <= '9') || std::string_view("!#$%&'*+-.^_`|~").find(c) != std::string_view::npos))
-            return false;
-        lowered.push_back(static_cast<char>(std::tolower(c)));
-    }
-    if (lowered == "content-length" || lowered == "transfer-encoding") return false;
-    for (unsigned char c : header.second)
-        if (c == 127 || (c < 32 && c != '\t')) return false;
-    return true;
 }
 }
 struct HttpTransport::Impl {
@@ -377,6 +360,13 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                 response->writeStatus("503 Service Unavailable")->end("", true);
                 return;
             }
+            const auto framing_error = validate_http_request_framing(*request);
+            if (framing_error != HttpRequestFramingError::none) {
+                response->writeStatus("400 Bad Request")
+                    ->writeHeader("Connection", "close")
+                    ->end("invalid request framing", true);
+                return;
+            }
             bool coding_seen = false, unsupported_coding = false;
             for (const auto& [name, value] : *request) {
                 if (name != "content-encoding") continue;
@@ -469,6 +459,10 @@ bool HttpTransport::listen(const std::string& host, unsigned port, std::size_t b
         error = "HTTP listen configuration or lifecycle is invalid";
         return false;
     }
+    if (!valid_http_request_body_limit(body_limit)) {
+        error = "HTTP maxRequestBodyBytes must be in the range 1..67108864";
+        return false;
+    }
     impl_->limit = body_limit;
     impl_->app->listen(host, static_cast<int>(port), [this](auto* socket) {
         if (socket) {
@@ -496,23 +490,13 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
         return false;
     }
     auto connection = found->second;
-    std::optional<std::size_t> head_length;
-    for (const auto& header : response.headers) {
-        if (header_name_is(header.first, "content-length") && connection->head &&
-            response.status != 204 && response.file_path.empty() && response.body.empty() && !head_length) {
-            std::size_t length = 0;
-            const auto* end = header.second.data() + header.second.size();
-            const auto parsed = std::from_chars(header.second.data(), end, length);
-            if (parsed.ec == std::errc{} && parsed.ptr == end) {
-                head_length = length;
-                continue;
-            }
-        }
-        if (!valid_header(header)) {
-            error = "HTTP response header or framing ownership is invalid (name=" +
-                header.first + ", value-bytes=" + std::to_string(header.second.size()) + ")";
-            return false;
-        }
+    const auto header_validation = validate_http_response_headers(response.headers);
+    if (!header_validation.valid) {
+        const auto& invalid_header = response.headers[header_validation.invalid_header_index];
+        error = "HTTP response header or framing ownership is invalid (name=" +
+            invalid_header.first + ", value-bytes=" +
+            std::to_string(invalid_header.second.size()) + ")";
+        return false;
     }
     if (vj::runtime::startup_trace_process_enabled())
         vj::runtime::startup_trace_process_metric("cpp.http.response.ready", id);
@@ -564,12 +548,12 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
     connection->output = std::move(response.body);
     connection->writing = true;
     const bool bodyless = response.status == 204 || response.status == 304 || connection->head;
-    const auto length = response.status == 204 ? std::optional<std::size_t>{}
-        : std::optional<std::size_t>{head_length.value_or(connection->file ? connection->file_length : connection->output.size())};
+    const auto length = response.status == 204 || response.status == 304
+        ? std::optional<std::size_t>{}
+        : std::optional<std::size_t>{connection->file ? connection->file_length : connection->output.size()};
     connection->response->cork([&] {
         connection->response->writeStatus(std::to_string(response.status));
         for (const auto& [name, value] : response.headers) {
-            if (head_length && header_name_is(name, "content-length")) continue;
             connection->response->writeHeader(name, value);
         }
         if (bodyless) {

@@ -7,6 +7,7 @@
 #include "vj/process_shutdown.hpp"
 #include "vj/runtime/startup_trace_impl.hpp"
 #include "vj/runtime/diagnostic_config.hpp"
+#include <array>
 #include <chrono>
 #include <limits>
 #include <stdexcept>
@@ -83,7 +84,8 @@ private:
     // Keep tier promotion behind a real warm-up boundary.  A listener-ready
     // process must not compile optional code merely because the first probe
     // received a response; mature runtimes collect feedback first.
-    std::string failure_;
+    std::array<char,513> failure_{};
+    std::size_t failure_size_=0;
     const std::thread::id thread_=std::this_thread::get_id();
 
     static bool enumerate_collection_roots(const void* context,RootSink sink,void* sink_context,std::string& error){
@@ -155,33 +157,57 @@ private:
                          std::string_view(value)=="ON");
     }
     void fail(std::string_view reason) noexcept {
-        if(failure_.empty()) {
-            failure_.assign(reason.empty()?"HTTP job coordinator failed":reason.substr(0,512));
-            std::fprintf(stderr,"[component-http] %s\n",log_field(failure_).c_str());
+        if(failure_size_==0) {
+            const auto message=reason.empty()?std::string_view("HTTP job coordinator failed"):reason;
+            failure_size_=std::min(message.size(),failure_.size()-1);
+            for(std::size_t i=0;i<failure_size_;++i)failure_[i]=message[i];
+            failure_[failure_size_]='\0';
+            std::array<char,129> field{};
+            const auto field_size=std::min<std::size_t>(failure_size_,field.size()-1);
+            for(std::size_t i=0;i<field_size;++i){
+                const char c=failure_[i];
+                const bool safe=(c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||
+                    c=='-'||c=='_'||c=='.'||c==':'||c=='/';
+                field[i]=safe?c:'_';
+            }
+            if(field_size==0)field[0]='-';
+            std::fprintf(stderr,"[component-http] %s\n",field.data());
         }
         state_=State::Failed;
         for(const auto& request:requests_){
-            std::string error;
-            if(request.scheduler_pending)(void)runtime_.scheduler().cancel(request.scheduler_id,error);
-            if(request.task_notification)(void)request.task_notification->cancel(error);
-            runtime_.scheduler().abandon_http_request_diagnostic(
-                request.scheduler_id, request.transport_id);
+            try {
+                std::string error;
+                if(request.scheduler_pending)(void)runtime_.scheduler().cancel(request.scheduler_id,error);
+            } catch (...) {}
+            try {
+                std::string error;
+                if(request.task_notification)(void)request.task_notification->cancel(error);
+            } catch (...) {}
+            try {
+                runtime_.scheduler().abandon_http_request_diagnostic(
+                    request.scheduler_id, request.transport_id);
+            } catch (...) {}
         }
         for (const auto& [transport_id, scheduler_id] : pending_admissions_) {
             (void)transport_id;
-            std::string error;
-            (void)runtime_.scheduler().cancel(scheduler_id, error);
+            try {
+                std::string error;
+                (void)runtime_.scheduler().cancel(scheduler_id, error);
+            } catch (...) {}
         }
         requests_.clear();
         pending_inputs_.clear();
         pending_admissions_.clear();
         pending_admission_inputs_.clear();
         aborted_admissions_.clear();
-        if(source_id_){std::string error;(void)runtime_.scheduler().cancel(*source_id_,error);source_id_.reset();}
-        if(service_task_)service_task_->cancel();
-        if(transport_)transport_->close();
-        if(watched_)loop_.cancel_wakeup(this);
-        if(loop_work_){loop_.release_work();loop_work_=false;}
+        if(source_id_){
+            try {std::string error;(void)runtime_.scheduler().cancel(*source_id_,error);} catch (...) {}
+            source_id_.reset();
+        }
+        if(service_task_)try {service_task_->cancel();} catch (...) {}
+        if(transport_)try {transport_->close();} catch (...) {}
+        if(watched_)try {loop_.cancel_wakeup(this);} catch (...) {}
+        if(loop_work_){try {loop_.release_work();} catch (...) {} loop_work_=false;}
     }
 
     bool complete_http(ComponentJobScheduler::Id id,std::uint32_t function,
@@ -615,7 +641,7 @@ private:
         reap_completed_requests();
         refresh_collection_roots();
         if(!pump_.collect_if_due(error))return false;
-        if(state_==State::Failed){error=failure_;return false;}
+        if(state_==State::Failed){error.assign(failure_.data(),failure_size_);return false;}
         if(state_==State::Draining && requests_.empty() && output_drained_ && service_task_ && service_task_->pending()){
             if(!service_task_->fulfill(error))return false;
             std::optional<ComponentJobPump::Turn> final_turn;
@@ -632,7 +658,7 @@ private:
             if(!final_turn)return false;
             if(*final_turn==ComponentJobPump::Turn::Yielded)loop_.wake();
         }
-        if(state_==State::Failed){error=failure_;return false;}
+        if(state_==State::Failed){error.assign(failure_.data(),failure_size_);return false;}
         if(state_==State::Draining && requests_.empty() && source_finished_){state_=State::Closed;if(loop_work_){loop_.release_work();loop_work_=false;}}
         // Worker completions wake the loop directly. Clock tasks and database
         // retries need a native timer for their earliest outstanding deadline.
@@ -712,7 +738,7 @@ public:
         if (state_ != State::New) throw std::logic_error("request admission hook must be set before HTTP start");
         request_admitted_hook_ = std::move(hook);
     }
-    const std::string& failure()const noexcept{return failure_;}
+    std::string_view failure()const noexcept{return {failure_.data(),failure_size_};}
     std::size_t pending_count()const noexcept{return requests_.size();}
     unsigned port()const noexcept{return transport_?transport_->port():0;}
     bool start(std::uint32_t entry,std::string& error){
@@ -772,7 +798,7 @@ public:
             });
             if(state_!=State::Closed)loop_.run();
         }catch(const std::exception& exception){error=exception.what();return false;}
-        if(state_==State::Failed){error=failure_;return false;}
+        if(state_==State::Failed){error.assign(failure_.data(),failure_size_);return false;}
         return true;
     }
     std::optional<std::pair<unsigned,std::vector<std::uint64_t>>> source_result(std::string& error) const {
@@ -807,12 +833,12 @@ public:
             // that edge, allowing a wake after transport destruction.
             if(request.task_notification && !request.task_notification->cancel(detail)){
                 fail(detail.empty()?"HTTP request notification cancellation failed":detail);
-                error=failure_;return false;
+                error.assign(failure_.data(),failure_size_);return false;
             }
             request.task_notification.reset();
             if(request.scheduler_pending && !runtime_.scheduler().cancel(request.scheduler_id,detail)){
                 fail(detail.empty()?"HTTP request cancellation failed":detail);
-                error=failure_;return false;
+                error.assign(failure_.data(),failure_size_);return false;
             }
         }
         requests_.clear();
@@ -821,7 +847,7 @@ public:
             std::string detail;
             if (!runtime_.scheduler().cancel(scheduler_id, detail)) {
                 fail(detail.empty() ? "HTTP pending admission cancellation failed" : detail);
-                error=failure_;
+                error.assign(failure_.data(),failure_size_);
                 return false;
             }
         }

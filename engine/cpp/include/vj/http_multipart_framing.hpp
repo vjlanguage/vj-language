@@ -16,8 +16,12 @@ struct HttpMultipartRawPart {
 };
 
 struct HttpMultipartFramingLimits {
-    std::size_t maximum_parts = 1000;
+    std::size_t maximum_parts = 512;
     std::size_t maximum_header_bytes = 64 * 1024;
+    std::size_t maximum_headers_per_part = 32;
+    std::size_t maximum_files = 256;
+    std::size_t maximum_fields = 256;
+    std::size_t maximum_part_bytes = 10 * 1024 * 1024;
 };
 
 inline std::optional<std::vector<HttpMultipartRawPart>> http_multipart_framing(
@@ -91,8 +95,11 @@ inline std::optional<std::vector<HttpMultipartRawPart>> http_multipart_framing(
         if (!next || next->start < 2 || next->start - 2 < data_start) {
             return fail("Multipart closing delimiter missing");
         }
-        parts.push_back({body.substr(headers_start, headers_end - headers_start),
-            body.substr(data_start, next->start - 2 - data_start)});
+        const auto part_bytes = body.substr(data_start, next->start - 2 - data_start);
+        if (part_bytes.size() > limits.maximum_part_bytes) {
+            return fail("Multipart part size limit exceeded");
+        }
+        parts.push_back({body.substr(headers_start, headers_end - headers_start), part_bytes});
         current = next;
     }
     return parts;

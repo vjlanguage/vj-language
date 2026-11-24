@@ -23,10 +23,10 @@ inline HttpRequestValueInput http_decode_request(const HttpTransportRequest& wir
     input.path = http_latin1_text(wire.path);
     input.query = http_latin1_text(wire.query);
     input.remote_address = http_latin1_text(wire.remote_address);
-    input.body_text = http_utf8_text(wire.body);
     input.body_bytes.assign(wire.body.begin(), wire.body.end());
     std::optional<std::string_view> content_type;
     bool duplicate_type = false;
+    bool multipart_request = false;
     for (const auto& [name, value] : wire.headers) {
         // HTTP field names are case-insensitive. Canonicalize them once at
         // the transport boundary so every VJ middleware can use the stored
@@ -37,10 +37,17 @@ inline HttpRequestValueInput http_decode_request(const HttpTransportRequest& wir
             else content_type = value;
         }
     }
+    if (!duplicate_type && content_type) {
+        multipart_request = http_ascii_lower(http_mime_trim(
+            content_type->substr(0, content_type->find(';')))) == "multipart/form-data";
+    }
+    // Multipart handlers consume the typed parts and exact bodyBytes. Keeping
+    // a second lossy text copy of the entire binary entity is not part of the
+    // Request.body convenience contract.
+    input.body_text = multipart_request ? std::string{} : http_utf8_text(wire.body);
     if (duplicate_type) {
         input.multipart_error = "Duplicate request Content-Type";
-    } else if (content_type && http_ascii_lower(http_mime_trim(
-                   content_type->substr(0, content_type->find(';')))) == "multipart/form-data") {
+    } else if (multipart_request) {
         std::string error;
         auto parts = http_decode_multipart(wire.body, *content_type, limits, error);
         if (parts) input.multipart_parts = std::move(*parts);

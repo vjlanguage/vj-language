@@ -1309,12 +1309,8 @@ impl ProcessHost {
         let host = runtime_string_field(config_fields, "host")?;
         let port = runtime_integer_field(config_fields, "port")?;
         let max_request_body_bytes = runtime_integer_field(config_fields, "maxRequestBodyBytes")?;
-        let max_request_body_bytes = usize::try_from(max_request_body_bytes)
-            .ok()
-            .filter(|value| *value > 0 && *value <= (64 << 20))
-            .ok_or_else(|| {
-                "HTTP maxRequestBodyBytes must be in the range 1..67108864".to_owned()
-            })?;
+        let max_request_body_bytes =
+            crate::http_request_limits::configured_limit(max_request_body_bytes)?;
         let host: IpAddr = host
             .parse()
             .map_err(|error| format!("HTTP host must be an IP address: {error}"))?;

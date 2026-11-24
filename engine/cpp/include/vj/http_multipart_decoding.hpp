@@ -1,6 +1,7 @@
 #pragma once
 #include "vj/http_multipart_framing.hpp"
 #include "vj/http_text_decoding.hpp"
+#include <algorithm>
 #include <map>
 #include <cstdint>
 
@@ -97,12 +98,17 @@ inline std::optional<std::vector<HttpDecodedMultipartPart>> http_decode_multipar
     auto raw = vj::cpp_runtime::http_multipart_framing(body, boundary->second, limits, error);
     if (!raw) return std::nullopt;
     std::vector<HttpDecodedMultipartPart> result;
+    std::size_t file_count = 0;
+    std::size_t field_count = 0;
     for (const auto& part : *raw) {
         std::optional<HttpMimeParameters> disposition;
         std::optional<std::string> part_type;
         std::optional<std::string> charset;
+        std::size_t header_count = 0;
         auto headers = part.headers;
         while (!headers.empty()) {
+            if (++header_count > limits.maximum_headers_per_part)
+                return fail("Multipart header count limit exceeded");
             auto end = headers.find("\r\n");
             auto line = headers.substr(0, end);
             auto colon = line.find(':');
@@ -131,23 +137,26 @@ inline std::optional<std::vector<HttpDecodedMultipartPart>> http_decode_multipar
         if (!disposition || disposition->type != "form-data") return fail("Multipart form-data disposition missing");
         const auto field = disposition->parameters.find("name");
         if (field == disposition->parameters.end()) return fail("Multipart field name missing");
-        // RFC 7578 prohibits filename*. Do not substitute it for filename.
-        for (const auto& [key, value] : disposition->parameters) {
-            (void)value;
-            if (key.find('*') != std::string::npos) return fail("Extended multipart disposition parameter unsupported");
-        }
+        // RFC 7578 prohibits filename*. Unknown extension parameters remain
+        // ignorable; rejecting every parameter containing '*' is overbroad.
+        if (std::any_of(disposition->parameters.begin(), disposition->parameters.end(),
+                [](const auto& parameter) { return parameter.first.starts_with("filename*"); }))
+            return fail("Extended multipart filename parameter unsupported");
         HttpDecodedMultipartPart decoded;
-        decoded.field_name = http_latin1_text(field->second);
+        decoded.field_name = http_utf8_metadata(field->second);
         const auto file = disposition->parameters.find("filename");
         if (file != disposition->parameters.end()) {
+            if (++file_count > limits.maximum_files) return fail("Multipart file count limit exceeded");
             auto filename = std::string_view(file->second);
             const auto separator = filename.find_last_of("/\\");
             if (separator != std::string_view::npos) filename.remove_prefix(separator + 1);
-            decoded.file_name = http_latin1_text(filename);
+            decoded.file_name = http_utf8_metadata(filename);
         } else {
-            if (charset && *charset != "utf-8") return fail("Multipart text charset unsupported");
-            if (field->second == "_charset_") return fail("Multipart default charset field unsupported");
+            if (++field_count > limits.maximum_fields) return fail("Multipart field count limit exceeded");
+            if (charset && *charset != "utf-8" && *charset != "utf8") return fail("Multipart text charset unsupported");
             decoded.text = http_utf8_text(part.bytes);
+            if (decoded.field_name == "_charset_" && http_ascii_lower(*decoded.text) != "utf-8" && http_ascii_lower(*decoded.text) != "utf8")
+                return fail("Multipart default charset unsupported");
         }
         decoded.content_type = std::move(part_type);
         decoded.bytes.assign(part.bytes.begin(), part.bytes.end());

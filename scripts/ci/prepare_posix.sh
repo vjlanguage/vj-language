@@ -7,7 +7,7 @@ set -euo pipefail
 case "$(uname -s)-$(uname -m)" in
     Linux-x86_64)
         sudo apt-get update -qq
-        sudo apt-get install -y clang libc++-dev libc++abi-dev libgl1-mesa-dev libx11-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev
+        sudo apt-get install -y clang libc++-dev libc++abi-dev libicu-dev libgl1-mesa-dev libx11-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev
         target=linux-x86_64
         ;;
     Darwin-arm64)

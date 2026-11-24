@@ -15,7 +15,6 @@ use bytes::{Bytes, BytesMut};
 use futures_util::TryStreamExt;
 use http_body_util::{BodyExt, Full, StreamBody, combinators::BoxBody};
 use hyper::body::{Frame, Incoming};
-use hyper::header::{HeaderName, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
@@ -30,8 +29,6 @@ use crate::execution::{
 };
 use crate::host_event_queue::HostEventSender;
 
-const MAX_REQUEST_BODY_BYTES: usize = 64 << 20;
-const MAX_MULTIPART_PART_BYTES: usize = 10 << 20;
 #[derive(Clone, Debug)]
 pub struct HttpResponse {
     pub status: u16,
@@ -144,13 +141,21 @@ impl HttpDispatcher {
         peer: SocketAddr,
         max_request_body_bytes: usize,
     ) -> Result<Response<HttpBody>, io::Error> {
+        if crate::http_request_framing::validate(request.headers()).is_err() {
+            return Ok(Response::builder()
+                .status(StatusCode::BAD_REQUEST)
+                .header(hyper::header::CONNECTION, "close")
+                .header(hyper::header::CONTENT_TYPE, "text/plain; charset=utf-8")
+                .body(full_body(Bytes::from_static(b"invalid request framing")))
+                .expect("static framing error response is valid"));
+        }
         let (parts, mut body) = request.into_parts();
         let mut body_bytes = BytesMut::new();
         while let Some(frame) = body.frame().await {
             let frame = frame.map_err(io::Error::other)?;
             if let Ok(data) = frame.into_data() {
                 if body_bytes.len().saturating_add(data.len())
-                    > max_request_body_bytes.min(MAX_REQUEST_BODY_BYTES)
+                    > crate::http_request_limits::effective_limit(max_request_body_bytes)
                 {
                     return Ok(text_response(
                         StatusCode::PAYLOAD_TOO_LARGE,
@@ -160,26 +165,33 @@ impl HttpDispatcher {
                 body_bytes.extend_from_slice(&data);
             }
         }
-        let content_type = parts
-            .headers
-            .get(hyper::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("");
-        let is_multipart = content_type
-            .get(.."multipart/form-data".len())
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("multipart/form-data"));
-        let raw_body = body_bytes.freeze();
-        let body = if is_multipart {
-            String::new()
-        } else {
-            String::from_utf8(raw_body.to_vec()).unwrap_or_default()
+        let content_type_selection =
+            crate::http_request_headers::select_content_type(&parts.headers);
+        let duplicate_content_type = matches!(
+            content_type_selection,
+            crate::http_request_headers::ContentTypeSelection::Duplicate
+        );
+        let content_type = match content_type_selection {
+            crate::http_request_headers::ContentTypeSelection::Single(value) => {
+                crate::http_text::decode_latin1(value.as_bytes())
+            }
+            crate::http_request_headers::ContentTypeSelection::Missing
+            | crate::http_request_headers::ContentTypeSelection::Duplicate => String::new(),
         };
-        let (multipart_parts, multipart_error) = if is_multipart {
+        let is_multipart = crate::http_request_headers::is_multipart_form_data(&content_type);
+        let raw_body = body_bytes.freeze();
+        let body = crate::http_text::request_body_text(&raw_body, is_multipart);
+        let (multipart_parts, multipart_error) = if duplicate_content_type {
+            (
+                Vec::new(),
+                HostValue::String(Arc::from("Duplicate request Content-Type")),
+            )
+        } else if is_multipart {
             let (parts, error_code) = match crate::multipart_runtime::parse(
-                content_type,
+                &content_type,
                 raw_body.clone(),
                 max_request_body_bytes,
-                MAX_MULTIPART_PART_BYTES,
+                crate::multipart_runtime::MAX_PART_BYTES,
             )
             .await
             {
@@ -229,22 +241,22 @@ impl HttpDispatcher {
         let headers = parts
             .headers
             .iter()
-            .map(|(name, value)| {
-                Ok(HostValue::Struct {
-                    nominal: header_key(),
-                    fields: vec![
-                        (
-                            "name".to_owned(),
-                            HostValue::String(Arc::from(name.as_str())),
-                        ),
-                        (
-                            "value".to_owned(),
-                            HostValue::String(Arc::from(value.to_str().map_err(io::Error::other)?)),
-                        ),
-                    ],
-                })
+            .map(|(name, value)| HostValue::Struct {
+                nominal: header_key(),
+                fields: vec![
+                    (
+                        "name".to_owned(),
+                        HostValue::String(Arc::from(name.as_str())),
+                    ),
+                    (
+                        "value".to_owned(),
+                        HostValue::String(Arc::from(crate::http_text::decode_latin1(
+                            value.as_bytes(),
+                        ))),
+                    ),
+                ],
             })
-            .collect::<Result<Vec<_>, io::Error>>()?;
+            .collect::<Vec<_>>();
         let request_value = HostValue::Struct {
             nominal: request_key(),
             fields: vec![
@@ -330,6 +342,18 @@ async fn accept_connections(
 }
 
 async fn build_response(mut response: HttpResponse) -> Result<Response<HttpBody>, io::Error> {
+    // Validate the caller-owned response before opening or removing a file.
+    // The native transport follows the same order so rejected responses have
+    // no file-system side effects in either backend.
+    if !(200..=599).contains(&response.status) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "HTTP final response status is outside 200..599",
+        ));
+    }
+    let mut status = StatusCode::from_u16(response.status)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let mut headers = crate::http_response_headers::validate(&response.headers)?;
     let body = if response.file_path.is_empty() {
         full_body(Bytes::from(response.body))
     } else {
@@ -355,23 +379,21 @@ async fn build_response(mut response: HttpResponse) -> Result<Response<HttpBody>
             }
             None => {
                 response.status = 404;
+                status = StatusCode::NOT_FOUND;
                 response.headers = vec![(
                     "content-type".to_owned(),
                     "text/plain; charset=utf-8".to_owned(),
                 )];
+                headers = crate::http_response_headers::validate(&response.headers)?;
                 full_body(Bytes::from_static(b"not found"))
             }
         }
     };
-    let status = StatusCode::from_u16(response.status)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     let mut result = Response::builder()
         .status(status)
         .body(body)
         .map_err(io::Error::other)?;
-    for (name, value) in response.headers {
-        let name = HeaderName::from_bytes(name.as_bytes()).map_err(io::Error::other)?;
-        let value = HeaderValue::from_str(&value).map_err(io::Error::other)?;
+    for (name, value) in headers {
         result.headers_mut().append(name, value);
     }
     Ok(result)
@@ -453,7 +475,6 @@ fn multipart_error_code(error: crate::multipart_runtime::MultipartError) -> &'st
     match error {
         MultipartError::InvalidContentType => "invalid_content_type",
         MultipartError::Malformed => "malformed",
-        MultipartError::InvalidUtf8Field => "invalid_utf8_field",
         MultipartError::TooManyParts => "too_many_parts",
         MultipartError::TooManyFiles => "too_many_files",
         MultipartError::TooManyFields => "too_many_fields",
@@ -489,17 +510,78 @@ mod tests {
         std::fs::write(&path, b"temporary response").unwrap();
         let _cleanup = TemporaryFile(path.clone());
 
-        let response = build_response(HttpResponse {
-            status: 200,
-            headers: Vec::new(),
-            body: String::new(),
-            file_path: path.to_string_lossy().into_owned(),
-            remove_file_after_open: true,
-        })
+        let response = build_response(
+            HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: String::new(),
+                file_path: path.to_string_lossy().into_owned(),
+                remove_file_after_open: true,
+            },
+        )
         .await
         .unwrap();
         assert!(!path.exists());
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(&body[..], b"temporary response");
+    }
+
+    #[tokio::test]
+    async fn rejected_response_headers_do_not_remove_file_responses() {
+        let path = std::env::temp_dir().join(format!(
+            "vj-http-response-invalid-header-{}-{}.txt",
+            std::process::id(),
+            NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::write(&path, b"temporary response").unwrap();
+        let _cleanup = TemporaryFile(path.clone());
+
+        let result = build_response(
+            HttpResponse {
+                status: 200,
+                headers: vec![("transfer-encoding".to_owned(), "chunked".to_owned())],
+                body: String::new(),
+                file_path: path.to_string_lossy().into_owned(),
+                remove_file_after_open: true,
+            },
+        )
+        .await;
+
+        let error = match result {
+            Ok(_) => panic!("transfer-encoding must be rejected before file removal"),
+            Err(error) => error,
+        };
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(path.exists());
+    }
+
+    #[tokio::test]
+    async fn missing_file_response_uses_not_found_status_and_headers() {
+        let path = std::env::temp_dir().join(format!(
+            "vj-http-response-missing-file-{}-{}",
+            std::process::id(),
+            NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+        ));
+        assert!(!path.exists());
+
+        let response = build_response(
+            HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: String::new(),
+                file_path: path.to_string_lossy().into_owned(),
+                remove_file_after_open: false,
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response.headers().get(hyper::header::CONTENT_TYPE).unwrap(),
+            "text/plain; charset=utf-8"
+        );
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&body[..], b"not found");
     }
 }

@@ -69,7 +69,7 @@ jobs:
           curl --fail --location --retry 3 --output /tmp/llvm.sh https://apt.llvm.org/llvm.sh
           chmod 755 /tmp/llvm.sh
           sudo /tmp/llvm.sh 18
-          sudo apt-get install -y build-essential lld-18 patchelf zlib1g-dev
+          sudo apt-get install -y build-essential libicu-dev lld-18 patchelf zlib1g-dev
           echo "LLVM_CONFIG=/usr/lib/llvm-18/bin/llvm-config" >> "$GITHUB_ENV"
       - name: Install LLVM (macOS)
         if: runner.os == 'macOS'

@@ -12481,6 +12481,75 @@ static void http_checked_native_call_fallback_is_request_attributed() {
         << request_handoffs << "\n";
 }
 
+static void http_failure_cleanup_survives_allocation_failure() {
+    struct InjectedFailure final : std::exception {
+        const char* what() const noexcept override {
+            return "injected HTTP request submission allocation failure";
+        }
+    };
+    constexpr std::string_view failure_reason =
+        "injected HTTP request submission allocation failure";
+    std::string error;
+    auto program = test::component_http_program({}, 200, true, false, false, 0, true);
+    REQUIRE_UNARY(program);
+    auto runtime = ComponentJobRuntime::create(program, 256, 4096, error);
+    REQUIRE_UNARY(runtime && error.empty());
+    ComponentRuntimeGenerationOwner generations;
+    ComponentRuntimeGenerationOwner::Retired retired;
+    REQUIRE_UNARY(generations.publish(runtime, retired, error));
+    HostLoop loop;
+    auto coordinator = ComponentHttpJobCoordinator::create(generations, loop, error);
+    REQUIRE_UNARY(coordinator && error.empty());
+    bool timed_out = false;
+    coordinator->set_request_admitted_hook([&] {
+        fail_next_allocation_on_this_thread = true;
+        throw InjectedFailure{};
+    });
+    http_jit_fault_allocation_count.store(0, std::memory_order_relaxed);
+    REQUIRE_UNARY(coordinator->start(0, error));
+    const auto port = coordinator->port();
+    std::atomic<bool> request_sent{false};
+    std::thread client([port, &request_sent, &loop, &coordinator, &timed_out] {
+        const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0) return;
+        timeval timeout{5, 0};
+        (void)::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(port);
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0) {
+            constexpr char message[] =
+                "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+            if (::send(fd, message, sizeof(message) - 1, 0) ==
+                static_cast<ssize_t>(sizeof(message) - 1)) {
+                request_sent.store(true, std::memory_order_release);
+                char buffer[256];
+                ssize_t count = 0;
+                do { count = ::recv(fd, buffer, sizeof(buffer), 0); } while (count > 0);
+                if (count < 0) {
+                    loop.post([&] {
+                        timed_out = true;
+                        std::string timeout_error;
+                        (void)coordinator->close(timeout_error);
+                    });
+                }
+            }
+        }
+        (void)::close(fd);
+    });
+    loop.run();
+    client.join();
+    fail_next_allocation_on_this_thread = false;
+    REQUIRE_UNARY(request_sent.load(std::memory_order_acquire));
+    REQUIRE_UNARY(!timed_out);
+    REQUIRE_UNARY(coordinator->state() == ComponentHttpJobCoordinator::State::Failed);
+    REQUIRE_UNARY(coordinator->failure() == failure_reason);
+    coordinator.reset();
+    runtime.reset();
+    std::cout << "HTTP coordinator failure cleanup survives an injected allocation failure\n";
+}
+
 static unsigned reserve_test_loopback_port() {
     const int descriptor = ::socket(AF_INET, SOCK_STREAM, 0);
     REQUIRE_UNARY(descriptor >= 0);
@@ -15719,6 +15788,10 @@ TEST_CASE("http_program_active_query_cancel_generation_drain") {
 
 TEST_CASE("http_checked_native_call_fallback_is_request_attributed" * doctest::description("port=39592")) {
     http_checked_native_call_fallback_is_request_attributed();
+}
+
+TEST_CASE("http_failure_cleanup_survives_allocation_failure") {
+    http_failure_cleanup_survives_allocation_failure();
 }
 
 TEST_CASE("checked_source_execution_survives_generation_retirement") {
