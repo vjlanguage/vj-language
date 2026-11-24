@@ -1925,6 +1925,48 @@ or claim performance improvement.
   operation boundary only; it does not establish complete database parity,
   performance, or a V1/GA point.
 
+### C++/Rust SQLite duplicate-close capability admission
+
+- The C++ component service accepted another `DbClose` for a database after
+  the first close had synchronously stopped admission. Its worker intentionally
+  permits close jobs on a closing pool, so each repeated call could add another
+  close waiter. Rust removes the database token from its pool registry before
+  beginning close; a repeated call is rejected as a stale or invalid capability.
+- C++ now rejects `DbClose` at the component capability boundary when the
+  resource is already closing, using the same stale-capability diagnostic as
+  Rust. No Rust production change was needed because `start_close` already
+  removes the capability before marking the pool closing.
+- The isolated native ARM64 module `duplicate_database_close_is_rejected`
+  passed 1/1 test with 38/38 assertions and contributed its own GA module
+  point. It verifies that the first close completes and a second close cannot
+  publish another Task. Evidence and source snapshots are archived in
+  `docs/plan/evidence/runtime-backend-validation/cpp-rust-sqlite-duplicate-close-arm64-20261124-r1/`.
+- This closes repeated close admission only; it does not establish complete
+  SQLite/backend parity, performance, or full V1/GA acceptance.
+
+### C++/Rust SQLite synchronous-query admission after close
+
+- C++ `ComponentDatabaseService::query_sync` used
+  `DatabaseResource::acquire_accepted`, which bypasses the resource-level
+  `closing_` check intended for work admitted before close. A synchronous query
+  arriving after close admission could therefore acquire another pool
+  connection while close waited for existing work. Rust's `query_sync` obtains
+  an operation lease through `get_admitted_pool`, which rejects a closing
+  database before acquiring a connection.
+- C++ now uses ordinary `DatabaseResource::acquire` for the synchronous query,
+  enforcing the close gate at the resource owner, and maps an already-closed
+  capability to the same stale-capability diagnostic returned by Rust. Rust
+  already satisfies the lifecycle contract and required no source change.
+- The isolated native ARM64 module
+  `synchronous_query_is_rejected_after_close_admission` passed 1/1 with 46/46
+  assertions. It holds one connection from a file-backed pool, admits close,
+  then verifies that a synchronous read is rejected while another connection
+  remains available. Evidence and source snapshots are archived in
+  `docs/plan/evidence/runtime-backend-validation/cpp-rust-sqlite-sync-query-close-admission-arm64-20261124-r1/`.
+- This closes only synchronous-query admission after close; it does not
+  establish complete SQLite/backend parity, performance, or full V1/GA
+  acceptance.
+
 ### V1 fifty-first verification cell: mutable array append preserves copy snapshots
 
 - Root cause: the Rust Cranelift append helper mutated the array stored in an
@@ -2088,6 +2130,15 @@ or claim performance improvement.
   and Float-text mismatches; it does not establish complete JSON parity,
   service parity, performance, or full V1/GA acceptance.
 
+- A supplemental native ARM64 differential compared the production C++ float
+  formatter with the locked Rust `serde_json` serializer for 15,000 finite
+  `f64` bit patterns, including exponent thresholds, subnormal/normal edges,
+  varied powers-of-ten mantissas, and a deterministic random corpus. All 15,000
+  serialized number texts matched byte-for-byte. Input, exact helper snapshots,
+  separate process outputs, runner, and hashes are archived in
+  `docs/plan/evidence/runtime-backend-validation/json-float-format-random-differential-arm64-20261124-r1/`.
+  This adds no V1/GA cell and does not prove complete JSON parity.
+
 ### V1 fifty-eighth verification cell: invalid JSON fails consistently
 
 - The Rust `std.json.parse` contract reports malformed input as a runtime
@@ -2142,21 +2193,111 @@ or claim performance improvement.
   C++ string boundary. Chrono also required complete date/time fields while
   C++ `std::get_time` starts from the Unix epoch fields; Rust now fills only
   absent fields with those same defaults and rejects the date directives that
-  C++ explicitly refuses to interpret.
+  C++ explicitly refuses to interpret. Chrono also accepts leap-second value
+  60 and normalizes it into the next timestamp, while the C++ host rejects
+  every second above 59. Rust now checks the parsed second before Chrono's
+  conversion so it preserves the C++ boundary. Chrono also recognizes its
+  fractional-second and extended timezone directives (`%f`, `%.f`, `%:z`, and
+  `%+`), which `std::get_time` rejects. Fractional seconds cannot be preserved
+  by the integer-seconds return type, and Chrono's naive conversion does not
+  reconcile parsed offsets; the Rust directive scan now rejects these
+  extensions, including width and colon modifiers, before conversion.
 - Independent native ARM64 modules passed: the C++ ordinary date-time host
-  (142/142 assertions), the isolated component host-handoff module (21/21
-  assertions; 196 unrelated cases skipped), and the Rust datetime contract
-  (1/1 test). The component module compiled the production executor after its
-  formatter was routed through the shared helper; that selected case does not
-  execute the datetime host branch. C++ and Rust both cover empty format,
+  (240/240 assertions in the latest run), the isolated component host-handoff
+  module (21/21 assertions; 196 unrelated cases skipped), and the Rust datetime
+  contract (1/1 Cargo test before the latest formatter additions). The
+  component module compiled the production executor after its formatter was
+  routed through the shared helper; that selected case does not execute the
+  datetime host branch. C++ and Rust both cover empty format,
   epoch formatting/parsing, year-only and date-only input, invalid dates,
-  rejected timezone/week/year-day directives, and embedded NUL. C++ additionally
-  checks invalid time fields and timestamp overflow.
+  rejected timezone/week/year-day directives, and embedded NUL. Both reject
+  hour 24, minute 60, second 60, `%f` fractional seconds, `%:z` offsets, and `%+`
+  RFC3339 input; Rust also checks the `%.f` fraction form. C++ additionally
+  checks timestamp overflow.
 - Commands, source snapshots, results, and SHA-256 manifest are archived in
   `docs/plan/evidence/runtime-backend-validation/datetime-host-contract-cpp-rust-arm64-20261124-r1/`.
+- The leap-second normalization repro, Rust repair, and updated Rust test are
+  archived separately in
+  `docs/plan/evidence/runtime-backend-validation/datetime-host-second-range-cpp-rust-arm64-20261124-r2/`.
+- Chrono-only fractional/offset directive boundaries and their Rust rejection
+  are archived separately in
+  `docs/plan/evidence/runtime-backend-validation/datetime-host-format-extension-cpp-rust-arm64-20261124-r3/`.
+- Date-time formatting also had a cross-platform dialect mismatch. macOS
+  `strftime` emitted `%f` as `f`, `%.3f` as `.3f`, `%:z` as `:z`, and `%z` as
+  `+0800` for a `gmtime_r` calendar; Linux glibc emitted `%z` as `+0000` but
+  `%Z` as `GMT`, while Chrono uses UTC and emits `%Z` as `UTC`. C++ now expands
+  UTC timezone directives to canonical `+0000`, `+00:00`, `+00:00:00`, `+00`,
+  and `UTC` before calling `strftime`; Rust retains the equivalent Chrono UTC
+  directives. Both implementations reject fractional seconds, RFC3339 `%+`,
+  unsupported timezone modifiers, and incomplete directives before formatting.
+  Isolated ARM64 modules pass: C++ 214/214 assertions and Rust 1/1 test. A
+  Docker x86_64 correctness run both reproduces the glibc `%z`/`%Z` mismatch
+  and compiles/calls the production C++ formatter, which returns the canonical
+  UTC spellings; it is not performance evidence.
+  The exact probe output, source snapshots, test results, and hashes are in
+  `docs/plan/evidence/runtime-backend-validation/datetime-host-format-output-cpp-rust-arm64-20261124-r4/`.
+- A native macOS dialect probe found two directives that differed despite the
+  same UTC epoch input: libc `strftime` returned local-time-derived `-27000` for
+  `%s` and literal `P` for `%P`, while Chrono returned Unix second `0` and `am`.
+  The C++ host now expands `%s` from the input timestamp and `%P` from its UTC
+  hour before calling libc; the Rust host retains Chrono's matching semantics.
+  Both reject modifiers on these directives. The updated isolated C++ module
+  passed 240/240 assertions. A fresh rustc harness compiled the exact current
+  Rust host helper bodies against the locked Chrono artifact and passed seven
+  formatter assertions; the full Cargo unit target was not rebuilt because
+  Cargo target-cache usage exceeds the plan budget. Probe source and output,
+  production source snapshots, test results, and hashes are archived in
+  `docs/plan/evidence/runtime-backend-validation/datetime-host-format-libc-directives-cpp-rust-arm64-20261124-r5/`.
+- A focused C++/Rust contract review found one remaining parse mismatch: C++
+  rejects an empty input or empty format, while Rust Chrono treats an empty
+  format as an epoch parse. Rust now rejects both cases at the host boundary.
+  The same isolated module also verifies the shared `%E`/`%O` normalization and
+  unsupported-directive rejection contract. Native ARM64 C++ passed 291/291
+  assertions; a separate `rustc` harness compiled the exact production Rust
+  helpers against the existing locked Chrono artifact and passed 11/11
+  assertions. This is not a full Cargo unit run. The refreshed source snapshots,
+  exact helper harness runner, commands, results, and hashes are archived in
+  `docs/plan/evidence/runtime-backend-validation/datetime-host-directive-contract-cpp-rust-arm64-20261124-r6/`.
+- A final C++/Rust review found that C++ rejected plain `%z` while checking
+  only the first character after `%`; colon-modified timezone forms could reach
+  implementation-specific `std::get_time` parsing. C++ now scans past validated
+  modifiers before rejecting timezone fields, matching Rust's existing rule.
+  The new isolated preflight case passed 7/7 assertions and the existing host
+  contract case passed 291/291 on native ARM64. The guarded build-graph help
+  query loaded the test configuration without executing other cases. Source
+  snapshots, commands, results, and hashes are archived in
+  `docs/plan/evidence/runtime-backend-validation/datetime-host-parse-modifier-preflight-cpp-rust-arm64-20261124-r7/`.
 - This closes only the tested date-time host boundary; it does not establish
   complete date-time format-language parity, service/backend parity,
   performance, or full V1/GA acceptance.
+
+### V1 sixty-first verification cell: native VJBlog public feed JSON contract
+
+- The ordinary interpreter test already exercises the production public feed
+  route against a fixed Node-equivalent feed and metadata JSON contract. The
+  native backend previously checked only metadata and nullable SQL rows. A new
+  atomic Cranelift module reuses the same isolated database schema, rows,
+  requests, and expected JSON bytes as the interpreter feed test.
+- The native ARM64 integration module passed 1/1 with 78 unrelated cases
+  filtered. The existing interpreter test binary passed its matching exact
+  test 1/1 with 67 unrelated cases filtered. Each selected test ran in a
+  separate process with its own temporary package, SQLite file, cache path,
+  workspace source, and loopback port.
+- The exact commands, test source snapshot, route source snapshot, producer
+  identities, output, and hashes are archived in
+  `docs/plan/evidence/runtime-backend-validation/native-vjblog-feed-json-arm64-20261124-r1/`.
+- This verifies one public feed/metadata workload and adds one V1 verification
+  cell. It does not establish all VJBlog routes, C++ product parity, performance,
+  or full V1 completion.
+
+### Build cache budget status
+
+- The plan's initial 4 GiB combined Cargo target-cache budget is exceeded. After
+  the native feed acquisition, the stable Cranelift target directory measured
+  4,383,460 KiB and the interpreter directory 2,063,636 KiB. The Cranelift
+  directory was about 3.8 GiB before the acquisition. The caches remain intact
+  for reuse; further Cargo builds require safe cache retirement or an explicit
+  budget revision. This does not block source review or other non-build work.
 
 ### Test isolation correction: Rust filesystem temporary roots
 
@@ -2172,3 +2313,273 @@ or claim performance improvement.
   `docs/plan/evidence/runtime-backend-validation/rust-test-root-isolation-arm64-20261124-r1/`.
   This fixes test-fixture isolation only; it adds no V1 acceptance, GA point,
   production behavior claim, or performance result.
+
+### C++ HTTP coordinator allocation-failure cleanup
+
+- `ComponentHttpJobCoordinator::fail` is `noexcept`, but previously recorded
+  the first failure through allocating `std::string::assign` and allocating log
+  sanitization. An allocation failure while handling an HTTP submission
+  failure could therefore escape the `noexcept` boundary and terminate the
+  process before request and loop resources were released.
+- The C++ coordinator now stores its bounded failure reason in a fixed buffer,
+  sanitizes the log field on the stack, and isolates cleanup operations so an
+  exception in one cancellation/close step does not skip later cleanup. The
+  atomic native ARM64 regression module injected an allocation failure from
+  the request-admitted hook and passed 1/1 selected module with 9/9 assertions
+  (197 unrelated module cases skipped).
+- Evidence, exact source snapshots, command, and hashes are in
+  `docs/plan/evidence/runtime-backend-validation/cpp-http-coordinator-noexcept-cleanup-arm64-20261124-r1/`.
+- This is a C++ owning-boundary repair, not a Rust Cranelift semantic gap:
+  Rust's HTTP submission path returns a `Result` and releases the callback and
+  task on failure rather than executing this C++ `noexcept` coordinator path.
+  No Rust change is warranted. This scoped regression does not close V1, prove
+  C++/Rust backend parity, establish service parity, or make a performance
+  claim.
+
+### C++ database close-admission boundary
+
+- The component database owner rejects a second close after close admission
+  has begun and rejects a new synchronous query against a closing capability.
+  Rust enforces the same admission boundary through `DatabasePool::admit`:
+  close removes the capability and marks it closing, while already admitted
+  operations retain a lease that close waits to drain.
+- The isolated native ARM64 C++ module
+  `synchronous_query_is_rejected_after_close_admission` passed 46/46
+  assertions. It holds a pool lease, starts close, verifies that a new
+  synchronous query is rejected before effects, releases the lease, and
+  completes close. Exact source snapshots, command, result, and hashes are in
+  `docs/plan/evidence/runtime-backend-validation/cpp-database-close-admission-arm64-20261124-r1/`.
+- The separate isolated native ARM64 module
+  `duplicate_database_close_is_rejected` passed 38/38 assertions and proves a
+  second close cannot be submitted while the first close owns admission. Its
+  independent process evidence is in
+  `docs/plan/evidence/runtime-backend-validation/cpp-database-duplicate-close-arm64-20261124-r1/`.
+- This validates the C++ close/admission boundary against the Rust lifecycle
+  contract; it does not add a Rust backend test cell or establish complete
+  C++/Rust database parity, V1 completion, or performance.
+
+
+### C++/Rust UTC calendar-year boundary
+
+- Root cause: the documented date-time contract bounds calendar years to
+  `std::chrono::year` (-32767 through 32767), but C++ delegated `%Y` parsing to
+  `std::get_time`, which did not accept the signed extended-year syntax that
+  Chrono accepts. C library formatting also differed from Chrono for canonical
+  signed extended years.
+- C++ now parses a single `%Y` field explicitly, delegates its surrounding
+  fields to `std::get_time`, emits Chrono-compatible signed extended-year
+  output, and rejects years outside the shared range. Rust applies the same
+  range to parse and format results.
+- The isolated native ARM64 C++ module passed 324/324 assertions. A `rustc`
+  harness compiled the exact production Rust helper functions against the locked
+  Chrono artifact and passed 11/11 assertions. The full Cargo test target was
+  not rebuilt because its existing target cache exceeds the plan budget.
+- Evidence and source snapshots are archived in
+  `docs/plan/evidence/runtime-backend-validation/datetime-year-bound-cpp-rust-arm64-20261124-r1/`.
+  This closes only the tested calendar-year boundary; it adds no V1/GA point
+  and makes no complete datetime-parity or performance claim.
+
+
+### C++/Rust UTC Int64 timestamp error contract
+
+- A production-helper probe found two reachable mismatches. `Int64::MIN` and
+  `Int64::MAX` returned `UTC timestamp conversion failed` from C++ libc but
+  `UTC timestamp is outside the supported calendar range` from Rust Chrono.
+  With an out-of-range timestamp and invalid format, C++ reported the timestamp
+  error first while Rust reported the unsupported-format error first.
+- C++ now validates the format before converting the timestamp and checks the
+  supported calendar interval before libc. The Rust host already had the desired
+  behavior; explicit endpoint and error-precedence assertions now pin it in both
+  implementations.
+- The isolated native ARM64 C++ module passed 333/333 assertions; the exact
+  Rust production-helper harness passed 14/14. The full Cargo target was not
+  rebuilt because existing target-cache usage exceeds the plan budget.
+- Exact source snapshots and results are in
+  `docs/plan/evidence/runtime-backend-validation/datetime-int64-range-error-cpp-rust-arm64-20261124-r1/`.
+  This closes only the tested timestamp error contract, not full V1, GA, service
+  parity, or performance.
+
+
+### C++/Rust HTTP response validation and file side effects
+
+- Root cause: Rust `build_response` opened and optionally removed a file-backed
+  response before validating its status and headers. The C++ transport validates
+  the final status and response framing before opening or removing the file, so
+  an invalid Rust response could fail after an externally visible file deletion.
+- Rust now validates status and all headers before file access, reserves
+  `Content-Length` and `Transfer-Encoding` for the transport, and retains the
+  C++ exception for one valid `Content-Length` on an empty-body HEAD response.
+- Both transports now keep response-header validation in a pure owner module
+  that runs before file access. Rust normalizes malformed names, values, and
+  caller-owned framing fields to `InvalidInput` instead of leaking the lower-
+  level `http` parser's generic error kind. C++ preserves the rejected field
+  index for the existing diagnostic and returns its accepted HEAD length from
+  the same validator.
+- Added isolated regressions for rejected framing headers preserving the file
+  and for the 404 status/header/body fallback, plus a focused framing-contract
+  test. `rustfmt --check` and `git diff --check` passed. The enclosing Cargo
+  runtime regressions were not run because the existing target cache is 18 GiB,
+  above the plan's declared storage budget.
+- The extracted production validator's isolated Rust module passed 3/3 tests
+  when compiled directly with `rustc --test` against the existing locked `http`
+  artifact. This validates the header contract itself, not the enclosing Cargo
+  integration or file-removal path.
+- The C++ owner module's three atomic doctest cases passed in separate native
+  ARM64 processes with 17/17 assertions. The checked-in Zig test target
+  registration is present. The guarded ARM64 target
+  `test-doctest-http-response-headers` completed successfully and compiled the
+  production `http_transport.cpp` call site; its matching target cache grew
+  from 0.00 GiB to 1.41 GiB, below the 6 GiB hard limit.
+- Exact commands, outputs, frozen source inputs, and SHA-256 manifest are
+  archived in
+  `docs/plan/evidence/runtime-backend-validation/http-response-headers-cpp-rust-arm64-20261124-r1/`.
+- This fixes the Rust response boundary to match C++ ordering and framing
+  ownership; it does not establish full HTTP parity, V1 completion, GA
+  completion, or performance.
+
+
+### C++/Rust HTTP text decoding
+
+- Root cause: C++ decodes request text bodies and multipart text fields with
+  UTF-8 replacement semantics while retaining their original bytes separately.
+  Rust silently converted an invalid ordinary body to the empty string and
+  rejected invalid multipart text, so equivalent requests exposed different
+  VJ values and multipart outcomes.
+- Rust now strips only the UTF-8 BOM at the start of the complete field, then
+  calls the locked `encoding_rs 0.8.42` UTF-8 replacement decoder without
+  cross-encoding BOM sniffing. `encoding_rs` was already a locked transitive dependency of
+  `multer`; it is now declared directly and shared by ordinary request bodies
+  and multipart text fields. Raw `bodyBytes` and multipart `bytes` remain
+  unchanged. C++ now uses ICU's safe `U8_NEXT_OR_FFFD` replacement macro instead
+  of its handwritten validator/decoder. The isolated helper harness links no
+  ICU dynamic library; Linux CI and release build environments install
+  `libicu-dev` for the headers. The full product link has not been rerun.
+- The exact Rust production decoder wrapper passed its isolated ARM64 test 1/1.
+  Node `TextDecoder` generated expected bytes for 71,698 malformed, boundary,
+  and BOM inputs; the C++ ICU decoder and Rust `encoding_rs` decoder each matched
+  that independent table byte-for-byte. The actual multipart parser test passed 1/1
+  in a separate process using existing compiled dependency artifacts. No Cargo
+  build was run because the existing target cache exceeds the plan's storage
+  budget.
+- `rustfmt --check` and `git diff --check` passed. Both implementations now
+  use established Unicode libraries rather than sharing or porting the previous
+  C++ state machine. HTTP transport integration remains unverified; this does
+  not establish complete HTTP parity or V1 completion.
+- Evidence is in
+  `docs/plan/evidence/runtime-backend-validation/http-text-encoding-rs-arm64-20261124-r1/`.
+
+### C++/Rust HTTP request-body and header contract
+
+- The accepted HTTP design says multipart handlers consume `multipartParts` and
+  exact `bodyBytes`; `Request.body` is the text convenience view and is empty
+  for multipart entities. Rust already followed this rule. C++ incorrectly
+  decoded a second full copy of each binary multipart entity into `body`; its
+  request decoder now leaves that field empty while retaining all raw bytes and
+  decoded typed parts.
+- C++ rejects duplicate request `Content-Type` fields before parsing multipart.
+  Rust previously selected one `HeaderMap` value and could parse an ambiguous
+  request. Rust now counts the complete field set, publishes the same duplicate
+  error, and does not publish partial multipart fields. Media-type detection
+  now compares the exact essence before parameters, so `multipart/form-datax`
+  is not mistaken for `multipart/form-data`.
+- C++ maps HTTP field octets to Latin-1 scalars so every allowed octet remains
+  distinguishable in VJ Strings. Rust previously used `HeaderValue::to_str`,
+  which rejected allowed `obs-text` and could turn a request into a transport
+  error. Rust now maps request header values and multipart part Content-Type
+  metadata through the same octet-preserving conversion. RFC 9110 §5.5 says
+  recipients should treat `obs-text` as opaque; the one-to-one Latin-1 scalar
+  mapping preserves that information.
+- Independent ARM64 modules passed: C++ decoded-request contract 1/1 test and
+  14/14 assertions; Rust request-header selector 2/2 tests; Rust HTTP text and
+  metadata decoder 3/3 tests; Rust multipart parser 14/14 tests. C++ used
+  `./scripts/maintenance/vj_build.sh test-doctest-http-decoded-request` with
+  the stable target cache. Rust modules used direct `rustc --test` builds
+  against pre-existing locked `http`, `encoding_rs`, `bytes`, `futures_util`,
+  `mime`, `multer`, and `tokio` artifacts; no Cargo target rebuild was run.
+  `rustfmt --check` and `git diff --check` passed. Detailed producer identities,
+  frozen inputs, and receipts are in
+  [HTTP request contract evidence](evidence/runtime-backend-validation/http-request-contract-arm64-20261124-r1/).
+- This closes only these request conversion boundaries. It does not establish
+  live HTTP transport integration, full C++/Rust HTTP parity, V1 completion,
+  GA completion, or performance.
+
+### C++/Rust multipart resource limits
+
+- The Rust parser's reachable request contract bounds 512 parts, 256 files,
+  256 text fields, and each field/file payload at 10 MiB. C++ previously
+  bounded only the overall transport body, 1,000 parts, and per-part header
+  bytes. Thus the same body could be accepted by C++ and rejected by Rust;
+  limiting only total bytes also left C++ with a much larger per-request object
+  count.
+- Rust's `multer` parser also caps each part at 32 headers; C++ had no header
+  count bound, and its 64 KiB header-byte bound was missing in Rust. Both are
+  now explicit parser limits.
+- C++ now uses the Rust contract defaults, checks per-part and header-byte
+  bounds while framing views, and applies separate file/text-field/header
+  counters while decoding. Rust's 10 MiB per-part limit now lives at the
+  multipart parser owner and is passed from the HTTP listener there. Limits
+  reject the complete multipart result before publishing partial parts.
+- The isolated C++ ARM64 module passed 1/1 test and 13/13 assertions. It checks
+  contract defaults and independent part, file, field, header-count,
+  header-byte, and payload-size limits. The isolated Rust ARM64 parser module
+  passed 16/16 tests; it accepts exactly 512 parts, 256 files, 256 fields, 32
+  headers, and 64 KiB of part-header bytes, and rejects over-limit inputs.
+  `rustfmt --check` and `git diff --check` passed. Evidence and frozen source
+  inputs are in
+  [multipart limit contract evidence](evidence/runtime-backend-validation/http-multipart-limits-arm64-20261124-r1/).
+- This closes these parser resource bounds only. It does not establish live
+  transport integration, full request-body parity, V1 completion, GA
+  completion, or performance.
+
+### C++/Rust HTTP request-body hard limit
+
+- Rust accepted `maxRequestBodyBytes` only in `1..=67,108,864`; C++ accepted
+  zero and larger values through its host configuration and passed them to the
+  transport. This was a reachable acceptance and memory-boundary divergence.
+- The request-limit contract now has a small owner module per backend. C++
+  validates at the live `ComponentHttpValues::read_config` boundary and again
+  at the transport listener; Rust uses the same range at configuration
+  decoding and applies the hard cap at body accumulation. Both report the same
+  configuration-range error.
+- The isolated C++ ARM64 module passed 1/1 test and 6/6 assertions. The
+  isolated Rust ARM64 module passed 2/2 tests. The guarded ARM64 product build
+  also completed successfully, compiling the changed C++ transport path.
+  Evidence and frozen inputs are in
+  [request body limit evidence](evidence/runtime-backend-validation/http-request-body-limit-arm64-20261124-r1/).
+- This closes only the configured request-body limit boundary. It does not
+  establish live HTTP listener integration, full C++/Rust HTTP parity, V1
+  completion, GA completion, or performance.
+
+### C++/Rust HTTP/1 request framing admission
+
+- The request callback is the last shared application boundary before either
+  implementation reads the body or dispatches a VJ route. uWebSockets invokes
+  it after parsing headers but before applying its body-length parser. Its
+  header lookup returns the first matching value, so relying on that lookup
+  alone could let an ambiguous duplicate `Content-Length` determine the body
+  boundary.
+- Both backends now inspect the complete parsed header set before body
+  accumulation or route effects. They require exactly one non-empty `Host`,
+  accept at most one decimal `Content-Length`, accept only the single
+  `chunked` transfer coding supported by both transports, and reject
+  `Content-Length` combined with `Transfer-Encoding`. Rejections return 400
+  with connection close. Rejecting duplicate or comma-form lengths is an
+  explicit shared parser-subset policy; it prevents the C++ first-value parser
+  and Rust `HeaderMap` from assigning different body boundaries.
+- The isolated C++ module passed 2/2 test cases and 12/12 assertions. The
+  isolated Rust helper module passed 2/2 tests. A guarded native ARM64 product
+  build compiled the C++ transport admission call. After the final policy
+  tightening, the exact C++ helper and its two atomic cases were rebuilt and
+  passed directly; the Rust production helper source passed direct `rustc
+  --test` against the existing `http` artifact. No Cargo target rebuild was
+  run because its existing cache is above the active storage budget.
+- RFC 9112 requires one Host field, permits rejecting CL/TE ambiguity only
+  when the connection is closed, and identifies the ambiguity as a
+  request-smuggling risk. The gate checks Host presence, uniqueness, and
+  emptiness, but does not yet parse the full URI-authority grammar. This module
+  does not claim full HTTP/1 parser conformance or live socket-level rejection
+  evidence.
+- This closes the isolated framing-admission boundary only. It does not
+  establish Rust runtime integration by a Cargo build, live HTTP transport
+  behavior, full C++/Rust HTTP parity, V1 completion, GA completion, or
+  performance.
