@@ -36,12 +36,10 @@ pub fn addSteps(context: anytype) void {
     const run_test_buffer = context.frontend.run_test_buffer;
     const run_test_build = context.modules.run_test_build;
     const run_test_cache_opt = context.frontend.run_test_cache_opt;
-    const run_test_constraints = context.frontend.run_test_constraints;
     const run_test_db = context.modules.run_test_db;
     const run_test_db_spi_fixture = context.modules.run_test_db_spi_fixture;
     const run_test_debug = context.frontend.run_test_debug;
     const run_test_defer = context.frontend.run_test_defer;
-    const run_test_docgen = context.frontend.run_test_docgen;
     const run_test_error_suggest = context.frontend.run_test_error_suggest;
     const run_test_for_loop_enhancements = context.frontend.run_test_for_loop_enhancements;
     const run_test_for_loops = context.frontend.run_test_for_loops;
@@ -80,7 +78,6 @@ pub fn addSteps(context: anytype) void {
     const run_test_str_compress = context.frontend.run_test_str_compress;
     const run_test_symbol_table = context.frontend.run_test_symbol_table;
     const run_test_testing = context.modules.run_test_testing;
-    const run_test_type_alias_coverage = context.frontend.run_test_type_alias_coverage;
     const run_test_types = context.frontend.run_test_types;
     const run_test_use_statements = context.modules.run_test_use_statements;
     const run_test_vector = context.frontend.run_test_vector;
@@ -439,12 +436,10 @@ pub fn addSteps(context: anytype) void {
     test_semantic_step.dependOn(&semantic_result.semantic_analyzer_run.step);
     test_semantic_step.dependOn(&run_test_generics.step);
     test_semantic_step.dependOn(&run_test_generics_semantic.step);
-    test_semantic_step.dependOn(&run_test_constraints.step);
 
     const test_generics_step = b.step("test-generics", "Run generic type system tests");
     test_generics_step.dependOn(&run_test_generics.step);
     test_generics_step.dependOn(&run_test_generics_semantic.step);
-    test_generics_step.dependOn(&run_test_constraints.step);
     test_generics_step.dependOn(&run_test_monomorph.step);
     test_generics_step.dependOn(&run_test_generics_integration.step);
 
@@ -582,8 +577,6 @@ pub fn addSteps(context: anytype) void {
     const test_operators_step = b.step("test-operators", "Run operator coverage tests");
     test_operators_step.dependOn(&run_test_operators.step);
 
-    const test_type_alias_coverage_step = b.step("test-type-alias-coverage", "Run type alias extended coverage tests");
-    test_type_alias_coverage_step.dependOn(&run_test_type_alias_coverage.step);
 
     const testException_parsing_step = b.step("test-exception-parsing", "Run exception handling parsing tests");
     testException_parsing_step.dependOn(&run_testException_parsing.step);
@@ -604,9 +597,6 @@ pub fn addSteps(context: anytype) void {
     // const test_for_in_destructuring_step = b.step("test-for-in-destructuring",
     //         "Run for-in destructuring runtime tests");
     // test_for_in_destructuring_step.dependOn(&run_test_for_in_destructuring.step);
-
-    const test_docgen_step = b.step("test-docgen", "Run documentation generator tests");
-    test_docgen_step.dependOn(&run_test_docgen.step);
 
     const test_regex_step = b.step("test-regex", "Run regex library tests");
     test_regex_step.dependOn(&run_test_regex.step);

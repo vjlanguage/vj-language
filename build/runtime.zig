@@ -456,37 +456,6 @@ pub fn addSteps(context: *const Context) Result {
         break :blk b.fmt("{s}/llvm-libtool-darwin", .{directory});
     } else null;
     const host_tools: ?host_link.Toolchain = if (target.result.os.tag == .macos) host_link.resolve(b, sdk_root, host_archiver) else null;
-    const call_fact_recheck_test = b.addExecutable(.{
-        .name = "vj-call-fact-recheck-test",
-        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
-    });
-    configureRuntimeSanitizer(call_fact_recheck_test.root_module, use_asan, use_ubsan, use_tsan);
-    call_fact_recheck_test.root_module.link_libc = true;
-    call_fact_recheck_test.root_module.linkSystemLibrary("c++", .{});
-    call_fact_recheck_test.root_module.addIncludePath(b.path("include"));
-    call_fact_recheck_test.root_module.addCSourceFile(.{
-        .file = b.path("tests/semantic/test_type_checker.cpp"),
-        .flags = cpp_flags,
-    });
-    call_fact_recheck_test.root_module.addCSourceFile(.{
-        .file = b.path("src/vendor/yyjson/src/yyjson.c"),
-        .flags = c_flags,
-    });
-    compiler_core.linkThirdPartyCrypto(b, call_fact_recheck_test, target.result, cpp_flags, use_libsodium, .{
-        .skip_crypto_c = true,
-        .skip_project_crypto_cpp = true,
-        .skip_modern_uuid = true,
-        .skip_mbedtls = true,
-    });
-    compiler_core.linkInstalledVjCore(call_fact_recheck_test, vj_core);
-    const call_fact_recheck_executable = host_link.finish(b, call_fact_recheck_test, host_tools, host_sanitizers);
-    const run_call_fact_recheck = call_fact_recheck_executable.run(b);
-    run_call_fact_recheck.clearEnvironment();
-    run_call_fact_recheck.addArg("function_recheck_removes_only_owned_call_fact");
-    run_call_fact_recheck.has_side_effects = true;
-    const call_fact_recheck_step = b.step("test-checked-call-fact-recheck", "Verify isolated checked call fact removal on function recheck");
-    call_fact_recheck_step.dependOn(&run_call_fact_recheck.step);
-
     const prelude_test = b.addExecutable(.{
         .name = "vj-component-prelude-test",
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),

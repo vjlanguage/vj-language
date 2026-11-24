@@ -215,6 +215,8 @@ pub fn addSteps(context: *const Context) Result {
         "test_interface_parsing",
         "test_interface_parsing_simple",
         "test_module_parsing",
+        "test_minimal_bench",
+        "test_type_alias_coverage",
         "test_operators",
         "test_parser",
         "test_scope_resolution",
@@ -243,7 +245,11 @@ pub fn addSteps(context: *const Context) Result {
         if (std.mem.eql(u8, test_name, "test_ast_visualizer")) {
             parser_test.root_module.addCSourceFile(.{ .file = b.path("src/format/formatter.cpp"), .flags = context.base.cpp_flags });
         }
-        _ = addTestModule(context, parser_test, step_name, description);
+        const registered_step = addTestModule(context, parser_test, step_name, description);
+        if (std.mem.eql(u8, test_name, "test_type_alias_coverage")) {
+            b.step("test-type-alias-coverage", "Run type alias coverage doctest cases")
+                .dependOn(registered_step);
+        }
     }
 
     context.aggregate_test_step.dependOn(token_stream_run);

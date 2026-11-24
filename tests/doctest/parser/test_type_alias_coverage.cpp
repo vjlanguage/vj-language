@@ -4,6 +4,7 @@
  *        function types, nested generics, aliases with structs/enums, etc.
  */
 
+#include "doctest/doctest.h"
 #include <cstdio>
 #include "vj/ast.hpp"
 using enum ASTDeclType;
@@ -14,46 +15,9 @@ using enum ASTDeclType;
 #include "vj/ast.hpp"
 using enum ASTTypeExprKind;
 extern "C" {
-#include "../parser/llstar_test_helpers.h"
+#include "parser/llstar_test_helpers.h"
 }
 
-
-// ============================================================================
-// Test Utilities
-// ============================================================================
-
-static int tests_passed = 0;
-static int tests_failed = 0;
-
-#define TEST(name) [[maybe_unused]] static void test_##name(void)
-#define RUN_TEST(name) do { \
-    printf("  %-60s", #name "..."); \
-    test_##name(); \
-    printf("PASS\n"); \
-    tests_passed++; \
-} while (0)
-
-#define ASSERT(cond) do { \
-    if (!(cond)) { \
-        printf("FAIL\n"); \
-        printf("    Assertion failed: %s\n", #cond); \
-        printf("    at %s:%d\n", __FILE__, __LINE__); \
-        tests_failed++; \
-        return; \
-    } \
-} while (0)
-
-#define ASSERT_EQ(a, b) ASSERT((a) == (b))
-#define ASSERT_NE(a, b) ASSERT((a) != (b))
-
-#define ASSERT_STR_EQ(expected, actual, len) do { \
-    if (strncmp((expected), (actual), (len)) != 0) { \
-        printf("FAIL\n    Expected: %s, Actual: %.*s\n    at %s:%d\n", \
-               (expected), (int)(len), (actual), __FILE__, __LINE__); \
-        tests_failed++; \
-        return; \
-    } \
-} while (0)
 
 static ASTProgram* parse_source(const char* source, Arena* arena, bool* had_error) {
     return test_parse_program_llstar(source, arena, had_error);
@@ -63,23 +27,23 @@ static ASTProgram* parse_source(const char* source, Arena* arena, bool* had_erro
 // Pointer type aliases
 // ============================================================================
 
-TEST(alias_pointer_type) {
+TEST_CASE("type_alias_extended_alias_pointer_type") {
     Arena* arena = arena_create(static_cast<size_t>(1024) * 64);
     bool had_error;
     const char* source = "type IntPtr = *int;";
 
     ASTProgram const* prog = parse_source(source, arena, &had_error);
-    ASSERT(!had_error);
-    ASSERT_NE(prog, nullptr);
-    ASSERT_EQ(prog->decl_count, 1);
+    REQUIRE(!had_error);
+    REQUIRE((prog) != (nullptr));
+    REQUIRE((prog->decl_count) == (1));
 
     ASTDecl const* decl = prog->declarations[0];
-    ASSERT_EQ(decl->type, DECL_TYPE_ALIAS);
+    REQUIRE((decl->type) == (DECL_TYPE_ALIAS));
 
     ASTTypeAliasDecl const* alias = &decl->as.type_alias;
-    ASSERT_STR_EQ("IntPtr", alias->name, alias->name_length);
-    ASSERT_NE(alias->aliased_type, nullptr);
-    ASSERT_EQ(alias->aliased_type->kind, AST_TYPE_POINTER);
+    REQUIRE(strncmp("IntPtr", alias->name, alias->name_length) == 0);
+    REQUIRE((alias->aliased_type) != (nullptr));
+    REQUIRE((alias->aliased_type->kind) == (AST_TYPE_POINTER));
 
     arena_destroy(arena);
 }
@@ -88,7 +52,7 @@ TEST(alias_pointer_type) {
 // Type alias with struct and enum context
 // ============================================================================
 
-TEST(alias_after_enum) {
+TEST_CASE("type_alias_extended_alias_after_enum") {
     Arena* arena = arena_create(static_cast<size_t>(1024) * 64);
     bool had_error;
     const char* source =
@@ -96,22 +60,22 @@ TEST(alias_after_enum) {
         "type Shade = Color;";
 
     ASTProgram const* prog = parse_source(source, arena, &had_error);
-    ASSERT(!had_error);
-    ASSERT_NE(prog, nullptr);
-    ASSERT_EQ(prog->decl_count, 2);
+    REQUIRE(!had_error);
+    REQUIRE((prog) != (nullptr));
+    REQUIRE((prog->decl_count) == (2));
 
-    ASSERT_EQ(prog->declarations[0]->type, DECL_ENUM);
-    ASSERT_EQ(prog->declarations[1]->type, DECL_TYPE_ALIAS);
+    REQUIRE((prog->declarations[0]->type) == (DECL_ENUM));
+    REQUIRE((prog->declarations[1]->type) == (DECL_TYPE_ALIAS));
 
     ASTTypeAliasDecl const* alias = &prog->declarations[1]->as.type_alias;
-    ASSERT_STR_EQ("Shade", alias->name, alias->name_length);
-    ASSERT_EQ(alias->aliased_type->kind, AST_TYPE_NAMED);
-    ASSERT_STR_EQ("Color", alias->aliased_type->as.named.name, alias->aliased_type->as.named.length);
+    REQUIRE(strncmp("Shade", alias->name, alias->name_length) == 0);
+    REQUIRE((alias->aliased_type->kind) == (AST_TYPE_NAMED));
+    REQUIRE(strncmp("Color", alias->aliased_type->as.named.name, alias->aliased_type->as.named.length) == 0);
 
     arena_destroy(arena);
 }
 
-TEST(alias_in_function_context) {
+TEST_CASE("type_alias_extended_alias_in_function_context") {
     Arena* arena = arena_create(static_cast<size_t>(1024) * 64);
     bool had_error;
     const char* source =
@@ -119,12 +83,12 @@ TEST(alias_in_function_context) {
         "func getID() -> ID { return 42; }";
 
     ASTProgram const* prog = parse_source(source, arena, &had_error);
-    ASSERT(!had_error);
-    ASSERT_NE(prog, nullptr);
-    ASSERT_EQ(prog->decl_count, 2);
+    REQUIRE(!had_error);
+    REQUIRE((prog) != (nullptr));
+    REQUIRE((prog->decl_count) == (2));
 
-    ASSERT_EQ(prog->declarations[0]->type, DECL_TYPE_ALIAS);
-    ASSERT_EQ(prog->declarations[1]->type, DECL_FUNCTION);
+    REQUIRE((prog->declarations[0]->type) == (DECL_TYPE_ALIAS));
+    REQUIRE((prog->declarations[1]->type) == (DECL_FUNCTION));
 
     arena_destroy(arena);
 }
@@ -133,40 +97,40 @@ TEST(alias_in_function_context) {
 // Multiple generic type params with various aliased types
 // ============================================================================
 
-TEST(alias_generic_with_nullable_array) {
+TEST_CASE("type_alias_extended_alias_generic_with_nullable_array") {
     Arena* arena = arena_create(static_cast<size_t>(1024) * 64);
     bool had_error;
     const char* source = "type MaybeList<T> = [T]?;";
 
     ASTProgram const* prog = parse_source(source, arena, &had_error);
-    ASSERT(!had_error);
-    ASSERT_NE(prog, nullptr);
-    ASSERT_EQ(prog->decl_count, 1);
+    REQUIRE(!had_error);
+    REQUIRE((prog) != (nullptr));
+    REQUIRE((prog->decl_count) == (1));
 
     ASTDecl const* decl = prog->declarations[0];
-    ASSERT_EQ(decl->type, DECL_TYPE_ALIAS);
+    REQUIRE((decl->type) == (DECL_TYPE_ALIAS));
 
     ASTTypeAliasDecl const* alias = &decl->as.type_alias;
-    ASSERT_STR_EQ("MaybeList", alias->name, alias->name_length);
-    ASSERT_EQ(alias->type_param_count, 1);
-    ASSERT_NE(alias->aliased_type, nullptr);
+    REQUIRE(strncmp("MaybeList", alias->name, alias->name_length) == 0);
+    REQUIRE((alias->type_param_count) == (1));
+    REQUIRE((alias->aliased_type) != (nullptr));
     // Should be nullable of array
-    ASSERT_EQ(alias->aliased_type->kind, AST_TYPE_NULLABLE);
+    REQUIRE((alias->aliased_type->kind) == (AST_TYPE_NULLABLE));
 
     arena_destroy(arena);
 }
 
-TEST(alias_no_type_params) {
+TEST_CASE("type_alias_extended_alias_no_type_params") {
     Arena* arena = arena_create(static_cast<size_t>(1024) * 64);
     bool had_error;
     const char* source = "type Byte = int;";
 
     ASTProgram const* prog = parse_source(source, arena, &had_error);
-    ASSERT(!had_error);
-    ASSERT_NE(prog, nullptr);
+    REQUIRE(!had_error);
+    REQUIRE((prog) != (nullptr));
 
     ASTTypeAliasDecl const* alias = &prog->declarations[0]->as.type_alias;
-    ASSERT_EQ(alias->type_param_count, 0);
+    REQUIRE((alias->type_param_count) == (0));
 
     arena_destroy(arena);
 }
@@ -175,33 +139,33 @@ TEST(alias_no_type_params) {
 // Alias naming edge cases
 // ============================================================================
 
-TEST(alias_single_char_name) {
+TEST_CASE("type_alias_extended_alias_single_char_name") {
     Arena* arena = arena_create(static_cast<size_t>(1024) * 64);
     bool had_error;
     const char* source = "type I = int;";
 
     ASTProgram const* prog = parse_source(source, arena, &had_error);
-    ASSERT(!had_error);
-    ASSERT_NE(prog, nullptr);
+    REQUIRE(!had_error);
+    REQUIRE((prog) != (nullptr));
 
     ASTTypeAliasDecl const* alias = &prog->declarations[0]->as.type_alias;
-    ASSERT_EQ(alias->name_length, 1);
-    ASSERT_STR_EQ("I", alias->name, alias->name_length);
+    REQUIRE((alias->name_length) == (1));
+    REQUIRE(strncmp("I", alias->name, alias->name_length) == 0);
 
     arena_destroy(arena);
 }
 
-TEST(alias_long_name) {
+TEST_CASE("type_alias_extended_alias_long_name") {
     Arena* arena = arena_create(static_cast<size_t>(1024) * 64);
     bool had_error;
     const char* source = "type VeryLongTypeAliasNameThatIsStillValid = int;";
 
     ASTProgram const* prog = parse_source(source, arena, &had_error);
-    ASSERT(!had_error);
-    ASSERT_NE(prog, nullptr);
+    REQUIRE(!had_error);
+    REQUIRE((prog) != (nullptr));
 
     ASTTypeAliasDecl const* alias = &prog->declarations[0]->as.type_alias;
-    ASSERT_STR_EQ("VeryLongTypeAliasNameThatIsStillValid", alias->name, alias->name_length);
+    REQUIRE(strncmp("VeryLongTypeAliasNameThatIsStillValid", alias->name, alias->name_length) == 0);
 
     arena_destroy(arena);
 }
@@ -210,51 +174,51 @@ TEST(alias_long_name) {
 // Alias to primitive types
 // ============================================================================
 
-TEST(alias_to_float) {
+TEST_CASE("type_alias_extended_alias_to_float") {
     Arena* arena = arena_create(static_cast<size_t>(1024) * 64);
     bool had_error;
     const char* source = "type Real = float;";
 
     ASTProgram const* prog = parse_source(source, arena, &had_error);
-    ASSERT(!had_error);
-    ASSERT_NE(prog, nullptr);
+    REQUIRE(!had_error);
+    REQUIRE((prog) != (nullptr));
 
     ASTTypeAliasDecl const* alias = &prog->declarations[0]->as.type_alias;
-    ASSERT_STR_EQ("Real", alias->name, alias->name_length);
-    ASSERT_EQ(alias->aliased_type->kind, AST_TYPE_NAMED);
-    ASSERT_STR_EQ("float", alias->aliased_type->as.named.name, alias->aliased_type->as.named.length);
+    REQUIRE(strncmp("Real", alias->name, alias->name_length) == 0);
+    REQUIRE((alias->aliased_type->kind) == (AST_TYPE_NAMED));
+    REQUIRE(strncmp("float", alias->aliased_type->as.named.name, alias->aliased_type->as.named.length) == 0);
 
     arena_destroy(arena);
 }
 
-TEST(alias_to_bool) {
+TEST_CASE("type_alias_extended_alias_to_bool") {
     Arena* arena = arena_create(static_cast<size_t>(1024) * 64);
     bool had_error;
     const char* source = "type Flag = bool;";
 
     ASTProgram const* prog = parse_source(source, arena, &had_error);
-    ASSERT(!had_error);
-    ASSERT_NE(prog, nullptr);
+    REQUIRE(!had_error);
+    REQUIRE((prog) != (nullptr));
 
     ASTTypeAliasDecl const* alias = &prog->declarations[0]->as.type_alias;
-    ASSERT_STR_EQ("Flag", alias->name, alias->name_length);
-    ASSERT_EQ(alias->aliased_type->kind, AST_TYPE_NAMED);
+    REQUIRE(strncmp("Flag", alias->name, alias->name_length) == 0);
+    REQUIRE((alias->aliased_type->kind) == (AST_TYPE_NAMED));
 
     arena_destroy(arena);
 }
 
-TEST(alias_to_string) {
+TEST_CASE("type_alias_extended_alias_to_string") {
     Arena* arena = arena_create(static_cast<size_t>(1024) * 64);
     bool had_error;
     const char* source = "type Name = string;";
 
     ASTProgram const* prog = parse_source(source, arena, &had_error);
-    ASSERT(!had_error);
-    ASSERT_NE(prog, nullptr);
+    REQUIRE(!had_error);
+    REQUIRE((prog) != (nullptr));
 
     ASTTypeAliasDecl const* alias = &prog->declarations[0]->as.type_alias;
-    ASSERT_STR_EQ("Name", alias->name, alias->name_length);
-    ASSERT_EQ(alias->aliased_type->kind, AST_TYPE_NAMED);
+    REQUIRE(strncmp("Name", alias->name, alias->name_length) == 0);
+    REQUIRE((alias->aliased_type->kind) == (AST_TYPE_NAMED));
 
     arena_destroy(arena);
 }
@@ -263,7 +227,7 @@ TEST(alias_to_string) {
 // Multiple aliases in sequence
 // ============================================================================
 
-TEST(five_aliases_in_sequence) {
+TEST_CASE("type_alias_extended_five_aliases_in_sequence") {
     Arena* arena = arena_create(static_cast<size_t>(1024) * 64);
     bool had_error;
     const char* source =
@@ -274,18 +238,18 @@ TEST(five_aliases_in_sequence) {
         "type E = A;";
 
     ASTProgram const* prog = parse_source(source, arena, &had_error);
-    ASSERT(!had_error);
-    ASSERT_NE(prog, nullptr);
-    ASSERT_EQ(prog->decl_count, 5);
+    REQUIRE(!had_error);
+    REQUIRE((prog) != (nullptr));
+    REQUIRE((prog->decl_count) == (5));
 
     for (int i = 0; i < 5; i++) {
-        ASSERT_EQ(prog->declarations[i]->type, DECL_TYPE_ALIAS);
+        REQUIRE((prog->declarations[i]->type) == (DECL_TYPE_ALIAS));
     }
 
     // Last one chains to first
     ASTTypeAliasDecl const* last = &prog->declarations[4]->as.type_alias;
-    ASSERT_STR_EQ("E", last->name, last->name_length);
-    ASSERT_STR_EQ("A", last->aliased_type->as.named.name, last->aliased_type->as.named.length);
+    REQUIRE(strncmp("E", last->name, last->name_length) == 0);
+    REQUIRE(strncmp("A", last->aliased_type->as.named.name, last->aliased_type->as.named.length) == 0);
 
     arena_destroy(arena);
 }
@@ -293,24 +257,3 @@ TEST(five_aliases_in_sequence) {
 // ============================================================================
 // Main
 // ============================================================================
-
-int main(void) {
-    printf("\n=== Type Alias Extended Coverage Tests ===\n\n");
-
-    RUN_TEST(alias_pointer_type);
-    RUN_TEST(alias_after_enum);
-    RUN_TEST(alias_in_function_context);
-    RUN_TEST(alias_generic_with_nullable_array);
-    RUN_TEST(alias_no_type_params);
-    RUN_TEST(alias_single_char_name);
-    RUN_TEST(alias_long_name);
-    RUN_TEST(alias_to_float);
-    RUN_TEST(alias_to_bool);
-    RUN_TEST(alias_to_string);
-    RUN_TEST(five_aliases_in_sequence);
-
-    printf("\n=== Type Alias Extended Tests Complete ===\n");
-    printf("Results: %d passed, %d failed\n", tests_passed, tests_failed);
-    return tests_failed > 0 ? 1 : 0;
-}
-#include "vj/ast.hpp"

@@ -2904,6 +2904,120 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     const type_system_run = addModule(b, all, type_system, "test-doctest-type-system", "Run type system doctest cases");
     b.step("test-type", "Run type system doctest cases").dependOn(type_system_run);
 
+    const type_compat = b.addExecutable(.{
+        .name = "test_doctest_type_compat",
+        .root_module = b.createModule(.{
+            .target = base.target,
+            .optimize = base.optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    addIsolatedRunner(b, type_compat, base.cpp_flags);
+    type_compat.root_module.addIncludePath(b.path("include"));
+    type_compat.root_module.addCSourceFiles(.{
+        .files = &.{
+            "tests/doctest/semantic/type_compat_test.cpp",
+            "src/semantic/type_compat.cpp",
+            "src/semantic/type_compat_interop.cpp",
+            "src/semantic/type.cpp",
+            "src/semantic/type_impl_interop.cpp",
+        },
+        .flags = base.cpp_flags,
+    });
+    compiler_core.addCompilerCoreArenaOnly(b, type_compat, base.cpp_flags);
+    const type_compat_run = addModule(b, all, type_compat, "test-doctest-type-compat", "Run type compatibility doctest cases");
+    b.step("test-type-compat", "Run type compatibility doctest cases").dependOn(type_compat_run);
+
+    const type_checker = b.addExecutable(.{
+        .name = "test_doctest_type_checker",
+        .root_module = b.createModule(.{
+            .target = base.target,
+            .optimize = base.optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    addIsolatedRunner(b, type_checker, base.cpp_flags);
+    type_checker.root_module.addCMacro("VJ_CPP_PRODUCT_EXECUTION", "1");
+    type_checker.root_module.addIncludePath(b.path("include"));
+    type_checker.root_module.addIncludePath(b.path("src"));
+    type_checker.root_module.addIncludePath(b.path("tests"));
+    type_checker.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/semantic/type_checker_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    compiler_core.addCompilerCoreSemantic(b, type_checker, base.c_flags, base.cpp_flags, false);
+    compiler_core.addCompilerCoreLexer(b, type_checker, base.c_flags, base.cpp_flags);
+    compiler_core.addCompilerCoreParseSupport(b, type_checker, base.cpp_flags, true, true, true, true, true);
+    compiler_core.addCompilerCoreParser(b, type_checker, base.c_flags, base.cpp_flags, true, true);
+    compiler_core.addCompilerCoreLlstarGrammar(b, type_checker, base.cpp_flags, true, true);
+    compiler_core.addCompilerCoreModule(b, type_checker, base.cpp_flags);
+    compiler_core.addCompilerCoreUtils(b, type_checker, base.c_flags, base.cpp_flags, true, true, true);
+    type_checker.root_module.addCSourceFile(.{ .file = b.path("src/vendor/yyjson/src/yyjson.c"), .flags = base.c_flags });
+    compiler_core.linkThirdPartyCrypto(b, type_checker, base.target.result, base.cpp_flags, base.use_libsodium, .{});
+    const type_checker_run = addModule(b, all, type_checker, "test-doctest-type-checker", "Run type checker doctest cases");
+    b.step("test-type-checker", "Run type checker doctest cases").dependOn(type_checker_run);
+    const call_fact_recheck = b.addRunArtifact(type_checker);
+    call_fact_recheck.addArg("--test-case=type_checker_function_recheck_removes_only_owned_call_fact");
+    b.step("test-checked-call-fact-recheck", "Verify isolated checked call fact removal on function recheck")
+        .dependOn(&call_fact_recheck.step);
+
+    const docgen = b.addExecutable(.{
+        .name = "test_doctest_docgen",
+        .root_module = b.createModule(.{
+            .target = base.target,
+            .optimize = base.optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    addIsolatedRunner(b, docgen, base.cpp_flags);
+    docgen.root_module.addIncludePath(b.path("include"));
+    docgen.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/docgen/docgen_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    compiler_core.addCompilerCoreArenaOnly(b, docgen, base.cpp_flags);
+    compiler_core.addCompilerCoreLexer(b, docgen, base.c_flags, base.cpp_flags);
+    compiler_core.addCompilerCoreParseSupport(b, docgen, base.cpp_flags, true, true, true, true, true);
+    compiler_core.addCompilerCoreParser(b, docgen, base.c_flags, base.cpp_flags, true, true);
+    compiler_core.addCompilerCoreLlstarGrammar(b, docgen, base.cpp_flags, true, true);
+    compiler_core.addCompilerCorePlatform(b, docgen, base.cpp_flags);
+    compiler_core.addCompilerCoreDocgen(b, docgen, base.cpp_flags, false);
+    const docgen_run = addModule(b, all, docgen, "test-doctest-docgen", "Run docgen doctest cases");
+    b.step("test-docgen", "Run documentation generator doctest cases").dependOn(docgen_run);
+
+    const generic_constraints = b.addExecutable(.{
+        .name = "test_doctest_generic_constraints",
+        .root_module = b.createModule(.{
+            .target = base.target,
+            .optimize = base.optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    addIsolatedRunner(b, generic_constraints, base.cpp_flags);
+    generic_constraints.root_module.addIncludePath(b.path("include"));
+    generic_constraints.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/generics/type_constraints_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    generic_constraints.root_module.addCSourceFiles(.{ .files = &.{
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+    }, .flags = base.cpp_flags });
+    compiler_core.addCompilerCoreArenaOnly(b, generic_constraints, base.cpp_flags);
+    const generic_constraints_run = addModule(
+        b,
+        all,
+        generic_constraints,
+        "test-doctest-generic-constraints",
+        "Run generic constraint doctest cases",
+    );
+    b.step("test-generics-constraints", "Run generic constraint doctest cases")
+        .dependOn(generic_constraints_run);
+
     const impl_interface = b.addExecutable(.{
         .name = "test_doctest_impl_interface",
         .root_module = b.createModule(.{
@@ -4197,7 +4311,6 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
         native_pipeline.root_module.addCMacro("VJ_HAS_LLVM", "1");
     }
 
-
     const linker_diagnostics = b.addExecutable(.{
         .name = "test_doctest_codegen_linker_diagnostics",
         .root_module = b.createModule(.{
@@ -4487,5 +4600,4 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
         "test-doctest-codegen-bc-peephole",
         "Run bytecode peephole doctest cases",
     );
-
 }

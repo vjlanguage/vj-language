@@ -32,7 +32,7 @@ tests/debug/sqlite_fcntl_observer_fixture.cpp	legacy	no	no	support source; assig
 tests/debug/sqlite_file_lifecycle_observer_fixture.cpp	legacy	no	no	support source; assign to owning module
 tests/debug/sqlite_syscall_observer_fixture.cpp	legacy	no	no	support source; assign to owning module
 tests/debug/test_diagnostics_abi.cpp	legacy	no	no	candidate handwritten test suite
-tests/docgen/test_docgen.cpp	legacy	no	no	candidate handwritten test suite
+tests/doctest/docgen/docgen_test.cpp	doctest	no	no	19 isolated doctest cases migrated from the handwritten documentation generator suite; test-doctest-docgen and test-docgen
 tests/doctest/codegen/backend_test.cpp	doctest	no	no	44 isolated doctest cases; all 164 original assertion sites retained; test-doctest-codegen-backend; all 44 modules passed on aarch64-macos Debug
 tests/doctest/codegen/bc_peephole_test.cpp	doctest	no	no	19 isolated doctest cases; all 51 original assertion sites retained; test-doctest-codegen-bc-peephole; all 19 modules passed on aarch64-macos Debug
 tests/doctest/codegen/bytecode_runtime_test.cpp	doctest	no	no	1 doctest case; all 7 original checks retained; cannot register against current source tree because bytecode deserialization pulls the metadata/type/module registry and legacy VM implementation closure is absent
@@ -342,17 +342,13 @@ tests/fuzz/fuzz_l5_libfuzzer.cpp	legacy	no	no	fuzz harness; classify as suite or
 tests/fuzz/fuzz_parser.cpp	legacy	no	no	fuzz harness; classify as suite or tool
 tests/fuzz/l5_lsan_smoke.cpp	legacy	no	no	fuzz harness; classify as suite or tool
 tests/fuzz/test_fuzz_lexer.cpp	legacy	no	no	fuzz harness; classify as suite or tool
-tests/generics/test_constraints.cpp	legacy	no	no	candidate handwritten test suite
+tests/doctest/generics/type_constraints_test.cpp	doctest	no	no	8 fixture-isolated doctest cases with all 17 assert checks preserved; test-doctest-generic-constraints and test-generics-constraints
 tests/integration/integration.cpp	legacy	no	no	test support implementation; retain under its owning suite and do not register as a standalone doctest module
 tests/integration/test_generics_integration.cpp	legacy	no	no	candidate handwritten test suite
 tests/integration/test_w15_backend_run_batch.cpp	legacy	no	no	candidate handwritten test suite
 tests/integration/test_w15_midend_integration.cpp	legacy	no	no	candidate handwritten test suite
 tests/ir/test_cpp_checked_type_graph.cpp	legacy	no	no	candidate handwritten test suite
-tests/misc/test_for_debug.cpp	legacy	no	no	candidate handwritten test suite
-tests/misc/test_generic_interface_debug.cpp	legacy	no	no	candidate handwritten test suite
-tests/misc/test_interp_lexer.cpp	legacy	no	no	candidate handwritten test suite
-tests/misc/test_minimal_bench.cpp	legacy	no	no	candidate handwritten test suite
-tests/misc/test_progressive_func.cpp	legacy	no	no	candidate handwritten test suite
+tests/doctest/parser/test_minimal_bench.cpp	doctest	no	no	one doctest case retains five isolated parse iterations with explicit success checks; registered by the parser doctest builder
 tests/module/test_module.cpp	legacy	no	no	candidate handwritten test suite
 tests/doctest/module/module_coverage_test.cpp	doctest	no	no	17 module declaration, import/export, and module API cases; test-doctest-module-coverage; isolated runner; 17/17 passed aarch64-macos Debug
 tests/module/test_module_edge_cases.cpp	legacy	no	no	candidate handwritten test suite
@@ -376,8 +372,8 @@ tests/doctest/semantic/lambda_semantic_test.cpp	doctest	no	no	48 isolated doctes
 tests/doctest/semantic/lambda_type_system_test.cpp	doctest	no	no	11 lambda type system cases; test-doctest-lambda-type-system; isolated runner; 11/11 passed aarch64-macos Debug
 tests/semantic/test_semantic_analyzer.cpp	legacy	no	no	candidate handwritten test suite
 tests/doctest/semantic/type_test.cpp	doctest	no	no	63 isolated doctest cases migrated from the handwritten type system suite; test-doctest-type-system
-tests/semantic/test_type_checker.cpp	legacy	no	no	candidate handwritten test suite
-tests/semantic/test_type_compat.cpp	legacy	no	no	candidate handwritten test suite
+tests/doctest/semantic/type_checker_test.cpp	doctest	no	no	46 isolated doctest cases with 106 preserved assertion sites, including four former bool-return checks; test-doctest-type-checker; dedicated function recheck case retains test-checked-call-fact-recheck
+tests/doctest/semantic/type_compat_test.cpp	doctest	no	no	55 isolated doctest cases migrated from the handwritten type compatibility suite; test-doctest-type-compat
 tests/doctest/security/crypto_vectors_test.cpp	doctest	no	no	84 cryptographic cases; test-doctest-crypto; isolated runner; passed aarch64-macos Debug
 tests/stdlib/test_db.cpp	legacy	no	no	candidate handwritten test suite
 tests/stdlib/test_db_spi_fixture.cpp	legacy	no	no	support source; assign to owning module
@@ -387,7 +383,7 @@ tests/stdlib/test_stdlib.cpp	legacy	no	no	candidate handwritten test suite
 tests/stdlib/vm_stubs.cpp	legacy	no	no	support source; assign to owning module
 tests/test_fixture_inst.cpp	legacy	no	no	support source; assign to owning module
 tests/doctest/semantic/type_alias_parsing_test.cpp	doctest	no	no	14 type alias parser cases; test-doctest-type-alias; isolated runner; 14/14 passed aarch64-macos Debug
-tests/type_alias/test_type_alias_coverage.cpp	legacy	no	no	candidate handwritten test suite
+tests/doctest/parser/test_type_alias_coverage.cpp	doctest	no	no	11 doctest cases with all 57 legacy assertion sites preserved; parser doctest builder registers test-doctest-parser-type-alias-coverage and preserves test-type-alias-coverage
 tests/unit/checked_function_path_identity_probe.cpp	legacy	no	no	support source; assign to owning module
 tests/unit/runtime/test_startup_trace_clock.cpp	legacy	no	no	candidate handwritten test suite
 tests/unit/shared_env_loader_probe.cpp	legacy	no	no	support source; assign to owning module

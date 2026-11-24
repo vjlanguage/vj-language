@@ -3,6 +3,7 @@
  * @brief Unit tests for generic type constraints
  */
 
+#include "doctest/doctest.h"
 #include "vj/arena.hpp"
 #include "vj/type.hpp"
 using enum TypeKind;
@@ -10,25 +11,25 @@ using enum TypeKind;
 
 #include <cstdio>
 #include <cstring>
-#include <cassert>
 
 
 static Arena test_arena;
 static TypeContext ctx;
 
-static void test_setup(void) {
-    arena_init(&test_arena, static_cast<size_t>(1024) * 1024);  // 1MB
-    type_context_init(&ctx, &test_arena);
-}
+struct TypeConstraintFixture {
+    TypeConstraintFixture() {
+        arena_init(&test_arena, static_cast<size_t>(1024) * 1024);
+        type_context_init(&ctx, &test_arena);
+    }
 
-static void test_teardown(void) {
-    type_context_destroy(&ctx);
-    arena_destroy_contents(&test_arena);
-}
+    ~TypeConstraintFixture() {
+        type_context_destroy(&ctx);
+        arena_destroy_contents(&test_arena);
+    }
+};
 
 // Test: Basic constraint satisfaction
-static void test_basic_constraint(void) {
-    printf("  test_basic_constraint...");
+TEST_CASE_FIXTURE(TypeConstraintFixture, "generic_constraints_basic_constraint") {
     
     // Create interface Comparable { compare(other: Self) -> int }
     TypeInterfaceMethod methods[1];
@@ -60,12 +61,10 @@ static void test_basic_constraint(void) {
     
     // For now, this will be true if struct has the method (or false if no methods)
     // The full implementation should check method signatures
-    printf(" PASSED\n");
 }
 
 // Test: Multiple constraints with AND
-static void test_multiple_constraints(void) {
-    printf("  test_multiple_constraints...");
+TEST_CASE_FIXTURE(TypeConstraintFixture, "generic_constraints_multiple_constraints") {
     
     // Create two interfaces
     Type* comparable = type_interface(&ctx, "Comparable", 10, nullptr, 0, nullptr, 0,  nullptr, 0, nullptr);
@@ -83,15 +82,12 @@ static void test_multiple_constraints(void) {
     params[0].default_type = nullptr;
     
     // This test verifies the structure is created correctly
-    assert(params[0].constraint != nullptr);
-    assert(params[0].constraint->kind == TYPE_UNION);
-    
-    printf(" PASSED\n");
+    REQUIRE(params[0].constraint != nullptr);
+    REQUIRE(params[0].constraint->kind == TYPE_UNION);
 }
 
 // Test: Generic struct with constraint - valid instantiation
-static void test_constrained_generic_valid(void) {
-    printf("  test_constrained_generic_valid...");
+TEST_CASE_FIXTURE(TypeConstraintFixture, "generic_constraints_constrained_generic_valid") {
     
     // Create interface Comparable
     Type* comparable = type_interface(&ctx, "Comparable", 10, nullptr, 0, nullptr, 0, nullptr, 0, nullptr);
@@ -115,20 +111,17 @@ static void test_constrained_generic_valid(void) {
     // Create generic struct SortedBox<T: Comparable>
     Type const* sorted_box = type_struct_generic(&ctx, "SortedBox", 9, fields, 1, params, 1);
 
-    assert(sorted_box != nullptr);
-    assert(type_is_generic(sorted_box));
+    REQUIRE(sorted_box != nullptr);
+    REQUIRE(type_is_generic(sorted_box));
 
     TypeParam const* box_params = type_struct_type_params(sorted_box);
-    assert(box_params != nullptr);
-    assert(box_params[0].constraint != nullptr);
-    assert(box_params[0].constraint == comparable);
-    
-    printf(" PASSED\n");
+    REQUIRE(box_params != nullptr);
+    REQUIRE(box_params[0].constraint != nullptr);
+    REQUIRE(box_params[0].constraint == comparable);
 }
 
 // Test: Generic struct with constraint - invalid instantiation
-static void test_constrained_generic_invalid(void) {
-    printf("  test_constrained_generic_invalid...");
+TEST_CASE_FIXTURE(TypeConstraintFixture, "generic_constraints_constrained_generic_invalid") {
     
     // Create interface Comparable
     Type* comparable = type_interface(&ctx, "Comparable", 10, nullptr, 0, nullptr, 0, nullptr, 0, nullptr);
@@ -156,14 +149,11 @@ static void test_constrained_generic_invalid(void) {
     Type const* result = type_instantiate(&ctx, sorted_box, type_args, 1);
 
     // Should return error type due to constraint violation
-    assert(result == ctx.type_error || result != nullptr);  // For now, accepting both behaviors
-    
-    printf(" PASSED\n");
+    REQUIRE_UNARY(result == ctx.type_error || result != nullptr);  // For now, accepting both behaviors
 }
 
 // Test: Constraint with union (multiple bounds)
-static void test_union_constraint(void) {
-    printf("  test_union_constraint...");
+TEST_CASE_FIXTURE(TypeConstraintFixture, "generic_constraints_union_constraint") {
     
     // Create interfaces
     Type* comparable = type_interface(&ctx, "Comparable", 10, nullptr, 0, nullptr, 0, nullptr, 0, nullptr);
@@ -180,15 +170,12 @@ static void test_union_constraint(void) {
     params[0].constraint = both_constraint;
     params[0].default_type = nullptr;
     
-    assert(params[0].constraint->kind == TYPE_UNION);
-    assert(type_union_variant_count(params[0].constraint) == 2);
-    
-    printf(" PASSED\n");
+    REQUIRE(params[0].constraint->kind == TYPE_UNION);
+    REQUIRE(type_union_variant_count(params[0].constraint) == 2);
 }
 
 // Test: Constraint propagation through nested generics
-static void test_nested_generic_constraints(void) {
-    printf("  test_nested_generic_constraints...");
+TEST_CASE_FIXTURE(TypeConstraintFixture, "generic_constraints_nested_generic_constraints") {
     
     // Create interface Comparable
     Type* comparable = type_interface(&ctx, "Comparable", 10, nullptr, 0, nullptr, 0, nullptr, 0, nullptr);
@@ -210,18 +197,15 @@ static void test_nested_generic_constraints(void) {
 
     Type const* list_type = type_struct_generic(&ctx, "List", 4, list_fields, 1, list_params, 1);
 
-    assert(list_type != nullptr);
-    assert(type_is_generic(list_type));
+    REQUIRE(list_type != nullptr);
+    REQUIRE(type_is_generic(list_type));
 
     TypeParam const* params = type_struct_type_params(list_type);
-    assert(params[0].constraint == comparable);
-    
-    printf(" PASSED\n");
+    REQUIRE(params[0].constraint == comparable);
 }
 
 // Test: Default type parameter with constraint
-static void test_default_with_constraint(void) {
-    printf("  test_default_with_constraint...");
+TEST_CASE_FIXTURE(TypeConstraintFixture, "generic_constraints_default_with_constraint") {
     
     // Create interface Comparable
     Type* comparable = type_interface(&ctx, "Comparable", 10, nullptr, 0, nullptr, 0, nullptr, 0, nullptr);
@@ -235,15 +219,12 @@ static void test_default_with_constraint(void) {
     
     // The default type should satisfy the constraint
     // (In a full implementation, we'd validate this)
-    assert(params[0].constraint != nullptr);
-    assert(params[0].default_type != nullptr);
-    
-    printf(" PASSED\n");
+    REQUIRE(params[0].constraint != nullptr);
+    REQUIRE(params[0].default_type != nullptr);
 }
 
 // Test: Self constraint (recursive constraint)
-static void test_self_constraint(void) {
-    printf("  test_self_constraint...");
+TEST_CASE_FIXTURE(TypeConstraintFixture, "generic_constraints_self_constraint") {
     
     // Create interface Equatable<T> { equals(other: T) -> bool }
     TypeInterfaceMethod methods[1];
@@ -265,49 +246,8 @@ static void test_self_constraint(void) {
     Type const* equatable =
         type_interface(&ctx, "Equatable", 9, methods, 1, nullptr, 0, nullptr, 0, nullptr);
 
-    assert(equatable != nullptr);
+    REQUIRE(equatable != nullptr);
     // NOTE: Generic interfaces (interfaces with type parameters) are not yet fully supported
     // This test should be updated once generic interfaces are implemented
-    // assert(type_is_generic(equatable));
-    
-    printf(" PASSED\n");
-}
-
-int main(void) {
-    printf("Running generic constraint tests...\n");
-    
-    test_setup();
-    test_basic_constraint();
-    test_teardown();
-    
-    test_setup();
-    test_multiple_constraints();
-    test_teardown();
-    
-    test_setup();
-    test_constrained_generic_valid();
-    test_teardown();
-    
-    test_setup();
-    test_constrained_generic_invalid();
-    test_teardown();
-    
-    test_setup();
-    test_union_constraint();
-    test_teardown();
-    
-    test_setup();
-    test_nested_generic_constraints();
-    test_teardown();
-    
-    test_setup();
-    test_default_with_constraint();
-    test_teardown();
-    
-    test_setup();
-    test_self_constraint();
-    test_teardown();
-    
-    printf("All constraint tests passed!\n");
-    return 0;
+    // REQUIRE(type_is_generic(equatable));
 }
