@@ -6,7 +6,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "docs/plan/vj-language-gc-control-regression-2026-07-30.md"
-TEST_GC = ROOT / "tests/runtime/test_gc.cpp"
+TEST_GC = ROOT / "tests/doctest/runtime/test_gc.cpp"
 STD_GC = ROOT / "stdlib/std/gc.vj"
 PROFILES = ROOT / "docs/plan/vj-language-gc-control-product-profiles-2026-07-30.md"
 GC_H = ROOT / "include/vj/gc.hpp"
@@ -23,7 +23,7 @@ def main() -> int:
     std_gc = STD_GC.read_text(encoding="utf-8") if STD_GC.is_file() else ""
 
     for path, label in (
-        (TEST_GC, "tests/runtime/test_gc.cpp"),
+        (TEST_GC, "tests/doctest/runtime/test_gc.cpp"),
         (STD_GC, "stdlib/std/gc.vj"),
         (PROFILES, "024.4 product profiles"),
         (GC_H, "include/vj/gc.hpp"),
@@ -49,33 +49,32 @@ def main() -> int:
         "Not shipped",
         "diagnostic-only",
         "Forbidden claims",
-        "zig build test-gc",
+        "test-doctest-gc",
     )
     for phrase in required:
         if phrase not in text:
             errors.append(f"contract missing: {phrase}")
 
     required_tests = (
-        "void test_gc_maybe_collect(void)",
-        "void test_gc_collect_unreachable(void)",
-        "void test_gc_start_incremental(void)",
-        "void test_gc_incremental_config(void)",
-        "void test_gc_step_timed(void)",
-        "void test_gc_heap_limit(void)",
-        "void test_gc_control_product_matrix(void)",
-        "TEST_RUN(test_gc_control_product_matrix)",
+        'TEST_CASE("test_gc_maybe_collect")',
+        'TEST_CASE("test_gc_collect_unreachable")',
+        'TEST_CASE("test_gc_start_incremental")',
+        'TEST_CASE("test_gc_incremental_config")',
+        'TEST_CASE("test_gc_step_timed")',
+        'TEST_CASE("test_gc_heap_limit")',
+        'TEST_CASE("test_gc_control_product_matrix")',
     )
     for needle in required_tests:
         if needle not in tests:
             errors.append(f"test_gc.cpp missing: {needle}")
 
     # Matrix body must exercise the four supported control families.
-    matrix_start = tests.find("void test_gc_control_product_matrix(void)")
+    matrix_start = tests.find('TEST_CASE("test_gc_control_product_matrix")')
     if matrix_start < 0:
         errors.append("matrix test not found")
     else:
         matrix = tests[matrix_start : matrix_start + 3500]
-        for api in ("gc_collect", "gc_maybe_collect", "gc_finish_cycle", "max_heap_size"):
+        for api in ("verify_gc_manual_and_pressure_controls", "verify_gc_incremental_and_heap_controls"):
             if api not in matrix:
                 errors.append(f"matrix test must exercise {api}")
 

@@ -43,7 +43,6 @@ pub fn addSteps(context: anytype) void {
     const run_test_defer = context.frontend.run_test_defer;
     const run_test_docgen = context.frontend.run_test_docgen;
     const run_test_error_suggest = context.frontend.run_test_error_suggest;
-    const run_test_ffi = context.frontend.run_test_ffi;
     const run_test_for_loop_enhancements = context.frontend.run_test_for_loop_enhancements;
     const run_test_for_loops = context.frontend.run_test_for_loops;
     const run_test_gc = context.frontend.run_test_gc;
@@ -54,7 +53,6 @@ pub fn addSteps(context: anytype) void {
     const run_test_http = context.modules.run_test_http;
     const run_test_http_regression = context.modules.run_test_http_regression;
     const run_test_impl_interface = context.frontend.run_test_impl_interface;
-    const run_test_json = context.modules.run_test_json;
     const run_test_lazy_init = context.frontend.run_test_lazy_init;
     const run_test_leak_detect = context.frontend.run_test_leak_detect;
     const run_test_lexer_comprehensive = context.frontend.run_test_lexer_comprehensive;
@@ -64,14 +62,12 @@ pub fn addSteps(context: anytype) void {
     const run_test_mem_profile = context.frontend.run_test_mem_profile;
     const run_test_memory = context.frontend.run_test_memory;
     const run_test_module = context.modules.run_test_module;
-    const run_test_module_coverage = context.frontend.run_test_module_coverage;
     const run_test_module_edge_cases = context.modules.run_test_module_edge_cases;
     const run_test_module_visibility = context.modules.run_test_module_visibility;
     const run_test_monomorph = context.frontend.run_test_monomorph;
     const run_test_native_runtime_strings = context.frontend.run_test_native_runtime_strings;
     const run_test_native_route_plan_generation = context.frontend.run_test_native_route_plan_generation;
     const run_test_native_process_channel = context.frontend.run_test_native_process_channel;
-    const run_test_nested_modules = context.modules.run_test_nested_modules;
     const run_test_obj_size = context.frontend.run_test_obj_size;
     const run_test_operators = context.frontend.run_test_operators;
     const run_test_package = context.modules.run_test_package;
@@ -138,8 +134,8 @@ pub fn addSteps(context: anytype) void {
 
     const test_vj_grammar_contract_step = b.step("test-vj-grammar-contract", "Check the source-driven VJ token and grammar inventory");
     test_vj_grammar_contract_step.dependOn(&lsp_contract_result.vj_grammar_contract_cmd.step);
-    test_vj_grammar_contract_step.dependOn(&parser_test_result.vj_grammar_run.step);
-    test_vj_grammar_contract_step.dependOn(&parser_test_result.llstar_parser_run.step);
+    test_vj_grammar_contract_step.dependOn(parser_test_result.vj_grammar_run);
+    test_vj_grammar_contract_step.dependOn(parser_test_result.llstar_parser_run);
 
     const test_vj_ast_pass_matrix_step = b.step("test-vj-ast-pass-matrix", "Check AST kind classification and formatter/visualizer case coverage");
     test_vj_ast_pass_matrix_step.dependOn(&lsp_contract_result.vj_ast_pass_matrix_cmd.step);
@@ -380,7 +376,7 @@ pub fn addSteps(context: anytype) void {
     test_module_step.dependOn(&run_test_module_edge_cases.step);
 
     const test_nested_modules_step = b.step("test-nested-modules", "Run nested module tests");
-    test_nested_modules_step.dependOn(&run_test_nested_modules.step);
+    test_nested_modules_step.dependOn(b.step("test-doctest-nested-modules", "Run nested module doctest cases"));
 
     const test_use_statements_step = b.step("test-use-statements", "Run use statement tests");
     test_use_statements_step.dependOn(&run_test_use_statements.step);
@@ -495,7 +491,7 @@ pub fn addSteps(context: anytype) void {
     test_runtime_step.dependOn(&run_test_mem_integration.step);
     test_runtime_step.dependOn(&run_test_types.step);
     test_runtime_step.dependOn(&run_testExceptions.step);
-    test_runtime_step.dependOn(&run_test_ffi.step);
+    test_runtime_step.dependOn(b.step("test-doctest-runtime-ffi", "Run runtime FFI doctest cases"));
 
     const test_mem_compact_step = b.step("test-mem-compact", "Run memory compaction tests");
     test_mem_compact_step.dependOn(&run_test_mem_compact.step);
@@ -593,7 +589,7 @@ pub fn addSteps(context: anytype) void {
     testException_parsing_step.dependOn(&run_testException_parsing.step);
 
     const test_module_coverage_step = b.step("test-module-coverage", "Run module system coverage tests");
-    test_module_coverage_step.dependOn(&run_test_module_coverage.step);
+    test_module_coverage_step.dependOn(b.step("test-doctest-module-coverage", "Run module declaration and API doctest cases"));
 
     const test_advanced_features_step = b.step("test-advanced-features", "Run advanced language features tests (generics, pattern matching, decorators, etc.)");
     test_advanced_features_step.dependOn(&run_test_advanced_features.step);
@@ -625,7 +621,7 @@ pub fn addSteps(context: anytype) void {
     if (run_test_xxhash) |r| test_xxhash_step.dependOn(&r.step);
 
     const test_json_step = b.step("test-json", "Run JSON library tests");
-    test_json_step.dependOn(&run_test_json.step);
+    test_json_step.dependOn(b.step("test-doctest-json", "Run JSON API doctest cases"));
 
     const test_xml_step = b.step("test-xml", "Run XML library tests");
     test_xml_step.dependOn(&run_test_xml.step);
@@ -651,31 +647,8 @@ pub fn addSteps(context: anytype) void {
     const test_vj_logger_fallback_step = b.step("test-vj-logger-fallback", "Run vj_logger fallback facade tests");
     test_vj_logger_fallback_step.dependOn(&run_test_vj_logger_fallback.step);
 
-    // Test Crypto Library
-    const test_crypto_exe = b.addExecutable(.{
-        .name = "test_crypto",
-        .root_module = b.createModule(.{
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    test_crypto_exe.root_module.addCSourceFiles(.{
-        .files = &.{
-            "tests/stdlib/test_crypto.cpp",
-        },
-
-        .flags = cpp_flags,
-    });
-
-    test_crypto_exe.root_module.linkSystemLibrary("c++", .{});
-    test_crypto_exe.root_module.link_libc = true;
-    test_crypto_exe.root_module.addIncludePath(b.path("include"));
-    test_crypto_exe.root_module.addIncludePath(b.path("tests"));
-    compiler_core.linkThirdPartyCrypto(b, test_crypto_exe, target.result, cpp_flags, use_libsodium, .{});
-    const run_test_crypto = b.addRunArtifact(test_crypto_exe);
-
     const test_crypto_step = b.step("test-crypto", "Run crypto library tests");
-    test_crypto_step.dependOn(&run_test_crypto.step);
+    test_crypto_step.dependOn(b.step("test-doctest-crypto", "Run cryptographic doctest cases"));
 
     // Test Path Library
     const test_path_exe = b.addExecutable(.{

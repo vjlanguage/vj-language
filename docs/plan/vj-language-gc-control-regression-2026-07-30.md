@@ -53,7 +53,7 @@ incremental+finish, and heap fail-null in one LT-024.5 owner test.
 |---|---|
 | `std.gc` diagnostics | Supported (`023`) |
 | `std.gc` control setters | **Not shipped** (no shim across VM/native ≠ `GC*` ABI) |
-| Embedder `gc.h` controls | Supported; regression-covered by `zig build test-gc` |
+| Embedder `gc.h` controls | Supported; regression-covered by `scripts/maintenance/vj_build.sh test-doctest-gc` |
 
 A future owner task may add honest `std.gc` controls only after the product
 execution paths share the configured knobs.
@@ -70,7 +70,7 @@ execution paths share the configured knobs.
 
 ```text
 python3 scripts/checks/language/check_vj_gc_control_regression_contract.py
-zig build test-gc
+scripts/maintenance/vj_build.sh test-doctest-gc
 ```
 
 The checker verifies this map against `tests/runtime/test_gc.cpp`, keeps

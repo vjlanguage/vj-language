@@ -17,8 +17,8 @@ def assert_current_owner() -> None:
     anchors = {
         ROOT / "engine/cpp/include/vj/component_job_scheduler.hpp": ("submit_root", "submit_synchronous_root", "bool cancel(", "CollectionLease"),
         ROOT / "engine/cpp/include/vj/component_job_frames.hpp": ("prepare_async_child", "complete_await", "CollectionLease"),
-        ROOT / "engine/cpp/tests/component_job_async_test.cpp": ("prepare_async_child", "State::Cancelled", "allocation_budget"),
-        ROOT / "engine/cpp/tests/component_job_scheduler_await_test.cpp": ("State::Cancelled", "scheduler.cancel", "shutdown"),
+        ROOT / "tests/doctest/engine/component_job_async_test.cpp": ("prepare_async_child", "State::Cancelled", "allocation_budget"),
+        ROOT / "tests/doctest/engine/component_job_scheduler_await_test.cpp": ("State::Cancelled", "scheduler.cancel", "shutdown"),
     }
     for path, required in anchors.items():
         text = path.read_text(encoding="utf-8")

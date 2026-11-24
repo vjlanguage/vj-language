@@ -5,7 +5,7 @@ import hashlib
 
 def is_test_source(path: Path, root: Path) -> bool:
     path, root = path.resolve(), root.resolve()
-    return any(path.is_relative_to(root / name) for name in ('vjblog/tests', 'engine/cpp/tests'))
+    return any(path.is_relative_to(root / name) for name in ('vjblog/tests', 'engine/cpp/tests', 'tests/doctest'))
 
 
 def verify(recorded, current, snapshots, root: Path, *, required_tests=(), scoped=None):

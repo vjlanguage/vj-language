@@ -23,16 +23,16 @@ GRAMMAR_IMPL = ROOT / "src/parser/vj_grammar.cpp"
 GRAMMAR_ACTIONS = ROOT / "src/parser/vj_grammar_actions.cpp"
 GRAMMAR_DECLS = ROOT / "src/parser/vj_grammar_decls.cpp"
 LLSTAR_IMPL = ROOT / "src/parser/llstar_parser.cpp"
-GRAMMAR_RUNTIME_TEST = ROOT / "tests/parser/test_vj_grammar.cpp"
-GRAMMAR_ACTION_TEST = ROOT / "tests/parser/test_llstar_parser.cpp"
+GRAMMAR_RUNTIME_TEST = ROOT / "tests/doctest/parser/test_vj_grammar.cpp"
+GRAMMAR_ACTION_TEST = ROOT / "tests/doctest/parser/test_llstar_parser.cpp"
 INVENTORY = ROOT / "docs/plan/vj-language-syntax-inventory.md"
 DESIGN_GRAMMAR = ROOT / "docs/design/grammar.md"
 LANGUAGE_REFERENCE = ROOT / "docs/reference/language-reference.md"
 ARRAY_MODULE = ROOT / "stdlib/std/array.vj"
 API_REFERENCE = ROOT / "docs/reference/api-reference.md"
 OPERATOR_MATRIX = ROOT / "docs/plan/vj-language-operator-capability-matrix.md"
-OPERATOR_FORMATTER_EVIDENCE = "tests/parser/test_ast_visualizer.cpp"
-NATIVE_PIPELINE_TEST = ROOT / "tests/codegen/test_native_pipeline.cpp"
+OPERATOR_FORMATTER_EVIDENCE = "tests/doctest/parser/test_ast_visualizer.cpp"
+NATIVE_PIPELINE_TEST = ROOT / "tests/doctest/codegen/native_pipeline_test.cpp"
 ACTIVE_VJ_IMPORT_ROOTS = (
     ROOT / "stdlib",
     ROOT / "vjblog",
@@ -254,25 +254,25 @@ OPERATOR_GROUPS = [
      "for-in range endpoints; literal pattern bounds; general expression form reserved", "no", "mixed",
      "tests/misc/testForLoopContract.vj; tests/bugs/testPatternRuntimeContract.vj; tests/misc/testInclusiveRangeReservedInvalid.vj"),
     ({"TOKEN_ELLIPSIS"}, "parameter, argument, pattern rest", "syntax", "n/a",
-     "context-specific sequence", "no", "syntax", "tests/parser/test_advanced_features.cpp"),
+     "context-specific sequence", "no", "syntax", "tests/doctest/parser/test_advanced_features.cpp"),
     ({"TOKEN_ARROW"}, "type return", "syntax", "right", "type expressions", "no", "syntax",
-     "tests/parser/test_advanced_features.cpp"),
+     "tests/doctest/parser/test_advanced_features.cpp"),
     ({"TOKEN_FAT_ARROW"}, "lambda, match arm", "syntax", "right", "expression bodies", "no", "syntax",
-     "tests/parser/test_advanced_features.cpp"),
+     "tests/doctest/parser/test_advanced_features.cpp"),
     ({"TOKEN_SCOPE"}, "qualified access", "call", "left", "module/type path", "no", "executable",
      "tests/misc/testExecutableOperatorMatrixContract.vj"),
     ({"TOKEN_QUESTION"}, "ternary", "ternary", "right", "bool condition and branch values", "no",
      "executable", "tests/misc/testExecutableOperatorMatrixContract.vj"),
     ({"TOKEN_QUESTION_DOT"}, "postfix safe member", "call", "left", "nullable object", "no",
-     "executable", "tests/parser/test_advanced_operators.cpp; tests/misc/testOptionalChainContract.vj"),
+     "executable", "tests/doctest/parser/test_advanced_operators.cpp; tests/misc/testOptionalChainContract.vj"),
     ({"TOKEN_QUESTION_QUESTION"}, "infix nullable fallback", "coalesce", "right",
-     "nullable values", "no", "executable", "tests/parser/test_advanced_operators.cpp; tests/misc/testNullCoalesceContract.vj"),
+     "nullable values", "no", "executable", "tests/doctest/parser/test_advanced_operators.cpp; tests/misc/testNullCoalesceContract.vj"),
     ({"TOKEN_QUESTION_COLON"}, "infix nullable fallback", "coalesce", "right",
-     "nullable values", "no", "executable", "tests/parser/test_advanced_operators.cpp; tests/misc/testElvisOperatorContract.vj"),
+     "nullable values", "no", "executable", "tests/doctest/parser/test_advanced_operators.cpp; tests/misc/testElvisOperatorContract.vj"),
     ({"TOKEN_AT"}, "macro invocation, decorator", "syntax", "n/a", "macro/declaration", "no", "syntax",
-     "tests/parser/test_advanced_features.cpp"),
+     "tests/doctest/parser/test_advanced_features.cpp"),
     ({"TOKEN_KW_IN"}, "for/pattern relation", "syntax", "n/a", "iteration/pattern context", "no", "syntax",
-     "tests/parser/test_for_loop_enhancements.cpp"),
+     "tests/doctest/parser/test_for_loop_enhancements.cpp"),
     ({"TOKEN_KW_TYPEOF"}, "prefix", "prefix", "prefix", "reserved", "no", "reserved",
      "tests/misc/testTypeofExpressionReservedInvalid.vj"),
     ({"TOKEN_KW_NEW"}, "prefix", "prefix", "prefix", "reserved", "no", "reserved",
@@ -420,9 +420,7 @@ def check_grammar_action_regression_evidence() -> None:
     )
     missing = []
     for test_name in tests:
-        if not re.search(rf"TEST\({test_name}\)", source):
-            missing.append(test_name + " definition")
-        if not re.search(rf"RUN_TEST\({test_name}\)", source):
+        if not re.search(rf'TEST_CASE\("{test_name}"\)', source):
             missing.append(test_name + " registration")
     if missing:
         raise SystemExit("grammar action regression evidence missing: " + ", ".join(missing))
@@ -431,7 +429,7 @@ def check_grammar_action_regression_evidence() -> None:
 def check_grammar_graph_contract() -> None:
     source = GRAMMAR_RUNTIME_TEST.read_text()
     required_patterns = {
-        r"TEST\(test_vj_grammar_graph_is_fully_reachable\)":
+        r'TEST_CASE\("test_vj_grammar_graph_is_fully_reachable"\)':
             "RULE_PROGRAM reachability test",
         r"grammar_analyze_graph\(grammar, RULE_PROGRAM, &report\)":
             "RULE_PROGRAM graph analysis",
@@ -443,7 +441,7 @@ def check_grammar_graph_contract() -> None:
             "empty-rule assertion",
         r"report\.empty_alternative_count\s*==\s*0":
             "empty-alternative assertion",
-        r"TEST\(test_vj_grammar_has_complete_action_ownership\)":
+        r'TEST_CASE\("test_vj_grammar_has_complete_action_ownership"\)':
             "alternative ownership test",
         r"(?:report\.unowned_alternative_count\s*==\s*0|ASSERT_EQ\(report\.unowned_alternative_count\s*,\s*0\s*,)":
             "unowned-alternative assertion",

@@ -6,7 +6,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = re.compile(r'"(engine/cpp/tests/[^"\n]+\.cpp)"')
+SOURCE = re.compile(r'"((?:engine/cpp/tests|tests/doctest)/[^"\n]+\.cpp)"')
 ASSERT = re.compile(r"\bassert\s*\(")
 
 

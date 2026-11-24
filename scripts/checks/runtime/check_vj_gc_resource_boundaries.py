@@ -19,7 +19,7 @@ def assert_current_owner() -> None:
         ROOT / "engine/cpp/include/vj/value_store.hpp": ("trace_root_sources", "prepare_collection", "sweep_traced"),
         ROOT / "engine/cpp/include/vj/component_job_frames.hpp": ("class CollectionLease", "freeze()"),
         ROOT / "engine/cpp/include/vj/component_job_scheduler.hpp": ("CollectionLease", "bool cancel(", "root_source"),
-        ROOT / "engine/cpp/tests/component_job_gc_test.cpp": ("ensure_function_plan", "trace_root_sources", "sweep_traced"),
+        ROOT / "tests/doctest/engine/component_job_gc_test.cpp": ("ensure_function_plan", "trace_root_sources", "sweep_traced"),
     }
     for path, required in anchors.items():
         text = path.read_text(encoding="utf-8")

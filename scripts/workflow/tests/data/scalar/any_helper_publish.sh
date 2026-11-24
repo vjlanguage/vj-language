@@ -8,5 +8,6 @@ temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/vj-workflow-any-helper-publish.XXXXXX")";
 native_object="$temp_dir/workflow.o"; native_binary="$temp_dir/workflow-native-any-helper-publish"
 echo "[1/3] native object emission"; "$vj_binary" build --workflow release --emit obj "$source_file" -o "$native_object"
 link_args=("$native_object" "$VJ_ARTIFACT_ROOT/lib/libvj_native_link.a" "$VJ_ARTIFACT_ROOT/lib/libvj_core.a" "$VJ_ARTIFACT_ROOT/lib/libnet_backend.a" "$VJ_ARTIFACT_ROOT/lib/libvj_libuv.a" "$VJ_ARTIFACT_ROOT/deps/libsodium/lib/libsodium.a" -lz -lsqlite3 -lpthread -ldl -lm); if [[ "$(uname -s)" == "Darwin" ]]; then link_args+=( -framework CoreFoundation -framework Security ); fi
-echo "[2/3] native host link"; zig c++ -std=c++20 -I"$repo_root/include" "$repo_root/tests/workflow/test_workflow_native_any_helper_publish.cpp" "${link_args[@]}" -o "$native_binary"
+echo "[2/3] native host link"; zig c++ -std=c++20 -I"$repo_root/include" -isystem "$repo_root/third_party/vendor/doctest" \
+    "$repo_root/tests/doctest/doctest_main.cpp" "$repo_root/tests/doctest/workflow/test_workflow_native_any_helper_publish.cpp" "${link_args[@]}" -o "$native_binary"
 echo "[3/3] native host execution"; "$native_binary"; echo "workflow any helper publish native host: PASS"

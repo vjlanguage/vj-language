@@ -60,7 +60,7 @@ pub fn parse(b: *std.Build, target_os: std.Target.Os.Tag) Options {
         .use_spdlog = b.option(bool, "spdlog", "Enable spdlog unified logger facade (requires third_party/vendor/spdlog/)") orelse true,
         .use_cli11 = b.option(bool, "cli11", "Enable CLI11 argument parsing (requires third_party/vendor/CLI11 submodule)") orelse true,
         .use_abseil = b.option(bool, "abseil", "Enable Abseil flat_hash_map and StrCat (requires the RE2 companion source tree)") orelse true,
-        .use_doctest = b.option(bool, "doctest", "Build and run doctest C++ unit tests (requires third_party/vendor/doctest/)") orelse false,
+        .use_doctest = b.option(bool, "doctest", "Include all doctest modules in the test step") orelse true,
         .use_google_benchmark = b.option(bool, "google-benchmark", "Build and run Google Benchmark C++ microbenchmarks (requires third_party/vendor/benchmark/)") orelse false,
         .use_third_party_all = b.option(bool, "use_third_party_all", "Build Phase 2 third-party PoC targets (fmt/spdlog/CLI11)") orelse false,
         .enable_parser_stats = b.option(bool, "enable_parser_stats", "Enable parser statistics tracking (development builds)") orelse false,

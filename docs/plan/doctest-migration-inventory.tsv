@@ -1,0 +1,1409 @@
+source_path	status	workflow_build_registered	workflow_script_referenced	role_hint
+engine/cpp/tests/codegen_registration_provider.cpp	legacy	no	no	engine test support provider; link from its owning doctest module
+engine/cpp/tests/component_clock_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/component_database_capabilities_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/component_environment_store_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/component_job_await_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/component_job_call_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/component_job_execution_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/component_job_operations_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/component_job_storage_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/component_product_result_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/component_service_task_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/component_sql_codec_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/component_stdout_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/database_task_timeline_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/host_loop_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/legacy_value_identity_fixture.cpp	legacy	no	no	support source; assign to owning module
+engine/cpp/tests/native_compilation_profile_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/native_completion_inbox_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/native_database_operations_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/product_session_owner_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/sqlite_connection_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/sqlite_wal_lifecycle_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/sqlite_writer_admission_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/value_construction_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+engine/cpp/tests/value_store_test.cpp	legacy	no	no	engine C++ test suite; migrate into tests/doctest/engine and preserve its build and isolation contract
+tests/build/test_build.cpp	legacy	no	no	candidate handwritten test suite
+tests/compiler/test_compiler_worker.cpp	migrated	no	no	moved to tests/doctest/compiler/compiler_worker_test.cpp; five isolated doctest cases; 39/39 runtime assertions passed on aarch64-macos Debug; test-doctest-compiler-worker
+tests/coverage/coverage.cpp	legacy	no	no	test support implementation; retain under its owning suite and do not register as a standalone doctest module
+tests/debug/sqlite_directory_sync_observer_fixture.cpp	legacy	no	no	support source; assign to owning module
+tests/debug/sqlite_fcntl_observer_fixture.cpp	legacy	no	no	support source; assign to owning module
+tests/debug/sqlite_file_lifecycle_observer_fixture.cpp	legacy	no	no	support source; assign to owning module
+tests/debug/sqlite_syscall_observer_fixture.cpp	legacy	no	no	support source; assign to owning module
+tests/debug/test_diagnostics_abi.cpp	legacy	no	no	candidate handwritten test suite
+tests/docgen/test_docgen.cpp	legacy	no	no	candidate handwritten test suite
+tests/doctest/codegen/backend_test.cpp	doctest	no	no	44 isolated doctest cases; all 164 original assertion sites retained; test-doctest-codegen-backend; all 44 modules passed on aarch64-macos Debug
+tests/doctest/codegen/bc_peephole_test.cpp	doctest	no	no	19 isolated doctest cases; all 51 original assertion sites retained; test-doctest-codegen-bc-peephole; all 19 modules passed on aarch64-macos Debug
+tests/doctest/codegen/bytecode_runtime_test.cpp	doctest	no	no	1 doctest case; all 7 original checks retained; cannot register against current source tree because bytecode deserialization pulls the metadata/type/module registry and legacy VM implementation closure is absent
+tests/doctest/codegen/bytecode_test.cpp	doctest	no	no	67 isolated doctest cases; all 545 original assertion sites retained; test-doctest-codegen-bytecode; all 67 modules passed on aarch64-macos Debug
+tests/doctest/codegen/linker_diagnostics_test.cpp	doctest	no	no	25 isolated doctest cases; all 83 original assertion sites retained; test-doctest-codegen-linker-diagnostics; all 25 modules passed on aarch64-macos Debug
+tests/doctest/codegen/linker_error_handling_test.cpp	doctest	no	no	33 isolated doctest cases; all 20 original assertion sites retained; test-doctest-codegen-linker-error-handling; all 33 modules passed on aarch64-macos Debug
+tests/doctest/codegen/native_linker_integration_test.cpp	doctest	no	no	28 platform-conditional doctest cases and all 47 legacy assertion sites retained; two large-output cases run only on Linux; macOS focused run passed all 26 host cases with temporary files scoped to each module root; test-doctest-codegen-native-linker-integration
+tests/doctest/codegen/native_pipeline_test.cpp	doctest	no	no	344 doctest cases (305 formerly registered and 39 formerly unregistered); all 559 legacy fatal assertion sites retained; test-doctest-codegen-native-pipeline (LLVM-enabled builds); 3 direct native cases passed in the aggregate run; a focused CLI case fails because the current VJ binary cannot resolve the fixture imports under isolated execution
+tests/doctest/codegen/native_test.cpp	doctest	no	no	25 isolated doctest cases; all 122 original assertion sites retained; test-doctest-codegen-native; all 25 modules passed on aarch64-macos Debug
+tests/doctest/codegen/object_file_integration_test.cpp	doctest	no	no	1 isolated doctest case; fixture input and outputs live under the module temp root; test-doctest-codegen-object-file-integration; focused aarch64-macos Debug run fails because the clang subprocess returns nonzero before object parsing (the shared process helper suppresses stderr), so this is not counted as passing
+tests/doctest/codegen/object_file_test.cpp	doctest	no	no	4 isolated doctest cases migrated from exploratory legacy runner; no assertions existed in source; test-doctest-codegen-object-file; all 4 modules passed on aarch64-macos Debug
+tests/doctest/codegen/optimizer_test.cpp	doctest	no	no	30 isolated doctest cases; all 143 original assertion sites retained; test-doctest-codegen-optimizer; all 30 cases passed on aarch64-macos Debug
+tests/doctest/codegen/regalloc_test.cpp	doctest	no	no	42 isolated doctest cases; all 173 original assertion sites retained; test-doctest-codegen-regalloc; all 42 modules passed on aarch64-macos Debug
+tests/doctest/codegen/test_devirt.cpp	doctest	no	no	2 isolated doctest cases; all 8 original checks retained; test-doctest-devirt
+tests/doctest/codegen/wasm_test.cpp	doctest	no	no	33 isolated doctest cases; all 202 original assertion sites retained; test-doctest-codegen-wasm; all 33 modules passed on aarch64-macos Debug
+tests/doctest/compiler/compiler_worker_test.cpp	doctest	no	no	five isolated doctest cases migrated from tests/compiler/test_compiler_worker.cpp; all 39 runtime assertions passed on aarch64-macos Debug; test-doctest-compiler-worker
+tests/doctest/compiler/dirty_scheduler_test.cpp	doctest	no	no	3 isolated doctest cases; all 10 original checks retained; test-doctest-dirty-scheduler; 10/10 runtime assertions passed on aarch64-macos Debug
+tests/doctest/doctest_main.cpp	doctest	no	yes	doctest module or support
+tests/doctest/engine/aggregate_admission_boundary_test.cpp	doctest	no	no	1 doctest case; 13 runtime checks and 2 compile-time incomplete-type checks retained; test-doctest-aggregate-admission-boundary; isolated process; 1/1 passed with 13 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/aggregate_layout_publication_test.cpp	doctest	no	no	1 doctest case; 115 preserved assertion sites; test-doctest-aggregate-layout-publication; isolated process; 1/1 passed with 207 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/aot_preparation_profile_test.cpp	doctest	no	no	1 POSIX doctest case; profile enable/disable, JSON timing, and cross-thread abort checks retained; test-doctest-aot-preparation-profile; isolated process with scoped temp file; 1/1 passed with 32 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/cancellation_domains_test.cpp	doctest	no	no	1 doctest case; 50 original assertion sites retained; test-doctest-cancellation-domains; isolated process; 1/1 passed with 179 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/canonical_value_flow_test.cpp	doctest	no	no	1 doctest case; 43 original assertion sites and compile-time noncopyable/nonmovable constraint retained; test-doctest-canonical-value-flow; isolated process; 1/1 passed with 54 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/cfg_safepoints_test.cpp	doctest	no	no	1 doctest case; 4 original assertion sites retained; compile/registration blocked because compute_safepoint_roots is declared but has no definition in the current C++ source tree
+tests/doctest/engine/checked_cfg_feedback_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/checked_cfg_type_transfer_reuse_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/checked_component_program_test.cpp	doctest	no	no	1 doctest case; 38 original assertion sites retained; test-doctest-checked-component-program; isolated process; aarch64-macos Debug fails at the original CheckedPackageUnit view/reservation expectation (3 runtime assertions pass)
+tests/doctest/engine/checked_forwarding_calls_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/checked_function_tables_allocation_test.cpp	doctest	no	no	1 doctest case; 77 original assertion sites and compile-time move constraint retained; candidate function/program clones cover allocator ownership and allocation rollback; test-doctest-checked-function-tables-allocation; isolated process; 1/1 passed with 80 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/checked_leaf_inlining_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/checked_program_literals_test.cpp	doctest	no	no	1 doctest case; 35 original assertion sites retained; string bytes, bound roots, invalid indices, clone/prefix/assignment allocator ownership, and budget failures preserved; test-doctest-checked-program-literals; isolated process; 1/1 passed with 51 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/checked_region_inlining_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/checked_storage_candidate_accounting_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/checked_type_graph_test.cpp	doctest	no	no	1 doctest case; 76 preserved assertion sites; test-doctest-checked-type-graph; isolated process; 1/1 passed with 2,379 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/checked_value_layout_test.cpp	doctest	no	no	1 doctest case; 55 preserved assertion sites; test-doctest-checked-value-layout; isolated process; 1/1 passed with 78 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/clock_host_test.cpp	doctest	no	no	1 doctest case; 8 preserved assertion sites; test-doctest-clock-host; isolated process; 1/1 passed with 14 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/compilation_timeline_test.cpp	doctest	no	no	1 doctest case; preserves disabled/enabled timeline admission, worker timing, publication, rejection, cancellation; test-doctest-compilation-timeline; isolated process; 1/1 passed with 11 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/compiled_borrow_budget_test.cpp	doctest	no	no	1 doctest case; 10 preserved runtime assertion sites and 2 compile-time static_asserts; test-doctest-compiled-borrow-budget; isolated process; 1/1 passed with 17 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/component_baseline_cursor_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_candidate_allocator_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_candidate_memory_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_candidate_retry_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_cleanup_stack_test.cpp	doctest	no	no	1 doctest case; all 30 custom REQUIRE sites retained as native doctest checks; test-doctest-component-cleanup-stack; isolated process; 1/1 passed with 42 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/component_compiler_pool_recovery_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_cost_profile_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_database_service_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_environment_builder_test.cpp	doctest	no	no	1 doctest case; all 46 original assertion sites retained (37 REQUIRE, 9 CHECK in result-returning callbacks); test-component-environment-builder; aarch64-macos Debug UBSAN run reaches a null FunctionPlan executable frame after 4 passing assertions
+tests/doctest/engine/component_environment_cell_access_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_environment_generation_test.cpp	doctest	no	no	1 case; test-component-environment-generation; dedicated isolated runner step
+tests/doctest/engine/component_environment_task_capture_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_environment_zero_capture_test.cpp	doctest	no	no	1 doctest case; test-component-scheduler-environment-zero-capture; migrated checks run, but fails at the original closure capture plan assertion (expected 2 captures and 1 payload word; actual contract differs); aarch64-macos Debug, 5 assertions passed and 1 failed
+tests/doctest/engine/component_frame_test.cpp	doctest	no	no	1 doctest case; 88 preserved assertion sites; test-component-frame; isolated process; 1/1 passed with 128 runtime assertions on aarch64-macos Debug UBSAN
+tests/doctest/engine/component_heap_test.cpp	doctest	no	no	1 doctest case; all 99 original assertion sites retained (98 REQUIRE, 1 CHECK in a boolean callback); test-component-heap; isolated executable process; aarch64-macos Debug run fails at the original array-extension word expectation after 59 assertions pass
+tests/doctest/engine/component_host_services_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_job_async_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_job_environment_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_job_frames_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_job_gc_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_job_scheduler_await_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_job_scheduler_call_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_job_scheduler_queue_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_job_scheduler_spawn_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_json_number_format_test.cpp	doctest	no	no	one isolated doctest case covering canonical JSON Float formatting; registered as test-doctest-component-json-numeric
+tests/doctest/engine/component_json_parse_error_test.cpp	doctest	no	no	1 doctest case; registered as test-doctest-component-json-parse-errors; malformed parse leaves construction usable for a later valid value; 9/9 assertions passed on aarch64-macos Debug
+tests/doctest/engine/component_json_string_encoding_test.cpp	doctest	no	no	ComponentJson canonical JSON string escape case; registered as test-doctest-component-json-string-encoding
+tests/doctest/engine/component_json_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_native_operations_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_native_yield_poll_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_operation_table_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_prelude_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_product_session_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_request_tier_ledger_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_resource_test.cpp	doctest	no	no	1 doctest case; all 34 original assertion sites retained (33 REQUIRE, 1 CHECK guarding a returned construction result); test-component-resource; isolated executable process; 1/1 passed with 44 runtime assertions on aarch64-macos Debug UBSAN
+tests/doctest/engine/component_root_liveness_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_task_close_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/component_task_store_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/cpp_product_options_test.cpp	doctest	no	no	1 doctest case; 16 preserved assertion sites; test-doctest-cpp-product-options; isolated process; 1/1 passed with 63 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/crypto_host_test.cpp	doctest	no	no	1 doctest case; preserves RFC Ed25519 vector, verification, native resource collision and malformed key checks; test-doctest-crypto-host; isolated process; 1/1 passed with 19 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/crypto_primitives_test.cpp	doctest	no	no	1 doctest case; 8 preserved assertion sites; test-doctest-crypto-primitives; isolated process; 1/1 passed with 8 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/crypto_uuid_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/database_resource_test.cpp	doctest	no	no	1 doctest case; preserves resource-copy identity, collision rejection, SQLite lease during close and owner retention; test-doctest-database-resource; isolated process; 1/1 passed with 105 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/database_statement_registry_test.cpp	doctest	no	no	1 doctest case; all 24 original assertion sites retained, including allocation failure injection; test-doctest-database-statement-registry; isolated process; 1/1 passed with 43 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/database_task_window_collector_test.cpp	doctest	no	no	1 doctest case; 52 original runtime assertion sites and 3 compile-time type constraints retained; test-doctest-database-task-window-collector; isolated process; 1/1 passed with 300,114 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/datetime_host_test.cpp	doctest	no	no	1 doctest case; preserves UTC parsing, formatting, invalid inputs and host failures; test-doctest-datetime-host; isolated process; 1/1 passed with 139 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/declaration_catalogue_test.cpp	doctest	no	no	1 doctest case; 14 preserved assertion sites; test-doctest-declaration-catalogue; isolated process; 1/1 passed with 14 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/declared_function_record_test.cpp	doctest	no	no	1 doctest case; 14 original runtime assertion sites preserved; test-doctest-declared-function-record; isolated process; 1/1 passed with 15 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/direct_code_memory_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/execution_frame_stack_test.cpp	doctest	no	no	3 doctest cases; all 19 original assertions retained (17 REQUIRE, 2 nonfatal CHECK in memory-resource cleanup/destructor); test-doctest-execution-frame-stack; each case in an isolated process; 1/1 passed with 263,183, 106, and 10 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/filesystem_worker_queue_test.cpp	doctest	no	no	1 doctest case; original 22 assertion sites retained (19 REQUIRE and 3 nonfatal CHECK in owner-loop callback); test-doctest-filesystem-worker-queue; isolated process; validates file operations, queue backpressure and owner-loop worker wakeup; 1/1 passed with 168 runtime assertions on aarch64-macos Debug; temporary root uses the platform process ID API
+tests/doctest/engine/host_linker_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/host_loop_readiness_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/host_loop_wake_batch_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/http_multipart_decoding_test.cpp	doctest	no	no	1 doctest case; 16 preserved assertion sites; test-doctest-http-multipart-decoding; isolated process; 1/1 passed with 16 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/http_multipart_framing_test.cpp	doctest	no	no	1 doctest case; 12 preserved assertion sites; test-doctest-http-multipart-framing; isolated process; 1/1 passed with 114 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/http_prepared_values_test.cpp	doctest	no	no	1 doctest case; 39 preserved assertion sites; test-doctest-http-prepared-values; isolated process; 1/1 passed with 39 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/http_rate_limit_test.cpp	doctest	no	no	1 doctest case; original fixed-window, preparation, expiry, monotonicity, key-view and 1,000-client cleanup checks retained; test-doctest-http-rate-limit; isolated process; 1/1 passed with 2,051 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/http_rate_limit_values_test.cpp	doctest	no	no	1 doctest case; preserves checked nominal binding, admission limits, owner/argument rejection and seeded/unseeded allocation failure recovery; test-doctest-http-rate-limit-values; isolated process; 1/1 passed with 105 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/http_response_values_test.cpp	doctest	no	no	1 doctest case; 21 preserved assertion sites; test-doctest-http-response-values; isolated process; 1/1 passed with 21 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/http_route_index_test.cpp	doctest	no	no	1 doctest case; pattern-combination and 1,000 seeded random route comparisons plus deep-path checks retained; test-doctest-http-route-index; isolated process; 1/1 passed with 106,400 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/http_route_index_values_test.cpp	doctest	no	no	1 doctest case; 31 preserved assertion sites; test-doctest-http-route-index-values; isolated process; 1/1 passed with 132 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/http_server_config_values_test.cpp	doctest	no	no	1 doctest case; all 27 original assertion sites retained plus 5 optional-presence guards; test-doctest-http-server-config-values; isolated runtime-linked process; nominal configuration validation and real listener port binding passed with 34 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/http_text_decoding_test.cpp	doctest	no	no	1 doctest case; all one-byte, two-byte and restricted-continuation UTF-8 inputs retained; test-doctest-http-text-decoding; isolated process; 1/1 passed with 72,200 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/http_transport_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/immutable_aggregate_test.cpp	doctest	no	no	1 doctest case; 30 original assertion sites retained; exercises immutable aggregate snapshots, growth, allocation failure rollback and collection at boundary capacities; test-doctest-immutable-aggregate; isolated process; 1/1 passed with 306,091 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/isolated_doctest.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/json_duplicate_keys_test.cpp	doctest	no	no	1 doctest case; registered as test-doctest-json-duplicate-keys; duplicate object keys retain input order; 8/8 assertions passed on aarch64-macos Debug
+tests/doctest/engine/json_integer_range_test.cpp	doctest	no	no	1 doctest case; registered as test-doctest-json-integer-range; 7/8 assertions pass; serialization yields 9.2233720368547758e+18 while the expected string is 9.223372036854776e+18
+tests/doctest/engine/json_parse_error_test.cpp	doctest	no	no	1 doctest case; registered as test-doctest-json-parse-errors; malformed JSON does not publish a value; 7/7 assertions passed on aarch64-macos Debug
+tests/doctest/engine/json_string_encoding_test.cpp	doctest	no	no	JsonValueHost canonical JSON string escape case; registered with engine JSON host doctest targets
+tests/doctest/engine/json_value_host_test.cpp	doctest	no	no	1 doctest case; 37 original assertion sites retained plus checked JSON string-view presence; test-doctest-json-value-host; isolated process; aarch64-macos Debug fails at the existing out-of-range integer formatting expectation after 26 assertions pass
+tests/doctest/engine/markdown_host_test.cpp	doctest	no	no	1 doctest case; preserves 100 concurrent first-use renders, CommonMark/GFM, escaping, NUL and host-failure checks; test-doctest-markdown-host; isolated process; 1/1 passed with 118 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/native_filesystem_test.cpp	doctest	no	no	1 doctest case; 27 preserved assertion sites; test-doctest-native-filesystem; isolated process; 1/1 passed with 39 runtime assertions on aarch64-macos Debug; directory rejection checks the current false-return contract
+tests/doctest/engine/native_host_wake_test.cpp	doctest	no	no	1 doctest case; 7 preserved assertion sites; test-doctest-native-host-wake; isolated process; 1/1 passed with 134 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/native_resource_test.cpp	doctest	no	no	1 doctest case; 14 preserved assertion sites; test-doctest-native-resource; isolated process; 1/1 passed with 14 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/native_timer_retirement_test.cpp	doctest	no	no	1 doctest case; 6 preserved assertion sites; test-doctest-native-timer-retirement; isolated POSIX event-backend process; 1/1 passed with 6 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/native_value_identity_test.cpp	doctest	no	no	1 doctest case; 6 preserved assertion sites; test-doctest-native-value-identity; isolated process; 1/1 passed with 6 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/session_type_catalogue_allocation_failure_test.cpp	doctest	no	no	1 doctest case; 22 fatal assertion sites plus allocation-guard fail-fast preserved; test-doctest-session-type-catalogue-allocation-failure; isolated process; 1/1 passed with 501 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/session_type_catalogue_test.cpp	doctest	no	no	1 doctest case; 82 preserved assertion sites; test-doctest-session-type-catalogue; isolated process; 1/1 passed with 30,406 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/source_nominal_ownership_test.cpp	doctest	no	no	1 doctest case; 22 original assertion sites preserved; test-doctest-source-nominal-ownership; isolated process; aarch64-macos Debug run fails at the pre-existing impostor-declaration rejection expectation (6 runtime assertions pass)
+tests/doctest/engine/source_representation_test.cpp	doctest	no	no	1 doctest case; 12 preserved assertion sites; test-doctest-source-representation; isolated process; aarch64-macos Debug run fails at the pre-existing expectation that different declaration owners are not equivalent (3 assertions passed before failure)
+tests/doctest/engine/sql_value_codec_test.cpp	doctest	no	no	1 doctest case; 21 original assertion sites retained plus a checked empty-result optional; test-doctest-sql-value-codec; isolated process; 1/1 passed with 22 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/sqlite_cleanup_queue_test.cpp	doctest	no	no	6 isolated doctest cases; all 39 original assertion sites retained; test-doctest-sqlite-cleanup-queue; 6/6 cases passed with 1,604 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/sqlite_dependency_identity_test.cpp	doctest	no	no	1 doctest case; preserves SQLite version, source id, compile options and in-memory query checks; test-doctest-sqlite-dependency-identity; isolated process; 1/1 passed with 17 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/sqlite_persist_recovery_test.cpp	doctest	no	no	1 POSIX doctest case with self-spawned isolated crash workers; preserves hot rollback journal recovery, committed child state and integrity checks; test-doctest-sqlite-persist-recovery; 1/1 passed with 2,045 assertions on aarch64-macos Debug
+tests/doctest/engine/sqlite_statement_owner_test.cpp	doctest	no	no	6 doctest cases; preserves setup/execution allocation failures, SQLite allocation ledger, statement count/byte budgets, oversized SQL and binding recovery; test-doctest-sqlite-statement-owner; 6/6 focused cases passed with 422 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/sqlite_worker_queue_test.cpp	doctest	no	no	1 doctest case; preserves writer-intent read parking, queue capacity/lease admission, timing, transaction ownership, concurrency, worker allocation failure and async Open recovery; test-doctest-sqlite-worker-queue; isolated process; 1/1 passed with 90 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/support/host_linker_probe.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/task_ready_queue_test.cpp	doctest	no	no	1 doctest case; reserved no-allocation insertion, failed wrapped growth and 100,000-iteration FIFO comparison retained; test-doctest-task-ready-queue; isolated process; 1/1 passed with 200,037 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/url_path_segment_decode_test.cpp	doctest	no	no	1 doctest case; test-doctest-url-path-segment-decode; 1/1 passed with 15 runtime assertions on aarch64-macos Debug
+tests/doctest/engine/value_flow_profile_test.cpp	doctest	no	no	1 doctest case; 44 fatal and 2 nonfatal assertion sites preserved; test-doctest-value-flow-profile; isolated process; aarch64-macos Debug fails at the pre-existing expectation that ArrayPrimitive operation 8 is rejected (9 runtime assertions passed before failure)
+tests/doctest/engine/value_store_generation_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/engine/variant_values_test.cpp	doctest	no	no	1 doctest case; all 71 original assertion sites retained plus 7 optional-presence checks before payload access; checked schema binding, tagged payloads, nested immutable variants and collection; test-doctest-variant-values; isolated process; 1/1 passed with 2,077 runtime assertions on aarch64-macos Debug; allocator-aware aggregate constructors preserve original members and alternatives
+tests/doctest/integration/test_w15_lexer_parser_batch.cpp	doctest	no	no	1 doctest case; 2 preserved assertion sites; test-w15-lexer-parser-batch; isolated runner; passed aarch64-macos Debug (50/50 example files)
+tests/doctest/ir/algebraic_test.cpp	doctest	no	no	31 isolated doctest cases migrated from tests/ir/test_algebraic.cpp; all 74 fatal assertion sites retained; five-second per-case timeout retained; all 31 cases passed on aarch64-macos Debug; test-doctest-ir-algebraic
+tests/doctest/ir/cfg_test.cpp	doctest	no	no	15 isolated doctest cases migrated from tests/ir/test_cfg.cpp; all 45 fatal assertion sites retained; five-second per-case timeout and CFG module cleanup retained; 45/45 assertions passed on aarch64-macos Debug; test-doctest-ir-cfg
+tests/doctest/ir/const_prop_test.cpp	doctest	no	no	34 doctest cases; 89 original assertion sites retained; five-second POSIX per-case timeout retained; test-doctest-ir-const-prop
+tests/doctest/ir/constant_fold_test.cpp	doctest	no	no	46 doctest cases; 218 original assertion sites retained; five-second POSIX per-case timeout retained; test-doctest-ir-constant-fold
+tests/doctest/ir/copy_prop_test.cpp	doctest	no	no	25 isolated doctest cases migrated from tests/ir/test_copy_prop.cpp; all 57 fatal assertion sites retained; five-second per-case timeout retained; all 25 cases passed on aarch64-macos Debug; test-doctest-ir-copy-prop
+tests/doctest/ir/cse_test.cpp	doctest	no	no	18 isolated doctest cases migrated from tests/ir/test_cse.cpp; all 60 fatal assertion sites retained; five-second per-case timeout and IR module cleanup retained; all 18 cases passed on aarch64-macos Debug; test-doctest-ir-cse
+tests/doctest/ir/dce_test.cpp	doctest	no	no	21 isolated doctest cases migrated from tests/ir/test_dce.cpp; all 69 fatal assertion sites retained; IR module cleanup retained; all 21 cases passed on aarch64-macos Debug; test-doctest-ir-dce
+tests/doctest/ir/instructions_test.cpp	doctest	no	no	18 isolated doctest cases migrated from tests/ir/test_instructions.cpp; all 79 fatal assertion sites retained; five-second per-case timeout retained; 79/79 assertions passed on aarch64-macos Debug; test-doctest-ir-instructions
+tests/doctest/ir/ir_builder_test.cpp	doctest	no	no	44 active isolated doctest cases; all 200 original assertion sites retained; five-second POSIX case timeout retained; test-doctest-ir-builder; product_http_publishes_checked_host_identity fails because the module loader cannot resolve the configured product HTTP source
+tests/doctest/ir/ir_utils_test.cpp	doctest	no	no	31 isolated doctest cases; all 92 original assertion sites retained; Windows open_memstream shim retained; test-doctest-ir-utils
+tests/doctest/ir/opt_integration_test.cpp	doctest	no	no	17 isolated doctest cases; all 25 original assertion sites retained; test-doctest-ir-opt-integration
+tests/doctest/ir/opt_pass_test.cpp	doctest	no	no	38 doctest cases; 121 original assertion sites retained; test-doctest-ir-opt-pass; isolated process
+tests/doctest/ir/ssa_edge_cases_test.cpp	doctest	no	no	9 doctest cases; 29 original assertion sites retained; five-second POSIX per-case timeout retained; test-doctest-ir-ssa-edge-cases
+tests/doctest/ir/ssa_opt_test.cpp	doctest	no	no	21 doctest cases; original assertion sites retained; five-second POSIX per-case timeout retained; test-doctest-ir-ssa-opt
+tests/doctest/ir/ssa_test.cpp	doctest	no	no	15 doctest cases; original assertion sites retained; five-second POSIX per-case timeout retained; test-doctest-ir-ssa
+tests/doctest/ir/strength_reduce_test.cpp	doctest	no	no	18 doctest cases; 64 original assertion sites retained; test-doctest-ir-strength-reduce; isolated process; aarch64-macos Debug: 18/18 cases passed
+tests/doctest/isolated_main.cpp	doctest	no	no	doctest module or support
+tests/doctest/lexer/test_hello_vj.cpp	doctest	no	no	doctest module or support
+tests/doctest/lexer/test_hello_vj_sequence.cpp	doctest	no	no	doctest module or support
+tests/doctest/lexer/test_lexer.cpp	doctest	no	no	doctest module or support; interface keyword smoke coverage: 18 isolated cases passed on aarch64-macos Debug
+tests/doctest/lexer/test_lexer_comprehensive.cpp	doctest	no	no	doctest module or support
+tests/doctest/lexer/test_preprocessor.cpp	doctest	no	no	doctest module or support
+tests/doctest/lexer/test_string_interpolation.cpp	doctest	no	no	doctest module or support
+tests/doctest/module/canonical_cache_identity_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/module/package_resolution_session_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/module/semantic_pack_empty_import_index_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/module/semantic_pack_selection_index_single_scan_test.cpp	doctest	no	no	doctest module or support
+tests/doctest/module/test_visibility.cpp	doctest	no	no	31 isolated doctest cases; 47 original assertion sites retained; all 31 cases passed on aarch64-macos Debug; test-doctest-module-visibility
+tests/doctest/parser/test_advanced_features.cpp	doctest	no	no	22 doctest cases; 105 assertion sites; test-doctest-parser-advanced-features; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_advanced_operators.cpp	doctest	no	no	25 doctest cases; 143 assertion sites; test-doctest-parser-advanced-operators; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_ast_clone.cpp	doctest	no	no	40 doctest cases; 282 assertion sites; test-doctest-parser-ast-clone; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_ast_compare.cpp	doctest	no	no	43 doctest cases; 85 assertion sites; test-doctest-parser-ast-compare; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_ast_mutate.cpp	doctest	no	no	50 doctest cases; 133 assertion sites; test-doctest-parser-ast-mutate; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_ast_visitor.cpp	doctest	no	no	38 doctest cases; 136 assertion sites; test-doctest-parser-ast-visitor; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_ast_visualizer.cpp	doctest	no	no	31 doctest cases; 189 assertion sites; test-doctest-parser-ast-visualizer; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_choice_element.cpp	doctest	no	no	3 cases; 12 assertion sites; test_choice; isolated runner; passed aarch64-macos Debug
+tests/doctest/parser/test_debug_predict.cpp	doctest	no	no	1 case; 5 assertion sites; test_debug; isolated runner; passed aarch64-macos Debug
+tests/doctest/parser/test_defer.cpp	doctest	no	no	5 isolated doctest cases; all 41 original assertion sites retained; 43/43 runtime assertions passed on aarch64-macos Debug; test-doctest-defer
+tests/doctest/parser/test_dfa_prediction.cpp	doctest	no	no	12 isolated doctest cases; eight assertion sites across the parser and migrated DFA smoke helpers; all 48 runtime assertions passed on aarch64-macos Debug; test_dfa_prediction
+tests/doctest/parser/test_error_suggest.cpp	doctest	no	no	19 doctest cases; 71 assertion sites; test-doctest-parser-error-suggest; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_exception_parsing.cpp	doctest	no	no	15 doctest cases; 95 assertion sites; test-doctest-parser-exception-parsing; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_export_parsing.cpp	doctest	no	no	10 doctest cases; 44 assertion sites; test-doctest-parser-export-parsing; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_for_loop_enhancements.cpp	doctest	no	no	14 doctest cases; 97 assertion sites; test-doctest-parser-for-loop-enhancements; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_for_loops.cpp	doctest	no	no	19 isolated doctest cases; all 103 original fatal assertion sites retained; all 19 modules passed with 101 runtime assertions on aarch64-macos Debug; test-doctest-parser-for-loops
+tests/doctest/parser/test_func_type_syntax.cpp	doctest	no	no	19 doctest cases; 134 assertion sites; test-doctest-parser-func-type-syntax; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_grammar.cpp	doctest	no	no	doctest module or support
+tests/doctest/parser/test_if_statement.cpp	doctest	no	no	1 doctest case; preserves if-program parse success and parser error checks; test-doctest-if-statement; 1/1 passed with 4 runtime assertions on aarch64-macos Debug
+tests/doctest/parser/test_import.cpp	doctest	no	no	15 doctest cases; 160 assertion sites; test-doctest-parser-import; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_interface_parsing.cpp	doctest	no	no	7 doctest cases; 51 assertion sites; test-doctest-parser-interface-parsing; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_interface_parsing_simple.cpp	doctest	no	no	7 doctest cases; 51 assertion sites; test-doctest-parser-interface-parsing-simple; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_llstar_control_flow.cpp	doctest	no	no	doctest module or support
+tests/doctest/parser/test_llstar_multistatement.cpp	doctest	no	no	doctest module or support
+tests/doctest/parser/test_llstar_parser.cpp	doctest	no	no	doctest module or support
+tests/doctest/parser/test_llstar_statistics.cpp	doctest	no	no	doctest module or support
+tests/doctest/parser/test_memo_table.cpp	doctest	no	no	doctest module or support
+tests/doctest/parser/test_minimal_parse.cpp	doctest	no	no	5 cases; 20 assertion sites; test_minimal; isolated runner; passed aarch64-macos Debug; added fn syntax smoke case; 6 isolated cases passed on aarch64-macos Debug
+tests/doctest/parser/test_module_parsing.cpp	doctest	no	no	7 doctest cases; 36 assertion sites; test-doctest-parser-module-parsing; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_operators.cpp	doctest	no	no	39 doctest cases; 164 assertion sites; test-doctest-parser-operators; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_parse_state.cpp	doctest	no	no	doctest module or support
+tests/doctest/parser/test_parser.cpp	doctest	no	no	99 doctest cases; 492 assertion sites; test-doctest-parser-parser; isolated parser module; 92 passed, 6 failed, 1 intentionally skipped aarch64-macos Debug; failures: three interpolated-string cases do not parse, and break/continue/return outside their permitted contexts are accepted by parser
+tests/doctest/parser/test_parser_session.cpp	doctest	no	no	doctest module or support
+tests/doctest/parser/test_scope_resolution.cpp	doctest	no	no	7 doctest cases; 30 assertion sites; test-doctest-parser-scope-resolution; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_string_interpolation.cpp	doctest	no	no	5 doctest cases; 40 assertion sites; test-doctest-parser-string-interpolation; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_token_stream.cpp	doctest	no	no	doctest module or support
+tests/doctest/parser/test_try_catch.cpp	doctest	no	no	15 doctest cases; 95 assertion sites; test-doctest-parser-try-catch; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_use_statements.cpp	doctest	no	no	3 isolated doctest cases; retains all 12 original assertion sites and adds arena allocation checks; 60/60 runtime assertions passed on aarch64-macos Debug; test-doctest-use-statements
+tests/doctest/parser/test_visibility.cpp	doctest	no	no	9 doctest cases; 29 assertion sites; test-doctest-parser-visibility; isolated parser module; passed aarch64-macos Debug
+tests/doctest/parser/test_vj_grammar.cpp	doctest	no	no	doctest module or support
+tests/doctest/runtime/exception_in_handlers_test.cpp	doctest	no	no	5 isolated doctest cases; all 17 original assertion sites retained; VM link stubs abort if reached; 17/17 assertions passed on aarch64-macos Debug; test-doctest-exception-in-handlers
+tests/doctest/runtime/exception_propagation_test.cpp	doctest	no	no	4 isolated doctest cases; all 24 original fatal assertions retained; VM-only link stubs abort if unexpectedly called; test-doctest-exception-propagation; 24/24 assertions passed on aarch64-macos Debug
+tests/doctest/runtime/finally_execution_test.cpp	doctest	no	no	5 isolated doctest cases; all 12 original assertion sites retained; module-local VM link stubs abort if called; 12/12 assertions passed on aarch64-macos Debug; test-doctest-finally-execution
+tests/doctest/runtime/test_async.cpp	doctest	no	no	64 cases; test-doctest-async; isolated runner; 64/64 passed aarch64-macos Debug
+tests/doctest/runtime/test_atomics.cpp	doctest	no	no	doctest module or support
+tests/doctest/runtime/test_cache_opt.cpp	doctest	no	no	25 cases; test-doctest-cache-opt; isolated runner; 25/25 passed aarch64-macos Debug
+tests/doctest/runtime/test_concurrency.cpp	doctest	no	no	42 cases; target added; legacy VM owner absent; link validation failed
+tests/doctest/runtime/test_exceptions.cpp	doctest	no	no	Migrated from tests/runtime/test_exceptions.cpp; 22 doctest cases preserved; registration blocked because current source tree lacks legacy VM, GC, and value API definitions
+tests/doctest/runtime/test_ffi.cpp	doctest	no	no	29 isolated doctest cases preserved and registered; focused run blocked at link by missing VjValue, GC, and legacy VM API definitions in current source tree
+tests/doctest/runtime/test_for_in_destructuring.cpp	doctest	no	no	3 doctest cases; 3 preserved fatal assertion sites; unregistered because vj_vm_create is declared but has no current implementation
+tests/doctest/runtime/test_fs_absolute_path.cpp	doctest	no	no	1 case; filesystem module; isolated runner; 5/5 module cases passed aarch64-macos Debug
+tests/doctest/runtime/test_fs_create_directory.cpp	doctest	no	no	doctest module or support
+tests/doctest/runtime/test_fs_exists_entry.cpp	doctest	no	no	doctest module or support
+tests/doctest/runtime/test_fs_remove_entry.cpp	doctest	no	no	doctest module or support
+tests/doctest/runtime/test_fs_write_bytes_new_failure.cpp	doctest	yes	no	filesystem write-bytes failure case
+tests/doctest/runtime/test_fs_write_entry.cpp	doctest	no	no	doctest module or support
+tests/doctest/runtime/test_gc.cpp	doctest	no	no	doctest module or support
+tests/doctest/runtime/test_http_stack_leak.cpp	doctest	no	no	1 doctest case; 4 preserved fatal assertion sites; test-doctest-http-stack-leak; isolated process; run fails because installed VJ cannot resolve std/net
+tests/doctest/runtime/test_lazy_init.cpp	doctest	no	no	19 cases; test-doctest-lazy-init; isolated runner; 19/19 passed aarch64-macos Debug
+tests/doctest/runtime/test_leak_detect.cpp	doctest	no	no	22 cases; test-doctest-leak-detect; isolated runner; 22/22 passed aarch64-macos Debug
+tests/doctest/runtime/test_legacy_type_ids.cpp	doctest	no	no	4 default cases; 33 assertions; test-doctest-legacy-type-ids; isolated runner; passed aarch64-macos Debug; scaling case has dedicated opt-in step
+tests/doctest/runtime/test_lockfree.cpp	doctest	no	no	doctest module or support
+tests/doctest/runtime/test_mem_compact.cpp	doctest	no	no	23 cases; test-doctest-mem-compact; isolated runner; 23/23 passed aarch64-macos Debug
+tests/doctest/runtime/test_mem_profile.cpp	doctest	no	no	23 cases; target test-doctest-mem-profile; blocked at compile: missing diagnostics_profile_events.hpp in source and test
+tests/doctest/runtime/test_memory.cpp	doctest	no	no	20 cases; test-doctest-memory; isolated runner; 20/20 passed aarch64-macos Debug
+tests/doctest/runtime/test_native_filesystem_create_directory.cpp	doctest	yes	no	filesystem native create-directory case
+tests/doctest/runtime/test_native_filesystem_read_text_utf8.cpp	doctest	no	no	1 case; 7 assertion sites; registered as an isolated doctest module in build/tests/doctest.zig
+tests/doctest/runtime/test_native_filesystem_remove_file.cpp	doctest	yes	no	filesystem native remove-file case
+tests/doctest/runtime/test_native_route_plan_generation.cpp	doctest	no	no	1 doctest case; 5 preserved fatal assertion sites; not build-registered because the runtime net/types source closure is absent from the doctest graph
+tests/doctest/runtime/test_obj_size.cpp	doctest	no	no	16 cases; test-doctest-obj-size; isolated runner; 16/16 passed aarch64-macos Debug
+tests/doctest/runtime/test_parallel.cpp	doctest	no	no	doctest module or support
+tests/doctest/runtime/test_str_compress.cpp	doctest	no	no	doctest module or support
+tests/doctest/runtime/test_type_registry_growth.cpp	doctest	no	no	1 case; 100006 runtime assertions; test-doctest-type-registry-growth; isolated runner; passed aarch64-macos Debug
+tests/doctest/security/test_crypto.cpp	doctest	no	no	29 cases plus crypto_vectors_test.cpp; test-doctest-crypto; isolated runner; 113/113 passed aarch64-macos Debug
+tests/doctest/security/test_sandbox.cpp	doctest	no	no	21 cases; 78 assertion sites; test-doctest-sandbox; isolated runner; 20 pass; test_sandbox_cpp20_ownership expects capability queries to invoke a violation callback
+tests/doctest/security/test_secure_random.cpp	doctest	no	no	25 cases; 66 assertion sites; test-doctest-secure-random; isolated runner; passed aarch64-macos Debug; links Apple Security framework on macOS
+tests/doctest/security/test_security.cpp	doctest	no	no	doctest module or support
+tests/doctest/semantic/test_infinite_loop.cpp	doctest	no	no	13 isolated doctest cases; converted legacy fatal assertions to REQUIRE; all 13 cases passed on aarch64-macos Debug; test-doctest-semantic-infinite-loop
+tests/doctest/semantic/test_interface_semantic.cpp	doctest	no	no	7 isolated doctest cases; 31 original TEST_ASSERT sites represented; all 7 cases passed on aarch64-macos Debug; test-doctest-interface-semantic
+tests/doctest/semantic/test_interface_types.cpp	doctest	no	no	12 doctest cases; 32 preserved assertion sites; test-doctest-interface-types; isolated runner; 11 pass, interface_type_resolution fails (resolved kind is not TYPE_INTERFACE)
+tests/doctest/semantic/test_linter.cpp	doctest	no	no	27 doctest cases; 46 preserved fatal assertion sites; test-doctest-linter; isolated process; 27/27 passed aarch64-macos Debug
+tests/doctest/semantic/test_semantic_error.cpp	doctest	no	no	24 isolated doctest cases; 73 original assertion sites retained; all 24 cases passed on aarch64-macos Debug; test-doctest-semantic-error
+tests/doctest/semantic/test_symbol_table.cpp	doctest	no	no	26 doctest cases; 115 preserved assertion sites; test-doctest-symbol-table; isolated runner; 26/26 pass aarch64-macos Debug
+tests/doctest/semantic/test_type_alias_semantic.cpp	doctest	no	no	12 doctest cases; 53 preserved assertion sites; test-doctest-type-alias-semantic; isolated runner; 11 pass, valid_struct_type_alias fails (one semantic error)
+tests/doctest/semantic/test_type_guard.cpp	doctest	no	no	17 isolated doctest cases; all 17 passed on aarch64-macos Debug; test-doctest-type-guard
+tests/doctest/semantic/test_type_infer.cpp	doctest	no	no	37 isolated doctest cases; all 37 passed on aarch64-macos Debug; test-doctest-type-infer
+tests/doctest/semantic/test_visibility.cpp	doctest	no	no	8 cases; 21 assertion sites; test-doctest-visibility; isolated runner; passed aarch64-macos Debug
+tests/doctest/stdlib/test_collections.cpp	doctest	no	no	22 doctest cases; 120 preserved fatal assertion sites; unregistered: current source tree lacks the legacy VjValue and GC implementation symbols required to link the module
+tests/doctest/stdlib/test_json.cpp	doctest	no	no	Migrated from tests/stdlib/test_json.cpp; 31 isolated doctest cases; all 31 passed on aarch64-macos Debug; test-doctest-json
+tests/doctest/stdlib/test_logging.cpp	doctest	no	no	31 doctest cases; 89 preserved fatal assertion sites; test-doctest-logging; isolated process; all cases passed aarch64-macos Debug
+tests/doctest/stdlib/test_path.cpp	doctest	no	no	46 doctest cases; 179 preserved fatal assertion sites; test-doctest-path; isolated process; all cases passed aarch64-macos Debug
+tests/doctest/stdlib/test_testing.cpp	doctest	no	no	26 doctest cases; 59 preserved fatal assertion sites; test-doctest-testing; isolated process; all cases passed aarch64-macos Debug
+tests/doctest/stdlib/test_vj_logger_fallback.cpp	doctest	no	no	2 cases; 9 assertion sites; test-doctest-vj-logger-fallback; isolated runner; passed aarch64-macos Debug
+tests/doctest/stdlib/test_xml.cpp	doctest	no	no	21 cases; 55 assertion sites; test-doctest-xml; isolated runner; passed aarch64-macos Debug
+tests/doctest/stress/test_stress.cpp	doctest	no	no	doctest module or support
+tests/doctest/tools/test_test_runner.cpp	doctest	no	no	22 doctest cases; migrated from legacy runner; build blocked by unresolved CLI and VM/runtime dependency closure; previous test_test_runner target was removed from current build graph
+tests/doctest/unit/test_cpp20_test_framework.cpp	doctest	no	no	doctest module or support
+tests/doctest/unit/test_generics.cpp	doctest	no	no	doctest module or support
+tests/doctest/unit/test_generics_semantic.cpp	doctest	no	no	doctest module or support
+tests/doctest/unit/test_monomorph.cpp	doctest	no	no	doctest module or support
+tests/doctest/utils/test_arena.cpp	doctest	no	no	8 cases; test-doctest-arena; isolated runner; 8/8 passed aarch64-macos Debug
+tests/doctest/utils/test_asan_arena.cpp	doctest	no	no	4 doctest cases; 5007 assertion sites; registered in test-doctest-arena; preserves alignment, reset, and 5000-byte integrity checks; 10/11 arena cases pass; 64-byte alignment case fails; UBSAN/TSAN options follow repository build settings; ASAN instrumentation remains blocked by repository runtime sanitizer qualification gate
+tests/doctest/utils/test_buffer.cpp	doctest	no	no	8 cases; test-doctest-buffer; isolated runner; 8/8 passed aarch64-macos Debug
+tests/doctest/utils/test_debug.cpp	doctest	no	no	doctest module or support
+tests/doctest/utils/test_doctest_xxhash.cpp	doctest	no	no	doctest module or support
+tests/doctest/utils/test_hashtable.cpp	doctest	no	no	9 cases; test-doctest-hashtable; isolated runner; 9/9 passed aarch64-macos Debug
+tests/doctest/utils/test_platform.cpp	doctest	no	no	doctest module or support
+tests/doctest/utils/test_profiler.cpp	doctest	no	no	19 doctest cases; migrated from the hand-written runner; registration blocked because debug/diagnostics_profile_events.hpp is absent
+tests/doctest/utils/test_vector.cpp	doctest	no	no	6 cases; test-doctest-vector; isolated runner; 6/6 passed aarch64-macos Debug
+tests/doctest/workflow/recursive_nullable_generic_static_output_test.cpp	doctest	no	yes	one isolated doctest case preserves native workflow execution and JSON output contract; referenced by recursive_nullable_generic_static_output.sh; full scenario remains unverified because current VJ binaries reject --workflow
+tests/doctest/workflow/reduce_type_contract_test.cpp	doctest	no	no	1 doctest case; semantic acceptance and rejection coverage preserved; test-doctest-workflow-reduce-type-contract; isolated process; 1/1 passed with 40 runtime assertions on aarch64-macos Debug
+tests/doctest/workflow/test_workflow_native_any_array_artifact_literal.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_helper_artifact.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_helper_output.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_helper_publish.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_helper_with_activity.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_input_artifact.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_input_output.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_input_publish.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_input_with_activity.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_output_literal.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_publish_literal.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_returning_activity_artifact.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_returning_activity_output.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_returning_activity_publish.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_returning_activity_with.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_array_static_literal_with_activity.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_artifact_literal.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_helper_artifact.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_helper_output.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_helper_publish.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_input_artifact.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_input_output.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_input_publish.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_input_with_activity.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_output_literal.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_publish_literal.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_returning_activity_artifact.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_returning_activity_output.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_returning_activity_publish.cpp	doctest	no	yes	doctest module or support
+tests/doctest/workflow/test_workflow_native_any_returning_activity_with.cpp	doctest	no	yes	doctest module or support
+tests/e2e/test_e2e.cpp	legacy	no	no	candidate handwritten test suite
+tests/fuzz/fuzz.cpp	legacy	no	no	fuzz harness; classify as suite or tool
+tests/fuzz/fuzz_l5.cpp	legacy	no	no	fuzz harness; classify as suite or tool
+tests/fuzz/fuzz_l5_libfuzzer.cpp	legacy	no	no	fuzz harness; classify as suite or tool
+tests/fuzz/fuzz_parser.cpp	legacy	no	no	fuzz harness; classify as suite or tool
+tests/fuzz/l5_lsan_smoke.cpp	legacy	no	no	fuzz harness; classify as suite or tool
+tests/fuzz/test_fuzz_lexer.cpp	legacy	no	no	fuzz harness; classify as suite or tool
+tests/generics/test_constraints.cpp	legacy	no	no	candidate handwritten test suite
+tests/integration/integration.cpp	legacy	no	no	test support implementation; retain under its owning suite and do not register as a standalone doctest module
+tests/integration/test_generics_integration.cpp	legacy	no	no	candidate handwritten test suite
+tests/integration/test_w15_backend_run_batch.cpp	legacy	no	no	candidate handwritten test suite
+tests/integration/test_w15_midend_integration.cpp	legacy	no	no	candidate handwritten test suite
+tests/ir/test_cpp_checked_type_graph.cpp	legacy	no	no	candidate handwritten test suite
+tests/misc/test_for_debug.cpp	legacy	no	no	candidate handwritten test suite
+tests/misc/test_generic_interface_debug.cpp	legacy	no	no	candidate handwritten test suite
+tests/misc/test_interp_lexer.cpp	legacy	no	no	candidate handwritten test suite
+tests/misc/test_minimal_bench.cpp	legacy	no	no	candidate handwritten test suite
+tests/misc/test_progressive_func.cpp	legacy	no	no	candidate handwritten test suite
+tests/module/test_module.cpp	legacy	no	no	candidate handwritten test suite
+tests/doctest/module/module_coverage_test.cpp	doctest	no	no	17 module declaration, import/export, and module API cases; test-doctest-module-coverage; isolated runner; 17/17 passed aarch64-macos Debug
+tests/module/test_module_edge_cases.cpp	legacy	no	no	candidate handwritten test suite
+tests/doctest/module/nested_modules_test.cpp	doctest	no	no	10 nested module parsing cases; test-doctest-nested-modules; isolated runner; 10/10 passed aarch64-macos Debug
+tests/doctest/package/package_api_test.cpp	doctest	no	no	47 isolated doctest cases migrated from the handwritten package API suite; test-doctest-package-api
+tests/package/test_vjpm.cpp	legacy	no	no	candidate handwritten test suite
+tests/proptest/proptest.cpp	legacy	no	no	test support implementation; retain under its owning suite and do not register as a standalone doctest module
+tests/runtime/l5_cooperative_cancel_worker.cpp	legacy	no	no	subprocess fixture for L5 runtime tests; retain as helper executable input
+tests/runtime/l5_malformed_worker.cpp	legacy	no	no	subprocess fixture for L5 runtime tests; retain as helper executable input
+tests/runtime/test_hot_reload.cpp	legacy	no	no	candidate handwritten test suite
+tests/runtime/test_l5.cpp	legacy	no	no	candidate handwritten test suite
+tests/runtime/test_mem_integration.cpp	legacy	no	no	candidate handwritten test suite
+tests/runtime/test_memory_limit.cpp	legacy	no	no	candidate handwritten test suite
+tests/runtime/test_memory_limit_standalone.cpp	legacy	no	no	candidate handwritten test suite
+tests/runtime/test_native_process_channel.cpp	legacy	no	no	POSIX child-process channel integration suite; source depends on native string/array/returned-value owners and has no independently registered source closure in current build graph
+tests/runtime/test_native_runtime_strings.cpp	legacy	no	no	candidate handwritten test suite
+tests/runtime/test_types.cpp	legacy	no	no	runtime types suite; owning generated Zig host needs source-level migration mapping
+tests/doctest/semantic/impl_interface_test.cpp	doctest	no	no	17 isolated doctest cases migrated from the legacy test.h suite; test-doctest-impl-interface
+tests/doctest/parser/lambda_advanced_contexts_test.cpp	doctest	no	no	12 lambda parsing cases; test-doctest-lambda-advanced-contexts; isolated runner; 12/12 passed aarch64-macos Debug
+tests/doctest/semantic/lambda_semantic_test.cpp	doctest	no	no	48 isolated doctest cases migrated from the handwritten semantic suite; test-doctest-lambda-semantic
+tests/doctest/semantic/lambda_type_system_test.cpp	doctest	no	no	11 lambda type system cases; test-doctest-lambda-type-system; isolated runner; 11/11 passed aarch64-macos Debug
+tests/semantic/test_semantic_analyzer.cpp	legacy	no	no	candidate handwritten test suite
+tests/doctest/semantic/type_test.cpp	doctest	no	no	63 isolated doctest cases migrated from the handwritten type system suite; test-doctest-type-system
+tests/semantic/test_type_checker.cpp	legacy	no	no	candidate handwritten test suite
+tests/semantic/test_type_compat.cpp	legacy	no	no	candidate handwritten test suite
+tests/doctest/security/crypto_vectors_test.cpp	doctest	no	no	84 cryptographic cases; test-doctest-crypto; isolated runner; passed aarch64-macos Debug
+tests/stdlib/test_db.cpp	legacy	no	no	candidate handwritten test suite
+tests/stdlib/test_db_spi_fixture.cpp	legacy	no	no	support source; assign to owning module
+tests/stdlib/test_http.cpp	legacy	no	no	candidate handwritten test suite
+tests/stdlib/test_regex.cpp	legacy	no	no	candidate handwritten test suite
+tests/stdlib/test_stdlib.cpp	legacy	no	no	candidate handwritten test suite
+tests/stdlib/vm_stubs.cpp	legacy	no	no	support source; assign to owning module
+tests/test_fixture_inst.cpp	legacy	no	no	support source; assign to owning module
+tests/doctest/semantic/type_alias_parsing_test.cpp	doctest	no	no	14 type alias parser cases; test-doctest-type-alias; isolated runner; 14/14 passed aarch64-macos Debug
+tests/type_alias/test_type_alias_coverage.cpp	legacy	no	no	candidate handwritten test suite
+tests/unit/checked_function_path_identity_probe.cpp	legacy	no	no	support source; assign to owning module
+tests/unit/runtime/test_startup_trace_clock.cpp	legacy	no	no	candidate handwritten test suite
+tests/unit/shared_env_loader_probe.cpp	legacy	no	no	support source; assign to owning module
+tests/unit/test_cpp20_ir.cpp	legacy	no	no	candidate handwritten test suite
+tests/unit/test_cpp20_public_api.cpp	legacy	no	no	candidate handwritten test suite
+tests/unit/test_cpp20_runtime.cpp	legacy	no	no	candidate handwritten test suite
+tests/unit/test_cpp20_semantic.cpp	legacy	no	no	candidate handwritten test suite
+tests/unit/test_cpp20_vm.cpp	legacy	no	no	candidate handwritten test suite
+tests/vm/test_closure.cpp	legacy	no	no	candidate handwritten test suite
+tests/vm/test_vm.cpp	legacy	no	no	candidate handwritten test suite
+tests/vm/test_vm_debug.cpp	legacy	no	no	candidate handwritten test suite
+tests/workflow/test_structured_runtime.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_child_timeout.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_compensation.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_compensation_snapshot.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_compensation_validation.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_contextual_durable.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_contextual_event_durable.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_contextual_lowering.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_durable_cancel.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_durable_cancel_after_timer_claim.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_durable_retry.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_durable_timer_identity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_dynamic_selector_runtime_contract.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_for_each_snapshot.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_for_each_timeout.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_ir.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_join_any_runtime.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_join_any_snapshot.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_native_activity_primitive_result_expressions.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_adapter.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_native_aggregate_equality.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_array_aggregate_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_array_prefix_rest_destructuring.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_array_rest_destructuring.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_binary_division_by_zero.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_artifact_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_helper_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_input_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_input_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_input_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_output_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_publish_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_bool_array_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_and_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_artifact_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_artifact_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_not_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_output_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_output_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_publish_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_publish_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_static_literal_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_boolean_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_builtin_array_activity_matrix.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_cancel_expression_source_host.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_cancel_parent_source_host.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_cancel_source_host.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_choose_mutable_object_member.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_compensation_snapshot.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_compensation_source_host.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_contextual_controls.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_aggregate_equality_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_aggregate_equality_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_aggregate_equality_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_aggregate_equality_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_aggregate_equality_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_aggregate_ternary_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_aggregate_ternary_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_aggregate_ternary_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_aggregate_ternary_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_aggregate_ternary_with_activity_local.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_generic_schema_index_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_generic_schema_index_key_suffix_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_generic_schema_index_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_generic_schema_index_suffix_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_generic_schema_index_suffix_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_generic_schema_key_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_generic_schema_key_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_generic_schema_key_suffix_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_generic_schema_key_suffix_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_nullable_generic_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_nullable_generic_result.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_object_index_key.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_object_index_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_object_key.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_object_key_index_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_object_key_suffix.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_object_member.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_recursive_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_recursive_generic_schema_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_recursive_nullable_generic_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_recursive_nullable_generic_schema_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_expression.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_index.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_index_member_key.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_indexes.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_indexes_expression.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_key_indexes.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_key_indexes_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_keys.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_keys_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_keys_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_member_key.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_member_key_suffix.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_named_aggregate_index.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_named_aggregate_member.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_triple_index_expression.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_dynamic_result_triple_indexes.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_fanout_durable.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_fixed_array_static_literal_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_add_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_addition_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_artifact_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_helper_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_input_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_input_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_input_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_output_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_publish_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_array_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_artifact_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_artifact_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_divide_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_division_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_helper_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_modulo_by_zero.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_modulo_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_modulo_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_multiplication_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_multiply_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_output_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_output_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_publish_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_publish_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_static_literal_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_subtract_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_float_subtraction_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_foreach_parallel_retry_suspension.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_foreach_retry_suspension.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_alias_schema_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_alias_schema_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_alias_schema_helper_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_alias_schema_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_alias_schema_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_alias_schema_literal_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_alias_schema_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_named_schema_evaluator_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_schema_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_schema_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_schema_helper_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_schema_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_schema_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_schema_literal_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_generic_schema_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_aggregate_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_aggregate_with_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_alias_default_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_alias_input_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_alias_input_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_alias_input_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_alias_input_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_alias_schema_literal_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_input_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_input_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_input_data_sink.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_input_index_aggregate_data_flow.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_input_index_suffix_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_input_index_suffix_data_sink.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_input_key_aggregate_data_flow.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_input_key_suffix_data_flow.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_input_member_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_input_member_data_sink.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_input_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_input_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_object_schema_key_suffix_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_object_schema_key_suffix_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_runtime_aggregate_sink.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_runtime_expression_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_schema_dynamic_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_schema_dynamic_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_schema_index_suffix_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_generic_schema_index_suffix_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_nullable_generic_input_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_nullable_generic_input_data_sink.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_nullable_generic_input_member_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_nullable_generic_input_member_data_sink.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_nullable_reduce_result_activity_arguments.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_nullable_reduce_result_artifacts.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_nullable_reduce_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_object_alias_reduce_projection_activity_arguments.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_recursive_nullable_generic_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_recursive_nullable_generic_schema_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_reduce_projection_activity_arguments.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_schema_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_schema_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_schema_helper_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_schema_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_schema_input_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_schema_input_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_schema_input_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_schema_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_schema_literal_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_schema_result.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_schema_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_imported_schema_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_artifact_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_helper_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_input_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_input_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_input_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_output_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_publish_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_int_array_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_add_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_addition_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_addition_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_addition_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_artifact_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_artifact_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_divide_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_division_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_division_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_division_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_greater_equal_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_greater_equal_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_greater_equal_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_greater_equal_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_greater_than_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_greater_than_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_greater_than_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_greater_than_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_helper_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_less_equal_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_less_equal_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_less_equal_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_less_equal_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_less_than_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_less_than_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_less_than_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_less_than_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_modulo_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_modulo_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_modulo_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_modulo_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_multiplication_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_multiplication_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_multiplication_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_multiply_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_publish_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_publish_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_static_literal_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_subtract_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_subtraction_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_subtraction_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_integer_subtraction_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_join_any.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_map_aggregate_result_imported_nullable_activity_arguments.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_map_aggregate_result_nullable_activity_arguments.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_map_compensation.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_map_compensation_snapshot.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_map_dynamic_projection.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_map_imported_result_projection.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_map_mixed_dynamic_projection.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_map_reduce_result_bindings.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_map_result_projection.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_member_input.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mixed_add_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mixed_divide_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mixed_modulo_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mixed_multiply_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mixed_subtract_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_multiple_catch_source_host.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mutable_array_index_compound.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mutable_double_dynamic_object_key.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mutable_dynamic_array_index.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mutable_dynamic_object_key.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mutable_nested_aggregate_path.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mutable_nested_dynamic_array_index.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mutable_nested_dynamic_object_key.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mutable_nested_object_member.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mutable_nested_scalar_path.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mutable_nested_scalar_path_compound.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mutable_object_member_compound.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mutable_quadruple_dynamic_object_key.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_mutable_triple_dynamic_object_key.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_named_schema_evaluator_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_named_schema_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_named_schema_input_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_named_schema_input_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_named_schema_input_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_named_schema_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_named_schema_literal_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_named_schema_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_alias_schema_result.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_applied_schema_result_member.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_array_destructuring.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_artifact_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_helper_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_input_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_input_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_input_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_output_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_publish_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_int_array_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_struct_destructuring.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nested_tuple_destructuring.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_artifact_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_artifact_helper.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_artifact_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_input.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_output_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_output_helper.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_output_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_publish_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_publish_helper.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_publish_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_null_static_literal_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_artifact_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_helper_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_input.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_input_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_input_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_input_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_output_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_publish_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_array_static_literal_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_generic_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_generic_evaluator_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_generic_schema_result.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_artifact_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_helper_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_input_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_input_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_input_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_key_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_output_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_publish_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_object_static_literal_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_reduce_result_activity_arguments.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_reduce_result_artifacts.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_reduce_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_scalar_artifact_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_scalar_artifact_helper.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_scalar_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_scalar_output_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_scalar_output_helper.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_scalar_publish_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_scalar_publish_helper.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_scalar_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_scalar_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_scalar_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_scalar_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_scalar_static_literal_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_nullable_schema_result.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_numeric_unary.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_artifact_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_helper_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_input_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_input_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_input_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_output_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_publish_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_array_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_artifact_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_fanout.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_helper_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_input_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_input_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_input_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_output_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_publish_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_object_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_once_source_host.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_output_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_parallel_compensation.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_parallel_failure.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_parallel_retry.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_parallel_retry_suspension.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_parallel_timeout.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_generic_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_generic_schema_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_nullable_generic_evaluator_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_nullable_generic_evaluator_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_nullable_generic_host_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_nullable_generic_host_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_nullable_generic_host_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_nullable_generic_input_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_nullable_generic_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_nullable_generic_returning_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_nullable_generic_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_nullable_generic_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_nullable_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_nullable_static_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_nullable_static_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_recursive_schema_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_reduce_dynamic_projection.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_reduce_projection_activity_arguments.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_retry_cancellation.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_retry_compensation.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_retry_compensation_durable.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_retry_mutation_source_host.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_retry_once_source_host.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_retry_parallel.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_retry_source_host.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_retry_timeout_suspension.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_reverse_mixed_add_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_reverse_mixed_divide_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_reverse_mixed_modulo_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_reverse_mixed_multiply_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_reverse_mixed_subtract_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_scalar_chain_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_aggregate_sink.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_expression.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_named_aggregate_sink.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_sink_probe.cpp	legacy	no	yes	support source; assign to owning module
+tests/workflow/test_workflow_native_schema_result_with_arithmetic_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_division_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_float_addition_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_float_division_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_float_modulo_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_float_multiplication_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_float_subtraction_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_mixed_addition_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_mixed_addition_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_mixed_division_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_mixed_division_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_mixed_modulo_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_mixed_modulo_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_mixed_multiplication_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_mixed_multiplication_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_mixed_subtraction_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_mixed_subtraction_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_modulo_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_multiplication_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_reverse_addition_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_reverse_division_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_reverse_modulo_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_reverse_multiplication_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_reverse_subtraction_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_schema_result_with_subtraction_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_shallow_array_destructuring.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_shallow_object_destructuring.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_sink_host.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_source_host.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_static_aggregate_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_static_struct_result_sinks.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_static_struct_with_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_static_struct_with_activity_parallel.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_artifact_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_helper_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_helper_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_input_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_input_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_input_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_output_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_publish_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_array_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_artifact_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_artifact_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_helper_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_helper_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_input_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_output_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_output_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_publish_binding.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_publish_literal.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_pure_evaluator_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_returning_activity_artifact.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_returning_activity_output.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_returning_activity_publish.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_returning_activity_with.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_string_static_literal_with_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_timeout_source_host.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_try_source_host.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_try_suspension_source_host.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_tuple_aggregate_activity_argument.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_native_typed_array_activity.cpp	legacy	no	yes	candidate handwritten test suite
+tests/workflow/test_workflow_once_external_recovery.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_parallel_compensation.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_parallel_compensation_snapshot.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_parallel_snapshot.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_retry_exponential_jitter.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_retry_parallel_compensation_snapshot.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_retry_result_replay.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_runtime_snapshot.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_lowering.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_output_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_array_static_literal_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_output_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_any_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_array_prefix_rest_destructuring.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_array_rest_destructuring.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_output_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_bool_array_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_boolean_artifact_binding.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_boolean_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_boolean_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_boolean_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_boolean_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_boolean_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_boolean_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_boolean_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_boolean_static_literal_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_builtin_array_activity_matrix.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_cancel.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_cancel_expression.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_cancel_parent.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_choose_mutable_object_member.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_compensation.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_compensation_snapshot.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_generic_schema_index_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_generic_schema_index_key_suffix_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_generic_schema_index_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_generic_schema_index_suffix_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_generic_schema_index_suffix_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_generic_schema_key_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_generic_schema_key_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_generic_schema_key_suffix_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_generic_schema_key_suffix_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_nullable_generic_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_object_index_key.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_object_index_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_object_key.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_object_key_index_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_object_key_suffix.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_recursive_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_recursive_generic_schema_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_recursive_nullable_generic_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_recursive_nullable_generic_schema_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_result_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_result_expression.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_result_key_indexes.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_result_key_indexes_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_dynamic_result_multi_index_expression.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_fanout.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_fanout_durable.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_fixed_array_static_literal_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_output_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_array_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_artifact_binding.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_division_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_modulo_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_multiplication_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_publish_binding.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_static_literal_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_float_subtraction_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_alias_schema_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_alias_schema_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_alias_schema_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_alias_schema_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_alias_schema_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_alias_schema_literal_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_alias_schema_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_named_schema_evaluator_sinks.cpp	legacy	no	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_schema_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_schema_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_schema_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_schema_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_schema_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_schema_literal_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_generic_schema_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_host.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_aggregate_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_aggregate_with_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_alias_default_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_alias_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_alias_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_alias_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_alias_schema_literal_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_input_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_input_data_sink.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_input_index_aggregate_data_flow.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_input_index_suffix_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_input_index_suffix_data_sink.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_input_key_aggregate_data_flow.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_input_key_suffix_data_flow.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_input_member_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_input_member_data_sink.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_object_schema_key_suffix_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_object_schema_key_suffix_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_runtime_aggregate_sink.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_runtime_expression_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_schema_dynamic_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_schema_dynamic_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_schema_index_suffix_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_generic_schema_index_suffix_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_nullable_generic_input_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_nullable_generic_input_data_sink.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_nullable_generic_input_member_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_nullable_generic_input_member_data_sink.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_nullable_reduce_result_activity_arguments.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_nullable_reduce_result_artifacts.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_nullable_reduce_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_object_alias_reduce_projection_activity_arguments.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_recursive_nullable_generic_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_recursive_nullable_generic_schema_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_reduce_projection_activity_arguments.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_schema_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_schema_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_schema_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_schema_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_schema_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_schema_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_schema_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_schema_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_schema_literal_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_imported_schema_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_output_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_int_array_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_integer_artifact_binding.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_integer_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_integer_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_integer_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_integer_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_integer_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_integer_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_integer_publish_binding.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_integer_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_integer_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_integer_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_integer_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_integer_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_integer_static_literal_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_map_aggregate_result_imported_nullable_activity_arguments.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_map_aggregate_result_nullable_activity_arguments.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_map_compensation.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_map_compensation_snapshot.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_map_dynamic_projection.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_map_mixed_dynamic_projection.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_map_projection_activity_arguments.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_map_with_activity_arguments.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_mutable_array_index_compound.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_mutable_double_dynamic_object_key.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_mutable_dynamic_array_index.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_mutable_dynamic_object_key.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_mutable_nested_aggregate_path.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_mutable_nested_dynamic_array_index.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_mutable_nested_dynamic_object_key.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_mutable_nested_object_member.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_mutable_nested_scalar_path.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_mutable_nested_scalar_path_compound.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_mutable_object_member_compound.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_mutable_quadruple_dynamic_object_key.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_mutable_triple_dynamic_object_key.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_named_schema_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_named_schema_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_named_schema_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_named_schema_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_named_schema_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_named_schema_literal_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_named_schema_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_applied_schema_result_member.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_array_destructuring.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_output_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_int_array_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_struct_destructuring.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nested_tuple_destructuring.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_artifact_binding.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_artifact_helper.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_output_binding.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_output_helper.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_output_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_publish_binding.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_publish_helper.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_null_static_literal_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_input.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_output_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_array_static_literal_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_generic_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_generic_evaluator_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_generic_schema_result.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_key_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_output_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_object_static_literal_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_reduce_result_activity_arguments.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_reduce_result_artifacts.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_reduce_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_scalar_artifact_binding.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_scalar_artifact_helper.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_scalar_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_scalar_output_binding.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_scalar_output_helper.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_scalar_publish_binding.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_scalar_publish_helper.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_scalar_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_scalar_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_scalar_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_scalar_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_nullable_scalar_static_literal_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_output_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_array_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_fanout.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_output_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_object_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_once.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_parallel_compensation.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_generic_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_nullable_generic_evaluator_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_nullable_generic_evaluator_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_nullable_generic_host_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_nullable_generic_host_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_nullable_generic_host_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_nullable_generic_input_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_nullable_generic_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_nullable_generic_returning_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_nullable_generic_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_nullable_generic_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_nullable_generic_static_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_nullable_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_nullable_static_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_nullable_static_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_recursive_schema_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_reduce_dynamic_projection.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_reduce_projection_activity_arguments.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_retry.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_retry_compensation.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_retry_once.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_schema_result_sink_probe.cpp	legacy	yes	no	support source; assign to owning module
+tests/workflow/test_workflow_source_vm_schema_result_with_mixed_addition_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_schema_result_with_mixed_division_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_schema_result_with_mixed_modulo_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_schema_result_with_mixed_multiplication_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_schema_result_with_mixed_subtraction_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_shallow_array_destructuring.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_shallow_object_destructuring.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_static_aggregate_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_static_struct_result_sinks.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_static_struct_with_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_static_struct_with_activity_parallel.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_helper_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_helper_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_input_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_input_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_input_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_output_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_array_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_artifact_binding.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_artifact_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_helper_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_helper_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_input_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_output_binding.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_output_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_publish_binding.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_publish_literal.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_pure_evaluator_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_returning_activity_artifact.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_returning_activity_output.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_returning_activity_publish.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_returning_activity_with.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_string_static_literal_with_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_timeout.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_try.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_try_suspension.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_tuple_aggregate_activity_argument.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_source_vm_typed_array_activity.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_state_store.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_state_store_idempotency_crash.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_state_store_idempotency_result.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_suspended_retry.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_suspended_try.cpp	legacy	yes	no	candidate handwritten test suite
+tests/workflow/test_workflow_suspended_try_timeout.cpp	legacy	yes	no	candidate handwritten test suite

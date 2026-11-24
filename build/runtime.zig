@@ -1,6 +1,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const compiler_core = @import("compiler_core.zig");
+const doctest = @import("tests/doctest.zig");
 const host_link = @import("host_link.zig");
 const host_compile_probe = @import("host_compile_probe.zig");
 
@@ -103,7 +104,10 @@ fn macOsLibraryHasTargetSlice(
     return false;
 }
 // Every published target must use archives built for its exact object format.
-pub const Context = struct { base: *const build_context.BuildContext };
+pub const Context = struct {
+    base: *const build_context.BuildContext,
+    doctest_step: *std.Build.Step,
+};
 pub const Result = struct {
     exe: host_link.Executable,
     vj_core: *std.Build.Step.Compile,
@@ -113,6 +117,36 @@ pub const Result = struct {
     cfg_feedback_test_step: *std.Build.Step,
     component_product_test_step: *std.Build.Step,
 };
+
+fn addIsolatedDoctest(b: *std.Build, exe: *std.Build.Step.Compile, cpp_flags: []const []const u8) void {
+    exe.root_module.addSystemIncludePath(b.path("third_party/vendor/doctest"));
+    exe.root_module.addIncludePath(b.path("engine/cpp/tests"));
+    exe.root_module.addIncludePath(b.path("tests/doctest/engine"));
+    exe.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/isolated_doctest.cpp"),
+        .flags = cpp_flags,
+    });
+}
+
+fn includeIsolatedDoctest(b: *std.Build, all: *std.Build.Step, executable: host_link.Executable) void {
+    const run = executable.run(b);
+    run.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run.has_side_effects = true;
+    all.dependOn(&run.step);
+}
+
+fn focusedDoctestRun(
+    b: *std.Build,
+    executable: host_link.Executable,
+    full_run: *std.Build.Step.Run,
+) *std.Build.Step {
+    const args = b.args orelse return &full_run.step;
+    const focused = executable.run(b);
+    focused.addArgs(args);
+    focused.has_side_effects = full_run.has_side_effects;
+    for (full_run.step.dependencies.items) |dependency| focused.step.dependOn(dependency);
+    return &focused.step;
+}
 
 fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, target: std.Target, cpp_flags: []const []const u8, c_flags: []const []const u8, use_libsodium: bool, net_backend_lib: *std.Build.Step.Compile, vj_libuv_lib: *std.Build.Step.Compile) void {
     compiler_core.addMacOSFrameworkSearchPath(b, artifact.root_module, target);
@@ -462,8 +496,9 @@ pub fn addSteps(context: *const Context) Result {
     prelude_test.root_module.linkSystemLibrary("c++", .{});
     prelude_test.root_module.addIncludePath(b.path("include"));
     prelude_test.root_module.addCMacro("VJ_CPP_PRODUCT_EXECUTION", "1");
+    addIsolatedDoctest(b, prelude_test, cpp_flags);
     prelude_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/component_prelude_test.cpp"),
+        .file = b.path("tests/doctest/engine/component_prelude_test.cpp"),
         .flags = cpp_flags,
     });
     prelude_test.root_module.addCSourceFile(.{
@@ -481,8 +516,9 @@ pub fn addSteps(context: *const Context) Result {
     const run_prelude_test = prelude_executable.run(b);
     run_prelude_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
     run_prelude_test.has_side_effects = true;
+    context.doctest_step.dependOn(&run_prelude_test.step);
     const prelude_test_step = b.step("test-component-prelude", "Validate product prelude declaration ownership");
-    prelude_test_step.dependOn(&run_prelude_test.step);
+    prelude_test_step.dependOn(focusedDoctestRun(b, prelude_executable, run_prelude_test));
     const selected_prelude_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
     const run_prelude_module = prelude_executable.run(b);
     run_prelude_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_prelude_module);
@@ -511,8 +547,9 @@ pub fn addSteps(context: *const Context) Result {
     candidate_accounting_test.root_module.addIncludePath(b.path("engine/cpp/include"));
     candidate_accounting_test.root_module.addIncludePath(b.path("engine/include"));
     candidate_accounting_test.root_module.addCMacro("VJ_CPP_PRODUCT_EXECUTION", "1");
+    addIsolatedDoctest(b, candidate_accounting_test, cpp_flags);
     candidate_accounting_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/checked_storage_candidate_accounting_test.cpp"),
+        .file = b.path("tests/doctest/engine/checked_storage_candidate_accounting_test.cpp"),
         .flags = cpp_flags,
     });
     compiler_core.linkInstalledVjCore(candidate_accounting_test, vj_core);
@@ -520,8 +557,9 @@ pub fn addSteps(context: *const Context) Result {
     const run_candidate_accounting_test = candidate_accounting_executable.run(b);
     run_candidate_accounting_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
     run_candidate_accounting_test.has_side_effects = true;
+    context.doctest_step.dependOn(&run_candidate_accounting_test.step);
     const candidate_accounting_test_step = b.step("test-checked-storage-candidate-accounting", "Validate bounded candidate storage decoding and accounting");
-    candidate_accounting_test_step.dependOn(&run_candidate_accounting_test.step);
+    candidate_accounting_test_step.dependOn(focusedDoctestRun(b, candidate_accounting_executable, run_candidate_accounting_test));
     const selected_candidate_accounting_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
     const run_candidate_accounting_module = candidate_accounting_executable.run(b);
     run_candidate_accounting_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_candidate_accounting_module);
@@ -548,10 +586,10 @@ pub fn addSteps(context: *const Context) Result {
         canonical_test.root_module.link_libc = true;
         canonical_test.root_module.linkSystemLibrary("c++", .{});
         canonical_test.root_module.addIncludePath(b.path("include"));
-        canonical_test.root_module.addIncludePath(b.path("engine/cpp/tests"));
         canonical_test.root_module.addCMacro("VJ_CPP_PRODUCT_EXECUTION", "1");
+        addIsolatedDoctest(b, canonical_test, cpp_flags);
         canonical_test.root_module.addCSourceFile(.{
-            .file = b.path("tests/module/canonical_cache_identity_test.cpp"),
+            .file = b.path("tests/doctest/module/canonical_cache_identity_test.cpp"),
             .flags = cpp_flags,
         });
         canonical_test.root_module.addCSourceFile(.{
@@ -569,8 +607,9 @@ pub fn addSteps(context: *const Context) Result {
         const run_canonical_test = canonical_executable.run(b);
         run_canonical_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
         run_canonical_test.has_side_effects = true;
+        context.doctest_step.dependOn(&run_canonical_test.step);
         const canonical_test_step = b.step("test-canonical-cache-identity", "Validate module canonical identity and self-import rejection");
-        canonical_test_step.dependOn(&run_canonical_test.step);
+        canonical_test_step.dependOn(focusedDoctestRun(b, canonical_executable, run_canonical_test));
         const selected_canonical_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
         const run_canonical_module = canonical_executable.run(b);
         run_canonical_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_canonical_module);
@@ -588,7 +627,7 @@ pub fn addSteps(context: *const Context) Result {
             "List selectable isolated canonical-identity test modules",
         );
         canonical_module_list_step.dependOn(&run_canonical_module_list.step);
-        prelude_test_step.dependOn(canonical_test_step);
+        if (b.args == null) prelude_test_step.dependOn(&run_canonical_test.step);
     }
     // Installation and executable linking share the same archive producer.
     const backend_destination = if (release_subpath) |sub|
@@ -613,15 +652,18 @@ pub fn addSteps(context: *const Context) Result {
     });
     linker_test.root_module.link_libc = true;
     linker_test.root_module.linkSystemLibrary("c++", .{});
+    addIsolatedDoctest(b, linker_test, cpp_flags);
     linker_test.root_module.addCSourceFiles(.{ .files = &.{
-        "engine/cpp/tests/host_linker_test.cpp", "engine/cpp/tests/support/host_linker_probe.cpp",
+        "tests/doctest/engine/host_linker_test.cpp", "tests/doctest/engine/support/host_linker_probe.cpp",
     }, .flags = cpp_flags });
     const linker_executable = host_link.finish(b, linker_test, host_tools, host_sanitizers);
     const run_linker_test = linker_executable.run(b);
     run_linker_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
     run_linker_test.has_side_effects = true;
-    const linker_test_step = b.step("test-host-linker", "Qualify loaded cross-unit host relocation identities");
-    linker_test_step.dependOn(&run_linker_test.step);
+    context.doctest_step.dependOn(&run_linker_test.step);
+    const linker_test_step = &run_linker_test.step;
+    b.step("test-host-linker", "Qualify loaded cross-unit host relocation identities")
+        .dependOn(focusedDoctestRun(b, linker_executable, run_linker_test));
     const selected_linker_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
     const run_linker_module = linker_executable.run(b);
     run_linker_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_linker_module);
@@ -796,8 +838,9 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_scheduler_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, component_scheduler_test, cpp_flags);
     component_scheduler_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/component_job_scheduler_queue_test.cpp"),
+        .file = b.path("tests/doctest/engine/component_job_scheduler_queue_test.cpp"),
         .flags = cpp_flags,
     });
     component_scheduler_test.root_module.addCSourceFiles(.{ .files = &.{
@@ -833,34 +876,171 @@ pub fn addSteps(context: *const Context) Result {
     component_scheduler_test.root_module.linkSystemLibrary("c++", .{});
     addCheckedHostLibraries(b, component_scheduler_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
     component_scheduler_test.root_module.linkLibrary(vj_core);
-    const run_component_scheduler_test = host_link.finish(b, component_scheduler_test, host_tools, host_sanitizers).run(b);
+    const component_scheduler_test_executable = host_link.finish(b, component_scheduler_test, host_tools, host_sanitizers);
+    const run_component_scheduler_test = component_scheduler_test_executable.run(b);
+    includeIsolatedDoctest(b, context.doctest_step, component_scheduler_test_executable);
     const component_scheduler_queue_test_step = b.step(
         "test-component-scheduler-queue",
         "Run the isolated scheduler queue and synchronous-root retirement module",
     );
-    component_scheduler_queue_test_step.dependOn(&run_component_scheduler_test.step);
+    component_scheduler_queue_test_step.dependOn(focusedDoctestRun(b, component_scheduler_test_executable, run_component_scheduler_test));
     const component_scheduler_test_step = b.step("test-component-scheduler", "Run the maintained component scheduler regression suite");
     component_scheduler_test_step.dependOn(&run_component_scheduler_test.step);
     component_scheduler_test_step.dependOn(linker_test_step);
+
+    const component_frame_test = b.addExecutable(.{
+        .name = "vj-component-frame-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(component_frame_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, component_frame_test, cpp_flags);
+    component_frame_test.root_module.addCSourceFiles(.{ .files = &.{
+        "tests/doctest/engine/component_frame_test.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_flags });
+    component_frame_test.root_module.addCSourceFile(.{
+        .file = b.path("src/vendor/utf8proc/utf8proc.c"),
+        .flags = c_flags,
+    });
+    component_frame_test.root_module.addIncludePath(b.path("include"));
+    component_frame_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_frame_test.root_module.addIncludePath(b.path("engine/include"));
+    component_frame_test.root_module.link_libc = true;
+    component_frame_test.root_module.linkSystemLibrary("c++", .{});
+    component_frame_test.root_module.linkLibrary(vj_core);
+    const component_frame_executable = host_link.finish(b, component_frame_test, host_tools, host_sanitizers);
+    const run_component_frame_test = component_frame_executable.run(b);
+    includeIsolatedDoctest(b, context.doctest_step, component_frame_executable);
+    const component_frame_test_step = b.step(
+        "test-component-frame",
+        "Run the isolated component frame publication and root-lifetime module",
+    );
+    component_frame_test_step.dependOn(focusedDoctestRun(b, component_frame_executable, run_component_frame_test));
+
+    const component_heap_test = b.addExecutable(.{
+        .name = "vj-component-heap-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(component_heap_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, component_heap_test, cpp_flags);
+    component_heap_test.root_module.addCSourceFiles(.{ .files = &.{
+        "tests/doctest/engine/component_heap_test.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_flags });
+    component_heap_test.root_module.addCSourceFile(.{
+        .file = b.path("src/vendor/utf8proc/utf8proc.c"),
+        .flags = c_flags,
+    });
+    component_heap_test.root_module.addIncludePath(b.path("include"));
+    component_heap_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_heap_test.root_module.addIncludePath(b.path("engine/include"));
+    component_heap_test.root_module.link_libc = true;
+    component_heap_test.root_module.linkSystemLibrary("c++", .{});
+    component_heap_test.root_module.linkLibrary(vj_core);
+    const component_heap_executable = host_link.finish(b, component_heap_test, host_tools, host_sanitizers);
+    const run_component_heap_test = component_heap_executable.run(b);
+    includeIsolatedDoctest(b, context.doctest_step, component_heap_executable);
+    b.step("test-component-heap", "Run the isolated component heap and collection module")
+        .dependOn(focusedDoctestRun(b, component_heap_executable, run_component_heap_test));
+
+    const component_resource_test = b.addExecutable(.{
+        .name = "vj-component-resource-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(component_resource_test.root_module, use_asan, use_ubsan, use_tsan);
+    component_resource_test.root_module.addSystemIncludePath(b.path("third_party/vendor/doctest"));
+    component_resource_test.root_module.addCSourceFiles(.{ .files = &.{
+        "tests/doctest/engine/component_resource_test.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_flags });
+    component_resource_test.root_module.addCSourceFile(.{
+        .file = b.path("src/vendor/utf8proc/utf8proc.c"),
+        .flags = c_flags,
+    });
+    component_resource_test.root_module.addIncludePath(b.path("include"));
+    component_resource_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_resource_test.root_module.addIncludePath(b.path("engine/include"));
+    component_resource_test.root_module.link_libc = true;
+    component_resource_test.root_module.linkSystemLibrary("c++", .{});
+    component_resource_test.root_module.linkLibrary(vj_core);
+    const component_resource_executable = host_link.finish(b, component_resource_test, host_tools, host_sanitizers);
+    const run_component_resource_test = component_resource_executable.run(b);
+    includeIsolatedDoctest(b, context.doctest_step, component_resource_executable);
+    b.step("test-component-resource", "Run the isolated component resource capability module")
+        .dependOn(focusedDoctestRun(b, component_resource_executable, run_component_resource_test));
+
+    const component_environment_builder_test = b.addExecutable(.{
+        .name = "vj-component-environment-builder-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(component_environment_builder_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, component_environment_builder_test, cpp_flags);
+    component_environment_builder_test.root_module.addCSourceFiles(.{ .files = &.{
+        "tests/doctest/engine/component_environment_builder_test.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_flags });
+    component_environment_builder_test.root_module.addCSourceFile(.{
+        .file = b.path("src/vendor/utf8proc/utf8proc.c"),
+        .flags = c_flags,
+    });
+    component_environment_builder_test.root_module.addIncludePath(b.path("include"));
+    component_environment_builder_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_environment_builder_test.root_module.addIncludePath(b.path("engine/include"));
+    component_environment_builder_test.root_module.addIncludePath(.{ .cwd_relative = artifact_layout.dependencyPath(b, "libsodium", "include") });
+    component_environment_builder_test.root_module.link_libc = true;
+    component_environment_builder_test.root_module.linkSystemLibrary("c++", .{});
+    component_environment_builder_test.root_module.linkLibrary(vj_core);
+    const component_environment_builder_executable = host_link.finish(b, component_environment_builder_test, host_tools, host_sanitizers);
+    const run_component_environment_builder_test = component_environment_builder_executable.run(b);
+    includeIsolatedDoctest(b, context.doctest_step, component_environment_builder_executable);
+    b.step("test-component-environment-builder", "Run the isolated component environment builder module")
+        .dependOn(focusedDoctestRun(b, component_environment_builder_executable, run_component_environment_builder_test));
 
     const native_yield_poll_test = b.addExecutable(.{
         .name = "vj-component-native-yield-poll-test",
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(native_yield_poll_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, native_yield_poll_test, cpp_flags);
     native_yield_poll_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/component_native_yield_poll_test.cpp"),
+        .file = b.path("tests/doctest/engine/component_native_yield_poll_test.cpp"),
         .flags = cpp_flags,
     });
     native_yield_poll_test.root_module.addIncludePath(b.path("engine/cpp/include"));
     native_yield_poll_test.root_module.link_libc = true;
     native_yield_poll_test.root_module.linkSystemLibrary("c++", .{});
-    const run_native_yield_poll_test = host_link.finish(
+    const native_yield_poll_executable = host_link.finish(
         b,
         native_yield_poll_test,
         host_tools,
         host_sanitizers,
-    ).run(b);
+    );
+    const run_native_yield_poll_test = native_yield_poll_executable.run(b);
+    includeIsolatedDoctest(b, context.doctest_step, native_yield_poll_executable);
     run_native_yield_poll_test.setEnvironmentVariable(
         "VJ_GA_TEST_MODULE",
         b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "",
@@ -869,7 +1049,7 @@ pub fn addSteps(context: *const Context) Result {
         "test-component-native-yield-poll",
         "Run the isolated native host-wake budget-gate module",
     );
-    native_yield_poll_test_step.dependOn(&run_native_yield_poll_test.step);
+    native_yield_poll_test_step.dependOn(focusedDoctestRun(b, native_yield_poll_executable, run_native_yield_poll_test));
 
     // Startup tracing must stay bounded and retain audit-critical profile
     // phases even after dynamic package identities saturate its fixed tables.
@@ -909,8 +1089,9 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_profile_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, component_profile_test, cpp_flags);
     component_profile_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/component_cost_profile_test.cpp"),
+        .file = b.path("tests/doctest/engine/component_cost_profile_test.cpp"),
         .flags = cpp_flags,
     });
     component_profile_test.root_module.addIncludePath(b.path("engine/cpp/include"));
@@ -937,17 +1118,19 @@ pub fn addSteps(context: *const Context) Result {
     const run_component_profile_test = component_profile_executable.run(b);
     run_component_profile_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
     run_component_profile_test.has_side_effects = true;
+    context.doctest_step.dependOn(&run_component_profile_test.step);
     run_component_profile_test.step.dependOn(linker_test_step);
     const component_profile_test_step = b.step("test-component-cost-profile", "Run function and tier diagnostic attribution regressions");
-    component_profile_test_step.dependOn(&run_component_profile_test.step);
+    component_profile_test_step.dependOn(focusedDoctestRun(b, component_profile_executable, run_component_profile_test));
 
     const component_candidate_allocator_test = b.addExecutable(.{
         .name = "vj-component-candidate-allocator-test",
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_candidate_allocator_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, component_candidate_allocator_test, cpp_flags);
     component_candidate_allocator_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/component_candidate_allocator_test.cpp"),
+        .file = b.path("tests/doctest/engine/component_candidate_allocator_test.cpp"),
         .flags = cpp_flags,
     });
     component_candidate_allocator_test.root_module.addIncludePath(b.path("include"));
@@ -984,19 +1167,21 @@ pub fn addSteps(context: *const Context) Result {
     const run_component_candidate_allocator_test = component_candidate_allocator_executable.run(b);
     run_component_candidate_allocator_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
     run_component_candidate_allocator_test.has_side_effects = true;
+    context.doctest_step.dependOn(&run_component_candidate_allocator_test.step);
     const component_candidate_allocator_test_step = b.step(
         "test-component-candidate-allocator",
         "Verify isolated candidate allocator and compiler-pool ownership contracts",
     );
-    component_candidate_allocator_test_step.dependOn(&run_component_candidate_allocator_test.step);
+    component_candidate_allocator_test_step.dependOn(focusedDoctestRun(b, component_candidate_allocator_executable, run_component_candidate_allocator_test));
 
     const component_request_tier_ledger_test = b.addExecutable(.{
         .name = "vj-component-request-tier-ledger-test",
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_request_tier_ledger_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, component_request_tier_ledger_test, cpp_flags);
     component_request_tier_ledger_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/component_request_tier_ledger_test.cpp"),
+        .file = b.path("tests/doctest/engine/component_request_tier_ledger_test.cpp"),
         .flags = cpp_flags,
     });
     component_request_tier_ledger_test.root_module.addIncludePath(b.path("engine/cpp/include"));
@@ -1011,12 +1196,13 @@ pub fn addSteps(context: *const Context) Result {
     const run_component_request_tier_ledger_test = component_request_tier_ledger_executable.run(b);
     run_component_request_tier_ledger_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
     run_component_request_tier_ledger_test.has_side_effects = true;
+    context.doctest_step.dependOn(&run_component_request_tier_ledger_test.step);
     run_component_request_tier_ledger_test.step.dependOn(linker_test_step);
     const component_request_tier_ledger_test_step = b.step(
         "test-component-request-tier-ledger",
         "Verify bounded per-request tier attribution retention and abort snapshots",
     );
-    component_request_tier_ledger_test_step.dependOn(&run_component_request_tier_ledger_test.step);
+    component_request_tier_ledger_test_step.dependOn(focusedDoctestRun(b, component_request_tier_ledger_executable, run_component_request_tier_ledger_test));
     const selected_request_tier_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
     const run_component_request_tier_ledger_module = component_request_tier_ledger_executable.run(b);
     run_component_request_tier_ledger_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_request_tier_module);
@@ -1042,27 +1228,24 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_candidate_memory_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, component_candidate_memory_test, cpp_flags);
     component_candidate_memory_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/component_candidate_memory_test.cpp"),
+        .file = b.path("tests/doctest/engine/component_candidate_memory_test.cpp"),
         .flags = cpp_flags,
     });
     component_candidate_memory_test.root_module.addIncludePath(b.path("engine/cpp/include"));
     component_candidate_memory_test.root_module.link_libc = true;
     component_candidate_memory_test.root_module.linkSystemLibrary("c++", .{});
-    const run_component_candidate_memory_test = host_link.finish(
+    const component_candidate_memory_executable = host_link.finish(
         b,
         component_candidate_memory_test,
         host_tools,
         host_sanitizers,
-    ).run(b);
+    );
+    const run_component_candidate_memory_test = component_candidate_memory_executable.run(b);
     run_component_candidate_memory_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
     const selected_candidate_memory_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
-    const run_component_candidate_memory_module = host_link.finish(
-        b,
-        component_candidate_memory_test,
-        host_tools,
-        host_sanitizers,
-    ).run(b);
+    const run_component_candidate_memory_module = component_candidate_memory_executable.run(b);
     run_component_candidate_memory_module.setEnvironmentVariable(
         "VJ_GA_TEST_MODULE",
         selected_candidate_memory_module,
@@ -1073,12 +1256,7 @@ pub fn addSteps(context: *const Context) Result {
         "Run one isolated candidate-memory test selected with VJ_GA_TEST_MODULE=name",
     );
     candidate_memory_module_step.dependOn(&run_component_candidate_memory_module.step);
-    const run_component_candidate_memory_module_list = host_link.finish(
-        b,
-        component_candidate_memory_test,
-        host_tools,
-        host_sanitizers,
-    ).run(b);
+    const run_component_candidate_memory_module_list = component_candidate_memory_executable.run(b);
     run_component_candidate_memory_module_list.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
     run_component_candidate_memory_module_list.addArg("--list-modules");
     const candidate_memory_module_list_step = b.step(
@@ -1087,11 +1265,12 @@ pub fn addSteps(context: *const Context) Result {
     );
     candidate_memory_module_list_step.dependOn(&run_component_candidate_memory_module_list.step);
     run_component_candidate_memory_test.has_side_effects = true;
+    context.doctest_step.dependOn(&run_component_candidate_memory_test.step);
     const component_candidate_memory_test_step = b.step(
         "test-component-candidate-memory",
         "Verify isolated candidate-generation owners share one bounded promotion budget",
     );
-    component_candidate_memory_test_step.dependOn(&run_component_candidate_memory_test.step);
+    component_candidate_memory_test_step.dependOn(focusedDoctestRun(b, component_candidate_memory_executable, run_component_candidate_memory_test));
 
     // Retry policy transitions are separate modules so quiet-window, failure,
     // memory-pressure, and saturated-deadline state cannot leak between cases.
@@ -1100,8 +1279,9 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_candidate_retry_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, component_candidate_retry_test, cpp_flags);
     component_candidate_retry_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/component_candidate_retry_test.cpp"),
+        .file = b.path("tests/doctest/engine/component_candidate_retry_test.cpp"),
         .flags = cpp_flags,
     });
     component_candidate_retry_test.root_module.addIncludePath(b.path("engine/cpp/include"));
@@ -1116,11 +1296,12 @@ pub fn addSteps(context: *const Context) Result {
     const run_component_candidate_retry_test = component_candidate_retry_executable.run(b);
     run_component_candidate_retry_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
     run_component_candidate_retry_test.has_side_effects = true;
+    context.doctest_step.dependOn(&run_component_candidate_retry_test.step);
     const component_candidate_retry_test_step = b.step(
         "test-component-candidate-retry",
         "Run isolated candidate-retry policy modules",
     );
-    component_candidate_retry_test_step.dependOn(&run_component_candidate_retry_test.step);
+    component_candidate_retry_test_step.dependOn(focusedDoctestRun(b, component_candidate_retry_executable, run_component_candidate_retry_test));
 
     const selected_candidate_retry_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
     const run_component_candidate_retry_module = component_candidate_retry_executable.run(b);
@@ -1149,8 +1330,9 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(crypto_uuid_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, crypto_uuid_test, cpp_flags);
     crypto_uuid_test.root_module.addCSourceFiles(.{ .files = &.{
-        "engine/cpp/tests/crypto_uuid_test.cpp",
+        "tests/doctest/engine/crypto_uuid_test.cpp",
         "engine/cpp/src/value_store.cpp",
         "engine/cpp/src/string_unicode.cpp",
         "src/semantic/type.cpp",
@@ -1179,11 +1361,12 @@ pub fn addSteps(context: *const Context) Result {
     const run_crypto_uuid_test = crypto_uuid_executable.run(b);
     run_crypto_uuid_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
     run_crypto_uuid_test.has_side_effects = true;
+    context.doctest_step.dependOn(&run_crypto_uuid_test.step);
     const crypto_uuid_test_step = b.step(
         "test-component-crypto-uuid",
         "Run isolated UUID format, concurrent entropy, and fork-reseed modules",
     );
-    crypto_uuid_test_step.dependOn(&run_crypto_uuid_test.step);
+    crypto_uuid_test_step.dependOn(focusedDoctestRun(b, crypto_uuid_executable, run_crypto_uuid_test));
     const selected_crypto_uuid_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
     const run_crypto_uuid_module = crypto_uuid_executable.run(b);
     run_crypto_uuid_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_crypto_uuid_module);
@@ -1209,8 +1392,9 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_operation_table_test.root_module, use_asan, use_ubsan, use_tsan);
+    doctest.addIsolatedRunner(b, component_operation_table_test, cpp_flags);
     component_operation_table_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/component_operation_table_test.cpp"),
+        .file = b.path("tests/doctest/engine/component_operation_table_test.cpp"),
         .flags = cpp_flags,
     });
     component_operation_table_test.root_module.addIncludePath(b.path("engine/cpp/include"));
@@ -1218,9 +1402,11 @@ pub fn addSteps(context: *const Context) Result {
     component_operation_table_test.root_module.addIncludePath(b.path("include"));
     component_operation_table_test.root_module.link_libc = true;
     component_operation_table_test.root_module.linkSystemLibrary("c++", .{});
-    const run_component_operation_table_test = host_link.finish(b, component_operation_table_test, host_tools, host_sanitizers).run(b);
+    const component_operation_table_executable = host_link.finish(b, component_operation_table_test, host_tools, host_sanitizers);
+    const run_component_operation_table_test = component_operation_table_executable.run(b);
+    context.doctest_step.dependOn(&run_component_operation_table_test.step);
     const component_operation_table_test_step = b.step("test-component-operation-table", "Validate immutable operation-table publication and lifetime");
-    component_operation_table_test_step.dependOn(&run_component_operation_table_test.step);
+    component_operation_table_test_step.dependOn(focusedDoctestRun(b, component_operation_table_executable, run_component_operation_table_test));
 
     // CFG feedback facts are pure checked metadata, with no backend dependency.
     const cfg_feedback_test = b.addExecutable(.{
@@ -1228,8 +1414,9 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(cfg_feedback_test.root_module, use_asan, use_ubsan, use_tsan);
+    doctest.addIsolatedRunner(b, cfg_feedback_test, cpp_flags);
     cfg_feedback_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/checked_cfg_feedback_test.cpp"),
+        .file = b.path("tests/doctest/engine/checked_cfg_feedback_test.cpp"),
         .flags = cpp_flags,
     });
     cfg_feedback_test.root_module.addIncludePath(b.path("engine/cpp/include"));
@@ -1237,9 +1424,11 @@ pub fn addSteps(context: *const Context) Result {
     cfg_feedback_test.root_module.addIncludePath(b.path("include"));
     cfg_feedback_test.root_module.link_libc = true;
     cfg_feedback_test.root_module.linkSystemLibrary("c++", .{});
-    const run_cfg_feedback_test = host_link.finish(b, cfg_feedback_test, host_tools, host_sanitizers).run(b);
+    const cfg_feedback_executable = host_link.finish(b, cfg_feedback_test, host_tools, host_sanitizers);
+    const run_cfg_feedback_test = cfg_feedback_executable.run(b);
+    context.doctest_step.dependOn(&run_cfg_feedback_test.step);
     const cfg_feedback_test_step = b.step("test-checked-cfg-feedback", "Validate checked CFG feedback facts and generation isolation");
-    cfg_feedback_test_step.dependOn(&run_cfg_feedback_test.step);
+    cfg_feedback_test_step.dependOn(focusedDoctestRun(b, cfg_feedback_executable, run_cfg_feedback_test));
 
     // Type-transfer reuse is an owner-local admission optimization. Keep its
     // independent-function and capture-component proof separate from product GA runs.
@@ -1248,8 +1437,9 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(cfg_type_transfer_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, cfg_type_transfer_test, cpp_flags);
     cfg_type_transfer_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/checked_cfg_type_transfer_reuse_test.cpp"),
+        .file = b.path("tests/doctest/engine/checked_cfg_type_transfer_reuse_test.cpp"),
         .flags = cpp_flags,
     });
     cfg_type_transfer_test.root_module.addIncludePath(b.path("engine/cpp/include"));
@@ -1268,11 +1458,12 @@ pub fn addSteps(context: *const Context) Result {
     const run_cfg_type_transfer_test = cfg_type_transfer_executable.run(b);
     run_cfg_type_transfer_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
     run_cfg_type_transfer_test.has_side_effects = true;
+    context.doctest_step.dependOn(&run_cfg_type_transfer_test.step);
     const cfg_type_transfer_test_step = b.step(
         "test-checked-cfg-type-transfer-reuse",
         "Run isolated type-fact reuse and capture-invalidation modules",
     );
-    cfg_type_transfer_test_step.dependOn(&run_cfg_type_transfer_test.step);
+    cfg_type_transfer_test_step.dependOn(focusedDoctestRun(b, cfg_type_transfer_executable, run_cfg_type_transfer_test));
 
     const selected_cfg_type_transfer_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
     const run_cfg_type_transfer_module = cfg_type_transfer_executable.run(b);
@@ -1306,19 +1497,19 @@ pub fn addSteps(context: *const Context) Result {
     }{
         .{
             .name = "vj-checked-forwarding-calls-test",
-            .source = "engine/cpp/tests/checked_forwarding_calls_test.cpp",
+            .source = "tests/doctest/engine/checked_forwarding_calls_test.cpp",
             .step = "test-checked-forwarding-calls",
             .description = "Validate checked forwarding rewrites and caller attribution",
         },
         .{
             .name = "vj-checked-leaf-inlining-test",
-            .source = "engine/cpp/tests/checked_leaf_inlining_test.cpp",
+            .source = "tests/doctest/engine/checked_leaf_inlining_test.cpp",
             .step = "test-checked-leaf-inlining",
             .description = "Validate checked leaf inlining and caller attribution",
         },
         .{
             .name = "vj-checked-region-inlining-test",
-            .source = "engine/cpp/tests/checked_region_inlining_test.cpp",
+            .source = "tests/doctest/engine/checked_region_inlining_test.cpp",
             .step = "test-checked-region-inlining",
             .description = "Validate checked region inlining and caller attribution",
         },
@@ -1329,19 +1520,17 @@ pub fn addSteps(context: *const Context) Result {
             .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
         });
         configureRuntimeSanitizer(rewrite_test.root_module, use_asan, use_ubsan, use_tsan);
+        doctest.addIsolatedRunner(b, rewrite_test, cpp_flags);
         rewrite_test.root_module.addCSourceFile(.{ .file = b.path(spec.source), .flags = cpp_flags });
         rewrite_test.root_module.addIncludePath(b.path("engine/cpp/include"));
         rewrite_test.root_module.addIncludePath(b.path("engine/include"));
         rewrite_test.root_module.addIncludePath(b.path("include"));
         rewrite_test.root_module.link_libc = true;
         rewrite_test.root_module.linkSystemLibrary("c++", .{});
-        const run_rewrite_test = host_link.finish(
-            b,
-            rewrite_test,
-            host_tools,
-            host_sanitizers,
-        ).run(b);
-        b.step(spec.step, spec.description).dependOn(&run_rewrite_test.step);
+        const rewrite_executable = host_link.finish(b, rewrite_test, host_tools, host_sanitizers);
+        const run_rewrite_test = rewrite_executable.run(b);
+        b.step(spec.step, spec.description).dependOn(focusedDoctestRun(b, rewrite_executable, run_rewrite_test));
+        context.doctest_step.dependOn(&run_rewrite_test.step);
     }
 
     // Keep the GC root/collection regression in the maintained component
@@ -1352,8 +1541,9 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_gc_test.root_module, use_asan, use_ubsan, use_tsan);
+    doctest.addIsolatedRunner(b, component_gc_test, cpp_flags);
     component_gc_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/component_job_gc_test.cpp"),
+        .file = b.path("tests/doctest/engine/component_job_gc_test.cpp"),
         .flags = cpp_flags,
     });
     component_gc_test.root_module.addCSourceFiles(.{ .files = &.{
@@ -1388,6 +1578,7 @@ pub fn addSteps(context: *const Context) Result {
     addCheckedHostLibraries(b, component_gc_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
     component_gc_test.root_module.linkLibrary(vj_core);
     const run_component_gc_test = host_link.finish(b, component_gc_test, host_tools, host_sanitizers).run(b);
+    context.doctest_step.dependOn(&run_component_gc_test.step);
     run_component_gc_test.step.dependOn(linker_test_step);
     const component_gc_test_step = b.step("test-component-gc", "Run the maintained component GC root and collection regression suite");
     component_gc_test_step.dependOn(&run_component_gc_test.step);
@@ -1397,8 +1588,17 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_json_test.root_module, use_asan, use_ubsan, use_tsan);
+    doctest.addIsolatedRunner(b, component_json_test, cpp_flags);
     component_json_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/component_json_test.cpp"),
+        .file = b.path("tests/doctest/engine/component_json_test.cpp"),
+        .flags = cpp_flags,
+    });
+    component_json_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/value_store_generation_test.cpp"),
+        .flags = cpp_flags,
+    });
+    component_json_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/component_environment_generation_test.cpp"),
         .flags = cpp_flags,
     });
     component_json_test.root_module.addCSourceFiles(.{ .files = &.{
@@ -1414,6 +1614,7 @@ pub fn addSteps(context: *const Context) Result {
     }, .flags = cpp_flags });
     component_json_test.root_module.addIncludePath(b.path("include"));
     component_json_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_json_test.root_module.addIncludePath(b.path("engine/cpp/src"));
     component_json_test.root_module.addIncludePath(b.path("engine/include"));
     component_json_test.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     component_json_test.root_module.addIncludePath(b.path("src/vendor/sqlite/amalgamation"));
@@ -1424,10 +1625,24 @@ pub fn addSteps(context: *const Context) Result {
     component_json_test.root_module.linkSystemLibrary("c++", .{});
     addCheckedHostLibraries(b, component_json_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
     component_json_test.root_module.linkLibrary(vj_core);
-    const run_component_json_test = host_link.finish(b, component_json_test, host_tools, host_sanitizers).run(b);
+    const component_json_executable = host_link.finish(b, component_json_test, host_tools, host_sanitizers);
+    const run_component_json_test = component_json_executable.run(b);
+    context.doctest_step.dependOn(&run_component_json_test.step);
     run_component_json_test.has_side_effects = true;
     b.step("test-component-json", "Run the isolated component JSON semantics and failure module")
-        .dependOn(&run_component_json_test.step);
+        .dependOn(focusedDoctestRun(b, component_json_executable, run_component_json_test));
+    const value_store_generation_run = component_json_executable.run(b);
+    value_store_generation_run.addArg("--test-case=value_store_generation_retires_at_exhaustion");
+    value_store_generation_run.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    value_store_generation_run.has_side_effects = true;
+    b.step("test-value-store-generation", "Run the isolated value-store generation exhaustion module")
+        .dependOn(&value_store_generation_run.step);
+    const component_environment_generation_run = component_json_executable.run(b);
+    component_environment_generation_run.addArg("--test-case=component_environment_generation_matches_signed_runtime_contract");
+    component_environment_generation_run.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    component_environment_generation_run.has_side_effects = true;
+    b.step("test-component-environment-generation", "Run the isolated component environment generation contract module")
+        .dependOn(&component_environment_generation_run.step);
 
     // Exercise the unified async database owner, physical cancellation,
     // storage policy and managed-result/root contracts.
@@ -1436,9 +1651,10 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_database_test.root_module, use_asan, use_ubsan, use_tsan);
-    component_database_test.root_module.addCSourceFile(.{ .file = b.path("engine/cpp/tests/support/host_linker_probe.cpp"), .flags = cpp_flags });
+    addIsolatedDoctest(b, component_database_test, cpp_flags);
+    component_database_test.root_module.addCSourceFile(.{ .file = b.path("tests/doctest/engine/support/host_linker_probe.cpp"), .flags = cpp_flags });
     component_database_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/component_database_service_test.cpp"),
+        .file = b.path("tests/doctest/engine/component_database_service_test.cpp"),
         .flags = cpp_flags,
     });
     component_database_test.root_module.addCSourceFiles(.{ .files = &.{
@@ -1479,9 +1695,10 @@ pub fn addSteps(context: *const Context) Result {
     const run_component_database_test = component_database_executable.run(b);
     run_component_database_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
     run_component_database_test.has_side_effects = true;
+    context.doctest_step.dependOn(&run_component_database_test.step);
     run_component_database_test.step.dependOn(linker_test_step);
     const component_database_test_step = b.step("test-component-database", "Run the component database host-owner policy suite");
-    component_database_test_step.dependOn(&run_component_database_test.step);
+    component_database_test_step.dependOn(focusedDoctestRun(b, component_database_executable, run_component_database_test));
 
     // Keep the host-loop wake ordering regression isolated from database,
     // HTTP, and scheduler test state. Coalesced worker completions must be
@@ -1502,15 +1719,18 @@ pub fn addSteps(context: *const Context) Result {
         []const u8,
         &.{ cpp_flags, &.{ "-DLIBUS_NO_SSL", "-DUWS_NO_ZLIB" } },
     ) catch @panic("failed to allocate host-loop test flags");
+    addIsolatedDoctest(b, host_loop_wake_batch_test, cpp_flags);
     host_loop_wake_batch_test.root_module.addCSourceFiles(.{ .files = &.{
         "engine/cpp/src/host_loop.cpp",
-        "engine/cpp/tests/host_loop_wake_batch_test.cpp",
+        "tests/doctest/engine/host_loop_wake_batch_test.cpp",
     }, .flags = host_loop_wake_flags });
     addCheckedHostLibraries(b, host_loop_wake_batch_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
-    const run_host_loop_wake_batch_test = host_link.finish(b, host_loop_wake_batch_test, host_tools, host_sanitizers).run(b);
+    const host_loop_wake_batch_executable = host_link.finish(b, host_loop_wake_batch_test, host_tools, host_sanitizers);
+    const run_host_loop_wake_batch_test = host_loop_wake_batch_executable.run(b);
+    includeIsolatedDoctest(b, context.doctest_step, host_loop_wake_batch_executable);
     run_host_loop_wake_batch_test.has_side_effects = true;
     b.step("test-host-loop-wake-batch", "Run the isolated host-loop in-batch wake regression")
-        .dependOn(&run_host_loop_wake_batch_test.step);
+        .dependOn(focusedDoctestRun(b, host_loop_wake_batch_executable, run_host_loop_wake_batch_test));
 
     const host_loop_readiness_test = b.addExecutable(.{
         .name = "vj-host-loop-readiness-test",
@@ -1524,20 +1744,22 @@ pub fn addSteps(context: *const Context) Result {
     host_loop_readiness_test.root_module.addIncludePath(b.path("engine/cpp/tests"));
     host_loop_readiness_test.root_module.addIncludePath(b.path("src/vendor/uWebSockets/src"));
     host_loop_readiness_test.root_module.addIncludePath(b.path("src/vendor/uSockets/src"));
+    addIsolatedDoctest(b, host_loop_readiness_test, cpp_flags);
     host_loop_readiness_test.root_module.addCSourceFiles(.{ .files = &.{
         "engine/cpp/src/host_loop.cpp",
-        "engine/cpp/tests/host_loop_readiness_test.cpp",
+        "tests/doctest/engine/host_loop_readiness_test.cpp",
     }, .flags = host_loop_wake_flags });
     addCheckedHostLibraries(b, host_loop_readiness_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
     const host_loop_readiness_executable = host_link.finish(b, host_loop_readiness_test, host_tools, host_sanitizers);
     const run_host_loop_readiness_test = host_loop_readiness_executable.run(b);
     run_host_loop_readiness_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
     run_host_loop_readiness_test.has_side_effects = true;
+    context.doctest_step.dependOn(&run_host_loop_readiness_test.step);
     const host_loop_readiness_test_step = b.step(
         "test-host-loop-readiness",
         "Run the isolated host-loop source readiness module",
     );
-    host_loop_readiness_test_step.dependOn(&run_host_loop_readiness_test.step);
+    host_loop_readiness_test_step.dependOn(focusedDoctestRun(b, host_loop_readiness_executable, run_host_loop_readiness_test));
     const selected_host_loop_readiness_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
     const run_host_loop_readiness_module = host_loop_readiness_executable.run(b);
     run_host_loop_readiness_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_host_loop_readiness_module);
@@ -1548,23 +1770,90 @@ pub fn addSteps(context: *const Context) Result {
     );
     host_loop_readiness_module_step.dependOn(&run_host_loop_readiness_module.step);
 
+    const filesystem_worker_queue_test = b.addExecutable(.{
+        .name = "vj-filesystem-worker-queue-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(filesystem_worker_queue_test.root_module, use_asan, use_ubsan, use_tsan);
+    filesystem_worker_queue_test.root_module.link_libc = true;
+    filesystem_worker_queue_test.root_module.linkSystemLibrary("c++", .{});
+    filesystem_worker_queue_test.root_module.addIncludePath(b.path("include"));
+    filesystem_worker_queue_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    filesystem_worker_queue_test.root_module.addIncludePath(b.path("src/vendor/uWebSockets/src"));
+    filesystem_worker_queue_test.root_module.addIncludePath(b.path("src/vendor/uSockets/src"));
+    doctest.addIsolatedRunner(b, filesystem_worker_queue_test, cpp_flags);
+    filesystem_worker_queue_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/host_loop.cpp",
+        "tests/doctest/engine/filesystem_worker_queue_test.cpp",
+    }, .flags = host_loop_wake_flags });
+    addCheckedHostLibraries(b, filesystem_worker_queue_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    const filesystem_worker_queue_executable = host_link.finish(b, filesystem_worker_queue_test, host_tools, host_sanitizers);
+    const run_filesystem_worker_queue_test = filesystem_worker_queue_executable.run(b);
+    run_filesystem_worker_queue_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_filesystem_worker_queue_test.has_side_effects = true;
+    includeIsolatedDoctest(b, context.doctest_step, filesystem_worker_queue_executable);
+    b.step("test-doctest-filesystem-worker-queue", "Run the isolated filesystem worker queue doctest case")
+        .dependOn(focusedDoctestRun(b, filesystem_worker_queue_executable, run_filesystem_worker_queue_test));
+
+    const http_server_config_test = b.addExecutable(.{
+        .name = "vj-http-server-config-values-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(http_server_config_test.root_module, use_asan, use_ubsan, use_tsan);
+    http_server_config_test.root_module.link_libc = true;
+    http_server_config_test.root_module.linkSystemLibrary("c++", .{});
+    for ([_][]const u8{
+        "include",
+        "engine/cpp/include",
+        "engine/include",
+        "src/vendor/uWebSockets/src",
+        "src/vendor/uSockets/src",
+        "src/vendor/utf8proc",
+        "src/vendor/yyjson/src",
+    }) |path| http_server_config_test.root_module.addIncludePath(b.path(path));
+    doctest.addIsolatedRunner(b, http_server_config_test, cpp_flags);
+    http_server_config_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_server_config_values_test.cpp"),
+        .flags = cpp_flags,
+    });
+    http_server_config_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/http_transport.cpp",
+        "engine/cpp/src/host_loop.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_http_flags });
+    addCheckedHostLibraries(b, http_server_config_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    const http_server_config_executable = host_link.finish(b, http_server_config_test, host_tools, host_sanitizers);
+    const run_http_server_config_test = http_server_config_executable.run(b);
+    run_http_server_config_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_http_server_config_test.has_side_effects = true;
+    includeIsolatedDoctest(b, context.doctest_step, http_server_config_executable);
+    b.step("test-doctest-http-server-config-values", "Run isolated HTTP server configuration doctest")
+        .dependOn(focusedDoctestRun(b, http_server_config_executable, run_http_server_config_test));
+
     // Keep the scheduler's independent control-flow boundaries in the guarded
     // product test graph. Queue-only coverage is insufficient to accept the
     // replacement owner: direct calls, Await wake/resume, and asynchronous
     // child admission all exercise distinct ownership and collection rules.
     const scheduler_regressions = [_]struct { name: []const u8, source: []const u8 }{
-        .{ .name = "frames", .source = "engine/cpp/tests/component_job_frames_test.cpp" },
-        .{ .name = "call", .source = "engine/cpp/tests/component_job_scheduler_call_test.cpp" },
-        .{ .name = "await", .source = "engine/cpp/tests/component_job_scheduler_await_test.cpp" },
-        .{ .name = "spawn", .source = "engine/cpp/tests/component_job_scheduler_spawn_test.cpp" },
-        .{ .name = "environment", .source = "engine/cpp/tests/component_job_environment_test.cpp" },
-        .{ .name = "native-operations", .source = "engine/cpp/tests/component_native_operations_test.cpp" },
-        .{ .name = "host-services", .source = "engine/cpp/tests/component_host_services_test.cpp" },
-        .{ .name = "root-liveness", .source = "engine/cpp/tests/component_root_liveness_test.cpp" },
-        .{ .name = "task-store", .source = "engine/cpp/tests/component_task_store_test.cpp" },
-        .{ .name = "task-close", .source = "engine/cpp/tests/component_task_close_test.cpp" },
-        .{ .name = "environment-cells", .source = "engine/cpp/tests/component_environment_cell_access_test.cpp" },
-        .{ .name = "environment-task-capture", .source = "engine/cpp/tests/component_environment_task_capture_test.cpp" },
+        .{ .name = "frames", .source = "tests/doctest/engine/component_job_frames_test.cpp" },
+        .{ .name = "call", .source = "tests/doctest/engine/component_job_scheduler_call_test.cpp" },
+        .{ .name = "await", .source = "tests/doctest/engine/component_job_scheduler_await_test.cpp" },
+        .{ .name = "spawn", .source = "tests/doctest/engine/component_job_scheduler_spawn_test.cpp" },
+        .{ .name = "environment", .source = "tests/doctest/engine/component_job_environment_test.cpp" },
+        .{ .name = "native-operations", .source = "tests/doctest/engine/component_native_operations_test.cpp" },
+        .{ .name = "host-services", .source = "tests/doctest/engine/component_host_services_test.cpp" },
+        .{ .name = "root-liveness", .source = "tests/doctest/engine/component_root_liveness_test.cpp" },
+        .{ .name = "task-store", .source = "tests/doctest/engine/component_task_store_test.cpp" },
+        .{ .name = "task-close", .source = "tests/doctest/engine/component_task_close_test.cpp" },
+        .{ .name = "environment-cells", .source = "tests/doctest/engine/component_environment_cell_access_test.cpp" },
+        .{ .name = "environment-task-capture", .source = "tests/doctest/engine/component_environment_task_capture_test.cpp" },
+        .{ .name = "environment-zero-capture", .source = "tests/doctest/engine/component_environment_zero_capture_test.cpp" },
     };
     for (scheduler_regressions) |regression| {
         const executable = b.addExecutable(.{
@@ -1572,6 +1861,14 @@ pub fn addSteps(context: *const Context) Result {
             .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
         });
         configureRuntimeSanitizer(executable.root_module, use_asan, use_ubsan, use_tsan);
+        const owns_isolated_main = std.mem.eql(u8, regression.name, "await") or
+            std.mem.eql(u8, regression.name, "host-services") or
+            std.mem.eql(u8, regression.name, "queue");
+        if (owns_isolated_main) {
+            addIsolatedDoctest(b, executable, cpp_flags);
+        } else {
+            doctest.addIsolatedRunner(b, executable, cpp_flags);
+        }
         executable.root_module.addCSourceFile(.{ .file = b.path(regression.source), .flags = cpp_flags });
         executable.root_module.addCSourceFiles(.{ .files = &.{
             "engine/cpp/src/value_store.cpp",
@@ -1614,6 +1911,16 @@ pub fn addSteps(context: *const Context) Result {
         const run = linked_executable.run(b);
         run.step.dependOn(linker_test_step);
         component_scheduler_test_step.dependOn(&run.step);
+        if (owns_isolated_main) run.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+        context.doctest_step.dependOn(&run.step);
+        if (!owns_isolated_main and !std.mem.eql(u8, regression.name, "frames") and
+            !std.mem.eql(u8, regression.name, "native-operations") and
+            !std.mem.eql(u8, regression.name, "task-store") and
+            !std.mem.eql(u8, regression.name, "task-close"))
+        {
+            b.step(b.fmt("test-component-scheduler-{s}", .{regression.name}), "Run one scheduler regression")
+                .dependOn(focusedDoctestRun(b, linked_executable, run));
+        }
         if (std.mem.eql(u8, regression.name, "await")) {
             const request_await_suite_run = linked_executable.run(b);
             request_await_suite_run.step.dependOn(linker_test_step);
@@ -1621,7 +1928,7 @@ pub fn addSteps(context: *const Context) Result {
                 "test-component-scheduler-await-modules",
                 "Run each isolated component scheduler Await regression module",
             );
-            request_await_suite_step.dependOn(&request_await_suite_run.step);
+            request_await_suite_step.dependOn(focusedDoctestRun(b, linked_executable, request_await_suite_run));
 
             const request_await_attribution_run = linked_executable.run(b);
             request_await_attribution_run.setEnvironmentVariable(
@@ -1637,29 +1944,30 @@ pub fn addSteps(context: *const Context) Result {
         }
         if (std.mem.eql(u8, regression.name, "frames")) {
             const frames_step = b.step("test-component-job-frames", "Run component frame reuse, transfer and root ownership controls");
-            frames_step.dependOn(&run.step);
+            frames_step.dependOn(focusedDoctestRun(b, linked_executable, run));
             component_gc_test_step.dependOn(&run.step);
         }
         if (std.mem.eql(u8, regression.name, "native-operations")) {
             const native_operations_step = b.step("test-component-native-operations", "Run native operation ownership and retry controls");
-            native_operations_step.dependOn(&run.step);
+            native_operations_step.dependOn(focusedDoctestRun(b, linked_executable, run));
         }
         if (std.mem.eql(u8, regression.name, "host-services")) {
             const host_services_step = b.step("test-component-host-services", "Run native filesystem and bcrypt service ownership controls");
-            host_services_step.dependOn(&run.step);
+            host_services_step.dependOn(focusedDoctestRun(b, linked_executable, run));
             const bcrypt_values_run = linked_executable.run(b);
             bcrypt_values_run.addArg("bcrypt-values");
+            bcrypt_values_run.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
             bcrypt_values_run.step.dependOn(linker_test_step);
             b.step("test-component-bcrypt-values", "Run isolated bcrypt verification result checks")
                 .dependOn(&bcrypt_values_run.step);
         }
         if (std.mem.eql(u8, regression.name, "task-store")) {
             const task_store_step = b.step("test-component-task-store", "Run Task alias, settlement, and collection ownership controls");
-            task_store_step.dependOn(&run.step);
+            task_store_step.dependOn(focusedDoctestRun(b, linked_executable, run));
         }
         if (std.mem.eql(u8, regression.name, "task-close")) {
             const task_close_step = b.step("test-component-task-close", "Run checked Task close admission and frame execution controls");
-            task_close_step.dependOn(&run.step);
+            task_close_step.dependOn(focusedDoctestRun(b, linked_executable, run));
         }
         if (std.mem.eql(u8, regression.name, "root-liveness") or
             std.mem.eql(u8, regression.name, "task-store") or
@@ -1679,9 +1987,10 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_product_test.root_module, use_asan, use_ubsan, use_tsan);
-    component_product_test.root_module.addCSourceFile(.{ .file = b.path("engine/cpp/tests/support/host_linker_probe.cpp"), .flags = cpp_flags });
+    component_product_test.root_module.addCSourceFile(.{ .file = b.path("tests/doctest/engine/support/host_linker_probe.cpp"), .flags = cpp_flags });
+    addIsolatedDoctest(b, component_product_test, cpp_flags);
     component_product_test.root_module.addCSourceFile(.{
-        .file = b.path("engine/cpp/tests/component_product_session_test.cpp"),
+        .file = b.path("tests/doctest/engine/component_product_session_test.cpp"),
         .flags = cpp_http_flags,
     });
     const component_product_baseline = component_baseline;
@@ -1712,11 +2021,13 @@ pub fn addSteps(context: *const Context) Result {
                 run_memory_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
                 run_memory_test.step.dependOn(direct_owner.code_memory_test_step);
                 run_code_memory_test = run_memory_test;
+                context.doctest_step.dependOn(&run_memory_test.step);
                 const code_memory_test_step = b.step("test-component-code-memory", "Verify Linux x86-64 executable publication, reuse and unwind");
                 code_memory_test_step.dependOn(&run_code_memory_test.?.step);
                 const selected_code_memory_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
                 const run_code_memory_module = b.addSystemCommand(&.{direct_owner.code_memory_test_executable});
                 run_code_memory_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_code_memory_module);
+                if (b.args) |args| run_code_memory_module.addArgs(args);
                 run_code_memory_module.step.dependOn(direct_owner.code_memory_test_step);
                 const code_memory_module_step = b.step(
                     "test-component-code-memory-module",
@@ -1738,8 +2049,9 @@ pub fn addSteps(context: *const Context) Result {
                 .max_rss = 4 * 1024 * 1024 * 1024,
                 .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
             });
+            addIsolatedDoctest(b, cursor_test, cpp_flags);
             cursor_test.root_module.addCSourceFile(.{
-                .file = b.path("engine/cpp/tests/component_baseline_cursor_test.cpp"),
+                .file = b.path("tests/doctest/engine/component_baseline_cursor_test.cpp"),
                 .flags = std.mem.concat(b.allocator, []const u8, &.{ cpp_flags, &.{"-Wno-missing-field-initializers"} }) catch
                     @panic("failed to allocate native cursor test compile flags"),
             });
@@ -1760,10 +2072,12 @@ pub fn addSteps(context: *const Context) Result {
                 const run_cursor_test = cursor_executable.run(b);
                 run_cursor_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
                 run_native_cursor_test = run_cursor_test;
+                context.doctest_step.dependOn(&run_cursor_test.step);
                 const native_cursor_step = b.step("test-component-native-cursor", "Verify checked cursor and native quantum boundaries");
                 native_cursor_step.dependOn(&run_cursor_test.step);
                 const run_cursor_module = cursor_executable.run(b);
                 run_cursor_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_native_cursor_module);
+                if (b.args) |args| run_cursor_module.addArgs(args);
                 run_cursor_module.has_side_effects = true;
                 const cursor_module_step = b.step(
                     "test-component-native-cursor-module",
@@ -1782,10 +2096,12 @@ pub fn addSteps(context: *const Context) Result {
                 const run_cursor_test = b.addRunArtifact(cursor_test);
                 run_cursor_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
                 run_native_cursor_test = run_cursor_test;
+                context.doctest_step.dependOn(&run_cursor_test.step);
                 const native_cursor_step = b.step("test-component-native-cursor", "Verify ARM64 checked cursor, fallback and deoptimization boundaries");
                 native_cursor_step.dependOn(&run_cursor_test.step);
                 const run_cursor_module = b.addRunArtifact(cursor_test);
                 run_cursor_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_native_cursor_module);
+                if (b.args) |args| run_cursor_module.addArgs(args);
                 run_cursor_module.has_side_effects = true;
                 const cursor_module_step = b.step(
                     "test-component-native-cursor-module",
@@ -1806,6 +2122,7 @@ pub fn addSteps(context: *const Context) Result {
                 publication_lifetime_test.addArg("--module");
                 publication_lifetime_test.addArg("concurrent_version_publication_keeps_old_code_alive");
                 run_native_cursor_test = publication_lifetime_test;
+                context.doctest_step.dependOn(&publication_lifetime_test.step);
                 const publication_lifetime_step = b.step("test-component-native-publication-lifetime", "Verify ARM64 native version publication and generation lifetime");
                 publication_lifetime_step.dependOn(&publication_lifetime_test.step);
                 const trace_record_test = b.addRunArtifact(cursor_test);
@@ -1824,6 +2141,7 @@ pub fn addSteps(context: *const Context) Result {
                 trace_array_step.dependOn(&trace_array_test.step);
                 const run_cursor_module = b.addRunArtifact(cursor_test);
                 run_cursor_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_native_cursor_module);
+                if (b.args) |args| run_cursor_module.addArgs(args);
                 run_cursor_module.has_side_effects = true;
                 const cursor_module_step = b.step(
                     "test-component-native-cursor-module",
@@ -1876,6 +2194,7 @@ pub fn addSteps(context: *const Context) Result {
     const selected_ga_test_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
     const run_component_product_module = component_product_executable.run(b);
     run_component_product_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_ga_test_module);
+    if (b.args) |args| run_component_product_module.addArgs(args);
     run_component_product_module.has_side_effects = true;
     const component_product_module_step = b.step(
         "test-component-product-module",
@@ -1893,6 +2212,7 @@ pub fn addSteps(context: *const Context) Result {
     const run_component_product_test = component_product_executable.run(b);
     run_component_product_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
     run_component_product_test.has_side_effects = true;
+    context.doctest_step.dependOn(&run_component_product_test.step);
     run_component_product_test.step.dependOn(prelude_test_step);
     run_component_product_test.step.dependOn(linker_test_step);
     if (run_code_memory_test) |run| run_component_product_test.step.dependOn(&run.step);
@@ -1960,8 +2280,9 @@ pub fn addSteps(context: *const Context) Result {
             .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
         });
         configureRuntimeSanitizer(pool_recovery_test.root_module, use_asan, use_ubsan, use_tsan);
+        addIsolatedDoctest(b, pool_recovery_test, cpp_flags);
         pool_recovery_test.root_module.addCSourceFile(.{
-            .file = b.path("engine/cpp/tests/component_compiler_pool_recovery_test.cpp"),
+            .file = b.path("tests/doctest/engine/component_compiler_pool_recovery_test.cpp"),
             .flags = cpp_flags,
         });
         pool_recovery_test.root_module.addIncludePath(b.path("engine/cpp/include"));
@@ -1979,9 +2300,10 @@ pub fn addSteps(context: *const Context) Result {
         const run_pool_recovery_test = pool_recovery_executable.run(b);
         run_pool_recovery_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
         run_pool_recovery_test.has_side_effects = true;
+        context.doctest_step.dependOn(&run_pool_recovery_test.step);
         component_product_test_step.dependOn(&run_pool_recovery_test.step);
         const pool_recovery_test_step = b.step("test-component-compiler-pool-recovery", "Verify compiler pool recovery after worker creation failure");
-        pool_recovery_test_step.dependOn(&run_pool_recovery_test.step);
+        pool_recovery_test_step.dependOn(focusedDoctestRun(b, pool_recovery_executable, run_pool_recovery_test));
         const selected_pool_recovery_module = b.graph.environ_map.get("VJ_GA_TEST_MODULE") orelse "";
         const run_pool_recovery_module = pool_recovery_executable.run(b);
         run_pool_recovery_module.setEnvironmentVariable("VJ_GA_TEST_MODULE", selected_pool_recovery_module);
@@ -2075,5 +2397,5 @@ pub fn addSteps(context: *const Context) Result {
     }
     early_baseline_initializer_step.dependOn(&assertion_policy.step);
 
-    return .{ .exe = product, .vj_core = vj_core, .cfg_feedback_test_step = cfg_feedback_test_step, .component_scheduler_test_step = component_scheduler_test_step, .component_gc_test_step = component_gc_test_step, .component_operation_table_test_step = component_operation_table_test_step, .component_product_test_step = component_product_test_step };
+    return .{ .exe = product, .vj_core = vj_core, .cfg_feedback_test_step = &run_cfg_feedback_test.step, .component_scheduler_test_step = component_scheduler_test_step, .component_gc_test_step = component_gc_test_step, .component_operation_table_test_step = &run_component_operation_table_test.step, .component_product_test_step = component_product_test_step };
 }

@@ -23,8 +23,13 @@ function(vj_add_code_memory_owner)
     if((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64") OR
        (APPLE AND CMAKE_OSX_ARCHITECTURES MATCHES "arm64"))
         find_package(Threads REQUIRED)
+        set(VJ_DIRECT_DOCTEST_ROOT "${VJ_CPP_DIRECT_ROOT}/../../tests/doctest/engine")
         add_executable(vj_cpp_direct_code_memory_test EXCLUDE_FROM_ALL
-            "${VJ_CPP_DIRECT_ROOT}/tests/direct_code_memory_test.cpp")
+            "${VJ_DIRECT_DOCTEST_ROOT}/direct_code_memory_test.cpp"
+            "${VJ_DIRECT_DOCTEST_ROOT}/isolated_doctest.cpp")
+        target_include_directories(vj_cpp_direct_code_memory_test PRIVATE "${VJ_CPP_DIRECT_ROOT}/tests")
+        target_include_directories(vj_cpp_direct_code_memory_test SYSTEM PRIVATE
+            "${VJ_CPP_DIRECT_ROOT}/../../third_party/vendor/doctest")
         target_link_libraries(vj_cpp_direct_code_memory_test PRIVATE vj_cpp_direct_code_memory Threads::Threads)
         target_compile_options(vj_cpp_direct_code_memory_test PRIVATE
             -UNDEBUG -fasynchronous-unwind-tables -fno-omit-frame-pointer -fno-optimize-sibling-calls)

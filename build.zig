@@ -4,6 +4,7 @@ const build_options = @import("build/options.zig");
 const release = @import("build/release.zig");
 const parser_tests = @import("build/tests/parser.zig");
 const platform = @import("build/platform.zig");
+const doctest = @import("build/tests/doctest.zig");
 const standalone_tests = @import("build/tests/standalone.zig");
 const runtime = @import("build/runtime.zig");
 const build_context = @import("build/context.zig");
@@ -234,7 +235,8 @@ pub fn build(b: *std.Build) void {
         .semantic_input_fingerprint = option_fingerprint,
     };
 
-    const result = runtime.addSteps(&.{ .base = &base_context });
+    const doctest_step = b.step("test-doctest", "Run all C++ doctest modules");
+    const result = runtime.addSteps(&.{ .base = &base_context, .doctest_step = doctest_step });
     _ = tools.addAuxiliarySteps(&.{ .base = &base_context, .vj_core = result.vj_core });
     const run_step = b.step("run", "Run the checked C++ product");
     const run = result.exe.run(b);
@@ -242,6 +244,8 @@ pub fn build(b: *std.Build) void {
     run.step.dependOn(b.getInstallStep());
     run_step.dependOn(&run.step);
     const test_step = b.step("test", "Run retained parser and checked engine regressions");
+    doctest.addSteps(&base_context, doctest_step);
+    if (base_context.use_doctest) test_step.dependOn(doctest_step);
     test_step.dependOn(result.component_scheduler_test_step);
     test_step.dependOn(result.component_operation_table_test_step);
     test_step.dependOn(result.cfg_feedback_test_step);
@@ -253,7 +257,7 @@ pub fn build(b: *std.Build) void {
     });
     package_resolution_test.root_module.addCSourceFiles(.{
         .files = &.{
-            "tests/module/package_resolution_session_test.cpp",
+            "tests/doctest/module/package_resolution_session_test.cpp",
             "src/module/package_resolver.cpp",
             "src/module/package_manifest.cpp",
         },
@@ -266,58 +270,53 @@ pub fn build(b: *std.Build) void {
     package_resolution_test.root_module.addIncludePath(b.path("src"));
     package_resolution_test.root_module.linkSystemLibrary("c++", .{});
     package_resolution_test.root_module.link_libc = true;
-    const run_package_resolution_test = b.addRunArtifact(package_resolution_test);
-    const package_resolution_test_step = b.step(
+    doctest.addIsolatedRunner(b, package_resolution_test, cpp_flags);
+    test_step.dependOn(doctest.addModule(
+        b,
+        doctest_step,
+        package_resolution_test,
         "test-package-resolution-session",
         "Run package resolution ownership and path-boundary tests",
-    );
-    package_resolution_test_step.dependOn(&run_package_resolution_test.step);
-    test_step.dependOn(&run_package_resolution_test.step);
+    ));
 
     const semantic_pack_empty_import_index_test = b.addExecutable(.{
         .name = "test_semantic_pack_empty_import_index",
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     semantic_pack_empty_import_index_test.root_module.addCSourceFile(.{
-        .file = b.path("tests/module/semantic_pack_empty_import_index_test.cpp"),
+        .file = b.path("tests/doctest/module/semantic_pack_empty_import_index_test.cpp"),
         .flags = cpp_flags,
     });
     semantic_pack_empty_import_index_test.root_module.linkSystemLibrary("c++", .{});
     semantic_pack_empty_import_index_test.root_module.link_libc = true;
-    const run_semantic_pack_empty_import_index_test = b.addRunArtifact(
+    doctest.addIsolatedRunner(b, semantic_pack_empty_import_index_test, cpp_flags);
+    test_step.dependOn(doctest.addModule(
+        b,
+        doctest_step,
         semantic_pack_empty_import_index_test,
-    );
-    const semantic_pack_empty_import_index_test_step = b.step(
         "test-semantic-pack-empty-import-index",
         "Run the isolated empty-import semantic-pack indexing test",
-    );
-    semantic_pack_empty_import_index_test_step.dependOn(
-        &run_semantic_pack_empty_import_index_test.step,
-    );
-    test_step.dependOn(&run_semantic_pack_empty_import_index_test.step);
+    ));
 
     const semantic_pack_selection_index_single_scan_test = b.addExecutable(.{
         .name = "test_semantic_pack_selection_index_single_scan",
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     semantic_pack_selection_index_single_scan_test.root_module.addCSourceFile(.{
-        .file = b.path("tests/module/semantic_pack_selection_index_single_scan_test.cpp"),
+        .file = b.path("tests/doctest/module/semantic_pack_selection_index_single_scan_test.cpp"),
         .flags = cpp_flags,
     });
     semantic_pack_selection_index_single_scan_test.root_module.linkSystemLibrary("c++", .{});
     semantic_pack_selection_index_single_scan_test.root_module.link_libc = true;
-    const run_semantic_pack_selection_index_single_scan_test = b.addRunArtifact(
+    doctest.addIsolatedRunner(b, semantic_pack_selection_index_single_scan_test, cpp_flags);
+    test_step.dependOn(doctest.addModule(
+        b,
+        doctest_step,
         semantic_pack_selection_index_single_scan_test,
-    );
-    const semantic_pack_selection_index_single_scan_test_step = b.step(
         "test-semantic-pack-selection-index-single-scan",
         "Run the isolated semantic-pack selection index scan test",
-    );
-    semantic_pack_selection_index_single_scan_test_step.dependOn(
-        &run_semantic_pack_selection_index_single_scan_test.step,
-    );
-    test_step.dependOn(&run_semantic_pack_selection_index_single_scan_test.step);
-    _ = parser_tests.addSteps(&.{ .base = &base_context, .aggregate_test_step = test_step });
-    _ = standalone_tests.addSteps(&.{ .base = &base_context, .aggregate_test_step = test_step });
+    ));
+    _ = parser_tests.addSteps(&.{ .base = &base_context, .aggregate_test_step = test_step, .doctest_step = doctest_step });
+    _ = standalone_tests.addSteps(&.{ .base = &base_context, .aggregate_test_step = test_step, .doctest_step = doctest_step });
     release.addSteps(&.{ .base = &base_context });
 }

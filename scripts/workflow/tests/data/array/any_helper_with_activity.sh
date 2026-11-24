@@ -13,6 +13,8 @@ native_binary="$temp_dir/workflow-native"
 "$vj_binary" build --workflow release --emit obj "$source_file" -o "$native_object"
 link_args=("$native_object" "$VJ_ARTIFACT_ROOT/lib/libvj_native_link.a" "$VJ_ARTIFACT_ROOT/lib/libvj_core.a" "$VJ_ARTIFACT_ROOT/lib/libnet_backend.a" "$VJ_ARTIFACT_ROOT/lib/libvj_libuv.a" "$VJ_ARTIFACT_ROOT/deps/libsodium/lib/libsodium.a" -lz -lsqlite3 -lpthread -ldl -lm)
 if [[ "$(uname -s)" == "Darwin" ]]; then link_args+=( -framework CoreFoundation -framework Security ); fi
-zig c++ -std=c++20 -I"$repo_root/include" "$repo_root/tests/workflow/test_workflow_native_any_array_helper_with_activity.cpp" "${link_args[@]}" -o "$native_binary"
+zig c++ -std=c++20 -I"$repo_root/include" -isystem "$repo_root/third_party/vendor/doctest" \
+    "$repo_root/tests/doctest/doctest_main.cpp" \
+    "$repo_root/tests/doctest/workflow/test_workflow_native_any_array_helper_with_activity.cpp" "${link_args[@]}" -o "$native_binary"
 "$native_binary"
 echo "workflow [any] array helper with Activity native gate: PASS"

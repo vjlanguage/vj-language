@@ -366,9 +366,9 @@ def main() -> int:
                 if not re.search(rf"\bcase\s+{re.escape(kind)}\s*:", text):
                     failures.append(f"{path}: missing semantic {family} case for {kind}")
 
-    runtime_test_text = (ROOT / "tests/codegen/test_native_pipeline.cpp").read_text()
-    runtime_test_names = set(re.findall(r"\bTEST\(([^)]+)\)", runtime_test_text))
-    runtime_registered_names = set(re.findall(r"\bRUN_TEST\(([^)]+)\)", runtime_test_text))
+    runtime_test_text = (ROOT / "tests/doctest/codegen/native_pipeline_test.cpp").read_text()
+    runtime_test_names = set(re.findall(r'\bTEST_CASE\("([^"]+)"\)', runtime_test_text))
+    runtime_registered_names = runtime_test_names
     for family, owners in RUNTIME_TEST_OWNERS.items():
         for kind in sorted(MATRIX[family]):
             owner = owners.get(kind)

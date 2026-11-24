@@ -1,0 +1,632 @@
+/**
+ * @file dce_test.cpp
+ * @brief Tests for Dead Code Elimination (DCE)
+ */
+
+#include <doctest/doctest.h>
+
+#include <cstdlib>
+#include <cstring>
+
+#include "vj/ir.hpp"
+#include "vj/dce.hpp"
+
+
+// ============================================================================
+// Global Test State
+// ============================================================================
+
+static IRModule* g_module = nullptr;
+
+static void setup_module(void) {
+    g_module = ir_module_create("test_dce");
+    REQUIRE(((g_module) != nullptr));
+}
+
+static void cleanup_module(void) {
+    if (g_module) {
+        ir_module_destroy(g_module);
+        g_module = nullptr;
+    }
+}
+
+struct DceTestFixture {
+    ~DceTestFixture() { cleanup_module(); }
+};
+
+// ============================================================================
+// Test: Configuration
+// ============================================================================
+
+TEST_CASE_FIXTURE(DceTestFixture, "config_defaults") {
+    DCEConfig const cfg = dce_default_config();
+
+    REQUIRE((cfg.remove_unreachable_blocks));
+    REQUIRE((!(cfg.remove_dead_stores)));
+    REQUIRE((cfg.remove_dead_branches));
+    REQUIRE((cfg.preserve_side_effects));
+    REQUIRE((!(cfg.aggressive_mode)));
+}
+
+TEST_CASE_FIXTURE(DceTestFixture, "config_aggressive") {
+    DCEConfig const cfg = dce_aggressive_config();
+
+    REQUIRE((cfg.remove_unreachable_blocks));
+    REQUIRE((cfg.remove_dead_stores));
+    REQUIRE((cfg.remove_dead_branches));
+    REQUIRE((cfg.preserve_side_effects));
+    REQUIRE((cfg.aggressive_mode));
+}
+
+// ============================================================================
+// Test: Liveness Analysis
+// ============================================================================
+
+TEST_CASE_FIXTURE(DceTestFixture, "liveness_create_destroy") {
+    setup_module();
+    
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    IRType* func_type = ir_type_create_function(i32, nullptr, 0);
+    IRFunction* func = ir_function_create(g_module, "test", func_type);
+    IRBasicBlock* entry = ir_block_create(func, "entry");
+    entry->id = 0;
+    
+    LivenessInfo* info = liveness_create(func);
+    REQUIRE(((info) != nullptr));
+    
+    liveness_destroy(info);
+    cleanup_module();
+}
+
+TEST_CASE_FIXTURE(DceTestFixture, "liveness_mark_live") {
+    setup_module();
+    
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    IRType* func_type = ir_type_create_function(i32, nullptr, 0);
+    IRFunction* func = ir_function_create(g_module, "test", func_type);
+    ir_block_create(func, "entry");
+    
+    LivenessInfo* info = liveness_create(func);
+    REQUIRE(((info) != nullptr));
+    
+    IRValue* v = ir_value_create_register(i32, "x");
+    
+    REQUIRE((!(liveness_is_live(info, v))));
+    liveness_mark_live(info, v);
+    REQUIRE((liveness_is_live(info, v)));
+    
+    // Marking again should be idempotent
+    liveness_mark_live(info, v);
+    REQUIRE((liveness_is_live(info, v)));
+    REQUIRE(((info->live_count) == (1)));
+    
+    liveness_destroy(info);
+    cleanup_module();
+}
+
+TEST_CASE_FIXTURE(DceTestFixture, "liveness_block_reachability") {
+    setup_module();
+    
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    IRType* func_type = ir_type_create_function(i32, nullptr, 0);
+    IRFunction* func = ir_function_create(g_module, "test", func_type);
+    IRBasicBlock* entry = ir_block_create(func, "entry");
+    entry->id = 0;
+    
+    LivenessInfo* info = liveness_create(func);
+    REQUIRE(((info) != nullptr));
+    
+    REQUIRE((!(liveness_is_reachable(info, entry))));
+    liveness_mark_reachable(info, entry);
+    REQUIRE((liveness_is_reachable(info, entry)));
+    
+    liveness_destroy(info);
+    cleanup_module();
+}
+
+// ============================================================================
+// Test: Instruction Properties
+// ============================================================================
+
+TEST_CASE_FIXTURE(DceTestFixture, "has_side_effects") {
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    
+    IRInstruction* add = ir_inst_create(IR_ADD, i32);
+    REQUIRE((!(dce_has_side_effects(add))));
+    
+    IRInstruction* store = ir_inst_create(IR_STORE, nullptr);
+    REQUIRE((dce_has_side_effects(store)));
+    
+    IRInstruction* call = ir_inst_create(IR_CALL, i32);
+    REQUIRE((dce_has_side_effects(call)));
+    
+    IRInstruction* ret = ir_inst_create(IR_RET, nullptr);
+    REQUIRE((dce_has_side_effects(ret)));
+}
+
+TEST_CASE_FIXTURE(DceTestFixture, "is_terminator") {
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    
+    IRInstruction* add = ir_inst_create(IR_ADD, i32);
+    REQUIRE((!(dce_is_terminator(add))));
+    
+    IRInstruction* ret = ir_inst_create(IR_RET, nullptr);
+    REQUIRE((dce_is_terminator(ret)));
+    
+    IRInstruction* jump = ir_inst_create(IR_JUMP, nullptr);
+    REQUIRE((dce_is_terminator(jump)));
+    
+    IRInstruction* branch = ir_inst_create(IR_BRANCH, nullptr);
+    REQUIRE((dce_is_terminator(branch)));
+}
+
+TEST_CASE_FIXTURE(DceTestFixture, "is_critical") {
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    
+    IRInstruction* add = ir_inst_create(IR_ADD, i32);
+    REQUIRE((!(dce_is_critical(add))));
+    
+    IRInstruction* ret = ir_inst_create(IR_RET, nullptr);
+    REQUIRE((dce_is_critical(ret)));
+    
+    IRInstruction* store = ir_inst_create(IR_STORE, nullptr);
+    REQUIRE((dce_is_critical(store)));
+}
+
+TEST_CASE_FIXTURE(DceTestFixture, "result_is_used") {
+    setup_module();
+    
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    IRType* func_type = ir_type_create_function(i32, nullptr, 0);
+    IRFunction* func = ir_function_create(g_module, "test", func_type);
+    IRBasicBlock* entry = ir_block_create(func, "entry");
+    func->entry_block = entry;
+    
+    // %x = add 1, 2 (dead)
+    // %y = mul 3, 4 (live, used in return)
+    // ret %y
+    
+    IRInstruction* add = ir_inst_create(IR_ADD, i32);
+    add->result = ir_value_create_register(i32, "x");
+    add->result->id = 0;
+    ir_inst_add_operand(add, ir_value_create_const_int(1, IR_TYPE_I32));
+    ir_inst_add_operand(add, ir_value_create_const_int(2, IR_TYPE_I32));
+    ir_block_append_inst(entry, add);
+    
+    IRInstruction* mul = ir_inst_create(IR_MUL, i32);
+    mul->result = ir_value_create_register(i32, "y");
+    mul->result->id = 1;
+    ir_inst_add_operand(mul, ir_value_create_const_int(3, IR_TYPE_I32));
+    ir_inst_add_operand(mul, ir_value_create_const_int(4, IR_TYPE_I32));
+    ir_block_append_inst(entry, mul);
+    
+    IRInstruction* ret = ir_inst_create(IR_RET, i32);
+    ir_inst_add_operand(ret, mul->result);
+    ir_block_append_inst(entry, ret);
+    
+    REQUIRE((!(dce_result_is_used(add, func))));
+    REQUIRE((dce_result_is_used(mul, func)));
+    
+    cleanup_module();
+}
+
+// ============================================================================
+// Test: Simple DCE
+// ============================================================================
+
+TEST_CASE_FIXTURE(DceTestFixture, "simple_dce_removes_dead_code") {
+    setup_module();
+    
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    IRType* func_type = ir_type_create_function(i32, nullptr, 0);
+    IRFunction* func = ir_function_create(g_module, "test", func_type);
+    IRBasicBlock* entry = ir_block_create(func, "entry");
+    func->entry_block = entry;
+    
+    // %dead = add 1, 2 (dead)
+    // %live = mul 3, 4 (live)
+    // ret %live
+    
+    IRInstruction* add = ir_inst_create(IR_ADD, i32);
+    add->result = ir_value_create_register(i32, "dead");
+    add->result->id = 0;
+    ir_inst_add_operand(add, ir_value_create_const_int(1, IR_TYPE_I32));
+    ir_inst_add_operand(add, ir_value_create_const_int(2, IR_TYPE_I32));
+    ir_block_append_inst(entry, add);
+    
+    IRInstruction* mul = ir_inst_create(IR_MUL, i32);
+    mul->result = ir_value_create_register(i32, "live");
+    mul->result->id = 1;
+    ir_inst_add_operand(mul, ir_value_create_const_int(3, IR_TYPE_I32));
+    ir_inst_add_operand(mul, ir_value_create_const_int(4, IR_TYPE_I32));
+    ir_block_append_inst(entry, mul);
+    
+    IRInstruction* ret = ir_inst_create(IR_RET, i32);
+    ir_inst_add_operand(ret, mul->result);
+    ir_block_append_inst(entry, ret);
+    
+    REQUIRE(((entry->inst_count) == (3)));
+    
+    DCEStats stats = {};
+    bool const changed = dce_simple(func, nullptr, &stats);
+
+    REQUIRE((changed));
+    REQUIRE(((stats.instructions_removed) == (1)));
+    REQUIRE(((entry->inst_count) == (2)));
+    
+    cleanup_module();
+}
+
+TEST_CASE_FIXTURE(DceTestFixture, "simple_dce_preserves_side_effects") {
+    setup_module();
+    
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    IRType* ptr = ir_type_create_pointer(i32);
+    IRType* func_type = ir_type_create_function(i32, nullptr, 0);
+    IRFunction* func = ir_function_create(g_module, "test", func_type);
+    IRBasicBlock* entry = ir_block_create(func, "entry");
+    func->entry_block = entry;
+    
+    // store 42, ptr (has side effects, should not be removed)
+    // ret 0
+    
+    IRInstruction* store = ir_inst_create(IR_STORE, nullptr);
+    ir_inst_add_operand(store, ir_value_create_const_int(42, IR_TYPE_I32));
+    ir_inst_add_operand(store, ir_value_create_register(ptr, "ptr"));
+    ir_block_append_inst(entry, store);
+    
+    IRInstruction* ret = ir_inst_create(IR_RET, i32);
+    ir_inst_add_operand(ret, ir_value_create_const_int(0, IR_TYPE_I32));
+    ir_block_append_inst(entry, ret);
+    
+    REQUIRE(((entry->inst_count) == (2)));
+    
+    DCEStats stats = {};
+    bool const changed = dce_simple(func, nullptr, &stats);
+
+    REQUIRE((!(changed)));
+    REQUIRE(((stats.instructions_removed) == (0)));
+    REQUIRE(((entry->inst_count) == (2)));
+    
+    cleanup_module();
+}
+
+TEST_CASE_FIXTURE(DceTestFixture, "simple_dce_chain_elimination") {
+    setup_module();
+    
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    IRType* func_type = ir_type_create_function(i32, nullptr, 0);
+    IRFunction* func = ir_function_create(g_module, "test", func_type);
+    IRBasicBlock* entry = ir_block_create(func, "entry");
+    func->entry_block = entry;
+    
+    // %a = add 1, 2  (dead - only used by dead b)
+    // %b = mul %a, 3 (dead - only used by dead c)
+    // %c = sub %b, 4 (dead - not used)
+    // ret 0
+    
+    IRInstruction* add = ir_inst_create(IR_ADD, i32);
+    add->result = ir_value_create_register(i32, "a");
+    add->result->id = 0;
+    ir_inst_add_operand(add, ir_value_create_const_int(1, IR_TYPE_I32));
+    ir_inst_add_operand(add, ir_value_create_const_int(2, IR_TYPE_I32));
+    ir_block_append_inst(entry, add);
+    
+    IRInstruction* mul = ir_inst_create(IR_MUL, i32);
+    mul->result = ir_value_create_register(i32, "b");
+    mul->result->id = 1;
+    ir_inst_add_operand(mul, add->result);
+    ir_inst_add_operand(mul, ir_value_create_const_int(3, IR_TYPE_I32));
+    ir_block_append_inst(entry, mul);
+    
+    IRInstruction* sub = ir_inst_create(IR_SUB, i32);
+    sub->result = ir_value_create_register(i32, "c");
+    sub->result->id = 2;
+    ir_inst_add_operand(sub, mul->result);
+    ir_inst_add_operand(sub, ir_value_create_const_int(4, IR_TYPE_I32));
+    ir_block_append_inst(entry, sub);
+    
+    IRInstruction* ret = ir_inst_create(IR_RET, i32);
+    ir_inst_add_operand(ret, ir_value_create_const_int(0, IR_TYPE_I32));
+    ir_block_append_inst(entry, ret);
+    
+    REQUIRE(((entry->inst_count) == (4)));
+    
+    DCEStats stats = {};
+    bool const changed = dce_simple(func, nullptr, &stats);
+
+    REQUIRE((changed));
+    REQUIRE(((stats.instructions_removed) == (3)));
+    REQUIRE(((entry->inst_count) == (1)));
+    
+    cleanup_module();
+}
+
+// ============================================================================
+// Test: Aggressive DCE
+// ============================================================================
+
+TEST_CASE_FIXTURE(DceTestFixture, "aggressive_dce_removes_dead_code") {
+    setup_module();
+    
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    IRType* func_type = ir_type_create_function(i32, nullptr, 0);
+    IRFunction* func = ir_function_create(g_module, "test", func_type);
+    IRBasicBlock* entry = ir_block_create(func, "entry");
+    func->entry_block = entry;
+    
+    // %dead1 = add 1, 2
+    // %dead2 = mul %dead1, 3
+    // %live = sub 10, 5
+    // ret %live
+    
+    IRInstruction* add = ir_inst_create(IR_ADD, i32);
+    add->result = ir_value_create_register(i32, "dead1");
+    add->result->id = 0;
+    ir_inst_add_operand(add, ir_value_create_const_int(1, IR_TYPE_I32));
+    ir_inst_add_operand(add, ir_value_create_const_int(2, IR_TYPE_I32));
+    ir_block_append_inst(entry, add);
+    
+    IRInstruction* mul = ir_inst_create(IR_MUL, i32);
+    mul->result = ir_value_create_register(i32, "dead2");
+    mul->result->id = 1;
+    ir_inst_add_operand(mul, add->result);
+    ir_inst_add_operand(mul, ir_value_create_const_int(3, IR_TYPE_I32));
+    ir_block_append_inst(entry, mul);
+    
+    IRInstruction* sub = ir_inst_create(IR_SUB, i32);
+    sub->result = ir_value_create_register(i32, "live");
+    sub->result->id = 2;
+    ir_inst_add_operand(sub, ir_value_create_const_int(10, IR_TYPE_I32));
+    ir_inst_add_operand(sub, ir_value_create_const_int(5, IR_TYPE_I32));
+    ir_block_append_inst(entry, sub);
+    
+    IRInstruction* ret = ir_inst_create(IR_RET, i32);
+    ir_inst_add_operand(ret, sub->result);
+    ir_block_append_inst(entry, ret);
+    
+    REQUIRE(((entry->inst_count) == (4)));
+    
+    DCEStats stats = {};
+    bool const changed = dce_aggressive(func, nullptr, &stats);
+
+    REQUIRE((changed));
+    REQUIRE(((stats.instructions_removed) == (2)));
+    REQUIRE(((entry->inst_count) == (2)));
+    
+    cleanup_module();
+}
+
+// ============================================================================
+// Test: Unreachable Code
+// ============================================================================
+
+TEST_CASE_FIXTURE(DceTestFixture, "compute_reachable") {
+    setup_module();
+    
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    IRType* func_type = ir_type_create_function(i32, nullptr, 0);
+    IRFunction* func = ir_function_create(g_module, "test", func_type);
+    
+    IRBasicBlock* entry = ir_block_create(func, "entry");
+    IRBasicBlock* reachable = ir_block_create(func, "reachable");
+    IRBasicBlock* unreachable = ir_block_create(func, "unreachable");
+    entry->id = 0;
+    reachable->id = 1;
+    unreachable->id = 2;
+    func->entry_block = entry;
+    
+    // entry: jump to reachable
+    IRInstruction* jump = ir_inst_create(IR_JUMP, nullptr);
+    IRValue* target_val = static_cast<IRValue*>(calloc(1, sizeof(IRValue)));
+    target_val->kind = IR_VALUE_BASIC_BLOCK;
+    target_val->bb.block = reachable;
+    ir_inst_add_operand(jump, target_val);
+    ir_block_append_inst(entry, jump);
+    
+    // reachable: return
+    IRInstruction* ret = ir_inst_create(IR_RET, i32);
+    ir_inst_add_operand(ret, ir_value_create_const_int(0, IR_TYPE_I32));
+    ir_block_append_inst(reachable, ret);
+    
+    // unreachable: return (but never reached)
+    IRInstruction* ret2 = ir_inst_create(IR_RET, i32);
+    ir_inst_add_operand(ret2, ir_value_create_const_int(1, IR_TYPE_I32));
+    ir_block_append_inst(unreachable, ret2);
+    
+    LivenessInfo* info = liveness_create(func);
+    REQUIRE(((info) != nullptr));
+    
+    dce_compute_reachable(func, info);
+    
+    REQUIRE((liveness_is_reachable(info, entry)));
+    REQUIRE((liveness_is_reachable(info, reachable)));
+    REQUIRE((!(liveness_is_reachable(info, unreachable))));
+    
+    liveness_destroy(info);
+    cleanup_module();
+}
+
+TEST_CASE_FIXTURE(DceTestFixture, "remove_unreachable_blocks") {
+    setup_module();
+    
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    IRType* func_type = ir_type_create_function(i32, nullptr, 0);
+    IRFunction* func = ir_function_create(g_module, "test", func_type);
+    
+    IRBasicBlock* entry = ir_block_create(func, "entry");
+    IRBasicBlock* unreachable = ir_block_create(func, "unreachable");
+    entry->id = 0;
+    unreachable->id = 1;
+    func->entry_block = entry;
+    
+    // entry: return (no path to unreachable)
+    IRInstruction* ret = ir_inst_create(IR_RET, i32);
+    ir_inst_add_operand(ret, ir_value_create_const_int(0, IR_TYPE_I32));
+    ir_block_append_inst(entry, ret);
+    
+    REQUIRE(((func->block_count) == (2)));
+    
+    DCEStats stats = {};
+    size_t const removed = dce_remove_unreachable_blocks(func, &stats);
+
+    REQUIRE(((removed) == (1)));
+    REQUIRE(((stats.blocks_removed) == (1)));
+    REQUIRE(((func->block_count) == (1)));
+    
+    cleanup_module();
+}
+
+// ============================================================================
+// Test: Module-Level DCE
+// ============================================================================
+
+TEST_CASE_FIXTURE(DceTestFixture, "dce_module") {
+    setup_module();
+    
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    IRType* func_type = ir_type_create_function(i32, nullptr, 0);
+    
+    IRFunction* func1 = ir_function_create(g_module, "func1", func_type);
+    IRBasicBlock* entry1 = ir_block_create(func1, "entry");
+    entry1->id = 0;
+    func1->entry_block = entry1;
+    
+    // %dead = add 1, 2
+    // ret 0
+    IRInstruction* add = ir_inst_create(IR_ADD, i32);
+    add->result = ir_value_create_register(i32, "dead");
+    add->result->id = 0;
+    ir_inst_add_operand(add, ir_value_create_const_int(1, IR_TYPE_I32));
+    ir_inst_add_operand(add, ir_value_create_const_int(2, IR_TYPE_I32));
+    ir_block_append_inst(entry1, add);
+    
+    IRInstruction* ret1 = ir_inst_create(IR_RET, i32);
+    ir_inst_add_operand(ret1, ir_value_create_const_int(0, IR_TYPE_I32));
+    ir_block_append_inst(entry1, ret1);
+    
+    IRFunction* func2 = ir_function_create(g_module, "func2", func_type);
+    IRBasicBlock* entry2 = ir_block_create(func2, "entry");
+    entry2->id = 0;
+    func2->entry_block = entry2;
+    
+    // %dead = mul 3, 4
+    // ret 0
+    IRInstruction* mul = ir_inst_create(IR_MUL, i32);
+    mul->result = ir_value_create_register(i32, "dead");
+    mul->result->id = 0;
+    ir_inst_add_operand(mul, ir_value_create_const_int(3, IR_TYPE_I32));
+    ir_inst_add_operand(mul, ir_value_create_const_int(4, IR_TYPE_I32));
+    ir_block_append_inst(entry2, mul);
+    
+    IRInstruction* ret2 = ir_inst_create(IR_RET, i32);
+    ir_inst_add_operand(ret2, ir_value_create_const_int(0, IR_TYPE_I32));
+    ir_block_append_inst(entry2, ret2);
+    
+    DCEStats stats = {};
+    bool const changed = dce_module(g_module, nullptr, &stats);
+
+    REQUIRE((changed));
+    REQUIRE(((stats.instructions_removed) == (2)));
+    
+    cleanup_module();
+}
+
+// ============================================================================
+// Test: Edge Cases
+// ============================================================================
+
+TEST_CASE_FIXTURE(DceTestFixture, "null_inputs") {
+    REQUIRE((!(dce_function(nullptr, nullptr, nullptr))));
+    REQUIRE((!(dce_module(nullptr, nullptr, nullptr))));
+    REQUIRE((!(dce_simple(nullptr, nullptr, nullptr))));
+    REQUIRE((!(dce_aggressive(nullptr, nullptr, nullptr))));
+    
+    REQUIRE(((liveness_create(nullptr)) == nullptr));
+    liveness_destroy(nullptr);  // Should not crash
+    
+    REQUIRE((!(liveness_is_live(nullptr, nullptr))));
+    REQUIRE((!(liveness_is_reachable(nullptr, nullptr))));
+}
+
+TEST_CASE_FIXTURE(DceTestFixture, "empty_function") {
+    setup_module();
+    
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    IRType* func_type = ir_type_create_function(i32, nullptr, 0);
+    IRFunction* func = ir_function_create(g_module, "empty", func_type);
+    
+    DCEStats stats = {};
+    bool const changed = dce_function(func, nullptr, &stats);
+
+    REQUIRE((!(changed)));
+    
+    cleanup_module();
+}
+
+TEST_CASE_FIXTURE(DceTestFixture, "no_dead_code") {
+    setup_module();
+    
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    IRType* func_type = ir_type_create_function(i32, nullptr, 0);
+    IRFunction* func = ir_function_create(g_module, "test", func_type);
+    IRBasicBlock* entry = ir_block_create(func, "entry");
+    entry->id = 0;
+    func->entry_block = entry;
+    
+    // %x = add 1, 2
+    // ret %x
+    
+    IRInstruction* add = ir_inst_create(IR_ADD, i32);
+    add->result = ir_value_create_register(i32, "x");
+    add->result->id = 0;
+    ir_inst_add_operand(add, ir_value_create_const_int(1, IR_TYPE_I32));
+    ir_inst_add_operand(add, ir_value_create_const_int(2, IR_TYPE_I32));
+    ir_block_append_inst(entry, add);
+    
+    IRInstruction* ret = ir_inst_create(IR_RET, i32);
+    ir_inst_add_operand(ret, add->result);
+    ir_block_append_inst(entry, ret);
+    
+    DCEStats stats = {};
+    bool const changed = dce_function(func, nullptr, &stats);
+
+    REQUIRE((!(changed)));
+    REQUIRE(((stats.instructions_removed) == (0)));
+    
+    cleanup_module();
+}
+
+// ============================================================================
+// Test: Debug Output
+// ============================================================================
+
+TEST_CASE_FIXTURE(DceTestFixture, "print_stats") {
+    DCEStats const stats = {.instructions_removed = 10,
+                            .blocks_removed = 2,
+                            .branches_simplified = 3,
+                            .phi_operands_removed = 5};
+
+    dce_print_stats(&stats);
+    dce_print_stats(nullptr);  // Should not crash
+}
+
+TEST_CASE_FIXTURE(DceTestFixture, "print_liveness") {
+    setup_module();
+    
+    IRType* i32 = ir_type_create_primitive(IR_TYPE_I32);
+    IRType* func_type = ir_type_create_function(i32, nullptr, 0);
+    IRFunction* func = ir_function_create(g_module, "test", func_type);
+    IRBasicBlock* entry = ir_block_create(func, "entry");
+    entry->id = 0;
+    
+    LivenessInfo* info = liveness_create(func);
+    liveness_mark_reachable(info, entry);
+    
+    dce_print_liveness(info);
+    dce_print_liveness(nullptr);  // Should not crash
+    
+    liveness_destroy(info);
+    cleanup_module();
+}
+

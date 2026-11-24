@@ -1,0 +1,83 @@
+#include "doctest/doctest.h"
+#include "vj/component_json.hpp"
+
+using namespace vj::engine::cpp;
+
+namespace {
+CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
+    CheckedTypeNode result;
+    result.kind = kind;
+    for (const auto child : children) result.children.push_back(child);
+    return result;
+}
+}
+
+TEST_CASE("ComponentJson matches the canonical JSON Float text") {
+    std::string error;
+    auto value = node(IR_TYPE_STRUCT, {5, 4, 1, 3, 2, 8, 7});
+    value.name = "JsonValue";
+    value.defining_module = "std/jsonValue.vj";
+    value.has_declaration_offset = true;
+    value.declaration_offset = 7;
+    value.is_variant = true;
+    value.field_names = {"String", "Float", "Null", "Integer", "Bool", "Object", "Array"};
+    value.variant_tags = {77, -2, 31, 5, 9, 16, 23};
+    auto field = node(IR_TYPE_STRUCT, {0, 5});
+    field.field_names = {"value", "key"};
+    field.name = "JsonField";
+    field.defining_module = value.defining_module;
+    field.has_declaration_offset = true;
+    field.declaration_offset = 8;
+    auto graph = CheckedTypeGraph::admit_owned({value, node(IR_TYPE_VOID), node(IR_TYPE_I1),
+        node(IR_TYPE_I64), node(IR_TYPE_F64), node(IR_TYPE_STRING), field,
+        node(IR_TYPE_ARRAY, {0}), node(IR_TYPE_ARRAY, {6})}, {0}, error);
+    REQUIRE((graph));
+
+    const auto value_word = *graph->identity(0);
+    const auto field_word = *graph->identity(6);
+    auto layouts = CheckedValueLayouts::build(std::move(*graph), 32, error);
+    REQUIRE((layouts));
+    auto shapes = std::make_shared<const CheckedValueLayouts>(std::move(*layouts));
+    auto heap = std::make_shared<ComponentHeap>(shapes, 64, 4096);
+    auto references = std::make_shared<const ComponentReferenceOwner>(ComponentReferenceOwner{
+        heap->arena_id(), 17, heap,
+        [](void* context, const CheckedValueLayouts& checked_shapes, std::uint32_t shape,
+            VjValue reference, std::string& detail) {
+            auto& owner = *static_cast<ComponentHeap*>(context);
+            return owner.shapes().get() == &checked_shapes && owner.validate(shape, reference, detail);
+        }});
+    auto roots = std::make_shared<ConstructionRoots>(references);
+    const std::uint32_t words[]{value_word};
+    std::shared_ptr<ComponentFrame> frame(ComponentFrame::create(
+        ComponentFrameLayout::freeze(shapes, words, 32, error), references, error));
+    REQUIRE((frame));
+    auto token = RegisteredComponentFrame::create(roots, frame, error);
+    REQUIRE((token));
+    auto codec = ComponentJson::bind(heap, references, value_word, field_word, error);
+    REQUIRE((codec));
+
+    for (const auto& [input, expected] : {
+             std::pair{"1e-5", "0.00001"},
+             std::pair{"1e-4", "0.0001"},
+             std::pair{"1e-6", "1e-6"},
+             std::pair{"1e-7", "1e-7"},
+             std::pair{"1e15", "1000000000000000.0"},
+             std::pair{"1.25e15", "1250000000000000.0"},
+             std::pair{"1.234567890123456e15", "1234567890123456.0"},
+             std::pair{"1e16", "1e+16"},
+             std::pair{"1.25e-5", "0.0000125"},
+             std::pair{"1.2345e-5", "0.000012345"},
+             std::pair{"-1.25e-5", "-0.0000125"},
+             std::pair{"1e20", "1e+20"},
+             std::pair{"1e21", "1e+21"},
+             std::pair{"-0.0", "-0.0"},
+         }) {
+        auto output = ValueConstruction::create(shapes, roots, value_word, error);
+        REQUIRE((output));
+        REQUIRE((codec->parse(input, *output, error)));
+        REQUIRE((output->commit(*token, 0, error)));
+        std::string encoded;
+        REQUIRE((codec->stringify(frame->read(0, error), encoded, error)));
+        CHECK(encoded == expected);
+    }
+}

@@ -72,14 +72,6 @@ pub fn addSteps(context: *const Context) void {
 
     addSourceBackedTest(
         context,
-        "test_workflow_reduce_type_contract",
-        "tests/workflow/test_workflow_reduce_type_contract.cpp",
-        "test-workflow-reduce-type-contract",
-        "Run Workflow MAP/reduce element type contract tests",
-        .{},
-    );
-    addSourceBackedTest(
-        context,
         "test_workflow_source_lowering",
         "tests/workflow/test_workflow_source_lowering.cpp",
         "test-workflow-source-lowering",

@@ -13,32 +13,6 @@ pub fn addSteps(context: *const Context) void {
     const c_flags = context.base.c_flags;
     const cpp_flags = context.base.cpp_flags;
 
-    const test_type_exe = b.addExecutable(.{
-        .name = "test_type",
-        .root_module = b.createModule(.{
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    test_type_exe.root_module.addCSourceFiles(.{
-        .files = &.{
-            "tests/semantic/test_type.cpp",
-        },
-
-        .flags = cpp_flags,
-    });
-    test_type_exe.root_module.addCSourceFile(.{ .file = b.path("src/semantic/type.cpp"), .flags = cpp_flags });
-    test_type_exe.root_module.addCSourceFile(.{ .file = b.path("src/semantic/type_impl_interop.cpp"), .flags = cpp_flags });
-    compiler_core.addCompilerCoreArenaOnly(b, test_type_exe, cpp_flags);
-    test_type_exe.root_module.linkSystemLibrary("c++", .{});
-    test_type_exe.root_module.link_libc = true;
-    test_type_exe.root_module.addIncludePath(b.path("include"));
-    test_type_exe.root_module.addIncludePath(b.path("tests"));
-    const run_test_type = b.addRunArtifact(test_type_exe);
-
-    const test_type_step = b.step("test-type", "Run type system tests");
-    test_type_step.dependOn(&run_test_type.step);
-
     const test_type_checker_exe = b.addExecutable(.{
         .name = "test_type_checker",
         .root_module = b.createModule(.{

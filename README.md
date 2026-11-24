@@ -56,9 +56,33 @@ boundaries; verify version-specific prerequisites before using it. No build or t
 is implied by listing these commands.
 
 For shipped GA `release-*` artifacts, treat the [Supported GA Platform Matrix](docs/project/RELEASE.md#supported-ga-platform-matrix) in `docs/project/RELEASE.md` as the canonical public support list.
+
 Current implementation/platform docs may mention additional runtime or experimental targets, but shipped GA support claims must stay aligned to the canonical matrix above.
 Buildable non-matrix targets such as WebAssembly/WASI flows or ad-hoc `zig build -Dtarget=...` outputs count only as implementation/runtime coverage until they are promoted into the GA matrix.
 This WebAssembly/WASI lane is buildable repository coverage, not a shipped GA `release-*` platform promise unless it is later promoted into the Supported GA Platform Matrix.
+
+### C++20 test-driven development
+
+Use the vendored [doctest](https://github.com/doctest/doctest) runner for focused
+C++ unit tests. Run these commands from the repository root.
+
+| Command | Runs |
+| --- | --- |
+| `scripts/maintenance/vj_build.sh test-doctest-xxhash` | The xxHash module |
+| `scripts/maintenance/vj_build.sh test-doctest-xxhash -- --list-test-cases` | Lists case names in the xxHash module |
+| `scripts/maintenance/vj_build.sh test-doctest-xxhash -- '--test-case=empty string hash is stable'` | One xxHash case |
+| `scripts/maintenance/vj_build.sh test-package-resolution-session -- '--test-case=root admission'` | One package resolution case |
+| `scripts/maintenance/vj_build.sh test-doctest` | All doctest modules |
+| `scripts/maintenance/vj_build.sh test` | The existing test aggregate and all doctest modules |
+
+For a regression, add a `TEST_CASE`, run it to see it fail, then rerun it after
+the fix. Run the entire module before submitting. Use `CHECK` for independent
+assertions and `REQUIRE` when later assertions depend on a prerequisite.
+Each module has its own executable. Standalone suites link the shared
+[`doctest_main.cpp`](tests/doctest/doctest_main.cpp) source once. The runner and
+test cases use the module's C++ compilation flags. Store suites under
+`tests/doctest/` and use the helpers in
+[`build/tests/doctest.zig`](build/tests/doctest.zig) from the owning Zig registrar.
 
 ## Documentation transition
 
