@@ -2853,6 +2853,7 @@ def is_module_scoped_input(path: Path, *, source_root: Path | None = None) -> bo
     return (path == blog_root / "api.vjp" or
             path.is_relative_to(blog_root / "tests") or
             path.is_relative_to(package_root / "engine/cpp/tests") or
+            path.is_relative_to(package_root / "tests/doctest") or
             (path.is_relative_to(vendor) and
              bool(set(path.relative_to(vendor).parts) & {"test", "tests", "testdata"})))
 

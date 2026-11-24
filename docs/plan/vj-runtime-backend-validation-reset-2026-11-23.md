@@ -97,7 +97,9 @@ ownership, and workload evidence justify them.
   analyzed indexed async dispatch from finite Route arrays, including append,
   public `httpRouter.serve` middleware composition and one HTTP callback,
   captured-closure storage and invocation from nominal Route values (including a
-  Database-shaped capture), and actual VJBlog taxonomy route construction,
+  Database-shaped capture), actual VJBlog taxonomy and public archive route
+  construction, String ordering across all comparison operators, and production
+  SQLite batch `Task<Int?>` results,
   passed.**
   Differential cells compare the same checked CFG under the Cranelift baseline
   and a fresh reference interpreter state. This remains a small subset, not the
@@ -124,8 +126,8 @@ ownership, and workload evidence justify them.
 | Branches, direct calls, function values | `execution::tests::executes_checked_module_initialization_calls_branches_and_integer_rules`; `execution::tests::synchronous_calls_use_the_activation_stack_and_preserve_return_destinations` | `driver::tests::native_baseline_resolves_a_function_value_through_a_local_slot`; native dynamic-call lowering | New isolated source-CFG comparison passes for a local function value, a same-target merge, and a two-target mutable local. |
 | Recursion and activation cleanup | `execution::tests::synchronous_calls_use_the_activation_stack_and_preserve_return_destinations` | `driver::tests::native_recursion_enforces_the_interpreter_activation_limit` | New same-CFG differential passes: both report `RecursionLimit`, then both sessions invoke a safe function and return `7`. |
 | Async tasks, suspension and cancellation | `execution::tests::pending_await_resumes_the_async_task`; `execution::tests::nested_hot_async_calls_use_the_iterative_dispatcher` | `driver::tests::native_backend_creates_async_child_tasks_with_arguments`; `native_baseline::tests::native_generated_suspend_and_resume_preserve_task_result_type`; async outcome and cancellation differential tests | Same-CFG differentials pass success, host-error propagation, root cancellation during host wait, and same-session recovery. |
-| Host ABI, Boolean and String values | `driver::tests::links_required_host_abi_before_running_a_checked_application`; common source tests under the interpreter feature | `driver::tests::native_backend_preserves_boolean_values_across_host_calls`; `driver::tests::native_backend_passes_string_literals_to_host_calls`; native safepoint tests | String and Boolean host calls now have direct same-CFG interpreter/Cranelift comparisons with independent host instances. |
-| Aggregates, collections, closures, safepoints, shutdown | Interpreter tests include `execution::tests::constructs_nominal_structs_and_reads_fields_by_declaration_identity` and `execution::tests::array_for_in_preserves_order_break_continue_and_empty_exit`; cancellation/resource cases are in `execution.rs` | Same-CFG `[Int]/[String]`, nominal arrays, async function fields, Request/PathParameter Task<Response>, finite appended Route dispatch, actual `std.httpRouter.compileRoutes`/`dispatch`, a public `serve` callback through middleware composition, actual VJBlog taxonomy route construction, and the production async category handler with isolated mock database hosts. | Bounded arrays, value-mode captures, statically targeted closures, and the selected production category-handler path pass separate differentials. The handler test compares two mock database operations and JSON response construction; production SQLite, listener/socket and full service parity remain unproven. No GC/reclamation or unbounded-array support is claimed. |
+| Host ABI, Boolean, String values and ordering | `driver::tests::links_required_host_abi_before_running_a_checked_application`; interpreter String ordering in `execution.rs` | `driver::tests::native_backend_preserves_boolean_values_across_host_calls`; `driver::tests::native_backend_passes_string_literals_to_host_calls`; `driver::tests::native_backend_matches_string_ordering_for_all_comparison_operators`; native safepoint tests | String and Boolean host calls and all six String comparison operators now have direct same-CFG interpreter/Cranelift comparisons with independent host instances. |
+| Aggregates, collections, closures, safepoints, shutdown | Interpreter tests include `execution::tests::constructs_nominal_structs_and_reads_fields_by_declaration_identity` and `execution::tests::array_for_in_preserves_order_break_continue_and_empty_exit`; cancellation/resource cases are in `execution.rs` | Same-CFG `[Int]/[String]`, nominal arrays, async function fields, Request/PathParameter Task<Response>, finite appended Route dispatch, actual `std.httpRouter.compileRoutes`/`dispatch`, a public `serve` callback through middleware composition, actual VJBlog taxonomy route construction, and the production async category handler with isolated mock database hosts. | Bounded arrays, value-mode captures, statically targeted closures, and the selected production category-handler path pass separate differentials. A separate ordinary-process workload exercises production SQLite and a real loopback HTTP listener on both Rust execution backends against the same fixed JSON contract. A separate native-value-store cell verifies limited safepoint reclamation and root retention. This remains one selected service slice, not full application parity; general GC semantics and unbounded arrays are not claimed. |
 
 The inventory distinguishes “a test exists” from “the same checked input has
 been compared across backends.” Scalar, function-value, recursion/cleanup,
@@ -141,10 +143,60 @@ evidence below.
 
 | Role | Existing Rust-engine test | Checked-CFG features | Current Cranelift boundary |
 |---|---|---|---|
-| Backend service | `engine/tests/cli.rs::ordinary_run_serves_vjblog_public_taxonomy_routes_with_node_equivalent_json` | VJBlog taxonomy HTTP routes; async SQLite open/query; `Route` arrays and async named handlers; `JsonValue` arrays/objects; row indexing; String response construction | Same-CFG differentials now cover actual `compileRoutes`/`dispatch` and a separate production async category-handler call using isolated mock database hosts. Production SQLite, public `serveHttp` callback delivery for the VJBlog handler, listener/socket behavior, and end-to-end service parity remain unproven. |
-| Automation | `engine/tests/cli.rs::native_baseline_runs_a_fully_checked_program_through_ordinary_cli` | CLI integer exit status; Int locals and mutation; conditional branch; direct recursive and ordinary function calls; Int arithmetic | Scoped Cranelift CLI test passed 1/1. Evidence: `docs/plan/evidence/runtime-backend-validation/cli-automation-native-arm64-20261123-r1/`. It does not qualify file/network automation or broader CLI semantics. |
+| Backend service | `engine/tests/cli.rs::ordinary_run_serves_vjblog_public_taxonomy_routes_with_node_equivalent_json` | VJBlog taxonomy HTTP routes; async SQLite open/query; `Route` arrays and async named handlers; `JsonValue` arrays/objects; row indexing; String response construction | Same-CFG differentials cover actual `compileRoutes`/`dispatch` and a separate production async category-handler call using isolated mock database hosts. The selected ordinary-process slice additionally covers production Rust SQLite, public `serveHttp` callback delivery, and loopback listener/socket behavior in interpreter and Cranelift builds. The broader VJBlog application and Node process comparison remain unproven. |
+| Automation | `engine/tests/cli.rs::ordinary_run_uses_binary_byte_operations_and_filesystem_write`; `native_baseline_runs_binary_filesystem_workload`; `native_baseline_runs_a_fully_checked_program_through_ordinary_cli` | Bytes construction/index/slice/search/text conversion; filesystem read/write/metadata/exclusive-create/removal; symlink-aware canonicalization; CLI integer exit status and control flow | The exact same `BINARY_FILESYSTEM_PROGRAM` source passed in separate interpreter and Cranelift ARM64 processes, with the same exit result and persisted-file state. Evidence: `docs/plan/evidence/runtime-backend-validation/binary-filesystem-backend-differential-arm64-20261123-r1/` and `cli-automation-native-arm64-20261123-r1/`. This qualifies only the selected local filesystem workload, not network automation or broader CLI semantics. |
 
-The filesystem/bytes task `engine/tests/cli.rs::ordinary_run_uses_binary_byte_operations_and_filesystem_write` is retained as a later automation expansion candidate. Its Byte/aggregate operations and indexed access are outside the current Cranelift value tags and instruction lowerer.
+### V1 fortieth verification cell: Rust String ordering parity
+
+- Cranelift previously lowered String `==` and `!=` only, although the
+  interpreter already implements lexicographic `<`, `>`, `<=`, and `>=`. The
+  actual VJBlog archive route therefore failed native preflight on a checked
+  String range comparison.
+- The native String helper now returns normalized ordering (-1, 0, or 1); the
+  checked CFG lowering applies all six comparison operators to that result.
+  This matches the Rust interpreter's String ordering and the existing C++
+  `StringCompare` contract; the C++ implementation required no change.
+- One isolated same-CFG ARM64 differential passed 1/1 for true and false
+  outcomes across all six operators, including equality boundaries and a
+  non-ASCII ordering case. Evidence is in
+  `docs/plan/evidence/runtime-backend-validation/vjblog-archive-and-string-ordering-arm64-20261123-r1/`.
+- This closes only this String operator gap; it adds no GA point or performance
+  claim.
+
+### V1 forty-first verification cell: VJBlog public archive HTTP routes
+
+- The isolated ordinary-process module exercises `/api/archive`,
+  `/api/archive/:year`, `/api/archive/:year/:month`, page clamping, normalized
+  inputs, invalid-month rejection, production SQLite, and a loopback listener.
+  Its fixture now includes the schema consumed by the real route's visibility
+  predicate and archive projection. Expected JSON follows the route's current
+  pagination and media-field contract.
+- The same test passed 1/1 under `solution-specialized-interpreter` and
+  `solution-native-baseline`, each in a separate ARM64 process with its own
+  package, database, cache, child process, port, and output records. Evidence is
+  in `docs/plan/evidence/runtime-backend-validation/vjblog-archive-and-string-ordering-arm64-20261123-r1/`.
+- This is one selected VJBlog archive slice, not full application parity or a
+  live Node.js comparison. No performance was measured and no GA point is added.
+
+The binary-filesystem workload now has isolated interpreter and Cranelift modules using the same `BINARY_FILESYSTEM_PROGRAM` source and equivalent assertions for its persisted payload and removed exclusive-create file. Both pass on ARM64. The earlier native-only acquisition remains in the evidence archive as the first native acceptance. Its backend blockers were `Bytes` missing from local-store admission, `int?` host results lacking an owner-managed representation, and task-result decoding treating a statically tagged nullable handle with a zero payload as live. The Rust backend now boxes present optional integers in the execution-owned native-value arena, keeps `None` as the zero nullable sentinel, and recognizes that sentinel while decoding native results. C++ `bytes.byteAt` already returns canonical Null or Int and needed no change; this remains a Rust-engine differential, not a C++ product comparison. An isolated async differential also covers both present and absent `int?` task results. Evidence: [native binary-filesystem module](evidence/runtime-backend-validation/native-binary-filesystem-arm64-20261123-r1/), [interpreter/native differential](evidence/runtime-backend-validation/binary-filesystem-backend-differential-arm64-20261123-r1/), and [native Optional<Int> task module](evidence/runtime-backend-validation/native-optional-int-task-arm64-20261123-r1/). This qualifies the selected Bytes/filesystem slice only; it adds no GA point, does not qualify all filesystem automation, and makes no performance claim.
+
+### V1 forty-third verification cell: native Bytes and nullable Int
+
+- One isolated ARM64 Cranelift CLI process runs the real standard-library Bytes
+  and filesystem workload. It checks byte indexing at present and absent
+  positions, slicing, prefix/contains operations, UTF-8 text conversion,
+  filesystem write/read/metadata, exclusive creation, removal, and symlink
+  canonicalization. The process exited successfully and the fixture assertions
+  verified the resulting bytes and cleanup.
+- A second isolated ARM64 process awaits native async functions returning
+  `int?`; present and absent values both pass the source-level checks. This
+  covers Optional<Int> encoding through task creation, task completion, await
+  resume, and result decoding.
+- The Rust-only root fixes are local-store admission for `Bytes`, owner-scoped
+  boxing for present Optional<Int>, typed async resume encoding, and decoding
+  the zero-payload nullable handle sentinel as `None`. The corresponding C++
+  Bytes host behavior already returns canonical `Null`/`Int`, so no C++ source
+  change was warranted. No performance measurement or GA point is claimed.
 
 ### V1 eighth differential cell: String safepoint root lifecycle
 
@@ -164,12 +216,14 @@ The filesystem/bytes task `engine/tests/cli.rs::ordinary_run_uses_binary_byte_op
   remains the selected backend-service workload. Its checked path includes
   closures, route arrays, JSON aggregates, indexing, SQLite and HTTP host work.
 - The bounded public-router callback path and the actual asynchronous category
-  handler now pass separate same-CFG differentials. The handler differential
-  uses deterministic mock database and response hosts; production SQLite,
-  VJBlog callback delivery through `serveHttp`, and full service parity remain
-  outside the covered slice. The Rust interpreter test remains reference
-  workload evidence. Expand only from a concrete checked CFG boundary and
-  retain pre-effect rejection for unsupported forms.
+  handler now pass separate same-CFG differentials. The handler and callback
+  differentials use deterministic mock database and HTTP hosts. A separate
+  ordinary-process taxonomy workload now exercises production SQLite and a
+  loopback HTTP listener on both Rust execution backends against the same fixed
+  response contract. This establishes the selected route slice only; it does
+  not establish full application parity or a Node process comparison. Expand
+  only from a concrete checked CFG boundary and retain pre-effect rejection for
+  unsupported forms.
 
 #### Historical captured-handler pre-effect rejection
 
@@ -181,26 +235,25 @@ The filesystem/bytes task `engine/tests/cli.rs::ordinary_run_uses_binary_byte_op
 - It does not define the current captured-closure boundary or qualify the
   selected VJBlog service.
 
-#### Historical actual-router rejection evidence
+#### Current actual-router pre-effect boundary
 
-- The historical isolated test loaded the actual `engine/stdlib/std/httpRouter.vj`
-  graph, constructs its exported `Route` array with an async handler closure,
-  and calls `httpRouter.serve`. The interpreter performs the marker filesystem
-  effect, compiles both route indexes, and reaches a test-controlled stop at
-  `serveHttp`. Its old assertion that the earliest rejection must be an indexed
-  dynamic-call diagnostic is stale. Current lowering rejects the stored
-  `Task<void>` local earlier, with `native baseline local stores require
-  supported`, before entry execution; the marker path remains absent. The
-  current regression is
-  `driver::tests::native_backend_rejects_stored_server_task_before_filesystem_effect`.
-- Validation: ARM64 targeted test passed 1/1. Evidence:
+- The current source fixture uses the real `engine/stdlib/std/httpRouter.vj`
+  graph and reaches `httpRouter.serve`, but its synchronous `main` stores the
+  returned `Task<void>` in a local. That local representation remains outside
+  the native-baseline contract and must be rejected before entry effects. The
+  Route handler field itself is supported by the later route-array and callback
+  differentials; it is not the reason for this rejection.
+- `driver::tests::native_backend_rejects_stored_server_task_before_filesystem_effect`
+  checks the checked-CFG host boundary. The separate CLI test
+  `native_baseline_rejects_stored_server_task_before_filesystem_effects` checks
+  the actual launcher, current local-store diagnostic, empty child stdout, and
+  absence of its filesystem marker. The isolated ARM64 CLI evidence is under
+  `docs/plan/evidence/runtime-backend-validation/real-http-router-stored-task-rejection-arm64-20261123-r1/`.
+- The earlier actual-router pre-effect acquisition is retained only as
+  historical evidence at
   `docs/plan/evidence/runtime-backend-validation/real-http-router-callgraph-rejection-arm64-20261123-r1/`.
-  The test provides a test-only `intrinsic.httpRouter` RouteIndex ABI and
-  supplements missing standard-library imports in the current Rust host ABI
-  table; `serveHttp` is deliberately stopped before opening a listener.
-- Retain this as historical evidence only; do not use its old diagnostic as a
-  current rule. Later isolated callback differentials below exercise actual
-  Route dispatch and the public `serve` path for a bounded fixture.
+  The later isolated callback differentials below separately validate accepted
+  Route dispatch and the public `serve` path for bounded fixtures.
 - Storage note: the shared stable ARM64 target caches reached
   5,480,117,847 bytes, exceeding this acquisition's 5 GiB budget by
   111,408,727 bytes. Four lock-protected cleanups removed only obsolete Cargo
@@ -509,12 +562,13 @@ The filesystem/bytes task `engine/tests/cli.rs::ordinary_run_uses_binary_byte_op
 - Validation: native ARM64 targeted test passed 1/1. Evidence:
   `docs/plan/evidence/runtime-backend-validation/int-array-native-differential-arm64-20261123-r1/`.
 - Scope: synchronous `[Int]` literals up to 4096 elements, local storage, and
-  Int indexing only; an execution session is capped at 65,536 array handles
+  Int indexing only; an execution session is capped at 65,536 live array handles
   and 262,144 total Int elements. Exceeding a cap returns
   `RuntimeErrorKind::HeapHandleExhausted`. No mutation, nested/non-Int arrays,
-  aggregate return, host array arguments, collection, or reclamation is
-  qualified. The owner/length/session-budget test passed separately in its own
-  process. The earlier pre-effect rejection evidence remains historical:
+  aggregate return, or host array arguments are qualified. This cell did not
+  exercise automatic collection; the later native-value-store cell validates
+  limited safepoint reclamation separately. The owner/length/session-budget
+  test passed separately in its own process. The earlier pre-effect rejection evidence remains historical:
   `docs/plan/evidence/runtime-backend-validation/service-array-rejection-arm64-20261123-r1/`.
 - Disposition: this small backend addition benefits service/automation code
   that uses numeric collections and gives agents a narrow, checked failure and
@@ -537,9 +591,10 @@ The filesystem/bytes task `engine/tests/cli.rs::ordinary_run_uses_binary_byte_op
   publishes the live local. Runtime helpers validate the checked TypeId and
   nominal DeclarationId, copy field names/Int values from call-scoped stack
   descriptors, and do not retain those pointers.
-- Scope: nongeneric structs with up to 64 Int fields, with a cumulative limit
-  of 65,536 struct handles and 262,144 total fields per session. Values live
-  until session drop; no collection/reclamation is claimed. Generic, nested,
+- Scope: nongeneric structs with up to 64 Int fields, with a limit of 65,536
+  live struct handles and 262,144 total fields per session. This cell did not
+  exercise collection/reclamation; limited automatic reclamation is validated
+  only by the later isolated native-value-store cell. Generic, nested,
   non-Int fields, mutation, aggregate returns, and host struct arguments remain
   unsupported.
 - Validation: ARM64 differential and separate NativeValueStore
@@ -591,7 +646,9 @@ The filesystem/bytes task `engine/tests/cli.rs::ordinary_run_uses_binary_byte_op
 - The owner keeps the outer array in `NativeValueStore`; nominal element values
   use deduplicated generation-checked handles. The generated struct-array
   literal and index helpers root their inputs while resolving/copying values.
-  Per-session array/struct quotas apply; no collection/reclamation is claimed.
+  Per-session live array/struct quotas apply. This cell does not exercise
+  collection/reclamation; limited automatic reclamation is validated only by
+  the later isolated native-value-store cell.
 - Validation: native ARM64 array differential and separate String-struct,
   Int-struct, and Int-array regression tests passed 1/1 each. Evidence:
   `docs/plan/evidence/runtime-backend-validation/nominal-struct-array-native-differential-arm64-20261123-r1/`.
@@ -790,7 +847,8 @@ or claim performance improvement.
   `composeMiddleware` implementations. An empty middleware array keeps the
   middleware behavior minimal while still exercising the public composition
   path. A fake host delivers one GET `/selected` callback and records the
-  returned Response; no listener or socket is opened.
+  returned Response; no listener or socket is opened. The fixture consumes the
+  repository's canonical host-module catalogue without duplicate ABI specs.
 - Interpreter and Cranelift execute the same checked CFG with independent
   runtime and host owners. Both return the expected server completion value,
   select `/selected`, and produce the matching response body. The callback
@@ -807,6 +865,11 @@ or claim performance improvement.
   1/1. Evidence, including earlier failed attempts and the passing run, is
   retained under
   `docs/plan/evidence/runtime-backend-validation/public-http-router-serve-callback-arm64-20261123-r5/`.
+- The fixture now binds through the canonical production host catalogue. It no
+  longer appends duplicate String and router host declarations or gates the
+  router binding on a copied host spec. A fresh isolated rerun passed 1/1; the
+  exact source snapshot, producer, and run records are under
+  `docs/plan/evidence/runtime-backend-validation/public-http-router-serve-callback-arm64-20261123-r6/`.
 - Scope limits: this does not open a listener, use sockets, run the VJBlog
   JSON/SQLite workload, or establish full service parity or performance. It
   adds no GA point and does not change any GA ledger.
@@ -958,6 +1021,1154 @@ or claim performance improvement.
 - Scope: the host is an isolated deterministic test double, not SQLite. This
   cell directly invokes the production handler; it does not deliver the
   request through `serveHttp`, open a listener/socket, or establish full
-  VJBlog service parity. The next backend-service cell is one actual VJBlog
-  route callback through the public router/`serveHttp` boundary with isolated
-  hosts, followed by the production SQLite/service comparison.
+  VJBlog service parity. The next cell delivers one actual VJBlog route
+  callback through the public router/`serveHttp` boundary with isolated hosts.
+
+## V1 thirty-fifth differential cell: VJBlog taxonomy route through serve callback
+
+- The production `publicTaxonomyRoutes` route is now exercised through the
+  public `std.httpRouter.serve` path. A test-owned HTTP host delivers one
+  synthetic `GET /api/categories` callback, receives and releases its response,
+  then completes the server task. Interpreter and Cranelift each run in fresh
+  state with separate mock hosts and the isolated VJBlog workspace and stdlib.
+- Root cause fixed in the Rust Cranelift baseline: captured callable values
+  were rejected at dynamic-call lowering and were not represented consistently
+  across closure matching, capture loading, task creation, continuation spills,
+  and nominal-struct function fields. The baseline now carries captures through
+  the async task ABI, preserves function-value spill representation, and derives
+  struct field tags from checked callable targets; unsupported mixed target
+  sets still fail before effects. No corresponding CPP defect was implicated by
+  this Rust Cranelift failure, so the CPP implementation was not changed.
+- Validation: `driver::tests::native_backend_serves_vjblog_taxonomy_route_through_http_callback`
+  passed 1/1 on native ARM64. Both backends built the same four-route table,
+  delivered and released the callback, observed Database tokens `[23, 23]`,
+  performed equivalent query calls, and returned HTTP 200 with the expected
+  empty-items JSON body. The exact command, producer identity, source snapshots,
+  and test output are under
+  `docs/plan/evidence/runtime-backend-validation/vjblog-taxonomy-serve-callback-arm64-20261123-r1/`.
+  This adds no GA point and no performance data.
+- Scope: the callback and database are deterministic test hosts; this does not
+  use production SQLite, a listener/socket, or a real network. It validates the
+  public router-to-callback execution path, not complete VJBlog service parity.
+  The next backend-service cell is the production SQLite/service comparison.
+
+## V1 thirty-sixth verification cell: Rust HTTP router host parity
+
+- The production Rust `ProcessHost` now registers the same
+  `intrinsic.httpRouter` ABI as the CPP host and implements route compilation
+  and matching with the same immutable trie contract: method-specific roots,
+  literal-over-parameter precedence, nonempty parameter segments, and stable
+  first-registration behavior for equivalent patterns. `RouteIndex` is an
+  opaque runtime value bound to both its checked nominal declaration and its
+  owning task arena; a value from another execution instance is rejected.
+- The VJBlog callback differential no longer injects a linear route-index
+  stub. Its router calls now delegate to the production Rust `ProcessHost`;
+  HTTP callback delivery and database queries remain deterministic isolated
+  test hosts. Three process-isolated ARM64 tests passed: trie precedence and
+  duplicate behavior, task-arena ownership, and the actual public VJBlog
+  `/api/categories` callback path with interpreter/Cranelift equivalence.
+- CPP was not changed: the inspected CPP host already exposes the matching
+  ABI, immutable trie, and owner-bound native resource. This closes the Rust
+  host implementation gap without duplicating a second selector. Evidence,
+  source snapshots and exact test outputs are under
+  `docs/plan/evidence/runtime-backend-validation/rust-http-router-host-arm64-20261123-r1/`.
+  This adds no GA point, no performance data, and no full service or SQLite
+  acceptance. The isolated production SQLite/service slice is covered by the
+  thirty-eighth cell below; broader service coverage remains open.
+
+## V1 thirty-seventh verification cell: Rust ProcessHost database and HTTP ABI
+
+- The Rust ProcessHost now implements the production synchronous database query,
+  transactional database batch submission, standard string intrinsics used by
+  VJBlog,
+  and the five-field HTTP Response shape already enforced by the CPP host.
+  Synchronous database reads use SQLite `query_only` on the leased connection
+  and restore it before returning it to the pool; a failed restore retires that
+  connection. Rust query, execute, synchronous query, transaction statements,
+  and batch statements now use the same SQLite authorizer policy as CPP:
+  request SQL cannot issue transaction-control, SAVEPOINT, PRAGMA, ATTACH, or
+  DETACH actions. Batch execution uses one `BEGIN IMMEDIATE` transaction;
+  failed preparation, binding, execution, or commit rolls back before the
+  connection can return to the pool. A focused process-isolated test confirms
+  PRAGMA rejection through ordinary execute; the other denied actions are
+  enforced by the same SQLite callback but are not each separate test cases.
+- Process-isolated specialized-interpreter modules passed against fresh SQLite
+  files: the batch module rejected an embedded `COMMIT`, rolled back both an
+  authorizer rejection and a failing second statement, bound integer parameters,
+  and committed a valid two-statement batch. The synchronous-read module
+  returned the inserted value; a separate module confirmed that `querySync`
+  rejects writes. The production taxonomy HTTP route
+  integration test also passed against the five-field Response ABI.
+- The test source calls `executeBatchOrNull`, whose public return type is
+  `Task<Int?>`. An earlier Cranelift acquisition rejected this result before
+  effects; that limitation is superseded by the isolated cross-backend batch
+  verification recorded below. No CPP change was needed for this ABI path.
+- Validation: ARM64 `cargo check --tests` passed for
+  `solution-native-baseline`; isolated database batch and synchronous-read
+  process modules passed for the `solution-specialized-interpreter` feature.
+  Native-baseline process checks passed for sync-query write rejection,
+  connection-configuration SQL rejection, VJBlog taxonomy routing, and
+  transaction commit/rollback. Formatting and whitespace checks passed. This
+  verification adds no GA point, no performance data, and no full VJBlog
+  service parity claim.
+
+## V1 thirty-ninth verification cell: execute rejects row-producing SQL before effects
+
+- C++ `SqliteConnection::execute` checks `sqlite3_column_count` before stepping
+  a statement and directs row-producing SQL to `query`. Rust SQLx `execute`
+  previously stepped `INSERT ... RETURNING` successfully, creating a
+  cross-backend contract mismatch.
+- Rust now prepares the statement on the leased SQLite connection and checks
+  result-column metadata before execution. Statements with result columns fail
+  with the same `Row-producing SQL requires query` rule before the write. The
+  transaction execute path applies the same check; ordinary query and batch
+  paths retain their own row-handling behavior.
+- The isolated ordinary execute regression passed under both
+  `solution-specialized-interpreter` and `solution-native-baseline`; the test
+  reopens the module-owned database and proves the row count remains zero. A
+  separate specialized-interpreter module passed the transaction execute
+  nullable-failure contract and committed the still-empty transaction. The
+  isolated production taxonomy HTTP service test also passed under both Rust
+  backends after the change.
+- Exact commands, logs, source diff, and module results are under
+  `docs/plan/evidence/runtime-backend-validation/sqlite-execute-row-contract-arm64-20261123-r1/`.
+  CPP needed no modification because its pre-effect rejection is already at the
+  correct boundary. This closes one Rust parity defect only; it adds no GA
+  point, no performance data, and no broader service-parity claim.
+
+## V1 thirty-eighth verification cell: production taxonomy HTTP service slice
+
+- The same selected CLI integration test was run once with
+  `solution-specialized-interpreter` and once with `solution-native-baseline`,
+  each as a separate ARM64 Cargo test process. Each invocation creates its own
+  temporary package, SQLite database, VJ cache, child VJ process, and loopback
+  listener. It sends independent GET requests to `/api/tags` and
+  `/api/categories`, then checks status, content type, ordering, pagination
+  metadata, and the exact JSON bodies against the fixed contract.
+- Both runs passed 1/1. Their commands, stdout, stderr, exit codes, and bounded
+  result manifest are retained in
+  `docs/plan/evidence/runtime-backend-validation/vjblog-taxonomy-production-service-arm64-20261123-r1/`.
+- This closes the production SQLite and real listener/callback gap for this
+  selected route slice. The test's expected JSON is the contract fixture; it
+  does not launch Node.js as a live comparison process. Other VJBlog routes,
+  full application parity, performance comparison, and GC/reclamation remain
+  outside this cell. It adds no GA point and no performance claim.
+- After the latest native aggregate-target propagation changes, the same
+  exact-filtered workload was rerun in separate specialized-interpreter and
+  native-baseline ARM64 processes; both passed 1/1 with the same fixed response
+  contract. Current source snapshots and results are archived in
+  `docs/plan/evidence/runtime-backend-validation/vjblog-taxonomy-production-service-arm64-20261124-r2/`.
+
+## V1 forty-second verification cell: native VJBlog feed with nullable SQL rows
+
+- The isolated native ARM64 integration module starts the actual
+  `vjblog/src/api/publicFeedRoutes` service with a private SQLite database,
+  cache, source fixture, and loopback port. A GET `/api/metadata` request
+  returns the exact JSON body and JSON content type, exercising the production
+  router callback and `Task<[[SqlValue]]?>` result path. A second GET
+  `/api/navigation` reads a page whose `nav_order` is SQL `NULL`; the response
+  confirms that the nested native task result preserves payload-free
+  `SqlValue::Null` through VJ conversion and JSON serialization.
+- Root cause: the CPP value store reserves payload zero for nullable heap
+  handles and encodes a slot as `index + 1`; the Rust store encoded slot zero
+  directly. Its first heap allocation therefore collided with the null
+  sentinel. Rust now uses the same slot-plus-one/generation layout, rejects a
+  zero low word, and preserves the sentinel through handle tracing and reuse.
+  The native baseline now supports optional single-level heap handles and the
+  payload-free `SqlValue::Null` variant used by the real route. C++ required no
+  change because its existing implementation already satisfied the shared
+  contract.
+- Validation on ARM64: the isolated real Feed HTTP module, the interpreter vs
+  Cranelift nullable nested-array task differential, and the first-handle
+  sentinel unit test each passed 1/1. `cargo fmt --check` and `git diff --check`
+  passed. Exact commands, outputs, and source snapshots are retained under
+  `docs/plan/evidence/runtime-backend-validation/vjblog-feed-native-nullable-sql-rows-arm64-20261123-r1/`.
+- This verifies only the metadata and navigation routes plus nullable SQL/task
+  representation; it does not establish all Feed routes, full VJBlog
+  compatibility, or any
+  performance improvement. It adds no GA point and no performance claim.
+
+## V1 forty-fourth verification cell: lazy Optional<Int> coalescing parity
+
+- The C++ checked-CFG lowering evaluates the right operand only when the
+  optional is absent. Rust CFG lowering previously emitted both operands before
+  a generic `Binary` instruction, so fallback effects ran eagerly in both the
+  interpreter and Cranelift. The mismatch belonged at the shared checked-CFG
+  construction boundary, not in either backend's service layer.
+- Rust CFG construction now lowers `??` to an explicit null test, Some-only
+  `OptionalUnwrap`, None-only fallback block, and typed Phi merge. The
+  interpreter unwraps the value directly. Cranelift unwraps heap optionals
+  without changing their handle representation and decodes Optional<Int>
+  through the execution-owned native value arena. CFG artifact and compiler ABI
+  versions advance together so cached eager-coalesce artifacts are rejected.
+- Separate isolated ARM64 modules passed 1/1 under `solution-specialized-interpreter`
+  and `solution-native-baseline`. Each module verifies a present byte returns
+  `90` without invoking fallback and an absent byte invokes its fallback once,
+  returns `41`, and creates its own exclusive marker file. Commands, terminal
+  output, source snapshots, and manifests are archived in the corresponding
+  `interpreter-optional-int-coalesce-arm64-20261123-r1/` and
+  `native-optional-int-coalesce-arm64-20261123-r1/` evidence directories.
+- C++ already has the intended lazy branch semantics, so it required no code
+  change. This closes only this coalescing behavior; it adds no GA point, no
+  performance measurement, and no claim of complete optional-type support.
+
+### V1 forty-fifth verification cell: native-value reclamation and root safety
+
+- Root cause: the C++ value store already had mark/prepare/sweep collection,
+  while Rust's `NativeValueStore` contained an unconnected sweep operation.
+  Rust therefore held native arrays, bytes, structs, and enums until session
+  teardown, making live-value quotas behave like cumulative allocation quotas
+  in long-running native sessions.
+- Rust now runs a bounded pressure sweep at published native safepoints,
+  reclaims each value kind through its owner store, and releases the matching
+  live-resource counters. Task continuations and currently active native
+  frames contribute roots. Resume encoding itself does not initiate collection:
+  a native activation can be temporarily moved out of `TaskArena`, so its
+  scheduler caller publishes that activation's roots before a due sweep.
+- Four separate ARM64 test processes passed 1/1 each: active helper roots stay
+  alive through the safepoint, suspended continuation handles keep captured
+  closure cells alive, reclaimed values release array/bytes/struct/enum live
+  budgets, and a 66,000-iteration array workload completes in one long-lived
+  session rather than exhausting the 65,536-handle cap. Interpreter
+  `cargo check --tests` also passed on the same ARM64 target.
+- Exact commands, per-process stdout/stderr/exit codes, source snapshots,
+  target identity, and hashes are in
+  `docs/plan/evidence/runtime-backend-validation/native-value-store-safepoint-sweep-arm64-20261123-r1/`.
+  This qualifies only the stated native-value pressure-reclamation paths. It
+  does not establish general GC correctness, full C++/Rust parity, GA status,
+  or performance; it adds no GA point and no performance claim.
+
+### V1 forty-sixth verification cell: actual-router unsupported-local rejection
+
+- The actual standard-library router source creates a route with an async
+  handler and calls `serve`, while the synchronous entry stores the resulting
+  `Task<void>` in a local. The unsupported local is rejected before the
+  test-owned filesystem marker is created; stdout remains empty and stderr
+  identifies the current native-baseline local-store boundary.
+- The ARM64 native-baseline CLI module passed 1/1 in its own process. Its exact
+  command, separate stdout/stderr/exit status, target identity, and source
+  snapshots are in
+  `docs/plan/evidence/runtime-backend-validation/real-http-router-stored-task-rejection-arm64-20261123-r1/`.
+- This preserves fail-closed behavior for this specific local representation;
+  it does not reject the supported Route handler field or the separately
+  validated public callback path. It adds no GA point, no performance data, and
+  no broader route or service claim.
+
+### V1 forty-seventh verification cell: binary filesystem interpreter/Cranelift differential
+
+- Both tests execute the same immutable `BINARY_FILESYSTEM_PROGRAM` source in
+  separate ARM64 Cargo processes with isolated packages, seed trees, caches,
+  symlinks, and outputs. The source checks byte indexing, slicing, searching,
+  UTF-8 conversion, file write/read/metadata, exclusive creation, removal, and
+  canonicalized paths through a symlink. Both tests require exit status zero,
+  persisted `payload.bin` bytes exactly `ABCD`, and absence of
+  `exclusive.bin` after cleanup.
+- The specialized interpreter and native-baseline modules each passed 1/1.
+  Commands, per-process logs and exit codes, source snapshots, target identity,
+  and hashes are retained in
+  `docs/plan/evidence/runtime-backend-validation/binary-filesystem-backend-differential-arm64-20261123-r1/`.
+- This closes one local filesystem automation differential in the Rust engine.
+  It does not compare the C++ product, establish full filesystem parity, or
+  cover network automation. No GA point or performance claim is added.
+
+## Cross-scope correctness repair: `removeFile` entry semantics
+
+- The C++ runtime previously called `rmdir` after file removal failed. That
+  could delete an empty directory, and a missing path returned false despite
+  the public Rust standard-library contract treating it as successful removal.
+- The C++ runtime now delegates to one owning helper that removes only regular
+  file entries and symbolic-link entries, treats missing paths as success,
+  rejects empty/NUL-containing paths, and distinguishes a non-file result from
+  an operating-system failure. The ABI wrapper sends operating-system failures
+  through the existing structured filesystem error path.
+- The Rust host now inspects the directory entry itself instead of following a
+  symlink before deletion. It returns false for directories and other
+  non-file entries, removes symlinks without touching their targets, treats
+  missing paths as success, and continues to propagate operating-system
+  failures. Its host path boundary rejects empty and NUL-containing paths.
+- ARM64 evidence is isolated by implementation: the C++ helper module and
+  guarded product build are recorded in
+  [C++ removeFile evidence](evidence/runtime-backend-validation/cpp-remove-file-contract-arm64-20261124-r1/);
+  the exact Rust unit selection uses its own Cargo target directory and is
+  recorded in
+  [Rust removeFile evidence](evidence/runtime-backend-validation/rust-remove-file-contract-arm64-20261124-r1/).
+  Both behavior modules passed, and the guarded C++ build exited zero.
+- This repairs only the shared file-removal behavior. It does not claim full
+  C++/Rust runtime parity, add a V1 completion point, change GA status, or make
+  a performance claim.
+
+### `exists` missing-path classification
+
+- The Rust host returns `false` when a path is missing or a parent component
+  is not a directory. The C++ checked filesystem entry previously returned
+  `false` only for `ENOENT` and surfaced `ENOTDIR` as an error, despite both
+  cases meaning that the requested path cannot exist.
+- The C++ checked entry now classifies both `ENOENT` and `ENOTDIR` as absent.
+  The Rust implementation already had this behavior and required no change.
+- The guarded native ARM64 C++ build passed after the change. This is a narrow
+  error-classification repair; it adds no V1 completion point and makes no
+  broader parity or performance claim.
+
+### Revalidation after aggregate iteration-load propagation
+
+- The production public-router callback differential was rerun after the
+  latest native-baseline aggregate iteration-load propagation change. Its
+  isolated ARM64 process passed 1/1: interpreter and Cranelift completed the
+  same checked CFG, returned matching results, and satisfied callback release
+  and server-task completion assertions.
+- The acquisition plan, 16 byte-verified source snapshots, separate stdout and
+  stderr logs, module result, and test-binary SHA-256 are retained in
+  `docs/plan/evidence/runtime-backend-validation/actual-router-target-propagation-arm64-20261124-r1/`.
+  The stable ARM64 Cargo target cache remained below its declared 5 GiB budget.
+- This revalidates existing public-router callback coverage; it adds no V1
+  coverage cell, GA point, performance data, listener/socket coverage, or
+  broader service-parity claim.
+
+### Shared directory-creation result semantics
+
+- The two C++ directory-creation entry points had opposite result bugs:
+  `std.fs.mkdir` reported failure when the target directory already existed,
+  while `io.mkdir` treated every `EEXIST` entry, including a regular file, as
+  success. Rust `std.fs.createDirectory` already returns true for an existing
+  directory and false for an existing non-directory entry.
+- Both C++ entry points now use one helper that reports success only when the
+  target is a directory after the operation. `std.fs.mkdir` and `io.mkdir`
+  both pass the VJ string's explicit length, preventing an embedded NUL from
+  truncating the requested path. This preserves idempotent directory creation,
+  rejects existing files and invalid paths, and matches the Rust host's
+  empty/NUL path rejection. Rust behavior required no implementation change.
+- Independent C++ helper and Rust filesystem-runtime modules each passed 1/1
+  in separate processes with separate temporary roots. The C++ module proves
+  NUL input does not create a truncated prefix; the Rust module proves invalid
+  paths are rejected before directory creation. The updated `io.mkdir`
+  translation unit compiles with the length-preserving wrapper. The earlier
+  guarded-build attempt stopped because Zig reported
+  `build.zig:1:1: error: file contents changed during update`. The test-module
+  migration also edits `build.zig`, so it could have overlapped that build;
+  the diagnostic does not identify which process changed the file. Once the
+  worktree stabilized, the guarded ARM64 product build passed via
+  `scripts/maintenance/vj_build.sh`; it produced the checked standard-library
+  program and semantic pack with exit status 0. This validates the current
+  build graph and product compilation, not runtime behavior of `io.mkdir`.
+  The focused acquisition plans, source snapshots, logs, and binary identities
+  are retained in the separate
+  `cpp-create-directory-contract-arm64-20261124-r3/` and
+  `rust-create-directory-contract-arm64-20261124-r3/` evidence directories.
+- This is a narrow shared contract repair. It adds no runtime-backend V1 cell,
+  GA point, performance data, or full-language parity claim.
+
+### C++ filesystem existence path length
+
+- The legacy C++ `_fs_exists` entry passed `VjNativeString::chars` directly to
+  `stat`, so an embedded NUL could make a path for an existing prefix return
+  true. The Rust host resolves paths from the full string and rejects empty or
+  NUL-containing inputs before checking existence.
+- C++ now validates the path against its explicit byte length before `stat`.
+  The isolated ARM64 module verifies a real directory is found while an
+  embedded-NUL path sharing that directory's prefix and an empty path are
+  rejected. The production native-filesystem translation unit compiles with
+  the change. The Rust implementation already had the matching input guard,
+  so no Rust source change was needed.
+- Evidence is in
+  `docs/plan/evidence/runtime-backend-validation/cpp-exists-entry-contract-arm64-20261124-r1/`.
+  This closes only the C++ exists-path truncation issue; it adds no V1 cell,
+  GA point, performance data, or broader filesystem-parity claim.
+
+### C++ filesystem path and byte-content boundaries
+
+- The same length-loss defect existed in the legacy C++ filesystem entry
+  points for file reads, metadata queries, copies, renames, absolute-path
+  resolution, and file writes. Directory listing also copied overlong input
+  into a fixed buffer and could operate on a truncated prefix. Plain and
+  checked C++ filesystem APIs now share the same nonempty, exact-length path
+  contract before native path operations, and listing rejects overlong paths
+  instead of truncating them.
+- Write content is length-delimited data, not a C-string path. Synchronous,
+  asynchronous, and handle-based write paths now preserve embedded NUL bytes;
+  path validation remains strict. This matches Rust's `resolve_path` guard and
+  byte-oriented `write_bytes` implementation, so no Rust source change was
+  required.
+- The independent directory-creation and exists modules pass, and both
+  production C++ translation units compile in the isolated ARM64 acquisition
+  at
+  `docs/plan/evidence/runtime-backend-validation/cpp-filesystem-path-and-write-contract-arm64-20261124-r2/`.
+  After unifying the remaining checked/plain path call sites, the current
+  `vj_native_fs.cpp` translation unit also passes an isolated ARM64
+  syntax-only compile at
+  `docs/plan/evidence/runtime-backend-validation/cpp-filesystem-path-contract-tu-arm64-20261124-r6/`.
+  The removeFile module passes its isolated ARM64 run at
+  `docs/plan/evidence/runtime-backend-validation/cpp-filesystem-remove-entry-contract-arm64-20261124-r2/`.
+  The independent write/append module, including NUL path rejection and NUL
+  content preservation, passes in
+  `docs/plan/evidence/runtime-backend-validation/cpp-filesystem-write-entry-contract-arm64-20261124-r3/`.
+  The isolated Rust byte-write parity test passes in
+  `docs/plan/evidence/runtime-backend-validation/rust-filesystem-nul-content-arm64-20261124-r1/`;
+  it confirms the existing Rust implementation preserves the same payload
+  bytes without requiring a Rust implementation change.
+  The guarded ARM64 product build now succeeds after the test/build graph
+  stabilized. The generated `bin/vj` starts and reports `vjlanguage v1.0.0-rc.1`;
+  its binary hash matches the build input receipt. The build and startup record
+  is in
+  `docs/plan/evidence/runtime-backend-validation/cpp-filesystem-guarded-product-build-arm64-20261124-r1/`.
+  This verifies product build integration, not execution of the filesystem
+  workload or broad filesystem parity.
+- This is a C++ path and content boundary repair only. It adds no V1 cell,
+  GA point, performance data, or full-language parity claim.
+
+### C++ `absolutePath` preserves lexical path semantics
+
+- `std.fs.absolutePath` is documented to make a path absolute without resolving
+  symlinks; `std.fs.canonicalize` is the separate API that resolves symlinks
+  and requires the target to exist. The C++ implementation previously called
+  `realpath` and then `weakly_canonical`, so an existing symlink could change
+  the meaning of `..` and non-existent paths could take a different fallback.
+- C++ now joins relative paths to the current directory and applies lexical
+  normalization only. Rust `filesystem_runtime::absolute_path` already uses
+  this contract; its implementation is unchanged.
+- The isolated ARM64 module first passed 1/1 with 6/6 assertions, then passed
+  again on the current worktree with 1/1 case and 8/8 assertions. The current
+  module also checks trailing-separator normalization. The updated production
+  `vj_native_fs.cpp` translation unit passed an ARM64 syntax-only compile.
+- The current `build/tests/doctest.zig` differs from the initial acquisition
+  snapshot only in the macOS `secure_random` framework configuration; the
+  filesystem target is unchanged. The current-worktree revalidation and its
+  exact source snapshot are in
+  `evidence/runtime-backend-validation/cpp-absolute-path-contract-arm64-20261124-r2/`;
+  the initial acquisition remains in the `-r1` directory.
+- Rust's independent trailing-separator module passed 1/1 on ARM64 in
+  `evidence/runtime-backend-validation/rust-absolute-path-trailing-separator-arm64-20261124-r1/`.
+  This closes one C++/Rust filesystem contract mismatch. The C++ isolated
+  module contributes its own GA module point; the Rust unit test is separate.
+  This adds no V1 coverage cell, performance result, or full product-runtime
+  acceptance.
+
+### C++ `readText` rejects malformed UTF-8 at the filesystem boundary
+
+- The Rust filesystem owner converts file bytes with `String::from_utf8` and
+  reports `InvalidData`. The C++ native filesystem helper previously returned
+  the raw bytes as `std::string`, deferring rejection to the later VJ string
+  constructor. That let an invalid text value cross the filesystem result
+  boundary and gave the helper different failure semantics from Rust.
+- C++ now validates the completed text buffer in the native filesystem helper
+  and returns `illegal_byte_sequence` before publishing malformed text. Valid
+  UTF-8 is returned unchanged. Rust production behavior already matched the
+  contract and needed no implementation change.
+- The independent C++ module passed 1/1 case with 9/9 assertions. The
+  independent Rust test passed 1/1 and verified `InvalidData`. Evidence:
+  `evidence/runtime-backend-validation/cpp-read-text-invalid-utf8-arm64-20261124-r1/`
+  and `evidence/runtime-backend-validation/rust-read-text-invalid-utf8-arm64-20261124-r1/`.
+- The C++ module contributes its own GA module point. This adds no V1 coverage
+  cell, performance result, or whole-runtime acceptance claim.
+
+### C++ `writeBytesNew` removes a partial file after write failure
+
+- The C++ exclusive-create path previously returned the write error but left
+  the newly created, partially written destination in place. A retry then saw
+  that stale file and returned the ordinary "already exists" result. Rust's
+  `write_bytes_new` already removes the destination after a failed `write_all`.
+- C++ now arms an owning path-cleanup guard immediately after `O_EXCL`
+  creation and disarms it only after all writes and `close` succeed. The same
+  guard keeps private-replacement temporary-file cleanup tied to its owner.
+  Rust behavior is already consistent, so its implementation did not change.
+- The isolated native ARM64 module forced `RLIMIT_FSIZE` to zero, ignored
+  `SIGXFSZ`, and verified both the write error and absence of the partial
+  destination. It passed 1/1 case with 6/6 assertions. The source snapshots,
+  command, module result, and target identity are in
+  `evidence/runtime-backend-validation/cpp-write-bytes-new-failure-cleanup-arm64-20261124-r1/`.
+- This repairs one cross-language filesystem failure contract. The C++
+  isolated module contributes its own GA module point; it adds no V1 coverage
+  cell, performance result, or broader parity claim.
+
+### C++ and Rust `createDirectory` existing-file result
+
+- The Rust implementation returns `false` when the path already names a
+  regular file. The C++ component host previously converted the same case to
+  an `EEXIST` host error. Its post-`EEXIST` recheck also needed to distinguish
+  a newly created directory from a newly created non-directory entry.
+- C++ now returns the directory predicate for an entry observed after
+  `EEXIST`, and returns `false` for an already existing non-directory. Rust
+  now uses that same predicate after `AlreadyExists`, making the result
+  independent of whether the entry existed before the first metadata query or
+  appeared while directory creation was in progress. Other metadata failures
+  still propagate.
+- The independent C++ component-filesystem module and Rust runtime module each
+  passed on ARM64, one test process per implementation; each verified the
+  existing file was preserved and reported false. Evidence is in
+  `evidence/runtime-backend-validation/cpp-native-create-directory-existing-file-arm64-20261124-r1/`
+  and
+  `evidence/runtime-backend-validation/rust-create-directory-idempotence-arm64-20261124-r1/`.
+- This aligns one synchronous filesystem result contract. The C++ isolated
+  module contributes its own GA module point; the Rust test remains an
+  independent correctness check. No V1 coverage cell, performance result, or
+  broader parity claim is added.
+
+### C++ component `removeFile` operates on the directory entry
+
+- The Rust and public `std.fs.removeFile` contracts remove regular files and
+  symbolic-link entries, including links to directories; a real directory
+  remains in place and returns `false`. The C++ component filesystem helper
+  used `stat`, which follows links, and returned an error for a link to a
+  directory.
+- C++ now uses `lstat` for removal classification, unlinks regular-file and
+  symbolic-link entries, and returns `false` for other entry types. Other
+  filesystem metadata queries continue to follow links. Rust already matched
+  the contract and required no source change.
+- Separate isolated ARM64 C++ and Rust modules passed. They verify regular
+  file removal, real-directory preservation, and removal of symlinks to both
+  files and directories without touching their targets. Evidence:
+  `evidence/runtime-backend-validation/cpp-native-remove-file-symlink-entry-arm64-20261124-r1/`
+  and
+  `evidence/runtime-backend-validation/rust-remove-file-entry-contract-current-arm64-20261124-r1/`.
+- This aligns one component-host filesystem contract. The C++ isolated module
+  contributes its own GA module point. No V1 coverage cell, performance result,
+  or broader parity claim is added.
+
+### C++ and Rust filesystem scope replacement ownership
+
+- The failure was path-based cleanup ownership surviving a file generation
+  change. A cancelled scope could retain a path after another mutation removed
+  its file and a later exclusive create installed a replacement at the same
+  path. Rust's synchronous `std.fs` mutations bypassed the async ownership
+  ledger and its synchronization; C++ also needed to discard stale records
+  when exclusive creation established a new file generation.
+- Both implementations now serialize mutating operations and cancellation
+  cleanup through 64 path-lock stripes, so unrelated paths do not share one
+  global filesystem lock. Rust synchronous `writeBytes`, `writeBytesNew`, and
+  `removeFile` use the same resources and path locks as async filesystem
+  operations. Successful removal, atomic private replacement, and exclusive
+  creation clear stale ownership records before the new generation is tracked.
+  C++ uses the same ownership invalidation on remove, private replacement, and
+  exclusive creation. If C++ cannot record ownership after creating a file, it
+  removes that file before reporting failure.
+- The Rust isolated ARM64 regression passed 1/1. The final C++ native ARM64
+  `filesystem-scope-replacement` module passed 1/1 with 306/306 assertions; its
+  fixed host-linker prerequisite passed 1/1 with 13/13 assertions. The final
+  source-matched records are `evidence/runtime-backend-validation/rust-filesystem-scope-replacement-arm64-20261124-r3/`
+  and `evidence/runtime-backend-validation/cpp-filesystem-scope-replacement-arm64-20261124-r5/`.
+- The C++ runner reports the selected isolated module's own +1 point. The Rust
+  test adds no score. This validates only the scoped ownership replacement
+  behavior; it does not establish full C++/Rust filesystem parity, add a V1
+  coverage cell, or provide performance evidence.
+
+## V1 forty-eighth verification cell: SQLite batch `Task<Int?>` across Rust backends
+
+- The isolated CLI module executes production `executeBatchOrNull` against a
+  fresh SQLite file. It checks rejection and rollback of transaction-control
+  SQL, rollback after a failing statement, and commit of a valid two-statement
+  batch with the returned nullable row count consumed by the caller.
+- The same module passed 1/1 in separate native ARM64 processes under
+  `solution-specialized-interpreter` and `solution-native-baseline`. This
+  confirms the current Cranelift task-resume path correctly carries the
+  `Optional<Int>` result; the older pre-effect rejection is no longer current.
+  Commands, outputs, producer identity, source snapshots and hashes are in
+  `docs/plan/evidence/runtime-backend-validation/rust-database-batch-optional-int-arm64-20261124-r1/`.
+- This closes only the SQLite batch and nullable task-result slice. It adds no
+  GA point, performance data, C++ parity claim, or full database/service
+  acceptance.
+
+## V1 forty-ninth verification cell: SQLite batch trailing-comment parity
+
+- Root cause: C++ `SqliteConnection::compile` accepts SQLite trivia after one
+  prepared statement (ASCII whitespace, extra semicolons, `--` line comments,
+  and `/* ... */` block comments), then rejects any second statement before
+  effects. Rust `execute_statement` previously rejected every non-whitespace
+  tail. Consequently a valid batch accepted by C++ failed on the Rust runtime.
+- The Rust parser now consumes only the same trailing trivia categories and
+  rejects any remaining SQL before binding or stepping the statement. C++ was
+  already enforcing the intended contract; its isolated regression test pins
+  that behavior rather than changing the production parser.
+- The isolated C++ module passed 1/1 with 8/8 assertions. The Rust
+  `executes_atomic_database_batches` module passed 1/1 in separate ARM64
+  `solution-native-baseline` and `solution-specialized-interpreter` processes.
+  It commits statements with both comment forms, rejects a second statement
+  without effects, and retains rollback checks for denied transaction-control
+  SQL and failed batches.
+- Commands, separate stdout/stderr, exact source snapshots and SHA-256 manifest
+  are in
+  `docs/plan/evidence/runtime-backend-validation/sqlite-batch-trailing-comments-arm64-20261124-r1/`.
+- This closes only SQLite batch tail parsing for these three execution paths.
+  It does not establish full database/service parity, performance, or overall
+  GA completion.
+
+## V1 fiftieth verification cell: SQLite batch cancellation parity
+
+- Root cause: C++ database workers propagate each request's cancellation flag
+  into SQLite's progress and busy handlers and check it between batch statements
+  and before commit. Rust batch host calls previously submitted no cancellation
+  scope, so cancellation could leave SQLite work running and allow a batch to
+  commit after its task was cancelled.
+- Rust now carries the host task's weak cancellation scope through the service
+  command into the SQLite batch owner. The owner installs per-operation SQLite
+  progress and busy handlers, checks cancellation before statements and commit,
+  clears handlers before rollback, and retires a connection if handler or
+  rollback cleanup cannot restore a reusable state. The callback context has a
+  stable heap address for its complete registered lifetime.
+- The C++ component database test fixture was missing the `StringArray` node
+  required by the current database host contract. Adding that contract type
+  lets the isolated cancellation module construct the current signature graph.
+- Six independent ARM64 processes passed: the cancellation-and-rollback unit
+  module and atomic-batch regression module under both Rust
+  `solution-native-baseline` and `solution-specialized-interpreter`, plus two
+  C++ modules. `active_batch_cancellation` exercises the actual
+  `DbExecuteBatchOrNull` API (83/83 assertions), and `active_write_cancellation`
+  verifies execute and `RETURNING` cancellation (394/394 assertions). The batch
+  test interrupts SQLite, rolls back all writes, and queries the surviving
+  connection; the transaction test discards cancelled uncommitted rows, preserves
+  unrelated work, and reuses its surviving connection.
+- Commands, separated outputs, module results, immutable source snapshots, and
+  their SHA-256 manifest are in
+  `evidence/runtime-backend-validation/sqlite-batch-cancellation-arm64-20261124-r1/`.
+- This closes only the SQLite batch cancellation and rollback slice. It adds no
+  V1 coverage cell, performance result, full database/service parity claim, or
+  GA completion.
+
+### C++/Rust ordinary SQLite operation cancellation
+
+- Root cause: C++ workers install the operation's cancellation flag in SQLite's
+  progress/busy handlers. Rust batch operations already carried a cancellation
+  scope, but ordinary asynchronous query/execute host commands dropped the
+  caller's scope before reaching the SQLite connection. A cancelled task could
+  therefore leave a long query or write running.
+- Rust now carries the current task scope through each ordinary asynchronous
+  query/execute command and installs a SQLite progress handler for the statement
+  lifetime. The handler is removed before the connection returns to the pool;
+  the connection is retired if cleanup fails. A statement that completed
+  successfully before cancellation remains successful, avoiding a false
+  failure report after a committed write.
+- Two isolated ARM64 Rust modules passed independently: cancellation interrupts
+  a recursive write without committing rows, and cancellation interrupts a
+  recursive query while the same connection remains usable for a follow-up
+  query. C++ source already contains the corresponding operation-scoped
+  cancellation handler; no C++ source was changed for this slice.
+- Commands, Rust and C++ source snapshots, and SHA-256 manifests are recorded
+  in `evidence/runtime-backend-validation/rust-sqlite-write-cancellation-arm64-20261124-r1/`
+  and `evidence/runtime-backend-validation/rust-sqlite-query-cancellation-arm64-20261124-r1/`.
+- This closes only ordinary asynchronous SQL query/execute cancellation
+  propagation in Rust. Synchronous queries and explicit transaction lifecycle
+  operations are outside this slice. It adds no performance result, V1
+  coverage cell, or GA point.
+
+### C++/Rust SQLite lock-wait cancellation
+
+- Root cause: SQLite does not invoke its statement progress callback while a
+  statement is waiting for a locked database. The Rust query/execute path had
+  propagated cancellation and installed a progress callback, but a blocked
+  write still waited for the configured busy timeout. Before the fix, the
+  isolated ARM64 module took 5.238901042 seconds after cancellation was sent
+  25 ms into the wait.
+- Rust now installs an operation-scoped SQLite busy handler alongside the
+  progress callback under the same locked connection handle. The handler uses
+  the same cancellation scope, bounds its backoff by the configured 5-second
+  timeout, and retains callback state until both handlers are removed. Pool
+  lease entry clears stale handlers before the connection is reused; failed
+  cleanup retires the connection. C++ already uses the operation cancellation
+  scope in its SQLite busy handler, so no C++ source change was needed.
+- Two independent ARM64 modules passed: the blocked write returned within the
+  correctness bound of 500 ms, completed in 0.04 seconds, and left no row
+  behind; a separate pooled-connection module confirmed that abandoned
+  cancellation handlers are cleared before the next query. Evidence and source
+  snapshots are in
+  `evidence/runtime-backend-validation/rust-sqlite-busy-cancellation-arm64-20261124-r1/`.
+- This closes only cancellation during ordinary SQLite lock waits. It is a
+  correctness bound, not a performance result; it adds no V1 coverage cell,
+  GA point, or full database/service parity claim.
+
+### C++/Rust SQLite transaction-operation cancellation
+
+- Root cause: transaction host calls obtained the caller task's cancellation
+  scope, but the Rust host-service commands dropped it. C++ keeps the operation
+  cancellation token through SQLite worker execution and retires a transaction
+  whose operation is cancelled.
+- Rust now carries the scope through transaction begin/query/execute/finish.
+  Query and execute install the operation-scoped busy/progress handlers and
+  roll back/remove the transaction capability when cancellation is observed.
+  Commit uses the busy handler so a lock wait is interruptible; an interrupted
+  SQLx transaction schedules rollback when it is dropped. Explicit rollback
+  still runs as cleanup after cancellation, then reports the canceled task.
+  C++ already implements the corresponding operation-token behavior; no C++
+  source change was needed.
+- A published transaction capability is now owned by the cancellation scope
+  that created it. The host-service runtime periodically removes and rolls back
+  transactions whose owner scope was cancelled or released, closing the gap
+  between successful begin publication and the interpreter accepting its task
+  completion.
+- Twelve independent ARM64 processes passed: pool-wait cancellation for query
+  and transaction begin, owner cancellation and release after transaction
+  publication, commit cancellation during a reader-lock wait, and rollback
+  after cancellation; each module ran under `solution-native-baseline` and
+  `solution-specialized-interpreter`. Pool-wait cancellation returned before
+  the only in-memory connection was released and left no published transaction.
+  The owner-scope cases removed the capability and rolled back pending writes.
+  Commit cancellation returned within 500 ms and left the uncommitted row
+  absent; explicit rollback still released transaction state after cancellation.
+  The transaction DDL row-count regression also passed in both configurations.
+  Evidence and before/after source snapshots are in
+  `evidence/runtime-backend-validation/rust-sqlite-transaction-lifecycle-cancellation-arm64-20261124-r1/`.
+- Scoped query, execute, batch, and transaction-begin operations now observe
+  cancellation while waiting for pool capacity using a 25 ms poll interval.
+  Owner-scope cleanup runs on a 100 ms service maintenance tick, so abandoned
+  transactions are rolled back asynchronously rather than at the exact
+  cancellation instruction. Full transaction parity, performance, and broader
+  service parity remain unproven; this adds no V1 coverage cell or GA point.
+
+### C++/Rust SQLite affected-row count boundary
+
+- Root cause: SQLx's `rows_affected()` delegates to SQLite's
+  `sqlite3_changes()`, which reports the previous DML count after statements
+  such as `CREATE INDEX`. C++ already compares `sqlite3_total_changes64()`
+  before and after execution and returns zero when the total did not change.
+- Rust now uses the same before/after total-change test for both ordinary and
+  transaction execution, while retaining SQLx's direct affected-row result
+  when SQLite reports a change.
+- The isolated C++ `sqlite_execute_reports_no_stale_changes_for_ddl` module
+  passed 1/1 with 4/4 assertions. The isolated Rust
+  `database_runtime::tests::execute_and_transaction_report_zero_for_ddl_after_row_changes`
+  test passed 1/1 under both `solution-native-baseline` and
+  `solution-specialized-interpreter`; it checks ordinary and transaction DDL
+  after a successful insert.
+- Commands and immutable source snapshots are recorded in
+  `docs/plan/evidence/runtime-backend-validation/sqlite-execute-row-count-arm64-20261124-r1/`.
+  This closes one SQLite row-count mismatch only; it adds no V1 cell, GA point,
+  performance result, or full database parity claim.
+
+### C++/Rust SQLite non-finite parameter boundary
+
+- Root cause: Rust `bind_parameter` rejected non-finite `SqlValue.Float` values,
+  but the lower-level Rust batch binder passed them to SQLite. C++'s shared
+  SQLite binder also passed NaN and infinities through. SQLite may coerce NaN
+  to SQL NULL, making the same input produce a different observable outcome.
+- C++ now rejects non-finite doubles in the shared SQLite bind boundary with
+  `SQLITE_MISMATCH`, before stepping the statement. Rust's batch binder applies
+  the same finite-value rule already used by its single-statement host path.
+- The independent C++ `sqlite_rejects_nonfinite_float_parameters_before_effects`
+  module passed 1/1 with 17/17 assertions. It verifies NaN and both infinities
+  are rejected by execute and query, the failed writes add no rows, a finite
+  float still succeeds, and the connection remains usable.
+- The independent Rust
+  `database_runtime::tests::batch_rejects_nonfinite_float_parameters_without_effects`
+  test passed 1/1 under both `solution-native-baseline` and
+  `solution-specialized-interpreter`, each in its own ARM64 process. It verifies
+  all three non-finite values are rejected and leave the table empty.
+- Commands and immutable source snapshots are recorded in
+  `docs/plan/evidence/runtime-backend-validation/sqlite-nonfinite-float-parameters-arm64-20261124-r1/`.
+  This closes one cross-language SQLite parameter contract mismatch only; it
+  adds no V1 cell, GA point, performance result, or full database parity claim.
+
+### C++/Rust SQLite single-statement execution boundary
+
+- Root cause: the C++ SQLite connection prepares one statement and rejects a
+  non-trivia tail before executing it. Rust's query paths preflighted only the
+  first statement's result shape, while SQLx can execute the remaining
+  semicolon-separated statements from the same query string. A request could
+  therefore mutate the database in Rust where the corresponding C++ request
+  was rejected.
+- Rust now checks SQLite's `sqlite3_prepare_v3` tail before any query or execute
+  path proceeds. It accepts only the same trailing whitespace, semicolons, and
+  SQL comments accepted by the C++ connection, finalizes the preflight statement,
+  and rejects a second statement before effects. This is shared by ordinary,
+  synchronous, and transaction query/execute paths.
+- The isolated C++ `sqlite_query_rejects_second_statement_before_effects`
+  module passed 1/1 with 6/6 assertions and confirmed the second statement did
+  not delete the existing row. Four independent Rust modules passed under both
+  `solution-native-baseline` and `solution-specialized-interpreter`; they cover
+  ordinary execute, query, synchronous query, and transaction query rejection.
+- Commands and immutable source snapshots are recorded in
+  `docs/plan/evidence/runtime-backend-validation/sqlite-single-statement-parity-arm64-20261124-r1/`.
+  This closes the single-statement boundary for these SQLite entry points only;
+  it adds no V1 cell, GA point, performance result, or full database/service
+  parity claim.
+
+### C++/Rust SQLite empty and NUL SQL input boundary
+
+- Root cause: the Rust preflight treated empty or NUL-containing SQL as if it
+  had no result columns. SQLx accepts a no-statement query as an empty operation,
+  while its SQLite parser can observe a valid prefix before an embedded NUL.
+  C++ rejects empty, NUL-containing, and comment-only SQL before execution.
+- Rust now rejects empty and NUL-containing input before SQLite preparation and
+  rejects successful preparation that produces no statement. Syntax errors
+  remain delegated to SQLx for its normal diagnostic.
+- The isolated C++ `sqlite_rejects_sql_without_a_statement` module passed 1/1
+  with 7/7 assertions, and `sqlite_rejects_nul_sql_before_effects` passed 1/1
+  with 6/6 assertions. Rust equivalents passed 1/1 under both
+  `solution-native-baseline` and `solution-specialized-interpreter`, each in
+  its own ARM64 process. The NUL case proves a valid INSERT prefix is not
+  applied.
+- Commands and immutable source snapshots are recorded in
+  `docs/plan/evidence/runtime-backend-validation/sqlite-empty-and-nul-sql-arm64-20261124-r1/`.
+  This closes only these SQLite input-validation mismatches; it adds no V1 cell,
+  GA point, performance result, or full database/service parity claim.
+
+### C++/Rust SQLite foreign-key enforcement
+
+- Root cause: SQLx enables SQLite foreign-key enforcement by default, while
+  SQLite itself defaults it off and the C++ connection setup did not override
+  that default. Identical inserts into a schema with a foreign key therefore
+  had different outcomes across backends.
+- C++ now enables and verifies `PRAGMA foreign_keys=ON` before installing the
+  request authorizer. Rust explicitly enables the same setting in its
+  `SqliteConnectOptions`, keeping the contract independent of SQLx defaults.
+- The isolated C++ `sqlite_enforces_foreign_keys_for_each_connection` module
+  passed 1/1 with 10/10 assertions. The Rust equivalent passed 1/1 under both
+  `solution-native-baseline` and `solution-specialized-interpreter`, in
+  separate ARM64 processes. Each backend rejects an orphan child row without
+  mutation, then accepts it after inserting the parent.
+- Commands and immutable source snapshots are recorded in
+  `docs/plan/evidence/runtime-backend-validation/sqlite-foreign-key-enforcement-arm64-20261124-r1/`.
+  This closes one connection-configuration mismatch only; it adds no V1 cell,
+  GA point, performance result, or full database/service parity claim.
+
+### C++/Rust filesystem ownership identity across path aliases
+
+- A tracked file generation could be removed through one spelling (`sub/../file`) and recreated through another (`file`). The old cancellation record still referred to the first spelling, so cancelling its creator scope could unlink the replacement. The same path-string identity bug existed in both filesystem owners.
+- Both implementations now key ownership and mutation locks by the resolved parent directory plus the final entry name. Resolving only the parent preserves final symbolic-link entry semantics while unifying aliases through `.`/`..` and parent-directory symlinks. Filesystem operations still use the requested path.
+- The isolated Rust ARM64 regression passed 1/1. The isolated C++ ARM64 `filesystem-scope-alias-replacement` module passed 1/1 with 281/281 assertions; its independent host-linker prerequisite passed 1/1 with 13/13 assertions. Module-specific source snapshots, commands, and results are archived under `rust-filesystem-scope-alias-replacement-arm64-20261124-r1/` and `cpp-filesystem-scope-alias-replacement-arm64-20261124-r1/`.
+- Only the C++ module contributes its own GA point. This closes the path-alias replacement case only; it does not establish full filesystem parity or performance.
+
+### C++/Rust SQLite TEXT UTF-8 boundary
+
+- Root cause: SQLite can store arbitrary bytes in a `TEXT` value. Rust decodes
+  SQL TEXT into `String` and rejects invalid UTF-8, while the C++ connection
+  previously copied those bytes directly into its string alternative.
+- C++ now validates SQLite TEXT bytes before constructing `SqliteValue`; an
+  invalid value fails with `SQLITE_MISMATCH`. Rust already rejected the same
+  value during SQLx string decoding; its isolated regression test confirms the
+  behavior and verifies a subsequent valid query still works.
+- The isolated ARM64 C++ module `sqlite_query_rejects_invalid_utf8_text` passed
+  1/1 with 6/6 assertions, including a successful valid-text query after the
+  rejected result. The isolated Rust
+  `database_runtime::tests::query_rejects_invalid_utf8_text` test passed 1/1.
+- Module-specific commands, source manifests, snapshots, and results are
+  recorded under `docs/plan/evidence/runtime-backend-validation/` in the
+  corresponding `*-sqlite-text-utf8-arm64-20261124-r1/` directories. The C++
+  module contributes one GA point; this closes only the SQLite TEXT decoding
+  mismatch and does not establish full database parity or performance.
+
+### C++/Rust SQLite default storage profile
+
+- Root cause: the C++ default `RollbackFull` profile explicitly switches an
+  existing file to `journal_mode=DELETE` and verifies `synchronous=FULL`.
+  SQLx leaves `journal_mode` unset by default, so Rust preserved a file's
+  existing WAL mode even though the corresponding C++ open changed it to
+  rollback journaling.
+- Rust now explicitly selects `SqliteJournalMode::Delete` and
+  `SqliteSynchronous::Full` at the shared pool-open boundary. This applies to
+  every connection created by that pool.
+- One isolated ARM64 module seeded an existing database as WAL, opened it
+  through the Rust runtime, and checked two separate pool connections. Both
+  reported `journal_mode=delete` and `synchronous=2` under
+  `solution-native-baseline` and `solution-specialized-interpreter`, each in a
+  separate process.
+- A second independent module opened `sqlite::memory:` under both backends and
+  confirmed that SQLite retained `journal_mode=memory` and
+  `synchronous=2` (FULL).
+- Commands, source snapshots, binary identities, and results are in
+  `docs/plan/evidence/runtime-backend-validation/sqlite-default-storage-policy-arm64-20261124-r1/`.
+  This aligns the Rust open path with the C++ default profile only; it does not
+  claim Rust support for C++'s WAL or PERSIST profiles, full database parity,
+  performance, or a V1/GA point.
+
+### C++/Rust SQLite URL filename boundary
+
+- Root cause: both C++ database service owners strip only the `sqlite:` scheme
+  and pass the remaining bytes as the filename. Rust used SQLx's URL parser,
+  which percent-decodes the path and applies options such as `?mode=ro`; the
+  same VJ URL could therefore open a different path or mode across runtimes.
+- Rust now validates the scheme and nonempty NUL-free suffix, then passes the
+  suffix verbatim to `SqliteConnectOptions::filename`. The in-memory pool
+  decision now checks for the exact `:memory:` filename, matching C++.
+- An isolated ARM64 module created and wrote a private file whose literal name
+  ended in `?mode=ro`. It passed 1/1 under both
+  `solution-native-baseline` and `solution-specialized-interpreter`, in
+  separate processes.
+- Commands and source snapshots are in
+  `docs/plan/evidence/runtime-backend-validation/sqlite-url-filename-contract-arm64-20261124-r1/`.
+  The C++ boundary already matched this contract, so no C++ change was needed.
+  This closes only the filename-suffix interpretation mismatch; it adds no V1
+  cell, GA point, performance result, or full database parity claim.
+
+### C++/Rust SQLite close admission and operation lifetime
+
+- Root causes: Rust pool close did not wait for operations already admitted;
+  the host receiver also spawned work before reserving admission, so a later
+  close command could win the race before an earlier-received query was polled.
+  Transaction commands could not reserve admission by awaiting the transaction
+  map, because transaction execution holds that Tokio mutex across SQL awaits
+  and would block reception of unrelated commands.
+- Rust now gives each database pool a shared lifecycle gate and RAII operation
+  leases. The service receiver reserves a pool lease before spawning each
+  database operation. Each task retains a completion lease through enqueueing
+  its host completion event, so close cannot overtake earlier received work.
+  Close removes the capability and marks that owner closing at command
+  reception, waits for admitted async-operation and completion leases, rolls
+  back remaining transactions, then closes the pool. Transaction begin checks the closing
+  state before publishing its capability and rolls back if close has started.
+- Transaction operations use a separate, short-held token-to-pool admission
+  index. The receiver can reserve without awaiting the global
+  transaction execution mutex; transaction SQL and lifecycle remain owned by
+  the existing transaction map. Completion, database close, and periodic
+  cancellation pruning remove stale index entries.
+- Four isolated ARM64 modules passed under both
+  `solution-native-baseline` and `solution-specialized-interpreter`, each in
+  separate Cargo processes: close waits for an admitted query; close waits for
+  a pre-spawn admission and its completion lease; transaction admission does
+  not wait for the transaction execution lock; and a begin blocked on the sole
+  in-memory connection is rolled back without publishing a capability after
+  close begins.
+- Evidence and source snapshots are in
+  `docs/plan/evidence/runtime-backend-validation/sqlite-close-admitted-query-arm64-20261124-r1/`,
+  `docs/plan/evidence/runtime-backend-validation/sqlite-close-admitted-begin-arm64-20261124-r1/`,
+  `docs/plan/evidence/runtime-backend-validation/sqlite-close-command-admission-order-arm64-20261124-r1/`,
+  and
+  `docs/plan/evidence/runtime-backend-validation/sqlite-close-transaction-index-arm64-20261124-r1/`.
+  The existing C++ admission/close owner already satisfies this ordering; no
+  C++ source change was necessary. This closes the Rust close-vs-in-flight
+  operation boundary only; it does not establish complete database parity,
+  performance, or a V1/GA point.
+
+### V1 fifty-first verification cell: mutable array append preserves copy snapshots
+
+- Root cause: the Rust Cranelift append helper mutated the array stored in an
+  owner-local handle slot. Copying a handle into a second VJ local therefore
+  caused both locals to observe the append. The interpreter instead performs
+  copy-on-write on the mutated local, and C++ `ValueStore::array_append` creates
+  a new array handle and returns it through the updated value.
+- Rust now copies the array's immutable backing values, appends the new element,
+  allocates a fresh owner-local array handle, and writes that returned handle
+  back to the generated local variable. Other aliases retain their prior array
+  version. The C++ owner already had this behavior, so no C++ production change
+  was needed.
+- The isolated same-checked-CFG differential reproduced the mismatch before
+  the fix: interpreter returned `12` while Cranelift returned `22`. After the
+  fix, both return `12`. Four separate compatibility modules also passed for
+  integer arrays across safepoints, string-array append/index, nominal
+  struct-array append/index, and transient-array reclamation.
+- Commands, source snapshots, and SHA-256 manifests are in
+  `docs/plan/evidence/runtime-backend-validation/native-array-append-copy-snapshot-arm64-20261124-r1/`.
+  This closes the copied-local append snapshot case only; it does not establish
+  all mutable-array semantics, complete backend parity, performance, or full
+  V1/GA acceptance.
+
+### V1 fifty-second verification cell: public HTTP router callback with the production route index
+
+- Root cause in the earlier callback fixture: its test host returned a source
+  RouteIndex containing only routeCount and hard-coded GET /selected as the
+  match result. The fixture therefore bypassed the production route trie and
+  could not prove dynamic path matching.
+- The isolated host now builds and owns the same HttpRouteIndex used by the
+  production host, validates its task owner, and calls its matcher. The single
+  callback request uses /users/4%32; the real std.httpRouter path extracts the
+  dynamic parameter and the production URL decoder returns "42".
+  Interpreter and Cranelift execute the same checked CFG and both return 1;
+  the callback response is checked for status 13 and body "42", and the test
+  verifies callback release and server-task completion.
+- Validation: the ARM64 module passed 1/1 in its own Cargo test process;
+  formatting and scoped diff checks passed. Source snapshots, command, result,
+  and SHA-256 manifest are in
+  docs/plan/evidence/runtime-backend-validation/actual-http-router-callback-route-index-arm64-20261124-r1/.
+- This exercises the production standard-library compileRoutes,
+  serveWithMiddleware, and dispatch bodies plus production route-index
+  matching and path decoding. The test host still supplies the serveHttp
+  request/event boundary; it opens no listener or socket. It is not full
+  network-service parity, a performance result, or full V1/GA acceptance.
+- After the aggregate handler-target propagation change, the same isolated
+  callback differential was rerun on native ARM64 with the exact-filtered
+  `driver::tests::native_backend_runs_public_http_router_callback_path`
+  selector and passed 1/1. Current source snapshots and the retest result are
+  archived separately in
+  `docs/plan/evidence/runtime-backend-validation/actual-http-router-callback-route-index-arm64-20261124-r2/`.
+
+### V1 fifty-third verification cell: one real HTTP callback reaches the dynamic route handler
+
+- A focused CLI module starts an ordinary VJ HTTP server on a leased loopback
+  port and sends exactly one request to `/users/4%32`. The production
+  `std.httpRouter` compiler, route index, dispatcher, HTTP listener, callback
+  bridge, and path decoder participate. The response is checked for status
+  200 and body `id=42 path=/users/4%32`.
+- The module passed 1/1 under both `solution-native-baseline` and
+  `solution-specialized-interpreter`, each in an exact-filtered Cargo process
+  with its own temporary package/cache and target-specific build directory.
+- The first native run exposed a stale three-field `Response` initializer in
+  the existing CLI fixture after the HTTP ABI added `filePath` and
+  `removeFileAfterOpen`. The fixture now supplies the empty-file defaults;
+  both backend runs then passed.
+- Commands, raw stdout/stderr, and source snapshots are archived in
+  `docs/plan/evidence/runtime-backend-validation/native-http-single-callback-arm64-20261124-r1/`.
+- This proves one loopback request/response through the native-baseline and
+  interpreter configurations. It does not establish performance, concurrent
+  HTTP behavior, external deployment, full backend parity, or full V1/GA
+  acceptance.
+
+### V1 fifty-fourth verification cell: Rust route index matches the C++ linear contract
+
+- The C++ route index module passed its linear-reference test through the
+  guarded ARM64 Zig target. It completed 106,400 doctest assertions, including
+  106,398 route lookups over the finite pattern/path/method matrix and
+  deterministic generated route sets.
+- Rust now has a single isolated unit module using an independent linear
+  matcher. It passed 1/1 and 106,398 reference lookups over the same finite
+  matrix, plus deterministic generated route sets and empty, owned-index,
+  method-case, and deep-path cases.
+- No routing mismatch was found, so neither production matcher needed a
+  behavior change. Source snapshots, command output, and SHA-256 manifest are
+  archived in
+  `docs/plan/evidence/runtime-backend-validation/http-route-index-cpp-rust-reference-parity-arm64-20261124-r1/`.
+- This verifies route-selection semantics at the C++ and Rust index owners; it
+  does not claim end-to-end C++/Rust service parity, performance, or full
+  V1/GA acceptance.
+
+### V1 fifty-fifth verification cell: C++ and Rust URL path-segment decoding
+
+- The C++ URL decoder contract now has one production helper,
+  `url_detail::decode_path_segment`, shared by the regular URL host, inline
+  host, and compiled host. This removes three separate compositions of percent
+  decoding and UTF-8 validation that could drift independently.
+- The isolated C++ doctest and filtered Rust unit test both pass on native
+  ARM64. They cover literal `+`, one-pass percent decoding, valid UTF-8,
+  malformed escapes, truncated encodings, overlong encodings, surrogates, and
+  code points above U+10FFFF. C++ passed 15/15 assertions; Rust passed 1/1
+  test.
+- No C++/Rust contract mismatch was observed. The pure C++ helper extraction
+  centralizes existing behavior; Rust production behavior did not need a
+  change. Source snapshots, exact commands, outputs, and SHA-256 manifest are
+  archived in
+  `docs/plan/evidence/runtime-backend-validation/url-path-segment-cpp-rust-contract-arm64-20261124-r1/`.
+- This verifies the shared decoder contract and unit-level parity. It does not
+  claim complete C++/Rust HTTP service parity, performance, or full V1/GA
+  acceptance.
+
+### V1 fifty-sixth verification cell: duplicate JSON object members retain order
+
+- The Rust JSON visitor previously indexed object members by key and replaced
+  an earlier value when the input repeated a key. The C++ JSON host and VJ's
+  sequence-shaped `JsonValue.Object([JsonField])` preserve every member in
+  input order. Rust now appends each visited member, matching that contract.
+- The atomic C++ doctest round-trips
+  `{"dup":1,"middle":0,"dup":2}` byte-for-byte and passed 1/1 test with
+  8/8 assertions. The isolated Rust regression checks all three ordered
+  members and the same serialized output; it passed 1/1 test. Both ran on
+  native ARM64 in separate processes.
+- Exact commands, source snapshots, results, and SHA-256 manifest are archived
+  in
+  `docs/plan/evidence/runtime-backend-validation/json-duplicate-key-order-cpp-rust-arm64-20261124-r1/`.
+- This verifies only duplicate-member preservation and ordering across these
+  parse/stringify paths. It does not establish broad JSON parity, service
+  parity, performance, or full V1/GA acceptance.
+
+### V1 fifty-seventh verification cell: JSON numeric representation parity
+
+- The C++ `JsonValueHost` and `ComponentJson` encoders used `snprintf("%.17g")`,
+  while Rust's JSON serializer emitted the shortest round-trip representation.
+  That made equivalent Float values produce different JSON bytes and encoded
+  negative zero as `-0`, which reparses as an Integer. Both C++ owners now use
+  one shared shortest-round-trip formatter that appends `.0` when needed to
+  retain the Float representation.
+- C++ already converts positive unsigned integer tokens above `i64::MAX` to
+  Float. Rust previously rejected those values; its JSON visitor now uses the
+  same Integer/Float boundary. The literal `9223372036854775808` serializes as
+  `9.223372036854776e+18`, and negative zero remains `-0.0`.
+- Independent ARM64 C++ modules passed: the focused JsonValueHost numeric
+  contract (78/78 assertions) and a dedicated ComponentJson Float-text module
+  (75/75). The isolated Rust module passed 1/1. The corpus covers exponent
+  notation thresholds, multi-digit mantissas, positive and negative values,
+  over-range unsigned integers, and negative zero. Both C++ owners emit the
+  Rust spellings; ComponentJson's focused check runs separately from its
+  broader ownership and allocation tests.
+- Exact commands, source snapshots, outputs, and SHA-256 manifest are archived
+  in
+  `docs/plan/evidence/runtime-backend-validation/json-integer-range-cpp-rust-arm64-20261124-r1/`.
+- The boundary checks exposed two `to_chars` formatting differences: negative
+  exponent zero-padding (`1e-06` versus Rust's `1e-6`) and notation selection
+  (`1e-5`/`1e+15` versus Rust's `0.00001`/`1000000000000000.0`). The shared C++
+  formatter now expands scientific notation to decimal in the tested exponent
+  interval -5 through 15, and removes leading zeroes from exponents outside
+  that interval. A second test caught exponent handling being skipped for a
+  mantissa containing a decimal point; the formatter now records that point
+  and continues through exponent conversion. The three implementations pass
+  the same tested numeric corpus. This closes only the tested integer-boundary
+  and Float-text mismatches; it does not establish complete JSON parity,
+  service parity, performance, or full V1/GA acceptance.
+
+### V1 fifty-eighth verification cell: invalid JSON fails consistently
+
+- The Rust `std.json.parse` contract reports malformed input as a runtime
+  error, but both C++ typed JSON owners converted parser failure into
+  `JsonValue::Null`. `JsonValueHost::parse`, `ComponentJson::parse`, and the
+  bounded ComponentJson host path now return failure before publishing any
+  value. `std.json.parseValue` documents the same invalid-input behavior;
+  Rust's parser already followed it.
+- Independent C++ modules passed for `JsonValueHost` and both ComponentJson
+  parse entry points. Each rejects `{` with `invalid JSON`; the JsonValueHost
+  sentinel remains unchanged, and a failed ComponentJson construction can
+  subsequently parse `null`. The broader owner modules also passed with
+  malformed inputs checking `isValid == false` and parse failure.
+- The isolated Rust parser test passed 1/1. C++ owner modules passed 9/9 and
+  11/11 focused assertions; broader JsonValueHost and ComponentJson modules
+  passed 465/465 and 656/656 assertions respectively. Each module ran in its
+  own process on native ARM64.
+- Exact commands, source snapshots, and SHA-256 manifest are archived in
+  `docs/plan/evidence/runtime-backend-validation/json-parse-error-cpp-rust-arm64-20261124-r1/`.
+- This verifies the selected malformed-input/error-publication boundary only;
+  it does not establish full JSON parity, service parity, performance, or full
+  V1/GA acceptance.
+
+### V1 fifty-ninth verification cell: JSON string encoding uses one C++ owner
+
+- `JsonValueHost` and `ComponentJson` had separate JSON string escaping loops;
+  only `JsonValueHost` validated UTF-8 before serialization. The duplicate
+  implementation could drift, and ComponentJson depended on the String
+  construction boundary to guarantee valid UTF-8. Both encoders now use the
+  shared `json_string.hpp` validator and appender while retaining their
+  owner-specific error messages. ComponentHeap continues to reject invalid
+  UTF-8 at String construction.
+- Two isolated native ARM64 C++ modules passed independently: JsonValueHost
+  (34/34 assertions, including rejection without publishing an invalid
+  string) and ComponentJson (32/32 assertions, including rejection at the
+  ComponentHeap String boundary). The isolated Rust string contract passed
+  1/1 test. The fixed corpus covers controls, quotes, backslashes, UTF-8,
+  U+2028/U+2029, and HTML-sensitive characters.
+- Commands, source snapshots, results, and SHA-256 manifest are archived in
+  `docs/plan/evidence/runtime-backend-validation/json-string-encoding-cpp-rust-arm64-20261124-r1/`.
+- This verifies the selected escaping and UTF-8 boundaries only; it does not
+  establish complete JSON/backend parity, service parity, performance, or
+  full V1/GA acceptance.
+
+### V1 sixtieth verification cell: UTC date-time host contract
+
+- C++ ordinary-host and component-host UTC formatting had separate
+  implementations. The component path rejected an empty format, accepted an
+  embedded-NUL format by truncating it, and narrowed timestamps without the
+  ordinary host's `time_t` range check. Both C++ paths now use one formatter.
+  Rust's parse and format helpers explicitly reject embedded NUL, matching the
+  C++ string boundary. Chrono also required complete date/time fields while
+  C++ `std::get_time` starts from the Unix epoch fields; Rust now fills only
+  absent fields with those same defaults and rejects the date directives that
+  C++ explicitly refuses to interpret.
+- Independent native ARM64 modules passed: the C++ ordinary date-time host
+  (142/142 assertions), the isolated component host-handoff module (21/21
+  assertions; 196 unrelated cases skipped), and the Rust datetime contract
+  (1/1 test). The component module compiled the production executor after its
+  formatter was routed through the shared helper; that selected case does not
+  execute the datetime host branch. C++ and Rust both cover empty format,
+  epoch formatting/parsing, year-only and date-only input, invalid dates,
+  rejected timezone/week/year-day directives, and embedded NUL. C++ additionally
+  checks invalid time fields and timestamp overflow.
+- Commands, source snapshots, results, and SHA-256 manifest are archived in
+  `docs/plan/evidence/runtime-backend-validation/datetime-host-contract-cpp-rust-arm64-20261124-r1/`.
+- This closes only the tested date-time host boundary; it does not establish
+  complete date-time format-language parity, service/backend parity,
+  performance, or full V1/GA acceptance.
+
+### Test isolation correction: Rust filesystem temporary roots
+
+- The `filesystem_runtime` tests previously generated the same
+  `vj-remove-file-<pid>` directory in two independent tests. When Cargo ran
+  those tests concurrently in its unit-test process, both could create or
+  mutate the same path.
+- The test-only root allocator now combines the process ID with an atomic
+  sequence and retries an existing name. Eight concurrent allocations passed
+  with eight unique paths. The remove-file, create-directory, and write-bytes
+  fixture tests each also passed in separate exact-filtered processes.
+- Commands, outputs, and the source snapshot are archived in
+  `docs/plan/evidence/runtime-backend-validation/rust-test-root-isolation-arm64-20261124-r1/`.
+  This fixes test-fixture isolation only; it adds no V1 acceptance, GA point,
+  production behavior claim, or performance result.

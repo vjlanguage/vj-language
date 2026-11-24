@@ -252,6 +252,7 @@ def _test_module_registrations(root: Path) -> tuple[set[str], dict[str, str], li
     macro_pattern = re.compile(
         r"\bVJ_BASELINE_MODULE\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\b"
     )
+    doctest_pattern = re.compile(r'\bTEST_CASE\s*\(\s*"([^"]+)"')
     for source_root in (root / "engine/cpp/tests", root / "tests"):
         if not source_root.is_dir():
             continue
@@ -267,6 +268,11 @@ def _test_module_registrations(root: Path) -> tuple[set[str], dict[str, str], li
                 selectors.add(selector)
                 owner = (relative_path, selector)
                 selector_owners[owner] = selector_owners.get(owner, 0) + 1
+            if path.is_relative_to(root / "tests/doctest"):
+                for selector in doctest_pattern.findall(text):
+                    selectors.add(selector)
+                    owner = (relative_path, selector)
+                    selector_owners[owner] = selector_owners.get(owner, 0) + 1
             named_callbacks = named_callback_pattern.findall(text)
             callbacks.update(named_callbacks)
             for selector, callback in named_callbacks:
