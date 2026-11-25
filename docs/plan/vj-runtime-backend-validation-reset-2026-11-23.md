@@ -146,6 +146,18 @@ evidence below.
 | Backend service | `engine/tests/cli.rs::ordinary_run_serves_vjblog_public_taxonomy_routes_with_node_equivalent_json` | VJBlog taxonomy HTTP routes; async SQLite open/query; `Route` arrays and async named handlers; `JsonValue` arrays/objects; row indexing; String response construction | Same-CFG differentials cover actual `compileRoutes`/`dispatch` and a separate production async category-handler call using isolated mock database hosts. The selected ordinary-process slice additionally covers production Rust SQLite, public `serveHttp` callback delivery, and loopback listener/socket behavior in interpreter and Cranelift builds. The broader VJBlog application and Node process comparison remain unproven. |
 | Automation | `engine/tests/cli.rs::ordinary_run_uses_binary_byte_operations_and_filesystem_write`; `native_baseline_runs_binary_filesystem_workload`; `native_baseline_runs_a_fully_checked_program_through_ordinary_cli` | Bytes construction/index/slice/search/text conversion; filesystem read/write/metadata/exclusive-create/removal; symlink-aware canonicalization; CLI integer exit status and control flow | The exact same `BINARY_FILESYSTEM_PROGRAM` source passed in separate interpreter and Cranelift ARM64 processes, with the same exit result and persisted-file state. Evidence: `docs/plan/evidence/runtime-backend-validation/binary-filesystem-backend-differential-arm64-20261123-r1/` and `cli-automation-native-arm64-20261123-r1/`. This qualifies only the selected local filesystem workload, not network automation or broader CLI semantics. |
 
+Current-source native ARM64 retest (2026-11-25): the exact isolated module
+`ordinary_run_serves_vjblog_public_taxonomy_routes_with_node_equivalent_json`
+passed independently with both `solution-specialized-interpreter` and
+`solution-native-baseline`. Each run exercised the real VJBlog route module,
+SQLite, `serveHttp`, and loopback listener, then matched the exact `/api/tags`
+and `/api/categories` JSON bodies. Interpreter cache growth was 0 KiB;
+Cranelift cache growth was 385,832 KiB. Commands, source snapshots, output,
+exit codes, and hash manifests are under
+`evidence/runtime-backend-validation/vjblog-taxonomy-live-route-interpreter-arm64-20261125-r1/`
+and
+`evidence/runtime-backend-validation/vjblog-taxonomy-live-route-cranelift-arm64-20261125-r1/`.
+
 ### V1 fortieth verification cell: Rust String ordering parity
 
 - Cranelift previously lowered String `==` and `!=` only, although the
@@ -2292,12 +2304,25 @@ or claim performance improvement.
 
 ### Build cache budget status
 
-- The plan's initial 4 GiB combined Cargo target-cache budget is exceeded. After
-  the native feed acquisition, the stable Cranelift target directory measured
-  4,383,460 KiB and the interpreter directory 2,063,636 KiB. The Cranelift
-  directory was about 3.8 GiB before the acquisition. The caches remain intact
-  for reuse; further Cargo builds require safe cache retirement or an explicit
-  budget revision. This does not block source review or other non-build work.
+- The initial V0 acquisition declared a 4 GiB combined target-cache budget.
+  Later acquisitions grew the stable caches beyond it; those caches remain
+  intact for matching-target reuse. This initial budget is historical and is
+  not a continuing total-size quota or a reason to retire stable cache data.
+  New Cargo acquisitions must budget and record their expected cache growth.
+  Direct `rustc --test` runs against matching existing artifacts have no Cargo
+  target-cache growth and may proceed under their own temporary-output and
+  evidence budgets.
+- After the native feed acquisition, the stable Cranelift target directory
+  measured 4,383,460 KiB and the interpreter directory 2,063,636 KiB. The
+  Cranelift directory was about 3.8 GiB before that acquisition. No cache data
+  was removed.
+- 2026-11-24 live audit: the stable Cranelift and interpreter target directories
+  measure 4,383,304 KiB and 3,143,900 KiB (7,527,204 KiB combined), exceeding
+  the initial 4 GiB budget by 3,332,900 KiB. Their `debug/incremental`
+  subdirectories account for 307,596 KiB and 748,148 KiB. Removing all
+  incremental state would still leave 6,471,460 KiB, so cache retirement is
+  not an appropriate way to satisfy the historical budget. No Cargo or build
+  process was active during the audit. No cache data was removed.
 
 ### Test isolation correction: Rust filesystem temporary roots
 
@@ -2407,38 +2432,170 @@ or claim performance improvement.
   the final status and response framing before opening or removing the file, so
   an invalid Rust response could fail after an externally visible file deletion.
 - Rust now validates status and all headers before file access, reserves
-  `Content-Length` and `Transfer-Encoding` for the transport, and retains the
-  C++ exception for one valid `Content-Length` on an empty-body HEAD response.
+  `Content-Length` and `Transfer-Encoding` for the transport, and rejects
+  caller-supplied values even on HEAD. The current API cannot prove that an
+  arbitrary HEAD length matches the corresponding GET representation required
+  by RFC 9110 §8.6.
+- Response field values must satisfy the HTTP control-byte rules and the VJ
+  String UTF-8 invariant. Rust String already guarantees UTF-8; the C++ owner
+  validates non-ASCII values with vendored utf8proc before transport encoding.
+  This preserves valid Unicode values while rejecting malformed byte strings.
 - Both transports now keep response-header validation in a pure owner module
   that runs before file access. Rust normalizes malformed names, values, and
   caller-owned framing fields to `InvalidInput` instead of leaking the lower-
-  level `http` parser's generic error kind. C++ preserves the rejected field
-  index for the existing diagnostic and returns its accepted HEAD length from
-  the same validator.
+  level `http` parser's generic error kind. C++ validates RFC 9110 token field
+  names, UTF-8 validity and field-value control bytes, preserves the rejected
+  field index for the existing diagnostic, and derives HEAD length
+  from the actual body or opened file. It omits Content-Length on 204 and 304
+  responses when this API cannot establish the corresponding representation
+  length. Rust now obtains
+  the opened file's length for HEAD responses and constructs an empty body with
+  that generated length; known text bodies use Hyper's exact body-size path.
 - Added isolated regressions for rejected framing headers preserving the file
   and for the 404 status/header/body fallback, plus a focused framing-contract
-  test. `rustfmt --check` and `git diff --check` passed. The enclosing Cargo
-  runtime regressions were not run because the existing target cache is 18 GiB,
-  above the plan's declared storage budget.
-- The extracted production validator's isolated Rust module passed 3/3 tests
-  when compiled directly with `rustc --test` against the existing locked `http`
-  artifact. This validates the header contract itself, not the enclosing Cargo
-  integration or file-removal path.
-- The C++ owner module's three atomic doctest cases passed in separate native
-  ARM64 processes with 17/17 assertions. The checked-in Zig test target
-  registration is present. The guarded ARM64 target
-  `test-doctest-http-response-headers` completed successfully and compiled the
-  production `http_transport.cpp` call site; its matching target cache grew
-  from 0.00 GiB to 1.41 GiB, below the 6 GiB hard limit.
-- Exact commands, outputs, frozen source inputs, and SHA-256 manifest are
-  archived in
-  `docs/plan/evidence/runtime-backend-validation/http-response-headers-cpp-rust-arm64-20261124-r1/`.
+  test. The current native ARM64 C++ cases passed 3/3 modules and 10/10
+  assertions; the direct Rust validator passed 3/3 tests. The isolated C++
+  target compiled against vendored utf8proc and the guarded ARM64 product build
+  exited 0 with the production HTTP transport call site linked. The matching
+  target cache ended at 5.38 GiB, below the 6 GiB hard limit. Rust formatting
+  and `git diff --check` passed.
+- Exact commands, outputs, frozen source inputs, and SHA-256 manifest for the
+  current contract are archived in
+  `docs/plan/evidence/runtime-backend-validation/http-response-headers-cpp-rust-arm64-20261124-r2/`.
+- The UTF-8 string contract refinement, isolated C++/Rust test outputs, and
+  updated source snapshots are archived in
+  `docs/plan/evidence/runtime-backend-validation/http-response-header-utf8-contract-arm64-20261124-r4/`.
+- Follow-up validation used the existing target-matched Cargo cache without
+  cleaning it. All 13 response-builder tests passed in separate processes;
+  all 11 `http_runtime` owner tests passed in separate processes, including a
+  response-file inspection error that returns generic 500 while the same
+  listener remains usable; and the real VJ router HEAD-then-GET integration
+  passed after the known-length stream change. Cache growth stayed within each
+  focused acquisition's 512 MiB ceiling. See the isolated records under
+  `evidence/runtime-backend-validation/http-response-builder-modules-arm64-20261125-r1/`,
+  `evidence/runtime-backend-validation/http-response-file-loop-rust-arm64-20261125-r1/`,
+  and `evidence/runtime-backend-validation/http-head-file-response-rust-arm64-20261125-r1/`.
+- These close the selected response-construction and runtime regressions only;
+  broader dispatcher behavior and complete HTTP parity remain unverified.
 - This fixes the Rust response boundary to match C++ ordering and framing
   ownership; it does not establish full HTTP parity, V1 completion, GA
   completion, or performance.
 
+### C++/Rust HTTP response file type admission
+
+- Rust previously opened a response path before checking its file type. Opening
+  a FIFO can wait indefinitely for a writer, while the C++ transport checks
+  `is_regular_file` before opening and returns its normal missing-file response
+  for non-regular paths.
+- Rust now checks path metadata before opening, maps non-regular paths through
+  the same not-found response, and retains a second regular-file check on the
+  opened handle before using its length or removing the path.
+- A separate Rust owner module test creates an isolated FIFO and verifies that
+  the file response rejects it without a writer. The test now runs through the
+  process-isolation harness, and the ARM64 Cargo module passed 1/1. The C++
+  implementation already rejects non-regular paths before open; no C++
+  behavior change was needed. Evidence is in
+  `docs/plan/evidence/runtime-backend-validation/http-response-file-type-arm64-20261124-r1/`.
+- This closes the non-regular-path open boundary only. It does not establish
+  full file-response parity, HTTP runtime integration, V1 completion, or
+  performance.
+- All 11 Rust `http_runtime` socket/callback tests now execute through the
+  process-isolation harness, each with a fresh process, environment, runtime,
+  queue, and ephemeral listener. The ARM64 Cargo module passed 11/11. This
+  includes the response-file case: a self-referential symlink returns generic
+  HTTP 500 without diagnostic leakage or file removal, and the same listener
+  then serves a valid request. The independent FIFO regression also passed
+  1/1. Evidence and exact source snapshots are in
+  `evidence/runtime-backend-validation/http-response-file-loop-rust-arm64-20261125-r1/`.
+- This closes the selected Rust response-file error mapping and FIFO guard
+  integration paths. It does not claim all response-file errors or complete
+  C++/Rust HTTP parity.
+
+### C++/Rust HTTP response body semantics
+
+- The locked Hyper 1.11.1 HTTP/1 server already suppresses response content for
+  HEAD on the wire. The C++ transport performs that suppression itself. The
+  actual shared defect was status 205: neither owner enforced its zero-content
+  semantics, and Hyper's server serializer permits content for that status.
+- Added one pure response-body policy owner per implementation. Both now
+  suppress content for HEAD, 204, 205, and 304; HEAD reports the known byte
+  length of its corresponding representation, 204 and 304 omit a generated
+  length, and 205 emits `Content-Length: 0`. The Rust missing-file fallback
+  derives its HEAD length from the same `not found` bytes used as the GET body.
+  These rules follow RFC 9110 Sections 8.6, 9.3.2, and 15.3.6.
+- Three independent C++ modules passed 3/3 modules and 5/5 assertions total. The standalone
+  Rust policy module passed 3/3 tests. The guarded native ARM64 product build
+  exited successfully and compiled `engine/cpp/src/http_transport.cpp`; its
+  cache exceeded the configured hard ceiling during the completed build and
+  the guarded script removed that completed cache identity. Formatting and
+  `git diff --check` passed.
+- Response construction and file streaming now have their own Rust owner in
+  `engine/src/http_response_builder.rs`; the transport module retains routing,
+  callback dispatch, and request handling. The public `http_runtime::HttpResponse`
+  path remains available through a re-export.
+- Direct `rustc` tests compiled the actual response builder, response policy,
+  header validator, and file owner against the existing locked dependency
+  artifacts, avoiding a Cargo rebuild. Nine builder cases passed in separate
+  processes, including two loopback HTTP/1 wire tests using the production
+  builder and Hyper serializer. Three response-policy cases and the preserved
+  public `http_runtime::HttpResponse` re-export check also passed in separate
+  processes. During this compile, file metadata exposed a length-type
+  mismatch: metadata uses `u64` while the policy used `usize`. The Rust policy
+  now models HTTP Content-Length as `u64`; text lengths use a checked conversion.
+- The response-builder-to-Hyper wire behavior for text HEAD and 205 is verified;
+  the later isolated live-listener module additionally verifies file-backed
+  HEAD followed by GET. Broader production listener behavior and complete HTTP
+  parity remain unverified. Evidence and source snapshots are in
+  `docs/plan/evidence/runtime-backend-validation/http-response-body-semantics-arm64-20261124-r1/`
+  and `docs/plan/evidence/runtime-backend-validation/http-response-builder-arm64-20261124-r1/`.
+- Follow-up: the Rust file body was an unknown-size stream even though opening
+  the file had already captured its representation length. Hyper therefore
+  selected chunked framing for file GET responses, while the response owner
+  could determine the byte count before sending headers. RFC 9110 Section 8.6
+  recommends `Content-Length` when that size is known before headers are sent.
+  Rust now emits the captured length for content-bearing file responses, reads
+  no more than that many bytes, and reports early EOF as an I/O failure. The
+  length-snapshot rule is the chosen deterministic response contract; RFC 9110
+  supplies the framing requirement, while the existing C++ file-length path is
+  only a cross-implementation check. All 13 Rust response-builder cases
+  passed in separate processes. The three new regressions verify that growth
+  after open is excluded from `Content-Length` and the body, truncation fails
+  with `UnexpectedEof`, and a production-builder/Hyper wire response uses the
+  captured length rather than chunked framing. The existing Rust live-router assertion was updated to
+  expect the known length; that Cargo integration test has not been rerun.
+  Evidence and exact source snapshots are in
+  `docs/plan/evidence/runtime-backend-validation/http-response-file-length-snapshot-arm64-20261125-r1/`.
+- C++ transport file-length snapshot behavior now has isolated native ARM64
+  loopback coverage through the production `HttpTransport::respond` and file
+  writer. A 32 MiB file is mutated after response open: growth is excluded from
+  both the captured `Content-Length` and body, while truncation closes the
+  response before the captured length is reached. The three cases in the
+  isolated doctest module passed in separate processes (45/45 assertions).
+  The runner's per-invocation module count is not an entry in the legacy GA
+  ledger. This validates the C++ owner-side snapshot behavior, not
+  complete C++/Rust HTTP parity or the full listener/service path. The target
+  cache reached 4.06 GiB against its 4 GiB soft limit after the run, so no
+  further build was started. Evidence and exact source snapshots are in
+  `docs/plan/evidence/runtime-backend-validation/cpp-http-file-length-snapshot-arm64-20261125-r1/`.
+- This closes the isolated response-body policy and compiles the native
+  transport call site; it does not establish complete Rust HTTP integration,
+  full C++/Rust HTTP parity, V1 completion, GA completion, or performance.
+- The 13 response-builder tests now each run in a fresh child process with a
+  cleared test environment, private temporary directory, and current-thread
+  Tokio runtime. The isolated ARM64 Cargo module passed 13/13; it covers file
+  lifecycle/length, wire framing, rejected headers, HEAD, 204/205/304, and
+  missing-file behavior. No production code changed in this test-isolation
+  step. Evidence and source snapshots are in
+  `evidence/runtime-backend-validation/http-response-builder-modules-arm64-20261125-r1/`.
+
 
 ### C++/Rust HTTP text decoding
+
+- Historical acquisition status: the original 2026-11-24 evidence below records
+  the ICU-backed C++ implementation and its successful validation at that time.
+  It is not the current implementation or dependency contract. The later
+  `C++ and Rust UTF-8 replacement decoding contract` section records the
+  replacement with pinned simdutf and current ARM64 consumer validation.
 
 - Root cause: C++ decodes request text bodies and multipart text fields with
   UTF-8 replacement semantics while retaining their original bytes separately.
@@ -2450,23 +2607,49 @@ or claim performance improvement.
   cross-encoding BOM sniffing. `encoding_rs` was already a locked transitive dependency of
   `multer`; it is now declared directly and shared by ordinary request bodies
   and multipart text fields. Raw `bodyBytes` and multipart `bytes` remain
-  unchanged. C++ now uses ICU's safe `U8_NEXT_OR_FFFD` replacement macro instead
-  of its handwritten validator/decoder. The isolated helper harness links no
-  ICU dynamic library; Linux CI and release build environments install
-  `libicu-dev` for the headers. The full product link has not been rerun.
-- The exact Rust production decoder wrapper passed its isolated ARM64 test 1/1.
-  Node `TextDecoder` generated expected bytes for 71,698 malformed, boundary,
-  and BOM inputs; the C++ ICU decoder and Rust `encoding_rs` decoder each matched
-  that independent table byte-for-byte. The actual multipart parser test passed 1/1
-  in a separate process using existing compiled dependency artifacts. No Cargo
-  build was run because the existing target cache exceeds the plan's storage
-  budget.
+  unchanged. At the time of the original acquisition, C++ used ICU's safe
+  `U8_NEXT_OR_FFFD` replacement macro instead of its handwritten
+  validator/decoder. That implementation was subsequently replaced by the
+  pinned simdutf-backed owner described below; the historical ICU build
+  dependency is no longer the current decoder requirement. The old note that
+  the full product link had not been rerun is superseded by the product build
+  recorded below.
+- Historical native ARM64 evidence compared the production implementations to an
+  independent WHATWG oracle. Node `TextDecoder` generated expected bytes for
+  71,698 malformed, boundary, and BOM inputs; the then-current C++ ICU decoder
+  matched all 71,698 and Rust `encoding_rs` independently matched that table.
+  Rust's production decoder module and the corpus differential passed 4/4 in
+  one direct `rustc --test` process using the existing locked artifact, without
+  a Cargo build. Four focused maximal-subpart/reprocessing boundaries also
+  matched Node byte-for-byte and are explicit assertions in both language
+  modules. The separate multipart parser test passed 1/1.
 - `rustfmt --check` and `git diff --check` passed. Both implementations now
   use established Unicode libraries rather than sharing or porting the previous
-  C++ state machine. HTTP transport integration remains unverified; this does
-  not establish complete HTTP parity or V1 completion.
+  C++ state machine.
 - Evidence is in
+  `docs/plan/evidence/runtime-backend-validation/http-text-decoding-cross-standard-arm64-20261124-r1/`
+  and the original library-decision record at
   `docs/plan/evidence/runtime-backend-validation/http-text-encoding-rs-arm64-20261124-r1/`.
+- The isolated C++ ARM64 ICU production-decoder module passed 1/1 case and
+  72,205/72,205 assertions at that time, including leading-BOM consumption,
+  embedded-BOM preservation, and explicit malformed-subpart outputs. This
+  historical result is superseded by the simdutf result below. Its source and
+  run output are in
+  `evidence/runtime-backend-validation/http-text-decoding-cpp-arm64-20261124-r4/`.
+- The historical C++ header enforced ICU 60 as the minimum for WHATWG-aligned
+  malformed-subpart consumption. That ICU guard and decoder were removed when
+  the implementation moved to simdutf. The old ICU 78 result remains evidence
+  for that earlier implementation only; current implementation evidence is
+  recorded below. The historical source snapshot and result are in
+  `evidence/runtime-backend-validation/http-utf8-icu-floor-cpp-arm64-20261124-r1/`.
+- Separate native ARM64 socket tests exercise the C++ production transport to
+  request-decoder path and the Rust production listener to callback-reply path;
+  both pass for the same BOM-plus-invalid-byte body and retain its exact raw
+  bytes. Their boundaries and limitations are recorded in
+  `evidence/runtime-backend-validation/cpp-http-socket-text-callback-arm64-20261124-r3/`
+  and
+  `evidence/runtime-backend-validation/http-runtime-socket-callback-arm64-20261124-r1/`.
+  These tests do not yet prove complete interpreter-driven service parity.
 
 ### C++/Rust HTTP request-body and header contract
 
@@ -2531,6 +2714,75 @@ or claim performance improvement.
   transport integration, full request-body parity, V1 completion, GA
   completion, or performance.
 
+### C++/Rust RFC 2046 multipart boundary admission
+
+- Root cause: C++ validates the extracted boundary against RFC 2046 §5.1.1
+  before scanning the body, but accepted duplicate parameter names when their
+  values were equal. Rust previously used `multer::parse_boundary`, which
+  returns the first matching parameter. The two request paths could therefore
+  differ on duplicate MIME parameters, including conflicting boundary or
+  charset values.
+- Both MIME owners now reject any repeated parameter name, including repeated
+  equal values. Rust parses the media type with `mime` and performs the same
+  duplicate-name check before selecting a boundary or charset. It also
+  validates the boundary before body parsing:
+  1–70 ASCII `bchars`, allowing internal spaces but forbidding a trailing
+  space. Part Content-Type and Content-Disposition receive the same duplicate
+  rejection so form field names, filenames, and charsets cannot depend on
+  parser-specific duplicate selection. For media-type parameters, this follows
+  the registered parameter rule in RFC 6838 §4.3.
+- Added the atomic `multipart_boundary_test` process module. It covers empty,
+  overlength, illegal-character, and trailing-space rejection, plus the valid
+  70-byte boundary and internal-space forms, duplicate boundary names with
+  equal and conflicting values, repeated charset values, and repeated
+  disposition parameters. The matching ARM64 C++ doctest passed 1/1 module with
+  21/21 assertions. The Rust production owner compiled against the existing
+  locked ARM64 artifacts, and its exact-filtered child-process regression
+  passed 1/1 without invoking Cargo. The Rust Cargo integration remains unrun
+  because its stable target caches exceed the recorded 4 GiB budget.
+  Formatting and `git diff --check` pass.
+- C++ inputs, command output, target/cache identity, and SHA-256 manifest are in
+  `evidence/runtime-backend-validation/http-multipart-parameter-duplicates-cpp-arm64-20261124-r1/`.
+  Rust inputs, exact isolated runner, dependency artifact hashes, command output,
+  and SHA-256 manifest are in
+  `evidence/runtime-backend-validation/http-multipart-parameter-duplicates-rust-arm64-20261124-r1/`.
+- These module results cover duplicate-parameter and boundary admission only;
+  the Cargo-integrated Rust suite and end-to-end HTTP multipart transport remain
+  separate acceptance scopes.
+
+### C++/Rust multipart UTF-8 charset labels
+
+- Root cause: the two multipart owners implemented different label sets for
+  `_charset_` and per-part `charset`. Rust rejected `utf8` in `_charset_`,
+  while C++ accepted it; neither owner implemented the complete WHATWG UTF-8
+  alias table or its leading/trailing ASCII-whitespace rule. The normative
+  mapping is the [WHATWG Encoding Standard names and labels table](https://encoding.spec.whatwg.org/#names-and-labels).
+- Both owners now accept exactly the six WHATWG labels that map to UTF-8,
+  using ASCII case-insensitive comparison after trimming the standard ASCII
+  whitespace set. C++ compares without allocating. Rust decodes each text part
+  once and delegates label parsing to its existing `encoding_rs` dependency's
+  WHATWG implementation, accepting only the returned UTF-8 encoding for the
+  decoded `_charset_` field and per-part MIME parameter. Non-UTF-8 labels such
+  as `iso-8859-1` remain rejected under this parser's UTF-8-only contract.
+  RFC 7578 describes
+  `_charset_` as the default charset for text fields; this work does not claim
+  support for non-UTF-8 form encodings.
+- The isolated ARM64 C++ doctest passed its dedicated UTF-8 label test: 1/1
+  case and 18/18 assertions. The isolated Rust production-owner test passed
+  1/1 case. Both cover all six aliases, ASCII case folding, whitespace
+  trimming for `_charset_` and part-level `charset`, and rejection of a
+  non-UTF-8 label. Rust `rustfmt --check` passed. C++ compilation reported two
+  `-Wextra-semi` warnings in vendored simdutf source; the test passed.
+- Frozen source inputs, exact commands, target/toolchain identity, output, and
+  SHA-256 manifests are in
+  [C++ evidence](evidence/runtime-backend-validation/http-multipart-utf8-labels-cpp-arm64-20261125-r1/)
+  and
+  [Rust evidence](evidence/runtime-backend-validation/http-multipart-utf8-labels-rust-arm64-20261125-r1/).
+- This closes charset-label admission parity for these two owner modules only.
+  It does not establish Cargo-integrated tests, full multipart transport
+  parity, support for other encodings, V1 completion, GA completion, or
+  performance.
+
 ### C++/Rust HTTP request-body hard limit
 
 - Rust accepted `maxRequestBodyBytes` only in `1..=67,108,864`; C++ accepted
@@ -2560,26 +2812,1578 @@ or claim performance improvement.
   boundary.
 - Both backends now inspect the complete parsed header set before body
   accumulation or route effects. They require exactly one non-empty `Host`,
-  accept at most one decimal `Content-Length`, accept only the single
+  parse its RFC 3986 `host[:port]` grammar, and reject malformed registered
+  names, IP literals, or ports. The C++ path uses the repository's maintained
+  libuv IPv6 parser; Rust uses `std::net::Ipv6Addr`, while both apply the same
+  explicit registered-name, IPvFuture, and port grammar. They accept at most
+  one decimal `Content-Length`, accept only the single
   `chunked` transfer coding supported by both transports, and reject
   `Content-Length` combined with `Transfer-Encoding`. Rejections return 400
   with connection close. Rejecting duplicate or comma-form lengths is an
   explicit shared parser-subset policy; it prevents the C++ first-value parser
   and Rust `HeaderMap` from assigning different body boundaries.
-- The isolated C++ module passed 2/2 test cases and 12/12 assertions. The
-  isolated Rust helper module passed 2/2 tests. A guarded native ARM64 product
-  build compiled the C++ transport admission call. After the final policy
-  tightening, the exact C++ helper and its two atomic cases were rebuilt and
-  passed directly; the Rust production helper source passed direct `rustc
-  --test` against the existing `http` artifact. No Cargo target rebuild was
-  run because its existing cache is above the active storage budget.
-- RFC 9112 requires one Host field, permits rejecting CL/TE ambiguity only
-  when the connection is closed, and identifies the ambiguity as a
-  request-smuggling risk. The gate checks Host presence, uniqueness, and
-  emptiness, but does not yet parse the full URI-authority grammar. This module
-  does not claim full HTTP/1 parser conformance or live socket-level rejection
-  evidence.
+- The new Host-authority owner is registered as its own isolated C++ target
+  and Rust module. The C++ Host-authority cases passed 2/2 modules and 17/17
+  assertions; the C++ framing integration cases passed 2/2 modules and 13/13
+  assertions. Rust Host-authority tests passed 2/2, and the separate framing
+  integration module passed 2/2. The shared authority corpus includes valid
+  DNS-style names, IPv4, IPv6, IPvFuture, percent-encoded registered names,
+  and malformed authority rejection. The guarded ARM64 build compiled the
+  production transport call site. Rust was compiled and run directly against
+  the existing locked `http` artifact; Cargo was not rebuilt because its
+  target cache exceeds the active storage budget.
+- RFC 9112 requires one Host field and permits rejecting CL/TE ambiguity only
+  when the connection is closed; it identifies the ambiguity as a
+  request-smuggling risk. RFC 3986 §§3.2.2–3.2.3 define the Host component's
+  host and port grammar. The helper now validates that grammar before body
+  accumulation or route effects. A separate live socket cell later verifies
+  one invalid Host-port rejection before callback dispatch; it does not claim
+  full HTTP/1 parser conformance or socket coverage for every framing error.
 - This closes the isolated framing-admission boundary only. It does not
-  establish Rust runtime integration by a Cargo build, live HTTP transport
-  behavior, full C++/Rust HTTP parity, V1 completion, GA completion, or
+  establish full C++/Rust HTTP parity, V1 completion, GA completion, or
   performance.
+
+#### Follow-up: HTTP method token admission before dispatch
+
+- Root cause: uWebSockets' request-line scanner accepts bytes above SP as a
+  method name without enforcing HTTP's `token` grammar. Hyper 1.11.1 passes
+  parsed method bytes to the locked `http 1.5.0` `Method::from_bytes`, so
+  malformed requests had different admission behavior across the transports.
+- The C++ method-token check now belongs to uWebSockets' request-line parser,
+  before its request handler and body-data handler. It enforces RFC 9110
+  `tchar`, returns parser-level 400 for invalid token bytes/control separators,
+  and buffers incomplete request lines instead of misclassifying them as 505.
+  The application transport no longer duplicates method grammar. Hyper 1.11.1
+  rejects malformed request-line tokens through `httparse` and uses the locked
+  `http 1.5.0` `Method::from_bytes` at the corresponding boundary.
+- Native ARM64 C++ loopback/parser validation passed 4/4 isolated cases and
+  31/31 assertions: malformed `GE[T` with a declared four-byte body and
+  `GE\tT` are rejected before dispatch, a valid extension method is accepted,
+  a fragmented request line is buffered and completed, and the Host boundary
+  remains intact. The Rust test compiled against
+  the existing locked `http 1.5.0` artifact and passed 1/1 in its isolated
+  parent/child run. Cargo was not rebuilt because its target cache exceeds the
+  active storage budget.
+- Commands, outputs, target identity, exact source snapshots and hashes are in
+  `evidence/runtime-backend-validation/http-method-token-admission-cpp-rust-arm64-20261125-r1/`.
+  This closes only malformed method-token admission at the selected parser
+  boundary; it does not claim complete HTTP parser parity or service parity.
+
+### HTTP request-target absolute-form and authority normalization
+
+- [RFC 9112 Section 3.2.2](https://www.rfc-editor.org/rfc/rfc9112.html#section-3.2.2)
+  requires servers to accept absolute-form request
+  targets. When an origin server receives one, it must use the target URI's
+  authority instead of the received `Host` value. C++ uWebSockets previously
+  rejected every target not beginning with `/`; Rust Hyper parsed absolute
+  URIs, but the VJ adapter did not define a matching normalized request view.
+- The C++ request-target owner now validates origin-form and HTTP(S)
+  absolute-form, checks authority and URI component syntax, and exposes path,
+  query, and target authority separately. The parser exposes the normalized
+  path to the existing catch-all route before dispatch; the transport replaces
+  the application-visible Host with the target authority. Rust uses the
+  locked `http::Uri` parser and applies the same mapping and authority checks.
+  Asterisk-form remains outside both VJ route-target contracts; the Rust owner
+  now rejects it instead of exposing behavior that C++ cannot dispatch.
+- Three C++ native ARM64 isolated modules passed 3/3 with 15/15 assertions. The
+  production loopback case reached the callback with `/absolute`, `q=1`, and
+  `origin.example.test` despite a conflicting received Host. Separate owner
+  modules verify that an empty absolute path normalizes to `/` and that
+  malformed or unsupported target syntax is rejected. The
+  direct Rust owner harness passed all four request-target modules in fresh
+  child processes, covering origin-form, absolute-form, malformed/unsupported
+  authority, and rejection of the unsupported `*` form. Rust formatting
+  passed. Cargo was not rebuilt because its matching
+  ARM64 target cache exceeds the active 4 GiB acquisition budget.
+- The Rust live-listener absolute-form callback test passed 1/1 in a fresh
+  child process. A direct `rustc --test` harness compiled the current
+  production `http_runtime.rs`, request-target owner, Hyper listener, and host
+  event queue against the matching ARM64 Cargo artifacts. It sent a loopback
+  absolute-form request, checked normalized path/query/effective Host at the
+  callback, completed the callback, and received HTTP 200. The harness stubs
+  interpreter DTOs and multipart parsing; this is listener/callback evidence,
+  not full interpreter integration. The Cargo cache remained unchanged at
+  4,383,304 KiB, so no Cargo build was run. This closes the selected
+  absolute-form parser/adapter/listener defect; it does not establish complete
+  HTTP parser parity, server-wide OPTIONS, full service parity, V1 completion,
+  GA completion, or performance.
+- Commands, current source snapshots, dependency identity, outputs, and hashes
+  are archived in
+  `evidence/runtime-backend-validation/http-absolute-form-origin-authority-arm64-20261125-r1/`.
+
+#### Follow-up: Rust enforces RFC 3986 path and query octets
+
+- The locked `http::Uri` parser intentionally accepts malformed percent
+  sequences such as `%`, `%2`, and `%q1`, and accepts raw UTF-8 in paths. The
+  C++ request-target owner rejects those bytes. Passing the Rust `Uri` through
+  without a grammar check therefore produced a real cross-runtime admission
+  mismatch.
+- The Rust request-target owner now validates path and query bytes against the
+  RFC 3986 component grammar after structural parsing. It rejects malformed
+  percent triplets and raw non-ASCII bytes, while retaining valid percent
+  encodings. The existing C++ owner already enforces this contract, so no C++
+  change was needed.
+- One isolated ARM64 Rust module passed 1/1. It covers malformed percent
+  triplets in origin-form and absolute-form paths/queries, raw UTF-8, and valid
+  encoded path/query bytes. The direct `rustc --test` harness used the locked
+  `http` 1.5.0 artifact; Cargo cache size remained 4,383,304 KiB.
+- The focused result is archived in
+  `evidence/runtime-backend-validation/http-request-target-rfc3986-rust-arm64-20261125-r1/`.
+  This closes the tested request-target octet mismatch only; it does not claim
+  complete HTTP parser or service parity.
+
+#### Resolved ingress mismatch: request-target fragments
+
+- Hyper 1.11.1's HTTP/1 parser now rejects a raw `#` in the request-target
+  before passing bytes to `http::Uri`, which otherwise truncates fragments.
+  This fixes the owning ingress boundary and aligns Rust with the existing C++
+  rejection behavior.
+- The isolated native ARM64 loopback module
+  `ordinary_run_rejects_request_target_fragment_before_route_effects` passed:
+  the server returned 400 and the route callback's file-writing effect did not
+  occur. The test exercised the production `vj run` listener and Hyper parser.
+- After the guard was added, the separate isolated
+  `ordinary_run_serves_one_dynamic_http_request_through_vj_router` module also
+  passed, confirming a valid encoded path and route callback still work.
+- The C++ production owner already parses the full raw target and rejects the
+  fragment before callback dispatch. A new isolated native ARM64 socket module
+  passed against the production `HttpTransport`: the raw fragment target
+  returned 400 and the callback was not invoked. No C++ production change was
+  needed; the root defect was Hyper's pre-owner URI normalization.
+- The Hyper 1.11.1 source is pinned through the workspace's local patch so the
+  narrow check remains before URI normalization. The exact source, Cargo
+  resolution, command output, target-cache measurements, and hash manifest are
+  archived in
+  `evidence/runtime-backend-validation/http-request-target-fragment-rejection-arm64-20261125-r1/`.
+- C++ socket command, native target identity, source snapshots, test output,
+  cache measurements, and hash manifest are archived in
+  `evidence/runtime-backend-validation/cpp-http-fragment-ingress-arm64-20261125-r1/`.
+- This closes the fragment-ingress mismatch only; it does not establish full
+  HTTP parser, service, or performance parity.
+
+### Rust HTTP listener request and callback response path
+
+- A single native ARM64 socket module now starts the production
+  `accept_connections` loop on an ephemeral loopback listener, sends one real
+  HTTP/1 request, receives the production host callback event, completes it
+  through `HttpDispatcher`, and reads the response serialized by Hyper.
+- The request body contains a leading UTF-8 BOM followed by one invalid byte.
+  The callback receives U+FFFD in `body` and the exact four input octets in
+  `bodyBytes`; the callback reply returns HTTP/1.1 200 with body `ok`.
+- The exact production listener, request conversion, event queue, callback
+  reply, response builder, and HTTP/1 serializer were compiled directly with
+  `rustc --test` against existing locked artifacts. The one filtered test ran
+  in its own process and passed 1/1. The harness stubs interpreter DTO
+  definitions; a separate acquisition below compiles the production multipart
+  parser into the same listener harness. Neither harness exercises interpreter
+  callback invocation. The earlier V0 acquisition budget was mistakenly
+  treated as a continuing Cargo cache limit; it was not imposed by Cargo or the
+  repository policy. The later isolated Cargo acquisition is recorded below.
+- Extracting the response builder left an unused `BoxBody` import in the
+  listener owner; the direct production-source compile exposed and removed it.
+- Source snapshots, dependency identities, command, output, and hash manifest
+  are archived in
+  `evidence/runtime-backend-validation/http-runtime-socket-callback-arm64-20261124-r1/`.
+- This verifies one Rust listener callback round trip only. It does not
+  establish interpreter callback execution, full V1 completion, GA completion,
+  or performance.
+
+### Rust standalone HTTP graceful shutdown
+
+- Root cause: the Rust service runtime had no standalone signal owner. Closing
+  its command channel aborted every service task, and the HTTP accept loop had
+  no way to stop accepting while allowing active callback responses to finish.
+- `vj run` now explicitly opts its `ProcessHost` into standalone shutdown.
+  Unix SIGINT/SIGTERM installation occurs before the service runtime reports
+  startup success; embedded hosts retain signal ownership. On shutdown, the
+  service owner closes command admission, processes already queued work, and
+  propagates the shutdown state to each HTTP listener. Hyper HTTP/1 connections
+  disable keep-alive and finish in-flight responses before callback release.
+  An accept failure also closes existing keep-alive connections before the
+  listener task returns. Windows remains unsupported, matching the C++ owner.
+- Native ARM64 compilation and formatting passed. Two isolated child-process
+  modules passed independently: SIGTERM observation (1/1) and an active
+  persistent HTTP/1 request drained through its callback and response (1/1).
+  Each uses an ephemeral loopback listener and module-owned state. Receipts,
+  exact source snapshots, commands, outputs, toolchain and hashes are under
+  `evidence/runtime-backend-validation/rust-http-graceful-shutdown-arm64-20261125-r1/`.
+- This closes the standalone Unix signal and HTTP/1 drain component gap only;
+  it does not establish full VJBlog process behavior, full C++/Rust HTTP parity,
+  Windows shutdown, or performance.
+
+### Rust `vj run` HTTP graceful-shutdown integration
+
+- The separate `http_cli_graceful_shutdown::vj_run_sigterm_drains_an_active_http_request`
+  module launches the real `vj run` binary with a module-owned package, cache,
+  HOME, TMPDIR, marker, loopback port, and child process. Its VJ callback writes
+  a marker on entry, waits, and returns `drained`. The test sends SIGTERM only
+  after observing that marker, then requires a complete HTTP/1 200 response and
+  successful CLI exit.
+- Native ARM64 macOS passed 1/1 in 1.69 seconds. This verifies signal ownership
+  through the CLI entry point and draining of one active request through the
+  VJ callback. Exact source snapshots, command output, toolchain identity, and
+  checksums are archived under
+  `evidence/runtime-backend-validation/rust-http-cli-graceful-shutdown-arm64-20261125-r1/`.
+- This adds real `vj run` process evidence; it does not establish VJBlog
+  application deployment behavior, C++/Rust service parity, Windows shutdown,
+  or performance.
+
+### C++ HTTP listener request text-decoding boundary
+
+- Historical acquisition status: this socket result is for the ICU-backed
+  decoder that was current on 2026-11-24. The current simdutf implementation
+  and its socket-consumer validation are recorded in the later
+  `C++ and Rust UTF-8 replacement decoding contract` section.
+
+- A separate isolated ARM64 doctest module sends one HTTP/1.1 POST through the
+  production `HttpTransport`, runs the received wire request through
+  `http_decode_request`, and verifies leading-BOM removal, U+FFFD replacement
+  for a malformed trailing byte, retention of the exact `body_bytes`, and a
+  status-200 `ok` response on the socket. At the time, C++ used ICU's
+  bounds-checked `U8_NEXT_OR_FFFD` primitive and enforced ICU 60+, where
+  malformed-subpart consumption aligns with the WHATWG contract. Rust uses
+  `encoding_rs`'s
+  WHATWG-compatible UTF-8 decoder.
+- The module passed 1/1 test case and 13/13 assertions. Its source snapshots,
+  exact guarded command, target identity, output, exit code, and SHA-256
+  manifest are archived at
+  `evidence/runtime-backend-validation/cpp-http-socket-text-callback-arm64-20261124-r3/`.
+- Connection and request transmission occur before entering the event loop. A
+  bounded receive timeout posts loop shutdown if the server does not respond,
+  so a missing callback cannot leave the isolated module waiting indefinitely.
+- This proves one C++ listener-to-decoder socket path only. Together with the
+  separate Rust listener test above, it does not prove same-input
+  cross-backend service parity, interpreter callback execution, full V1
+  completion, GA completion, or performance.
+
+### C++/Rust multipart socket integration
+
+- Separate native ARM64 processes send the same loopback multipart request
+  through each production listener and request decoder. A text field begins
+  with a UTF-8 BOM and contains one malformed byte; both callbacks receive the
+  replacement character as text and retain the exact field octets. A binary
+  file field retains both bytes including `0xff`, and a quoted submitted path
+  is reduced to the basename. Both request-level multipart text views are
+  empty, the whole entity bytes remain exact, and the callback returns HTTP/1.1
+  200 with body `ok`.
+- Rust compiled the production `multipart_runtime.rs` and `http_runtime.rs`
+  directly against existing locked ARM64 artifacts; its filtered socket test
+  passed 1/1. C++ registered `test-doctest-http-multipart-socket` as a distinct
+  guarded module; it passed 1/1 test case and 28/28 assertions. The modules
+  own separate processes, ephemeral ports, callbacks, and output state.
+- The first Rust request fixture was invalid MIME syntax because an unquoted
+  filename token contained `/`; quoting the parameter fixed the fixture. No
+  production parser change was required. The acquisition records this initial
+  failure and the corrected passing run.
+- Evidence, source snapshots, target identity, commands, result, and hashes are
+  archived in
+  `evidence/runtime-backend-validation/http-multipart-socket-arm64-20261124-r1/`.
+- This closes the selected multipart listener integration cell only. It is not
+  full HTTP backend parity, interpreter callback execution, V1 completion, GA
+  completion, or performance evidence.
+
+### C++/Rust multipart preamble duplicate-header rejection
+
+- RFC 2046 §5.1 permits preamble text before the opening boundary and requires
+  parsers to ignore it. The Rust duplicate-header preflight assumed the first
+  boundary started at byte zero and returned success when it saw a preamble.
+  `multer` then converted duplicate part headers into `HeaderMap` with
+  replacement semantics, so the later `Content-Disposition` silently selected
+  the field name. C++ already scanned through the preamble and rejected the
+  duplicate header.
+- Rust now finds the first line-valid opening boundary and slices off the
+  permitted preamble before giving the entity to `multer`. This prevents the
+  dependency's substring-based initial scan from treating a boundary-like
+  substring in preamble text as the opening delimiter. The unique-header
+  preflight then scans the same normalized entity that `multer` parses.
+- The Rust isolated module verifies that a legal preamble containing a
+  boundary-like substring is ignored, the actual field is parsed, and duplicate
+  `Content-Disposition` in a preamble-bearing entity is rejected. The same
+  duplicate input was rejected by the production C++ `http_decode_request`
+  module (1 case, 3 assertions). Rust's preamble regression and existing
+  boundary-admission module passed 2/2 in separate processes. Both backends ran
+  independently on native ARM64. Rust used existing locked rlibs through direct
+  `rustc --test`; Cargo caches remained untouched. The guarded C++ build used
+  the stable target cache, which grew from 2.43 GiB to 2.51 GiB, below the
+  4 GiB soft limit.
+  Evidence, source snapshots, commands, results,
+  and hashes are in
+  `evidence/runtime-backend-validation/http-multipart-preamble-duplicate-cpp-arm64-20261125-r1/`
+  and
+  `evidence/runtime-backend-validation/http-multipart-preamble-duplicate-rust-arm64-20261125-r1/`.
+- A negative control compiled the pre-fix Rust owner from the recorded HEAD
+  snapshot. The same duplicate-header request was accepted and resolved to the
+  second field name, confirming the regression test detects the original root
+  cause.
+- This closes duplicate semantic-header admission when a multipart preamble is
+  present; it does not establish broad HTTP parser parity or full V1 completion.
+
+### V1 live VJ multipart callback delivery
+
+- One isolated ARM64 Cargo integration-test process starts the real VJ
+  `httpRouter.serve` listener, sends a multipart request over loopback, and
+  validates the production VJ handler's request value and response. It checks
+  the empty multipart text body, exact entity bytes, BOM/malformed UTF-8
+  replacement text, original part octets, content metadata, filename basename,
+  binary bytes, and HTTP 200 callback result.
+- Result: the single selected test passed 1/1 under native
+  `aarch64-apple-darwin`, Rust 1.98.1, with locked offline dependencies. This
+  module is independent of the C++ and Rust lower-level socket modules and owns
+  its temporary package/cache, VJ process, loopback port, and request state.
+- The production package now declares `http` directly because its Rust source
+  imports that crate directly; Hyper's transitive dependency was not a valid
+  crate dependency boundary. No production HTTP behavior changed in this cell.
+- Evidence and source snapshots:
+  `evidence/runtime-backend-validation/http-multipart-vj-callback-arm64-20261124-r1/`.
+- This validates one live callback path only. It does not establish
+  interpreter/Cranelift callback equivalence, full C++/Rust service parity, V1
+  completion, GA completion, or performance.
+
+### HTTP UTF-8 decoder comparison against the WHATWG oracle
+
+- Historical implementation record: this section's ICU comparison describes
+  the implementation available on 2026-11-24. C++ has since moved to simdutf;
+  the later `C++ and Rust UTF-8 replacement decoding contract` section is the
+  current implementation and validation record.
+
+- The normative target for HTTP replacement decoding is the WHATWG Encoding
+  Standard. The historical comparison used ICU for C++ and `encoding_rs` for
+  Rust. A C++/Rust match alone is not treated as proof.
+- The previous handwritten C++ decoder is not retained as the Rust design
+  template or correctness oracle. Each backend uses a mature implementation
+  selected against the WHATWG contract; the external `TextDecoder` corpus is
+  the independent behavior check.
+- The historical ICU implementation used `U8_NEXT_OR_FFFD` and an ICU 60
+  minimum for WHATWG/Unicode-aligned malformed-sequence consumption. That
+  implementation and guard are superseded by the pinned simdutf owner below.
+- Both production decoders were compared independently with Node.js v26.13.0
+  `TextDecoder` on native ARM64. The corpus contained all 65,536 two-byte
+  sequences, 1,310,720 restricted-prefix and continuation-boundary
+  three/four-byte sequences, and 20,000 deterministic random sequences. Text
+  decoding strips a leading BOM; metadata decoding retains it.
+- Result for the historical implementations: 1,396,256 cases, zero
+  C++/oracle mismatches, zero Rust/oracle mismatches, and zero cross-language
+  mismatches. The sampled evidence supported the then-selected ICU and
+  `encoding_rs` implementations; it did not claim an exhaustive proof for
+  every possible byte string. The later C++ implementation change is recorded
+  below with its own acquisition evidence.
+- Exact corpus, adapters, command, source snapshots, target identity and result:
+  `evidence/runtime-backend-validation/http-text-whatwg-arm64-20261124-r1/`.
+
+### C++/Rust request Content-Encoding contract
+
+- Contract source: RFC 9110 §8.4 defines `Content-Encoding` as the ordered
+  coding transformation applied to representation data. A receiver that does
+  not support a coding ought to reject with 415 and advertise
+  `Accept-Encoding` so the client can distinguish a coding failure. Because
+  this server does not decode request content codings, only an absent field or
+  one `identity` value is accepted; `identity` is tolerated for compatibility
+  although RFC 9110 says it should not be sent in `Content-Encoding`.
+- A live request exposed a backend divergence: C++ rejected unsupported coding
+  before request admission, but Rust consumed the body and admitted the VJ
+  callback. Rust now applies the policy before splitting or polling the body.
+  Both owners return 415, `Accept-Encoding: identity`, a plain-text UTF-8
+  representation with its content type, and close the connection without
+  dispatching a callback. This keeps the early-rejection path from reusing a
+  connection whose request body was intentionally left unread.
+- Independent live-socket modules send the same mixed-case `Content-Encoding:
+  gzip` request through each production listener. The C++ module was moved out
+  of the shared product-session test into its own executable and process. It
+  checks eight rejected request forms (unsupported codings, empty and repeated
+  values, duplicate fields, HEAD, framed and unframed requests) and four
+  admitted forms (absent coding, one `identity` value, OWS/case variation, and
+  the test's shutdown request). Each rejected request verifies the 415 status,
+  response type and length, `Accept-Encoding`, close header, body/HEAD rule,
+  and that no callback was admitted; accepted requests exercise the callback.
+  The Rust module remains an independent process with its own listener and
+  callback state.
+- Result: the migrated C++ socket module passed 1/1 test and 79/79 assertions;
+  the Rust policy module passed 2/2 tests and its live listener module passed
+  1/1. Both backends reject unsupported coding before callback admission and
+  return matching 415 representation headers. Evidence is in
+  `evidence/runtime-backend-validation/http-content-encoding-cpp-arm64-20261124-r2/`
+  and `evidence/runtime-backend-validation/http-content-encoding-rust-arm64-20261124-r1/`.
+  The original one-request C++ acquisition remains at
+  `evidence/runtime-backend-validation/http-content-encoding-cpp-arm64-20261124-r1/`.
+- The expanded C++ module was built within that acquisition's persistent target
+  cache. Its cumulative growth reached 531.50 MiB against the declared 512 MiB
+  budget, exceeding it by 19.50 MiB. No more build was started; the stable
+  target cache remains available for later matching builds.
+- This closes only unsupported request content-coding admission and its 415
+  representation headers. It does not implement decompression, establish full
+  HTTP service parity, close V1/GA, or provide performance evidence.
+- Follow-up: the uWebSockets parser lowercases each field name in its
+  `consumeFieldName` path before storing the request's header view. The C++
+  transport's lowercase comparison therefore relies on a concrete parser
+  guarantee. Added live-socket cases prove a mixed-case wire field name is
+  rejected for `gzip` before callback admission and accepted for OWS-wrapped
+  `identity`. The isolated ARM64 module passed 1/1 with 90/90 assertions; its
+  cache ended at 3.96 GiB, below the 4 GiB soft limit. Evidence and exact
+  parser/transport snapshots are in
+  `evidence/runtime-backend-validation/http-content-encoding-field-name-case-arm64-20261125-r1/`.
+
+### C++/Rust HEAD file-response ownership
+
+- A reachable resource-state defect existed in both listeners: when a response
+  used `removeFileAfterOpen=true`, the C++ transport and Rust response builder
+  removed the opened file before applying HEAD body suppression. A HEAD probe
+  could therefore consume a one-shot download and make the subsequent GET fail.
+  RFC 9110 defines HEAD as obtaining representation metadata without transferring
+  representation data and classifies safe methods as essentially read-only.
+- Both owners now retain the file for HEAD while still deriving the
+  representation length. The next GET streams the file and honors
+  `removeFileAfterOpen`.
+- Two independent ARM64 wire modules passed. The C++ guarded socket module
+  passed 1/1 test and 16/16 assertions. The Rust integration module passed 1/1
+  through the real VJ router, callback dispatcher, file response builder and
+  Hyper HTTP/1 serializer. Each module used its own file, process, listener and
+  output evidence.
+- Evidence and source snapshots:
+  `evidence/runtime-backend-validation/http-head-file-response-cpp-arm64-20261124-r1/`
+  and
+  `evidence/runtime-backend-validation/http-head-file-response-rust-arm64-20261124-r1/`.
+- This closes the one-shot file side effect for HEAD; it does not establish full
+  HTTP parity, V1 completion, GA completion, or performance.
+- After the Rust response builder captured and emitted the opened file's known
+  length, the real VJ route integration was rerun on native ARM64. It passed
+  1/1: HEAD preserved the one-shot file and returned no body, then GET returned
+  the declared length and exact payload before removing the file. The current
+  route, response-builder and file-owner snapshots plus command output are in
+  `evidence/runtime-backend-validation/http-head-file-response-rust-arm64-20261125-r1/`.
+
+### Follow-up: bodyless statuses preserve one-shot files
+
+- Root cause: both transports decided whether to consume a one-shot response
+  file before applying the response-body suppression policy. HEAD already
+  avoided removal, but statuses 204, 205, and 304 also suppress the
+  representation; those responses could unlink a file without sending it.
+- C++ and Rust now consult their response-body policy before passing
+  `removeFileAfterOpen` to the file owner. Existing file validation and missing
+  file fallback remain unchanged; only responses that actually send content
+  can consume a one-shot file.
+- The isolated C++ ARM64 socket module sent HEAD, GET/204, and GET/200 in order.
+  The 204 response had no body, the file remained available, and the later 200
+  streamed the payload before removing the path: 1/1 case and 20/20 assertions
+  passed. The isolated Rust builder module checked the same lifecycle for
+  204/205/304: 1/1 test passed. Both used production response policies and
+  independent module-owned temporary files.
+- Evidence and current source snapshots are in
+  `evidence/runtime-backend-validation/http-bodyless-file-consumption-arm64-20261125-r1/`.
+  This closes one-shot file consumption for bodyless responses only; it does
+  not establish full HTTP parity, V1 completion, GA completion, or performance.
+
+### C++/Rust HTTP/1 framing rejection at the live socket boundary
+
+- Separate native ARM64 processes send the same raw request with a syntactically
+  parseable but invalid Host port (`example.test:bad`) through each production
+  listener. Both return HTTP 400 with the production framing owner's
+  `invalid request framing` body and close the connection before callback
+  dispatch.
+- The isolated C++ module passed 1/1 test and 7/7 assertions. The exact-filtered
+  Rust unit module passed 1/1; its bounded event queue timed out without a host
+  callback. The exact error body proves the application framing owner handled
+  the request rather than the underlying HTTP parser rejecting it first.
+- No production behavior change was needed: both implementations already
+  reject this authority at the request-framing boundary. Other framing errors
+  remain covered by their independent owner-level tests; this socket cell does
+  not claim full HTTP/1 parser conformance.
+- Cache growth stayed within the declared 512 MiB acquisition budgets on both
+  ARM64 target caches. Commands, outputs, target identities, source snapshots,
+  storage records and SHA-256 manifests are in
+  `evidence/runtime-backend-validation/http-request-framing-socket-cpp-arm64-20261124-r1/`
+  and
+  `evidence/runtime-backend-validation/http-request-framing-socket-rust-arm64-20261124-r1/`.
+- This verifies one live rejection path only. It does not establish full
+  C++/Rust HTTP parity, V1 completion, GA completion, or performance.
+
+### C++/Rust HTTP framing error precedence
+
+- Root cause: after validating each `Content-Length`, Rust classified a
+  duplicate or unsupported `Transfer-Encoding` before checking whether both
+  framing headers were present. C++ checks the `Content-Length` plus
+  `Transfer-Encoding` conflict first. Thus inputs such as
+  `Content-Length: 4` with `Transfer-Encoding: gzip` produced different
+  internal errors, despite both being rejected before body processing.
+- Rust now gives the shared conflict classification precedence whenever both
+  framing fields exist, then classifies unsupported or repeated transfer
+  codings when they appear alone. C++ behavior and the public 400/close policy
+  are unchanged. This aligns the internal error contract without broadening
+  either parser's supported framing subset. RFC 9112 §6.3 permits rejecting a
+  request containing both fields and requires closing the connection after
+  responding; the existing 400/close policy follows that safer option.
+- The isolated C++ ARM64 framing modules passed 2/2 with 15/15 assertions.
+  The standalone Rust ARM64 harness, compiled with the existing locked `http`
+  artifact and no Cargo build, passed 5/5 tests; this includes the two framing
+  tests, their authority dependency tests, and the process-isolation runner
+  test. Both tests cover unsupported and duplicate transfer codings combined
+  with `Content-Length`; both classify them as conflicting framing.
+- Exact source snapshots, commands, result summaries, target identity, cache
+  accounting, and SHA-256 manifest are in
+  `evidence/runtime-backend-validation/http-framing-error-precedence-arm64-20261125-r1/`.
+- This closes only the cross-backend internal error-precedence mismatch. It
+  does not establish full HTTP/1 parser conformance, complete backend parity,
+  V1 completion, GA completion, or performance.
+
+### Native `Task<void>` local and await contract
+
+- Root cause: the Rust Cranelift value ABI already represents task handles and
+  encodes a void task result as the canonical null value, but its callable-result
+  eligibility predicate omitted `Task<void>`. The real `std.httpRouter.serve`
+  path stores the `Task<void>` returned by `serveHttp`, so preflight rejected a
+  valid task value before reaching route compilation.
+- The callable-result predicate now admits a task whose inner result is `void`.
+  The regression lives in `engine/src/native_task_void_test.rs` as one filtered
+  test with its own temporary package and runtime state; it creates the task,
+  stores it in a local, awaits it, and compares interpreter with Cranelift. No
+  ordinary C++ product behavior change follows from this Rust-engine-only gap.
+- The exact-filtered ARM64 regression passed 1/1 in its own process; the parent
+  test harness also passed 1/1. Direct `rustc --test` compiled the current
+  engine against existing Cranelift artifacts into a fresh temporary directory
+  with a 1 GiB ceiling. After the shared resume encoder became type-directed,
+  this module was rerun and passed 1/1 in the parent harness and isolated child;
+  peak temporary compiler output was 92,210,160 bytes and both Cargo target
+  directory sizes remained unchanged. Cargo was not invoked. Its command,
+  source snapshots, target identities, receipts and verified `SHA256SUMS`
+  manifest are in
+  `evidence/runtime-backend-validation/native-task-void-arm64-20261124-r1/`.
+- This validates the `Task<void>` local/await slice only. It adds no V1 cell or
+  performance claim, and does not establish broad backend parity or full
+  `httpRouter.serve` service behavior.
+
+### Native `Task<float>` value ABI round trip
+
+- Root cause: the Rust Cranelift ABI already tags Float values as Float64 and
+  validates Float resume payloads, but native callable admission omitted Float
+  parameters/results and task-result decoding omitted Float. A valid
+  `Task<float>` could therefore be rejected before execution or fail when its
+  completed result crossed back into the runtime.
+- The Rust boundary now admits Float64 scalar parameters, direct results, and
+  `Task<float>` results, and decodes task completion through the ABI's checked
+  Float64 accessor. The isolated regression is
+  `engine/src/native_task_float_test.rs`; it passes a Float parameter into an
+  async function, awaits its `Task<float>`, and compares interpreter and
+  Cranelift results.
+- The exact-filtered ARM64 test now passes 1/1 in both the parent harness and
+  isolated child using direct `rustc --test`; peak temporary compiler output
+  was 52,115,816 bytes and both Cargo target directory sizes were unchanged.
+  Its fixture keeps Float task completion and equality inside the supported
+  `main() -> int` entry contract. Cargo-integrated validation remains open.
+  Commands, source snapshots, target identities and receipts are in
+  `evidence/runtime-backend-validation/native-task-float-typed-resume-arm64-20261124-r1/`.
+- The Float ABI audit also covered async argument encoding, closure signatures
+  and closure capture validation. These paths now admit Float64, which uses the
+  existing fixed-width payload and needs no managed-handle rooting. A separate
+  capture-and-callback differential is isolated in
+  `engine/src/native_float_closure_test.rs`; its isolated Float capture and
+  callback-parameter differential also passed 1/1 in the parent harness and
+  isolated child through direct `rustc --test`. It uses Float equality rather
+  than unsupported native Float arithmetic. Its receipt is in
+  `evidence/runtime-backend-validation/native-float-closure-typed-resume-arm64-20261124-r1/`.
+- The C++ task store uses canonical shape-checked `ValueConstruction` and
+  publishes the settled value through the destination's checked shape; this
+  Rust Cranelift admission/decoding omission has no corresponding C++ defect.
+
+### Native `Task<Bytes>` local and await contract
+
+- Root cause: Bytes already has an owner-managed heap-handle representation,
+  checked resume-value decoding, and a task-result decoder, but the Rust
+  Cranelift local-task eligibility predicate omitted `Task<Bytes>`. A valid
+  local task could therefore be rejected before its existing ABI path ran.
+- The task-result predicate now admits Bytes and optional heap-backed results
+  whose encoder, resume validator and completion decoder already agree. The
+  isolated regression in `engine/src/native_task_bytes_test.rs` passes Bytes
+  through a direct function result and `Task<Bytes>`, stores and awaits the task,
+  then observes the returned byte. Its first attempt exposed an isolated-fixture
+  defect: the package created an empty standard-library root while importing
+  `std.bytes`, and registered no bytes intrinsic. The fixture now reads the
+  immutable toolchain standard-library source and registers only the bytes host
+  module; it creates a fresh `ProcessHost` for each backend. The module passed
+  1/1 in both its parent harness and isolated child process through direct
+  `rustc --test`; compiler output peaked at 52,116,360 bytes and both Cargo
+  target directory sizes were unchanged. Its command, inputs, receipts and
+  verified `SHA256SUMS` manifest are in
+  `evidence/runtime-backend-validation/native-task-bytes-arm64-20261124-r1/`.
+- After the shared resume encoder was changed to use the checked task result
+  type, the Bytes differential was rerun independently and passed 1/1 in both
+  harness and child. Peak temporary output was 52,115,816 bytes; target cache
+  sizes remained unchanged. The result is in
+  `evidence/runtime-backend-validation/native-task-bytes-typed-resume-arm64-20261124-r1/`.
+- Optional integer task storage and resumption have a separate isolated
+  differential in `engine/src/native_task_optional_int_test.rs`. Its fixture
+  had the same missing standard-library/host-module setup and now uses the same
+  immutable standard-library input with only the bytes host module registered.
+  It passed 1/1 in the parent harness and isolated child process through direct
+  `rustc --test`; compiler output peaked at 52,116,360 bytes and both Cargo
+  target directory sizes were unchanged. The separate module evidence and its
+  verified `SHA256SUMS` manifest are in
+  `evidence/runtime-backend-validation/native-task-optional-int-arm64-20261124-r1/`.
+- After the shared type-directed resume change, the Optional<Int> differential
+  passed again as its own exact-filtered module; peak temporary output was
+  52,115,816 bytes and target cache sizes remained unchanged. Evidence is in
+  `evidence/runtime-backend-validation/native-task-optional-int-typed-resume-arm64-20261124-r1/`.
+- C++ task completion already validates canonical completion and destination
+  shapes before publishing through the value store; no matching C++ defect was
+  found in this Rust-only local-task admission gap.
+
+### Native `Task` unit-enum result round trip
+
+- Root cause: Cranelift lowers unit-enum variants to checked integer
+  discriminants and emits the `Int` result tag, but task completion decoding
+  accepted only heap-backed nominal values. The local-store and Task result
+  eligibility checks also omitted unit enums. A valid async unit-enum result
+  could therefore fail at task completion or when stored before await.
+- Task completion now maps only an in-range discriminant whose declared
+  variant has no payload back to its checked `RuntimeValue::Enum`; invalid
+  discriminants fail as a task result type mismatch. Local and Task result
+  admission now includes the same checked unit-enum predicate. The isolated
+  regression in `engine/src/native_task_unit_enum_test.rs` covers creation,
+  local storage, await, and enum matching against the interpreter. The first
+  run found the underlying defect: resumed values were encoded without the
+  awaited result type, so the unit enum's integer ABI discriminant was emitted
+  as a heap handle. The task owner now uses the checked task result type and
+  the shared typed encoder; unit-enum encoding validates declaration, variant,
+  and payload shape before emitting the discriminant.
+- The exact-filtered differential passed 1/1 in the parent harness and isolated
+  child through direct `rustc --test`; the pre-fix malformed-result failure and
+  final receipt are preserved in
+  `evidence/runtime-backend-validation/native-task-unit-enum-arm64-20261124-r1/`.
+  Peak temporary output was 92,210,160 bytes and both Cargo target directory
+  sizes remained unchanged. C++ task completion's canonical shape check
+  already covers this result category; no corresponding C++ change was needed.
+
+### Native `Task` array and payload-enum result round trips
+
+- Root cause: native value encoding and resume validation already use owned
+  heap handles for supported arrays and payload enums, and the completion
+  decoder already checked nominal heap values. It did not decode arrays, while
+  Task local-result admission omitted arrays and payload enums. These supported
+  values could fail between task completion and await.
+- Completion decoding now checks array elements against the awaited checked
+  type. Task result admission now includes arrays only when their element type
+  is recursively supported by the completion decoder; an encodable task handle
+  or unit-enum discriminant alone is not enough to prove an array can be
+  reconstructed. Async entry signatures also reject unsupported completion
+  types during preflight, before native effects. Payload enums remain admitted
+  only through the nominal decoder that validates declaration and payload
+  shape. Independent package differentials cover `Task<[int]>` and
+  `Task<Outcome>` in their own files.
+- The isolated `Task<[int]>` and `Task<Outcome>` differentials each passed 1/1
+  in their parent harness and child process through direct `rustc --test`.
+  Peak temporary compiler output was 52,115,816 bytes for each and target cache
+  sizes remained unchanged. Separate receipts are in
+  `evidence/runtime-backend-validation/native-task-array-typed-resume-arm64-20261124-r1/`
+  and
+  `evidence/runtime-backend-validation/native-task-payload-enum-typed-resume-arm64-20261124-r1/`.
+  C++ completion continues to validate canonical completion and destination
+  shapes; no corresponding defect was found.
+- The thirteen focused task/closure/unit-enum regressions now run their test
+  body in an exact-filtered child process with module-owned `TMPDIR`, `TMP`,
+  and `TEMP`.
+  The launcher clears inherited environment variables before starting the child,
+  restoring only platform dynamic-library search paths needed to load the test
+  executable (and `PATH` plus `SYSTEMROOT` on Windows). It requires both the
+  module marker and a distinct recorded parent PID before entering the child
+  test body, so an ambient module marker alone cannot bypass process isolation.
+  The library test harness only launches each cell; its mutable package and
+  runtime state live in that cell's process. A standalone ARM64 `rustc --test`
+  smoke harness passed 1/1 and verified distinct parent/child PIDs, the
+  per-module temporary directory, and the module marker. Current direct-rustc
+  exact-module runs have independently passed for Task<void>, Task<float>,
+  Task<Bytes>, Task<int?>, Task<[int]>, Task<Outcome>, unit-enum Task and
+  Task<[Theme]>; each result is recorded in its own evidence directory. Other
+  Cargo-integrated and full-crate checks remain open because the Cargo target
+  directories exceed the acquisition budget.
+
+### Public HTTP router callback after typed Task resume change
+
+- The production `native_backend_runs_public_http_router_callback_path`
+  differential was rerun after Task resume values began using the checked
+  result TypeId. It passed 1/1 on native ARM64: interpreter and Cranelift
+  selected `/users/4%32`, returned the same value and response, and completed
+  callback release and server-task lifecycle checks.
+- The exact-filtered test ran as its own process using direct `rustc --test`
+  and existing target-matched Cranelift dependencies. Peak temporary compiler
+  output was 52,115,816 bytes; both Cargo target cache sizes were unchanged.
+  Cargo was not invoked because those caches exceed the 4 GiB acquisition
+  budget. Source snapshots, command, output, cache measurements, and a verified
+  SHA-256 manifest are in
+  `evidence/runtime-backend-validation/public-http-router-after-task-abi-arm64-20261125-r1/`.
+- This revalidates one public router callback path against the Task ABI change;
+  it does not prove listener/socket behavior, full service parity, V1/GA
+  completion, or performance.
+
+### Native unit-enum values at typed ABI boundaries
+
+- Root cause: checked Cranelift values represent a payload-free enum as an
+  integer discriminant, while the Rust runtime stores it as a declaration- and
+  variant-identified `RuntimeValue::Enum`. Several typed ABI boundaries decoded
+  or encoded the raw integer without using the expected type, so arrays,
+  nominal fields, enum payloads, and closure captures could lose enum identity
+  or fail to round-trip.
+- Typed value conversion now validates the enum declaration, nonnegative and
+  in-range variant index, and zero-payload schema before constructing the
+  runtime enum. Encoding validates the same schema before returning the ABI
+  discriminant. Array construction, append, indexing, task resume, struct
+  construction/field access, enum payload construction/extraction, and closure
+  captures use these checked boundaries. Async closure arguments now use the
+  same typed decoder rather than maintaining a second discriminant conversion.
+- Added independent isolated differentials for `Task<[Theme]>` array round-trip,
+  mutable unit-enum array append/index, unit-enum struct field round-trip, a
+  unit enum nested in a payload enum, and unit-enum closure capture.
+  Each exact-filtered module passed 1/1 in its parent harness and isolated child
+  via direct `rustc --test`, with a separate evidence directory and unchanged
+  Cargo target caches: `Task<[Theme]>` at
+  `evidence/runtime-backend-validation/native-task-unit-enum-array-arm64-20261124-r1/`,
+  array append/index at
+  `evidence/runtime-backend-validation/native-unit-enum-array-append-arm64-20261124-r1/`,
+  struct field at
+  `evidence/runtime-backend-validation/native-unit-enum-struct-typed-resume-arm64-20261124-r1/`,
+  nested payload at
+  `evidence/runtime-backend-validation/native-unit-enum-payload-arm64-20261124-r1/`,
+  and closure capture at
+  `evidence/runtime-backend-validation/native-unit-enum-closure-typed-resume-arm64-20261124-r1/`.
+  C++ uses a distinct tagged-variant layout: checked enum construction
+  validates the declaration's discriminant, and component traversal rejects a
+  tag outside that declaration. This scalar-discriminant/native-enum mismatch
+  is specific to the Rust Cranelift ABI; no C++ change was indicated.
+
+### Rust Cranelift native entry-result heap-kind validation
+
+- Root cause: `String` and `Bytes` share the native ABI's heap-handle tag. The
+  native entry-result decoder resolved the handle but did not verify the
+  decoded `RuntimeValue` against the checked result type. A malformed or
+  incorrectly produced handle could therefore cross the Cranelift boundary as
+  the wrong heap value. The await-resume path already uses the execution
+  state's canonical runtime type validator; the entry-result path had omitted
+  that check.
+- Both String and Bytes entry-result branches now decode the handle and require
+  `ExecutionState::native_value_matches_type` to accept the declared type
+  before returning the value. The isolated regression checks valid String and
+  Bytes round trips and rejects both cross-type handle substitutions.
+- On native ARM64, the current Rust test crate compiled with direct `rustc`
+  against the existing Cranelift target dependencies. The exact-filtered test
+  passed in its own isolated child process; temporary compilation output peaked
+  at 52,010,536 bytes and both Cargo target directories remained unchanged.
+  The crate was not built through Cargo because the stable target directories
+  exceed the recorded 4 GiB budget, so Cargo-integrated validation remains
+  open.
+- The corresponding C++ synchronous result boundary validates returned values
+  against the canonical declared result shape before exposing them. No C++
+  change was indicated.
+- Command, current source and manifest snapshots, target/cache identities,
+  output, and SHA-256 manifest are in
+  `evidence/runtime-backend-validation/native-result-heap-kind-arm64-20261124-r1/`.
+  This closes one malformed native entry-result boundary only; it does not
+  establish Cargo-integrated validation, broad C++/Rust parity, V1 completion,
+  GA completion, or performance.
+
+### Rust Cranelift native entry-result Task type validation
+
+- Root cause: the native entry-result decoder resolved `Task<T>` handles but
+  did not compare the task record's completion type with the checked `Task<T>`
+  result. A valid handle for one task result type could therefore escape under
+  another checked Task type. The existing await path already enforced this
+  contract.
+- The decoder now validates the decoded task with
+  `ExecutionState::native_value_matches_type` before returning it. The isolated
+  regression creates its valid `Task<Int>` through the native host-call path,
+  accepts that declared type, and rejects the same handle as `Task<String>`.
+- The regression failed before the fix at the wrong-type assertion, then passed
+  after the fix on native ARM64. The parent and isolated child each report 1/1;
+  temporary compilation output peaked at 52,012,200 bytes, and both Cargo
+  target directories remained unchanged. This used direct `rustc --test` with
+  existing target-matched Cranelift dependencies because the Cargo target
+  directories exceed the recorded 4 GiB budget; Cargo-integrated validation
+  remains open.
+- C++ task boundaries were checked: `ComponentTaskStore::validate` checks an
+  admitted Task shape against the stored completion shape, and scheduler
+  preparation and producer binding call it with their checked shape. No
+  corresponding C++ defect was found, so C++ was not changed.
+- Pre-fix and post-fix source snapshots, acquisition commands, target/cache
+  identities and outputs are recorded in
+  `evidence/runtime-backend-validation/native-task-result-type-arm64-20261124-r1-red/`
+  and `evidence/runtime-backend-validation/native-task-result-type-arm64-20261124-r2-green/`.
+  This validates one Rust native entry-result type boundary only; it does not
+  establish broader language parity, product completion, GA completion, or
+  performance.
+
+#### Follow-up: unify both Rust native Task return boundaries
+
+- A source audit found a second decoder in `NativeBaselineBackend::run_native_entry`:
+  the async-step path had been type-checked, but the ordinary synchronous entry
+  path still decoded a `Task<T>` handle without validating `T`. Both were real
+  native return boundaries and needed the same rule.
+- Both paths now call `decode_native_task_result`, which resolves the owner-issued
+  handle and checks the resulting `RuntimeValue::Task` against the checked
+  `Task<T>` using `ExecutionState::native_value_matches_type`.
+- The atomic ARM64 regression uses a Task created through the native host-call
+  contract. It verifies the exact type through both decoder entry points and
+  rejects the mismatched inner type through both. The isolated parent and child
+  each passed 1/1; temporary compile output peaked at 52,012,216 bytes and Cargo
+  target caches remained unchanged. Formatting and `git diff --check` passed.
+- A separate isolated same-CFG differential now exercises the production
+  `run_native_entry` branch with a synchronous `main() -> Task<int>` returning
+  an async child's Task. Interpreter and Cranelift both returned a Task value;
+  parent and child each passed 1/1. Its source snapshot and run receipt are in
+  `evidence/runtime-backend-validation/native-task-entry-result-arm64-20261124-r1/`.
+- The C++ Task owner already validates an admitted Task shape against the
+  stored completion shape, so no C++ change was indicated. Current shared-decoder
+  source, C++ comparison snapshots, target/cache identities, command, output and
+  hashes are in
+  `evidence/runtime-backend-validation/native-task-result-type-arm64-20261124-r3-green/`.
+- This follow-up closes the duplicate Rust Task return-decoding omission only;
+  Cargo-integrated validation, broader backend parity, V1/product completion,
+  GA completion and performance remain outside this evidence.
+
+### C++ and Rust UTF-8 replacement decoding contract
+
+- Correctness authority: the WHATWG Encoding Standard UTF-8 decoder, including
+  maximal-subpart error recovery. Caller policy controls whether an initial BOM
+  is removed. Node's `TextDecoder` is the independent executable reference;
+  C++ and Rust agreeing with each other alone is not sufficient evidence.
+- C++ now uses one decoder in `engine/cpp/include/vj/text_decoding.hpp` backed
+  by the pinned simdutf 9.5.0 single-header distribution. Its documented
+  `convert_utf8_to_utf16_with_replacement` API replaces each Unicode maximal
+  subpart with U+FFFD. Valid UTF-8 takes the validation-and-copy path; malformed
+  input uses the replacement conversion. HTTP body text removes only its
+  initial BOM, while URL query values and multipart metadata preserve it.
+  Latin-1 metadata conversion remains separate. Rust uses `encoding_rs` for the
+  same WHATWG replacement contract and keeps its caller-specific BOM policy.
+- Node 26.13.0 `TextDecoder` output for the shared malformed-sequence vectors
+  matches the C++ and Rust expected values, including truncated prefixes,
+  restricted second bytes, isolated continuation bytes, overlong forms, and a
+  non-continuation after a valid multibyte prefix. C++ also asserts both BOM
+  policies explicitly.
+- Native ARM64 isolated C++ validation passed: UTF-8 decoder (72,211
+  assertions), URL path decoding (15), multipart decoding (21), decoded request
+  (14 + 4), multipart limits (13), HTTP text socket (7), multipart socket
+  (28 + 3), and HTTP server configuration/socket (34 + 13). Each selected
+  target ran its own process; the socket and combined doctest targets reported
+  their cases as separate invocations. The Rust replacement-decoder test passed
+  1/1 using the existing `encoding_rs` dependency. The guarded native ARM64
+  product build also completed with simdutf in the production C++ object set.
+- The ARM64 target cache ended at 1.91 GiB, below its 4 GiB soft limit.
+  Commands, Node reference outputs, module receipts, source snapshots, and
+  their manifest are in
+  `evidence/runtime-backend-validation/simdutf-whatwg-decoder-arm64-20261125-r1/`.
+- After replacing the prior C++ decoder with simdutf, the current production
+  C++ and Rust decoder owners were rerun against the same 1,396,256-row frozen
+  WHATWG corpus and Node `TextDecoder` oracle. Both had zero oracle mismatches;
+  C++/Rust mismatch count was also zero. This closes the previous evidence gap
+  where the larger corpus covered the superseded C++ decoder only. Reproduction
+  inputs, current source snapshots, commands, toolchain identities, and hashes
+  are in
+  `evidence/runtime-backend-validation/simdutf-whatwg-exhaustive-arm64-20261125-r1/`.
+- Rust now requires and locks `encoding_rs 0.8.44`. That release fixes a
+  soundness bug in the optional `simd-accel` partial Latin-1 conversion API.
+  The current ARM64 feature tree does not enable `simd-accel`, and VJ's HTTP
+  call uses the complete-slice `UTF_8.decode_without_bom_handling` API; the
+  update removes the older crate version without changing the decoding API or
+  BOM policy. The 0.8.44 production-module snapshot matched Node's WHATWG
+  oracle for all 1,396,256 frozen rows. `cargo tree --locked --offline` and
+  `cargo metadata --locked --offline --no-deps` both pass for the updated
+  manifest and lockfile. A full engine Cargo build was not run; this records
+  dependency resolution and decoder behavior evidence, not a fresh engine
+  build. Version diff, crate archives, commands, source snapshot, corpus, and
+  results are in
+  `evidence/runtime-backend-validation/encoding-rs-0844-whatwg-arm64-20261125-r1/`.
+- The decoder implementation and its direct URL, multipart, request, and socket
+  consumers are validated on native ARM64. This does not claim full HTTP feature
+  parity across every execution backend or a performance comparison.
+- C++ now uses simdutf's `utf16_length_from_utf8_with_replacement` result as the
+  exact UTF-16 output capacity and passes that same result to the replacement
+  converter. This removes the locally maintained byte-to-code-unit capacity
+  bound and reuses simdutf's validation/error-location pass. The isolated ARM64
+  decoder module passed 1/1 case and 72,211/72,211 assertions. The stable target
+  cache remained below its 4 GiB soft limit. The exact source snapshot and
+  module receipt are in
+  `evidence/runtime-backend-validation/simdutf-exact-output-sizing-cpp-arm64-20261125-r1/`.
+- This changes buffer sizing only; the decoder contract, Rust implementation,
+  oracle corpus result, and BOM policy are unchanged. It adds no performance,
+  service-parity, or V1 completion claim.
+
+### C++/Rust HTTP response duplicate-field policy
+
+- Root cause: both response validators checked each field independently and
+  then emitted every caller-supplied field line. They therefore allowed
+  duplicate singleton fields such as `Content-Type`; C++ also allowed a caller
+  `Date` to coexist with the transport-generated `Date` line. Hyper and
+  uWebSockets both generate `Date` by default; uWebSockets also added a
+  framework-specific `uWebSockets` marker that Hyper does not emit.
+- RFC 9110 §5.3 permits repeated field lines only when the field definition
+  allows comma-list recombination, with `Set-Cookie` as the established
+  non-list exception. The VJ response API does not carry field-definition
+  metadata, so both validators now reject duplicate names case-insensitively,
+  while retaining multiple `Set-Cookie` lines. Callers must provide list-valued
+  fields as one comma-combined line. `Date`, `Content-Length`, and
+  `Transfer-Encoding` remain transport-owned and cannot be supplied by callers.
+- The C++ HTTP transport disables uWebSockets' default framework marker on its
+  event loop, matching Hyper's response surface and avoiding a C++-only
+  implementation fingerprint. The `uWebSockets` field is therefore an
+  ordinary caller header in both implementations. This keeps the change at the
+  shared HTTP transport boundary; no language or standard-library API change is
+  needed.
+- The C++ and Rust owner validators run before response file handling or wire
+  serialization. Four atomic C++ cases passed in separate processes with
+  14/14 assertions; all six Rust owner tests now run in separate child
+  processes and passed 6/6. Coverage
+  includes case-insensitive duplicate `Content-Type` rejection, repeated
+  `Set-Cookie` acceptance, reserved transport metadata, and existing framing
+  and syntax rejection. Formatting and `git diff --check` passed.
+- The guarded ARM64 C++ build completed. Its stable target cache grew from
+  2.51 GiB to 3.80 GiB, below the 4 GiB soft limit. Rust tests used the
+  existing target-matched `http` crate artifact without changing Cargo caches.
+  Commands, test outputs, source snapshots, and SHA-256 records are in
+  `evidence/runtime-backend-validation/http-response-header-duplicate-policy-arm64-20261125-r1/`.
+- The six Rust validator assertions are also captured with the isolation harness,
+  current source, and checksums in
+  `evidence/runtime-backend-validation/http-response-header-tests-isolated-arm64-20261125-r1/`.
+  The target-matched Cargo cache grew by 192 KiB for this retest, within the
+  512 MiB acquisition ceiling; the test-only change did not alter production
+  header behavior.
+- A follow-up complexity review found that duplicate detection still compared
+  each response field against all prior fields, making a large application-built
+  header list O(n²). Both owners now sort non-`Set-Cookie` names and compare
+  adjacent entries, giving deterministic O(n log n) comparisons without hash
+  collision behavior or an arbitrary field-count limit. C++ retains the first
+  offending input index; input order and wire order remain unchanged. Each
+  isolated owner test validates 4,096 unique fields and rejects an appended
+  case-insensitive duplicate. The four C++ modules passed 17/17 assertions and
+  the six Rust child-process tests passed 6/6. The guarded native ARM64 build
+  succeeded. This acquisition's ARM64 Zig cache grew from 2,439,616 KiB to
+  3,639,084 KiB, exceeding its declared 512 MiB per-acquisition growth budget
+  by 675,180 KiB while remaining below the existing 4 GiB cache soft limit; no
+  cache was deleted. The Rust target grew by 620 KiB. Exact commands, source
+  snapshots, toolchain identity, logs, and checksums are in
+  `evidence/runtime-backend-validation/http-response-header-duplicate-complexity-arm64-20261125-r1/`.
+  These correctness tests do not measure runtime performance or establish a
+  measured speedup.
+- This establishes the selected response-header owner contract only; it does
+  not prove every HTTP field's application semantics, complete C++/Rust HTTP
+  parity, V1 completion, GA completion, or performance.
+- The follow-up wire check ran separate native ARM64 C++ and Rust HTTP/1
+  serializer modules. Both emitted `Date`, neither emitted the uWebSockets
+  marker by default, and both accept an explicitly caller-supplied
+  `uWebSockets` field at the owner validator. The C++ response module passed
+  1/1 with 26/26 assertions; the Rust response-builder wire test passed 1/1.
+  The exact current source snapshots, module commands and receipts are in
+  `evidence/runtime-backend-validation/http-response-server-header-parity-arm64-20261125-r1/`.
+
+### C++/Rust URL intrinsic semantic owners
+
+- The URL query behavior had multiple orchestration copies: C++ plain-host
+  query materialization lived in `url_runtime.hpp`, Component Host repeated
+  pair splitting and construction in `component_host_executor.hpp`, and Rust
+  kept query and path decoding inside the broad `host.rs` dispatcher. The
+  percent-octet behavior was already shared between the two C++ paths; this
+  was a source-of-truth and isolation defect, not a demonstrated output bug.
+- C++ now has one pure `url_detail::parse_query_pairs` owner used by both host
+  paths. Its percent decoder uses a compile-time mode so form decoding returns
+  a string while strict path decoding returns an optional, making invalid
+  escapes explicit at the type boundary. Rust now owns both operations in
+  `url_runtime.rs`; query parsing remains delegated to the locked
+  `form_urlencoded` implementation, while host dispatch only wraps runtime
+  values. The native driver and regular host route call the same Rust path
+  decoder.
+- A shared behavioral vector was checked against Node `URLSearchParams`:
+  nine ordered pairs cover repeated keys, plus-as-space, malformed UTF-8,
+  malformed percent escapes, first-equals splitting, empty items and BOM
+  retention. C++ URL-query validation passed 1/1 case and 20/20 assertions;
+  strict path-segment validation passed 1/1 and 15/15. The Rust query and path
+  tests each passed 1/1 in separate direct `rustc --test` processes against
+  the existing locked `form_urlencoded` artifact. The guarded native ARM64
+  product build completed after the owner changes.
+- The ARM64 Zig target cache ended at 3.84 GiB against its 4 GiB soft limit.
+  The existing Rust Cargo target directory measured 19 GiB, above the plan's
+  4 GiB Cargo acquisition budget, so the initial URL-owner acquisition did not
+  run Cargo. The subsequent current-source public-router retest compiled the
+  Rust library and driver through Cargo in the separate, target-matched
+  native-baseline cache. This verifies compilation of the Rust `host.rs`
+  `call_url` wrapper. A dedicated isolated native ARM64 test now also invokes
+  that production wrapper directly and checks its ordered nested String-array
+  result for repeated keys, plus decoding, and a valueless key. It passed 1/1.
+  No production URL behavior change was needed. No performance claim is made.
+- Commands, isolated process receipts, Node reference output, source snapshots,
+  and SHA-256 manifest are in
+  `evidence/runtime-backend-validation/url-runtime-cross-language-arm64-20261125-r1/`
+  and
+  `evidence/runtime-backend-validation/url-host-call-adapter-rust-arm64-20261125-r1/`.
+
+### Current-source public HTTP router callback retest
+
+- The exact-filtered `driver::tests::native_backend_runs_public_http_router_callback_path`
+  test was rerun on native ARM64 against current source after the Nov 24 source
+  manifest had drifted. Interpreter and Cranelift completed the same checked
+  production router callback path with matching results and callback/task
+  lifecycle assertions; 1/1 test passed.
+- The first attempt caught a caller mismatch introduced by the URL owner
+  extraction: `parse_query_pairs` returns an owned `Vec`, while `host.rs`
+  still called iterator methods directly. The host boundary now calls
+  `into_iter()` before mapping the owned pairs. The isolated retest passed
+  after this root fix.
+- The run used the stable `aarch64-apple-darwin` native-baseline Cargo cache,
+  which grew from 4,628,922,368 bytes to 4,813,422,592 bytes and remained
+  below its declared 5 GiB limit. It is correctness evidence only: no
+  performance measurement, GA score change, denominator change,
+  socket/listener acceptance, or full
+  service parity claim.
+- Current source snapshots, exact command, initial compiler failure, raw test
+  output and binary digest are archived in
+  `evidence/runtime-backend-validation/actual-router-target-propagation-arm64-20261125-r1/`.
+
+### C++/Rust oversized HEAD request-body-limit behavior
+
+- The isolated Rust loopback module and C++ loopback doctest each send a
+  three-byte request body with a one-byte configured limit. Both return 413
+  for GET and HEAD; HEAD carries the GET representation length but no response
+  body on the wire. The Rust server closes the connection after rejecting the
+  oversized request body. The C++ doctest passed 1/1 case with 20/20
+  assertions; the Rust integration test passed 1/1.
+- The C++ transport already had the correct HEAD response branch, and Hyper's
+  wire behavior already met the same contract. The suspected mismatch was not
+  reproduced, so this investigation required no production implementation
+  change. Each test ran in its own process with its own request and server
+  state.
+- Both runs were native ARM64 correctness checks, not performance data or
+  canonical GA score rows. The C++ run's build log contains a Zig
+  `failed command` diagnostic for the clang step, but the command exited zero,
+  the generated test executable postdates the relevant source files, and the
+  executable reported the passing assertions. The diagnostic is retained in
+  the raw log rather than omitted.
+- The C++ target cache ended at 5,160,058,880 bytes, below its 6 GiB hard cap;
+  the Rust target cache ended at 5,063,663,616 bytes, below its 5 GiB cap.
+  Acquisition plans, exact commands, test outputs, source snapshots, and
+  verified SHA-256 manifests are in
+  `evidence/runtime-backend-validation/http-request-body-limit-head-cpp-arm64-20261125-r2/`
+  and
+  `evidence/runtime-backend-validation/http-request-body-limit-head-arm64-20261125-r1/`.
+
+### C++/Rust HTTP Host authority owner audit
+
+- RFC 9110 defines the HTTP `Host` field as `uri-host` plus an optional port;
+  both owners apply the corresponding RFC 3986 syntax checks for reg-name
+  percent escapes, bracketed IPv6, IPvFuture, and decimal port text. C++ uses
+  libuv for IPv6 parsing, while Rust uses `std::net::Ipv6Addr`; their direct
+  source branches otherwise implement the same acceptance rules.
+- The existing positive and malformed-input cases passed independently on
+  native ARM64: C++ accepted 7/7 and rejected 10/10 assertions, with each
+  doctest case forked into its own process and fresh temporary environment;
+  Rust's accept and reject cases each passed in separate test-binary processes.
+  No cross-language syntax mismatch was found, so neither production owner
+  needed a code change.
+- This is syntax validation only. It does not resolve DNS, define origin
+  authorization policy, or establish complete HTTP-service parity. It adds no
+  performance evidence or canonical GA ledger row. Commands, executable
+  digests, source snapshots, process outputs, and verified manifests are in
+  `evidence/runtime-backend-validation/http-host-authority-cpp-rust-arm64-20261125-r1/`.
+- Normative references: [RFC 9110 §7.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.2)
+  and [RFC 3986 §3.2.2](https://www.rfc-editor.org/rfc/rfc3986.html#section-3.2.2).
+
+### C++/Rust HTTP listener host-literal contract
+
+- `std.httpTypes.ServerConfig.host` is documented as an IPv4 or IPv6 literal.
+  Rust enforces that boundary with `std::net::IpAddr`; the C++ service path
+  previously forwarded arbitrary nonempty strings to uWebSockets, where a
+  hostname could be resolved through `getaddrinfo`. That made listener
+  behavior backend-dependent and allowed DNS resolution before binding.
+- Both C++ config readers now use one libuv `uv_inet_pton` predicate and reject
+  DNS names, bracketed addresses, malformed literals, and embedded NUL before
+  service-task creation. Numeric IPv4 and IPv6 literals remain accepted. Rust
+  already enforces this public contract and required no implementation change.
+- The native ARM64 isolated config case passed 1/1 with 49 assertions, including
+  the hostname rejection and IPv4/IPv6 acceptance cases. Its sibling socket
+  case passed 1/1 with 13 assertions in a separate process. The component
+  config header passed a C++20 syntax-only compile. A direct isolated component
+  product session case also passed 1/1 with 7 assertions: it starts the real
+  coordinator with `localhost` and verifies rejection before bind, Failed state,
+  and port 0. No x86 or performance result applies.
+- Acquisition plan, source snapshots, commands, and result are in
+  `evidence/runtime-backend-validation/http-server-config-ip-literal-cpp-arm64-20261125-r1/`.
+
+### C++/Rust HTTP/1 status-line separator
+
+- Root cause: `HttpTransport::respond` passed only the numeric status code to
+  uWebSockets `writeStatus`. That API writes its argument verbatim, so C++ sent
+  `HTTP/1.1 500\r\n` without the mandatory space after the code. The Rust Hyper
+  path already emitted a standards-conforming status line.
+- C++ now supplies the required separator and leaves the reason phrase empty.
+  This is the minimal protocol-correct fix: [RFC 9112 §4](https://www.rfc-editor.org/rfc/rfc9112.html#section-4) makes the separator
+  mandatory even when the optional reason phrase is absent, and tells clients
+  to ignore the phrase. Rust required no change.
+- One isolated ARM64 C++ loopback module passed 1 case / 11 assertions. It
+  verifies invalid duplicate response fields map to a request-local 500 with a
+  valid status line and fixed JSON body, then verifies the same listener serves
+  the next valid request. The existing Rust real-TCP regression passed 1/1 in
+  its own process against the same 500/body behavior.
+- Evidence, current source snapshots, commands, outputs, executable digests,
+  and SHA-256 manifest are in
+  `evidence/runtime-backend-validation/http-response-failure-cpp-arm64-20261125-r1/`.
+  The local ARM64 target cache grew 335,552,512 bytes, within the declared
+  512 MiB acquisition budget and below its 6 GiB hard ceiling. The 20.6 GiB
+  Rust target cache was used read-only; no Cargo build or performance test ran.
+- This closes only the status-line serialization defect and this selected
+  invalid-response recovery path. It adds no performance result or GA ledger
+  point.
+
+### C++/Rust HTTP handler failure response contract
+
+- Root cause: the C++ request coordinator returned a fixed JSON 500 for a
+  rejected handler task, and Rust's invalid-response fallback used the same
+  generic error object. Rust's ordinary handler-rejection and canceled-reply
+  branches instead returned a plain-text message. The differing branch was
+  product behavior, not an HTTP-standard requirement.
+- Rust now routes both failed callback outcomes through the same internal
+  error response builder as invalid application responses. Handler diagnostics
+  remain on server stderr and are not copied to the HTTP response.
+- One isolated native ARM64 TCP module passed 1/1. It completed a request with
+  a private handler diagnostic and verified HTTP 500, JSON content type, the
+  exact generic error body, and absence of the diagnostic from the wire.
+- The result is a product compatibility and error-disclosure fix, not a claim
+  that RFCs mandate this JSON shape. It adds no performance evidence or GA
+  ledger point. Source snapshots, exact command, dependency digests, output,
+  and manifest are in
+  `evidence/runtime-backend-validation/http-handler-error-contract-arm64-20261125-r1/`.
+
+### C++/Rust HTTP remote-address text contract
+
+- Root cause: C++ stored uWebSockets `getRemoteAddressAsText()` directly in
+  `Request.remoteAddress`; that helper expands all IPv6 groups. Rust stores
+  `SocketAddr::ip().to_string()`, which follows RFC 5952 canonical text. The
+  same IPv6 peer therefore produced different request values and potentially
+  different application rate-limit keys.
+- The C++ socket boundary now formats the raw address with libuv
+  `uv_inet_ntop`, an existing production dependency whose IPv6 formatter
+  applies RFC 5952 compression, tie-breaking, lowercase, and IPv4-mapped text.
+  Rust already uses the standard library's RFC 5952 formatter, so its
+  production behavior remains unchanged.
+- The isolated C++ ARM64 production-socket module passed 1/1 with 11 assertions,
+  including an actual `::1` HTTP callback and canonical formatter vectors for
+  loopback, `2001:db8::1`, and `::ffff:192.0.2.1`. The isolated Rust ARM64 TCP
+  module passed 1/1 and observed `::1` in the real callback request.
+- This closes only IPv4/IPv6 peer text canonicalization at the HTTP request
+  boundary. The C++ isolated runner reported one module passed; this is a new
+  independent result, not a legacy P1–P7 score. It adds no performance
+  evidence. RFC reference:
+  [RFC 5952](https://www.rfc-editor.org/rfc/rfc5952.html). Commands, exact
+  source snapshots, build/test outputs, target identities, and manifests are
+  in `evidence/runtime-backend-validation/http-remote-address-cpp-arm64-20261125-r1/`
+  and `evidence/runtime-backend-validation/http-remote-address-rust-arm64-20261125-r1/`.
+- Follow-up coverage exercised the previously untested four-byte IPv4 branch
+  through both real HTTP socket paths. The C++ module now passed 20/20
+  assertions with live `127.0.0.1` and `::1` requests, plus formatter vectors;
+  the isolated Rust IPv4 callback test passed 1/1. Each process owned its
+  listener and queue. The C++ build used 79,272 KiB of additional stable
+  target-cache space, within its declared 512 MiB budget and 6 GiB ceiling.
+  Exact evidence and manifests are in
+  `evidence/runtime-backend-validation/http-remote-address-cpp-arm64-20261125-r2/`
+  and `evidence/runtime-backend-validation/http-remote-address-rust-arm64-20261125-r2/`.
+
+### C++/Rust HTTP request-header ordering contract
+
+- Root cause: C++ exposed parser headers in wire order, while Rust built the same
+  public VJ `Request.headers` array from `http::HeaderMap` iteration, whose order
+  is not stable. Backend choice could therefore change an application-visible
+  array even when both servers received the same request.
+- Both transports now expose request headers in ascending lowercase field-name
+  order. C++ uses a stable sort over parser order; Rust sorts unique names and
+  emits each name's values through `HeaderMap::get_all`, which preserves value
+  insertion order. This keeps repeated field-line order while removing the
+  backends' unrelated cross-name ordering difference.
+- The independent C++ ARM64 production-socket module passed 1/1 with 8
+  assertions. It sent interleaved `x-zeta` and `x-alpha` fields and verified
+  sorted names plus original order for the two `x-zeta` values. The Rust ARM64
+  production-socket test passed 1/1 with the same request and expected result.
+- Contract references: [RFC 9110, field order](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.3);
+  [Rust `HeaderMap::iter`](https://docs.rs/http/latest/http/header/struct.HeaderMap.html#method.iter)
+  documents arbitrary iteration order, while
+  [`HeaderMap::get_all`](https://docs.rs/http/latest/http/header/struct.HeaderMap.html#method.get_all)
+  supplies all values for a field name.
+- The C++ focused runner reported `GA test modules passed [+1]`; this is one
+  isolated module point only. No performance claim is made. Exact commands,
+  source snapshots, dependency identities, process output, cache accounting,
+  executable digest, and manifests are in
+  `evidence/runtime-backend-validation/http-request-header-order-cpp-arm64-20261125-r1/`
+  and `evidence/runtime-backend-validation/http-request-header-order-rust-arm64-20261125-r1/`.
+
+### C++/Rust response-file inspection error classification
+
+- Root cause: C++ treated every `std::filesystem::is_regular_file` error as a
+  missing file and returned 404. Rust preserves unexpected I/O errors through
+  `open_response_file`; the HTTP runtime maps those construction errors to its
+  generic 500 response. A self-referential symlink therefore exposed a
+  backend-dependent response status.
+- C++ now keeps the existing 404 behavior for missing and permission-denied
+  paths, while unexpected filesystem inspection errors become the same generic
+  500 response used by Rust. No Rust production change was needed.
+- The isolated native ARM64 loopback module passed both cases in independent
+  processes: the existing invalid-header recovery case (11 assertions) and a
+  new self-referential-symlink case (6 assertions). The guarded command exited
+  zero. The target cache grew 130,160 KiB against a 512 MiB acquisition budget
+  and remained below its 6 GiB ceiling.
+- Exact command, source snapshots, result, diagnostics, cache accounting, and
+  executable identity are archived in
+  `evidence/runtime-backend-validation/http-response-file-loop-cpp-arm64-20261125-r1/`.
+- This closes only the unexpected response-file inspection error mapping. It
+  adds no performance evidence, full HTTP parity claim, or legacy P1–P7 score.
+- Follow-up source audit found a separate error path: after a regular-file
+  inspection succeeds, C++ previously let `ifstream` open, `tellg`, or `seekg`
+  failures fall through to the 404 branch. Rust propagates unexpected open or
+  metadata I/O failures to the generic 500 response. C++ now keeps expected
+  missing/permission failures on the 404 path and converts unexpected open,
+  length, or seek failures to the same generic 500 response. Rust required no
+  source change. The isolated ARM64 loopback module now fills the process file
+  descriptor table only after accepting a request, then attempts to open a
+  pre-created regular response file. Its HTTP 500 assertion proves the actual
+  unexpected-open failure branch does not become a 404. The open-failure case
+  passed with 10/10 assertions; the self-referential-symlink inspection case
+  passed 6/6, and request-local 500/listener-recovery passed 11/11. Each case
+  ran in its own process. The guarded command exited zero. Cache growth was
+  83,872 KiB against the declared 256 MiB budget; the ARM64 cache remained
+  below the 6 GiB hard ceiling. Rust source did not need a change. Exact
+  source snapshots, output, cache accounting, and checksums are archived in
+  `evidence/runtime-backend-validation/http-response-file-open-cpp-arm64-20261125-r2/`.
+
+### Rust HTTP response-body policy test isolation
+
+- The three pure response-body policy tests now invoke the existing
+  `isolated_test_process` runner, so each test's assertions execute in its own
+  child process with a fresh temporary directory and environment.
+- A standalone native ARM64 `rustc --test` harness compiled the exact module
+  and isolation-runner snapshots. All three independently spawned test cases
+  passed. Cargo was not invoked because the active Cargo target budget remains
+  exceeded; this result does not claim Cargo-integrated execution.
+- Evidence and checksums are in
+  `evidence/runtime-backend-validation/http-response-body-test-isolation-arm64-20261125-r1/`.
+- This closes test-process isolation for the response-body policy module only;
+  it does not add backend acceptance, HTTP behavior, GA, or performance credit.
+
+### Rust HTTP owner unit-test isolation follow-up
+
+- The request content-encoding, Host authority, fixed-window limiter, request
+  framing, content-type selection, request-size limit, route index, and text
+  decoding unit tests now run their assertions through the existing isolated
+  child-process runner. Production behavior is unchanged.
+- A standalone native ARM64 test harness compiled exact source snapshots and
+  linked the existing immutable `http` and `encoding_rs` artifacts. All 17
+  cases passed independently; the route-index differential retained its
+  106,398 reference comparisons. Cargo was not invoked because its stable target
+  remains above the active budget; the target directory remained unchanged.
+- Evidence and checksums are in
+  `evidence/runtime-backend-validation/http-unit-test-isolation-arm64-20261125-r1/`.
+- This closes process isolation for these selected unit tests only; it adds no
+  behavior, V1 backend-coverage, GA, or performance claim.
+
+### Rust isolated-test relative-path ownership
+
+- The test process was given a unique `TMPDIR` but inherited the parent's
+  working directory; it also lacked private HOME/XDG roots and could reuse a
+  stale PID/sequence scratch path after an interrupted run. The runner now
+  creates a fresh directory (skipping collisions), sets the child working
+  directory there, and redirects HOME plus XDG cache/config/data/state/runtime
+  directories under it. Unix scratch and XDG runtime directories use mode 0700.
+- A standalone native ARM64 regression passed 1/1 in its child. It verifies the
+  canonical working directory and all HOME/XDG locations remain inside that
+  module's `TMPDIR`, then writes and reads a relative artifact there. The runner
+  removes the scratch tree after child exit. Formatting and whitespace checks
+  passed; Cargo was not invoked and its target cache remained unchanged.
+- Exact source snapshot, command, environment, output, and SHA-256 manifest are
+  in `evidence/runtime-backend-validation/rust-isolated-test-working-directory-arm64-20261125-r1/`.
+- This repairs the Rust test harness's working-directory boundary. It does not
+  claim Cargo integration, runtime behavior, backend parity, GA, or performance.
+
+### Rust CLI integration fixture collision and cache ownership
+
+- `TemporaryPackage` and `TemporaryWorkspaceSource` previously used reusable
+  paths: one called `create_dir_all` on a PID/sequence name, and the other
+  wrote source files directly into the shared `vjblog/tests` directory. The
+  Markdown contract case also used one fixed `/tmp` VJ cache. A stale path or
+  concurrent run could therefore reuse mutable fixture or cache state.
+- Both fixture helpers now create a fresh directory and skip any existing
+  candidate. Workspace source and cache live under one hidden module-owned
+  directory below `vjblog/tests`, removed by the fixture owner on drop.
+- A standalone Rust harness compiled the exact helper definitions from the
+  current CLI test source and verified stale-candidate skipping and cleanup for
+  both owners. The native ARM64 product executable independently resolved a
+  VJBlog import from a nested fixture directory and returned the expected HTML
+  using a cache inside that directory. Formatting and whitespace checks passed.
+- Cargo was not run because the stable Cargo target remains above its active
+  storage budget. The full `engine/tests/cli.rs` target has not been rebuilt;
+  this closes only the stale-path and shared-cache fixture defect, not
+  process-isolation coverage for every CLI test. Evidence and source snapshots
+  are in `evidence/runtime-backend-validation/cli-workspace-fixture-isolation-arm64-20261125-r1/`.
+
+### Rust engine test-entry process isolation
+
+- All 512 Rust unit and integration test entry points under `engine/src` and
+  `engine/tests` now dispatch their assertions through the process-isolation
+  runner. Each child receives a fresh working directory, temporary root,
+  `HOME`, and XDG directories; the runner removes that module-owned tree after
+  the child exits. Integration targets compile the same runner source.
+- The new `scripts/quality/check_rust_test_isolation.py` audit passes and
+  reports 507 entries wired to the runner. `cargo fmt --check` and
+  `git diff --check` pass. A standalone ARM64 `rustc --test` harness compiled
+  the current runner and sync/async macros, then passed 3/3 cases for
+  synchronous dispatch, asynchronous dispatch, and scratch-directory ownership.
+- Cargo test/build was not run: the existing Cargo target directory is still
+  over the active storage budget. Therefore this records source-level wiring
+  and focused runner smoke evidence, not successful compilation or execution
+  of all 507 Cargo-integrated cases.
+- This changes Rust test harness behavior only; it adds no product behavior,
+  backend parity, GA, or performance credit. Atomicity remains bounded to the
+  audited Rust engine tests; other repository test systems require their own
+  owner-specific isolation audit. The focused scan of filesystem and socket
+  fixture sites found that temporary roots use the child-controlled temp
+  directory, the `/tmp/vj-absolute-path` case is lexical-only, and network
+  listeners request OS-assigned ephemeral ports.
+- Commands, complete Rust source snapshot, outputs, storage accounting, and
+  snapshot checksums are archived in
+  `evidence/runtime-backend-validation/rust-engine-test-process-isolation-arm64-20261125-r1/`.
+- Follow-up root fix: the scratch-directory leaf previously embedded the
+  module identity, which contains `::` and is not a valid Windows filename.
+  The identity remains exact in the child environment; the directory leaf now
+  uses only the parent PID and per-process sequence, with `create_dir` still
+  owning collision avoidance. The existing isolated working-directory test
+  now asserts that the leaf uses portable filename characters. A standalone
+  native ARM64 harness compiled the exact runner snapshot and passed that
+  isolated case; the source audit reports 512 isolated test entries. This is
+  not a Windows-host execution or a Cargo-integrated run. Evidence and hashes
+  are in
+  `evidence/runtime-backend-validation/rust-test-runner-portable-scratch-name-arm64-20261125-r1/`.
+
+### C++ component-resource doctest process isolation
+
+- `component_resource_test.cpp` defined Doctest's standalone main, so linking
+  the shared isolation implementation did not route cases through it. The
+  executable could run its doctest cases in one process.
+- Replaced that entry point with `run_doctest_modules` and added the shared
+  isolated-doctest implementation to its build target. The guarded ARM64
+  `test-component-resource` build and run passed its isolated case: 44/44
+  assertions.
+- This fixes the test executable's process boundary only. It adds no runtime
+  behavior, backend parity, GA optimization score, or performance evidence.
+- Exact source snapshots, command output, target/cache identity, and storage
+  accounting are archived in
+  `evidence/runtime-backend-validation/cpp-component-resource-test-isolation-arm64-20261125-r1/`.
+- The `test-isolation` quality check now audits registered C++ engine doctests
+  alongside Rust tests. The latest source audit reports 562 cases across 127
+  Zig-registered engine sources, including the file-open resource-exhaustion,
+  scheduler shutdown, and HTTP transport modules, plus 9 cases in the
+  conditionally registered CMake `direct_code_memory_test.cpp` target (run by
+  the Linux x86_64 test step). `cfg_safepoints_test.cpp` is the only engine
+  doctest source outside the active test build.
+- The checker rejects a direct Doctest main and custom mains that bypass the
+  shared module runner. `python3 scripts/quality/check_cpp_doctest_isolation.py`
+  passed on the current worktree. This checks source registration and runner
+  wiring; it does not claim every C++ test in the repository is active.
+
+### C++ HTTP transport doctest isolation
+
+- Registered `http_transport_test.cpp` as the focused `test-doctest-http-transport`
+  target and connected it to the shared isolated module runner. The suite's 16
+  cases now execute in 16 separate child processes with per-module scratch and
+  environment state.
+- The first execution exposed stale test expectations: HEAD file responses are
+  specified to retain one-shot files because no body is sent, and response
+  drain cases were using 8 MiB headers. The fixture now checks file retention
+  and uses a 1 KiB header; the separate slow-reader case continues to cover an
+  8 MiB response body. No production transport change was warranted by these
+  results.
+- Native ARM64 correctness run passed 16/16 cases and 4,302/4,302 assertions.
+  The source audit passes with the transport file active. This does not add a
+  canonical GA score or performance result. Full outputs and source snapshots
+  are in
+  `evidence/runtime-backend-validation/cpp-http-transport-isolation-arm64-20261125-r3/`.
+- The guarded build completed the tests, then reported the target cache at
+  6.05 GiB and removed that completed identity for exceeding the 6 GiB hard
+  limit. Evidence was already archived; no cache cleanup was run manually.
+
+### C++ component-job scheduler shutdown and reservations
+
+- The isolated async scheduler regression exposed a destructor failure when a
+  `Reservation` outlived its scheduler. `shutdown()` attempted to cancel the
+  still-`Reserved` slot, but cancellation is defined only for published jobs.
+  The destructor then called `std::terminate()` after all test assertions had
+  passed.
+- `shutdown()` now releases uncommitted reservations at the scheduler owner
+  boundary. Releasing advances the slot generation, so a later reservation
+  destructor safely observes a stale slot and does nothing. The same module
+  also asserts that premature `finish()` leaves the Task Pending and that
+  explicit shutdown succeeds for both scheduler instances.
+- The guarded native ARM64 `test-component-scheduler-async` build passed all
+  nine cases, each in its own process. Its independent host-linker prerequisite
+  module also passed. This is scheduler lifecycle correctness evidence only;
+  it adds no performance result or GA optimization score.
+- Full command output, exact source snapshots, cache accounting, and checksums
+  are archived in
+  `evidence/runtime-backend-validation/cpp-component-job-async-arm64-20261125-r6/`.
+
+### C++ isolated-module environment ownership
+
+- Root cause: the C++ runner forked each test module and isolated its working,
+  temporary, HOME, XDG, and registered output paths, but left every other
+  parent environment variable visible to the child. A shell setting could
+  therefore change a module's behavior or leak configuration between test
+  invocations.
+- The child now removes inherited environment entries before restoring the
+  runner-owned paths, dynamic-loader search paths, and explicitly declared
+  read-only test inputs (`VJ_ARTIFACT_ROOT`, `VJ_VJ_BINARY`, and the Blog API
+  fixture inputs). Existing profile and trace outputs continue to be remapped
+  under module- and run-specific directories. The clearing implementation uses
+  `environ`/`unsetenv`, supported by the native Darwin target.
+- The isolated runner contract module passed 1/1 case and 4/4 assertions on
+  native ARM64 macOS. It proves an arbitrary parent sentinel is absent, a
+  declared fixture input survives, HOME/XDG/TMP remain under the module
+  scratch root, and output paths are namespaced to the module. The active C++
+  source audit passed for 563 cases across 128 Zig-registered engine sources;
+  nine cases in one Linux-only CMake source are conditionally registered, and
+  `cfg_safepoints_test.cpp` remains outside the active build.
+- The stable ARM64 Zig cache grew from 63,660 KiB to 68,748 KiB, below the
+  declared 65,536 KiB acquisition limit. No performance measurement or
+  canonical GA score is recorded. Exact source snapshots, hashes, complete
+  logs, exit codes, and cache receipts are in
+  `evidence/runtime-backend-validation/cpp-isolated-module-environment-arm64-20261125-r2/`.
+
+### Rust Cranelift closure-valued function captures
+
+- The native closure analysis excluded function-typed value captures, and the
+  native closure ABI assumed one tag for every value of a function type. That
+  lost valid callable targets and rejected closures that captured either
+  another closure or a named function. The checked backend now derives the
+  capture representation from known targets, supports the direct-function-ID
+  and owner-scoped closure-handle representations, and validates captured
+  closure signatures at the runtime boundary. Unknown or mixed representation
+  targets still fail preflight before effects.
+- Four independently executed ARM64 modules passed 1/1 each: closure-valued
+  capture, named-function capture, existing capturing-closure field dispatch,
+  and existing direct-function field dispatch. Each compares interpreter and
+  Cranelift results on the same checked source path. This closes only these
+  function-capture cases; it does not establish all indirect-call, async
+  closure, or service behavior.
+- Cargo was not invoked because the existing ARM64 Cranelift target is 4.2 GiB,
+  above the active storage budget. The focused `rustc --test` harness linked
+  existing target-matched artifacts and wrote about 55.7 MB of temporary
+  compiler output per module; the Cargo target caches were unchanged. The
+  immutable source snapshot disables only shutdown-signal registration because
+  the cached Tokio artifact lacks that feature; these tests do not exercise
+  signal handling. Per-module commands, outputs, cache records, and source
+  snapshot hashes are in
+  `evidence/runtime-backend-validation/native-closure-function-capture-arm64-20261125-r1/`.
+- The defect belongs to the Rust Cranelift owner; no C++ change was indicated.
+  The C++ environment store uses its own owner-bound `FUNCTION_ID` namespace
+  and validates closure signatures; Rust's native value store uses its own
+  owner-bound heap handles and validates the same checked signature at its
+  typed boundary. These backend-local values are not transferred between
+  runtimes, so their internal tags are not a shared ABI contract. This records
+  no GA point and no performance result.
+
+#### Follow-up: nested closure reachability at native safepoints
+
+- A separate isolated ARM64 regression builds an inner closure capturing an
+  integer and an outer closure capturing that callable. It roots only the outer
+  closure through the native safepoint map, runs the runtime graph collector,
+  invokes the outer closure and checks the result `42`, then removes the root
+  and confirms both closures are reclaimed. An unrelated closure is reclaimed
+  during the first collection, proving the test also catches leaks.
+- The exact-filtered direct `rustc --test` module passed 1/1. Temporary output
+  peaked at 101,133,808 bytes; Cargo target caches were unchanged. Cargo was not
+  invoked because the target exceeds the active storage budget. The test uses
+  the same immutable snapshot exception recorded above for shutdown-signal
+  registration; signal handling is outside this test.
+- Its per-module command, result, cache receipts, and source manifest are in
+  `evidence/runtime-backend-validation/native-nested-closure-roots-arm64-20261125-r1/`.
+  This validates one transitive closure-root path only; it adds no GA point,
+  cross-language ABI claim, or performance result.
+
+### Rust Cranelift shared-cell capture rejection boundary
+
+- The interpreter accepts closures that capture mutable locals by shared cell.
+  The Rust Cranelift prototype does not yet implement that capture mode and
+  must reject it before entry effects. Its `MakeClosure` preflight previously
+  reported the same generic message as a target/signature mismatch, hiding the
+  actual unsupported boundary.
+- Native preflight now reports `native closure creation does not support
+  shared-cell captures` at the closure-creation source span. Other failures
+  retain distinct diagnostics for an unresolved static target and a mismatched
+  capture layout or function signature.
+- One isolated ARM64 module passed 1/1. The source fixture creates a
+  test-owned filesystem marker before constructing a closure over a mutable
+  integer. The interpreter creates the marker and returns `1`; Cranelift
+  rejects the shared-cell capture and the marker remains absent. Its exact
+  test runner also verifies that exactly the requested test ran, preventing an
+  empty exact-filter selection from being recorded as success.
+- The C++ component owner already admits shared-cell captures; its separate
+  environment-store suite covers cells, snapshots, tracing, and allocation
+  failure. Those tests are not a same-CFG cross-runtime differential, so this
+  Rust-only diagnostic repair makes no C++ change and does not claim parity.
+  Implementing shared-cell execution in Rust Cranelift remains open. Evidence,
+  command, target identity, source snapshot, and cache receipts are in
+  `evidence/runtime-backend-validation/native-shared-cell-capture-rejection-arm64-20261125-r1/`.
+- This closes only the pre-effect rejection contract for this unsupported
+  capture mode; it adds no GA point, service-parity claim, or performance
+  result.
+
+#### Follow-up: synchronous shared-cell closure execution
+
+- The synchronous Cranelift closure path now represents each captured mutable
+  local with one lazily allocated managed `Cell`. Closures that capture the
+  same local carry the same cell handle; local loads and stores switch to that
+  cell after capture, while safepoint maps keep both the pre-capture value and
+  initialized cell alive on their respective paths. Runtime helpers validate
+  the cell handle and the declared capture type before reading or writing.
+- The isolated ARM64 differential `native_shared_cell_closure_mutations_match_the_interpreter`
+  passes 1/1 in its parent and child processes. The fixture aliases a closure,
+  mutates the captured integer through the alias, reads it through the outer
+  binding, and checks the result `6` against the interpreter on the same
+  checked CFG.
+- Async shared-cell captures remain an explicit native preflight rejection;
+  their task activation and suspension ownership are not implemented by this
+  change. No C++ change was needed for this Rust-owned defect, and this result
+  establishes neither all closure semantics nor service parity, a GA point, or
+  performance. The exact command, outputs, source snapshot and hashes, and
+  target-cache receipts are in
+  `evidence/runtime-backend-validation/native-shared-cell-closure-mutation-arm64-20261125-r1/`.
+
+#### Follow-up: async continuation preserves shared-cell closures
+
+- Root cause: async suspension preserved live local payloads, but Cranelift's
+  mutable-closure state is represented by separate `shared_cell_handles` and
+  `shared_cell_initialized` variables. Neither state was part of the
+  continuation layout, so an async function could resume with a live closure
+  but a lost outer binding-to-cell association. The cell handle also lacked a
+  continuation-frame root while the task was suspended.
+- The continuation layout now allocates a dedicated spill for each live
+  shared-cell local. Suspension writes the cell handle with a GC-visible heap
+  tag, or a null tag when the cell has not yet been allocated; resume restores
+  both the handle and initialized state. The ordinary local spill clears its
+  payload after cell initialization so it cannot retain a stale pre-mutation
+  value. The separate async-closure capture mode remains rejected during
+  preflight because async closure task ownership is not implemented; this
+  change supports mutable closures created within an async function.
+- The isolated ARM64 differential
+  `native_async_continuation_preserves_shared_cell_closure_state` passes 1/1 in
+  the parent and child processes. It mutates a captured integer before
+  suspension, awaits a host task, then reads the outer binding after resume;
+  the closure is dead at the suspension point, so the frame spill itself must
+  preserve the binding-to-cell association. The final value (`11`) matches the
+  interpreter on the same checked CFG. The matching Cranelift target cache was
+  4,383,304 KiB both before and after acquisition.
+- Evidence, immutable source manifest, command, logs, binary identity, and
+  storage receipts are in
+  `evidence/runtime-backend-validation/native-shared-cell-async-continuation-arm64-20261125-r1/`.
+  This closes only the tested async shared-cell continuation path; it does not
+  establish complete closure semantics, service parity, a GA point, or
+  performance.
+
+### C++/Rust multipart quoted-pair and escaped obs-text contract
+
+- C++ parses the raw `Content-Disposition` parameter bytes, consumes quoted-pairs, then replacement-decodes the resulting field name and path-stripped filename. Rust now follows that order.
+- Three isolated ARM64 Rust modules passed 3/3, covering direct parameter parsing, the complete multipart parser entrypoint, and escaped raw `0xFF` replacement. The dedicated C++ production decoder case passed 1/1 with 5/5 assertions on the same raw-octet contract.
+- Both owners returned U+FFFD in the name and filename while preserving file payload bytes. No C++ production change was needed. This closes only the tested quoted-pair/obs-text behavior, not complete multipart parity, a GA score, or performance.
+- Rust evidence: `evidence/runtime-backend-validation/rust-multipart-quoted-pair-arm64-20261125-r1/`. C++ evidence: `evidence/runtime-backend-validation/cpp-multipart-quoted-pair-arm64-20261125-r1/`.
+
+### Rust multipart quoted-pair parsing
+
+- Root cause: Rust `Content-Disposition` parsing relied on `mime::Mime::params()`, whose quoted-string parsing did not consume escaped quotes as RFC 9110 quoted-pairs. Rust also replacement-decoded the complete header before parsing; an escaped raw `obs-text` byte expanded to multiple UTF-8 bytes, breaking quoted-pair consumption. These differences could reject valid multipart metadata that the C++ MIME parser accepts.
+- Rust now parses this header's token and quoted-string parameters from raw field bytes, decodes quoted-pairs, and applies UTF-8 replacement to the resulting `name` and path-stripped `filename`. It rejects malformed syntax and duplicate names and retains the existing `filename*` rejection. C++ already parses quoted-pairs before decoding the field values, so no C++ production change was needed.
+- Three isolated ARM64 correctness modules passed 3/3: direct parser, full multipart `parse()` entrypoint, and escaped raw `obs-text` byte. They cover escaped quotes and backslashes as well as replacement decoding after byte-level parameter parsing. The acquisition plan and result, including source and test-binary identities, are in `evidence/runtime-backend-validation/rust-multipart-quoted-pair-arm64-20261125-r1/`.
+- This closes only the quoted-pair behavior covered by that module; it does not establish complete multipart parity, a GA point, or performance.
