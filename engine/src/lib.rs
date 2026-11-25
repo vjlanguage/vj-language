@@ -63,3 +63,29 @@ mod isolated_test_process;
 mod multipart_boundary_test;
 #[cfg(test)]
 mod multipart_charset_test;
+#[cfg(all(test, feature = "solution-native-baseline"))]
+mod native_float_closure_test;
+#[cfg(all(test, feature = "solution-native-baseline"))]
+mod native_task_array_test;
+#[cfg(all(test, feature = "solution-native-baseline"))]
+mod native_task_bytes_test;
+#[cfg(all(test, feature = "solution-native-baseline"))]
+mod native_task_float_test;
+#[cfg(all(test, feature = "solution-native-baseline"))]
+mod native_task_optional_int_test;
+#[cfg(all(test, feature = "solution-native-baseline"))]
+mod native_task_payload_enum_test;
+#[cfg(all(test, feature = "solution-native-baseline"))]
+mod native_task_unit_enum_array_test;
+#[cfg(all(test, feature = "solution-native-baseline"))]
+mod native_task_unit_enum_test;
+#[cfg(all(test, feature = "solution-native-baseline"))]
+mod native_task_void_test;
+#[cfg(all(test, feature = "solution-native-baseline"))]
+mod native_unit_enum_array_append_test;
+#[cfg(all(test, feature = "solution-native-baseline"))]
+mod native_unit_enum_closure_test;
+#[cfg(all(test, feature = "solution-native-baseline"))]
+mod native_unit_enum_payload_test;
+#[cfg(all(test, feature = "solution-native-baseline"))]
+mod native_unit_enum_struct_test;

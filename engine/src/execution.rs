@@ -654,6 +654,8 @@ struct TieredCallProfile {
 /// globals, heap roots, and parked frames in one object lets native code call
 /// runtime helpers without inventing a second scheduler or collector.
 pub(crate) struct ExecutionState<'program> {
+    #[cfg(feature = "solution-native-baseline")]
+    program: &'program TypedCfgProgram<'program>,
     functions: HashMap<DeclarationId, &'program TypedCfgFunction>,
     closures: HashMap<ClosureCodeId, &'program TypedCfgFunction>,
     heap: ManagedHeap<RuntimeHeapObject>,
@@ -736,6 +738,8 @@ impl<'program> ExecutionState<'program> {
             })
             .collect();
         Ok(Self {
+            #[cfg(feature = "solution-native-baseline")]
+            program,
             functions,
             closures,
             heap: ManagedHeap::new().map_err(heap_error)?,
@@ -1058,6 +1062,109 @@ impl<'program> ExecutionState<'program> {
     }
 
     #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn create_native_cell(
+        &mut self,
+        value: RuntimeValue,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        let cell = self
+            .heap
+            .allocate(RuntimeHeapObject::Cell(value))
+            .map_err(heap_error)?;
+        self.native_values
+            .insert(RuntimeValue::Cell(cell))
+            .map_err(|error| {
+                RuntimeError::global(match error {
+                    crate::native_values::NativeValueError::CapacityExceeded
+                    | crate::native_values::NativeValueError::SlotIdExhausted => {
+                        RuntimeErrorKind::HeapHandleExhausted
+                    }
+                    _ => RuntimeErrorKind::InvalidHeapHandle,
+                })
+            })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_cell_reference(
+        &self,
+        value: crate::native_abi::VjValue,
+        expected_type: TypeId,
+        types: &TypeStore,
+    ) -> Result<RuntimeValue, RuntimeError> {
+        let value = self.decode_native_heap_value(value)?;
+        let RuntimeValue::Cell(handle) = value else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
+        };
+        let RuntimeHeapObject::Cell(contents) = self.heap.get(handle).map_err(heap_error)? else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
+        };
+        if !runtime_value_matches_type(types, &self.tasks, contents, expected_type) {
+            return Err(RuntimeError::global(RuntimeErrorKind::ArgumentTypeMismatch));
+        }
+        Ok(RuntimeValue::Cell(handle))
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn encode_native_cell_reference(
+        &mut self,
+        value: RuntimeValue,
+        expected_type: TypeId,
+        types: &TypeStore,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        let RuntimeValue::Cell(handle) = value else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
+        };
+        let RuntimeHeapObject::Cell(contents) = self.heap.get(handle).map_err(heap_error)? else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
+        };
+        if !runtime_value_matches_type(types, &self.tasks, contents, expected_type) {
+            return Err(RuntimeError::global(RuntimeErrorKind::ArgumentTypeMismatch));
+        }
+        self.native_values
+            .insert(RuntimeValue::Cell(handle))
+            .map_err(|_| RuntimeError::global(RuntimeErrorKind::HeapHandleExhausted))
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn load_native_cell(
+        &self,
+        value: crate::native_abi::VjValue,
+        expected_type: TypeId,
+        types: &TypeStore,
+    ) -> Result<RuntimeValue, RuntimeError> {
+        let value = self.native_cell_reference(value, expected_type, types)?;
+        let RuntimeValue::Cell(handle) = value else {
+            unreachable!("native_cell_reference returns a cell")
+        };
+        let RuntimeHeapObject::Cell(contents) = self.heap.get(handle).map_err(heap_error)? else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
+        };
+        Ok(contents.clone())
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn store_native_cell(
+        &mut self,
+        cell: crate::native_abi::VjValue,
+        value: RuntimeValue,
+        expected_type: TypeId,
+        types: &TypeStore,
+    ) -> Result<(), RuntimeError> {
+        if !runtime_value_matches_type(types, &self.tasks, &value, expected_type) {
+            return Err(RuntimeError::global(RuntimeErrorKind::ArgumentTypeMismatch));
+        }
+        let cell = self.native_cell_reference(cell, expected_type, types)?;
+        let RuntimeValue::Cell(handle) = cell else {
+            unreachable!("native_cell_reference returns a cell")
+        };
+        let RuntimeHeapObject::Cell(contents) = self.heap.get_mut(handle).map_err(heap_error)?
+        else {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
+        };
+        *contents = value;
+        Ok(())
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
     pub(crate) fn encode_native_closure_reference(
         &mut self,
         closure: HeapId,
@@ -1072,6 +1179,24 @@ impl<'program> ExecutionState<'program> {
                     _ => RuntimeErrorKind::InvalidHeapHandle,
                 })
             })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_closure_matches_function_type(
+        &self,
+        closure: HeapId,
+        function_type: TypeId,
+    ) -> bool {
+        let Ok(RuntimeHeapObject::Closure { code, .. }) = self.heap.get(closure) else {
+            return false;
+        };
+        self.closure_function(code).is_some_and(|function| {
+            crate::native_baseline::native_closure_signature_matches(
+                self.program,
+                function_type,
+                function,
+            )
+        })
     }
 
     #[cfg(feature = "solution-native-baseline")]
@@ -1106,10 +1231,22 @@ impl<'program> ExecutionState<'program> {
         let Some(value) = captures.get(capture_index) else {
             return Err(RuntimeError::global(RuntimeErrorKind::InvalidControlFlow));
         };
-        if capture.mode != CaptureMode::Value
-            || capture.ty != capture_type
-            || !runtime_value_matches_type(types, &self.tasks, value, capture_type)
-        {
+        let matches = capture.ty == capture_type
+            && match capture.mode {
+                CaptureMode::Value => {
+                    runtime_value_matches_type(types, &self.tasks, value, capture_type)
+                }
+                CaptureMode::SharedCell => match value {
+                    RuntimeValue::Cell(handle) => match self.heap.get(*handle) {
+                        Ok(RuntimeHeapObject::Cell(contents)) => {
+                            runtime_value_matches_type(types, &self.tasks, contents, capture_type)
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                },
+            };
+        if !matches {
             return Err(RuntimeError::global(RuntimeErrorKind::ArgumentTypeMismatch));
         }
         Ok(value.clone())
@@ -1700,6 +1837,8 @@ impl<'program> ExecutionState<'program> {
     /// waiting on it runnable under this owner. The execution backend reports
     /// the outcome; it does not manipulate waiter state directly.
     fn settle_task(&mut self, task: TaskId, outcome: Result<RuntimeValue, RuntimeError>) {
+        #[cfg(feature = "solution-native-baseline")]
+        let native_result_type = self.tasks.get(task).map(|record| record.result_type);
         let waiters = {
             let Some(record) = self.tasks.get_mut(task) else {
                 return;
@@ -1722,27 +1861,28 @@ impl<'program> ExecutionState<'program> {
             std::mem::take(&mut record.waiters)
         };
         #[cfg(feature = "solution-native-baseline")]
-        let native_resume_optional_int = waiters.iter().find_map(|waiter| {
-            self.tasks
-                .get(*waiter)
-                .and_then(|record| match &record.continuation {
-                    Some(TaskContinuation::Native { activation, .. }) => {
-                        Some(activation.resume_optional_int())
-                    }
-                    _ => None,
-                })
+        let native_waiter_exists = waiters.iter().any(|waiter| {
+            self.tasks.get(*waiter).is_some_and(|record| {
+                matches!(&record.state, RuntimeTaskState::Waiting)
+                    && record.waiting_on == Some(task)
+                    && matches!(&record.continuation, Some(TaskContinuation::Native { .. }))
+            })
         });
         #[cfg(feature = "solution-native-baseline")]
-        let native_outcome = native_resume_optional_int.map(|optional_int| match &outcome {
-            Ok(value) => self.sweep_native_values_if_due().and_then(|()| {
-                crate::native_baseline::encode_native_resume_value(
-                    self,
-                    value.clone(),
-                    optional_int,
-                )
-            }),
-            Err(error) => Err(error.clone()),
-        });
+        let native_outcome =
+            native_result_type
+                .filter(|_| native_waiter_exists)
+                .map(|result_type| match &outcome {
+                    Ok(value) => self.sweep_native_values_if_due().and_then(|()| {
+                        crate::native_baseline::encode_native_resume_value(
+                            self,
+                            value.clone(),
+                            result_type,
+                            self.program,
+                        )
+                    }),
+                    Err(error) => Err(error.clone()),
+                });
         for waiter in waiters {
             let Some(record) = self.tasks.get_mut(waiter) else {
                 continue;
@@ -2114,6 +2254,14 @@ mod dense_value_slot_tests {
 
     #[test]
     fn dense_slots_address_values_by_id_and_clear_dead_slots() {
+        crate::isolate_test!(
+            dense_slots_address_values_by_id_and_clear_dead_slots,
+            __isolated_body_dense_slots_address_values_by_id_and_clear_dead_slots
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_dense_slots_address_values_by_id_and_clear_dead_slots() {
         let mut slots = DenseValueSlots::with_len(3);
         assert!(slots.get(&CfgValueId(1)).is_none());
         assert!(slots.insert(CfgValueId(1), RuntimeValue::Integer(17)));
@@ -3088,14 +3236,16 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     native_arguments.push(crate::native_baseline::encode_native_resume_value(
                         &mut self.state,
                         value.clone(),
-                        crate::native_baseline::is_native_optional_int(self.program, parameter.ty),
+                        parameter.ty,
+                        self.program,
                     )?);
                 }
                 for (value, capture) in captures.iter().zip(&function.captures) {
                     native_arguments.push(crate::native_baseline::encode_native_resume_value(
                         &mut self.state,
                         value.clone(),
-                        crate::native_baseline::is_native_optional_int(self.program, capture.ty),
+                        capture.ty,
+                        self.program,
                     )?);
                 }
                 for value in &mut native_arguments {
@@ -3985,12 +4135,6 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     dependency,
                     result_type: awaited_result_type,
                 }) => {
-                    activation.set_resume_optional_int(
-                        crate::native_baseline::is_native_optional_int(
-                            self.program,
-                            awaited_result_type,
-                        ),
-                    );
                     if self.would_create_wait_cycle(task, dependency) {
                         self.state.settle_task(
                             task,
@@ -4027,10 +4171,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                                 crate::native_baseline::encode_native_resume_value(
                                     &mut self.state,
                                     value,
-                                    crate::native_baseline::is_native_optional_int(
-                                        self.program,
-                                        awaited_result_type,
-                                    ),
+                                    awaited_result_type,
+                                    self.program,
                                 )
                             });
                             let root_scope = self.state.end_native_safepoint();
@@ -6207,6 +6349,14 @@ mod tests {
 
     #[test]
     fn http_route_index_value_is_bound_to_its_task_arena() {
+        crate::isolate_test!(
+            http_route_index_value_is_bound_to_its_task_arena,
+            __isolated_body_http_route_index_value_is_bound_to_its_task_arena
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_http_route_index_value_is_bound_to_its_task_arena() {
         let owner = TaskArena::new().unwrap();
         let foreign = TaskArena::new().unwrap();
         let index = HttpRouteIndexValue::new(
@@ -6224,6 +6374,14 @@ mod tests {
 
     #[test]
     fn host_struct_construction_checks_layout_and_canonicalizes_field_order() {
+        crate::isolate_test!(
+            host_struct_construction_checks_layout_and_canonicalizes_field_order,
+            __isolated_body_host_struct_construction_checks_layout_and_canonicalizes_field_order
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_host_struct_construction_checks_layout_and_canonicalizes_field_order() {
         let mut types = TypeStore::new().unwrap();
         let int = types.intern(TypeKind::Builtin(BuiltinType::Int)).unwrap();
         let string = types
@@ -6330,6 +6488,14 @@ mod tests {
 
     #[test]
     fn host_events_are_sendable_without_runtime_values() {
+        crate::isolate_test!(
+            host_events_are_sendable_without_runtime_values,
+            __isolated_body_host_events_are_sendable_without_runtime_values
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_host_events_are_sendable_without_runtime_values() {
         fn assert_send<T: Send>() {}
         assert_send::<HostEvent>();
         assert_send::<HostEventPoll>();
@@ -6374,6 +6540,14 @@ mod tests {
 
     #[test]
     fn executes_checked_module_initialization_calls_branches_and_integer_rules() {
+        crate::isolate_test!(
+            executes_checked_module_initialization_calls_branches_and_integer_rules,
+            __isolated_body_executes_checked_module_initialization_calls_branches_and_integer_rules
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_executes_checked_module_initialization_calls_branches_and_integer_rules() {
         let tree = TempTree::new();
         let session = tree.checked(
             "const seed: int = 40;\nvar answer: int = seed + 2;\nfunc add(left: int, right: int) -> int { return left + right; }\nfunc choose(flag: bool) -> int { if (flag) { return add(answer, 0); } else { return 0; } }\nfunc main() -> int { return choose(true); }\nfunc wrapping() -> int { return 9223372036854775807 + 1; }\n",
@@ -6415,6 +6589,14 @@ mod tests {
 
     #[test]
     fn constructs_nominal_structs_and_reads_fields_by_declaration_identity() {
+        crate::isolate_test!(
+            constructs_nominal_structs_and_reads_fields_by_declaration_identity,
+            __isolated_body_constructs_nominal_structs_and_reads_fields_by_declaration_identity
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_constructs_nominal_structs_and_reads_fields_by_declaration_identity() {
         let tree = TempTree::new();
         let session = tree.checked(
             "struct Pair { left: int, right: int }\nfunc main() -> int { let pair: Pair = Pair { right: 20, left: 22 }; return pair.left + pair.right; }\n",
@@ -6433,6 +6615,14 @@ mod tests {
 
     #[test]
     fn generic_struct_fields_use_the_expected_instantiation_types() {
+        crate::isolate_test!(
+            generic_struct_fields_use_the_expected_instantiation_types,
+            __isolated_body_generic_struct_fields_use_the_expected_instantiation_types
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_generic_struct_fields_use_the_expected_instantiation_types() {
         let tree = TempTree::new();
         let session = tree.checked(
             "struct Box<T> { value: T }\nfunc readInteger(boxed: Box<int>) -> int { return boxed.value; }\nfunc useString(boxed: Box<string>) -> int { return 0; }\nfunc main() -> int { let boxed: Box<int> = Box { value: 42 }; return readInteger(boxed); }\n",
@@ -6477,6 +6667,12 @@ mod tests {
 
     #[test]
     fn synchronous_calls_use_the_activation_stack_and_preserve_return_destinations() {
+        crate::isolate_test!(synchronous_calls_use_the_activation_stack_and_preserve_return_destinations, __isolated_body_synchronous_calls_use_the_activation_stack_and_preserve_return_destinations);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_synchronous_calls_use_the_activation_stack_and_preserve_return_destinations()
+    {
         let tree = TempTree::new();
         let session = tree.checked(
             "func descend(n: int) -> int { if (n == 0) { return 0; } return descend(n - 1) + 1; }\nfunc main() -> int { return descend(500); }\nfunc safe() -> int { return 1; }\n",
@@ -6535,6 +6731,14 @@ mod tests {
 
     #[test]
     fn synchronous_caller_frame_survives_hot_async_call() {
+        crate::isolate_test!(
+            synchronous_caller_frame_survives_hot_async_call,
+            __isolated_body_synchronous_caller_frame_survives_hot_async_call
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_synchronous_caller_frame_survives_hot_async_call() {
         let tree = TempTree::new();
         let session = tree.checked(
             "async func touch(value: int) -> int { return value + 1; }\nfunc main() -> int { let saved: int = 17; let task: Task<int> = touch(saved); return saved; }\n",
@@ -6561,6 +6765,14 @@ mod tests {
 
     #[test]
     fn nested_hot_async_calls_use_the_iterative_dispatcher() {
+        crate::isolate_test!(
+            nested_hot_async_calls_use_the_iterative_dispatcher,
+            __isolated_body_nested_hot_async_calls_use_the_iterative_dispatcher
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_nested_hot_async_calls_use_the_iterative_dispatcher() {
         let tree = TempTree::new();
         let session = tree.checked(
             "async func child(task: Task<int>) -> int { return await task; }\nasync func parent(task: Task<int>) -> int { return await child(task); }\n",
@@ -6612,6 +6824,14 @@ mod tests {
 
     #[test]
     fn non_tail_await_keeps_the_child_task_and_parent_continuation() {
+        crate::isolate_test!(
+            non_tail_await_keeps_the_child_task_and_parent_continuation,
+            __isolated_body_non_tail_await_keeps_the_child_task_and_parent_continuation
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_non_tail_await_keeps_the_child_task_and_parent_continuation() {
         let tree = TempTree::new();
         let session = tree.checked(
             "async func child(task: Task<int>) -> int { return await task; }\nasync func parent(task: Task<int>) -> int { let value: int = await child(task); return value + 1; }\n",
@@ -6660,6 +6880,14 @@ mod tests {
 
     #[test]
     fn executes_arrays_templates_and_preserves_function_errors() {
+        crate::isolate_test!(
+            executes_arrays_templates_and_preserves_function_errors,
+            __isolated_body_executes_arrays_templates_and_preserves_function_errors
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_executes_arrays_templates_and_preserves_function_errors() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func first(values: [int]) -> int { return values[1]; }\nfunc greet(name: string) -> string { return `hello ${name}`; }\nfunc divide(left: int, right: int) -> int { return left / right; }\n",
@@ -6710,6 +6938,13 @@ mod tests {
     #[cfg(feature = "solution-tiered-jit")]
     #[test]
     fn tiered_backend_compiles_repeated_pure_integer_calls_after_interpreting_them() {
+        crate::isolate_test!(tiered_backend_compiles_repeated_pure_integer_calls_after_interpreting_them, __isolated_body_tiered_backend_compiles_repeated_pure_integer_calls_after_interpreting_them);
+    }
+
+    #[cfg(feature = "solution-tiered-jit")]
+    #[allow(dead_code)]
+    fn __isolated_body_tiered_backend_compiles_repeated_pure_integer_calls_after_interpreting_them()
+    {
         let tree = TempTree::new();
         let session = tree.checked(
             "func bump(value: int) -> int { return value + 1; } func main() -> int { let mut index: int = 0; let mut total: int = 0; while (index < 40) { total = total + bump(41); index = index + 1; } return total; }\n",
@@ -6732,6 +6967,13 @@ mod tests {
     #[test]
     fn tiered_native_code_is_guarded_by_profiled_arguments_and_preserves_wrapping_integer_semantics()
      {
+        crate::isolate_test!(tiered_native_code_is_guarded_by_profiled_arguments_and_preserves_wrapping_integer_semantics, __isolated_body_tiered_native_code_is_guarded_by_profiled_arguments_and_preserves_wrapping_integer_semantics);
+    }
+
+    #[cfg(feature = "solution-tiered-jit")]
+    #[allow(dead_code)]
+    fn __isolated_body_tiered_native_code_is_guarded_by_profiled_arguments_and_preserves_wrapping_integer_semantics()
+     {
         let tree = TempTree::new();
         let session = tree.checked(
             "func add(left: int, right: int) -> int { return left + right; } func main() -> int { let mut index: int = 0; let mut total: int = 0; while (index < 20) { total = total + add(41, 1); index = index + 1; } return add(9223372036854775807, 1); }\n",
@@ -6752,6 +6994,14 @@ mod tests {
 
     #[test]
     fn array_for_in_preserves_order_break_continue_and_empty_exit() {
+        crate::isolate_test!(
+            array_for_in_preserves_order_break_continue_and_empty_exit,
+            __isolated_body_array_for_in_preserves_order_break_continue_and_empty_exit
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_array_for_in_preserves_order_break_continue_and_empty_exit() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func sum(values: [int]) -> int { let mut total: int = 0; for value in values { if (value == 2) { continue; } if (value == 5) { break; } total = total + value; } return total; } func first(values: [[int]]) -> int { let mut total: int = 0; for group in values { for value in group { total = total + value; break; } } return total; } func main() -> int { return sum([1, 2, 3, 5, 9]) + first([[1, 2], [3]]); }\n",
@@ -6769,6 +7019,14 @@ mod tests {
 
     #[test]
     fn array_for_in_keeps_iteration_state_across_awaits() {
+        crate::isolate_test!(
+            array_for_in_keeps_iteration_state_across_awaits,
+            __isolated_body_array_for_in_keeps_iteration_state_across_awaits
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_array_for_in_keeps_iteration_state_across_awaits() {
         let tree = TempTree::new();
         let session = tree.checked(
             "async func sum(values: [Task<int>]) -> int { let mut total: int = 0; for pending in values { total = total + await pending; } return total; }\n",
@@ -6809,6 +7067,14 @@ mod tests {
 
     #[test]
     fn pending_await_resumes_the_async_task() {
+        crate::isolate_test!(
+            pending_await_resumes_the_async_task,
+            __isolated_body_pending_await_resumes_the_async_task
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_pending_await_resumes_the_async_task() {
         let tree = TempTree::new();
         let session = tree.checked(
             "async func waitFor(task: Task<int>) -> int { return await task; }\nasync func immediate(value: int) -> int { return value + 1; }\n",
@@ -6870,6 +7136,14 @@ mod tests {
 
     #[test]
     fn completion_wakes_tasks_waiting_on_other_vj_tasks() {
+        crate::isolate_test!(
+            completion_wakes_tasks_waiting_on_other_vj_tasks,
+            __isolated_body_completion_wakes_tasks_waiting_on_other_vj_tasks
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_completion_wakes_tasks_waiting_on_other_vj_tasks() {
         let tree = TempTree::new();
         let session = tree.checked(
             "async func relay(task: Task<int>) -> int { return await task; }\nasync func plusOne(task: Task<int>) -> int { return (await task) + 1; }\n",
@@ -6910,6 +7184,14 @@ mod tests {
 
     #[test]
     fn safepoint_collection_reclaims_only_unreachable_terminal_tasks() {
+        crate::isolate_test!(
+            safepoint_collection_reclaims_only_unreachable_terminal_tasks,
+            __isolated_body_safepoint_collection_reclaims_only_unreachable_terminal_tasks
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_safepoint_collection_reclaims_only_unreachable_terminal_tasks() {
         let tree = TempTree::new();
         let session =
             tree.checked("async func waitFor(task: Task<int>) -> int { return await task; }\n");
@@ -7033,6 +7315,14 @@ mod tests {
 
     #[test]
     fn task_allocation_pressure_collects_at_a_runtime_safepoint() {
+        crate::isolate_test!(
+            task_allocation_pressure_collects_at_a_runtime_safepoint,
+            __isolated_body_task_allocation_pressure_collects_at_a_runtime_safepoint
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_task_allocation_pressure_collects_at_a_runtime_safepoint() {
         let tree = TempTree::new();
         let session = tree.checked("func main() -> int { return 0; }\n");
         let checked = CheckedProgram::check(&session, &PreludeSymbols::default()).unwrap();
@@ -7078,6 +7368,11 @@ mod tests {
 
     #[test]
     fn runtime_root_visitor_covers_active_frames_globals_and_task_continuations() {
+        crate::isolate_test!(runtime_root_visitor_covers_active_frames_globals_and_task_continuations, __isolated_body_runtime_root_visitor_covers_active_frames_globals_and_task_continuations);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_runtime_root_visitor_covers_active_frames_globals_and_task_continuations() {
         let tree = TempTree::new();
         let session =
             tree.checked("async func waitFor(task: Task<int>) -> int { return await task; }\n");
@@ -7197,6 +7492,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_async_entry_result_is_settled_by_the_shared_task_owner() {
+        crate::isolate_test!(
+            native_async_entry_result_is_settled_by_the_shared_task_owner,
+            __isolated_body_native_async_entry_result_is_settled_by_the_shared_task_owner
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_async_entry_result_is_settled_by_the_shared_task_owner() {
         let tree = TempTree::new();
         let session = tree.checked("async func main() -> int { return 42; }\n");
         let checked = CheckedProgram::check(&session, &PreludeSymbols::default()).unwrap();
@@ -7231,6 +7535,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_task_continuation_is_root_safe_and_receives_dependency_outcome() {
+        crate::isolate_test!(
+            native_task_continuation_is_root_safe_and_receives_dependency_outcome,
+            __isolated_body_native_task_continuation_is_root_safe_and_receives_dependency_outcome
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_task_continuation_is_root_safe_and_receives_dependency_outcome() {
         use crate::native_abi::VjValue;
 
         let tree = TempTree::new();
@@ -7288,6 +7601,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn suspended_native_value_handles_keep_nested_closure_cells_alive() {
+        crate::isolate_test!(
+            suspended_native_value_handles_keep_nested_closure_cells_alive,
+            __isolated_body_suspended_native_value_handles_keep_nested_closure_cells_alive
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_suspended_native_value_handles_keep_nested_closure_cells_alive() {
         use crate::native_abi::VjValue;
         use crate::typed_hir::ClosureCodeId;
 
@@ -7364,6 +7686,12 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn active_native_helper_roots_keep_dynamic_values_alive_until_helper_returns() {
+        crate::isolate_test!(active_native_helper_roots_keep_dynamic_values_alive_until_helper_returns, __isolated_body_active_native_helper_roots_keep_dynamic_values_alive_until_helper_returns);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_active_native_helper_roots_keep_dynamic_values_alive_until_helper_returns() {
         use crate::typed_hir::ClosureCodeId;
 
         let tree = TempTree::new();
@@ -7438,6 +7766,15 @@ mod tests {
     #[cfg(any(feature = "solution-native-baseline",))]
     #[test]
     fn native_task_handle_rejects_reused_slot_with_stale_generation() {
+        crate::isolate_test!(
+            native_task_handle_rejects_reused_slot_with_stale_generation,
+            __isolated_body_native_task_handle_rejects_reused_slot_with_stale_generation
+        );
+    }
+
+    #[cfg(any(feature = "solution-native-baseline",))]
+    #[allow(dead_code)]
+    fn __isolated_body_native_task_handle_rejects_reused_slot_with_stale_generation() {
         let tree = TempTree::new();
         let session =
             tree.checked("async func waitFor(task: Task<int>) -> int { return await task; }\n");
@@ -7468,6 +7805,15 @@ mod tests {
     #[cfg(any())]
     #[test]
     fn cpp_task_handle_in_active_engine_roots_keeps_task_alive() {
+        crate::isolate_test!(
+            cpp_task_handle_in_active_engine_roots_keeps_task_alive,
+            __isolated_body_cpp_task_handle_in_active_engine_roots_keeps_task_alive
+        );
+    }
+
+    #[cfg(any())]
+    #[allow(dead_code)]
+    fn __isolated_body_cpp_task_handle_in_active_engine_roots_keeps_task_alive() {
         let tree = TempTree::new();
         let session =
             tree.checked("async func waitFor(task: Task<int>) -> int { return await task; }\n");
@@ -7505,6 +7851,14 @@ mod tests {
 
     #[test]
     fn task_handles_cannot_alias_across_interpreters() {
+        crate::isolate_test!(
+            task_handles_cannot_alias_across_interpreters,
+            __isolated_body_task_handles_cannot_alias_across_interpreters
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_task_handles_cannot_alias_across_interpreters() {
         let tree = TempTree::new();
         let session =
             tree.checked("async func waitFor(task: Task<int>) -> int { return await task; }\n");
@@ -7556,6 +7910,11 @@ mod tests {
 
     #[test]
     fn cancellation_scopes_propagate_to_async_children_without_crossing_siblings() {
+        crate::isolate_test!(cancellation_scopes_propagate_to_async_children_without_crossing_siblings, __isolated_body_cancellation_scopes_propagate_to_async_children_without_crossing_siblings);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancellation_scopes_propagate_to_async_children_without_crossing_siblings() {
         let tree = TempTree::new();
         let session = tree.checked(
             "async func child(task: Task<int>) -> int { return await task; }\nasync func parent(task: Task<int>) -> int { return await child(task); }\n",
@@ -7650,6 +8009,14 @@ mod tests {
 
     #[test]
     fn cancelled_file_scope_does_not_delete_a_sibling_replacement() {
+        crate::isolate_test!(
+            cancelled_file_scope_does_not_delete_a_sibling_replacement,
+            __isolated_body_cancelled_file_scope_does_not_delete_a_sibling_replacement
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancelled_file_scope_does_not_delete_a_sibling_replacement() {
         let root = std::env::temp_dir().join(format!(
             "vj-filesystem-scope-replacement-{}-{}",
             std::process::id(),
@@ -7716,6 +8083,14 @@ mod tests {
 
     #[test]
     fn cancelled_file_scope_does_not_delete_a_path_alias_replacement() {
+        crate::isolate_test!(
+            cancelled_file_scope_does_not_delete_a_path_alias_replacement,
+            __isolated_body_cancelled_file_scope_does_not_delete_a_path_alias_replacement
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancelled_file_scope_does_not_delete_a_path_alias_replacement() {
         let root = std::env::temp_dir().join(format!(
             "vj-filesystem-scope-alias-replacement-{}-{}",
             std::process::id(),
@@ -7781,6 +8156,14 @@ mod tests {
 
     #[test]
     fn cancellation_is_observed_at_loop_backedges() {
+        crate::isolate_test!(
+            cancellation_is_observed_at_loop_backedges,
+            __isolated_body_cancellation_is_observed_at_loop_backedges
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancellation_is_observed_at_loop_backedges() {
         use std::time::Duration;
 
         let tree = TempTree::new();
@@ -7806,6 +8189,14 @@ mod tests {
 
     #[test]
     fn suspension_spills_live_ssa_values_across_the_await_edge() {
+        crate::isolate_test!(
+            suspension_spills_live_ssa_values_across_the_await_edge,
+            __isolated_body_suspension_spills_live_ssa_values_across_the_await_edge
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_suspension_spills_live_ssa_values_across_the_await_edge() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func add(left: int, right: int) -> int { return left + right; }\nasync func addAfter(task: Task<int>) -> int { return add(20, await task); }\n",
@@ -7837,6 +8228,14 @@ mod tests {
 
     #[test]
     fn host_tasks_inherit_cancellation_scope_and_cancel_before_settlement() {
+        crate::isolate_test!(
+            host_tasks_inherit_cancellation_scope_and_cancel_before_settlement,
+            __isolated_body_host_tasks_inherit_cancellation_scope_and_cancel_before_settlement
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_host_tasks_inherit_cancellation_scope_and_cancel_before_settlement() {
         use std::cell::RefCell;
         use std::rc::Rc;
 
@@ -7928,6 +8327,14 @@ mod tests {
 
     #[test]
     fn async_calls_run_hot_share_settled_results_and_ignore_duplicate_wakeups() {
+        crate::isolate_test!(
+            async_calls_run_hot_share_settled_results_and_ignore_duplicate_wakeups,
+            __isolated_body_async_calls_run_hot_share_settled_results_and_ignore_duplicate_wakeups
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_async_calls_run_hot_share_settled_results_and_ignore_duplicate_wakeups() {
         let tree = TempTree::new();
         let session = tree.checked(
             "async func sumTwice(task: Task<int>, prefix: int) -> int { let saved: int = prefix + 1; let first: int = await task; let second: int = await task; return first + second + saved; }\n",
@@ -7986,6 +8393,14 @@ mod tests {
 
     #[test]
     fn rejected_await_settles_async_task_with_the_same_failure() {
+        crate::isolate_test!(
+            rejected_await_settles_async_task_with_the_same_failure,
+            __isolated_body_rejected_await_settles_async_task_with_the_same_failure
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejected_await_settles_async_task_with_the_same_failure() {
         let tree = TempTree::new();
         let session =
             tree.checked("async func waitFor(task: Task<int>) -> int { return await task; }\n");
@@ -8015,6 +8430,14 @@ mod tests {
 
     #[test]
     fn synchronous_call_frames_reuse_empty_slot_storage() {
+        crate::isolate_test!(
+            synchronous_call_frames_reuse_empty_slot_storage,
+            __isolated_body_synchronous_call_frames_reuse_empty_slot_storage
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_synchronous_call_frames_reuse_empty_slot_storage() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func increment(value: int) -> int { return value + 1; }\nfunc main() -> int { return increment(increment(40)); }\n",
@@ -8046,6 +8469,14 @@ mod tests {
 
     #[test]
     fn suspended_execution_frame_resumes_with_live_local_state() {
+        crate::isolate_test!(
+            suspended_execution_frame_resumes_with_live_local_state,
+            __isolated_body_suspended_execution_frame_resumes_with_live_local_state
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_suspended_execution_frame_resumes_with_live_local_state() {
         let tree = TempTree::new();
         let session = tree.checked(
             "async func waitAfter(task: Task<int>, prefix: int) -> int { let saved: int = prefix + 1; let result: int = await task; return result + saved; }\n",
@@ -8100,6 +8531,14 @@ mod tests {
 
     #[test]
     fn constructs_payload_enums_with_the_checked_variant_arity() {
+        crate::isolate_test!(
+            constructs_payload_enums_with_the_checked_variant_arity,
+            __isolated_body_constructs_payload_enums_with_the_checked_variant_arity
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_constructs_payload_enums_with_the_checked_variant_arity() {
         let tree = TempTree::new();
         let session = tree.checked(
             "enum Answer { Number(int), Empty }\nfunc main() -> Answer { return Answer::Number(42); }\n",
@@ -8125,6 +8564,14 @@ mod tests {
 
     #[test]
     fn checks_numeric_literal_range_before_execution_and_accepts_minimum_int() {
+        crate::isolate_test!(
+            checks_numeric_literal_range_before_execution_and_accepts_minimum_int,
+            __isolated_body_checks_numeric_literal_range_before_execution_and_accepts_minimum_int
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_checks_numeric_literal_range_before_execution_and_accepts_minimum_int() {
         let tree = TempTree::new();
         let session = tree.checked("func main() -> int { return -9223372036854775808; }\n");
         let checked = CheckedProgram::check(&session, &PreludeSymbols::default()).unwrap();
@@ -8162,6 +8609,14 @@ mod tests {
 
     #[test]
     fn module_initialization_success_and_failure_are_never_replayed() {
+        crate::isolate_test!(
+            module_initialization_success_and_failure_are_never_replayed,
+            __isolated_body_module_initialization_success_and_failure_are_never_replayed
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_module_initialization_success_and_failure_are_never_replayed() {
         struct Counter {
             calls: usize,
             fail: bool,
@@ -8218,6 +8673,14 @@ mod tests {
 
     #[test]
     fn escaping_closure_keeps_lexical_bindings_and_shared_mutation_alive() {
+        crate::isolate_test!(
+            escaping_closure_keeps_lexical_bindings_and_shared_mutation_alive,
+            __isolated_body_escaping_closure_keeps_lexical_bindings_and_shared_mutation_alive
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_escaping_closure_keeps_lexical_bindings_and_shared_mutation_alive() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func make(root: int) -> (int) -> int { var total: int = 0; return (delta: int) => { total = total + delta + root; return total; }; }\nfunc main() -> int { let update: (int) -> int = make(10); update(1); return update(1); }\n",
@@ -8242,6 +8705,14 @@ mod tests {
 
     #[test]
     fn closure_allocation_safepoint_keeps_live_closure_and_capture_cell_rooted() {
+        crate::isolate_test!(
+            closure_allocation_safepoint_keeps_live_closure_and_capture_cell_rooted,
+            __isolated_body_closure_allocation_safepoint_keeps_live_closure_and_capture_cell_rooted
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_closure_allocation_safepoint_keeps_live_closure_and_capture_cell_rooted() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func main() -> int { var total: int = 0; let first: () -> int = () => { total = total + 1; return total; }; let second: () -> int = () => 0; return first(); }\n",
@@ -8261,6 +8732,14 @@ mod tests {
 
     #[test]
     fn closures_created_in_different_loop_iterations_keep_each_value() {
+        crate::isolate_test!(
+            closures_created_in_different_loop_iterations_keep_each_value,
+            __isolated_body_closures_created_in_different_loop_iterations_keep_each_value
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_closures_created_in_different_loop_iterations_keep_each_value() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func main() -> int { var first: () -> int = () => 0; var second: () -> int = () => 0; var index: int = 0; for item in [10, 20] { if (index == 0) { first = () => item; } else { second = () => item; } index = index + 1; } return first() + second(); }\n",
@@ -8280,6 +8759,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_closure_handles_preserve_checked_value_captures_under_collection() {
+        crate::isolate_test!(
+            native_closure_handles_preserve_checked_value_captures_under_collection,
+            __isolated_body_native_closure_handles_preserve_checked_value_captures_under_collection
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_closure_handles_preserve_checked_value_captures_under_collection() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func main() -> int { let base: int = 40; let handler: (int) -> int = (delta: int) => base + delta; return 42; }\n",
@@ -8335,8 +8823,114 @@ mod tests {
         assert_eq!(interpreter.collect_unreachable_runtime(), Ok((0, 1)));
     }
 
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_nested_closure_capture_remains_reachable_through_outer_root() {
+        crate::isolate_test!(
+            native_nested_closure_capture_remains_reachable_through_outer_root,
+            __isolated_body_native_nested_closure_capture_remains_reachable_through_outer_root
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_nested_closure_capture_remains_reachable_through_outer_root() {
+        let tree = TempTree::new();
+        let session = tree.checked(
+            "func main() -> int { let base: int = 1; let inner: func(int) -> int = (value: int) => base + value; let outer: func(int) -> int = (value: int) => inner(value); return 0; }\n",
+        );
+        let checked = CheckedProgram::check(&session, &PreludeSymbols::default()).unwrap();
+        let cfg = checked.lower_typed_cfg().unwrap();
+        let mut inner_code = None;
+        let mut outer_code = None;
+        for function in cfg.modules.iter().flat_map(|module| &module.closures) {
+            let Some(code) = function.closure_code else {
+                continue;
+            };
+            let Some(capture) = function.captures.first() else {
+                continue;
+            };
+            match cfg.types().get(capture.ty) {
+                Ok(TypeKind::Builtin(BuiltinType::Int)) => inner_code = Some(code),
+                Ok(TypeKind::Function { .. }) => outer_code = Some(code),
+                _ => {}
+            }
+        }
+        let inner_code = inner_code.expect("inner closure captures its integer environment");
+        let outer_code = outer_code.expect("outer closure captures the inner callable");
+        let mut host = NoHostFunctions;
+        let mut interpreter = Interpreter::new(&cfg, &mut host).unwrap();
+
+        let inner = interpreter
+            .state
+            .allocate_closure(
+                cfg.types(),
+                inner_code,
+                vec![RuntimeValue::Integer(1)],
+                inner_code.module,
+                inner_code.span,
+            )
+            .unwrap();
+        let RuntimeValue::Closure(inner_handle) = inner else {
+            panic!("inner closure allocation must return a closure value");
+        };
+        let outer = interpreter
+            .state
+            .allocate_closure(
+                cfg.types(),
+                outer_code,
+                vec![RuntimeValue::Closure(inner_handle)],
+                outer_code.module,
+                outer_code.span,
+            )
+            .unwrap();
+        let RuntimeValue::Closure(outer_handle) = outer else {
+            panic!("outer closure allocation must return a closure value");
+        };
+        let native_root = interpreter
+            .state
+            .native_values
+            .insert(outer.clone())
+            .unwrap();
+        let garbage = interpreter
+            .state
+            .allocate_closure(
+                cfg.types(),
+                inner_code,
+                vec![RuntimeValue::Integer(9)],
+                inner_code.module,
+                inner_code.span,
+            )
+            .unwrap();
+        let RuntimeValue::Closure(garbage_handle) = garbage else {
+            panic!("garbage closure allocation must return a closure value");
+        };
+
+        interpreter.state.begin_native_safepoint(vec![native_root]);
+        assert_eq!(interpreter.collect_unreachable_runtime(), Ok((0, 1)));
+        assert!(interpreter.state.heap.get(outer_handle).is_ok());
+        assert!(interpreter.state.heap.get(inner_handle).is_ok());
+        assert!(interpreter.state.heap.get(garbage_handle).is_err());
+        assert_eq!(
+            interpreter.invoke_closure_value(&outer, vec![RuntimeValue::Integer(41)]),
+            Ok(RuntimeValue::Integer(42))
+        );
+        interpreter.state.end_native_safepoint().unwrap();
+        assert_eq!(interpreter.collect_unreachable_runtime(), Ok((0, 2)));
+        assert!(interpreter.state.heap.get(outer_handle).is_err());
+        assert!(interpreter.state.heap.get(inner_handle).is_err());
+    }
+
     #[test]
     fn host_retained_closure_survives_collection_and_runs_on_its_owner() {
+        crate::isolate_test!(
+            host_retained_closure_survives_collection_and_runs_on_its_owner,
+            __isolated_body_host_retained_closure_survives_collection_and_runs_on_its_owner
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_host_retained_closure_survives_collection_and_runs_on_its_owner() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func main() -> (int) -> int { var total: int = 0; return (delta: int) => { total = total + delta; return total; }; }\n",
@@ -8389,6 +8983,14 @@ mod tests {
 
     #[test]
     fn host_callback_can_root_a_route_closure_during_registration() {
+        crate::isolate_test!(
+            host_callback_can_root_a_route_closure_during_registration,
+            __isolated_body_host_callback_can_root_a_route_closure_during_registration
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_host_callback_can_root_a_route_closure_during_registration() {
         use crate::types::{ExternalFunctionSignature, ExternalType};
 
         struct RouterHost {
@@ -8454,6 +9056,14 @@ mod tests {
 
     #[test]
     fn runtime_collector_preserves_and_reclaims_closure_cell_cycles() {
+        crate::isolate_test!(
+            runtime_collector_preserves_and_reclaims_closure_cell_cycles,
+            __isolated_body_runtime_collector_preserves_and_reclaims_closure_cell_cycles
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_runtime_collector_preserves_and_reclaims_closure_cell_cycles() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func make(root: int) -> (int) -> int { return (delta: int) => root + delta; }\n",

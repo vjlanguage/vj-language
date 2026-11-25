@@ -527,6 +527,14 @@ mod artifact_cache_policy_tests {
 
     #[test]
     fn explicit_run_cache_disable_takes_precedence_over_cache_paths() {
+        crate::isolate_test!(
+            explicit_run_cache_disable_takes_precedence_over_cache_paths,
+            __isolated_body_explicit_run_cache_disable_takes_precedence_over_cache_paths
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_explicit_run_cache_disable_takes_precedence_over_cache_paths() {
         let path = artifact_cache_override(
             Some(OsStr::new("0")),
             Some(OsStr::new("run-cache")),
@@ -538,6 +546,14 @@ mod artifact_cache_policy_tests {
 
     #[test]
     fn run_cache_directory_precedes_legacy_cache_directory() {
+        crate::isolate_test!(
+            run_cache_directory_precedes_legacy_cache_directory,
+            __isolated_body_run_cache_directory_precedes_legacy_cache_directory
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_run_cache_directory_precedes_legacy_cache_directory() {
         let path = artifact_cache_override(
             Some(OsStr::new("1")),
             Some(OsStr::new("run-cache")),
@@ -1368,6 +1384,14 @@ mod tests {
 
     #[test]
     fn startup_trace_budget_is_hard_and_auditable() {
+        crate::isolate_test!(
+            startup_trace_budget_is_hard_and_auditable,
+            __isolated_body_startup_trace_budget_is_hard_and_auditable
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_startup_trace_budget_is_hard_and_auditable() {
         // Startup diagnostics are process-wide output. Prove the owner itself
         // stops before the configured budget rather than relying on a worker
         // duration or an external cleanup job.
@@ -1415,6 +1439,14 @@ mod tests {
 
     #[test]
     fn runs_entry_only_after_whole_program_check_and_cfg_lowering() {
+        crate::isolate_test!(
+            runs_entry_only_after_whole_program_check_and_cfg_lowering,
+            __isolated_body_runs_entry_only_after_whole_program_check_and_cfg_lowering
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_runs_entry_only_after_whole_program_check_and_cfg_lowering() {
         let package = TempPackage::new(
             "func main() -> int { return 6 * 7; } func unused() { missingName(); }",
         );
@@ -1424,6 +1456,14 @@ mod tests {
 
     #[test]
     fn executes_a_fully_checked_entry_through_the_product_pipeline() {
+        crate::isolate_test!(
+            executes_a_fully_checked_entry_through_the_product_pipeline,
+            __isolated_body_executes_a_fully_checked_entry_through_the_product_pipeline
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_executes_a_fully_checked_entry_through_the_product_pipeline() {
         let package = TempPackage::new("func main() -> int { return 6 * 7; }");
         let result = run_hostless_entry(package.entry(), package.stdlib()).unwrap();
         assert_eq!(result, RuntimeValue::Integer(42));
@@ -1432,6 +1472,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_recursion_enforces_the_interpreter_activation_limit() {
+        crate::isolate_test!(
+            native_recursion_enforces_the_interpreter_activation_limit,
+            __isolated_body_native_recursion_enforces_the_interpreter_activation_limit
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_recursion_enforces_the_interpreter_activation_limit() {
         let package = TempPackage::new(
             "func descend() -> int { return descend(); } func main() -> int { return descend(); }",
         );
@@ -1448,6 +1497,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_recursion_error_matches_interpreter_and_session_recovers() {
+        crate::isolate_test!(
+            native_recursion_error_matches_interpreter_and_session_recovers,
+            __isolated_body_native_recursion_error_matches_interpreter_and_session_recovers
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_recursion_error_matches_interpreter_and_session_recovers() {
         let package = TempPackage::new(
             "func descend() -> int { return descend(); } func main() -> int { return descend(); } func safe() -> int { return 7; }",
         );
@@ -1512,6 +1570,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_baseline_resolves_a_function_value_through_a_local_slot() {
+        crate::isolate_test!(
+            native_baseline_resolves_a_function_value_through_a_local_slot,
+            __isolated_body_native_baseline_resolves_a_function_value_through_a_local_slot
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_baseline_resolves_a_function_value_through_a_local_slot() {
         let package = TempPackage::new(
             "func addOne(value: int) -> int { return value + 1; } func main() -> int { let operation = addOne; return operation(41); }",
         );
@@ -1604,6 +1671,14 @@ mod tests {
 
     #[test]
     fn async_entry_dispatches_host_callback_and_returns_async_result_to_host() {
+        crate::isolate_test!(
+            async_entry_dispatches_host_callback_and_returns_async_result_to_host,
+            __isolated_body_async_entry_dispatches_host_callback_and_returns_async_result_to_host
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_async_entry_dispatches_host_callback_and_returns_async_result_to_host() {
         struct CallbackHost {
             callback: Option<HostCallbackHandle>,
             server_task: Option<TaskId>,
@@ -1747,6 +1822,14 @@ mod tests {
 
     #[test]
     fn executable_async_entry_waits_for_and_returns_host_task_completion() {
+        crate::isolate_test!(
+            executable_async_entry_waits_for_and_returns_host_task_completion,
+            __isolated_body_executable_async_entry_waits_for_and_returns_host_task_completion
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_executable_async_entry_waits_for_and_returns_host_task_completion() {
         let package = TempPackage::new("async func main() -> int { return await fetch(); }");
         let mut host = AsyncEntryHost {
             pending: None,
@@ -1774,6 +1857,14 @@ mod tests {
 
     #[test]
     fn executable_async_entry_uses_validated_artifact_on_warm_run() {
+        crate::isolate_test!(
+            executable_async_entry_uses_validated_artifact_on_warm_run,
+            __isolated_body_executable_async_entry_uses_validated_artifact_on_warm_run
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_executable_async_entry_uses_validated_artifact_on_warm_run() {
         let package = TempPackage::new("async func main() -> int { return await fetch(); }");
         let cache = package.0.join("cache");
         let run = || {
@@ -1804,6 +1895,14 @@ mod tests {
 
     #[test]
     fn executable_async_entry_preserves_host_task_failure() {
+        crate::isolate_test!(
+            executable_async_entry_preserves_host_task_failure,
+            __isolated_body_executable_async_entry_preserves_host_task_failure
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_executable_async_entry_preserves_host_task_failure() {
         let package = TempPackage::new("async func main() -> int { return await fetch(); }");
         let mut host = AsyncEntryHost {
             pending: None,
@@ -1831,6 +1930,14 @@ mod tests {
 
     #[test]
     fn executable_async_entry_rejects_mistyped_owned_host_event_values() {
+        crate::isolate_test!(
+            executable_async_entry_rejects_mistyped_owned_host_event_values,
+            __isolated_body_executable_async_entry_rejects_mistyped_owned_host_event_values
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_executable_async_entry_rejects_mistyped_owned_host_event_values() {
         let package = TempPackage::new("async func main() -> int { return await fetch(); }");
         let mut host = AsyncEntryHost {
             pending: None,
@@ -1858,6 +1965,14 @@ mod tests {
 
     #[test]
     fn executable_async_entry_observes_root_scope_cancellation_during_wait() {
+        crate::isolate_test!(
+            executable_async_entry_observes_root_scope_cancellation_during_wait,
+            __isolated_body_executable_async_entry_observes_root_scope_cancellation_during_wait
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_executable_async_entry_observes_root_scope_cancellation_during_wait() {
         let package = TempPackage::new("async func main() -> int { return await fetch(); }");
         let mut host = AsyncEntryHost {
             pending: None,
@@ -1885,6 +2000,14 @@ mod tests {
 
     #[test]
     fn executable_async_entry_fails_when_no_host_event_source_exists() {
+        crate::isolate_test!(
+            executable_async_entry_fails_when_no_host_event_source_exists,
+            __isolated_body_executable_async_entry_fails_when_no_host_event_source_exists
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_executable_async_entry_fails_when_no_host_event_source_exists() {
         let package = TempPackage::new("async func main() -> int { return await fetch(); }");
         let mut host = AsyncEntryHost {
             pending: None,
@@ -1912,6 +2035,14 @@ mod tests {
 
     #[test]
     fn lowers_stable_host_nominal_type_keys_to_current_session_declarations() {
+        crate::isolate_test!(
+            lowers_stable_host_nominal_type_keys_to_current_session_declarations,
+            __isolated_body_lowers_stable_host_nominal_type_keys_to_current_session_declarations
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_lowers_stable_host_nominal_type_keys_to_current_session_declarations() {
         let package = TempPackage::new(
             "import { JsonValue } from \"std.jsonValue\"; import { parseValue } from \"std.json\"; func main() -> int { let value: JsonValue = parseValue(\"null\"); match value {\nJsonValue::Null => { return 42; }\nJsonValue::Array(_) => { return 0; }\n} }",
         );
@@ -2079,6 +2210,14 @@ mod tests {
 
     #[test]
     fn repeated_discard_declarations_evaluate_initializers_without_bindings() {
+        crate::isolate_test!(
+            repeated_discard_declarations_evaluate_initializers_without_bindings,
+            __isolated_body_repeated_discard_declarations_evaluate_initializers_without_bindings
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_repeated_discard_declarations_evaluate_initializers_without_bindings() {
         let package = TempPackage::new(
             "func main() -> int { let mut count: int = 0; let _ = count = count + 1; let _ = count = count + 1; return count; }",
         );
@@ -2088,6 +2227,12 @@ mod tests {
 
     #[test]
     fn executes_exhaustive_enum_match_and_payload_bindings_through_product_driver() {
+        crate::isolate_test!(executes_exhaustive_enum_match_and_payload_bindings_through_product_driver, __isolated_body_executes_exhaustive_enum_match_and_payload_bindings_through_product_driver);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_executes_exhaustive_enum_match_and_payload_bindings_through_product_driver()
+    {
         let package = TempPackage::new(
             "enum Answer { Number(int), Empty } func main() -> int { let answer = Answer::Number(42); match answer {\nAnswer::Number(value) => { return value; }\nAnswer::Empty => { return 0; }\n} }",
         );
@@ -2113,6 +2258,14 @@ mod tests {
 
     #[test]
     fn reports_a_missing_entry_function_without_running_initializers() {
+        crate::isolate_test!(
+            reports_a_missing_entry_function_without_running_initializers,
+            __isolated_body_reports_a_missing_entry_function_without_running_initializers
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_reports_a_missing_entry_function_without_running_initializers() {
         let package = TempPackage::new("let initialized: int = 1;");
         let result = run_hostless_entry(package.entry(), package.stdlib());
         assert!(matches!(result, Err(RunFailure::MissingEntryFunction)));
@@ -2120,6 +2273,14 @@ mod tests {
 
     #[test]
     fn library_run_entry_rejects_async_entry_without_a_completion_owner() {
+        crate::isolate_test!(
+            library_run_entry_rejects_async_entry_without_a_completion_owner,
+            __isolated_body_library_run_entry_rejects_async_entry_without_a_completion_owner
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_library_run_entry_rejects_async_entry_without_a_completion_owner() {
         let package = TempPackage::new("async func main() -> int { return 42; }");
         let result = run_hostless_entry(package.entry(), package.stdlib());
         assert!(matches!(result, Err(RunFailure::AsyncEntryUnsupported)));
@@ -2128,6 +2289,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_completes_async_entries_without_suspension() {
+        crate::isolate_test!(
+            native_backend_completes_async_entries_without_suspension,
+            __isolated_body_native_backend_completes_async_entries_without_suspension
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_completes_async_entries_without_suspension() {
         let package = TempPackage::new(
             "func addOne(value: int) -> int { return value + 1; } async func main() -> int { return addOne(41); }",
         );
@@ -2157,6 +2327,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_creates_async_child_tasks_with_arguments() {
+        crate::isolate_test!(
+            native_backend_creates_async_child_tasks_with_arguments,
+            __isolated_body_native_backend_creates_async_child_tasks_with_arguments
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_creates_async_child_tasks_with_arguments() {
         let package = TempPackage::new(
             "async func child(value: int) -> int { return value + await fetch(); } async func main() -> int { return await child(1); }",
         );
@@ -2182,6 +2361,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_async_suspend_resume_and_error_match_interpreter_and_recover() {
+        crate::isolate_test!(
+            native_async_suspend_resume_and_error_match_interpreter_and_recover,
+            __isolated_body_native_async_suspend_resume_and_error_match_interpreter_and_recover
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_async_suspend_resume_and_error_match_interpreter_and_recover() {
         let package = TempPackage::new(
             "async func child(value: int) -> int { return value + await fetch(); } async func main() -> int { return await child(1); } func safe() -> int { return 7; }",
         );
@@ -2283,6 +2471,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_async_cancellation_matches_interpreter_and_recovers() {
+        crate::isolate_test!(
+            native_async_cancellation_matches_interpreter_and_recovers,
+            __isolated_body_native_async_cancellation_matches_interpreter_and_recovers
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_async_cancellation_matches_interpreter_and_recovers() {
         let package = TempPackage::new(
             "async func main() -> int { return await fetch(); } func safe() -> int { return 7; }",
         );
@@ -2357,6 +2554,14 @@ mod tests {
 
     #[test]
     fn rejects_task_handles_escaping_the_interpreter_lifetime() {
+        crate::isolate_test!(
+            rejects_task_handles_escaping_the_interpreter_lifetime,
+            __isolated_body_rejects_task_handles_escaping_the_interpreter_lifetime
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_task_handles_escaping_the_interpreter_lifetime() {
         let package = TempPackage::new(
             "async func child() -> int { return 7; } func main() -> Task<int> { return child(); }",
         );
@@ -2367,8 +2572,33 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_backend_returns_typed_task_from_synchronous_entry() {
+        crate::isolated_test_process::run(
+            "native_task_entry_result",
+            "driver::tests::native_backend_returns_typed_task_from_synchronous_entry",
+            || {
+                let package = TempPackage::new(
+                    "async func child() -> int { return 7; } func main() -> Task<int> { return child(); }",
+                );
+                let (interpreted, native) = run_interpreter_and_native_entry(&package);
+                assert!(matches!(interpreted, RuntimeValue::Task(_)));
+                assert!(matches!(native, RuntimeValue::Task(_)));
+            },
+        );
+    }
+
     #[test]
     fn rejects_entry_arguments_until_the_cli_defines_argument_conversion() {
+        crate::isolate_test!(
+            rejects_entry_arguments_until_the_cli_defines_argument_conversion,
+            __isolated_body_rejects_entry_arguments_until_the_cli_defines_argument_conversion
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_entry_arguments_until_the_cli_defines_argument_conversion() {
         let package = TempPackage::new("func main(value: int) -> int { return value; }");
         let result = run_hostless_entry(package.entry(), package.stdlib());
         assert!(matches!(
@@ -2379,6 +2609,14 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_entry_result_types() {
+        crate::isolate_test!(
+            rejects_unsupported_entry_result_types,
+            __isolated_body_rejects_unsupported_entry_result_types
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_unsupported_entry_result_types() {
         let package = TempPackage::new("func main() -> string { return \"not an exit status\"; }");
         assert!(matches!(
             run_executable_entry(
@@ -2411,6 +2649,14 @@ mod tests {
 
     #[test]
     fn links_required_host_abi_before_running_a_checked_application() {
+        crate::isolate_test!(
+            links_required_host_abi_before_running_a_checked_application,
+            __isolated_body_links_required_host_abi_before_running_a_checked_application
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_links_required_host_abi_before_running_a_checked_application() {
         struct MathHost {
             linked: bool,
             fail: bool,
@@ -2499,6 +2745,14 @@ mod tests {
 
     #[test]
     fn native_backend_preserves_boolean_values_across_host_calls() {
+        crate::isolate_test!(
+            native_backend_preserves_boolean_values_across_host_calls,
+            __isolated_body_native_backend_preserves_boolean_values_across_host_calls
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_preserves_boolean_values_across_host_calls() {
         fn bool_module_spec() -> HostModuleSpec {
             HostModuleSpec {
                 key: HostModuleKey {
@@ -2587,6 +2841,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_matches_string_ordering_for_all_comparison_operators() {
+        crate::isolate_test!(
+            native_backend_matches_string_ordering_for_all_comparison_operators,
+            __isolated_body_native_backend_matches_string_ordering_for_all_comparison_operators
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_matches_string_ordering_for_all_comparison_operators() {
         let package = TempPackage::new(
             r#"func main() -> int {
                 if ("a" == "a") { } else { return 1; }
@@ -2623,6 +2886,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_matches_nullable_nested_array_task_result() {
+        crate::isolate_test!(
+            native_backend_matches_nullable_nested_array_task_result,
+            __isolated_body_native_backend_matches_nullable_nested_array_task_result
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_matches_nullable_nested_array_task_result() {
         fn module_spec() -> HostModuleSpec {
             HostModuleSpec {
                 key: HostModuleKey {
@@ -2738,6 +3010,14 @@ mod tests {
 
     #[test]
     fn native_backend_passes_string_literals_to_host_calls() {
+        crate::isolate_test!(
+            native_backend_passes_string_literals_to_host_calls,
+            __isolated_body_native_backend_passes_string_literals_to_host_calls
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_passes_string_literals_to_host_calls() {
         fn text_module_spec() -> HostModuleSpec {
             HostModuleSpec {
                 key: HostModuleKey {
@@ -2829,6 +3109,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_string_local_survives_host_safepoint_and_matches_interpreter() {
+        crate::isolate_test!(
+            native_string_local_survives_host_safepoint_and_matches_interpreter,
+            __isolated_body_native_string_local_survives_host_safepoint_and_matches_interpreter
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_string_local_survives_host_safepoint_and_matches_interpreter() {
         fn text_module_spec() -> HostModuleSpec {
             HostModuleSpec {
                 key: HostModuleKey {
@@ -2921,6 +3210,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_matches_checked_unit_enum_variants() {
+        crate::isolate_test!(
+            native_backend_matches_checked_unit_enum_variants,
+            __isolated_body_native_backend_matches_checked_unit_enum_variants
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_matches_checked_unit_enum_variants() {
         let package = TempPackage::new(
             "enum Theme { Dark, Light } func selected(theme: Theme) -> int { match theme { Theme::Dark => { return 8; }, Theme::Light => { return 13; } } } func main() -> int { return selected(Theme::Light); }",
         );
@@ -2932,6 +3230,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_matches_checked_payload_enum_variants_and_float_fields() {
+        crate::isolate_test!(
+            native_backend_matches_checked_payload_enum_variants_and_float_fields,
+            __isolated_body_native_backend_matches_checked_payload_enum_variants_and_float_fields
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_matches_checked_payload_enum_variants_and_float_fields() {
         let package = TempPackage::new(
             "enum Answer { Number(int, float), Empty } func selected() -> float { let answer = Answer::Number(42, 2.5); match answer {\nAnswer::Number(number, amount) => { if (number == 42) { return amount; } else { return 0.0; } }\nAnswer::Empty => { return 0.0; }\n} } func main() -> int { if (selected() == 2.5) { return 42; } return 0; }",
         );
@@ -2943,6 +3250,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_async_continuation_roots_heap_values_across_await() {
+        crate::isolate_test!(
+            native_async_continuation_roots_heap_values_across_await,
+            __isolated_body_native_async_continuation_roots_heap_values_across_await
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_async_continuation_roots_heap_values_across_await() {
         let package = TempPackage::new(
             "struct Captured { value: int } async func main() -> int { let captured = Captured { value: 35 }; let fetched = await fetch(); return captured.value + fetched; }",
         );
@@ -2996,6 +3312,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_array_append_preserves_copied_array_snapshot() {
+        crate::isolate_test!(
+            native_array_append_preserves_copied_array_snapshot,
+            __isolated_body_native_array_append_preserves_copied_array_snapshot
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_array_append_preserves_copied_array_snapshot() {
         let package = TempPackage::new(
             "func main() -> int { mut values: [int] = [1]; let snapshot = values; values.append(2); return snapshot.length * 10 + values.length; }",
         );
@@ -3015,6 +3340,12 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_owns_int_arrays_across_safepoints_and_matches_interpreter() {
+        crate::isolate_test!(native_backend_owns_int_arrays_across_safepoints_and_matches_interpreter, __isolated_body_native_backend_owns_int_arrays_across_safepoints_and_matches_interpreter);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_owns_int_arrays_across_safepoints_and_matches_interpreter() {
         fn audit_module_spec() -> HostModuleSpec {
             HostModuleSpec {
                 key: HostModuleKey {
@@ -3167,6 +3498,13 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_owns_nominal_int_structs_across_calls_and_matches_interpreter() {
+        crate::isolate_test!(native_backend_owns_nominal_int_structs_across_calls_and_matches_interpreter, __isolated_body_native_backend_owns_nominal_int_structs_across_calls_and_matches_interpreter);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_owns_nominal_int_structs_across_calls_and_matches_interpreter()
+     {
         fn audit_module_spec() -> HostModuleSpec {
             HostModuleSpec {
                 key: HostModuleKey {
@@ -3278,6 +3616,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_preserves_nominal_string_fields_across_host_safepoints() {
+        crate::isolate_test!(
+            native_backend_preserves_nominal_string_fields_across_host_safepoints,
+            __isolated_body_native_backend_preserves_nominal_string_fields_across_host_safepoints
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_preserves_nominal_string_fields_across_host_safepoints() {
         fn audit_module_spec() -> HostModuleSpec {
             HostModuleSpec {
                 key: HostModuleKey {
@@ -3408,6 +3755,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_constructs_and_indexes_nominal_struct_arrays() {
+        crate::isolate_test!(
+            native_backend_constructs_and_indexes_nominal_struct_arrays,
+            __isolated_body_native_backend_constructs_and_indexes_nominal_struct_arrays
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_constructs_and_indexes_nominal_struct_arrays() {
         fn audit_module_spec() -> HostModuleSpec {
             HostModuleSpec {
                 key: HostModuleKey {
@@ -3538,6 +3894,13 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_constructs_capturing_route_handler_fields_after_host_effects() {
+        crate::isolate_test!(native_backend_constructs_capturing_route_handler_fields_after_host_effects, __isolated_body_native_backend_constructs_capturing_route_handler_fields_after_host_effects);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_constructs_capturing_route_handler_fields_after_host_effects()
+    {
         fn audit_module_spec() -> HostModuleSpec {
             HostModuleSpec {
                 key: HostModuleKey {
@@ -3641,6 +4004,15 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_rejects_stored_server_task_before_filesystem_effect() {
+        crate::isolate_test!(
+            native_backend_rejects_stored_server_task_before_filesystem_effect,
+            __isolated_body_native_backend_rejects_stored_server_task_before_filesystem_effect
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_rejects_stored_server_task_before_filesystem_effect() {
         fn route_index_module_spec() -> HostModuleSpec {
             let route_index = ExternalType::Nominal(ExternalNominalType {
                 module: "std.httpRouterTypes".to_owned(),
@@ -4038,6 +4410,15 @@ func main() -> int {{
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_dispatches_direct_function_fields_in_nominal_structs() {
+        crate::isolate_test!(
+            native_backend_dispatches_direct_function_fields_in_nominal_structs,
+            __isolated_body_native_backend_dispatches_direct_function_fields_in_nominal_structs
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_dispatches_direct_function_fields_in_nominal_structs() {
         let package = TempPackage::new(
             "struct HandlerSlot { handler: (int) -> int } func addOne(value: int) -> int { return value + 1; } func main() -> int { let route = HandlerSlot { handler: addOne }; return route.handler(41); }",
         );
@@ -4049,6 +4430,12 @@ func main() -> int {{
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_dispatches_noncapturing_closure_fields_in_nominal_structs() {
+        crate::isolate_test!(native_backend_dispatches_noncapturing_closure_fields_in_nominal_structs, __isolated_body_native_backend_dispatches_noncapturing_closure_fields_in_nominal_structs);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_dispatches_noncapturing_closure_fields_in_nominal_structs() {
         let package = TempPackage::new(
             "struct HandlerSlot { handler: (int) -> int } func main() -> int { let route = HandlerSlot { handler: (value: int) => value + 1 }; return route.handler(41); }",
         );
@@ -4060,6 +4447,15 @@ func main() -> int {{
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_dispatches_capturing_closure_fields_in_nominal_structs() {
+        crate::isolate_test!(
+            native_backend_dispatches_capturing_closure_fields_in_nominal_structs,
+            __isolated_body_native_backend_dispatches_capturing_closure_fields_in_nominal_structs
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_dispatches_capturing_closure_fields_in_nominal_structs() {
         let package = TempPackage::new(
             "struct HandlerSlot { handler: (int) -> int } func main() -> int { let bias = 1; let slot = HandlerSlot { handler: (value: int) => value + bias }; return slot.handler(41); }",
         );
@@ -4070,7 +4466,56 @@ func main() -> int {{
 
     #[cfg(feature = "solution-native-baseline")]
     #[test]
+    fn native_backend_invokes_closure_capturing_another_closure() {
+        crate::isolate_test!(
+            native_backend_invokes_closure_capturing_another_closure,
+            __isolated_body_native_backend_invokes_closure_capturing_another_closure
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_invokes_closure_capturing_another_closure() {
+        let package = TempPackage::new(
+            "struct HandlerSlot { handler: (int) -> int } func main() -> int { let bias = 1; let inner: func(int) -> int = (value: int) => value + bias; let slot = HandlerSlot { handler: (value: int) => inner(value) }; return slot.handler(41); }",
+        );
+        let (interpreted, native) = run_interpreter_and_native_entry(&package);
+        assert_eq!(interpreted, RuntimeValue::Integer(42));
+        assert_eq!(native, interpreted);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_backend_invokes_closure_capturing_named_function() {
+        crate::isolate_test!(
+            native_backend_invokes_closure_capturing_named_function,
+            __isolated_body_native_backend_invokes_closure_capturing_named_function
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_invokes_closure_capturing_named_function() {
+        let package = TempPackage::new(
+            "struct HandlerSlot { handler: (int) -> int } func addOne(value: int) -> int { return value + 1; } func main() -> int { let next: func(int) -> int = addOne; let slot = HandlerSlot { handler: (value: int) => next(value) }; return slot.handler(41); }",
+        );
+        let (interpreted, native) = run_interpreter_and_native_entry(&package);
+        assert_eq!(interpreted, RuntimeValue::Integer(42));
+        assert_eq!(native, interpreted);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
     fn native_backend_dispatches_route_closure_with_captured_database_value() {
+        crate::isolate_test!(
+            native_backend_dispatches_route_closure_with_captured_database_value,
+            __isolated_body_native_backend_dispatches_route_closure_with_captured_database_value
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_dispatches_route_closure_with_captured_database_value() {
         let source = VjBlogWorkspaceEntry::new(
             r#"
 import { Database } from "std.db"
@@ -4091,7 +4536,120 @@ func main() -> int {
 
     #[cfg(feature = "solution-native-baseline")]
     #[test]
+    fn native_shared_cell_closure_mutations_match_the_interpreter() {
+        crate::isolate_test!(
+            native_shared_cell_closure_mutations_match_the_interpreter,
+            __isolated_body_native_shared_cell_closure_mutations_match_the_interpreter
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_shared_cell_closure_mutations_match_the_interpreter() {
+        let package = TempPackage::new(
+            r#"
+func main() -> int {
+    let mut counter: int = 1
+    let add: func(int) -> int = (value: int) => {
+        counter = counter + value
+        return counter
+    }
+    let increment: func(int) -> int = add
+    let observed = increment(2)
+    return counter + observed
+}
+"#,
+        );
+        let (interpreted, native) = run_interpreter_and_native_entry(&package);
+        assert_eq!(interpreted, RuntimeValue::Integer(6));
+        assert_eq!(native, interpreted);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_async_continuation_preserves_shared_cell_closure_state() {
+        crate::isolate_test!(
+            native_async_continuation_preserves_shared_cell_closure_state,
+            __isolated_body_native_async_continuation_preserves_shared_cell_closure_state
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_async_continuation_preserves_shared_cell_closure_state() {
+        let package = TempPackage::new(
+            r#"
+async func main() -> int {
+    let mut counter: int = 1
+    let increment: func(int) -> int = (amount: int) => {
+        counter = counter + amount
+        return counter
+    }
+    let first = increment(1)
+    let fetched = await fetch()
+    return counter + first + fetched
+}
+"#,
+        );
+        let resolver =
+            PackageResolver::load(package.entry(), package.stdlib(), []).expect("package resolves");
+        let session = CompilationSession::load(&package.entry(), &VjSourceParser, &resolver)
+            .expect("package graph loads");
+        let checked = CheckedProgram::check(&session, &async_entry_prelude())
+            .expect("package checks with fetch task signature");
+        let entry_module = session.graph().entry();
+        let main = checked.module_analysis().module_symbols[entry_module.index()]
+            .declaration("main")
+            .expect("async entry exists");
+        let cfg = checked.lower_typed_cfg().expect("checked CFG lowers");
+        let host = || AsyncEntryHost {
+            pending: None,
+            outcome: Some(Ok(HostValue::Integer(7))),
+            provides_events: true,
+            return_invalid_value: false,
+            observed_scope: None,
+            cancel_on_wait: false,
+        };
+        let interpreted = {
+            let mut interpreter_host = host();
+            let mut interpreter = crate::execution::Interpreter::new(&cfg, &mut interpreter_host)
+                .expect("interpreter starts");
+            interpreter
+                .run_entry_to_completion(main, Vec::new())
+                .expect("interpreter async entry completes")
+        };
+        let native = {
+            let mut backend = crate::native_baseline::NativeBaselineBackend;
+            let mut native_host = host();
+            let mut native_session = crate::execution_backend::ExecutionBackend::create_session(
+                &mut backend,
+                &cfg,
+                &mut native_host,
+            )
+            .expect("native runtime session starts");
+            crate::execution_backend::ExecutionSession::run_application(
+                &mut native_session,
+                main,
+                true,
+            )
+            .expect("native async entry completes")
+        };
+        assert_eq!(interpreted, RuntimeValue::Integer(11));
+        assert_eq!(native, interpreted);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
     fn native_noncapturing_closure_field_returns_and_awaits_an_int_task() {
+        crate::isolate_test!(
+            native_noncapturing_closure_field_returns_and_awaits_an_int_task,
+            __isolated_body_native_noncapturing_closure_field_returns_and_awaits_an_int_task
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_noncapturing_closure_field_returns_and_awaits_an_int_task() {
         let package = TempPackage::new(
             "struct HandlerSlot { handler: (int) -> Task<int> } async func later(value: int) -> int { return value + 1; } async func main() -> int { let slot = HandlerSlot { handler: (value: int) => later(value) }; let pending = slot.handler(41); return await pending; }",
         );
@@ -4127,6 +4685,15 @@ func main() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_dispatches_async_named_function_field_returning_int_task() {
+        crate::isolate_test!(
+            native_backend_dispatches_async_named_function_field_returning_int_task,
+            __isolated_body_native_backend_dispatches_async_named_function_field_returning_int_task
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_dispatches_async_named_function_field_returning_int_task() {
         let package = TempPackage::new(
             "struct HandlerSlot { handler: (int) -> Task<int> } async func later(value: int) -> int { return value + 1; } async func main() -> int { let slot = HandlerSlot { handler: later }; return await slot.handler(41); }",
         );
@@ -4162,6 +4729,15 @@ func main() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_resumes_string_task_result_from_async_function_field() {
+        crate::isolate_test!(
+            native_backend_resumes_string_task_result_from_async_function_field,
+            __isolated_body_native_backend_resumes_string_task_result_from_async_function_field
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_resumes_string_task_result_from_async_function_field() {
         fn text_module_spec() -> HostModuleSpec {
             HostModuleSpec {
                 key: HostModuleKey {
@@ -4259,6 +4835,15 @@ func main() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_resumes_http_response_task_from_async_handler_field() {
+        crate::isolate_test!(
+            native_backend_resumes_http_response_task_from_async_handler_field,
+            __isolated_body_native_backend_resumes_http_response_task_from_async_handler_field
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_resumes_http_response_task_from_async_handler_field() {
         fn text_module_spec() -> HostModuleSpec {
             HostModuleSpec {
                 key: HostModuleKey {
@@ -4361,6 +4946,15 @@ func main() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_passes_path_parameter_arrays_to_async_handler_fields() {
+        crate::isolate_test!(
+            native_backend_passes_path_parameter_arrays_to_async_handler_fields,
+            __isolated_body_native_backend_passes_path_parameter_arrays_to_async_handler_fields
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_passes_path_parameter_arrays_to_async_handler_fields() {
         fn route_index_module_spec() -> HostModuleSpec {
             let route_index = ExternalType::Nominal(ExternalNominalType {
                 module: "std.httpRouterTypes".to_owned(),
@@ -4538,6 +5132,13 @@ func main() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_passes_request_and_path_parameter_arrays_to_async_handler_fields() {
+        crate::isolate_test!(native_backend_passes_request_and_path_parameter_arrays_to_async_handler_fields, __isolated_body_native_backend_passes_request_and_path_parameter_arrays_to_async_handler_fields);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_passes_request_and_path_parameter_arrays_to_async_handler_fields()
+     {
         fn route_index_module_spec() -> HostModuleSpec {
             let route_index = ExternalType::Nominal(ExternalNominalType {
                 module: "std.httpRouterTypes".to_owned(),
@@ -4863,6 +5464,15 @@ async func responseMain() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_owns_string_arrays_across_host_split_append_and_index() {
+        crate::isolate_test!(
+            native_backend_owns_string_arrays_across_host_split_append_and_index,
+            __isolated_body_native_backend_owns_string_arrays_across_host_split_append_and_index
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_owns_string_arrays_across_host_split_append_and_index() {
         fn string_module_spec() -> HostModuleSpec {
             HostModuleSpec {
                 key: HostModuleKey {
@@ -5008,6 +5618,13 @@ async func responseMain() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_owns_compiled_route_shaped_arrays_with_nested_string_arrays() {
+        crate::isolate_test!(native_backend_owns_compiled_route_shaped_arrays_with_nested_string_arrays, __isolated_body_native_backend_owns_compiled_route_shaped_arrays_with_nested_string_arrays);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_owns_compiled_route_shaped_arrays_with_nested_string_arrays()
+    {
         let package = TempPackage::new(
             "struct CompiledRoute { method: string, pattern: string, segments: [string], parameterSegmentIndices: [int], parameterNames: [string], exact: bool, handler: (int) -> int } func addOne(value: int) -> int { return value + 1; } func main() -> int { mut compiled: [CompiledRoute] = []; let route = CompiledRoute { method: \"GET\", pattern: \"/users/:id\", segments: [\"\", \"users\", \":id\"], parameterSegmentIndices: [2], parameterNames: [\"id\"], exact: false, handler: addOne }; compiled.append(route); let selected = compiled[0]; return selected.handler(41); }",
         );
@@ -5019,6 +5636,13 @@ async func responseMain() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_propagates_handler_targets_through_compile_route_shaped_calls() {
+        crate::isolate_test!(native_backend_propagates_handler_targets_through_compile_route_shaped_calls, __isolated_body_native_backend_propagates_handler_targets_through_compile_route_shaped_calls);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_propagates_handler_targets_through_compile_route_shaped_calls()
+     {
         let package = TempPackage::new(
             "struct Route { pattern: string, handler: (int) -> int } struct CompiledRoute { pattern: string, segments: [string], parameterSegmentIndices: [int], parameterNames: [string], exact: bool, handler: (int) -> int } func compileRoute(route: Route) -> CompiledRoute { return CompiledRoute { pattern: route.pattern, segments: [\"\", \"users\", \":id\"], parameterSegmentIndices: [2], parameterNames: [\"id\"], exact: false, handler: route.handler }; } func addOne(value: int) -> int { return value + 1; } func subtractOne(value: int) -> int { return value - 1; } func main() -> int { let routes: [Route] = [Route { pattern: \"/users/:id\", handler: addOne }, Route { pattern: \"/other/:id\", handler: subtractOne }]; let compiledRoute = compileRoute(routes[0]); mut compiled: [CompiledRoute] = []; compiled.append(compiledRoute); return compiled[0].handler(41); }",
         );
@@ -5030,6 +5654,15 @@ async func responseMain() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_dispatches_indexed_async_route_array_handlers() {
+        crate::isolate_test!(
+            native_backend_dispatches_indexed_async_route_array_handlers,
+            __isolated_body_native_backend_dispatches_indexed_async_route_array_handlers
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_dispatches_indexed_async_route_array_handlers() {
         fn route_index_module_spec() -> HostModuleSpec {
             let route_index = ExternalType::Nominal(ExternalNominalType {
                 module: "std.httpRouterTypes".to_owned(),
@@ -5312,6 +5945,15 @@ async func main() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_runs_public_http_router_callback_path() {
+        crate::isolate_test!(
+            native_backend_runs_public_http_router_callback_path,
+            __isolated_body_native_backend_runs_public_http_router_callback_path
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_runs_public_http_router_callback_path() {
         #[derive(Default)]
         struct ServePathHost {
             string_module: Option<usize>,
@@ -5800,6 +6442,13 @@ async func main() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_constructs_real_vjblog_taxonomy_routes_with_database_captures() {
+        crate::isolate_test!(native_backend_constructs_real_vjblog_taxonomy_routes_with_database_captures, __isolated_body_native_backend_constructs_real_vjblog_taxonomy_routes_with_database_captures);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_constructs_real_vjblog_taxonomy_routes_with_database_captures()
+     {
         let source = VjBlogWorkspaceEntry::new(
             r#"
 import { Database } from "std.db"
@@ -5821,6 +6470,15 @@ func main() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_invokes_vjblog_taxonomy_handler_with_captured_database() {
+        crate::isolate_test!(
+            native_backend_invokes_vjblog_taxonomy_handler_with_captured_database,
+            __isolated_body_native_backend_invokes_vjblog_taxonomy_handler_with_captured_database
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_invokes_vjblog_taxonomy_handler_with_captured_database() {
         let source = VjBlogWorkspaceEntry::new(
             r#"
 import { Database } from "std.db"
@@ -5870,6 +6528,15 @@ async func main() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_serves_vjblog_taxonomy_route_through_http_callback() {
+        crate::isolate_test!(
+            native_backend_serves_vjblog_taxonomy_route_through_http_callback,
+            __isolated_body_native_backend_serves_vjblog_taxonomy_route_through_http_callback
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_serves_vjblog_taxonomy_route_through_http_callback() {
         let source = VjBlogWorkspaceEntry::new(
             r#"
 import { Database } from "std.db"
@@ -5935,6 +6602,15 @@ async func main() -> int {
     #[cfg(feature = "solution-native-baseline")]
     #[test]
     fn native_backend_reclaims_transient_arrays_in_a_long_lived_session() {
+        crate::isolate_test!(
+            native_backend_reclaims_transient_arrays_in_a_long_lived_session,
+            __isolated_body_native_backend_reclaims_transient_arrays_in_a_long_lived_session
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_backend_reclaims_transient_arrays_in_a_long_lived_session() {
         let package = TempPackage::new(
             "func main() -> int { mut iteration = 0; mut last = 0; while (iteration < 66000) { let values = [iteration]; last = values[0]; iteration = iteration + 1; } return last; }",
         );
@@ -5946,6 +6622,14 @@ async func main() -> int {
 
     #[test]
     fn rejects_missing_host_abi_before_entry_execution() {
+        crate::isolate_test!(
+            rejects_missing_host_abi_before_entry_execution,
+            __isolated_body_rejects_missing_host_abi_before_entry_execution
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_missing_host_abi_before_entry_execution() {
         let package = TempPackage::new(
             "import { doubleValue } from \"std.math\"; func main() -> int { return doubleValue(21); }",
         );
