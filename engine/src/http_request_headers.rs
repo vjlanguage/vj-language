@@ -38,34 +38,46 @@ mod tests {
 
     #[test]
     fn selects_only_a_single_content_type_field() {
-        let mut headers = HeaderMap::new();
-        assert!(matches!(
-            select_content_type(&headers),
-            ContentTypeSelection::Missing
-        ));
+        crate::isolated_test_process::run(
+            "http-request-headers-selects_only_a_single_content_type_field",
+            "http_request_headers::tests::selects_only_a_single_content_type_field",
+            || {
+                let mut headers = HeaderMap::new();
+                assert!(matches!(
+                    select_content_type(&headers),
+                    ContentTypeSelection::Missing
+                ));
 
-        headers.append(CONTENT_TYPE, HeaderValue::from_static("text/plain"));
-        assert!(matches!(
-            select_content_type(&headers),
-            ContentTypeSelection::Single(value) if value == "text/plain"
-        ));
+                headers.append(CONTENT_TYPE, HeaderValue::from_static("text/plain"));
+                assert!(matches!(
+                    select_content_type(&headers),
+                    ContentTypeSelection::Single(value) if value == "text/plain"
+                ));
 
-        headers.append(
-            CONTENT_TYPE,
-            HeaderValue::from_static("multipart/form-data"),
+                headers.append(
+                    CONTENT_TYPE,
+                    HeaderValue::from_static("multipart/form-data"),
+                );
+                assert!(matches!(
+                    select_content_type(&headers),
+                    ContentTypeSelection::Duplicate
+                ));
+            },
         );
-        assert!(matches!(
-            select_content_type(&headers),
-            ContentTypeSelection::Duplicate
-        ));
     }
 
     #[test]
     fn classifies_only_the_exact_multipart_form_data_media_type() {
-        assert!(is_multipart_form_data(" Multipart/Form-Data ; boundary=b"));
-        assert!(!is_multipart_form_data("multipart/form-datax; boundary=b"));
-        assert!(!is_multipart_form_data(
-            "text/plain; note=multipart/form-data"
-        ));
+        crate::isolated_test_process::run(
+            "http-request-headers-classifies_only_the_exact_multipart_form_data_media_type",
+            "http_request_headers::tests::classifies_only_the_exact_multipart_form_data_media_type",
+            || {
+                assert!(is_multipart_form_data(" Multipart/Form-Data ; boundary=b"));
+                assert!(!is_multipart_form_data("multipart/form-datax; boundary=b"));
+                assert!(!is_multipart_form_data(
+                    "text/plain; note=multipart/form-data"
+                ));
+            },
+        );
     }
 }

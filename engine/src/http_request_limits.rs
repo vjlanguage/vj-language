@@ -17,23 +17,35 @@ mod tests {
 
     #[test]
     fn configured_limit_accepts_only_the_shared_range() {
-        assert!(configured_limit(0).is_err());
-        assert_eq!(configured_limit(1).unwrap(), 1);
-        assert_eq!(
-            configured_limit(MAX_REQUEST_BODY_BYTES as i64).unwrap(),
-            MAX_REQUEST_BODY_BYTES
+        crate::isolated_test_process::run(
+            "http-request-limits-configured_limit_accepts_only_the_shared_range",
+            "http_request_limits::tests::configured_limit_accepts_only_the_shared_range",
+            || {
+                assert!(configured_limit(0).is_err());
+                assert_eq!(configured_limit(1).unwrap(), 1);
+                assert_eq!(
+                    configured_limit(MAX_REQUEST_BODY_BYTES as i64).unwrap(),
+                    MAX_REQUEST_BODY_BYTES
+                );
+                assert!(configured_limit(MAX_REQUEST_BODY_BYTES as i64 + 1).is_err());
+                assert!(configured_limit(-1).is_err());
+            },
         );
-        assert!(configured_limit(MAX_REQUEST_BODY_BYTES as i64 + 1).is_err());
-        assert!(configured_limit(-1).is_err());
     }
 
     #[test]
     fn runtime_limit_cannot_exceed_the_shared_hard_cap() {
-        assert_eq!(effective_limit(1), 1);
-        assert_eq!(
-            effective_limit(MAX_REQUEST_BODY_BYTES),
-            MAX_REQUEST_BODY_BYTES
+        crate::isolated_test_process::run(
+            "http-request-limits-runtime_limit_cannot_exceed_the_shared_hard_cap",
+            "http_request_limits::tests::runtime_limit_cannot_exceed_the_shared_hard_cap",
+            || {
+                assert_eq!(effective_limit(1), 1);
+                assert_eq!(
+                    effective_limit(MAX_REQUEST_BODY_BYTES),
+                    MAX_REQUEST_BODY_BYTES
+                );
+                assert_eq!(effective_limit(usize::MAX), MAX_REQUEST_BODY_BYTES);
+            },
         );
-        assert_eq!(effective_limit(usize::MAX), MAX_REQUEST_BODY_BYTES);
     }
 }

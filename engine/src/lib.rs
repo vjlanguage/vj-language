@@ -18,10 +18,16 @@ pub(crate) mod filesystem_runtime;
 pub mod host;
 pub mod host_event_queue;
 pub(crate) mod host_service_runtime;
+mod http_content_encoding;
+mod http_host_authority;
 pub(crate) mod http_rate_limit;
 mod http_request_framing;
+mod http_request_target;
 mod http_request_headers;
 mod http_request_limits;
+mod http_response_body;
+mod http_response_builder;
+mod http_response_file;
 mod http_response_headers;
 pub(crate) mod http_route_index;
 pub mod http_runtime;
@@ -49,6 +55,11 @@ pub mod type_properties;
 pub mod type_resolver;
 pub mod typed_hir;
 pub mod types;
+pub(crate) mod url_runtime;
 
 #[cfg(test)]
 mod isolated_test_process;
+#[cfg(test)]
+mod multipart_boundary_test;
+#[cfg(test)]
+mod multipart_charset_test;

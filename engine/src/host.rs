@@ -187,6 +187,7 @@ pub struct ProcessHost {
     environment_generation: i64,
     services: Option<HostServiceRuntime>,
     http_dispatcher: Option<HttpDispatcher>,
+    standalone_shutdown: bool,
 }
 
 impl Default for ProcessHost {
@@ -228,7 +229,16 @@ impl Default for ProcessHost {
             environment_generation: 0,
             services: None,
             http_dispatcher: None,
+            standalone_shutdown: false,
         }
+    }
+}
+
+impl ProcessHost {
+    /// Enables process-signal shutdown for the standalone CLI host.
+    /// Embedded hosts keep signal ownership with their embedding process.
+    pub fn enable_standalone_shutdown(&mut self) {
+        self.standalone_shutdown = true;
     }
 }
 
@@ -290,7 +300,7 @@ impl HostFunctions for ProcessHost {
                 HTTP_MODULE_NAME if module.spec == http_module() => {
                     self.http_abi = Some(validate_http_layout(types)?);
                     if self.services.is_none() {
-                        self.services = Some(HostServiceRuntime::new()?);
+                        self.services = Some(HostServiceRuntime::new(self.standalone_shutdown)?);
                     }
                     let services = self
                         .services
@@ -307,7 +317,7 @@ impl HostFunctions for ProcessHost {
                 DATABASE_MODULE_NAME if module.spec == database_module() => {
                     self.database_abi = Some(validate_database_layout(types)?);
                     if self.services.is_none() {
-                        self.services = Some(HostServiceRuntime::new()?);
+                        self.services = Some(HostServiceRuntime::new(self.standalone_shutdown)?);
                     }
                     self.database_module = Some(module.id);
                 }
@@ -323,7 +333,7 @@ impl HostFunctions for ProcessHost {
                 CLOCK_MODULE_NAME if module.spec == clock_module() => {
                     self.clock_module = Some(module.id);
                     if self.services.is_none() {
-                        self.services = Some(HostServiceRuntime::new()?);
+                        self.services = Some(HostServiceRuntime::new(self.standalone_shutdown)?);
                     }
                 }
                 DATETIME_MODULE_NAME if module.spec == datetime_module() => {
@@ -335,7 +345,7 @@ impl HostFunctions for ProcessHost {
                 }
                 FILESYSTEM_ASYNC_MODULE_NAME if module.spec == filesystem_async_module() => {
                     if self.services.is_none() {
-                        self.services = Some(HostServiceRuntime::new()?);
+                        self.services = Some(HostServiceRuntime::new(self.standalone_shutdown)?);
                     }
                     self.filesystem_async_module = Some(module.id);
                 }
@@ -624,7 +634,7 @@ impl ProcessHost {
                     )
                 })?;
                 if self.services.is_none() {
-                    self.services = Some(HostServiceRuntime::new()?);
+                    self.services = Some(HostServiceRuntime::new(self.standalone_shutdown)?);
                 }
                 let submitted = self
                     .services
@@ -3233,6 +3243,14 @@ mod datetime_host_tests {
 
     #[test]
     fn utc_format_and_parse_match_the_host_string_boundary() {
+        crate::isolate_test!(
+            utc_format_and_parse_match_the_host_string_boundary,
+            __isolated_body_utc_format_and_parse_match_the_host_string_boundary
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_utc_format_and_parse_match_the_host_string_boundary() {
         assert_eq!(format_datetime_utc(0, "").unwrap(), "");
         assert_eq!(
             format_datetime_utc(0, "%Y-%m-%d %H:%M:%S").unwrap(),
@@ -3412,76 +3430,69 @@ mod datetime_host_tests {
 fn call_url(function: HostFunctionId, arguments: &[RuntimeValue]) -> Result<RuntimeValue, String> {
     match (function.ordinal(), arguments) {
         (0, [RuntimeValue::String(query)]) => {
-            let query = query.strip_prefix('?').unwrap_or(query);
-            let pairs = form_urlencoded::parse(query.as_bytes())
+            let pairs = crate::url_runtime::parse_query_pairs(query)
+                .into_iter()
                 .map(|(name, value)| {
                     RuntimeValue::Array(Arc::new(vec![
-                        RuntimeValue::String(Arc::from(name.into_owned())),
-                        RuntimeValue::String(Arc::from(value.into_owned())),
+                        RuntimeValue::String(Arc::from(name)),
+                        RuntimeValue::String(Arc::from(value)),
                     ]))
                 })
                 .collect::<Vec<_>>();
             Ok(RuntimeValue::Array(Arc::new(pairs)))
         }
-        (1, [RuntimeValue::String(segment)]) => Ok(decode_path_segment(segment)
-            .map(|value| RuntimeValue::String(Arc::from(value)))
-            .unwrap_or(RuntimeValue::Null)),
+        (1, [RuntimeValue::String(segment)]) => {
+            Ok(crate::url_runtime::decode_path_segment(segment)
+                .map(|value| RuntimeValue::String(Arc::from(value)))
+                .unwrap_or(RuntimeValue::Null))
+        }
         (0, _) => Err("intrinsic.url.parseQueryPairs expects one string".to_owned()),
         (1, _) => Err("intrinsic.url.decodePathSegment expects one string".to_owned()),
         _ => Err("intrinsic.url function identity is invalid".to_owned()),
     }
 }
 
-pub(crate) fn decode_path_segment(segment: &str) -> Option<String> {
-    let bytes = segment.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] != b'%' {
-            decoded.push(bytes[index]);
-            index += 1;
-            continue;
-        }
-        let high = *bytes.get(index + 1)?;
-        let low = *bytes.get(index + 2)?;
-        decoded.push(
-            hex_digit(high)?
-                .checked_mul(16)?
-                .checked_add(hex_digit(low)?)?,
-        );
-        index += 3;
-    }
-    String::from_utf8(decoded).ok()
-}
-
 #[cfg(test)]
-mod url_path_segment_tests {
-    use super::decode_path_segment;
+mod url_host_query_tests {
+    use super::{RuntimeValue, call_url};
+    use crate::module_graph::{HostFunctionId, HostModuleId};
+    use std::sync::Arc;
 
     #[test]
-    fn decoding_matches_strict_utf8_contract() {
-        let valid = [
-            ("a+b%20%C3%A9", "a+b é"),
-            ("%2B%252F", "+%2F"),
-            ("raw+plus", "raw+plus"),
-            ("é", "é"),
-        ];
-        for (encoded, expected) in valid {
-            assert_eq!(decode_path_segment(encoded).as_deref(), Some(expected));
-        }
+    fn query_pairs_materialize_as_ordered_string_pair_arrays() {
+        crate::isolate_test!(
+            query_pairs_materialize_as_ordered_string_pair_arrays,
+            __isolated_body_query_pairs_materialize_as_ordered_string_pair_arrays
+        );
+    }
 
-        let invalid = [
-            "%",
-            "%ZZ",
-            "%ED%A0%80",
-            "%F0%9F",
-            "%C0%AF",
-            "%E0%80%AF",
-            "%F4%90%80%80",
-        ];
-        for encoded in invalid {
-            assert_eq!(decode_path_segment(encoded), None, "{encoded:?}");
-        }
+    #[allow(dead_code)]
+    fn __isolated_body_query_pairs_materialize_as_ordered_string_pair_arrays() {
+        let input = [RuntimeValue::String(Arc::from(
+            "?a=one&a=two&space=x+y&empty",
+        ))];
+        let function = HostFunctionId::new(HostModuleId::from_index(0), 0);
+        let result = call_url(function, &input);
+        let expected = RuntimeValue::Array(Arc::new(vec![
+            RuntimeValue::Array(Arc::new(vec![
+                RuntimeValue::String(Arc::from("a")),
+                RuntimeValue::String(Arc::from("one")),
+            ])),
+            RuntimeValue::Array(Arc::new(vec![
+                RuntimeValue::String(Arc::from("a")),
+                RuntimeValue::String(Arc::from("two")),
+            ])),
+            RuntimeValue::Array(Arc::new(vec![
+                RuntimeValue::String(Arc::from("space")),
+                RuntimeValue::String(Arc::from("x y")),
+            ])),
+            RuntimeValue::Array(Arc::new(vec![
+                RuntimeValue::String(Arc::from("empty")),
+                RuntimeValue::String(Arc::from("")),
+            ])),
+        ]));
+
+        assert_eq!(result, Ok(expected));
     }
 }
 
@@ -3491,6 +3502,14 @@ mod json_duplicate_key_tests {
 
     #[test]
     fn parsing_preserves_duplicate_object_members_and_order() {
+        crate::isolate_test!(
+            parsing_preserves_duplicate_object_members_and_order,
+            __isolated_body_parsing_preserves_duplicate_object_members_and_order
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_parsing_preserves_duplicate_object_members_and_order() {
         let input = r#"{"dup":1,"middle":0,"dup":2}"#;
         let value = parse_json(input).expect("parse duplicate-key JSON object");
         let RuntimeValue::Object(properties) = &value else {
@@ -3516,6 +3535,14 @@ mod json_integer_range_tests {
 
     #[test]
     fn unsigned_integer_above_i64_max_uses_json_float_contract() {
+        crate::isolate_test!(
+            unsigned_integer_above_i64_max_uses_json_float_contract,
+            __isolated_body_unsigned_integer_above_i64_max_uses_json_float_contract
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_unsigned_integer_above_i64_max_uses_json_float_contract() {
         let input = "9223372036854775808";
         let value = parse_json(input).expect("parse unsigned JSON integer above i64 range");
         let RuntimeValue::Float(number) = value else {
@@ -3568,6 +3595,14 @@ mod json_string_encoding_tests {
 
     #[test]
     fn strings_use_the_shared_json_escape_contract() {
+        crate::isolate_test!(
+            strings_use_the_shared_json_escape_contract,
+            __isolated_body_strings_use_the_shared_json_escape_contract
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_strings_use_the_shared_json_escape_contract() {
         for (value, expected) in [
             ("quote\" slash/ back\\", "\"quote\\\" slash/ back\\\\\""),
             ("\0\u{1}\u{1f}", "\"\\u0000\\u0001\\u001f\""),
@@ -3590,17 +3625,16 @@ mod json_parse_error_tests {
 
     #[test]
     fn malformed_input_returns_invalid_json_error() {
+        crate::isolate_test!(
+            malformed_input_returns_invalid_json_error,
+            __isolated_body_malformed_input_returns_invalid_json_error
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_malformed_input_returns_invalid_json_error() {
         let error = parse_json("{").expect_err("malformed JSON must not become JsonValue::Null");
         assert!(error.starts_with("invalid JSON:"), "{error}");
-    }
-}
-
-fn hex_digit(value: u8) -> Option<u8> {
-    match value {
-        b'0'..=b'9' => Some(value - b'0'),
-        b'a'..=b'f' => Some(value - b'a' + 10),
-        b'A'..=b'F' => Some(value - b'A' + 10),
-        _ => None,
     }
 }
 

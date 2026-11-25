@@ -5446,7 +5446,7 @@ async func main() -> int {
                     let [RuntimeValue::String(segment)] = arguments else {
                         return Err("decodePathSegment expects one String".to_owned());
                     };
-                    return Ok(crate::host::decode_path_segment(segment)
+                    return Ok(crate::url_runtime::decode_path_segment(segment)
                         .map(|value| RuntimeValue::String(Arc::from(value)))
                         .unwrap_or(RuntimeValue::Null));
                 }

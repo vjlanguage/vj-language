@@ -56,6 +56,7 @@ fn run_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8
     }
 
     let mut host = ProcessHost::default();
+    host.enable_standalone_shutdown();
     let result = match default_artifact_cache_directory() {
         Some(cache_directory) => run_executable_entry_cached(
             Path::new(&entry),

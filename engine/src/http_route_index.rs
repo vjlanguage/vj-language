@@ -163,26 +163,58 @@ mod tests {
 
     #[test]
     fn matches_linear_reference_over_106398_route_cases() {
-        let patterns = [
-            "", "/", "/a", "/a/", "/:x", "/:", "/:x/b", "/a/:y", "/a/b", "/:z/:q", "/a//b",
-            "/λ/%2F",
-        ];
-        let paths = [
-            "", "/", "/a", "/a/", "/b", "/a/b", "/b/b", "/a/a", "/a//b", "/λ/%2F", "/λ/%ZZ",
-            "/a/%2F", "/a/:x",
-        ];
-        let methods = ["GET", "POST", "HEAD"];
-        let mut checks = 0;
+        crate::isolated_test_process::run(
+            "http-route-index-matches_linear_reference_over_106398_route_cases",
+            "http_route_index::tests::matches_linear_reference_over_106398_route_cases",
+            || {
+                let patterns = [
+                    "", "/", "/a", "/a/", "/:x", "/:", "/:x/b", "/a/:y", "/a/b", "/:z/:q", "/a//b",
+                    "/λ/%2F",
+                ];
+                let paths = [
+                    "", "/", "/a", "/a/", "/b", "/a/b", "/b/b", "/a/a", "/a//b", "/λ/%2F",
+                    "/λ/%ZZ", "/a/%2F", "/a/:x",
+                ];
+                let methods = ["GET", "POST", "HEAD"];
+                let mut checks = 0;
 
-        for first in patterns {
-            for second in patterns {
-                for third in patterns {
-                    let routes = [
-                        route("GET", first),
-                        route("GET", second),
-                        route("GET", third),
-                        route("POST", first),
-                    ];
+                for first in patterns {
+                    for second in patterns {
+                        for third in patterns {
+                            let routes = [
+                                route("GET", first),
+                                route("GET", second),
+                                route("GET", third),
+                                route("POST", first),
+                            ];
+                            let index = HttpRouteIndex::new(&routes);
+                            for path in paths {
+                                for method in methods {
+                                    assert_eq!(
+                                        index.match_route(method, path),
+                                        reference(&routes, method, path),
+                                        "routes={routes:?} method={method} path={path:?}"
+                                    );
+                                    checks += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                let mut random = 0x5eed_u64;
+                for _ in 0..1000 {
+                    let mut routes = Vec::with_capacity(40);
+                    for _ in 0..40 {
+                        random = random
+                            .wrapping_mul(6_364_136_223_846_793_005)
+                            .wrapping_add(1);
+                        let method = if random & 1 == 0 { "GET" } else { "POST" };
+                        random = random
+                            .wrapping_mul(6_364_136_223_846_793_005)
+                            .wrapping_add(1);
+                        routes.push(route(method, patterns[(random as usize) % patterns.len()]));
+                    }
                     let index = HttpRouteIndex::new(&routes);
                     for path in paths {
                         for method in methods {
@@ -195,52 +227,26 @@ mod tests {
                         }
                     }
                 }
-            }
-        }
 
-        let mut random = 0x5eed_u64;
-        for _ in 0..1000 {
-            let mut routes = Vec::with_capacity(40);
-            for _ in 0..40 {
-                random = random
-                    .wrapping_mul(6_364_136_223_846_793_005)
-                    .wrapping_add(1);
-                let method = if random & 1 == 0 { "GET" } else { "POST" };
-                random = random
-                    .wrapping_mul(6_364_136_223_846_793_005)
-                    .wrapping_add(1);
-                routes.push(route(method, patterns[(random as usize) % patterns.len()]));
-            }
-            let index = HttpRouteIndex::new(&routes);
-            for path in paths {
-                for method in methods {
-                    assert_eq!(
-                        index.match_route(method, path),
-                        reference(&routes, method, path),
-                        "routes={routes:?} method={method} path={path:?}"
-                    );
-                    checks += 1;
-                }
-            }
-        }
-
-        let empty = HttpRouteIndex::new(&[]);
-        assert_eq!(empty.match_route("GET", "/a"), None);
-        let deep = "/a".repeat(4096);
-        let deep_routes = [route("GET", &deep)];
-        let deep_index = HttpRouteIndex::new(&deep_routes);
-        assert_eq!(deep_index.match_route("GET", &deep), Some(0));
-        assert_eq!(deep_index.match_route("GET", &(deep + "/b")), None);
-        let owned = {
-            let routes = [route("GET", "/a/:name"), route("GET", "/a/b")];
-            HttpRouteIndex::new(&routes)
-        };
-        assert_eq!(owned.match_route("GET", "/a/b"), Some(1));
-        assert_eq!(owned.match_route("GET", "/a/c"), Some(0));
-        assert_eq!(owned.match_route("get", "/a/b"), None);
-        assert_eq!(owned.match_route("GET", "/a/c"), Some(0));
-        checks += 6;
-        assert_eq!(checks, 106_398);
+                let empty = HttpRouteIndex::new(&[]);
+                assert_eq!(empty.match_route("GET", "/a"), None);
+                let deep = "/a".repeat(4096);
+                let deep_routes = [route("GET", &deep)];
+                let deep_index = HttpRouteIndex::new(&deep_routes);
+                assert_eq!(deep_index.match_route("GET", &deep), Some(0));
+                assert_eq!(deep_index.match_route("GET", &(deep + "/b")), None);
+                let owned = {
+                    let routes = [route("GET", "/a/:name"), route("GET", "/a/b")];
+                    HttpRouteIndex::new(&routes)
+                };
+                assert_eq!(owned.match_route("GET", "/a/b"), Some(1));
+                assert_eq!(owned.match_route("GET", "/a/c"), Some(0));
+                assert_eq!(owned.match_route("get", "/a/b"), None);
+                assert_eq!(owned.match_route("GET", "/a/c"), Some(0));
+                checks += 6;
+                assert_eq!(checks, 106_398);
+            },
+        );
     }
 
     fn route(method: &str, pattern: &str) -> HttpRoutePattern {

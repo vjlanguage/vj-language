@@ -1,11 +1,13 @@
 //! Validate the HTTP/1 request framing subset implemented by both transports.
 
+use crate::http_host_authority::is_valid_http_host_authority;
 use http::HeaderMap;
 use http::header::{CONTENT_LENGTH, HOST, TRANSFER_ENCODING};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RequestFramingError {
     MissingOrDuplicateHost,
+    InvalidHost,
     InvalidContentLength,
     UnsupportedTransferEncoding,
     ConflictingFraming,
@@ -18,6 +20,9 @@ pub(crate) fn validate(headers: &HeaderMap) -> Result<(), RequestFramingError> {
     };
     if hosts.next().is_some() || trim_ows(host.as_bytes()).is_empty() {
         return Err(RequestFramingError::MissingOrDuplicateHost);
+    }
+    if !is_valid_http_host_authority(trim_ows(host.as_bytes())) {
+        return Err(RequestFramingError::InvalidHost);
     }
 
     let mut content_length = None;
@@ -37,14 +42,15 @@ pub(crate) fn validate(headers: &HeaderMap) -> Result<(), RequestFramingError> {
 
     let mut transfer_encodings = headers.get_all(TRANSFER_ENCODING).iter();
     let transfer_encoding = transfer_encodings.next();
-    if transfer_encodings.next().is_some()
-        || transfer_encoding
-            .is_some_and(|value| !eq_ascii_ignore_case(trim_ows(value.as_bytes()), b"chunked"))
-    {
-        return Err(RequestFramingError::UnsupportedTransferEncoding);
-    }
+    let duplicate_transfer_encoding = transfer_encodings.next().is_some();
+    let supported_transfer_encoding = !duplicate_transfer_encoding
+        && transfer_encoding
+            .is_none_or(|value| eq_ascii_ignore_case(trim_ows(value.as_bytes()), b"chunked"));
     if content_length.is_some() && transfer_encoding.is_some() {
         return Err(RequestFramingError::ConflictingFraming);
+    }
+    if !supported_transfer_encoding {
+        return Err(RequestFramingError::UnsupportedTransferEncoding);
     }
     Ok(())
 }
@@ -71,6 +77,7 @@ fn eq_ascii_ignore_case(left: &[u8], right: &[u8]) -> bool {
 mod tests {
     use super::{RequestFramingError, validate};
     use http::HeaderMap;
+    use http::Method;
     use http::header::{CONTENT_LENGTH, HOST, HeaderValue, TRANSFER_ENCODING};
 
     fn headers() -> HeaderMap {
@@ -81,67 +88,123 @@ mod tests {
 
     #[test]
     fn accepts_unambiguous_http11_framing() {
-        assert_eq!(validate(&headers()), Ok(()));
-        let mut content_length = headers();
-        content_length.append(CONTENT_LENGTH, HeaderValue::from_static("4"));
-        assert_eq!(validate(&content_length), Ok(()));
+        crate::isolated_test_process::run(
+            "http-request-framing-accepts_unambiguous_http11_framing",
+            "http_request_framing::tests::accepts_unambiguous_http11_framing",
+            || {
+                assert_eq!(validate(&headers()), Ok(()));
+                let mut content_length = headers();
+                content_length.append(CONTENT_LENGTH, HeaderValue::from_static("4"));
+                assert_eq!(validate(&content_length), Ok(()));
 
-        let mut chunked = headers();
-        chunked.append(TRANSFER_ENCODING, HeaderValue::from_static(" Chunked\t"));
-        assert_eq!(validate(&chunked), Ok(()));
+                let mut chunked = headers();
+                chunked.append(TRANSFER_ENCODING, HeaderValue::from_static(" Chunked\t"));
+                assert_eq!(validate(&chunked), Ok(()));
+            },
+        );
     }
 
     #[test]
     fn rejects_ambiguous_or_unsupported_framing_before_body_consumption() {
-        let missing_host = HeaderMap::new();
-        assert_eq!(
-            validate(&missing_host),
-            Err(RequestFramingError::MissingOrDuplicateHost)
-        );
+        crate::isolated_test_process::run(
+            "http-request-framing-rejects_ambiguous_or_unsupported_framing_before_body_consumption",
+            "http_request_framing::tests::rejects_ambiguous_or_unsupported_framing_before_body_consumption",
+            || {
+                let missing_host = HeaderMap::new();
+                assert_eq!(
+                    validate(&missing_host),
+                    Err(RequestFramingError::MissingOrDuplicateHost)
+                );
 
-        let mut duplicate_host = headers();
-        duplicate_host.append(HOST, HeaderValue::from_static("other.test"));
-        assert_eq!(
-            validate(&duplicate_host),
-            Err(RequestFramingError::MissingOrDuplicateHost)
-        );
+                let mut duplicate_host = headers();
+                duplicate_host.append(HOST, HeaderValue::from_static("other.test"));
+                assert_eq!(
+                    validate(&duplicate_host),
+                    Err(RequestFramingError::MissingOrDuplicateHost)
+                );
 
-        let mut duplicate_lengths = headers();
-        duplicate_lengths.append(CONTENT_LENGTH, HeaderValue::from_static("4"));
-        duplicate_lengths.append(CONTENT_LENGTH, HeaderValue::from_static("4"));
-        assert_eq!(
-            validate(&duplicate_lengths),
-            Err(RequestFramingError::InvalidContentLength)
-        );
+                let mut invalid_host = HeaderMap::new();
+                invalid_host.append(HOST, HeaderValue::from_static("bad host"));
+                assert_eq!(
+                    validate(&invalid_host),
+                    Err(RequestFramingError::InvalidHost)
+                );
 
-        let mut invalid_length = headers();
-        invalid_length.append(CONTENT_LENGTH, HeaderValue::from_static("4, 5"));
-        assert_eq!(
-            validate(&invalid_length),
-            Err(RequestFramingError::InvalidContentLength)
-        );
+                let mut duplicate_lengths = headers();
+                duplicate_lengths.append(CONTENT_LENGTH, HeaderValue::from_static("4"));
+                duplicate_lengths.append(CONTENT_LENGTH, HeaderValue::from_static("4"));
+                assert_eq!(
+                    validate(&duplicate_lengths),
+                    Err(RequestFramingError::InvalidContentLength)
+                );
 
-        let mut duplicate_transfer = headers();
-        duplicate_transfer.append(TRANSFER_ENCODING, HeaderValue::from_static("chunked"));
-        duplicate_transfer.append(TRANSFER_ENCODING, HeaderValue::from_static("chunked"));
-        assert_eq!(
-            validate(&duplicate_transfer),
-            Err(RequestFramingError::UnsupportedTransferEncoding)
-        );
+                let mut invalid_length = headers();
+                invalid_length.append(CONTENT_LENGTH, HeaderValue::from_static("4, 5"));
+                assert_eq!(
+                    validate(&invalid_length),
+                    Err(RequestFramingError::InvalidContentLength)
+                );
 
-        let mut unsupported_transfer = headers();
-        unsupported_transfer.append(TRANSFER_ENCODING, HeaderValue::from_static("gzip, chunked"));
-        assert_eq!(
-            validate(&unsupported_transfer),
-            Err(RequestFramingError::UnsupportedTransferEncoding)
-        );
+                let mut duplicate_transfer = headers();
+                duplicate_transfer.append(TRANSFER_ENCODING, HeaderValue::from_static("chunked"));
+                duplicate_transfer.append(TRANSFER_ENCODING, HeaderValue::from_static("chunked"));
+                assert_eq!(
+                    validate(&duplicate_transfer),
+                    Err(RequestFramingError::UnsupportedTransferEncoding)
+                );
 
-        let mut conflicting_framing = headers();
-        conflicting_framing.append(CONTENT_LENGTH, HeaderValue::from_static("4"));
-        conflicting_framing.append(TRANSFER_ENCODING, HeaderValue::from_static("chunked"));
-        assert_eq!(
-            validate(&conflicting_framing),
-            Err(RequestFramingError::ConflictingFraming)
+                let mut unsupported_transfer = headers();
+                unsupported_transfer
+                    .append(TRANSFER_ENCODING, HeaderValue::from_static("gzip, chunked"));
+                assert_eq!(
+                    validate(&unsupported_transfer),
+                    Err(RequestFramingError::UnsupportedTransferEncoding)
+                );
+
+                let mut conflicting_framing = headers();
+                conflicting_framing.append(CONTENT_LENGTH, HeaderValue::from_static("4"));
+                conflicting_framing.append(TRANSFER_ENCODING, HeaderValue::from_static("chunked"));
+                assert_eq!(
+                    validate(&conflicting_framing),
+                    Err(RequestFramingError::ConflictingFraming)
+                );
+
+                let mut unsupported_transfer_with_length = headers();
+                unsupported_transfer_with_length
+                    .append(CONTENT_LENGTH, HeaderValue::from_static("4"));
+                unsupported_transfer_with_length
+                    .append(TRANSFER_ENCODING, HeaderValue::from_static("gzip"));
+                assert_eq!(
+                    validate(&unsupported_transfer_with_length),
+                    Err(RequestFramingError::ConflictingFraming)
+                );
+
+                let mut duplicate_transfer_with_length = headers();
+                duplicate_transfer_with_length
+                    .append(CONTENT_LENGTH, HeaderValue::from_static("4"));
+                duplicate_transfer_with_length
+                    .append(TRANSFER_ENCODING, HeaderValue::from_static("chunked"));
+                duplicate_transfer_with_length
+                    .append(TRANSFER_ENCODING, HeaderValue::from_static("chunked"));
+                assert_eq!(
+                    validate(&duplicate_transfer_with_length),
+                    Err(RequestFramingError::ConflictingFraming)
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn method_token_validation_uses_the_rust_http_parser_contract() {
+        crate::isolated_test_process::run(
+            "http-request-framing-method-token-validation-uses-the-rust-http-parser-contract",
+            "http_request_framing::tests::method_token_validation_uses_the_rust_http_parser_contract",
+            || {
+                assert_eq!(Method::from_bytes(b"VJ-Run").unwrap().as_str(), "VJ-Run");
+                assert!(Method::from_bytes(b"GE[T").is_err());
+                assert!(Method::from_bytes(b"GE\tT").is_err());
+                assert!(Method::from_bytes(b"").is_err());
+            },
         );
     }
 }

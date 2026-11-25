@@ -11,9 +11,13 @@ use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
+use std::{
+    future::{Future, pending},
+    pin::Pin,
+};
 
 use tokio::sync::mpsc;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
 
 use crate::execution::HostValue;
@@ -31,6 +35,40 @@ const MAX_BCRYPT_COST: u32 = 16;
 const FILESYSTEM_WORKERS: usize = 2;
 const FILESYSTEM_INPUT_BUDGET: usize = 128 * 1024 * 1024;
 const RUNTIME_START_TIMEOUT: Duration = Duration::from_secs(5);
+
+type ShutdownSignal = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+async fn install_shutdown_signal(standalone: bool) -> Result<Option<ShutdownSignal>, String> {
+    if !standalone {
+        return Ok(None);
+    }
+
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+
+        let mut interrupt = signal(SignalKind::interrupt())
+            .map_err(|error| format!("could not install SIGINT shutdown handler: {error}"))?;
+        let mut terminate = signal(SignalKind::terminate())
+            .map_err(|error| format!("could not install SIGTERM shutdown handler: {error}"))?;
+        return Ok(Some(Box::pin(async move {
+            tokio::select! {
+                _ = interrupt.recv() => {},
+                _ = terminate.recv() => {},
+            }
+        })));
+    }
+
+    #[cfg(windows)]
+    {
+        Err("standalone graceful signal shutdown is not implemented on Windows".to_owned())
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        Err("standalone graceful signal shutdown is unsupported on this platform".to_owned())
+    }
+}
 
 enum HostServiceCommand {
     QueryDatabaseSync {
@@ -163,10 +201,11 @@ pub(crate) struct HostServiceRuntime {
     next_transaction_token: AtomicI64,
     filesystem_resources: Arc<Mutex<crate::filesystem_runtime::ScopedResources>>,
     filesystem_input_budget: Arc<Semaphore>,
+    standalone_shutdown: bool,
 }
 
 impl HostServiceRuntime {
-    pub(crate) fn new() -> Result<Self, String> {
+    pub(crate) fn new(standalone_shutdown: bool) -> Result<Self, String> {
         let (event_sender, event_receiver) = bounded(EVENT_CAPACITY)
             .map_err(|error| format!("invalid host event queue capacity: {error:?}"))?;
         let (commands, command_receiver) = mpsc::channel(COMMAND_CAPACITY);
@@ -185,6 +224,7 @@ impl HostServiceRuntime {
                 crate::filesystem_runtime::ScopedResources::default(),
             )),
             filesystem_input_budget: Arc::new(Semaphore::new(FILESYSTEM_INPUT_BUDGET)),
+            standalone_shutdown,
         })
     }
 
@@ -557,6 +597,7 @@ impl HostServiceRuntime {
             .ok_or_else(|| "host service synchronous runtime cannot be restarted".to_owned())?;
         let event_sender = self.event_sender.clone();
         let filesystem_resources = self.filesystem_resources.clone();
+        let standalone_shutdown = self.standalone_shutdown;
         let (ready_tx, ready_rx) = std_mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("vj-host-services".to_owned())
@@ -573,12 +614,21 @@ impl HostServiceRuntime {
                         return;
                     }
                 };
+                let shutdown_signal =
+                    match runtime.block_on(install_shutdown_signal(standalone_shutdown)) {
+                        Ok(signal) => signal,
+                        Err(error) => {
+                            let _ = ready_tx.send(Err(error));
+                            return;
+                        }
+                    };
                 if ready_tx.send(Ok(())).is_ok() {
                     runtime.block_on(run_services(
                         commands,
                         sync_commands,
                         event_sender,
                         filesystem_resources,
+                        shutdown_signal,
                     ));
                 }
             })
@@ -628,6 +678,7 @@ async fn run_services(
     mut sync_commands: mpsc::Receiver<HostServiceCommand>,
     event_sender: HostEventSender<HostEvent>,
     filesystem_resources: Arc<Mutex<crate::filesystem_runtime::ScopedResources>>,
+    shutdown_signal: Option<ShutdownSignal>,
 ) {
     let pools = crate::database_runtime::Pools::default();
     let transactions = crate::database_runtime::Transactions::default();
@@ -640,9 +691,28 @@ async fn run_services(
     let mut filesystem_maintenance = tokio::time::interval(Duration::from_millis(50));
     let mut database_transaction_maintenance = tokio::time::interval(Duration::from_millis(100));
     let mut servers = JoinSet::new();
+    let mut shutdown = shutdown_signal.map(|signal| {
+        let (sender, receiver) = watch::channel(false);
+        tokio::spawn(async move {
+            signal.await;
+            let _ = sender.send(true);
+        });
+        receiver
+    });
+    let mut shutdown_requested = false;
     loop {
         tokio::select! {
-            sync_command = sync_commands.recv(), if !sync_commands.is_closed() => match sync_command {
+            _ = async {
+                match shutdown.as_mut() {
+                    Some(receiver) => { let _ = receiver.changed().await; }
+                    None => pending::<()>().await,
+                }
+            }, if shutdown.is_some() && !shutdown_requested => {
+                shutdown_requested = true;
+                commands.close();
+                sync_commands.close();
+            }
+            sync_command = sync_commands.recv(), if !sync_commands.is_closed() || !sync_commands.is_empty() => match sync_command {
                 Some(HostServiceCommand::QueryDatabaseSync { token, sql, parameters, response }) => {
                     let outcome = crate::database_runtime::query_sync(&pools, token, sql, parameters).await;
                     let _ = response.send(outcome);
@@ -662,9 +732,10 @@ async fn run_services(
                     dispatcher,
                 }) => {
                     let event_sender = event_sender.clone();
+                    let shutdown = shutdown.as_ref().map(watch::Receiver::clone);
                     servers.spawn(async move {
                         dispatcher
-                            .run_server(address, max_request_body_bytes, callback, task, event_sender)
+                            .run_server(address, max_request_body_bytes, callback, task, event_sender, shutdown)
                             .await;
                     });
                 }
@@ -900,8 +971,12 @@ async fn run_services(
                     });
                 }
                 None => {
-                    servers.abort_all();
-                    while servers.join_next().await.is_some() {}
+                    if shutdown_requested {
+                        while servers.join_next().await.is_some() {}
+                    } else {
+                        servers.abort_all();
+                        while servers.join_next().await.is_some() {}
+                    }
                     crate::database_runtime::close_all(&pools, &transactions).await;
                     return;
                 }
@@ -965,4 +1040,43 @@ async fn send_database_completion(
             crate::execution::HostTaskCompletion { task, outcome },
         ))
         .await;
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::install_shutdown_signal;
+    use std::process::Command;
+    use std::time::Duration;
+
+    #[test]
+    fn standalone_shutdown_observes_sigterm() {
+        crate::isolated_test_process::run(
+            "http-graceful-shutdown",
+            "host_service_runtime::tests::standalone_shutdown_observes_sigterm",
+            || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(async {
+                        let signal = install_shutdown_signal(true)
+                            .await
+                            .unwrap()
+                            .expect("standalone mode installs a signal owner");
+                        let waiter = tokio::spawn(signal);
+                        tokio::task::yield_now().await;
+                        let pid = std::process::id().to_string();
+                        let status = Command::new("/bin/kill")
+                            .args(["-TERM", pid.as_str()])
+                            .status()
+                            .expect("send SIGTERM to the isolated test process");
+                        assert!(status.success());
+                        tokio::time::timeout(Duration::from_secs(2), waiter)
+                            .await
+                            .expect("SIGTERM was not observed")
+                            .unwrap();
+                    });
+            },
+        );
+    }
 }

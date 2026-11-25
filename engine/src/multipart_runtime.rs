@@ -6,6 +6,7 @@ use http::HeaderMap;
 use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use mime::Mime;
 use multer::{Constraints, Multipart, SizeLimit};
+use std::collections::HashSet;
 
 const MAX_PARTS: usize = 512;
 const MAX_FILES: usize = 256;
@@ -45,8 +46,29 @@ pub async fn parse(
     if body.len() > max_body_bytes {
         return Err(MultipartError::BodyTooLarge);
     }
-    let boundary =
-        multer::parse_boundary(content_type).map_err(|_| MultipartError::InvalidContentType)?;
+    let parsed_content_type = content_type
+        .parse::<Mime>()
+        .map_err(|_| MultipartError::InvalidContentType)?;
+    if parsed_content_type.type_() != mime::MULTIPART
+        || parsed_content_type.subtype() != mime::FORM_DATA
+    {
+        return Err(MultipartError::InvalidContentType);
+    }
+    reject_duplicate_parameters(&parsed_content_type)
+        .map_err(|_| MultipartError::InvalidContentType)?;
+    let boundary = parsed_content_type
+        .get_param(mime::BOUNDARY)
+        .map(|value| value.as_str().to_owned())
+        .ok_or(MultipartError::InvalidContentType)?;
+    if !valid_boundary(&boundary) {
+        return Err(MultipartError::InvalidContentType);
+    }
+    let opening_marker = format!("--{boundary}");
+    let Some((opening_start, _, _)) = find_opening_boundary(&body, opening_marker.as_bytes())
+    else {
+        return Err(MultipartError::Malformed);
+    };
+    let body = body.slice(opening_start..);
     reject_ambiguous_part_headers(&body, &boundary)?;
     let chunks = stream::once(async move { Ok::<Bytes, std::convert::Infallible>(body) });
     let limits = SizeLimit::new()
@@ -77,6 +99,9 @@ pub async fn parse(
         let parsed_content_type = field.content_type();
         if content_type_header.is_some() != parsed_content_type.is_some() {
             return Err(MultipartError::Malformed);
+        }
+        if let Some(parsed_content_type) = parsed_content_type.as_ref() {
+            reject_duplicate_parameters(parsed_content_type)?;
         }
         if field.headers().contains_key("content-transfer-encoding") {
             return Err(MultipartError::Malformed);
@@ -113,15 +138,13 @@ pub async fn parse(
         }
         let bytes = data.freeze();
         let text = if file_name.is_none() {
-            if field_name == "_charset_"
-                && !crate::http_text::decode_utf8_replacement(&bytes).eq_ignore_ascii_case("utf-8")
-                || charset.is_some_and(|charset| {
-                    !charset.eq_ignore_ascii_case("utf-8") && !charset.eq_ignore_ascii_case("utf8")
-                })
+            let text = crate::http_text::decode_utf8_replacement(&bytes);
+            if (field_name == "_charset_" && !is_supported_utf8_label(&text))
+                || charset.is_some_and(|charset| !is_supported_utf8_label(&charset))
             {
                 return Err(MultipartError::Malformed);
             }
-            Some(crate::http_text::decode_utf8_replacement(&bytes))
+            Some(text)
         } else {
             None
         };
@@ -134,6 +157,37 @@ pub async fn parse(
         });
     }
     Ok(parts)
+}
+
+fn is_supported_utf8_label(label: &str) -> bool {
+    // Delegate label parsing to WHATWG's registry and permit only UTF-8 here.
+    encoding_rs::Encoding::for_label(label.as_bytes()) == Some(encoding_rs::UTF_8)
+}
+
+// RFC 2046 §5.1.1: one to 70 ASCII bchars, with no trailing space.
+fn valid_boundary(boundary: &str) -> bool {
+    if boundary.is_empty() || boundary.len() > 70 || boundary.ends_with(' ') {
+        return false;
+    }
+    boundary.bytes().all(|byte| {
+        byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'\''
+                    | b'('
+                    | b')'
+                    | b'+'
+                    | b'_'
+                    | b','
+                    | b'-'
+                    | b'.'
+                    | b'/'
+                    | b':'
+                    | b'='
+                    | b'?'
+                    | b' '
+            )
+    })
 }
 
 fn map_parser_error(error: multer::Error) -> MultipartError {
@@ -153,30 +207,17 @@ fn reject_ambiguous_part_headers(body: &[u8], boundary: &str) -> Result<(), Mult
     let delimiter = format!("\r\n{marker}");
     let marker = marker.as_bytes();
     let delimiter = delimiter.as_bytes();
-    let mut cursor = 0;
+    let Some((_, mut cursor, final_boundary)) = find_opening_boundary(body, marker) else {
+        return Ok(());
+    };
+    if final_boundary {
+        return Ok(());
+    }
 
     loop {
         let Some(rest) = body.get(cursor..) else {
             return Ok(());
         };
-        let Some(rest) = rest.strip_prefix(marker) else {
-            return Ok(());
-        };
-        cursor = body.len() - rest.len();
-        if rest.starts_with(b"--") {
-            return Ok(());
-        }
-        let mut padding = 0;
-        while matches!(rest.get(padding), Some(b' ' | b'\t')) {
-            padding += 1;
-        }
-        let Some(rest) = rest
-            .get(padding..)
-            .and_then(|rest| rest.strip_prefix(b"\r\n"))
-        else {
-            return Ok(());
-        };
-        cursor += padding + 2;
 
         let (headers, data_start) = if rest.starts_with(b"\r\n") {
             (&rest[..0], cursor + 2)
@@ -219,8 +260,46 @@ fn reject_ambiguous_part_headers(body: &[u8], boundary: &str) -> Result<(), Mult
         let Some(relative) = find_valid_delimiter(&body[data_start..], delimiter) else {
             return Ok(());
         };
-        cursor = data_start + relative + 2;
+        let boundary_start = data_start + relative + 2;
+        let Some((after_boundary, final_boundary)) =
+            parse_boundary_line(body, boundary_start, marker)
+        else {
+            return Ok(());
+        };
+        if final_boundary {
+            return Ok(());
+        }
+        cursor = after_boundary;
     }
+}
+
+fn find_opening_boundary(body: &[u8], marker: &[u8]) -> Option<(usize, usize, bool)> {
+    let mut search = 0;
+    while let Some(relative) = find_bytes(&body[search..], marker) {
+        let start = search + relative;
+        let is_line_start = start == 0 || body.get(start.saturating_sub(2)..start) == Some(b"\r\n");
+        if is_line_start {
+            if let Some((after, final_boundary)) = parse_boundary_line(body, start, marker) {
+                return Some((start, after, final_boundary));
+            }
+        }
+        search = start + marker.len();
+    }
+    None
+}
+
+fn parse_boundary_line(body: &[u8], start: usize, marker: &[u8]) -> Option<(usize, bool)> {
+    let rest = body.get(start..)?.strip_prefix(marker)?;
+    let final_boundary = rest.starts_with(b"--");
+    let mut padding = usize::from(final_boundary) * 2;
+    while matches!(rest.get(padding), Some(b' ' | b'\t')) {
+        padding += 1;
+    }
+    if rest.get(padding..)?.starts_with(b"\r\n") {
+        return Some((start + marker.len() + padding + 2, final_boundary));
+    }
+    (final_boundary && rest.get(padding..)?.is_empty())
+        .then_some((start + marker.len() + padding, true))
 }
 
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -257,31 +336,34 @@ fn parse_disposition(headers: &HeaderMap) -> Result<(String, Option<String>), Mu
         .get(CONTENT_DISPOSITION)
         .ok_or(MultipartError::Malformed)?
         .as_bytes();
-    let value = crate::http_text::decode_utf8_replacement_without_bom(value);
-    let (disposition, parameters) = value
-        .split_once(';')
-        .map_or((value.as_str(), ""), |(disposition, parameters)| {
-            (disposition, parameters)
-        });
-    if !disposition.trim().eq_ignore_ascii_case("form-data") {
+    let (disposition, parameters) = parse_mime_parameters(value)?;
+    if !disposition.eq_ignore_ascii_case("form-data") {
         return Err(MultipartError::Malformed);
     }
-    // Disposition and media-type parameters use the same MIME grammar. Reuse
-    // the maintained `mime` parser instead of duplicating token and quoting
-    // rules in this Rust boundary.
-    let parsed = format!("multipart/form-data;{parameters}")
-        .parse::<Mime>()
-        .map_err(|_| MultipartError::Malformed)?;
-
+    let mut seen = HashSet::new();
     let mut name = None;
     let mut filename = None;
-    for (key, value) in parsed.params() {
-        let key = key.as_str();
-        let value = value.as_str().to_owned();
-        match key {
-            "name" => set_consistent_parameter(&mut name, value)?,
-            "filename" => set_consistent_parameter(&mut filename, value)?,
-            _ if key.starts_with("filename*") => {
+    for (key, value) in parameters {
+        let normalized_key = key.to_ascii_lowercase();
+        if !seen.insert(normalized_key.clone()) {
+            return Err(MultipartError::Malformed);
+        }
+        match normalized_key.as_str() {
+            "name" => set_consistent_parameter(
+                &mut name,
+                crate::http_text::decode_utf8_replacement_without_bom(&value),
+            )?,
+            "filename" => {
+                let basename = value
+                    .rsplit(|byte| matches!(byte, b'/' | b'\\'))
+                    .next()
+                    .unwrap_or_default();
+                set_consistent_parameter(
+                    &mut filename,
+                    crate::http_text::decode_utf8_replacement_without_bom(basename),
+                )?;
+            }
+            _ if normalized_key.starts_with("filename*") => {
                 return Err(MultipartError::Malformed);
             }
             _ => {}
@@ -289,14 +371,98 @@ fn parse_disposition(headers: &HeaderMap) -> Result<(String, Option<String>), Mu
     }
 
     let name = name.ok_or(MultipartError::Malformed)?;
-    let filename = filename.map(|filename| {
-        filename
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or_default()
-            .to_owned()
-    });
     Ok((name, filename))
+}
+
+fn parse_mime_parameters(value: &[u8]) -> Result<(String, Vec<(String, Vec<u8>)>), MultipartError> {
+    fn skip_ows(bytes: &[u8], position: &mut usize) {
+        while matches!(bytes.get(*position), Some(b' ' | b'\t')) {
+            *position += 1;
+        }
+    }
+
+    fn is_token(byte: u8) -> bool {
+        byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'!' | b'#'..=b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+            )
+    }
+
+    fn take_token<'a>(bytes: &'a [u8], position: &mut usize) -> Option<&'a [u8]> {
+        let start = *position;
+        while bytes.get(*position).is_some_and(|byte| is_token(*byte)) {
+            *position += 1;
+        }
+        if *position == start {
+            None
+        } else {
+            Some(&bytes[start..*position])
+        }
+    }
+
+    fn take_value(bytes: &[u8], position: &mut usize) -> Option<Vec<u8>> {
+        if bytes.get(*position) != Some(&b'"') {
+            return Some(take_token(bytes, position)?.to_vec());
+        }
+        *position += 1;
+        let mut decoded = Vec::new();
+        loop {
+            let byte = *bytes.get(*position)?;
+            match byte {
+                b'"' => {
+                    *position += 1;
+                    return Some(decoded);
+                }
+                b'\\' => {
+                    *position += 1;
+                    let escaped = *bytes.get(*position)?;
+                    if !(escaped == b'\t'
+                        || escaped == b' '
+                        || (0x21..=0x7e).contains(&escaped)
+                        || escaped >= 0x80)
+                    {
+                        return None;
+                    }
+                    decoded.push(escaped);
+                    *position += 1;
+                }
+                b'\t' | b' ' | 0x21..=0x5b | 0x5d..=0x7e | 0x80..=0xff => {
+                    decoded.push(byte);
+                    *position += 1;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    let bytes = value;
+    let mut position = 0;
+    skip_ows(bytes, &mut position);
+    let disposition = take_token(bytes, &mut position).ok_or(MultipartError::Malformed)?;
+    let disposition =
+        String::from_utf8(disposition.to_vec()).map_err(|_| MultipartError::Malformed)?;
+    skip_ows(bytes, &mut position);
+    let mut parameters = Vec::new();
+    while position < bytes.len() {
+        if bytes[position] != b';' {
+            return Err(MultipartError::Malformed);
+        }
+        position += 1;
+        skip_ows(bytes, &mut position);
+        let name = take_token(bytes, &mut position).ok_or(MultipartError::Malformed)?;
+        let name = String::from_utf8(name.to_vec()).map_err(|_| MultipartError::Malformed)?;
+        skip_ows(bytes, &mut position);
+        if bytes.get(position) != Some(&b'=') {
+            return Err(MultipartError::Malformed);
+        }
+        position += 1;
+        skip_ows(bytes, &mut position);
+        let parameter_value = take_value(bytes, &mut position).ok_or(MultipartError::Malformed)?;
+        parameters.push((name, parameter_value));
+        skip_ows(bytes, &mut position);
+    }
+    Ok((disposition.to_owned(), parameters))
 }
 
 fn set_consistent_parameter(
@@ -311,6 +477,16 @@ fn set_consistent_parameter(
             Ok(())
         }
     }
+}
+
+fn reject_duplicate_parameters(parsed: &Mime) -> Result<(), MultipartError> {
+    let mut parameters = HashSet::<String>::new();
+    for (key, _) in parsed.params() {
+        if !parameters.insert(key.as_str().to_ascii_lowercase()) {
+            return Err(MultipartError::Malformed);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -330,6 +506,14 @@ mod disposition_tests {
 
     #[test]
     fn disposition_parameters_are_case_insensitive_and_strip_paths() {
+        crate::isolate_test!(
+            disposition_parameters_are_case_insensitive_and_strip_paths,
+            __isolated_body_disposition_parameters_are_case_insensitive_and_strip_paths
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_disposition_parameters_are_case_insensitive_and_strip_paths() {
         assert_eq!(
             parse_disposition(&headers(
                 r#"FORM-DATA; NAME="avatar"; FILENAME="dir\\photo.png""#
@@ -340,6 +524,14 @@ mod disposition_tests {
 
     #[test]
     fn rejects_rfc7578_filename_star_and_conflicting_duplicate_parameters() {
+        crate::isolate_test!(
+            rejects_rfc7578_filename_star_and_conflicting_duplicate_parameters,
+            __isolated_body_rejects_rfc7578_filename_star_and_conflicting_duplicate_parameters
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_rfc7578_filename_star_and_conflicting_duplicate_parameters() {
         assert_eq!(
             parse_disposition(&headers(r#"form-data; name=x; filename*=utf-8''x"#)),
             Err(MultipartError::Malformed)
@@ -356,6 +548,14 @@ mod disposition_tests {
 
     #[test]
     fn preserves_utf8_disposition_metadata() {
+        crate::isolate_test!(
+            preserves_utf8_disposition_metadata,
+            __isolated_body_preserves_utf8_disposition_metadata
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_preserves_utf8_disposition_metadata() {
         assert_eq!(
             parse_disposition(&headers(
                 r#"form-data; name="头像"; filename="目录/照片.png""#
@@ -365,7 +565,37 @@ mod disposition_tests {
     }
 
     #[test]
+    fn disposition_parameters_decode_rfc_quoted_pairs() {
+        crate::isolate_test!(
+            disposition_parameters_decode_rfc_quoted_pairs,
+            __isolated_body_disposition_parameters_decode_rfc_quoted_pairs
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_disposition_parameters_decode_rfc_quoted_pairs() {
+        assert_eq!(
+            parse_disposition(&headers(
+                r#"form-data; name="my\"field"; filename="dir/quote\"photo.txt""#
+            )),
+            Ok(("my\"field".to_owned(), Some("quote\"photo.txt".to_owned())))
+        );
+        assert_eq!(
+            parse_disposition(&headers(r#"form-data; name="back\\slash""#)),
+            Ok(("back\\slash".to_owned(), None))
+        );
+    }
+
+    #[test]
     fn preserves_unknown_extended_parameters_without_treating_them_as_filename() {
+        crate::isolate_test!(
+            preserves_unknown_extended_parameters_without_treating_them_as_filename,
+            __isolated_body_preserves_unknown_extended_parameters_without_treating_them_as_filename
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_preserves_unknown_extended_parameters_without_treating_them_as_filename() {
         assert_eq!(
             parse_disposition(&headers(
                 r#"form-data; name=x; creation-date*=utf-8''today"#
@@ -422,6 +652,14 @@ mod tests {
 
     #[tokio::test]
     async fn enforces_matching_part_file_and_field_count_limits() {
+        crate::isolate_async_test!(
+            enforces_matching_part_file_and_field_count_limits,
+            __isolated_body_enforces_matching_part_file_and_field_count_limits
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_enforces_matching_part_file_and_field_count_limits() {
         assert_eq!(
             (MAX_PARTS, MAX_FILES, MAX_FIELDS, MAX_PART_BYTES),
             (512, 256, 256, 10 * 1024 * 1024)
@@ -447,6 +685,14 @@ mod tests {
 
     #[tokio::test]
     async fn enforces_matching_multipart_header_count_and_byte_limits() {
+        crate::isolate_async_test!(
+            enforces_matching_multipart_header_count_and_byte_limits,
+            __isolated_body_enforces_matching_multipart_header_count_and_byte_limits
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_enforces_matching_multipart_header_count_and_byte_limits() {
         assert_eq!((MAX_PART_HEADERS, MAX_PART_HEADER_BYTES), (32, 64 * 1024));
         assert!(
             parse(CONTENT_TYPE, part_with_headers(32, false), 1 << 20, 128)
@@ -465,6 +711,14 @@ mod tests {
 
     #[tokio::test]
     async fn preserves_binary_file_bytes_and_field_order() {
+        crate::isolate_async_test!(
+            preserves_binary_file_bytes_and_field_order,
+            __isolated_body_preserves_binary_file_bytes_and_field_order
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_preserves_binary_file_bytes_and_field_order() {
         let input = [0, 0xff, 0, b'P', b'N', b'G', b'\r', b'\n', 0x80];
         let parsed = parse(CONTENT_TYPE, body(&input), 1024, 128).await.unwrap();
         assert_eq!(parsed.len(), 2);
@@ -479,6 +733,14 @@ mod tests {
 
     #[tokio::test]
     async fn replaces_invalid_text_utf8_in_text_fields() {
+        crate::isolate_async_test!(
+            replaces_invalid_text_utf8_in_text_fields,
+            __isolated_body_replaces_invalid_text_utf8_in_text_fields
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_replaces_invalid_text_utf8_in_text_fields() {
         let mut body =
             b"--VjBoundary\r\nContent-Disposition: form-data; name=\"field\"\r\n\r\n".to_vec();
         body.extend_from_slice(&[0xff, 0xfe]);
@@ -493,6 +755,14 @@ mod tests {
 
     #[tokio::test]
     async fn parses_case_insensitive_disposition_and_strips_filename_path() {
+        crate::isolate_async_test!(
+            parses_case_insensitive_disposition_and_strips_filename_path,
+            __isolated_body_parses_case_insensitive_disposition_and_strips_filename_path
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_parses_case_insensitive_disposition_and_strips_filename_path() {
         let body = Bytes::from_static(
             b"--VjBoundary\r\nContent-Disposition: FORM-DATA; NAME=upload; FILENAME=\"dir\\\\photo.png\"\r\n\r\ndata\r\n--VjBoundary--\r\n",
         );
@@ -504,7 +774,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn parses_quoted_pair_metadata_through_multipart_entrypoint() {
+        crate::isolate_async_test!(
+            parses_quoted_pair_metadata_through_multipart_entrypoint,
+            __isolated_body_parses_quoted_pair_metadata_through_multipart_entrypoint
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_parses_quoted_pair_metadata_through_multipart_entrypoint() {
+        let body = Bytes::from_static(
+            b"--VjBoundary\r\nContent-Disposition: form-data; name=\"my\\\"field\"; filename=\"dir/quote\\\"photo.txt\"\r\n\r\npayload\r\n--VjBoundary--\r\n",
+        );
+        let parsed = parse(CONTENT_TYPE, body, 1024, 128).await.unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].field_name, "my\"field");
+        assert_eq!(parsed[0].file_name.as_deref(), Some("quote\"photo.txt"));
+        assert_eq!(parsed[0].bytes.as_ref(), b"payload");
+        assert_eq!(parsed[0].text, None);
+    }
+
+    #[tokio::test]
+    async fn decodes_obs_text_quoted_pair_after_parameter_parsing() {
+        crate::isolate_async_test!(
+            decodes_obs_text_quoted_pair_after_parameter_parsing,
+            __isolated_body_decodes_obs_text_quoted_pair_after_parameter_parsing
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_decodes_obs_text_quoted_pair_after_parameter_parsing() {
+        let mut body = b"--VjBoundary\r\nContent-Disposition: form-data; name=\"left\\".to_vec();
+        body.push(0xff);
+        body.extend_from_slice(b"right\"; filename=\"dir/file\\");
+        body.push(0xff);
+        body.extend_from_slice(b".txt\"\r\n\r\npayload\r\n--VjBoundary--\r\n");
+        let parsed = parse(CONTENT_TYPE, Bytes::from(body), 1024, 128)
+            .await
+            .unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].field_name, "left\u{fffd}right");
+        assert_eq!(parsed[0].file_name.as_deref(), Some("file\u{fffd}.txt"));
+        assert_eq!(parsed[0].bytes.as_ref(), b"payload");
+    }
+
+    #[tokio::test]
     async fn rejects_rfc7578_filename_star_and_unsupported_text_charset() {
+        crate::isolate_async_test!(
+            rejects_rfc7578_filename_star_and_unsupported_text_charset,
+            __isolated_body_rejects_rfc7578_filename_star_and_unsupported_text_charset
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_rejects_rfc7578_filename_star_and_unsupported_text_charset() {
         let extended_filename = Bytes::from_static(
             b"--VjBoundary\r\nContent-Disposition: form-data; name=upload; filename*=utf-8''photo.png\r\n\r\ndata\r\n--VjBoundary--\r\n",
         );
@@ -524,6 +847,14 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_duplicate_disposition_and_content_type_headers() {
+        crate::isolate_async_test!(
+            rejects_duplicate_disposition_and_content_type_headers,
+            __isolated_body_rejects_duplicate_disposition_and_content_type_headers
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_rejects_duplicate_disposition_and_content_type_headers() {
         let duplicate_disposition = Bytes::from_static(
             b"--VjBoundary\r\nContent-Disposition: form-data; name=first\r\nContent-Disposition: form-data; name=second\r\n\r\ndata\r\n--VjBoundary--\r\n",
         );
@@ -542,7 +873,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejects_duplicate_semantic_headers_after_rfc2046_preamble() {
+        crate::isolate_async_test!(
+            rejects_duplicate_semantic_headers_after_rfc2046_preamble,
+            __isolated_body_rejects_duplicate_semantic_headers_after_rfc2046_preamble
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_rejects_duplicate_semantic_headers_after_rfc2046_preamble() {
+        let body = Bytes::from_static(
+            b"multipart preamble\r\n--VjBoundary\r\nContent-Disposition: form-data; name=first\r\nContent-Disposition: form-data; name=second\r\n\r\ndata\r\n--VjBoundary--\r\nepilogue",
+        );
+        assert_eq!(
+            parse(CONTENT_TYPE, body, 1024, 128).await,
+            Err(MultipartError::Malformed)
+        );
+    }
+
+    #[tokio::test]
     async fn rejects_deprecated_content_transfer_encoding_header() {
+        crate::isolate_async_test!(
+            rejects_deprecated_content_transfer_encoding_header,
+            __isolated_body_rejects_deprecated_content_transfer_encoding_header
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_rejects_deprecated_content_transfer_encoding_header() {
         let body = Bytes::from_static(
             b"--VjBoundary\r\nContent-Disposition: form-data; name=file; filename=file.bin\r\nContent-Transfer-Encoding: base64\r\n\r\nZGF0YQ==\r\n--VjBoundary--\r\n",
         );
@@ -554,6 +912,14 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_charset_sentinel_for_unsupported_default_charset() {
+        crate::isolate_async_test!(
+            rejects_charset_sentinel_for_unsupported_default_charset,
+            __isolated_body_rejects_charset_sentinel_for_unsupported_default_charset
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_rejects_charset_sentinel_for_unsupported_default_charset() {
         let body = Bytes::from_static(
             b"--VjBoundary\r\nContent-Disposition: form-data; name=_charset_\r\n\r\niso-8859-1\r\n--VjBoundary--\r\n",
         );
@@ -565,6 +931,15 @@ mod tests {
 
     #[tokio::test]
     async fn accepts_utf8_charset_sentinel_and_ignores_unknown_extended_parameter() {
+        crate::isolate_async_test!(
+            accepts_utf8_charset_sentinel_and_ignores_unknown_extended_parameter,
+            __isolated_body_accepts_utf8_charset_sentinel_and_ignores_unknown_extended_parameter
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_accepts_utf8_charset_sentinel_and_ignores_unknown_extended_parameter()
+    {
         let body = Bytes::from_static(
             b"--VjBoundary\r\nContent-Disposition: form-data; name=_charset_; creation-date*=utf-8''today\r\n\r\nUTF-8\r\n--VjBoundary--\r\n",
         );
@@ -575,6 +950,14 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_body_and_part_size_limits() {
+        crate::isolate_async_test!(
+            rejects_body_and_part_size_limits,
+            __isolated_body_rejects_body_and_part_size_limits
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_rejects_body_and_part_size_limits() {
         let input = body(b"123456789");
         assert_eq!(
             parse(CONTENT_TYPE, input.clone(), input.len() - 1, 128).await,
@@ -595,6 +978,14 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_invalid_content_type_and_malformed_body() {
+        crate::isolate_async_test!(
+            rejects_invalid_content_type_and_malformed_body,
+            __isolated_body_rejects_invalid_content_type_and_malformed_body
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_rejects_invalid_content_type_and_malformed_body() {
         assert_eq!(
             parse("application/json", Bytes::new(), 1024, 128).await,
             Err(MultipartError::InvalidContentType)
