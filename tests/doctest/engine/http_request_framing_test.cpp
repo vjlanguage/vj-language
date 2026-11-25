@@ -30,6 +30,8 @@ TEST_CASE("HTTP request framing rejects ambiguity before route dispatch") {
     CHECK(validate_http_request_framing(
         Headers{{"host", "example.test"}, {"HOST", "other.test"}}) ==
         HttpRequestFramingError::missing_or_duplicate_host);
+    CHECK(validate_http_request_framing(Headers{{"host", "bad host"}}) ==
+        HttpRequestFramingError::invalid_host);
     CHECK(validate_http_request_framing(
         Headers{{"host", "example.test"}, {"content-length", "4"},
             {"Content-Length", "4"}}) == HttpRequestFramingError::invalid_content_length);
@@ -46,6 +48,14 @@ TEST_CASE("HTTP request framing rejects ambiguity before route dispatch") {
     CHECK(validate_http_request_framing(
         Headers{{"host", "example.test"}, {"content-length", "4"},
             {"transfer-encoding", "chunked"}}) ==
+        HttpRequestFramingError::conflicting_framing);
+    CHECK(validate_http_request_framing(
+        Headers{{"host", "example.test"}, {"content-length", "4"},
+            {"transfer-encoding", "gzip"}}) ==
+        HttpRequestFramingError::conflicting_framing);
+    CHECK(validate_http_request_framing(
+        Headers{{"host", "example.test"}, {"content-length", "4"},
+            {"transfer-encoding", "chunked"}, {"Transfer-Encoding", "chunked"}}) ==
         HttpRequestFramingError::conflicting_framing);
     CHECK(validate_http_request_framing(
         Headers{{"host", "example.test"}, {"content-length", "18446744073709551616"}}) ==

@@ -212,9 +212,12 @@ fn addCheckedExecutionSources(
         "include",
         "engine/cpp/include",
         "engine/include",
+        "third_party/vendor/simdutf",
         "src/vendor/yyjson/src",
         "src/vendor/uWebSockets/src",
         "src/vendor/uSockets/src",
+        "third_party/vendor/libuv/include",
+        "third_party/vendor/libuv/src",
         "src/vendor/sqlite/amalgamation",
         "third_party/vendor/libbcrypt",
     }) |path| artifact.root_module.addIncludePath(b.path(path));
@@ -229,6 +232,7 @@ fn addCheckedExecutionSources(
             "engine/cpp/src/cpp_product_runner.cpp",
             "engine/cpp/src/cpp_product_artifact_reader.cpp",
             "engine/cpp/src/markdown_host.cpp",
+            "third_party/vendor/simdutf/simdutf.cpp",
         },
         .flags = cpp_engine_flags,
     });
@@ -1776,8 +1780,10 @@ pub fn addSteps(context: *const Context) Result {
         "include",
         "engine/cpp/include",
         "engine/include",
+        "third_party/vendor/simdutf",
         "src/vendor/uWebSockets/src",
         "src/vendor/uSockets/src",
+        "third_party/vendor/libuv/include",
         "src/vendor/utf8proc",
         "src/vendor/yyjson/src",
     }) |path| http_server_config_test.root_module.addIncludePath(b.path(path));
@@ -1791,6 +1797,7 @@ pub fn addSteps(context: *const Context) Result {
         "engine/cpp/src/host_loop.cpp",
         "engine/cpp/src/string_unicode.cpp",
         "engine/cpp/src/value_store.cpp",
+        "third_party/vendor/simdutf/simdutf.cpp",
         "src/semantic/type.cpp",
         "src/semantic/type_impl_interop.cpp",
         "src/utils/arena.cpp",
@@ -1805,6 +1812,430 @@ pub fn addSteps(context: *const Context) Result {
     includeIsolatedDoctest(b, context.doctest_step, http_server_config_executable);
     b.step("test-doctest-http-server-config-values", "Run isolated HTTP server configuration doctest")
         .dependOn(focusedDoctestRun(b, http_server_config_executable, run_http_server_config_test));
+
+    const http_multipart_socket_test = b.addExecutable(.{
+        .name = "vj-http-multipart-socket-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(http_multipart_socket_test.root_module, use_asan, use_ubsan, use_tsan);
+    http_multipart_socket_test.root_module.link_libc = true;
+    http_multipart_socket_test.root_module.linkSystemLibrary("c++", .{});
+    for ([_][]const u8{
+        "include",
+        "engine/cpp/include",
+        "engine/include",
+        "third_party/vendor/simdutf",
+        "src/vendor/uWebSockets/src",
+        "src/vendor/uSockets/src",
+        "third_party/vendor/libuv/include",
+        "src/vendor/utf8proc",
+        "src/vendor/yyjson/src",
+    }) |path| http_multipart_socket_test.root_module.addIncludePath(b.path(path));
+    doctest.addIsolatedRunner(b, http_multipart_socket_test, cpp_flags);
+    http_multipart_socket_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_multipart_socket_test.cpp"),
+        .flags = cpp_flags,
+    });
+    http_multipart_socket_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/http_transport.cpp",
+        "engine/cpp/src/host_loop.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "third_party/vendor/simdutf/simdutf.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_http_flags });
+    addCheckedHostLibraries(b, http_multipart_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    const http_multipart_socket_executable = host_link.finish(b, http_multipart_socket_test, host_tools, host_sanitizers);
+    const run_http_multipart_socket_test = http_multipart_socket_executable.run(b);
+    run_http_multipart_socket_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_http_multipart_socket_test.has_side_effects = true;
+    includeIsolatedDoctest(b, context.doctest_step, http_multipart_socket_executable);
+    b.step("test-doctest-http-multipart-socket", "Run the isolated HTTP multipart socket doctest")
+        .dependOn(focusedDoctestRun(b, http_multipart_socket_executable, run_http_multipart_socket_test));
+
+    const http_response_failure_socket_test = b.addExecutable(.{
+        .name = "vj-http-response-failure-socket-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(http_response_failure_socket_test.root_module, use_asan, use_ubsan, use_tsan);
+    http_response_failure_socket_test.root_module.link_libc = true;
+    http_response_failure_socket_test.root_module.linkSystemLibrary("c++", .{});
+    for ([_][]const u8{
+        "include",
+        "engine/cpp/include",
+        "engine/include",
+        "src/vendor/uWebSockets/src",
+        "src/vendor/uSockets/src",
+        "third_party/vendor/libuv/include",
+        "src/vendor/utf8proc",
+        "src/vendor/yyjson/src",
+    }) |path| http_response_failure_socket_test.root_module.addIncludePath(b.path(path));
+    doctest.addIsolatedRunner(b, http_response_failure_socket_test, cpp_flags);
+    http_response_failure_socket_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_response_failure_socket_test.cpp"),
+        .flags = cpp_flags,
+    });
+    http_response_failure_socket_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/http_transport.cpp",
+        "engine/cpp/src/host_loop.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_http_flags });
+    addCheckedHostLibraries(b, http_response_failure_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    const http_response_failure_socket_executable = host_link.finish(b, http_response_failure_socket_test, host_tools, host_sanitizers);
+    const run_http_response_failure_socket_test = http_response_failure_socket_executable.run(b);
+    run_http_response_failure_socket_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_http_response_failure_socket_test.has_side_effects = true;
+    includeIsolatedDoctest(b, context.doctest_step, http_response_failure_socket_executable);
+    b.step("test-doctest-http-response-failure-socket", "Run the isolated HTTP response failure socket doctest")
+        .dependOn(focusedDoctestRun(b, http_response_failure_socket_executable, run_http_response_failure_socket_test));
+
+    const http_transport_test = b.addExecutable(.{
+        .name = "vj-http-transport-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(http_transport_test.root_module, use_asan, use_ubsan, use_tsan);
+    http_transport_test.root_module.link_libc = true;
+    http_transport_test.root_module.linkSystemLibrary("c++", .{});
+    for ([_][]const u8{
+        "include",
+        "engine/cpp/include",
+        "engine/include",
+        "src/vendor/uWebSockets/src",
+        "src/vendor/uSockets/src",
+        "third_party/vendor/libuv/include",
+        "src/vendor/utf8proc",
+        "src/vendor/yyjson/src",
+    }) |path| http_transport_test.root_module.addIncludePath(b.path(path));
+    doctest.addIsolatedRunner(b, http_transport_test, cpp_flags);
+    http_transport_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_transport_test.cpp"),
+        .flags = cpp_flags,
+    });
+    http_transport_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/http_transport.cpp",
+        "engine/cpp/src/host_loop.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_http_flags });
+    addCheckedHostLibraries(b, http_transport_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    const http_transport_executable = host_link.finish(b, http_transport_test, host_tools, host_sanitizers);
+    const run_http_transport_test = http_transport_executable.run(b);
+    run_http_transport_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_http_transport_test.has_side_effects = true;
+    includeIsolatedDoctest(b, context.doctest_step, http_transport_executable);
+    b.step("test-doctest-http-transport", "Run isolated HTTP transport doctest cases")
+        .dependOn(focusedDoctestRun(b, http_transport_executable, run_http_transport_test));
+
+    const http_remote_address_socket_test = b.addExecutable(.{
+        .name = "vj-http-remote-address-socket-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(http_remote_address_socket_test.root_module, use_asan, use_ubsan, use_tsan);
+    http_remote_address_socket_test.root_module.link_libc = true;
+    http_remote_address_socket_test.root_module.linkSystemLibrary("c++", .{});
+    for ([_][]const u8{
+        "include",
+        "engine/cpp/include",
+        "engine/include",
+        "src/vendor/uWebSockets/src",
+        "src/vendor/uSockets/src",
+        "third_party/vendor/libuv/include",
+        "src/vendor/utf8proc",
+        "src/vendor/yyjson/src",
+    }) |path| http_remote_address_socket_test.root_module.addIncludePath(b.path(path));
+    doctest.addIsolatedRunner(b, http_remote_address_socket_test, cpp_flags);
+    http_remote_address_socket_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_remote_address_socket_test.cpp"),
+        .flags = cpp_flags,
+    });
+    http_remote_address_socket_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/http_transport.cpp",
+        "engine/cpp/src/host_loop.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_http_flags });
+    addCheckedHostLibraries(b, http_remote_address_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    const http_remote_address_socket_executable = host_link.finish(b, http_remote_address_socket_test, host_tools, host_sanitizers);
+    const run_http_remote_address_socket_test = http_remote_address_socket_executable.run(b);
+    run_http_remote_address_socket_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_http_remote_address_socket_test.has_side_effects = true;
+    includeIsolatedDoctest(b, context.doctest_step, http_remote_address_socket_executable);
+    b.step("test-doctest-http-remote-address-socket", "Run the isolated HTTP remote-address socket doctest")
+        .dependOn(focusedDoctestRun(b, http_remote_address_socket_executable, run_http_remote_address_socket_test));
+
+    const http_request_header_order_socket_test = b.addExecutable(.{
+        .name = "vj-http-request-header-order-socket-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(http_request_header_order_socket_test.root_module, use_asan, use_ubsan, use_tsan);
+    http_request_header_order_socket_test.root_module.link_libc = true;
+    http_request_header_order_socket_test.root_module.linkSystemLibrary("c++", .{});
+    for ([_][]const u8{
+        "include",
+        "engine/cpp/include",
+        "engine/include",
+        "src/vendor/uWebSockets/src",
+        "src/vendor/uSockets/src",
+        "third_party/vendor/libuv/include",
+        "src/vendor/utf8proc",
+        "src/vendor/yyjson/src",
+    }) |path| http_request_header_order_socket_test.root_module.addIncludePath(b.path(path));
+    doctest.addIsolatedRunner(b, http_request_header_order_socket_test, cpp_flags);
+    http_request_header_order_socket_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_request_header_order_socket_test.cpp"),
+        .flags = cpp_flags,
+    });
+    http_request_header_order_socket_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/http_transport.cpp",
+        "engine/cpp/src/host_loop.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_http_flags });
+    addCheckedHostLibraries(b, http_request_header_order_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    const http_request_header_order_socket_executable = host_link.finish(b, http_request_header_order_socket_test, host_tools, host_sanitizers);
+    const run_http_request_header_order_socket_test = http_request_header_order_socket_executable.run(b);
+    run_http_request_header_order_socket_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_http_request_header_order_socket_test.has_side_effects = true;
+    includeIsolatedDoctest(b, context.doctest_step, http_request_header_order_socket_executable);
+    b.step("test-doctest-http-request-header-order-socket", "Run the isolated HTTP request-header ordering socket doctest")
+        .dependOn(focusedDoctestRun(b, http_request_header_order_socket_executable, run_http_request_header_order_socket_test));
+
+    const http_head_file_response_test = b.addExecutable(.{
+        .name = "vj-http-head-file-response-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(http_head_file_response_test.root_module, use_asan, use_ubsan, use_tsan);
+    http_head_file_response_test.root_module.link_libc = true;
+    http_head_file_response_test.root_module.linkSystemLibrary("c++", .{});
+    for ([_][]const u8{
+        "include",
+        "engine/cpp/include",
+        "engine/include",
+        "src/vendor/uWebSockets/src",
+        "src/vendor/uSockets/src",
+        "third_party/vendor/libuv/include",
+        "src/vendor/utf8proc",
+        "src/vendor/yyjson/src",
+    }) |path| http_head_file_response_test.root_module.addIncludePath(b.path(path));
+    doctest.addIsolatedRunner(b, http_head_file_response_test, cpp_flags);
+    http_head_file_response_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_head_file_response_test.cpp"),
+        .flags = cpp_flags,
+    });
+    http_head_file_response_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/http_transport.cpp",
+        "engine/cpp/src/host_loop.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_http_flags });
+    addCheckedHostLibraries(b, http_head_file_response_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    const http_head_file_response_executable = host_link.finish(b, http_head_file_response_test, host_tools, host_sanitizers);
+    const run_http_head_file_response_test = http_head_file_response_executable.run(b);
+    run_http_head_file_response_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_http_head_file_response_test.has_side_effects = true;
+    includeIsolatedDoctest(b, context.doctest_step, http_head_file_response_executable);
+    b.step("test-doctest-http-head-file-response", "Run the isolated HTTP HEAD file response doctest")
+        .dependOn(focusedDoctestRun(b, http_head_file_response_executable, run_http_head_file_response_test));
+
+    const http_request_body_limit_head_test = b.addExecutable(.{
+        .name = "vj-http-request-body-limit-head-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(http_request_body_limit_head_test.root_module, use_asan, use_ubsan, use_tsan);
+    http_request_body_limit_head_test.root_module.link_libc = true;
+    http_request_body_limit_head_test.root_module.linkSystemLibrary("c++", .{});
+    for ([_][]const u8{
+        "include",
+        "engine/cpp/include",
+        "engine/include",
+        "src/vendor/uWebSockets/src",
+        "src/vendor/uSockets/src",
+        "third_party/vendor/libuv/include",
+        "src/vendor/utf8proc",
+        "src/vendor/yyjson/src",
+    }) |path| http_request_body_limit_head_test.root_module.addIncludePath(b.path(path));
+    doctest.addIsolatedRunner(b, http_request_body_limit_head_test, cpp_flags);
+    http_request_body_limit_head_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_request_body_limit_head_test.cpp"),
+        .flags = cpp_flags,
+    });
+    http_request_body_limit_head_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/http_transport.cpp",
+        "engine/cpp/src/host_loop.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_http_flags });
+    addCheckedHostLibraries(b, http_request_body_limit_head_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    const http_request_body_limit_head_executable = host_link.finish(b, http_request_body_limit_head_test, host_tools, host_sanitizers);
+    const run_http_request_body_limit_head_test = http_request_body_limit_head_executable.run(b);
+    run_http_request_body_limit_head_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_http_request_body_limit_head_test.has_side_effects = true;
+    includeIsolatedDoctest(b, context.doctest_step, http_request_body_limit_head_executable);
+    b.step("test-doctest-http-request-body-limit-head", "Run the isolated HTTP oversized HEAD response doctest")
+        .dependOn(focusedDoctestRun(b, http_request_body_limit_head_executable, run_http_request_body_limit_head_test));
+
+    const http_request_framing_socket_test = b.addExecutable(.{
+        .name = "vj-http-request-framing-socket-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(http_request_framing_socket_test.root_module, use_asan, use_ubsan, use_tsan);
+    http_request_framing_socket_test.root_module.link_libc = true;
+    http_request_framing_socket_test.root_module.linkSystemLibrary("c++", .{});
+    for ([_][]const u8{
+        "include",
+        "engine/cpp/include",
+        "engine/include",
+        "src/vendor/uWebSockets/src",
+        "src/vendor/uSockets/src",
+        "third_party/vendor/libuv/include",
+        "src/vendor/utf8proc",
+        "src/vendor/yyjson/src",
+    }) |path| http_request_framing_socket_test.root_module.addIncludePath(b.path(path));
+    doctest.addIsolatedRunner(b, http_request_framing_socket_test, cpp_flags);
+    http_request_framing_socket_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_request_framing_socket_test.cpp"),
+        .flags = cpp_flags,
+    });
+    http_request_framing_socket_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/http_transport.cpp",
+        "engine/cpp/src/host_loop.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_http_flags });
+    addCheckedHostLibraries(b, http_request_framing_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    const http_request_framing_socket_executable = host_link.finish(b, http_request_framing_socket_test, host_tools, host_sanitizers);
+    const run_http_request_framing_socket_test = http_request_framing_socket_executable.run(b);
+    run_http_request_framing_socket_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_http_request_framing_socket_test.has_side_effects = true;
+    includeIsolatedDoctest(b, context.doctest_step, http_request_framing_socket_executable);
+    b.step("test-doctest-http-request-framing-socket", "Run the isolated HTTP request-framing socket doctest")
+        .dependOn(focusedDoctestRun(b, http_request_framing_socket_executable, run_http_request_framing_socket_test));
+
+    const http_text_decoding_socket_test = b.addExecutable(.{
+        .name = "vj-http-text-decoding-socket-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(http_text_decoding_socket_test.root_module, use_asan, use_ubsan, use_tsan);
+    http_text_decoding_socket_test.root_module.link_libc = true;
+    http_text_decoding_socket_test.root_module.linkSystemLibrary("c++", .{});
+    for ([_][]const u8{
+        "include",
+        "engine/cpp/include",
+        "engine/include",
+        "third_party/vendor/simdutf",
+        "src/vendor/uWebSockets/src",
+        "src/vendor/uSockets/src",
+        "third_party/vendor/libuv/include",
+        "src/vendor/utf8proc",
+        "src/vendor/yyjson/src",
+    }) |path| http_text_decoding_socket_test.root_module.addIncludePath(b.path(path));
+    doctest.addIsolatedRunner(b, http_text_decoding_socket_test, cpp_flags);
+    http_text_decoding_socket_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_text_decoding_socket_test.cpp"),
+        .flags = cpp_flags,
+    });
+    http_text_decoding_socket_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/http_transport.cpp",
+        "engine/cpp/src/host_loop.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "third_party/vendor/simdutf/simdutf.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_http_flags });
+    addCheckedHostLibraries(b, http_text_decoding_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    const http_text_decoding_socket_executable = host_link.finish(b, http_text_decoding_socket_test, host_tools, host_sanitizers);
+    const run_http_text_decoding_socket_test = http_text_decoding_socket_executable.run(b);
+    run_http_text_decoding_socket_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_http_text_decoding_socket_test.has_side_effects = true;
+    includeIsolatedDoctest(b, context.doctest_step, http_text_decoding_socket_executable);
+    b.step("test-doctest-http-text-decoding-socket", "Run the isolated HTTP text-decoding socket doctest")
+        .dependOn(focusedDoctestRun(b, http_text_decoding_socket_executable, run_http_text_decoding_socket_test));
+
+    const http_content_encoding_socket_test = b.addExecutable(.{
+        .name = "vj-http-content-encoding-socket-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(http_content_encoding_socket_test.root_module, use_asan, use_ubsan, use_tsan);
+    http_content_encoding_socket_test.root_module.link_libc = true;
+    http_content_encoding_socket_test.root_module.linkSystemLibrary("c++", .{});
+    for ([_][]const u8{
+        "include",
+        "engine/cpp/include",
+        "engine/include",
+        "src/vendor/uWebSockets/src",
+        "src/vendor/uSockets/src",
+        "third_party/vendor/libuv/include",
+        "src/vendor/utf8proc",
+        "src/vendor/yyjson/src",
+    }) |path| http_content_encoding_socket_test.root_module.addIncludePath(b.path(path));
+    doctest.addIsolatedRunner(b, http_content_encoding_socket_test, cpp_flags);
+    http_content_encoding_socket_test.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_content_encoding_socket_test.cpp"),
+        .flags = cpp_flags,
+    });
+    http_content_encoding_socket_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/src/http_transport.cpp",
+        "engine/cpp/src/host_loop.cpp",
+        "engine/cpp/src/string_unicode.cpp",
+        "engine/cpp/src/value_store.cpp",
+        "src/semantic/type.cpp",
+        "src/semantic/type_impl_interop.cpp",
+        "src/utils/arena.cpp",
+        "src/utils/arena_interop.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_http_flags });
+    addCheckedHostLibraries(b, http_content_encoding_socket_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+    const http_content_encoding_socket_executable = host_link.finish(b, http_content_encoding_socket_test, host_tools, host_sanitizers);
+    const run_http_content_encoding_socket_test = http_content_encoding_socket_executable.run(b);
+    run_http_content_encoding_socket_test.setEnvironmentVariable("VJ_GA_TEST_MODULE", "");
+    run_http_content_encoding_socket_test.has_side_effects = true;
+    includeIsolatedDoctest(b, context.doctest_step, http_content_encoding_socket_executable);
+    b.step("test-doctest-http-content-encoding-socket", "Run the isolated HTTP content-encoding socket doctest")
+        .dependOn(focusedDoctestRun(b, http_content_encoding_socket_executable, run_http_content_encoding_socket_test));
 
     // Keep the scheduler's independent control-flow boundaries in the guarded
     // product test graph. Queue-only coverage is insufficient to accept the
@@ -2134,18 +2565,21 @@ pub fn addSteps(context: *const Context) Result {
     component_product_test.root_module.addIncludePath(b.path("engine/cpp/include"));
     component_product_test.root_module.addIncludePath(b.path("engine/include"));
     component_product_test.root_module.addIncludePath(b.path("engine/cpp/tests"));
+    component_product_test.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
     component_product_test.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
     component_product_test.root_module.addIncludePath(b.path("src/vendor/sqlite/amalgamation"));
     component_product_test.root_module.addIncludePath(b.path("third_party/vendor/libbcrypt"));
     component_product_test.root_module.addIncludePath(.{ .cwd_relative = artifact_layout.dependencyPath(b, "libsodium", "include") });
     component_product_test.root_module.addIncludePath(b.path("src/vendor/uWebSockets/src"));
     component_product_test.root_module.addIncludePath(b.path("src/vendor/uSockets/src"));
+    component_product_test.root_module.addIncludePath(b.path("third_party/vendor/libuv/include"));
     component_product_test.root_module.addIncludePath(b.path("third_party/vendor/fmt/include"));
     component_product_test.root_module.addIncludePath(b.path("src/vendor/mbedtls/include"));
     component_product_test.root_module.addIncludePath(b.path("src/vendor/mbedtls/library"));
     component_product_test.root_module.link_libc = true;
     component_product_test.root_module.linkSystemLibrary("c++", .{});
     component_product_test.root_module.addCSourceFiles(.{ .files = &.{
+        "third_party/vendor/simdutf/simdutf.cpp",
         "engine/cpp/src/string_unicode.cpp",
         "engine/cpp/src/http_transport.cpp",
         "engine/cpp/src/host_loop.cpp",

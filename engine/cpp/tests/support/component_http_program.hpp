@@ -24,7 +24,8 @@ inline CheckedTypeNode http_record(std::vector<std::uint32_t> children,
 inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
     std::string fifo = {}, unsigned status = 201, bool source_entry = false,
     bool indirect = false, bool initializer_service = false, unsigned port = 0,
-    bool optimized_helper = false, bool checked_host_fallback_helper = false) {
+    bool optimized_helper = false, bool checked_host_fallback_helper = false,
+    std::string listen_host = "127.0.0.1") {
     (void)fifo;
     (void)indirect;
     (void)initializer_service;
@@ -99,7 +100,7 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
     VJ_TEST_REQUIRE(tables.literals_.append("ok", error) == 0);
 
     auto& handler = tables.functions_[1];
-    handler.descriptor.value_count = 10;
+    handler.descriptor.value_count = has_helper ? 10 : 8;
     handler.descriptor.local_count = 1;
     handler.descriptor.result_type = VJ_CPP_SCALAR_HANDLE;
     handler.descriptor.asynchronous = 1;
@@ -123,15 +124,18 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
         handler.instructions.push_back({.opcode = VJ_CPP_OPCODE_CALL_DIRECT, .result = 7,
             .result_type = VJ_CPP_SCALAR_INT, .left = 6, .target_function = 2});
     }
-    handler.instructions.push_back({.opcode = VJ_CPP_OPCODE_STRING_CONSTANT, .result = 8,
+    const auto response_body_slot = has_helper ? 8u : 6u;
+    const auto response_file_flag_slot = has_helper ? 9u : 7u;
+    handler.instructions.push_back({.opcode = VJ_CPP_OPCODE_STRING_CONSTANT, .result = response_body_slot,
         .result_type = VJ_CPP_SCALAR_STRING, .immediate = *tables.literals_.append("", error)});
-    handler.instructions.push_back({.opcode = VJ_CPP_OPCODE_BOOL_CONSTANT, .result = 9,
+    handler.instructions.push_back({.opcode = VJ_CPP_OPCODE_BOOL_CONSTANT, .result = response_file_flag_slot,
         .result_type = VJ_CPP_SCALAR_BOOL, .immediate = 0});
     handler.instructions.push_back({.opcode = VJ_CPP_OPCODE_RECORD_PRIMITIVE, .result = 4,
             .result_type = VJ_CPP_SCALAR_HANDLE,
             .local_slot = *plan->layout(10), .immediate = 1,
             .first_call_argument = 2, .call_argument_count = 5});
-    handler.call_arguments = {{0}, {5}, {has_helper ? 7u : 3u}, {1}, {2}, {8}, {9}};
+    handler.call_arguments = {{0}, {5}, {has_helper ? 7u : 3u}, {1}, {2},
+        {response_body_slot}, {response_file_flag_slot}};
     handler.blocks = {{.instruction_count = static_cast<std::uint32_t>(handler.instructions.size()),
         .terminator = {.kind = VJ_CPP_TERMINATOR_RETURN, .value = 4,
             .result_type = VJ_CPP_SCALAR_HANDLE}}};
@@ -190,7 +194,7 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
         entry.instructions = {
             {.opcode = VJ_CPP_OPCODE_STRING_CONSTANT, .result = 0,
                 .result_type = VJ_CPP_SCALAR_STRING,
-                .immediate = *tables.literals_.append("127.0.0.1", error)},
+                .immediate = *tables.literals_.append(listen_host, error)},
             {.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 1,
                 .result_type = VJ_CPP_SCALAR_INT, .immediate = static_cast<std::int64_t>(port)},
             {.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 2,

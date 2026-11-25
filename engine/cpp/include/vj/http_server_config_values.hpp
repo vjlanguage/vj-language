@@ -1,6 +1,7 @@
 #ifndef VJ_CPP_HTTP_SERVER_CONFIG_VALUES_HPP
 #define VJ_CPP_HTTP_SERVER_CONFIG_VALUES_HPP
 #include "vj/checked_host_record.hpp"
+#include "vj/http_listen_host.hpp"
 #include <bit>
 #include <limits>
 namespace vj::engine::cpp {
@@ -47,9 +48,12 @@ public:
         const auto number = std::bit_cast<std::int64_t>(port->payload);
         const auto bytes = std::bit_cast<std::int64_t>(limit->payload);
         if (port->tag != VJ_VALUE_INT || limit->tag != VJ_VALUE_INT || number < 0 || number > 65535 || bytes < 0 ||
-            static_cast<std::uint64_t>(bytes) > std::numeric_limits<std::size_t>::max() ||
-            text->empty() || text->find('\0') != std::string_view::npos) {
+            static_cast<std::uint64_t>(bytes) > std::numeric_limits<std::size_t>::max()) {
             error = "HTTP listener address, port, or request limit is invalid";
+            return std::nullopt;
+        }
+        if (!is_http_listen_ip_literal(*text)) {
+            error = "HTTP host must be an IP address";
             return std::nullopt;
         }
         try { return HttpListenConfig{std::string(*text), static_cast<unsigned>(number), static_cast<std::size_t>(bytes)}; }

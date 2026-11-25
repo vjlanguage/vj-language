@@ -1,54 +1,61 @@
 #ifndef VJ_CPP_URL_RUNTIME_HPP
 #define VJ_CPP_URL_RUNTIME_HPP
 #include "vj/value_store.hpp"
+#include "vj/text_decoding.hpp"
 #include "vj/utf8_scalars.hpp"
 #include <array>
+#include <utility>
 namespace vj::engine::cpp {
 namespace url_detail {
 inline int hex(unsigned char c) {
     return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 :
         c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
 }
-inline std::optional<std::string> percent_decode(std::string_view text, bool form) {
+template <bool Form>
+inline auto percent_decode(std::string_view text) {
     std::string result;
     result.reserve(text.size());
     for (std::size_t i = 0; i < text.size(); ++i) {
         if (text[i] == '%' && text.size() - i >= 3 && hex(text[i+1]) >= 0 && hex(text[i+2]) >= 0) {
             result.push_back(static_cast<char>((hex(text[i+1]) << 4) | hex(text[i+2])));
             i += 2;
-        } else if (text[i] == '%' && !form) return std::nullopt;
-        else result.push_back(form && text[i] == '+' ? ' ' : text[i]);
+        } else if (text[i] == '%') {
+            if constexpr (!Form) return std::optional<std::string>{};
+            result.push_back('%');
+        } else {
+            result.push_back(Form && text[i] == '+' ? ' ' : text[i]);
+        }
     }
-    return result;
+    if constexpr (Form) return result;
+    else return std::optional<std::string>{std::move(result)};
 }
 inline std::optional<std::string> decode_path_segment(std::string_view text) {
-    auto decoded = percent_decode(text, false);
+    auto decoded = percent_decode<false>(text);
     if (!decoded || !valid_utf8(*decoded)) return std::nullopt;
     return decoded;
 }
-// WHATWG replacement decoding preserves BOM and consumes each maximal valid
-// prefix of an incomplete sequence before emitting U+FFFD.
-inline std::string replacement_utf8(std::string_view bytes) {
-    std::string result;
-    for (std::size_t i = 0; i < bytes.size();) {
-        const auto first = static_cast<unsigned char>(bytes[i]);
-        if (first < 0x80) { result.push_back(bytes[i++]); continue; }
-        const unsigned width = first >= 0xc2 && first <= 0xdf ? 2 :
-            first >= 0xe0 && first <= 0xef ? 3 : first >= 0xf0 && first <= 0xf4 ? 4 : 0;
-        if (!width) { result.append("\xef\xbf\xbd"); ++i; continue; }
-        unsigned prefix = 1;
-        while (prefix < width && prefix < bytes.size() - i) {
-            const auto next = static_cast<unsigned char>(bytes[i+prefix]);
-            if (next < 0x80 || next > 0xbf || (prefix == 1 &&
-                ((first == 0xe0 && next < 0xa0) || (first == 0xed && next > 0x9f) ||
-                 (first == 0xf0 && next < 0x90) || (first == 0xf4 && next > 0x8f)))) break;
-            ++prefix;
+inline std::vector<std::pair<std::string, std::string>> parse_query_pairs(
+    std::string_view query) {
+    if (query.starts_with('?')) query.remove_prefix(1);
+    std::vector<std::pair<std::string, std::string>> pairs;
+    while (!query.empty()) {
+        const auto ampersand = query.find('&');
+        const auto item = query.substr(0, ampersand);
+        if (!item.empty()) {
+            const auto equal = item.find('=');
+            const auto name = item.substr(0, equal);
+            const auto content = equal == std::string_view::npos
+                ? std::string_view{}
+                : item.substr(equal + 1);
+            // Form decoding preserves malformed percent escapes and applies
+            // WHATWG UTF-8 replacement after percent-decoding the octets.
+            pairs.emplace_back(decode_utf8_replacement(percent_decode<true>(name)),
+                               decode_utf8_replacement(percent_decode<true>(content)));
         }
-        if (prefix == width) result.append(bytes.substr(i, width));
-        else result.append("\xef\xbf\xbd");
-        i += prefix;
+        if (ampersand == std::string_view::npos) break;
+        query.remove_prefix(ampersand + 1);
     }
-    return result;
+    return pairs;
 }
 }
 inline VjStatus decode_url_path_segment(ValueStore& values, std::span<const VjValue> args,
@@ -77,26 +84,17 @@ inline VjStatus parse_url_query_pairs(ValueStore& values, std::uint32_t layout,
     const auto text = values.string_view(args[0], error);
     if (!text) return VJ_STATUS_FAILED;
     if (!valid_utf8(*text)) { error = "C++ URL query input requires valid UTF-8"; return VJ_STATUS_FAILED; }
-    auto query = *text;
-    if (query.starts_with('?')) query.remove_prefix(1);
+    const auto decoded_pairs = url_detail::parse_query_pairs(*text);
     std::vector<VjValue> pairs;
-    while (!query.empty()) {
-        const auto ampersand = query.find('&');
-        const auto item = query.substr(0, ampersand);
-        if (!item.empty()) {
-            const auto equal = item.find('=');
-            const auto name = item.substr(0, equal);
-            const auto content = equal == std::string_view::npos ? std::string_view{} : item.substr(equal+1);
-            const auto key = values.make_string(url_detail::replacement_utf8(*url_detail::percent_decode(name, true)), error);
-            if (!key) return VJ_STATUS_FAILED;
-            const auto value = values.make_string(url_detail::replacement_utf8(*url_detail::percent_decode(content, true)), error);
-            if (!value) return VJ_STATUS_FAILED;
-            const auto pair = values.make_typed_array(element->layout, std::array{*key, *value}, error);
-            if (!pair) return VJ_STATUS_FAILED;
-            pairs.push_back(*pair);
-        }
-        if (ampersand == std::string_view::npos) break;
-        query.remove_prefix(ampersand+1);
+    pairs.reserve(decoded_pairs.size());
+    for (const auto& [name, content] : decoded_pairs) {
+        const auto key = values.make_string(name, error);
+        if (!key) return VJ_STATUS_FAILED;
+        const auto value = values.make_string(content, error);
+        if (!value) return VJ_STATUS_FAILED;
+        const auto pair = values.make_typed_array(element->layout, std::array{*key, *value}, error);
+        if (!pair) return VJ_STATUS_FAILED;
+        pairs.push_back(*pair);
     }
     const auto value = values.make_typed_array(layout, pairs, error);
     if (!value) return VJ_STATUS_FAILED;

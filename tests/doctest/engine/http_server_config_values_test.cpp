@@ -1,6 +1,13 @@
 #include "doctest/doctest.h"
+#include "vj/http_decoded_request.hpp"
 #include "vj/http_server_config_values.hpp"
 #include "vj/http_transport.hpp"
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+#include <thread>
+#include <vector>
 using namespace vj::engine::cpp;
 TEST_CASE("HTTP server configuration validates nominal fields and listener binding") {
     IRType text{}, integer{}, config{};
@@ -52,6 +59,17 @@ TEST_CASE("HTTP server configuration validates nominal fields and listener bindi
     const auto invalid_host = *values.make_string(std::string("host\0suffix", 11), error);
     REQUIRE((values.record_set(source, layout, 2, invalid_host, error)));
     REQUIRE((!contract->read(values, source, error)));
+    for (const auto invalid : {"localhost", "[::1]", "127.0.0.256"}) {
+        const auto host_value = values.make_string(invalid, error);
+        REQUIRE((host_value));
+        REQUIRE((values.record_set(source, layout, 2, *host_value, error)));
+        REQUIRE((!contract->read(values, source, error)));
+        REQUIRE((error == "HTTP host must be an IP address"));
+    }
+    const auto ipv6_host = values.make_string("::1", error);
+    REQUIRE((ipv6_host));
+    REQUIRE((values.record_set(source, layout, 2, *ipv6_host, error)));
+    REQUIRE((contract->read(values, source, error)));
     ValueStore foreign;
     REQUIRE((!contract->read(foreign, source, error)));
     IRModule missing{};
@@ -78,4 +96,75 @@ TEST_CASE("HTTP server configuration validates nominal fields and listener bindi
     --config.declaration_offset;
     REQUIRE((values.collect({}, error)));
     REQUIRE((!contract->read(values, source, error)));
+}
+
+TEST_CASE("HTTP socket request decodes text and preserves raw bytes") {
+    HostLoop loop;
+    HttpTransport* owner = nullptr;
+    std::string error;
+    bool callback_called = false;
+    bool decoded_matches = false;
+    std::string response;
+    std::string client_error;
+    const std::string expected_wire_body("\xef\xbb\xbf\xff", 4);
+    const std::vector<std::uint8_t> expected_body_bytes{0xef, 0xbb, 0xbf, 0xff};
+    HttpTransport transport(loop, [&](auto id, HttpTransportRequest request) {
+        const auto decoded = http_decode_request(request);
+        callback_called = true;
+        decoded_matches = request.method == "POST" && request.path == "/decode" &&
+            decoded.body_text == "\xef\xbf\xbd" && decoded.body_bytes == expected_body_bytes;
+        if (!owner->respond(id, {200, {}, "ok", {}, false}, error) && error.empty())
+            error = "response was rejected";
+        owner->close();
+    }, [](auto) {});
+    owner = &transport;
+    REQUIRE(transport.listen("127.0.0.1", 0, 1024, error));
+    const auto port = transport.port();
+    REQUIRE(port != 0);
+    const int socket = ::socket(AF_INET, SOCK_STREAM, 0);
+    REQUIRE(socket >= 0);
+    timeval timeout{3, 0};
+    REQUIRE(setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(static_cast<unsigned short>(port));
+    REQUIRE(inet_pton(AF_INET, "127.0.0.1", &address.sin_addr) == 1);
+    REQUIRE(::connect(socket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+    std::string request = "POST /decode HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\nConnection: close\r\n\r\n";
+    request += expected_wire_body;
+    std::size_t sent = 0;
+    while (sent < request.size()) {
+        const auto count = ::send(socket, request.data() + sent, request.size() - sent, 0);
+        if (count <= 0) {
+            client_error = "loopback request write failed";
+            break;
+        }
+        sent += static_cast<std::size_t>(count);
+    }
+    REQUIRE(client_error.empty());
+    std::thread client([&] {
+        char buffer[1024];
+        for (;;) {
+            const auto count = ::recv(socket, buffer, sizeof(buffer), 0);
+            if (count == 0) break;
+            if (count < 0) {
+                client_error = "loopback response read failed";
+                try { loop.post([&transport] { transport.close(); }); }
+                catch (...) { client_error = "loopback response read and event-loop shutdown failed"; }
+                break;
+            }
+            response.append(buffer, static_cast<std::size_t>(count));
+        }
+        ::close(socket);
+    });
+    transport.run();
+    client.join();
+    CHECK(client_error.empty());
+    CHECK(callback_called);
+    CHECK(decoded_matches);
+    CHECK(error.empty());
+    // The transport supplies the required separator after the numeric status;
+    // the reason phrase is empty.
+    CHECK(response.starts_with("HTTP/1.1 200 \r\n"));
+    CHECK(response.ends_with("\r\n\r\nok"));
 }

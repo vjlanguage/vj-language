@@ -19,10 +19,10 @@ struct HttpRequestValueInput {
 inline HttpRequestValueInput http_decode_request(const HttpTransportRequest& wire,
     vj::cpp_runtime::HttpMultipartFramingLimits limits = {}) {
     HttpRequestValueInput input;
-    input.method = http_latin1_text(wire.method);
-    input.path = http_latin1_text(wire.path);
-    input.query = http_latin1_text(wire.query);
-    input.remote_address = http_latin1_text(wire.remote_address);
+    input.method = decode_latin1_text(wire.method);
+    input.path = decode_latin1_text(wire.path);
+    input.query = decode_latin1_text(wire.query);
+    input.remote_address = decode_latin1_text(wire.remote_address);
     input.body_bytes.assign(wire.body.begin(), wire.body.end());
     std::optional<std::string_view> content_type;
     bool duplicate_type = false;
@@ -31,7 +31,7 @@ inline HttpRequestValueInput http_decode_request(const HttpTransportRequest& wir
         // HTTP field names are case-insensitive. Canonicalize them once at
         // the transport boundary so every VJ middleware can use the stored
         // lowercase name without allocating a managed temporary per lookup.
-        input.headers.emplace_back(http_ascii_lower(name), http_latin1_text(value));
+        input.headers.emplace_back(http_ascii_lower(name), decode_latin1_text(value));
         if (http_ascii_lower(name) == "content-type") {
             if (content_type) duplicate_type = true;
             else content_type = value;
@@ -44,7 +44,9 @@ inline HttpRequestValueInput http_decode_request(const HttpTransportRequest& wir
     // Multipart handlers consume the typed parts and exact bodyBytes. Keeping
     // a second lossy text copy of the entire binary entity is not part of the
     // Request.body convenience contract.
-    input.body_text = multipart_request ? std::string{} : http_utf8_text(wire.body);
+    input.body_text = multipart_request
+        ? std::string{}
+        : decode_utf8_replacement(wire.body, Utf8BomPolicy::RemoveInitial);
     if (duplicate_type) {
         input.multipart_error = "Duplicate request Content-Type";
     } else if (multipart_request) {

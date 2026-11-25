@@ -11993,6 +11993,24 @@ static void http_generation_handoff() {
     REQUIRE_UNARY(old_coordinator->state() == ComponentHttpJobCoordinator::State::Closed);
     REQUIRE_UNARY(new_coordinator && new_coordinator->state() == ComponentHttpJobCoordinator::State::Closed);
 }
+static void http_component_listener_rejects_hostname_before_bind() {
+    std::string error;
+    auto session = ComponentProductSession::create(
+        test::component_http_program({}, 200, true, false, false, 0, false, false, "localhost"),
+        256, 4096, error);
+    REQUIRE_UNARY(session && error.empty());
+
+    ComponentRuntimeGenerationOwner generations;
+    ComponentRuntimeGenerationOwner::Retired retired;
+    REQUIRE_UNARY(generations.publish(session->runtime(), retired, error));
+    HostLoop loop;
+    auto coordinator = ComponentHttpJobCoordinator::create(generations, loop, error);
+    REQUIRE_UNARY(coordinator);
+    REQUIRE_UNARY(!coordinator->start(0, error));
+    REQUIRE_UNARY(error == "HTTP host must be an IP address");
+    REQUIRE_UNARY(coordinator->state() == ComponentHttpJobCoordinator::State::Failed);
+    REQUIRE_UNARY(coordinator->port() == 0);
+}
 static void http_async_handler_optimized_eligibility_is_explicit() {
     std::string error;
     auto program = test::component_http_program({}, 200, true, false, false, 39589);
@@ -15701,6 +15719,10 @@ static void closure_map_admits_only_candidate_closure_callers() {
 
 TEST_CASE("http_generation_handoff" * doctest::description("port=39587")) {
     http_generation_handoff();
+}
+
+TEST_CASE("http_component_listener_rejects_hostname_before_bind") {
+    http_component_listener_rejects_hostname_before_bind();
 }
 
 TEST_CASE("http_concurrent_generation_invalidation_falls_back") {

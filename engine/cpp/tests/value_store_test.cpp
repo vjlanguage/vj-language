@@ -822,7 +822,7 @@ void test_url_runtime() {
     }
     auto empty = *values.make_string("", error);
     assert(parse_url_query_pairs(values, (*ids)[0], std::array{empty}, result, error) == VJ_STATUS_FAILED);
-    assert(url_detail::replacement_utf8("\xed\xa0\x80") == "\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd");
+    assert(decode_utf8_replacement("\xed\xa0\x80") == "\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd");
 }
 
 void test_binary_buffer_ownership() {

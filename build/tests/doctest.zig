@@ -728,6 +728,11 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     addIsolatedRunner(b, http_text_decoding, base.cpp_flags);
     http_text_decoding.root_module.addIncludePath(b.path("engine/cpp/include"));
+    http_text_decoding.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
+    http_text_decoding.root_module.addCSourceFile(.{
+        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
+        .flags = base.cpp_flags,
+    });
     http_text_decoding.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/http_text_decoding_test.cpp"),
         .flags = base.cpp_flags,
@@ -913,6 +918,11 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     addIsolatedRunner(b, url_path_segment_decode, base.cpp_flags);
     url_path_segment_decode.root_module.addIncludePath(b.path("engine/cpp/include"));
     url_path_segment_decode.root_module.addIncludePath(b.path("engine/include"));
+    url_path_segment_decode.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
+    url_path_segment_decode.root_module.addCSourceFile(.{
+        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
+        .flags = base.cpp_flags,
+    });
     url_path_segment_decode.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/url_path_segment_decode_test.cpp"),
         .flags = base.cpp_flags,
@@ -923,6 +933,35 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
         url_path_segment_decode,
         "test-doctest-url-path-segment-decode",
         "Run URL path segment decode doctest cases",
+    );
+
+    const url_query_pairs = b.addExecutable(.{
+        .name = "test_doctest_url_query_pairs",
+        .root_module = b.createModule(.{
+            .target = base.target,
+            .optimize = base.optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    addIsolatedRunner(b, url_query_pairs, base.cpp_flags);
+    url_query_pairs.root_module.addIncludePath(b.path("engine/cpp/include"));
+    url_query_pairs.root_module.addIncludePath(b.path("engine/include"));
+    url_query_pairs.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
+    url_query_pairs.root_module.addCSourceFile(.{
+        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
+        .flags = base.cpp_flags,
+    });
+    url_query_pairs.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/url_query_pairs_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    _ = addModule(
+        b,
+        all,
+        url_query_pairs,
+        "test-doctest-url-query-pairs",
+        "Run URL query pair decoding doctest cases",
     );
 
     const aggregate_admission = b.addExecutable(.{
@@ -1641,6 +1680,11 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     addIsolatedRunner(b, multipart_decoding, base.cpp_flags);
     multipart_decoding.root_module.addIncludePath(b.path("engine/cpp/include"));
+    multipart_decoding.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
+    multipart_decoding.root_module.addCSourceFile(.{
+        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
+        .flags = base.cpp_flags,
+    });
     multipart_decoding.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/http_multipart_decoding_test.cpp"),
         .flags = base.cpp_flags,
@@ -1658,6 +1702,11 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     addIsolatedRunner(b, decoded_request, base.cpp_flags);
     decoded_request.root_module.addIncludePath(b.path("engine/cpp/include"));
+    decoded_request.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
+    decoded_request.root_module.addCSourceFile(.{
+        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
+        .flags = base.cpp_flags,
+    });
     decoded_request.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/http_decoded_request_test.cpp"),
         .flags = base.cpp_flags,
@@ -1681,6 +1730,11 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     addIsolatedRunner(b, multipart_limits, base.cpp_flags);
     multipart_limits.root_module.addIncludePath(b.path("engine/cpp/include"));
+    multipart_limits.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
+    multipart_limits.root_module.addCSourceFile(.{
+        .file = b.path("third_party/vendor/simdutf/simdutf.cpp"),
+        .flags = base.cpp_flags,
+    });
     multipart_limits.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/http_multipart_limits_test.cpp"),
         .flags = base.cpp_flags,
@@ -1727,9 +1781,19 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     addIsolatedRunner(b, request_framing, base.cpp_flags);
     request_framing.root_module.addIncludePath(b.path("engine/cpp/include"));
+    request_framing.root_module.addIncludePath(b.path("third_party/vendor/libuv/include"));
+    request_framing.root_module.addIncludePath(b.path("third_party/vendor/libuv/src"));
     request_framing.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/http_request_framing_test.cpp"),
         .flags = base.cpp_flags,
+    });
+    request_framing.root_module.addCSourceFile(.{
+        .file = b.path("third_party/vendor/libuv/src/inet.c"),
+        .flags = &.{ "-std=c11", "-D_GNU_SOURCE", "-D_FILE_OFFSET_BITS=64", "-D_LARGEFILE_SOURCE", "-fno-strict-aliasing" },
+    });
+    request_framing.root_module.addCSourceFile(.{
+        .file = b.path("third_party/vendor/libuv/src/strscpy.c"),
+        .flags = &.{ "-std=c11", "-D_GNU_SOURCE", "-D_FILE_OFFSET_BITS=64", "-D_LARGEFILE_SOURCE", "-fno-strict-aliasing" },
     });
     _ = addModule(
         b,
@@ -1737,6 +1801,39 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
         request_framing,
         "test-doctest-http-request-framing",
         "Run HTTP request framing doctest cases",
+    );
+
+    const host_authority = b.addExecutable(.{
+        .name = "test_doctest_http_host_authority",
+        .root_module = b.createModule(.{
+            .target = base.target,
+            .optimize = base.optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    addIsolatedRunner(b, host_authority, base.cpp_flags);
+    host_authority.root_module.addIncludePath(b.path("engine/cpp/include"));
+    host_authority.root_module.addIncludePath(b.path("third_party/vendor/libuv/include"));
+    host_authority.root_module.addIncludePath(b.path("third_party/vendor/libuv/src"));
+    host_authority.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_host_authority_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    host_authority.root_module.addCSourceFile(.{
+        .file = b.path("third_party/vendor/libuv/src/inet.c"),
+        .flags = &.{ "-std=c11", "-D_GNU_SOURCE", "-D_FILE_OFFSET_BITS=64", "-D_LARGEFILE_SOURCE", "-fno-strict-aliasing" },
+    });
+    host_authority.root_module.addCSourceFile(.{
+        .file = b.path("third_party/vendor/libuv/src/strscpy.c"),
+        .flags = &.{ "-std=c11", "-D_GNU_SOURCE", "-D_FILE_OFFSET_BITS=64", "-D_LARGEFILE_SOURCE", "-fno-strict-aliasing" },
+    });
+    _ = addModule(
+        b,
+        all,
+        host_authority,
+        "test-doctest-http-host-authority",
+        "Run HTTP Host authority doctest cases",
     );
 
     const response_headers = b.addExecutable(.{
@@ -1750,6 +1847,12 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     addIsolatedRunner(b, response_headers, base.cpp_flags);
     response_headers.root_module.addIncludePath(b.path("engine/cpp/include"));
+    response_headers.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
+    response_headers.root_module.addCMacro("UTF8PROC_STATIC", "1");
+    response_headers.root_module.addCSourceFile(.{
+        .file = b.path("src/vendor/utf8proc/utf8proc.c"),
+        .flags = base.c_flags,
+    });
     response_headers.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/engine/http_response_headers_test.cpp"),
         .flags = base.cpp_flags,
@@ -1760,6 +1863,29 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
         response_headers,
         "test-doctest-http-response-headers",
         "Run HTTP response header validation doctest cases",
+    );
+
+    const response_body = b.addExecutable(.{
+        .name = "test_doctest_http_response_body",
+        .root_module = b.createModule(.{
+            .target = base.target,
+            .optimize = base.optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    addIsolatedRunner(b, response_body, base.cpp_flags);
+    response_body.root_module.addIncludePath(b.path("engine/cpp/include"));
+    response_body.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/http_response_body_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    _ = addModule(
+        b,
+        all,
+        response_body,
+        "test-doctest-http-response-body",
+        "Run HTTP response body semantics doctest cases",
     );
 
     const native_filesystem = b.addExecutable(.{
@@ -3213,7 +3339,12 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     compiler_core.addCompilerCoreUtils(b, workflow_reduce, base.c_flags, base.cpp_flags, true, true, true);
     compiler_core.addCompilerCoreModule(b, workflow_reduce, base.cpp_flags);
     compiler_core.linkThirdPartyCrypto(
-        b, workflow_reduce, base.target.result, base.cpp_flags, base.use_libsodium, .{},
+        b,
+        workflow_reduce,
+        base.target.result,
+        base.cpp_flags,
+        base.use_libsodium,
+        .{},
     );
     _ = addModule(
         b,
@@ -3266,7 +3397,7 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     const sqlite_flags = std.mem.concat(b.allocator, []const u8, &.{
         base.c_flags,
-        &.{"-include", b.pathFromRoot("engine/cpp/include/vj/sqlite_build_policy.h")},
+        &.{ "-include", b.pathFromRoot("engine/cpp/include/vj/sqlite_build_policy.h") },
     }) catch @panic("out of memory");
     sqlite_identity.root_module.addCSourceFile(.{
         .file = b.path("src/vendor/sqlite/amalgamation/sqlite3.c"),
@@ -3410,7 +3541,7 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     const database_sqlite_flags = std.mem.concat(b.allocator, []const u8, &.{
         base.c_flags,
-        &.{"-include", b.pathFromRoot("engine/cpp/include/vj/sqlite_build_policy.h")},
+        &.{ "-include", b.pathFromRoot("engine/cpp/include/vj/sqlite_build_policy.h") },
     }) catch @panic("out of memory");
     database_resource.root_module.addCSourceFile(.{
         .file = b.path("src/vendor/sqlite/amalgamation/sqlite3.c"),
@@ -3879,7 +4010,7 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
         });
         const persist_sqlite_flags = std.mem.concat(b.allocator, []const u8, &.{
             base.c_flags,
-            &.{"-include", b.pathFromRoot("engine/cpp/include/vj/sqlite_build_policy.h")},
+            &.{ "-include", b.pathFromRoot("engine/cpp/include/vj/sqlite_build_policy.h") },
         }) catch @panic("out of memory");
         sqlite_persist_recovery.root_module.addCSourceFile(.{
             .file = b.path("src/vendor/sqlite/amalgamation/sqlite3.c"),
@@ -3931,7 +4062,7 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     const statement_sqlite_flags = std.mem.concat(b.allocator, []const u8, &.{
         base.c_flags,
-        &.{"-include", b.pathFromRoot("engine/cpp/include/vj/sqlite_build_policy.h")},
+        &.{ "-include", b.pathFromRoot("engine/cpp/include/vj/sqlite_build_policy.h") },
     }) catch @panic("out of memory");
     sqlite_statement_owner.root_module.addCSourceFile(.{
         .file = b.path("src/vendor/sqlite/amalgamation/sqlite3.c"),
@@ -3982,7 +4113,7 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     const worker_sqlite_flags = std.mem.concat(b.allocator, []const u8, &.{
         base.c_flags,
-        &.{"-include", b.pathFromRoot("engine/cpp/include/vj/sqlite_build_policy.h")},
+        &.{ "-include", b.pathFromRoot("engine/cpp/include/vj/sqlite_build_policy.h") },
     }) catch @panic("out of memory");
     sqlite_worker_queue.root_module.addCSourceFile(.{
         .file = b.path("src/vendor/sqlite/amalgamation/sqlite3.c"),
@@ -4323,7 +4454,8 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
             "VJ_VJ_BINARY",
             b.fmt("{s}/bin/vj", .{b.install_prefix}),
             b.install_prefix,
-        );        native_pipeline.root_module.addSystemIncludePath(.{ .cwd_relative = base.llvm_include_dir });
+        );
+        native_pipeline.root_module.addSystemIncludePath(.{ .cwd_relative = base.llvm_include_dir });
         const llvm_library_path = b.fmt("{s}/lib{s}.{s}", .{
             base.llvm_lib_dir,
             base.llvm_lib_name,

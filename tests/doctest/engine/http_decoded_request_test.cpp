@@ -2,14 +2,17 @@
 
 #include "vj/http_decoded_request.hpp"
 
+#include <cstdint>
+#include <string>
+#include <vector>
+
 TEST_CASE("HTTP decoded request owns multipart and duplicate media type semantics") {
     using namespace vj::engine::cpp;
 
     HttpTransportRequest multipart;
     multipart.method = "POST";
     multipart.path = "/upload";
-    multipart.headers.emplace_back(
-        "Content-Type", "multipart/form-data; boundary=b");
+    multipart.headers.emplace_back("Content-Type", "multipart/form-data; boundary=b");
     multipart.body = "--b\r\nContent-Disposition: form-data; name=file; filename=x.bin\r\n\r\n";
     multipart.body.append("\0\xff", 2);
     multipart.body += "\r\n--b--";
@@ -28,8 +31,7 @@ TEST_CASE("HTTP decoded request owns multipart and duplicate media type semantic
     CHECK(decoded_ordinary.body_bytes.size() == ordinary.body.size());
 
     HttpTransportRequest similar_media_type;
-    similar_media_type.headers.emplace_back(
-        "Content-Type", "multipart/form-datax; boundary=b");
+    similar_media_type.headers.emplace_back("Content-Type", "multipart/form-datax; boundary=b");
     similar_media_type.body = "ordinary text";
     const auto decoded_similar = http_decode_request(similar_media_type);
     CHECK(decoded_similar.body_text == "ordinary text");
@@ -45,4 +47,31 @@ TEST_CASE("HTTP decoded request owns multipart and duplicate media type semantic
     CHECK(decoded_duplicate.multipart_parts.empty());
     REQUIRE(decoded_duplicate.multipart_error.has_value());
     CHECK(*decoded_duplicate.multipart_error == "Duplicate request Content-Type");
+}
+
+TEST_CASE("HTTP decoded request applies UTF-8 replacement and body BOM policy") {
+    using namespace vj::engine::cpp;
+
+    const std::string raw = "\xef\xbb\xbf\xff";
+    HttpTransportRequest request;
+    request.body = raw;
+
+    const auto decoded = http_decode_request(request);
+    CHECK(decoded.body_text == "\xef\xbf\xbd");
+    CHECK(decoded.body_bytes == std::vector<std::uint8_t>(raw.begin(), raw.end()));
+
+    const std::string embedded_bom =
+        "A"
+        "\xef\xbb\xbf"
+        "B"
+        "\xe2\x82";
+    request.body = embedded_bom;
+    const auto decoded_embedded_bom = http_decode_request(request);
+    CHECK(decoded_embedded_bom.body_text ==
+          "A"
+          "\xef\xbb\xbf"
+          "B"
+          "\xef\xbf\xbd");
+    CHECK(decoded_embedded_bom.body_bytes ==
+          std::vector<std::uint8_t>(embedded_bom.begin(), embedded_bom.end()));
 }

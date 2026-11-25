@@ -68,6 +68,16 @@ private:
     std::pair<int, std::string_view *> currentParameters;
     std::map<std::string, unsigned short, std::less<>> *currentParameterOffsets = nullptr;
 
+    static bool asciiEqualIgnoreCase(std::string_view value, std::string_view expected) {
+        if (value.size() < expected.size()) return false;
+        for (size_t i = 0; i < expected.size(); ++i) {
+            auto byte = static_cast<unsigned char>(value[i]);
+            if (byte >= 'A' && byte <= 'Z') byte += 'a' - 'A';
+            if (byte != static_cast<unsigned char>(expected[i])) return false;
+        }
+        return true;
+    }
+
 public:
     bool isAncient() {
         return ancientHttp;
@@ -124,7 +134,21 @@ public:
     }
 
     std::string_view getUrl() {
-        return std::string_view(headers->value.data(), querySeparator);
+        const auto target = headers->value;
+        size_t authorityStart = 0;
+        if (asciiEqualIgnoreCase(target, "http://")) {
+            authorityStart = 7;
+        } else if (asciiEqualIgnoreCase(target, "https://")) {
+            authorityStart = 8;
+        }
+        if (authorityStart != 0) {
+            const auto pathStart = target.find_first_of("/?#", authorityStart);
+            if (pathStart == std::string_view::npos || target[pathStart] != '/') {
+                return std::string_view("/", 1);
+            }
+            return target.substr(pathStart, querySeparator - pathStart);
+        }
+        return std::string_view(target.data(), querySeparator);
     }
 
     std::string_view getFullUrl() {
@@ -289,12 +313,48 @@ private:
         return (void *)p;
     }
 
+    /* RFC 9110 Section 5.6.2 tchar, used by the method token in Section 9.1. */
+    static inline bool isMethodTokenByte(unsigned char byte) {
+        return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+               (byte >= '0' && byte <= '9') || byte == '!' || byte == '#' ||
+               byte == '$' || byte == '%' || byte == '&' || byte == '\'' ||
+               byte == '*' || byte == '+' || byte == '-' || byte == '.' ||
+               byte == '^' || byte == '_' || byte == '`' || byte == '|' ||
+               byte == '~';
+    }
+
     /* Puts method as key, target as value and returns non-null (or nullptr on error). */
-    static inline char *consumeRequestLine(char *data, HttpRequest::Header &header) {
+    static inline char *consumeRequestLine(char *data, char *end,
+                                           HttpRequest::Header &header, unsigned int &err,
+                                           bool &incomplete) {
+        incomplete = false;
         /* Scan until single SP, assume next is / (origin request) */
         char *start = data;
         /* This catches the post padded CR and fails */
-        while (data[0] > 32) data++;
+        while (static_cast<unsigned char>(data[0]) > 32) data++;
+        if (data == end) {
+            incomplete = true;
+            return nullptr;
+        }
+        if (data[0] != 32) {
+            err = HTTP_ERROR_400_BAD_REQUEST;
+            return nullptr;
+        }
+        if (data == start) {
+            err = HTTP_ERROR_400_BAD_REQUEST;
+            return nullptr;
+        }
+        for (const char *method = start; method != data; ++method) {
+            if (!isMethodTokenByte(static_cast<unsigned char>(*method))) {
+                err = HTTP_ERROR_400_BAD_REQUEST;
+                return nullptr;
+            }
+        }
+        header.key = {start, static_cast<size_t>(data - start)};
+        if (data + 1 == end) {
+            incomplete = true;
+            return nullptr;
+        }
         if (data[0] == 32 && data[1] == '/') {
             header.key = {start, (size_t) (data - start)};
             data++;
@@ -305,16 +365,91 @@ private:
                 memcpy(&word, data, sizeof(uint64_t));
                 if (hasLess(word, 33)) {
                     while (*(unsigned char *)data > 32) data++;
+                    if (data == end) {
+                        incomplete = true;
+                        return nullptr;
+                    }
                     /* Now we stand on space */
                     header.value = {start, (size_t) (data - start)};
                     /* Check that the following is http 1.1 */
-                    if (memcmp(" HTTP/1.1\r\n", data, 11) == 0) {
+                    constexpr std::string_view request_line_suffix = " HTTP/1.1\r\n";
+                    const auto remaining = static_cast<size_t>(end - data);
+                    if (remaining < request_line_suffix.size()) {
+                        if (memcmp(request_line_suffix.data(), data, remaining) == 0) {
+                            incomplete = true;
+                        } else {
+                            err = HTTP_ERROR_505_HTTP_VERSION_NOT_SUPPORTED;
+                        }
+                        return nullptr;
+                    }
+                    if (memcmp(request_line_suffix.data(), data, request_line_suffix.size()) == 0) {
                         return data + 11;
                     }
+                    err = HTTP_ERROR_505_HTTP_VERSION_NOT_SUPPORTED;
                     return nullptr;
                 }
             }
         }
+
+        // Absolute-form requests are required even when this server is not a
+        // forward proxy. Keep their raw target for the HTTP owner to normalize,
+        // while HttpRequest::getUrl exposes the route path to uWS dispatch.
+        const auto targetStart = data + 1;
+        const auto targetPrefix = std::string_view(targetStart,
+            static_cast<size_t>(end - targetStart));
+        const bool absoluteHttp =
+            (targetPrefix.size() >= 7 && HttpRequest::asciiEqualIgnoreCase(targetPrefix, "http://")) ||
+            (targetPrefix.size() >= 8 && HttpRequest::asciiEqualIgnoreCase(targetPrefix, "https://"));
+        if (!absoluteHttp) {
+            const auto is_partial_prefix = [&](std::string_view expected) {
+                if (targetPrefix.empty() || targetPrefix.size() >= expected.size()) return false;
+                for (size_t i = 0; i < targetPrefix.size(); ++i) {
+                    auto byte = static_cast<unsigned char>(targetPrefix[i]);
+                    if (byte >= 'A' && byte <= 'Z') byte += 'a' - 'A';
+                    if (byte != static_cast<unsigned char>(expected[i])) return false;
+                }
+                return true;
+            };
+            const auto partialHttp = is_partial_prefix("http://") || is_partial_prefix("https://");
+            if (partialHttp) {
+                incomplete = true;
+            } else {
+                err = HTTP_ERROR_400_BAD_REQUEST;
+            }
+            return nullptr;
+        }
+
+        start = const_cast<char *>(targetStart);
+        data = start;
+        while (data != end && static_cast<unsigned char>(data[0]) > 32) data++;
+        if (data == end) {
+            incomplete = true;
+            return nullptr;
+        }
+        if (data[0] != 32) {
+            err = HTTP_ERROR_400_BAD_REQUEST;
+            return nullptr;
+        }
+        if (data == start) {
+            err = HTTP_ERROR_400_BAD_REQUEST;
+            return nullptr;
+        }
+        header.value = {start, static_cast<size_t>(data - start)};
+
+        constexpr std::string_view request_line_suffix = " HTTP/1.1\r\n";
+        const auto remaining = static_cast<size_t>(end - data);
+        if (remaining < request_line_suffix.size()) {
+            if (memcmp(request_line_suffix.data(), data, remaining) == 0) {
+                incomplete = true;
+            } else {
+                err = HTTP_ERROR_505_HTTP_VERSION_NOT_SUPPORTED;
+            }
+            return nullptr;
+        }
+        if (memcmp(request_line_suffix.data(), data, request_line_suffix.size()) == 0) {
+            return data + request_line_suffix.size();
+        }
+        err = HTTP_ERROR_505_HTTP_VERSION_NOT_SUPPORTED;
         return nullptr;
     }
 
@@ -364,10 +499,17 @@ private:
          * which is then removed, and our counters to flip due to overflow and we end up with a crash */
 
         /* The request line is different from the field names / field values */
-        if (!(postPaddedBuffer = consumeRequestLine(postPaddedBuffer, headers[0]))) {
+        bool request_line_incomplete = false;
+        if (!(postPaddedBuffer = consumeRequestLine(postPaddedBuffer, end, headers[0], err,
+                                                   request_line_incomplete))) {
+            if (request_line_incomplete) {
+                return 0;
+            }
             /* Error - invalid request line */
             /* Assuming it is 505 HTTP Version Not Supported */
-            err = HTTP_ERROR_505_HTTP_VERSION_NOT_SUPPORTED;
+            if (!err) {
+                err = HTTP_ERROR_505_HTTP_VERSION_NOT_SUPPORTED;
+            }
             return 0;
         }
         headers++;

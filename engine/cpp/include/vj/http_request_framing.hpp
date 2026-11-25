@@ -6,11 +6,14 @@
 #include <string_view>
 #include <utility>
 
+#include "vj/http_host_authority.hpp"
+
 namespace vj::engine::cpp {
 
 enum class HttpRequestFramingError {
     none,
     missing_or_duplicate_host,
+    invalid_host,
     invalid_content_length,
     unsupported_transfer_encoding,
     conflicting_framing,
@@ -60,6 +63,7 @@ HttpRequestFramingError validate_http_request_framing(Headers&& headers) noexcep
     std::size_t content_length_count = 0;
     std::size_t transfer_encoding_count = 0;
     bool host_empty = false;
+    bool host_invalid = false;
     bool transfer_encoding_supported = true;
     bool content_length_valid = true;
 
@@ -68,7 +72,9 @@ HttpRequestFramingError validate_http_request_framing(Headers&& headers) noexcep
         const std::string_view value(header.second);
         if (detail::http_ascii_equal_ignore_case(name, "host")) {
             ++host_count;
-            host_empty = host_empty || detail::http_trim_ows(value).empty();
+            const auto authority = detail::http_trim_ows(value);
+            host_empty = host_empty || authority.empty();
+            host_invalid = host_invalid || (!authority.empty() && !is_valid_http_host_authority(authority));
         } else if (detail::http_ascii_equal_ignore_case(name, "content-length")) {
             ++content_length_count;
             std::uint64_t parsed = 0;
@@ -85,6 +91,7 @@ HttpRequestFramingError validate_http_request_framing(Headers&& headers) noexcep
     }
 
     if (host_count != 1 || host_empty) return HttpRequestFramingError::missing_or_duplicate_host;
+    if (host_invalid) return HttpRequestFramingError::invalid_host;
     if (!content_length_valid) return HttpRequestFramingError::invalid_content_length;
     if (content_length_count != 0 && transfer_encoding_count != 0) {
         return HttpRequestFramingError::conflicting_framing;

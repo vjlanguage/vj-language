@@ -1970,22 +1970,15 @@ public:
                 error="job URL query result lacks its String-pair shape";return false;
             }
             const auto element=program_->shapes()->graph().identity(pair_node.children[0]);if(!element)return false;
+            const auto decoded_pairs=url_detail::parse_query_pairs(*text);
             std::vector<std::uint64_t> pairs;
-            std::string_view query=*text;if(query.starts_with('?'))query.remove_prefix(1);
-            while(!query.empty()){
-                const auto ampersand=query.find('&');const auto item=query.substr(0,ampersand);
-                if(!item.empty()){
-                    const auto equal=item.find('=');const auto name=item.substr(0,equal);
-                    const auto content=equal==std::string_view::npos?std::string_view{}:item.substr(equal+1);
-                    const auto decoded_name=url_detail::replacement_utf8(*url_detail::percent_decode(name,true));
-                    const auto decoded_content=url_detail::replacement_utf8(*url_detail::percent_decode(content,true));
-                    auto key=heap_->make_string(*element,decoded_name,error);if(!key)return false;
-                    auto value=heap_->make_string(*element,decoded_content,error);if(!value)return false;
-                    const std::uint64_t fields[]{key->payload,value->payload};
-                    auto pair_value=heap_->make_array(*pair,2,fields,error);if(!pair_value)return false;
-                    pairs.push_back(pair_value->payload);
-                }
-                if(ampersand==std::string_view::npos)break;query.remove_prefix(ampersand+1);
+            pairs.reserve(decoded_pairs.size());
+            for(const auto& [decoded_name,decoded_content]:decoded_pairs){
+                auto key=heap_->make_string(*element,decoded_name,error);if(!key)return false;
+                auto value=heap_->make_string(*element,decoded_content,error);if(!value)return false;
+                const std::uint64_t fields[]{key->payload,value->payload};
+                auto pair_value=heap_->make_array(*pair,2,fields,error);if(!pair_value)return false;
+                pairs.push_back(pair_value->payload);
             }
             auto result=heap_->make_array_owned(binding.result_word,pairs.size(),std::move(pairs),error);if(!result)return false;
             return publish(op.result,std::array<std::uint64_t,1>{result->payload},error);

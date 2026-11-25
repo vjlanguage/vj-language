@@ -1,0 +1,468 @@
+#include "doctest/doctest.h"
+#include "HttpParser.h"
+#include "vj/http_request_framing.hpp"
+#include "vj/http_request_target.hpp"
+#include "vj/http_transport.hpp"
+
+#include <algorithm>
+#include <arpa/inet.h>
+#include <array>
+#include <string>
+#include <string_view>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <thread>
+#include <unistd.h>
+
+using namespace vj::engine::cpp;
+
+TEST_CASE("HTTP parser rejects a non-token method before route dispatch or body delivery") {
+    HostLoop loop;
+    HttpTransport* owner = nullptr;
+    std::string transport_error;
+    std::string client_error;
+    std::array<std::string, 2> responses;
+    bool callback_called = false;
+    HttpTransport transport(loop, [&](auto id, auto) {
+        callback_called = true;
+        owner->respond(id, {200, {}, "unexpected dispatch", {}, false}, transport_error);
+    }, [](auto) {});
+    owner = &transport;
+
+    REQUIRE(transport.listen("127.0.0.1", 0, 1024, transport_error));
+    const auto port = transport.port();
+    REQUIRE(port != 0);
+    std::thread client([&] {
+        constexpr std::array<std::string_view, 2> requests = {
+            "GE[T /should-not-dispatch HTTP/1.1\r\n"
+            "Host: example.test\r\n"
+            "Content-Length: 4\r\n"
+            "Connection: close\r\n\r\nBODY",
+            "GE\tT /should-not-dispatch HTTP/1.1\r\n"
+            "Host: example.test\r\n"
+            "Connection: close\r\n\r\n",
+        };
+        for (std::size_t index = 0; index < requests.size(); ++index) {
+            const int socket = ::socket(AF_INET, SOCK_STREAM, 0);
+            if (socket < 0) {
+                client_error = "could not create loopback socket";
+                break;
+            }
+            timeval timeout{3, 0};
+            ::setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_port = htons(static_cast<unsigned short>(port));
+            if (::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr) != 1 ||
+                ::connect(socket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+                client_error = "could not connect to the loopback HTTP listener";
+            } else {
+                std::size_t sent = 0;
+                while (sent < requests[index].size()) {
+                    const auto count = ::send(socket, requests[index].data() + sent,
+                        requests[index].size() - sent, 0);
+                    if (count <= 0) {
+                        client_error = "could not send the loopback HTTP request";
+                        break;
+                    }
+                    sent += static_cast<std::size_t>(count);
+                }
+                if (client_error.empty()) {
+                    char buffer[1024];
+                    for (;;) {
+                        const auto count = ::recv(socket, buffer, sizeof(buffer), 0);
+                        if (count == 0) break;
+                        if (count < 0) {
+                            client_error = "could not read the loopback HTTP response";
+                            break;
+                        }
+                        responses[index].append(buffer, static_cast<std::size_t>(count));
+                    }
+                }
+            }
+            ::close(socket);
+            if (!client_error.empty()) break;
+        }
+        try {
+            loop.post([&transport] { transport.close(); });
+        } catch (...) {
+            client_error += "; could not stop the HTTP event loop";
+        }
+    });
+
+    transport.run();
+    client.join();
+
+    CHECK(client_error.empty());
+    CHECK(transport_error.empty());
+    CHECK_FALSE(callback_called);
+    CHECK(responses[0].starts_with("HTTP/1.1 400 Bad Request\r\n"));
+    CHECK(responses[1].starts_with("HTTP/1.1 400 Bad Request\r\n"));
+}
+
+TEST_CASE("HTTP listener rejects a fragment-bearing request target before route dispatch") {
+    HostLoop loop;
+    HttpTransport* owner = nullptr;
+    std::string transport_error;
+    std::string client_error;
+    std::string response;
+    bool callback_called = false;
+    HttpTransport transport(
+        loop,
+        [&](auto id, auto) {
+            callback_called = true;
+            owner->respond(id, {200, {}, "unexpected dispatch", {}, false}, transport_error);
+        },
+        [](auto) {});
+    owner = &transport;
+
+    REQUIRE(transport.listen("127.0.0.1", 0, 1024, transport_error));
+    const auto port = transport.port();
+    REQUIRE(port != 0);
+    std::thread client([&] {
+        const int socket = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (socket < 0) {
+            client_error = "could not create loopback socket";
+            loop.post([&transport] { transport.close(); });
+            return;
+        }
+        timeval timeout{3, 0};
+        ::setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(static_cast<unsigned short>(port));
+        if (::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr) != 1 ||
+            ::connect(socket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+            client_error = "could not connect to the loopback HTTP listener";
+        } else {
+            constexpr std::string_view request =
+                "GET /should-not-dispatch#fragment HTTP/1.1\r\n"
+                "Host: example.test\r\n"
+                "Connection: close\r\n\r\n";
+            std::size_t sent = 0;
+            while (sent < request.size()) {
+                const auto count = ::send(socket, request.data() + sent, request.size() - sent, 0);
+                if (count <= 0) {
+                    client_error = "could not send the loopback HTTP request";
+                    break;
+                }
+                sent += static_cast<std::size_t>(count);
+            }
+            if (client_error.empty()) {
+                char buffer[1024];
+                for (;;) {
+                    const auto count = ::recv(socket, buffer, sizeof(buffer), 0);
+                    if (count == 0)
+                        break;
+                    if (count < 0) {
+                        client_error = "could not read the loopback HTTP response";
+                        break;
+                    }
+                    response.append(buffer, static_cast<std::size_t>(count));
+                }
+            }
+        }
+        ::close(socket);
+        try {
+            loop.post([&transport] { transport.close(); });
+        } catch (...) {
+            client_error += "; could not stop the HTTP event loop";
+        }
+    });
+
+    transport.run();
+    client.join();
+
+    CHECK(client_error.empty());
+    CHECK(transport_error.empty());
+    CHECK_FALSE(callback_called);
+    CHECK(response.starts_with("HTTP/1.1 400 Bad Request\r\n"));
+}
+
+TEST_CASE("HTTP parser accepts an extension method token through dispatch") {
+    HostLoop loop;
+    HttpTransport* owner = nullptr;
+    std::string transport_error;
+    std::string client_error;
+    std::string response;
+    HttpTransport transport(loop, [&](auto id, auto) {
+        owner->respond(id, {200, {}, "custom method accepted", {}, false}, transport_error);
+    }, [](auto) {});
+    owner = &transport;
+
+    REQUIRE(transport.listen("127.0.0.1", 0, 1024, transport_error));
+    const auto port = transport.port();
+    REQUIRE(port != 0);
+    std::thread client([&] {
+        const int socket = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (socket < 0) {
+            client_error = "could not create loopback socket";
+            loop.post([&transport] { transport.close(); });
+            return;
+        }
+        timeval timeout{3, 0};
+        ::setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(static_cast<unsigned short>(port));
+        if (::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr) != 1 ||
+            ::connect(socket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+            client_error = "could not connect to the loopback HTTP listener";
+        } else {
+            constexpr std::string_view request =
+                "VJ-Run /custom HTTP/1.1\r\n"
+                "Host: example.test\r\n"
+                "Connection: close\r\n\r\n";
+            std::size_t sent = 0;
+            while (sent < request.size()) {
+                const auto count = ::send(socket, request.data() + sent,
+                    request.size() - sent, 0);
+                if (count <= 0) {
+                    client_error = "could not send the loopback HTTP request";
+                    break;
+                }
+                sent += static_cast<std::size_t>(count);
+            }
+            if (client_error.empty()) {
+                char buffer[1024];
+                for (;;) {
+                    const auto count = ::recv(socket, buffer, sizeof(buffer), 0);
+                    if (count == 0) break;
+                    if (count < 0) {
+                        client_error = "could not read the loopback HTTP response";
+                        break;
+                    }
+                    response.append(buffer, static_cast<std::size_t>(count));
+                }
+            }
+        }
+        ::close(socket);
+        try {
+            loop.post([&transport] { transport.close(); });
+        } catch (...) {
+            client_error += "; could not stop the HTTP event loop";
+        }
+    });
+
+    transport.run();
+    client.join();
+
+    CHECK(client_error.empty());
+    CHECK(transport_error.empty());
+    CHECK(response.starts_with("HTTP/1.1 200"));
+    CHECK(response.ends_with("\r\n\r\ncustom method accepted"));
+}
+
+TEST_CASE("HTTP listener normalizes absolute-form path query and authority") {
+    HostLoop loop;
+    HttpTransport* owner = nullptr;
+    std::string transport_error;
+    std::string client_error;
+    std::string response;
+    HttpTransport transport(loop, [&](auto id, HttpTransportRequest request) {
+        const auto host = std::find_if(request.headers.begin(), request.headers.end(),
+            [](const auto& header) { return header.first == "host"; });
+        const auto body = request.path + "?" + request.query + "|" +
+            (host == request.headers.end() ? "missing-host" : host->second);
+        owner->respond(id, {200, {}, body, {}, false}, transport_error);
+    }, [](auto) {});
+    owner = &transport;
+
+    REQUIRE(transport.listen("127.0.0.1", 0, 1024, transport_error));
+    const auto port = transport.port();
+    REQUIRE(port != 0);
+    std::thread client([&] {
+        const int socket = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (socket < 0) {
+            client_error = "could not create loopback socket";
+            loop.post([&transport] { transport.close(); });
+            return;
+        }
+        timeval timeout{3, 0};
+        ::setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(static_cast<unsigned short>(port));
+        if (::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr) != 1 ||
+            ::connect(socket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+            client_error = "could not connect to the loopback HTTP listener";
+        } else {
+            constexpr std::string_view request =
+                "GET http://origin.example.test/absolute?q=1 HTTP/1.1\r\n"
+                "Host: other.example.test\r\n"
+                "Connection: close\r\n\r\n";
+            std::size_t sent = 0;
+            while (sent < request.size()) {
+                const auto count = ::send(socket, request.data() + sent,
+                    request.size() - sent, 0);
+                if (count <= 0) {
+                    client_error = "could not send the loopback HTTP request";
+                    break;
+                }
+                sent += static_cast<std::size_t>(count);
+            }
+            if (client_error.empty()) {
+                char buffer[1024];
+                for (;;) {
+                    const auto count = ::recv(socket, buffer, sizeof(buffer), 0);
+                    if (count == 0) break;
+                    if (count < 0) {
+                        client_error = "could not read the loopback HTTP response";
+                        break;
+                    }
+                    response.append(buffer, static_cast<std::size_t>(count));
+                }
+            }
+        }
+        ::close(socket);
+        try {
+            loop.post([&transport] { transport.close(); });
+        } catch (...) {
+            client_error += "; could not stop the HTTP event loop";
+        }
+    });
+
+    transport.run();
+    client.join();
+
+    CHECK(client_error.empty());
+    CHECK(transport_error.empty());
+    CHECK(response.starts_with("HTTP/1.1 200"));
+    CHECK(response.ends_with("\r\n\r\n/absolute?q=1|origin.example.test"));
+}
+
+TEST_CASE("HTTP request-target owner rejects malformed absolute URI syntax") {
+    CHECK_FALSE(parse_http_request_target("ftp://origin.example.test/path"));
+    CHECK_FALSE(parse_http_request_target("http://user@origin.example.test/path"));
+    CHECK_FALSE(parse_http_request_target("http://origin.example.test/path%q1"));
+    CHECK_FALSE(parse_http_request_target("http://origin.example.test/path#fragment"));
+}
+
+TEST_CASE("HTTP request-target owner maps an empty absolute path to root") {
+    const auto target = parse_http_request_target("http://origin.example.test?q=1");
+    REQUIRE(target);
+    CHECK(target->path == "/");
+    CHECK(target->query == "q=1");
+    CHECK(target->authority == "origin.example.test");
+    CHECK(target->absolute_form);
+}
+
+TEST_CASE("HTTP parser buffers an incomplete request line until its delimiter arrives") {
+    uWS::HttpParser parser;
+    int request_count = 0;
+    int body_callback_count = 0;
+    void* const user = &request_count;
+    auto request_handler = [&](void* context, uWS::HttpRequest* request) -> void* {
+        ++request_count;
+        CHECK(request->getCaseSensitiveMethod() == "GET");
+        CHECK(request->getUrl() == "/fragmented");
+        return context;
+    };
+    auto data_handler = [&](void* context, std::string_view body, bool last) -> void* {
+        ++body_callback_count;
+        CHECK(body.empty());
+        CHECK(last);
+        return context;
+    };
+
+    constexpr std::string_view first_chunk = "GET /frag";
+    std::array<char, 256> first_buffer{};
+    std::copy(first_chunk.begin(), first_chunk.end(), first_buffer.begin());
+    const auto [first_error, first_user] = parser.consumePostPadded(
+        first_buffer.data(), static_cast<unsigned int>(first_chunk.size()), user, nullptr,
+        request_handler, data_handler);
+    CHECK(first_error == 0);
+    CHECK(first_user == user);
+    CHECK(request_count == 0);
+
+    constexpr std::string_view second_chunk =
+        "mented HTTP/1.1\r\n"
+        "Host: example.test\r\n"
+        "Connection: close\r\n\r\n";
+    std::array<char, 256> second_buffer{};
+    std::copy(second_chunk.begin(), second_chunk.end(), second_buffer.begin());
+    const auto [second_error, second_user] = parser.consumePostPadded(
+        second_buffer.data(), static_cast<unsigned int>(second_chunk.size()), user, nullptr,
+        request_handler, data_handler);
+    CHECK(second_error == 0);
+    CHECK(second_user == user);
+    CHECK(request_count == 1);
+    CHECK(body_callback_count == 1);
+}
+
+TEST_CASE("HTTP listener rejects invalid Host authority before request dispatch") {
+    HostLoop loop;
+    HttpTransport* owner = nullptr;
+    std::string transport_error;
+    std::string client_error;
+    std::string response;
+    bool callback_called = false;
+    HttpTransport transport(loop, [&](auto id, auto) {
+        callback_called = true;
+        owner->respond(id, {200, {}, "unexpected dispatch", {}, false}, transport_error);
+    }, [](auto) {});
+    owner = &transport;
+
+    REQUIRE(transport.listen("127.0.0.1", 0, 1024, transport_error));
+    const auto port = transport.port();
+    REQUIRE(port != 0);
+    std::thread client([&] {
+        const int socket = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (socket < 0) {
+            client_error = "could not create loopback socket";
+            loop.post([&transport] { transport.close(); });
+            return;
+        }
+        timeval timeout{3, 0};
+        ::setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(static_cast<unsigned short>(port));
+        if (::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr) != 1 ||
+            ::connect(socket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+            client_error = "could not connect to the loopback HTTP listener";
+        } else {
+            constexpr std::string_view request =
+                "GET /should-not-dispatch HTTP/1.1\r\n"
+                "Host: example.test:bad\r\n"
+                "Connection: close\r\n\r\n";
+            std::size_t sent = 0;
+            while (sent < request.size()) {
+                const auto count = ::send(socket, request.data() + sent,
+                    request.size() - sent, 0);
+                if (count <= 0) {
+                    client_error = "could not send the loopback HTTP request";
+                    break;
+                }
+                sent += static_cast<std::size_t>(count);
+            }
+            if (client_error.empty()) {
+                char buffer[1024];
+                for (;;) {
+                    const auto count = ::recv(socket, buffer, sizeof(buffer), 0);
+                    if (count == 0) break;
+                    if (count < 0) {
+                        client_error = "could not read the loopback HTTP response";
+                        break;
+                    }
+                    response.append(buffer, static_cast<std::size_t>(count));
+                }
+            }
+        }
+        ::close(socket);
+        try {
+            loop.post([&transport] { transport.close(); });
+        } catch (...) {
+            client_error += "; could not stop the HTTP event loop";
+        }
+    });
+
+    transport.run();
+    client.join();
+
+    CHECK(client_error.empty());
+    CHECK(transport_error.empty());
+    CHECK_FALSE(callback_called);
+    CHECK(response.starts_with("HTTP/1.1 400 Bad Request\r\n"));
+    CHECK(response.ends_with("\r\n\r\ninvalid request framing"));
+}

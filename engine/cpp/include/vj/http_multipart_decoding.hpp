@@ -1,9 +1,10 @@
 #pragma once
 #include "vj/http_multipart_framing.hpp"
-#include "vj/http_text_decoding.hpp"
+#include "vj/text_decoding.hpp"
 #include <algorithm>
 #include <map>
 #include <cstdint>
+#include <utility>
 
 namespace vj::engine::cpp {
 inline bool http_mime_token(unsigned char c) {
@@ -18,6 +19,28 @@ inline std::string_view http_mime_trim(std::string_view text) {
     while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
     while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.remove_suffix(1);
     return text;
+}
+inline bool http_is_supported_utf8_label(std::string_view label) noexcept {
+    // WHATWG requires ASCII whitespace trimming followed by ASCII case folding.
+    const auto is_ascii_whitespace = [](char value) {
+        return value == '\t' || value == '\n' || value == '\f' || value == '\r' || value == ' ';
+    };
+    while (!label.empty() && is_ascii_whitespace(label.front())) label.remove_prefix(1);
+    while (!label.empty() && is_ascii_whitespace(label.back())) label.remove_suffix(1);
+    const auto equals_ascii_case_insensitive = [label](std::string_view candidate) {
+        if (label.size() != candidate.size()) return false;
+        for (std::size_t i = 0; i < label.size(); ++i) {
+            auto actual = static_cast<unsigned char>(label[i]);
+            if (actual >= 'A' && actual <= 'Z') actual += 'a' - 'A';
+            if (actual != static_cast<unsigned char>(candidate[i])) return false;
+        }
+        return true;
+    };
+    return equals_ascii_case_insensitive("unicode-1-1-utf-8") ||
+           equals_ascii_case_insensitive("unicode11utf8") ||
+           equals_ascii_case_insensitive("unicode20utf8") ||
+           equals_ascii_case_insensitive("utf-8") || equals_ascii_case_insensitive("utf8") ||
+           equals_ascii_case_insensitive("x-unicode20utf8");
 }
 struct HttpMimeParameters {
     std::string type;
@@ -73,8 +96,7 @@ inline std::optional<HttpMimeParameters> http_mime_parameters(std::string_view i
             if (!length) return fail();
             value.assign(input.substr(0, length)); input.remove_prefix(length);
         }
-        const auto [entry, inserted] = result.parameters.emplace(key, value);
-        if (!inserted && entry->second != value) return fail();
+        if (!result.parameters.emplace(std::move(key), std::move(value)).second) return fail();
         input = http_mime_trim(input);
     }
     return result;
@@ -127,7 +149,7 @@ inline std::optional<std::vector<HttpDecodedMultipartPart>> http_decode_multipar
                 if (!parsed || parsed->type.find('/') == std::string::npos) return fail("Invalid multipart Content-Type");
                 const auto encoding = parsed->parameters.find("charset");
                 if (encoding != parsed->parameters.end()) charset = http_ascii_lower(encoding->second);
-                part_type = http_latin1_text(value);
+                part_type = decode_latin1_text(value);
             } else if (name == "content-transfer-encoding") {
                 return fail("Multipart transfer encoding is unsupported");
             }
@@ -143,19 +165,19 @@ inline std::optional<std::vector<HttpDecodedMultipartPart>> http_decode_multipar
                 [](const auto& parameter) { return parameter.first.starts_with("filename*"); }))
             return fail("Extended multipart filename parameter unsupported");
         HttpDecodedMultipartPart decoded;
-        decoded.field_name = http_utf8_metadata(field->second);
+        decoded.field_name = decode_utf8_replacement(field->second);
         const auto file = disposition->parameters.find("filename");
         if (file != disposition->parameters.end()) {
             if (++file_count > limits.maximum_files) return fail("Multipart file count limit exceeded");
             auto filename = std::string_view(file->second);
             const auto separator = filename.find_last_of("/\\");
             if (separator != std::string_view::npos) filename.remove_prefix(separator + 1);
-            decoded.file_name = http_utf8_metadata(filename);
+            decoded.file_name = decode_utf8_replacement(filename);
         } else {
             if (++field_count > limits.maximum_fields) return fail("Multipart field count limit exceeded");
-            if (charset && *charset != "utf-8" && *charset != "utf8") return fail("Multipart text charset unsupported");
-            decoded.text = http_utf8_text(part.bytes);
-            if (decoded.field_name == "_charset_" && http_ascii_lower(*decoded.text) != "utf-8" && http_ascii_lower(*decoded.text) != "utf8")
+            if (charset && !http_is_supported_utf8_label(*charset)) return fail("Multipart text charset unsupported");
+            decoded.text = decode_utf8_replacement(part.bytes, Utf8BomPolicy::RemoveInitial);
+            if (decoded.field_name == "_charset_" && !http_is_supported_utf8_label(*decoded.text))
                 return fail("Multipart default charset unsupported");
         }
         decoded.content_type = std::move(part_type);
