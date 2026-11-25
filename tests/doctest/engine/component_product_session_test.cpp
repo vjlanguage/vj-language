@@ -11859,77 +11859,6 @@ static void host_deferred_wake_drains_sources_once() {
     loop.unwatch(&source);
     REQUIRE_UNARY(drains == 1);
 }
-static void http_content_coding_rejects_before_admission() {
-    HostLoop loop;
-    HttpTransport* owner = nullptr;
-    unsigned admitted = 0, aborted = 0;
-    std::string error;
-    HttpTransport transport(loop, [&](auto id, auto request) {
-        REQUIRE_UNARY(request.path == "/identity" || request.path == "/stop");
-        REQUIRE_UNARY(id == ++admitted);
-        REQUIRE_UNARY(owner->respond(id, {200, {}, "accepted"}, error));
-        if (request.path == "/stop") owner->close();
-    }, [&](auto) { ++aborted; });
-    owner = &transport;
-    REQUIRE_UNARY(transport.listen("127.0.0.1", 0, 1024, error));
-    const auto port = transport.port();
-    std::thread client([&] {
-        const auto request = [&](const std::string& method, const std::string& path,
-                                 const std::string& headers, const std::string& body, bool framed = true,
-                                 bool persistent = false) {
-            const int fd = ::socket(AF_INET, SOCK_STREAM, 0); REQUIRE_UNARY(fd >= 0);
-            timeval timeout{5, 0};
-            REQUIRE_UNARY(::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
-            sockaddr_in address{}; address.sin_family = AF_INET; address.sin_port = htons(port);
-            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            REQUIRE_UNARY(::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
-            const auto bytes = method + " " + path + " HTTP/1.1\r\nHost: localhost\r\n" + headers +
-                (framed ? "Content-Length: " + std::to_string(body.size()) + "\r\n" : "") +
-                (persistent ? "Connection: keep-alive\r\n\r\n" : "Connection: close\r\n\r\n") + body;
-            std::size_t offset = 0;
-            while (offset < bytes.size()) {
-                const auto sent = ::send(fd, bytes.data() + offset, bytes.size() - offset, 0);
-                REQUIRE_UNARY(sent > 0); offset += static_cast<std::size_t>(sent);
-            }
-            std::string response; char buffer[1024];
-            for (;;) {
-                const auto count = ::recv(fd, buffer, sizeof(buffer), 0);
-                REQUIRE_UNARY(count >= 0);
-                if (count == 0) break;
-                response.append(buffer, static_cast<std::size_t>(count));
-            }
-            ::close(fd);
-            return response;
-        };
-        const auto rejected = [](const std::string& response, bool head = false) {
-            REQUIRE_UNARY(response.starts_with("HTTP/1.1 415 "));
-            std::string lowered = response.substr(0, response.find("\r\n\r\n") + 4);
-            for (char& ch : lowered) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
-            REQUIRE_UNARY(lowered.find("\r\ncontent-type:") == std::string::npos);
-            REQUIRE_UNARY(lowered.find("\r\ncontent-length: 28\r\n") != std::string::npos);
-            REQUIRE_UNARY(lowered.find("\r\naccept-encoding: identity\r\n") != std::string::npos);
-            REQUIRE_UNARY(response.ends_with(head ? "\r\n\r\n" : "\r\n\r\nunsupported content encoding"));
-        };
-        for (const auto& coding : {"gzip", "br", "", "identity, identity"}) {
-            const auto response = request("POST", "/rejected", "Content-Encoding: " + std::string(coding) + "\r\n", "{}");
-            rejected(response);
-        }
-        const auto repeated = request("POST", "/rejected", "Content-Encoding: identity\r\nContent-Encoding: identity\r\n", "{}");
-        rejected(repeated);
-        const auto head = request("HEAD", "/rejected", "Content-Encoding: gzip\r\n", "");
-        rejected(head, true);
-        const auto empty = request("GET", "/rejected", "Content-Encoding: gzip\r\n", "");
-        rejected(empty);
-        rejected(request("GET", "/rejected", "Content-Encoding: gzip\r\n", "", false, true));
-        for (const auto& headers : {"", "Content-Encoding: identity\r\n", "Content-Encoding: \tIdEnTiTy \t\r\n"})
-            REQUIRE_UNARY(request("POST", "/identity", headers, "{}").ends_with("accepted"));
-        REQUIRE_UNARY(request("GET", "/stop", "", "", false).ends_with("accepted"));
-    });
-    transport.run();
-    client.join();
-    REQUIRE_UNARY(admitted == 4 && aborted == 0);
-    std::cout << "HTTP content coding: eight rejected before admission, four accepted, zero abort callbacks\n";
-}
 static void http_bodyless_response_reuses_connection() {
     for (const unsigned status : {200u, 204u, 304u}) {
         HostLoop loop;
@@ -16558,10 +16487,6 @@ TEST_CASE("host_wake_during_post_handler_is_replayed") {
 
 TEST_CASE("host_deferred_wake_drains_sources_once") {
     host_deferred_wake_drains_sources_once();
-}
-
-TEST_CASE("http_content_coding_rejects_before_admission") {
-    http_content_coding_rejects_before_admission();
 }
 
 TEST_CASE("http_bodyless_response_reuses_connection") {

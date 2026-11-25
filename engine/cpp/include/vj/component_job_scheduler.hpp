@@ -1779,6 +1779,7 @@ public:
         error.clear();if(!state_->enter(error,allow_busy)||!valid(id,Phase::Running,error))return {};
         std::optional<Busy> guard;if(!allow_busy)guard.emplace(state_->busy);
         auto& slot=state_->slots[id.slot_];
+        if(!slot.job || !slot.root || !slot.job->returned_root(*slot.root,error))return {};
         const auto retire_scope_if_settled=[&](const ComponentTaskStore::Scope& scope) noexcept {
             if (!state_->inline_host || !scope) return;
             for (const auto& candidate : state_->slots) {
@@ -1987,7 +1988,15 @@ public:
             {
                 Busy guard(state_->busy);
                 for(std::size_t index=0;index<state_->slots.size();++index){
-                    const auto& slot=state_->slots[index];
+                    auto& slot=state_->slots[index];
+                    if(slot.phase==Phase::Reserved){
+                        // A live Reservation may outlast the scheduler. It has
+                        // not published a job and therefore needs no task or
+                        // producer cancellation; invalidate its generation so
+                        // its later destructor becomes a harmless no-op.
+                        state_->release(index);
+                        continue;
+                    }
                     if(slot.phase!=Phase::Free && slot.phase!=Phase::Retired){
                         pending=Id(state_->identity.id(),index,slot.generation);break;
                     }

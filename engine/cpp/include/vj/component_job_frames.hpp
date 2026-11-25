@@ -2874,6 +2874,16 @@ public:
         if(task_owner_->state(publication.task,error)!=ComponentTaskStore::State::Pending){if(error.empty())error="producer Task must be pending";return false;}
         record.producer.emplace(handle,std::move(publication),std::move(roots),target.completion_shape_);return true;
     }
+    bool returned_root(const Handle& handle,std::string& error){
+        error.clear();if(!enter(error)||!valid(handle,error))return false;Busy guard(busy_);
+        const auto& record=frames_[handle.slot_];
+        if(frames_.size()!=1 || handle.slot_!=0 || record.phase!=Phase::Running || !record.execution ||
+            !record.execution->returned || !record.execution->pending ||
+            record.execution->pending->action!=Action::Return){
+            error="job completion requires its actual returned root";return false;
+        }
+        return true;
+    }
     bool complete_producer(const Handle& handle,std::string& error){
         error.clear();if(!enter(error)||!valid(handle,error))return false;Busy guard(busy_);auto& record=frames_[handle.slot_];
         auto& producer=record.producer;

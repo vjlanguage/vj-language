@@ -95,7 +95,9 @@ static void run(bool nothing,bool schedule=false,bool cancel_child=false,bool re
     auto p=program(advance_fault!=0);std::string error;auto heap=std::make_shared<ComponentHeap>(p->shapes(),128,4096);auto tasks=ComponentTaskStore::create(p->shapes(),128,error);REQUIRE_UNARY(tasks);
     auto context=std::make_shared<Context>(Context{p,heap,tasks});auto refs=std::make_shared<const ComponentReferenceOwner>(ComponentReferenceOwner{heap->arena_id(),tasks->arena_id(),context,Context::validate});
     REQUIRE_UNARY(heap->bind_references(refs,error) && tasks->bind_references(refs,error));auto roots=std::make_shared<ConstructionRoots>(refs);
-    ComponentJobFrames parent(p->shapes(),refs,4096,128);const unsigned function=nothing?3:1;auto frame=parent.push(p->functions()[function].executable->frame,error);REQUIRE_UNARY(frame);
+    ComponentJobFrames parent(p->shapes(),refs,4096,128);const unsigned function=nothing?3:1;
+    const auto function_plan=p->function_plan(function,error);REQUIRE_UNARY(function_plan && function_plan->frame);
+    auto frame=parent.push(function_plan->frame,error);REQUIRE_UNARY(frame);
     std::optional<VjValue> text;
     if(nothing)REQUIRE_UNARY(parent.publish(*frame,0,{},error));
     else{ text=heap->make_string(*p->shapes()->graph().identity(2),"detached argument",error);REQUIRE_UNARY(text);const std::uint64_t words[]{42,text->payload};REQUIRE_UNARY(parent.publish(*frame,0,words,error));}
@@ -148,6 +150,7 @@ static void run(bool nothing,bool schedule=false,bool cancel_child=false,bool re
             {auto frozen=ConstructionRoots::freeze(roots,error);REQUIRE_UNARY(frozen && ComponentCollector::collect(*heap,tasks.get(),&global_roots,error));}
             REQUIRE_UNARY(!tasks->state(task,error));if(text)REQUIRE_UNARY(!heap->string(*text,error));return;}
         REQUIRE_UNARY(!scheduler.finish(*ready,error)); // Return must execute before settlement.
+        REQUIRE_UNARY(tasks->state(task,error)==ComponentTaskStore::State::Pending);
         REQUIRE_UNARY(!scheduler.advance(*ready,0,error));REQUIRE_UNARY(tasks->state(task,error)==ComponentTaskStore::State::Pending);
         ComponentReadyQueue observer;auto observed=observer.token(error);REQUIRE_UNARY(observed && tasks->watch(task,observed,error));
         if(advance_fault==5)context->diagnostic_exception.emplace(std::string(512,'e'));
@@ -177,6 +180,9 @@ static void run(bool nothing,bool schedule=false,bool cancel_child=false,bool re
         outliving.reset(); // Shutdown safely invalidates retained reservations.
         auto recycled=scheduler.reserve(error);REQUIRE_UNARY(recycled);REQUIRE_UNARY(!scheduler.advance(*id,32,error));
         bool rejected=false;std::thread wrong_thread([&]{std::string detail;rejected=!scheduler.reserve(detail);});wrong_thread.join();REQUIRE_UNARY(rejected);
+        foreign.reset();recycled.reset();
+        REQUIRE_UNARY(scheduler.shutdown(error));
+        REQUIRE_UNARY(foreign_scheduler.shutdown(error));
         return;
     }
     auto prepared=parent.prepare_async_child(*frame,roots,4096,128,error);REQUIRE_UNARY(prepared);const auto task=prepared->task();

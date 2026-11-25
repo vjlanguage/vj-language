@@ -1815,6 +1815,7 @@ pub fn addSteps(context: *const Context) Result {
         .{ .name = "call", .source = "tests/doctest/engine/component_job_scheduler_call_test.cpp" },
         .{ .name = "await", .source = "tests/doctest/engine/component_job_scheduler_await_test.cpp" },
         .{ .name = "spawn", .source = "tests/doctest/engine/component_job_scheduler_spawn_test.cpp" },
+        .{ .name = "async", .source = "tests/doctest/engine/component_job_async_test.cpp" },
         .{ .name = "environment", .source = "tests/doctest/engine/component_job_environment_test.cpp" },
         .{ .name = "native-operations", .source = "tests/doctest/engine/component_native_operations_test.cpp" },
         .{ .name = "host-services", .source = "tests/doctest/engine/component_host_services_test.cpp" },
