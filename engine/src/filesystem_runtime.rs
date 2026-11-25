@@ -601,6 +601,14 @@ mod tests {
 
     #[test]
     fn concurrently_allocated_test_roots_are_disjoint() {
+        crate::isolate_test!(
+            concurrently_allocated_test_roots_are_disjoint,
+            __isolated_body_concurrently_allocated_test_roots_are_disjoint
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_concurrently_allocated_test_roots_are_disjoint() {
         let roots = (0..8)
             .map(|_| std::thread::spawn(TestRoot::new))
             .map(|worker| worker.join().expect("allocate test root"))
@@ -615,6 +623,14 @@ mod tests {
 
     #[test]
     fn remove_file_contract_is_idempotent_and_entry_safe() {
+        crate::isolate_test!(
+            remove_file_contract_is_idempotent_and_entry_safe,
+            __isolated_body_remove_file_contract_is_idempotent_and_entry_safe
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_remove_file_contract_is_idempotent_and_entry_safe() {
         let root = TestRoot::new();
         assert!(super::resolve_path(&root.0, "").is_err());
         assert!(super::resolve_path(&root.0, "bad\0path").is_err());
@@ -661,6 +677,14 @@ mod tests {
 
     #[test]
     fn create_directory_is_idempotent_and_rejects_file_entries() {
+        crate::isolate_test!(
+            create_directory_is_idempotent_and_rejects_file_entries,
+            __isolated_body_create_directory_is_idempotent_and_rejects_file_entries
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_create_directory_is_idempotent_and_rejects_file_entries() {
         let root = TestRoot::new();
         let directory = root.0.join("directory");
 
@@ -678,6 +702,14 @@ mod tests {
 
     #[test]
     fn write_bytes_preserves_embedded_nul_payload() {
+        crate::isolate_test!(
+            write_bytes_preserves_embedded_nul_payload,
+            __isolated_body_write_bytes_preserves_embedded_nul_payload
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_write_bytes_preserves_embedded_nul_payload() {
         let root = TestRoot::new();
         let path = root.0.join("binary-payload");
         let payload = b"left\0right";
@@ -689,6 +721,14 @@ mod tests {
 
     #[test]
     fn absolute_path_normalizes_trailing_separator() {
+        crate::isolate_test!(
+            absolute_path_normalizes_trailing_separator,
+            __isolated_body_absolute_path_normalizes_trailing_separator
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_absolute_path_normalizes_trailing_separator() {
         let cwd = Path::new("/tmp/vj-absolute-path");
         assert_eq!(
             absolute_path(cwd, "nested/").expect("make lexical path absolute"),
@@ -698,6 +738,14 @@ mod tests {
 
     #[test]
     fn read_text_rejects_invalid_utf8() {
+        crate::isolate_test!(
+            read_text_rejects_invalid_utf8,
+            __isolated_body_read_text_rejects_invalid_utf8
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_read_text_rejects_invalid_utf8() {
         let root = std::env::temp_dir().join(format!(
             "vj-read-text-invalid-{}-{}",
             std::process::id(),

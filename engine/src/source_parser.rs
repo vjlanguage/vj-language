@@ -27,6 +27,14 @@ mod tests {
 
     #[test]
     fn parses_import_forms_as_module_items() {
+        crate::isolate_test!(
+            parses_import_forms_as_module_items,
+            __isolated_body_parses_import_forms_as_module_items
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_parses_import_forms_as_module_items() {
         let source = r#"
 import json from "std.json";
 import { Request, createApp as makeApp } from 'vj-express/app';
@@ -48,6 +56,14 @@ func main() { let text = "import hidden from 'string'"; }
 
     #[test]
     fn ignores_dynamic_import_calls_and_import_text_in_literals() {
+        crate::isolate_test!(
+            ignores_dynamic_import_calls_and_import_text_in_literals,
+            __isolated_body_ignores_dynamic_import_calls_and_import_text_in_literals
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_ignores_dynamic_import_calls_and_import_text_in_literals() {
         let source = "import(\"dynamic\"); let text = `import fake from \"literal\"`; import real from \"./real\";";
         let imports = VjSourceParser.parse(source).unwrap();
         assert_eq!(
@@ -61,6 +77,14 @@ func main() { let text = "import hidden from 'string'"; }
 
     #[test]
     fn malformed_static_import_is_a_syntax_error() {
+        crate::isolate_test!(
+            malformed_static_import_is_a_syntax_error,
+            __isolated_body_malformed_static_import_is_a_syntax_error
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_malformed_static_import_is_a_syntax_error() {
         let errors = VjSourceParser
             .parse("import { Missing as } from \"module\";")
             .unwrap_err();
@@ -69,6 +93,14 @@ func main() { let text = "import hidden from 'string'"; }
 
     #[test]
     fn parses_every_selected_non_test_source_file() {
+        crate::isolate_test!(
+            parses_every_selected_non_test_source_file,
+            __isolated_body_parses_every_selected_non_test_source_file
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_parses_every_selected_non_test_source_file() {
         fn visit(directory: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(directory).unwrap() {
                 let path = entry.unwrap().path();

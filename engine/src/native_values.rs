@@ -609,6 +609,14 @@ mod tests {
 
     #[test]
     fn runtime_values_round_trip_and_release_once() {
+        crate::isolate_test!(
+            runtime_values_round_trip_and_release_once,
+            __isolated_body_runtime_values_round_trip_and_release_once
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_runtime_values_round_trip_and_release_once() {
         let mut store = NativeValueStore::new().unwrap();
         let handle = store.insert(string("first")).unwrap();
 
@@ -628,6 +636,14 @@ mod tests {
 
     #[test]
     fn int_array_handles_are_owner_scoped_and_session_bounded() {
+        crate::isolate_test!(
+            int_array_handles_are_owner_scoped_and_session_bounded,
+            __isolated_body_int_array_handles_are_owner_scoped_and_session_bounded
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_int_array_handles_are_owner_scoped_and_session_bounded() {
         let mut store = NativeValueStore::new().unwrap();
         let handle = store.insert_int_array(vec![3, 5]).unwrap();
 
@@ -664,6 +680,14 @@ mod tests {
 
     #[test]
     fn nominal_struct_handles_preserve_identity_int_and_string_fields() {
+        crate::isolate_test!(
+            nominal_struct_handles_preserve_identity_int_and_string_fields,
+            __isolated_body_nominal_struct_handles_preserve_identity_int_and_string_fields
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_nominal_struct_handles_preserve_identity_int_and_string_fields() {
         let declaration = crate::semantic::DeclarationId {
             module: crate::module_graph::ModuleId::from_index(1),
             item_index: 4,
@@ -710,6 +734,14 @@ mod tests {
 
     #[test]
     fn enum_handles_are_owner_scoped_and_payload_bounded() {
+        crate::isolate_test!(
+            enum_handles_are_owner_scoped_and_payload_bounded,
+            __isolated_body_enum_handles_are_owner_scoped_and_payload_bounded
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_enum_handles_are_owner_scoped_and_payload_bounded() {
         let declaration = crate::semantic::DeclarationId {
             module: crate::module_graph::ModuleId::from_index(2),
             item_index: 7,
@@ -750,6 +782,14 @@ mod tests {
 
     #[test]
     fn reused_slots_advance_generation_and_reject_stale_handles() {
+        crate::isolate_test!(
+            reused_slots_advance_generation_and_reject_stale_handles,
+            __isolated_body_reused_slots_advance_generation_and_reject_stale_handles
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_reused_slots_advance_generation_and_reject_stale_handles() {
         let mut store = NativeValueStore::new().unwrap();
         let stale = store.insert(string("old")).unwrap();
         store.release(stale).unwrap();
@@ -766,6 +806,14 @@ mod tests {
 
     #[test]
     fn handles_are_rejected_by_foreign_arenas_and_wrong_tags() {
+        crate::isolate_test!(
+            handles_are_rejected_by_foreign_arenas_and_wrong_tags,
+            __isolated_body_handles_are_rejected_by_foreign_arenas_and_wrong_tags
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_handles_are_rejected_by_foreign_arenas_and_wrong_tags() {
         let mut first = NativeValueStore::new().unwrap();
         let second = NativeValueStore::new().unwrap();
         let handle = first.insert(string("owned")).unwrap();
@@ -777,6 +825,14 @@ mod tests {
 
     #[test]
     fn first_handle_payload_is_reserved_away_from_null() {
+        crate::isolate_test!(
+            first_handle_payload_is_reserved_away_from_null,
+            __isolated_body_first_handle_payload_is_reserved_away_from_null
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_first_handle_payload_is_reserved_away_from_null() {
         let mut store = NativeValueStore::new().unwrap();
         let handle = store.insert(string("first")).unwrap();
 
@@ -790,6 +846,14 @@ mod tests {
 
     #[test]
     fn mutable_access_changes_the_owned_runtime_value() {
+        crate::isolate_test!(
+            mutable_access_changes_the_owned_runtime_value,
+            __isolated_body_mutable_access_changes_the_owned_runtime_value
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_mutable_access_changes_the_owned_runtime_value() {
         let mut store = NativeValueStore::new().unwrap();
         let handle = store.insert(string("before")).unwrap();
         *store.get_mut(handle).unwrap() = string("after");
@@ -798,6 +862,11 @@ mod tests {
 
     #[test]
     fn sweep_reclaims_unrooted_handles_and_removes_their_literal_intern_entries() {
+        crate::isolate_test!(sweep_reclaims_unrooted_handles_and_removes_their_literal_intern_entries, __isolated_body_sweep_reclaims_unrooted_handles_and_removes_their_literal_intern_entries);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sweep_reclaims_unrooted_handles_and_removes_their_literal_intern_entries() {
         let mut store = NativeValueStore::new().unwrap();
         let rooted = store.intern_string(Arc::from("rooted")).unwrap();
         let dead = store.intern_string(Arc::from("dead")).unwrap();
@@ -816,6 +885,14 @@ mod tests {
 
     #[test]
     fn sweeping_releases_live_resource_budgets_for_reuse() {
+        crate::isolate_test!(
+            sweeping_releases_live_resource_budgets_for_reuse,
+            __isolated_body_sweeping_releases_live_resource_budgets_for_reuse
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sweeping_releases_live_resource_budgets_for_reuse() {
         let mut store = NativeValueStore::new().unwrap();
         store.insert_int_array(vec![1, 2, 3]).unwrap();
         store.insert_bytes(Bytes::from_static(b"payload")).unwrap();
@@ -859,6 +936,14 @@ mod tests {
 
     #[test]
     fn sweep_rejects_invalid_roots_without_releasing_live_values() {
+        crate::isolate_test!(
+            sweep_rejects_invalid_roots_without_releasing_live_values,
+            __isolated_body_sweep_rejects_invalid_roots_without_releasing_live_values
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sweep_rejects_invalid_roots_without_releasing_live_values() {
         let mut store = NativeValueStore::new().unwrap();
         let value = store.insert(string("kept")).unwrap();
         let invalid = VjValue { tag: 0, ..value };
@@ -872,6 +957,11 @@ mod tests {
 
     #[test]
     fn exhausted_generations_retire_slots_instead_of_revalidating_stale_handles() {
+        crate::isolate_test!(exhausted_generations_retire_slots_instead_of_revalidating_stale_handles, __isolated_body_exhausted_generations_retire_slots_instead_of_revalidating_stale_handles);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_exhausted_generations_retire_slots_instead_of_revalidating_stale_handles() {
         let mut store = NativeValueStore::new().unwrap();
         let initial = store.insert(string("last generation")).unwrap();
         let slot = store.decode_slot(initial).unwrap();

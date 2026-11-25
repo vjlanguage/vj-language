@@ -49,3 +49,6 @@ pub mod type_properties;
 pub mod type_resolver;
 pub mod typed_hir;
 pub mod types;
+
+#[cfg(test)]
+mod isolated_test_process;

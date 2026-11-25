@@ -322,6 +322,14 @@ mod tests {
 
     #[test]
     fn compilation_identity_is_stable_for_the_same_graph_and_resolver() {
+        crate::isolate_test!(
+            compilation_identity_is_stable_for_the_same_graph_and_resolver,
+            __isolated_body_compilation_identity_is_stable_for_the_same_graph_and_resolver
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_compilation_identity_is_stable_for_the_same_graph_and_resolver() {
         let package = TempPackage::new();
         let resolver = package.resolver([]);
         let first_graph = package.graph(&resolver);
@@ -336,6 +344,14 @@ mod tests {
 
     #[test]
     fn source_changes_invalidate_the_recorded_manifest() {
+        crate::isolate_test!(
+            source_changes_invalidate_the_recorded_manifest,
+            __isolated_body_source_changes_invalidate_the_recorded_manifest
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_source_changes_invalidate_the_recorded_manifest() {
         let package = TempPackage::new();
         let resolver = package.resolver([]);
         let graph = package.graph(&resolver);
@@ -353,6 +369,14 @@ mod tests {
 
     #[test]
     fn host_catalog_changes_invalidate_compilation_identity() {
+        crate::isolate_test!(
+            host_catalog_changes_invalidate_compilation_identity,
+            __isolated_body_host_catalog_changes_invalidate_compilation_identity
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_host_catalog_changes_invalidate_compilation_identity() {
         let package = TempPackage::new();
         let first = package.resolver([host_module("intrinsic.first")]);
         let second = package.resolver([host_module("intrinsic.second")]);
@@ -368,6 +392,14 @@ mod tests {
 
     #[test]
     fn nominal_host_type_key_changes_compilation_identity() {
+        crate::isolate_test!(
+            nominal_host_type_key_changes_compilation_identity,
+            __isolated_body_nominal_host_type_key_changes_compilation_identity
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_nominal_host_type_key_changes_compilation_identity() {
         let package = TempPackage::new();
         let host = |name: &str| HostModuleSpec {
             key: HostModuleKey {
@@ -400,6 +432,14 @@ mod tests {
 
     #[test]
     fn prelude_changes_invalidate_compilation_identity() {
+        crate::isolate_test!(
+            prelude_changes_invalidate_compilation_identity,
+            __isolated_body_prelude_changes_invalidate_compilation_identity
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_prelude_changes_invalidate_compilation_identity() {
         let package = TempPackage::new();
         let resolver = package.resolver([]);
         let graph = package.graph(&resolver);
@@ -418,6 +458,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn serialized_paths_preserve_non_utf8_os_bytes() {
+        crate::isolate_test!(
+            serialized_paths_preserve_non_utf8_os_bytes,
+            __isolated_body_serialized_paths_preserve_non_utf8_os_bytes
+        );
+    }
+
+    #[cfg(unix)]
+    #[allow(dead_code)]
+    fn __isolated_body_serialized_paths_preserve_non_utf8_os_bytes() {
         #[derive(Serialize, Deserialize)]
         struct PathCarrier(#[serde(with = "super::path_serde")] PathBuf);
 

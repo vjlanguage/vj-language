@@ -227,6 +227,14 @@ mod tests {
 
     #[test]
     fn native_abi_v3_layout_matches_the_c_header() {
+        crate::isolate_test!(
+            native_abi_v3_layout_matches_the_c_header,
+            __isolated_body_native_abi_v3_layout_matches_the_c_header
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_native_abi_v3_layout_matches_the_c_header() {
         assert_eq!(size_of::<VjValue>(), 16);
         assert_eq!(align_of::<VjValue>(), 8);
         assert_eq!(offset_of!(VjValue, tag), 0);
@@ -257,6 +265,14 @@ mod tests {
 
     #[test]
     fn immediate_values_round_trip_without_rust_enum_layout() {
+        crate::isolate_test!(
+            immediate_values_round_trip_without_rust_enum_layout,
+            __isolated_body_immediate_values_round_trip_without_rust_enum_layout
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_immediate_values_round_trip_without_rust_enum_layout() {
         assert_eq!(VjValue::null().tag, VJ_VALUE_NULL);
         assert_eq!(VjValue::boolean(true).as_boolean(), Some(true));
         assert_eq!(VjValue::boolean(false).as_boolean(), Some(false));
@@ -274,6 +290,14 @@ mod tests {
 
     #[test]
     fn checked_function_ids_round_trip_module_and_declaration_identity() {
+        crate::isolate_test!(
+            checked_function_ids_round_trip_module_and_declaration_identity,
+            __isolated_body_checked_function_ids_round_trip_module_and_declaration_identity
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_checked_function_ids_round_trip_module_and_declaration_identity() {
         let value = VjValue::function_id(u32::MAX, u32::MAX);
         assert_eq!(value.tag, VJ_VALUE_FUNCTION_ID);
         assert_eq!(value.as_function_id(), Some((u32::MAX, u32::MAX)));
@@ -303,6 +327,14 @@ mod tests {
 
     #[test]
     fn immediate_decoders_reject_wrong_tags_and_noncanonical_booleans() {
+        crate::isolate_test!(
+            immediate_decoders_reject_wrong_tags_and_noncanonical_booleans,
+            __isolated_body_immediate_decoders_reject_wrong_tags_and_noncanonical_booleans
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_immediate_decoders_reject_wrong_tags_and_noncanonical_booleans() {
         assert_eq!(VjValue::integer(5).as_boolean(), None);
         assert_eq!(VjValue::boolean(true).as_integer(), None);
         assert_eq!(

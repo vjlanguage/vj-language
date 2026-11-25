@@ -894,6 +894,14 @@ mod tests {
 
     #[test]
     fn resolves_builtin_generic_and_alias_type_names_in_uncalled_bodies() {
+        crate::isolate_test!(
+            resolves_builtin_generic_and_alias_type_names_in_uncalled_bodies,
+            __isolated_body_resolves_builtin_generic_and_alias_type_names_in_uncalled_bodies
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_resolves_builtin_generic_and_alias_type_names_in_uncalled_bodies() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -923,6 +931,14 @@ mod tests {
 
     #[test]
     fn checks_hot_async_calls_as_tasks_and_awaits_them_in_async_functions() {
+        crate::isolate_test!(
+            checks_hot_async_calls_as_tasks_and_awaits_them_in_async_functions,
+            __isolated_body_checks_hot_async_calls_as_tasks_and_awaits_them_in_async_functions
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_checks_hot_async_calls_as_tasks_and_awaits_them_in_async_functions() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -953,6 +969,14 @@ mod tests {
 
     #[test]
     fn statically_checks_struct_field_sets_and_types() {
+        crate::isolate_test!(
+            statically_checks_struct_field_sets_and_types,
+            __isolated_body_statically_checks_struct_field_sets_and_types
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_statically_checks_struct_field_sets_and_types() {
         let invalid_sources = [
             (
                 "struct Pair { left: int, right: int }\nfunc main() -> int { let pair: Pair = Pair { left: 1 }; return pair.left; }\n",
@@ -1011,6 +1035,14 @@ mod tests {
 
     #[test]
     fn statically_checks_typed_lambdas_with_lexical_captures() {
+        crate::isolate_test!(
+            statically_checks_typed_lambdas_with_lexical_captures,
+            __isolated_body_statically_checks_typed_lambdas_with_lexical_captures
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_statically_checks_typed_lambdas_with_lexical_captures() {
         let valid_tree = TempTree::new();
         let valid_entry = valid_tree.write(
             "main.vj",
@@ -1047,6 +1079,14 @@ mod tests {
 
     #[test]
     fn rejects_await_outside_async_functions_and_non_task_operands() {
+        crate::isolate_test!(
+            rejects_await_outside_async_functions_and_non_task_operands,
+            __isolated_body_rejects_await_outside_async_functions_and_non_task_operands
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_await_outside_async_functions_and_non_task_operands() {
         let tree = TempTree::new();
         let entry = tree.write(
             "syncAwait.vj",
@@ -1105,6 +1145,14 @@ mod tests {
 
     #[test]
     fn task_types_are_distinct_and_can_be_lowered_from_host_signatures() {
+        crate::isolate_test!(
+            task_types_are_distinct_and_can_be_lowered_from_host_signatures,
+            __isolated_body_task_types_are_distinct_and_can_be_lowered_from_host_signatures
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_task_types_are_distinct_and_can_be_lowered_from_host_signatures() {
         let mut types = crate::types::TypeStore::new().unwrap();
         let int = types
             .intern(crate::types::TypeKind::Builtin(BuiltinType::Int))
@@ -1129,6 +1177,14 @@ mod tests {
 
     #[test]
     fn resolves_exported_qualified_types_and_rejects_private_members() {
+        crate::isolate_test!(
+            resolves_exported_qualified_types_and_rejects_private_members,
+            __isolated_body_resolves_exported_qualified_types_and_rejects_private_members
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_resolves_exported_qualified_types_and_rejects_private_members() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1169,6 +1225,14 @@ mod tests {
 
     #[test]
     fn reports_unknown_non_type_and_wrong_type_argument_count() {
+        crate::isolate_test!(
+            reports_unknown_non_type_and_wrong_type_argument_count,
+            __isolated_body_reports_unknown_non_type_and_wrong_type_argument_count
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_reports_unknown_non_type_and_wrong_type_argument_count() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1194,6 +1258,14 @@ mod tests {
 
     #[test]
     fn type_parameter_identity_is_scoped_to_its_declaration() {
+        crate::isolate_test!(
+            type_parameter_identity_is_scoped_to_its_declaration,
+            __isolated_body_type_parameter_identity_is_scoped_to_its_declaration
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_type_parameter_identity_is_scoped_to_its_declaration() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1219,6 +1291,11 @@ mod tests {
 
     #[test]
     fn diagnoses_duplicate_type_parameters_and_does_not_publish_partial_results() {
+        crate::isolate_test!(diagnoses_duplicate_type_parameters_and_does_not_publish_partial_results, __isolated_body_diagnoses_duplicate_type_parameters_and_does_not_publish_partial_results);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_diagnoses_duplicate_type_parameters_and_does_not_publish_partial_results() {
         let tree = TempTree::new();
         let entry = tree.write("main.vj", "func duplicate<T, T>(value: T) -> T {}\n");
         let graph = tree.graph(&entry);
@@ -1234,6 +1311,14 @@ mod tests {
 
     #[test]
     fn resolves_struct_construction_names_and_rejects_value_constructors() {
+        crate::isolate_test!(
+            resolves_struct_construction_names_and_rejects_value_constructors,
+            __isolated_body_resolves_struct_construction_names_and_rejects_value_constructors
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_resolves_struct_construction_names_and_rejects_value_constructors() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1250,6 +1335,14 @@ mod tests {
 
     #[test]
     fn rejects_direct_mutual_and_structurally_guarded_alias_cycles() {
+        crate::isolate_test!(
+            rejects_direct_mutual_and_structurally_guarded_alias_cycles,
+            __isolated_body_rejects_direct_mutual_and_structurally_guarded_alias_cycles
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_direct_mutual_and_structurally_guarded_alias_cycles() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1270,6 +1363,14 @@ mod tests {
 
     #[test]
     fn rejects_cross_module_transparent_alias_cycles() {
+        crate::isolate_test!(
+            rejects_cross_module_transparent_alias_cycles,
+            __isolated_body_rejects_cross_module_transparent_alias_cycles
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_cross_module_transparent_alias_cycles() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1292,6 +1393,14 @@ mod tests {
 
     #[test]
     fn resolves_long_transparent_alias_chains_without_an_arbitrary_depth_limit() {
+        crate::isolate_test!(
+            resolves_long_transparent_alias_chains_without_an_arbitrary_depth_limit,
+            __isolated_body_resolves_long_transparent_alias_chains_without_an_arbitrary_depth_limit
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_resolves_long_transparent_alias_chains_without_an_arbitrary_depth_limit() {
         let tree = TempTree::new();
         let mut source = String::new();
         for index in 0..1_100 {
@@ -1313,6 +1422,14 @@ mod tests {
 
     #[test]
     fn accepts_recursive_nominal_types_through_dynamic_arrays() {
+        crate::isolate_test!(
+            accepts_recursive_nominal_types_through_dynamic_arrays,
+            __isolated_body_accepts_recursive_nominal_types_through_dynamic_arrays
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_accepts_recursive_nominal_types_through_dynamic_arrays() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1328,6 +1445,14 @@ mod tests {
 
     #[test]
     fn validates_deep_finite_nominal_layouts_without_a_fixed_recursion_limit() {
+        crate::isolate_test!(
+            validates_deep_finite_nominal_layouts_without_a_fixed_recursion_limit,
+            __isolated_body_validates_deep_finite_nominal_layouts_without_a_fixed_recursion_limit
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_validates_deep_finite_nominal_layouts_without_a_fixed_recursion_limit() {
         let tree = TempTree::new();
         let mut source = String::from("struct Node0 { value: int }\n");
         for index in 1..1_100 {
@@ -1346,6 +1471,14 @@ mod tests {
 
     #[test]
     fn lowers_transparent_generic_aliases_to_canonical_types() {
+        crate::isolate_test!(
+            lowers_transparent_generic_aliases_to_canonical_types,
+            __isolated_body_lowers_transparent_generic_aliases_to_canonical_types
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_lowers_transparent_generic_aliases_to_canonical_types() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1388,6 +1521,14 @@ mod tests {
 
     #[test]
     fn lowers_recursive_nominals_without_expanding_their_fields() {
+        crate::isolate_test!(
+            lowers_recursive_nominals_without_expanding_their_fields,
+            __isolated_body_lowers_recursive_nominals_without_expanding_their_fields
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_lowers_recursive_nominals_without_expanding_their_fields() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1424,6 +1565,14 @@ mod tests {
 
     #[test]
     fn rejects_inline_recursive_nominal_layouts() {
+        crate::isolate_test!(
+            rejects_inline_recursive_nominal_layouts,
+            __isolated_body_rejects_inline_recursive_nominal_layouts
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_inline_recursive_nominal_layouts() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1450,6 +1599,14 @@ mod tests {
 
     #[test]
     fn accepts_reference_broken_and_finite_generic_layouts() {
+        crate::isolate_test!(
+            accepts_reference_broken_and_finite_generic_layouts,
+            __isolated_body_accepts_reference_broken_and_finite_generic_layouts
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_accepts_reference_broken_and_finite_generic_layouts() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1464,6 +1621,14 @@ mod tests {
 
     #[test]
     fn rejects_generic_layout_recursion_that_grows_type_arguments() {
+        crate::isolate_test!(
+            rejects_generic_layout_recursion_that_grows_type_arguments,
+            __isolated_body_rejects_generic_layout_recursion_that_grows_type_arguments
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_generic_layout_recursion_that_grows_type_arguments() {
         let tree = TempTree::new();
         let entry = tree.write("main.vj", "struct Growing<T> { next: Growing<[T]> }\n");
         let graph = tree.graph(&entry);
@@ -1483,6 +1648,14 @@ mod tests {
 
     #[test]
     fn reports_cross_module_layout_recursion_at_the_referencing_source() {
+        crate::isolate_test!(
+            reports_cross_module_layout_recursion_at_the_referencing_source,
+            __isolated_body_reports_cross_module_layout_recursion_at_the_referencing_source
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_reports_cross_module_layout_recursion_at_the_referencing_source() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1508,6 +1681,14 @@ mod tests {
 
     #[test]
     fn module_analysis_publishes_only_a_complete_declaration_result() {
+        crate::isolate_test!(
+            module_analysis_publishes_only_a_complete_declaration_result,
+            __isolated_body_module_analysis_publishes_only_a_complete_declaration_result
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_module_analysis_publishes_only_a_complete_declaration_result() {
         let valid_tree = TempTree::new();
         let valid_entry = valid_tree.write(
             "main.vj",
@@ -1545,6 +1726,14 @@ mod tests {
 
     #[test]
     fn module_analysis_lowers_signature_and_local_annotation_roots() {
+        crate::isolate_test!(
+            module_analysis_lowers_signature_and_local_annotation_roots,
+            __isolated_body_module_analysis_lowers_signature_and_local_annotation_roots
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_module_analysis_lowers_signature_and_local_annotation_roots() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1580,6 +1769,14 @@ mod tests {
 
     #[test]
     fn module_analysis_rejects_named_functions_without_parameter_types() {
+        crate::isolate_test!(
+            module_analysis_rejects_named_functions_without_parameter_types,
+            __isolated_body_module_analysis_rejects_named_functions_without_parameter_types
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_module_analysis_rejects_named_functions_without_parameter_types() {
         let tree = TempTree::new();
         let entry = tree.write("main.vj", "func invalid(value) -> void { return; }\n");
         let graph = tree.graph(&entry);
@@ -1600,6 +1797,12 @@ mod tests {
 
     #[test]
     fn body_analysis_checks_forward_calls_locals_operators_conditions_and_returns() {
+        crate::isolate_test!(body_analysis_checks_forward_calls_locals_operators_conditions_and_returns, __isolated_body_body_analysis_checks_forward_calls_locals_operators_conditions_and_returns);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_body_analysis_checks_forward_calls_locals_operators_conditions_and_returns()
+    {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1621,6 +1824,14 @@ mod tests {
 
     #[test]
     fn array_for_in_checks_element_type_and_keeps_binding_immutable() {
+        crate::isolate_test!(
+            array_for_in_checks_element_type_and_keeps_binding_immutable,
+            __isolated_body_array_for_in_checks_element_type_and_keeps_binding_immutable
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_array_for_in_checks_element_type_and_keeps_binding_immutable() {
         let valid_tree = TempTree::new();
         let valid_entry = valid_tree.write(
             "main.vj",
@@ -1680,6 +1891,14 @@ mod tests {
 
     #[test]
     fn body_analysis_checks_calls_through_exported_import_bindings() {
+        crate::isolate_test!(
+            body_analysis_checks_calls_through_exported_import_bindings,
+            __isolated_body_body_analysis_checks_calls_through_exported_import_bindings
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_body_analysis_checks_calls_through_exported_import_bindings() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1701,6 +1920,14 @@ mod tests {
 
     #[test]
     fn body_analysis_checks_calls_through_default_module_namespace_imports() {
+        crate::isolate_test!(
+            body_analysis_checks_calls_through_default_module_namespace_imports,
+            __isolated_body_body_analysis_checks_calls_through_default_module_namespace_imports
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_body_analysis_checks_calls_through_default_module_namespace_imports() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1722,6 +1949,14 @@ mod tests {
 
     #[test]
     fn body_analysis_checks_equality_against_type_comparability() {
+        crate::isolate_test!(
+            body_analysis_checks_equality_against_type_comparability,
+            __isolated_body_body_analysis_checks_equality_against_type_comparability
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_body_analysis_checks_equality_against_type_comparability() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1760,6 +1995,12 @@ mod tests {
 
     #[test]
     fn body_analysis_allows_optional_null_presence_checks_without_payload_equality() {
+        crate::isolate_test!(body_analysis_allows_optional_null_presence_checks_without_payload_equality, __isolated_body_body_analysis_allows_optional_null_presence_checks_without_payload_equality);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_body_analysis_allows_optional_null_presence_checks_without_payload_equality()
+    {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1794,6 +2035,14 @@ mod tests {
 
     #[test]
     fn body_analysis_rejects_dynamic_indexing_without_a_runtime_rule() {
+        crate::isolate_test!(
+            body_analysis_rejects_dynamic_indexing_without_a_runtime_rule,
+            __isolated_body_body_analysis_rejects_dynamic_indexing_without_a_runtime_rule
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_body_analysis_rejects_dynamic_indexing_without_a_runtime_rule() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1822,6 +2071,14 @@ mod tests {
 
     #[test]
     fn any_does_not_make_array_elements_or_function_signatures_variant() {
+        crate::isolate_test!(
+            any_does_not_make_array_elements_or_function_signatures_variant,
+            __isolated_body_any_does_not_make_array_elements_or_function_signatures_variant
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_any_does_not_make_array_elements_or_function_signatures_variant() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1847,6 +2104,14 @@ mod tests {
 
     #[test]
     fn namespace_member_calls_enforce_export_visibility_and_signature_types() {
+        crate::isolate_test!(
+            namespace_member_calls_enforce_export_visibility_and_signature_types,
+            __isolated_body_namespace_member_calls_enforce_export_visibility_and_signature_types
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_namespace_member_calls_enforce_export_visibility_and_signature_types() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1909,6 +2174,11 @@ mod tests {
 
     #[test]
     fn explicit_module_values_are_type_checked_and_available_through_namespaces() {
+        crate::isolate_test!(explicit_module_values_are_type_checked_and_available_through_namespaces, __isolated_body_explicit_module_values_are_type_checked_and_available_through_namespaces);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_explicit_module_values_are_type_checked_and_available_through_namespaces() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1927,6 +2197,12 @@ mod tests {
 
     #[test]
     fn constant_analysis_accepts_pure_dependencies_and_rejects_runtime_reads_and_cycles() {
+        crate::isolate_test!(constant_analysis_accepts_pure_dependencies_and_rejects_runtime_reads_and_cycles, __isolated_body_constant_analysis_accepts_pure_dependencies_and_rejects_runtime_reads_and_cycles);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_constant_analysis_accepts_pure_dependencies_and_rejects_runtime_reads_and_cycles()
+     {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -2127,6 +2403,14 @@ mod tests {
 
     #[test]
     fn module_values_without_types_or_valid_initializers_fail_closed() {
+        crate::isolate_test!(
+            module_values_without_types_or_valid_initializers_fail_closed,
+            __isolated_body_module_values_without_types_or_valid_initializers_fail_closed
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_module_values_without_types_or_valid_initializers_fail_closed() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -2167,6 +2451,14 @@ mod tests {
 
     #[test]
     fn body_analysis_type_checks_executable_top_level_statements() {
+        crate::isolate_test!(
+            body_analysis_type_checks_executable_top_level_statements,
+            __isolated_body_body_analysis_type_checks_executable_top_level_statements
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_body_analysis_type_checks_executable_top_level_statements() {
         let tree = TempTree::new();
         let entry = tree.write("main.vj", "print(\"side effect\");\nfunc main() {}\n");
         let graph = tree.graph(&entry);
@@ -2194,6 +2486,14 @@ mod tests {
 
     #[test]
     fn body_analysis_checks_typed_prelude_calls_from_declarations() {
+        crate::isolate_test!(
+            body_analysis_checks_typed_prelude_calls_from_declarations,
+            __isolated_body_body_analysis_checks_typed_prelude_calls_from_declarations
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_body_analysis_checks_typed_prelude_calls_from_declarations() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -2225,6 +2525,14 @@ mod tests {
 
     #[test]
     fn prelude_declarations_reject_duplicate_callable_names() {
+        crate::isolate_test!(
+            prelude_declarations_reject_duplicate_callable_names,
+            __isolated_body_prelude_declarations_reject_duplicate_callable_names
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_prelude_declarations_reject_duplicate_callable_names() {
         let function = crate::types::ExternalFunctionSignature {
             parameters: Vec::new(),
             result: crate::types::ExternalType::Builtin(crate::types::BuiltinType::Void),
@@ -2239,6 +2547,14 @@ mod tests {
 
     #[test]
     fn prelude_values_without_callable_contracts_cannot_be_called() {
+        crate::isolate_test!(
+            prelude_values_without_callable_contracts_cannot_be_called,
+            __isolated_body_prelude_values_without_callable_contracts_cannot_be_called
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_prelude_values_without_callable_contracts_cannot_be_called() {
         let tree = TempTree::new();
         let entry = tree.write("main.vj", "func main() -> void { placeholder(); }\n");
         let graph = tree.graph(&entry);
@@ -2257,6 +2573,14 @@ mod tests {
 
     #[test]
     fn body_analysis_rejects_bad_return_types_and_missing_returns() {
+        crate::isolate_test!(
+            body_analysis_rejects_bad_return_types_and_missing_returns,
+            __isolated_body_body_analysis_rejects_bad_return_types_and_missing_returns
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_body_analysis_rejects_bad_return_types_and_missing_returns() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -2287,6 +2611,14 @@ mod tests {
 
     #[test]
     fn body_analysis_tracks_loop_exits_and_nested_break_targets() {
+        crate::isolate_test!(
+            body_analysis_tracks_loop_exits_and_nested_break_targets,
+            __isolated_body_body_analysis_tracks_loop_exits_and_nested_break_targets
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_body_analysis_tracks_loop_exits_and_nested_break_targets() {
         let tree = TempTree::new();
         let entry = tree.write(
             "infinite.vj",
@@ -2322,6 +2654,14 @@ mod tests {
 
     #[test]
     fn body_analysis_tracks_definite_initialization_across_branches() {
+        crate::isolate_test!(
+            body_analysis_tracks_definite_initialization_across_branches,
+            __isolated_body_body_analysis_tracks_definite_initialization_across_branches
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_body_analysis_tracks_definite_initialization_across_branches() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -2357,6 +2697,14 @@ mod tests {
 
     #[test]
     fn immutable_binding_can_be_initialized_once_but_not_reassigned() {
+        crate::isolate_test!(
+            immutable_binding_can_be_initialized_once_but_not_reassigned,
+            __isolated_body_immutable_binding_can_be_initialized_once_but_not_reassigned
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_immutable_binding_can_be_initialized_once_but_not_reassigned() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -2415,6 +2763,12 @@ mod tests {
 
     #[test]
     fn body_analysis_does_not_turn_unsupported_dynamic_ops_or_invalid_break_into_success() {
+        crate::isolate_test!(body_analysis_does_not_turn_unsupported_dynamic_ops_or_invalid_break_into_success, __isolated_body_body_analysis_does_not_turn_unsupported_dynamic_ops_or_invalid_break_into_success);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_body_analysis_does_not_turn_unsupported_dynamic_ops_or_invalid_break_into_success()
+     {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -2445,6 +2799,14 @@ mod tests {
 
     #[test]
     fn module_analysis_rejects_unresolved_values_before_publishing() {
+        crate::isolate_test!(
+            module_analysis_rejects_unresolved_values_before_publishing,
+            __isolated_body_module_analysis_rejects_unresolved_values_before_publishing
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_module_analysis_rejects_unresolved_values_before_publishing() {
         let tree = TempTree::new();
         let entry = tree.write("main.vj", "func unused() -> void { missingValue; }\n");
         let graph = tree.graph(&entry);

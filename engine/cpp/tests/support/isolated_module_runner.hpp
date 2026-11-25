@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cerrno>
 #include <cstddef>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <string>
@@ -15,6 +16,7 @@
 #include <sys/file.h>
 #include <sys/wait.h>
 #include <unistd.h>
+extern char** environ;
 #endif
 
 namespace vj::test {
@@ -49,10 +51,37 @@ inline constexpr const char* module_output_variables[] = {
     "VJ_TEST_MODULE_OUTPUT_PROBE_FILE",
 };
 
+inline constexpr const char* module_input_variables[] = {
+    "LD_LIBRARY_PATH",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_FALLBACK_LIBRARY_PATH",
+    "VJ_ARTIFACT_ROOT",
+    "VJ_VJ_BINARY",
+    "VJ_TEST_BLOG_API_ARTIFACT",
+    "VJ_TEST_BLOG_API_SOURCE",
+    "VJ_TEST_BLOG_API_PRODUCER",
+    "VJ_TEST_BLOG_API_ROOT",
+    "VJ_TEST_BLOG_API_DIAGNOSTIC",
+    "VJ_TEST_BLOG_API_EXPECT_AOT",
+};
+
 struct IsolatedModule {
     std::string_view name;
     void (*run)();
 };
+
+#if !defined(_WIN32)
+inline bool clear_inherited_environment() {
+    while (::environ && ::environ[0]) {
+        const char* entry = ::environ[0];
+        const char* separator = std::strchr(entry, '=');
+        if (!separator || separator == entry) return false;
+        const std::string name(entry, static_cast<std::size_t>(separator - entry));
+        if (::unsetenv(name.c_str()) != 0) return false;
+    }
+    return true;
+}
+#endif
 
 inline std::filesystem::path module_temp_root() {
     const char* root = std::getenv("VJ_GA_TEST_TEMP_ROOT");
@@ -145,6 +174,16 @@ inline bool run_isolated_callback(std::string_view name, Test&& test, unsigned f
     }
     std::filesystem::path scratch_root;
     std::filesystem::path source_root;
+    std::vector<std::pair<std::string, std::string>> inherited_inputs;
+    std::vector<std::pair<std::string, std::string>> requested_outputs;
+    for (const char* variable : module_input_variables) {
+        if (const char* value = std::getenv(variable); value && value[0])
+            inherited_inputs.emplace_back(variable, value);
+    }
+    for (const char* variable : module_output_variables) {
+        if (const char* value = std::getenv(variable); value && value[0])
+            requested_outputs.emplace_back(variable, value);
+    }
     try {
         source_root = std::filesystem::current_path();
         auto pattern = (std::filesystem::temp_directory_path() / "vj-ga-module-XXXXXX").string();
@@ -186,6 +225,10 @@ inline bool run_isolated_callback(std::string_view name, Test&& test, unsigned f
         return false;
     }
     if (child == 0) {
+        if (!clear_inherited_environment()) {
+            std::perror("clear environment for isolated test module");
+            ::_exit(125);
+        }
         const auto scratch = scratch_root.string();
         const auto source = source_root.string();
         const auto temp = (scratch_root / "tmp").string();
@@ -210,21 +253,26 @@ inline bool run_isolated_callback(std::string_view name, Test&& test, unsigned f
             std::perror("setenv isolated test module scratch");
             ::_exit(125);
         }
-        for (const char* variable : module_output_variables) {
-            const char* requested = std::getenv(variable);
-            if (!requested || !requested[0]) continue;
+        for (const auto& [variable, value] : inherited_inputs) {
+            if (::setenv(variable.c_str(), value.c_str(), 1) != 0) {
+                std::fprintf(stderr, "cannot restore immutable input for module %.*s (%s)\n",
+                    static_cast<int>(name.size()), name.data(), variable.c_str());
+                ::_exit(125);
+            }
+        }
+        for (const auto& [variable, requested] : requested_outputs) {
             std::filesystem::path requested_path(requested);
             if (requested_path.is_relative()) requested_path = scratch_root / requested_path;
             const auto scoped_path = module_output_path(name, variable, requested_path);
             std::error_code directory_error;
             std::filesystem::create_directories(scoped_path.parent_path(), directory_error);
-            if (directory_error || ::setenv(variable, scoped_path.c_str(), 1) != 0) {
+            if (directory_error || ::setenv(variable.c_str(), scoped_path.c_str(), 1) != 0) {
                 std::fprintf(stderr, "cannot isolate output for module %.*s (%s): %s\n",
-                    static_cast<int>(name.size()), name.data(), variable,
+                    static_cast<int>(name.size()), name.data(), variable.c_str(),
                     directory_error ? directory_error.message().c_str() : "setenv failed");
                 ::_exit(125);
             }
-            std::printf("module output %s: %s\n", variable, scoped_path.c_str());
+            std::printf("module output %s: %s\n", variable.c_str(), scoped_path.c_str());
         }
         if (::chdir(scratch.c_str()) != 0) {
             std::perror("chdir isolated test module scratch");

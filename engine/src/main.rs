@@ -9,6 +9,10 @@ use vj_engine::execution::RuntimeValue;
 use vj_engine::host::{self, ProcessHost};
 use vj_engine::semantic::PreludeSymbols;
 
+#[cfg(test)]
+#[path = "isolated_test_process.rs"]
+mod isolated_test_process;
+
 fn main() -> ExitCode {
     match run_cli(env::args_os().skip(1)) {
         Ok(status) => ExitCode::from(status),
@@ -122,6 +126,14 @@ mod tests {
 
     #[test]
     fn cli_rejects_unknown_commands_and_extra_arguments() {
+        crate::isolate_test!(
+            cli_rejects_unknown_commands_and_extra_arguments,
+            __isolated_body_cli_rejects_unknown_commands_and_extra_arguments
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cli_rejects_unknown_commands_and_extra_arguments() {
         assert!(run_cli(["build".into()]).is_err());
         assert!(run_cli(["run".into(), "main.vj".into(), "extra".into()]).is_err());
         assert_eq!(run_cli(["build-info".into()]).unwrap(), 0);

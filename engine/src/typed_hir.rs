@@ -1019,6 +1019,14 @@ mod tests {
 
     #[test]
     fn lowers_mutable_array_append_and_length_to_explicit_runtime_nodes() {
+        crate::isolate_test!(
+            lowers_mutable_array_append_and_length_to_explicit_runtime_nodes,
+            __isolated_body_lowers_mutable_array_append_and_length_to_explicit_runtime_nodes
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_lowers_mutable_array_append_and_length_to_explicit_runtime_nodes() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func main() -> int { mut values = [1]; let snapshot = values; values.append(2); if values.length != 2 || snapshot.length != 1 { return 1; } return values[1] + snapshot[0]; }\n",
@@ -1033,6 +1041,14 @@ mod tests {
 
     #[test]
     fn lowers_checked_function_with_resolved_locals_and_async_task_types() {
+        crate::isolate_test!(
+            lowers_checked_function_with_resolved_locals_and_async_task_types,
+            __isolated_body_lowers_checked_function_with_resolved_locals_and_async_task_types
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_lowers_checked_function_with_resolved_locals_and_async_task_types() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func add(left: int, right: int) -> int { let sum: int = left + right; return sum; }\nasync func waitFor(task: Task<int>) -> int { let base: int = 2; let value: int = await task; return base + value; }\nfunc greet(name: string) -> string { return `hello ${name}`; }\n",
@@ -1099,6 +1115,14 @@ mod tests {
 
     #[test]
     fn lowers_closures_with_precise_capture_layouts_and_shared_mutability() {
+        crate::isolate_test!(
+            lowers_closures_with_precise_capture_layouts_and_shared_mutability,
+            __isolated_body_lowers_closures_with_precise_capture_layouts_and_shared_mutability
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_lowers_closures_with_precise_capture_layouts_and_shared_mutability() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func make(root: int) -> (int) -> int { var total: int = 0; return (delta: int) => { total = total + delta + root + root + root; return total; }; }\n",
@@ -1150,6 +1174,14 @@ mod tests {
 
     #[test]
     fn lowers_array_for_in_to_typed_iteration_hir() {
+        crate::isolate_test!(
+            lowers_array_for_in_to_typed_iteration_hir,
+            __isolated_body_lowers_array_for_in_to_typed_iteration_hir
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_lowers_array_for_in_to_typed_iteration_hir() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func sum(values: [int]) -> int { let mut total: int = 0; for value in values { total = total + value; } return total; }\n",
@@ -1191,6 +1223,14 @@ mod tests {
 
     #[test]
     fn lowers_module_initializers_and_constants_in_dependency_order() {
+        crate::isolate_test!(
+            lowers_module_initializers_and_constants_in_dependency_order,
+            __isolated_body_lowers_module_initializers_and_constants_in_dependency_order
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_lowers_module_initializers_and_constants_in_dependency_order() {
         let tree = TempTree::new();
         let session = tree.checked(
             "const seed: int = 40;\nvar answer: int = seed + 2;\nfunc main() -> int { return answer; }\n",
@@ -1242,6 +1282,14 @@ mod tests {
 
     #[test]
     fn lowers_imported_calls_to_declaration_identity() {
+        crate::isolate_test!(
+            lowers_imported_calls_to_declaration_identity,
+            __isolated_body_lowers_imported_calls_to_declaration_identity
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_lowers_imported_calls_to_declaration_identity() {
         let tree = TempTree::new();
         let dependency = tree.write("math.vj", "export func answer() -> int { return 42; }\n");
         let session = tree.checked(
@@ -1293,6 +1341,14 @@ mod tests {
 
     #[test]
     fn lowers_async_short_circuit_and_conditional_control_flow_to_typed_cfg() {
+        crate::isolate_test!(
+            lowers_async_short_circuit_and_conditional_control_flow_to_typed_cfg,
+            __isolated_body_lowers_async_short_circuit_and_conditional_control_flow_to_typed_cfg
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_lowers_async_short_circuit_and_conditional_control_flow_to_typed_cfg() {
         let tree = TempTree::new();
         let session = tree.checked(
             "async func select(task: Task<int>, enabled: bool) -> int { let keep: int = 4; let dead: int = 9; let value: int = await task; if (enabled && true) { return (enabled ? value : 0) + keep; } else { return keep; } }\nasync func addAfter(task: Task<int>, left: int) -> int { return left + await task; }\nasync func loopAcross(task: Task<int>, enabled: bool) -> int { var total: int = 0; while (enabled) { let value: int = await task; total = total + value; continue; } return total; }\n",
@@ -1381,6 +1437,14 @@ mod tests {
 
     #[test]
     fn async_liveness_keeps_locals_used_only_by_a_later_closure_capture() {
+        crate::isolate_test!(
+            async_liveness_keeps_locals_used_only_by_a_later_closure_capture,
+            __isolated_body_async_liveness_keeps_locals_used_only_by_a_later_closure_capture
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_async_liveness_keeps_locals_used_only_by_a_later_closure_capture() {
         let tree = TempTree::new();
         let session = tree.checked(
             "async func applyAfter(task: Task<int>, saved: int) -> int { let result = await task; let apply: func(int) -> int = (value: int) => value + saved; return apply(result); }\n",
@@ -1402,6 +1466,11 @@ mod tests {
 
     #[test]
     fn synchronous_liveness_publishes_live_locals_and_values_at_call_safepoints() {
+        crate::isolate_test!(synchronous_liveness_publishes_live_locals_and_values_at_call_safepoints, __isolated_body_synchronous_liveness_publishes_live_locals_and_values_at_call_safepoints);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_synchronous_liveness_publishes_live_locals_and_values_at_call_safepoints() {
         let tree = TempTree::new();
         let session = tree.checked(
             "func identity(value: int) -> int { return value; } func entry() -> int { let keep = 40; let answer = identity(2); return keep + answer; }\n",

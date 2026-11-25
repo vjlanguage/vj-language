@@ -382,6 +382,14 @@ mod tests {
 
     #[test]
     fn identifiers_and_literals_borrow_source_through_utf8_spans() {
+        crate::isolate_test!(
+            identifiers_and_literals_borrow_source_through_utf8_spans,
+            __isolated_body_identifiers_and_literals_borrow_source_through_utf8_spans
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_identifiers_and_literals_borrow_source_through_utf8_spans() {
         let source = "let λ = 42; let ratio = 1.25e-2;";
         let tokens = tokenize(source).unwrap();
         let lambda = tokens
@@ -408,6 +416,14 @@ mod tests {
 
     #[test]
     fn maximal_munch_recognizes_vj_operators_without_copying_their_text() {
+        crate::isolate_test!(
+            maximal_munch_recognizes_vj_operators_without_copying_their_text,
+            __isolated_body_maximal_munch_recognizes_vj_operators_without_copying_their_text
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_maximal_munch_recognizes_vj_operators_without_copying_their_text() {
         let source = "a -> b ?? c == d && !e";
         let tokens = tokenize(source).unwrap();
         let operators = tokens
@@ -421,6 +437,14 @@ mod tests {
 
     #[test]
     fn nested_templates_and_comments_are_single_source_regions() {
+        crate::isolate_test!(
+            nested_templates_and_comments_are_single_source_regions,
+            __isolated_body_nested_templates_and_comments_are_single_source_regions
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_nested_templates_and_comments_are_single_source_regions() {
         let source = "// ignored\nlet x =\n `a ${f({v: `b ${1}`})}`;";
         let tokens = tokenize(source).unwrap();
         let template = tokens
@@ -434,6 +458,14 @@ mod tests {
 
     #[test]
     fn malformed_numbers_comments_strings_and_templates_fail_at_source_offsets() {
+        crate::isolate_test!(
+            malformed_numbers_comments_strings_and_templates_fail_at_source_offsets,
+            __isolated_body_malformed_numbers_comments_strings_and_templates_fail_at_source_offsets
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_malformed_numbers_comments_strings_and_templates_fail_at_source_offsets() {
         for (source, expected) in [
             ("0x", "base-prefixed"),
             ("1_", "separators"),

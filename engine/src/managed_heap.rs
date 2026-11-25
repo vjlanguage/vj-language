@@ -173,6 +173,14 @@ mod tests {
 
     #[test]
     fn collection_preserves_roots_and_reclaims_unreachable_cycles() {
+        crate::isolate_test!(
+            collection_preserves_roots_and_reclaims_unreachable_cycles,
+            __isolated_body_collection_preserves_roots_and_reclaims_unreachable_cycles
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_collection_preserves_roots_and_reclaims_unreachable_cycles() {
         let mut heap = ManagedHeap::new().unwrap();
         let left = heap.allocate(Node(Vec::new())).unwrap();
         let right = heap.allocate(Node(vec![left])).unwrap();
@@ -193,6 +201,14 @@ mod tests {
 
     #[test]
     fn reused_slots_reject_stale_and_foreign_handles() {
+        crate::isolate_test!(
+            reused_slots_reject_stale_and_foreign_handles,
+            __isolated_body_reused_slots_reject_stale_and_foreign_handles
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_reused_slots_reject_stale_and_foreign_handles() {
         let mut heap = ManagedHeap::new().unwrap();
         let stale = heap.allocate(7_u8).unwrap();
         assert_eq!(heap.collect([], |_, _| {}), Ok(1));

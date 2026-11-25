@@ -58,6 +58,28 @@ pub fn addModuleWithEnvironment(
 
 pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) void {
     const b = base.build;
+    const isolated_runner = b.addExecutable(.{
+        .name = "test_doctest_isolated_runner",
+        .root_module = b.createModule(.{
+            .target = base.target,
+            .optimize = base.optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    addIsolatedRunner(b, isolated_runner, base.cpp_flags);
+    isolated_runner.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/isolated_module_runner_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    _ = addModule(
+        b,
+        all,
+        isolated_runner,
+        "test-doctest-isolated-runner",
+        "Run isolated doctest runner contract cases",
+    );
+
     const strength_reduce = b.addExecutable(.{
         .name = "test_doctest_ir_strength_reduce",
         .root_module = b.createModule(.{

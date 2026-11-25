@@ -828,6 +828,14 @@ mod tests {
 
     #[test]
     fn loads_workspace_only_root_and_resolves_local_package_dependencies() {
+        crate::isolate_test!(
+            loads_workspace_only_root_and_resolves_local_package_dependencies,
+            __isolated_body_loads_workspace_only_root_and_resolves_local_package_dependencies
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_loads_workspace_only_root_and_resolves_local_package_dependencies() {
         let tree = TempTree::new();
         tree.write(
             "vj.json",
@@ -862,6 +870,14 @@ mod tests {
 
     #[test]
     fn resolves_relative_declared_package_exports_and_reserved_std() {
+        crate::isolate_test!(
+            resolves_relative_declared_package_exports_and_reserved_std,
+            __isolated_body_resolves_relative_declared_package_exports_and_reserved_std
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_resolves_relative_declared_package_exports_and_reserved_std() {
         let tree = fixture();
         let resolver = tree.resolver();
         let importer = fs::canonicalize(tree.0.join("workspace/app/main.vj")).unwrap();
@@ -881,6 +897,14 @@ mod tests {
 
     #[test]
     fn constructs_the_same_immutable_graph_from_explicit_package_definitions() {
+        crate::isolate_test!(
+            constructs_the_same_immutable_graph_from_explicit_package_definitions,
+            __isolated_body_constructs_the_same_immutable_graph_from_explicit_package_definitions
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_constructs_the_same_immutable_graph_from_explicit_package_definitions() {
         let tree = fixture();
         let workspace = fs::canonicalize(tree.0.join("workspace")).unwrap();
         let stdlib = fs::canonicalize(tree.0.join("toolchain/std")).unwrap();
@@ -923,6 +947,14 @@ mod tests {
 
     #[test]
     fn explicit_workspace_graph_rejects_package_and_dependency_escape() {
+        crate::isolate_test!(
+            explicit_workspace_graph_rejects_package_and_dependency_escape,
+            __isolated_body_explicit_workspace_graph_rejects_package_and_dependency_escape
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_explicit_workspace_graph_rejects_package_and_dependency_escape() {
         let tree = fixture();
         let workspace = fs::canonicalize(tree.0.join("workspace")).unwrap();
         let stdlib = fs::canonicalize(tree.0.join("toolchain/std")).unwrap();
@@ -957,6 +989,14 @@ mod tests {
 
     #[test]
     fn rejects_undeclared_dependencies_private_exports_and_std_shadowing() {
+        crate::isolate_test!(
+            rejects_undeclared_dependencies_private_exports_and_std_shadowing,
+            __isolated_body_rejects_undeclared_dependencies_private_exports_and_std_shadowing
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_undeclared_dependencies_private_exports_and_std_shadowing() {
         let tree = fixture();
         let resolver = tree.resolver();
         let importer = fs::canonicalize(tree.0.join("workspace/app/main.vj")).unwrap();
@@ -969,6 +1009,12 @@ mod tests {
 
     #[test]
     fn host_intrinsics_are_resolvable_only_from_toolchain_standard_library_sources() {
+        crate::isolate_test!(host_intrinsics_are_resolvable_only_from_toolchain_standard_library_sources, __isolated_body_host_intrinsics_are_resolvable_only_from_toolchain_standard_library_sources);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_host_intrinsics_are_resolvable_only_from_toolchain_standard_library_sources()
+    {
         let tree = fixture();
         let host = HostModuleSpec {
             key: crate::module_graph::HostModuleKey {
@@ -1010,6 +1056,11 @@ mod tests {
 
     #[test]
     fn application_cannot_reach_nested_toolchain_sources_through_relative_paths() {
+        crate::isolate_test!(application_cannot_reach_nested_toolchain_sources_through_relative_paths, __isolated_body_application_cannot_reach_nested_toolchain_sources_through_relative_paths);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_application_cannot_reach_nested_toolchain_sources_through_relative_paths() {
         let tree = TempTree::new();
         tree.write(
             "vj.json",
@@ -1039,6 +1090,14 @@ mod tests {
 
     #[test]
     fn rejects_symlink_escape_from_package_and_std_roots() {
+        crate::isolate_test!(
+            rejects_symlink_escape_from_package_and_std_roots,
+            __isolated_body_rejects_symlink_escape_from_package_and_std_roots
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_symlink_escape_from_package_and_std_roots() {
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;

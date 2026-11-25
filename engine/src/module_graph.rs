@@ -545,6 +545,14 @@ mod tests {
 
     #[test]
     fn loads_cycles_and_canonical_aliases_once() {
+        crate::isolate_test!(
+            loads_cycles_and_canonical_aliases_once,
+            __isolated_body_loads_cycles_and_canonical_aliases_once
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_loads_cycles_and_canonical_aliases_once() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -577,6 +585,14 @@ mod tests {
 
     #[test]
     fn resolution_failure_never_publishes_a_partial_graph() {
+        crate::isolate_test!(
+            resolution_failure_never_publishes_a_partial_graph,
+            __isolated_body_resolution_failure_never_publishes_a_partial_graph
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_resolution_failure_never_publishes_a_partial_graph() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -596,6 +612,14 @@ mod tests {
 
     #[test]
     fn source_read_failures_remain_distinct_from_resolution_failures() {
+        crate::isolate_test!(
+            source_read_failures_remain_distinct_from_resolution_failures,
+            __isolated_body_source_read_failures_remain_distinct_from_resolution_failures
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_source_read_failures_remain_distinct_from_resolution_failures() {
         let tree = TempTree::new();
         let entry = tree.write("main.vj", "import { value } from \"./invalid.vj\";\n");
         fs::write(tree.0.join("invalid.vj"), [0xff]).unwrap();
@@ -610,6 +634,14 @@ mod tests {
 
     #[test]
     fn reports_parse_failures_with_source_offsets() {
+        crate::isolate_test!(
+            reports_parse_failures_with_source_offsets,
+            __isolated_body_reports_parse_failures_with_source_offsets
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_reports_parse_failures_with_source_offsets() {
         let tree = TempTree::new();
         let entry = tree.write("main.vj", "header\nimport { value as } from \"module\";\n");
 
@@ -623,6 +655,14 @@ mod tests {
 
     #[test]
     fn canonical_path_identity_is_stable_after_vector_growth() {
+        crate::isolate_test!(
+            canonical_path_identity_is_stable_after_vector_growth,
+            __isolated_body_canonical_path_identity_is_stable_after_vector_growth
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_canonical_path_identity_is_stable_after_vector_growth() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -655,6 +695,14 @@ mod tests {
 
     #[test]
     fn package_resolver_feeds_canonical_modules_to_graph_loader() {
+        crate::isolate_test!(
+            package_resolver_feeds_canonical_modules_to_graph_loader,
+            __isolated_body_package_resolver_feeds_canonical_modules_to_graph_loader
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_package_resolver_feeds_canonical_modules_to_graph_loader() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -677,6 +725,14 @@ mod tests {
 
     #[test]
     fn module_initialization_orders_imports_before_importers_once() {
+        crate::isolate_test!(
+            module_initialization_orders_imports_before_importers_once,
+            __isolated_body_module_initialization_orders_imports_before_importers_once
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_module_initialization_orders_imports_before_importers_once() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -708,6 +764,14 @@ mod tests {
 
     #[test]
     fn complete_module_analysis_rejects_static_import_cycles() {
+        crate::isolate_test!(
+            complete_module_analysis_rejects_static_import_cycles,
+            __isolated_body_complete_module_analysis_rejects_static_import_cycles
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_complete_module_analysis_rejects_static_import_cycles() {
         let tree = TempTree::new();
         let entry = tree.write("main.vj", "import * as other from \"./other.vj\"\n");
         tree.write("other.vj", "import * as main from \"./main.vj\"\n");
@@ -731,6 +795,14 @@ mod tests {
 
     #[test]
     fn checked_program_publishes_only_after_uncalled_bodies_are_validated() {
+        crate::isolate_test!(
+            checked_program_publishes_only_after_uncalled_bodies_are_validated,
+            __isolated_body_checked_program_publishes_only_after_uncalled_bodies_are_validated
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_checked_program_publishes_only_after_uncalled_bodies_are_validated() {
         let tree = TempTree::new();
         let entry = tree.write("main.vj", "func main() -> int { return 42; }\n");
         let session =
@@ -764,6 +836,14 @@ mod tests {
 
     #[test]
     fn checked_program_types_scoped_enum_variant_constructors() {
+        crate::isolate_test!(
+            checked_program_types_scoped_enum_variant_constructors,
+            __isolated_body_checked_program_types_scoped_enum_variant_constructors
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_checked_program_types_scoped_enum_variant_constructors() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -822,6 +902,12 @@ mod tests {
 
     #[test]
     fn checked_program_checks_enum_match_identity_arity_exhaustiveness_and_bindings() {
+        crate::isolate_test!(checked_program_checks_enum_match_identity_arity_exhaustiveness_and_bindings, __isolated_body_checked_program_checks_enum_match_identity_arity_exhaustiveness_and_bindings);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_checked_program_checks_enum_match_identity_arity_exhaustiveness_and_bindings()
+     {
         let tree = TempTree::new();
         let valid_entry = tree.write(
             "main.vj",
@@ -918,6 +1004,14 @@ mod tests {
 
     #[test]
     fn host_modules_are_source_free_graph_nodes_with_checked_named_imports() {
+        crate::isolate_test!(
+            host_modules_are_source_free_graph_nodes_with_checked_named_imports,
+            __isolated_body_host_modules_are_source_free_graph_nodes_with_checked_named_imports
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_host_modules_are_source_free_graph_nodes_with_checked_named_imports() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -970,6 +1064,14 @@ mod tests {
 
     #[test]
     fn host_abi_rejects_malformed_nominal_type_keys() {
+        crate::isolate_test!(
+            host_abi_rejects_malformed_nominal_type_keys,
+            __isolated_body_host_abi_rejects_malformed_nominal_type_keys
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_host_abi_rejects_malformed_nominal_type_keys() {
         let module = HostModuleSpec {
             key: HostModuleKey {
                 name: "intrinsic.json".to_owned(),

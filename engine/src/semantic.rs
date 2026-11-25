@@ -1241,6 +1241,14 @@ mod tests {
 
     #[test]
     fn checks_unresolved_names_in_uncalled_function_bodies() {
+        crate::isolate_test!(
+            checks_unresolved_names_in_uncalled_function_bodies,
+            __isolated_body_checks_unresolved_names_in_uncalled_function_bodies
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_checks_unresolved_names_in_uncalled_function_bodies() {
         let tree = TempTree::new();
         let source =
             "func entry() {}\nfunc neverCalled() { let message = `result ${missingCall()}`; }\n";
@@ -1263,6 +1271,14 @@ mod tests {
 
     #[test]
     fn resolves_local_initializers_and_closure_captures_lexically() {
+        crate::isolate_test!(
+            resolves_local_initializers_and_closure_captures_lexically,
+            __isolated_body_resolves_local_initializers_and_closure_captures_lexically
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_resolves_local_initializers_and_closure_captures_lexically() {
         let tree = TempTree::new();
         let source = "func outer(root: int) {\n    let first = root;\n    {\n        let root = first;\n        let captured = () => root;\n        captured();\n    }\n}\n";
         let entry = tree.write("main.vj", source);
@@ -1312,6 +1328,14 @@ mod tests {
 
     #[test]
     fn computes_precise_nested_capture_sets_and_forwards_outer_bindings() {
+        crate::isolate_test!(
+            computes_precise_nested_capture_sets_and_forwards_outer_bindings,
+            __isolated_body_computes_precise_nested_capture_sets_and_forwards_outer_bindings
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_computes_precise_nested_capture_sets_and_forwards_outer_bindings() {
         let tree = TempTree::new();
         let source = "func make(root: int) { let unused: int = 99; let outer = () => { let innerOnly: int = 7; return () => root + innerOnly; }; }\n";
         let entry = tree.write("main.vj", source);
@@ -1348,6 +1372,14 @@ mod tests {
 
     #[test]
     fn escaped_template_interpolation_is_text_not_a_name_reference() {
+        crate::isolate_test!(
+            escaped_template_interpolation_is_text_not_a_name_reference,
+            __isolated_body_escaped_template_interpolation_is_text_not_a_name_reference
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_escaped_template_interpolation_is_text_not_a_name_reference() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1360,6 +1392,14 @@ mod tests {
 
     #[test]
     fn rejects_same_scope_redeclarations_but_allows_nested_shadowing() {
+        crate::isolate_test!(
+            rejects_same_scope_redeclarations_but_allows_nested_shadowing,
+            __isolated_body_rejects_same_scope_redeclarations_but_allows_nested_shadowing
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_same_scope_redeclarations_but_allows_nested_shadowing() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1383,6 +1423,14 @@ mod tests {
 
     #[test]
     fn scopes_loop_and_catch_bindings_to_their_constructs() {
+        crate::isolate_test!(
+            scopes_loop_and_catch_bindings_to_their_constructs,
+            __isolated_body_scopes_loop_and_catch_bindings_to_their_constructs
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_scopes_loop_and_catch_bindings_to_their_constructs() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1412,6 +1460,12 @@ mod tests {
 
     #[test]
     fn module_functions_are_visible_independent_of_source_order_and_prelude_is_explicit() {
+        crate::isolate_test!(module_functions_are_visible_independent_of_source_order_and_prelude_is_explicit, __isolated_body_module_functions_are_visible_independent_of_source_order_and_prelude_is_explicit);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_module_functions_are_visible_independent_of_source_order_and_prelude_is_explicit()
+     {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1445,6 +1499,14 @@ mod tests {
 
     #[test]
     fn resolves_named_imports_to_exported_declaration_ids() {
+        crate::isolate_test!(
+            resolves_named_imports_to_exported_declaration_ids,
+            __isolated_body_resolves_named_imports_to_exported_declaration_ids
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_resolves_named_imports_to_exported_declaration_ids() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1482,6 +1544,14 @@ mod tests {
 
     #[test]
     fn rejects_private_and_missing_named_imports() {
+        crate::isolate_test!(
+            rejects_private_and_missing_named_imports,
+            __isolated_body_rejects_private_and_missing_named_imports
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_private_and_missing_named_imports() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1500,6 +1570,14 @@ mod tests {
 
     #[test]
     fn default_and_namespace_imports_resolve_to_module_namespace() {
+        crate::isolate_test!(
+            default_and_namespace_imports_resolve_to_module_namespace,
+            __isolated_body_default_and_namespace_imports_resolve_to_module_namespace
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_default_and_namespace_imports_resolve_to_module_namespace() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",
@@ -1523,6 +1601,14 @@ mod tests {
 
     #[test]
     fn reports_duplicate_module_declarations_and_import_bindings() {
+        crate::isolate_test!(
+            reports_duplicate_module_declarations_and_import_bindings,
+            __isolated_body_reports_duplicate_module_declarations_and_import_bindings
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_reports_duplicate_module_declarations_and_import_bindings() {
         let tree = TempTree::new();
         let entry = tree.write(
             "main.vj",

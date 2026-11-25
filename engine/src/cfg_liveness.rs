@@ -778,6 +778,14 @@ mod ownership_tests {
 
     #[test]
     fn transfer_is_allowed_for_a_dead_unique_call_argument() {
+        crate::isolate_test!(
+            transfer_is_allowed_for_a_dead_unique_call_argument,
+            __isolated_body_transfer_is_allowed_for_a_dead_unique_call_argument
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_transfer_is_allowed_for_a_dead_unique_call_argument() {
         let function = function(
             vec![block(
                 0,
@@ -794,6 +802,14 @@ mod ownership_tests {
 
     #[test]
     fn transfer_is_rejected_when_the_argument_is_used_after_the_call() {
+        crate::isolate_test!(
+            transfer_is_rejected_when_the_argument_is_used_after_the_call,
+            __isolated_body_transfer_is_rejected_when_the_argument_is_used_after_the_call
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_transfer_is_rejected_when_the_argument_is_used_after_the_call() {
         let function = function(
             vec![block(
                 0,
@@ -819,6 +835,14 @@ mod ownership_tests {
 
     #[test]
     fn transfer_is_rejected_for_duplicate_operands_and_loop_backedges() {
+        crate::isolate_test!(
+            transfer_is_rejected_for_duplicate_operands_and_loop_backedges,
+            __isolated_body_transfer_is_rejected_for_duplicate_operands_and_loop_backedges
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_transfer_is_rejected_for_duplicate_operands_and_loop_backedges() {
         let duplicate = function(
             vec![block(
                 0,

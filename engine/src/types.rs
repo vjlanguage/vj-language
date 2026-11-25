@@ -668,6 +668,14 @@ mod tests {
 
     #[test]
     fn interns_equal_structural_types_once() {
+        crate::isolate_test!(
+            interns_equal_structural_types_once,
+            __isolated_body_interns_equal_structural_types_once
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_interns_equal_structural_types_once() {
         let mut types = TypeStore::new().unwrap();
         let int = types.intern(TypeKind::Builtin(BuiltinType::Int)).unwrap();
         let first = types.intern(TypeKind::Array(int)).unwrap();
@@ -679,6 +687,14 @@ mod tests {
 
     #[test]
     fn portable_type_graph_round_trips_into_a_fresh_arena() {
+        crate::isolate_test!(
+            portable_type_graph_round_trips_into_a_fresh_arena,
+            __isolated_body_portable_type_graph_round_trips_into_a_fresh_arena
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_portable_type_graph_round_trips_into_a_fresh_arena() {
         let mut original = TypeStore::new().unwrap();
         let integer = original
             .intern(TypeKind::Builtin(BuiltinType::Int))
@@ -704,6 +720,14 @@ mod tests {
 
     #[test]
     fn portable_external_nominal_bindings_rebind_to_fresh_type_ids() {
+        crate::isolate_test!(
+            portable_external_nominal_bindings_rebind_to_fresh_type_ids,
+            __isolated_body_portable_external_nominal_bindings_rebind_to_fresh_type_ids
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_portable_external_nominal_bindings_rebind_to_fresh_type_ids() {
         let key = ExternalNominalType {
             module: "std.jsonValue".to_owned(),
             name: "JsonValue".to_owned(),
@@ -765,6 +789,11 @@ mod tests {
 
     #[test]
     fn portable_external_nominal_binding_rejects_non_nominal_and_invalid_indices() {
+        crate::isolate_test!(portable_external_nominal_binding_rejects_non_nominal_and_invalid_indices, __isolated_body_portable_external_nominal_binding_rejects_non_nominal_and_invalid_indices);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_portable_external_nominal_binding_rejects_non_nominal_and_invalid_indices() {
         let key = ExternalNominalType {
             module: "std.jsonValue".to_owned(),
             name: "JsonValue".to_owned(),
@@ -796,6 +825,14 @@ mod tests {
 
     #[test]
     fn portable_type_graph_rejects_forward_or_out_of_range_references() {
+        crate::isolate_test!(
+            portable_type_graph_rejects_forward_or_out_of_range_references,
+            __isolated_body_portable_type_graph_rejects_forward_or_out_of_range_references
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_portable_type_graph_rejects_forward_or_out_of_range_references() {
         let malformed = [PortableTypeKind::Array(0)];
         assert!(matches!(
             TypeStore::from_portable_types(&malformed),
@@ -805,6 +842,14 @@ mod tests {
 
     #[test]
     fn keeps_distinct_nominal_declarations_distinct() {
+        crate::isolate_test!(
+            keeps_distinct_nominal_declarations_distinct,
+            __isolated_body_keeps_distinct_nominal_declarations_distinct
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_keeps_distinct_nominal_declarations_distinct() {
         let mut types = TypeStore::new().unwrap();
         let left = types
             .intern(TypeKind::Nominal {
@@ -830,6 +875,14 @@ mod tests {
 
     #[test]
     fn keeps_same_spelled_parameters_from_different_declarations_distinct() {
+        crate::isolate_test!(
+            keeps_same_spelled_parameters_from_different_declarations_distinct,
+            __isolated_body_keeps_same_spelled_parameters_from_different_declarations_distinct
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_keeps_same_spelled_parameters_from_different_declarations_distinct() {
         let mut types = TypeStore::new().unwrap();
         let first = types
             .intern(TypeKind::Variable(TypeVariableId::new(
@@ -855,6 +908,14 @@ mod tests {
 
     #[test]
     fn rejects_type_ids_owned_by_another_store() {
+        crate::isolate_test!(
+            rejects_type_ids_owned_by_another_store,
+            __isolated_body_rejects_type_ids_owned_by_another_store
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_type_ids_owned_by_another_store() {
         let mut first = TypeStore::new().unwrap();
         let foreign = first
             .intern(TypeKind::Builtin(BuiltinType::String))

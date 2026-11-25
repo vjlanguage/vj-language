@@ -160,6 +160,14 @@ mod tests {
 
     #[tokio::test]
     async fn producer_waits_for_capacity_and_receiver_releases_it() {
+        crate::isolate_async_test!(
+            producer_waits_for_capacity_and_receiver_releases_it,
+            __isolated_body_producer_waits_for_capacity_and_receiver_releases_it
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_producer_waits_for_capacity_and_receiver_releases_it() {
         let (sender, receiver) = bounded(1).unwrap();
         sender.send(1).await.unwrap();
         let producer = sender.clone();
@@ -184,6 +192,14 @@ mod tests {
 
     #[tokio::test]
     async fn close_drains_pending_events_and_rejects_waiting_senders() {
+        crate::isolate_async_test!(
+            close_drains_pending_events_and_rejects_waiting_senders,
+            __isolated_body_close_drains_pending_events_and_rejects_waiting_senders
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_close_drains_pending_events_and_rejects_waiting_senders() {
         let (sender, receiver) = bounded(1).unwrap();
         sender.send(1).await.unwrap();
         let blocked_sender = sender.clone();
@@ -203,6 +219,14 @@ mod tests {
 
     #[tokio::test]
     async fn host_event_poll_maps_timeout_event_and_close() {
+        crate::isolate_async_test!(
+            host_event_poll_maps_timeout_event_and_close,
+            __isolated_body_host_event_poll_maps_timeout_event_and_close
+        );
+    }
+
+    #[allow(dead_code)]
+    async fn __isolated_body_host_event_poll_maps_timeout_event_and_close() {
         let (sender, receiver) = bounded(2).unwrap();
         assert!(matches!(
             receiver.poll_host_event(Duration::ZERO),
@@ -231,6 +255,14 @@ mod tests {
 
     #[test]
     fn zero_capacity_is_rejected() {
+        crate::isolate_test!(
+            zero_capacity_is_rejected,
+            __isolated_body_zero_capacity_is_rejected
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_zero_capacity_is_rejected() {
         assert_eq!(bounded::<u8>(0).err(), Some(InvalidCapacity::Zero));
     }
 }

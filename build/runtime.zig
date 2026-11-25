@@ -929,6 +929,7 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_resource_test.root_module, use_asan, use_ubsan, use_tsan);
+    addIsolatedDoctest(b, component_resource_test, cpp_flags);
     component_resource_test.root_module.addSystemIncludePath(b.path("third_party/vendor/doctest"));
     component_resource_test.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/component_resource_test.cpp",

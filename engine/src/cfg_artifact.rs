@@ -764,6 +764,14 @@ mod tests {
 
     #[test]
     fn typed_cfg_artifact_restores_fresh_type_ids_and_executes() {
+        crate::isolate_test!(
+            typed_cfg_artifact_restores_fresh_type_ids_and_executes,
+            __isolated_body_typed_cfg_artifact_restores_fresh_type_ids_and_executes
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_typed_cfg_artifact_restores_fresh_type_ids_and_executes() {
         let package = TempPackage::new("func main() -> int { return 42; }");
         let resolver = package.resolver();
         let identity = manifest(&package, &resolver);
@@ -800,6 +808,14 @@ mod tests {
 
     #[test]
     fn typed_cfg_artifact_rejects_inconsistent_dense_value_count() {
+        crate::isolate_test!(
+            typed_cfg_artifact_rejects_inconsistent_dense_value_count,
+            __isolated_body_typed_cfg_artifact_rejects_inconsistent_dense_value_count
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_typed_cfg_artifact_rejects_inconsistent_dense_value_count() {
         let package = TempPackage::new("func main() -> int { return 42; }");
         let resolver = package.resolver();
         let identity = manifest(&package, &resolver);
@@ -823,6 +839,14 @@ mod tests {
 
     #[test]
     fn typed_cfg_artifact_rejects_stale_sources_and_truncated_bytes() {
+        crate::isolate_test!(
+            typed_cfg_artifact_rejects_stale_sources_and_truncated_bytes,
+            __isolated_body_typed_cfg_artifact_rejects_stale_sources_and_truncated_bytes
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_typed_cfg_artifact_rejects_stale_sources_and_truncated_bytes() {
         let package = TempPackage::new("func main() -> int { return 42; }");
         let resolver = package.resolver();
         let identity = manifest(&package, &resolver);

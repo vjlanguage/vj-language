@@ -1087,6 +1087,14 @@ mod tests {
 
     #[test]
     fn cancelled_batch_interrupts_sql_and_rolls_back() {
+        crate::isolate_test!(
+            cancelled_batch_interrupts_sql_and_rolls_back,
+            __isolated_body_cancelled_batch_interrupts_sql_and_rolls_back
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancelled_batch_interrupts_sql_and_rolls_back() {
         let scope = cancellation_scope();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1145,6 +1153,14 @@ mod tests {
 
     #[test]
     fn cancelled_execute_interrupts_sql_without_committing_rows() {
+        crate::isolate_test!(
+            cancelled_execute_interrupts_sql_without_committing_rows,
+            __isolated_body_cancelled_execute_interrupts_sql_without_committing_rows
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancelled_execute_interrupts_sql_without_committing_rows() {
         let scope = cancellation_scope();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1181,6 +1197,14 @@ mod tests {
 
     #[test]
     fn cancelled_query_interrupts_sql_and_reuses_connection() {
+        crate::isolate_test!(
+            cancelled_query_interrupts_sql_and_reuses_connection,
+            __isolated_body_cancelled_query_interrupts_sql_and_reuses_connection
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancelled_query_interrupts_sql_and_reuses_connection() {
         let scope = cancellation_scope();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1218,6 +1242,14 @@ mod tests {
 
     #[test]
     fn cancelled_write_interrupts_sqlite_busy_wait() {
+        crate::isolate_test!(
+            cancelled_write_interrupts_sqlite_busy_wait,
+            __isolated_body_cancelled_write_interrupts_sqlite_busy_wait
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancelled_write_interrupts_sqlite_busy_wait() {
         let scope = cancellation_scope();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1272,6 +1304,12 @@ mod tests {
 
     #[test]
     fn cancelled_transaction_write_interrupts_sqlite_busy_wait_and_retires_transaction() {
+        crate::isolate_test!(cancelled_transaction_write_interrupts_sqlite_busy_wait_and_retires_transaction, __isolated_body_cancelled_transaction_write_interrupts_sqlite_busy_wait_and_retires_transaction);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancelled_transaction_write_interrupts_sqlite_busy_wait_and_retires_transaction()
+     {
         let scope = cancellation_scope();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1334,6 +1372,12 @@ mod tests {
 
     #[test]
     fn cancelled_transaction_query_interrupts_sqlite_busy_wait_and_retires_transaction() {
+        crate::isolate_test!(cancelled_transaction_query_interrupts_sqlite_busy_wait_and_retires_transaction, __isolated_body_cancelled_transaction_query_interrupts_sqlite_busy_wait_and_retires_transaction);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancelled_transaction_query_interrupts_sqlite_busy_wait_and_retires_transaction()
+     {
         let scope = cancellation_scope();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1396,6 +1440,14 @@ mod tests {
 
     #[test]
     fn cancelled_transaction_begin_does_not_publish_a_transaction() {
+        crate::isolate_test!(
+            cancelled_transaction_begin_does_not_publish_a_transaction,
+            __isolated_body_cancelled_transaction_begin_does_not_publish_a_transaction
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancelled_transaction_begin_does_not_publish_a_transaction() {
         let scope = cancellation_scope();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1453,6 +1505,14 @@ mod tests {
 
     #[test]
     fn cancelled_query_pool_acquisition_returns_before_connection_release() {
+        crate::isolate_test!(
+            cancelled_query_pool_acquisition_returns_before_connection_release,
+            __isolated_body_cancelled_query_pool_acquisition_returns_before_connection_release
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancelled_query_pool_acquisition_returns_before_connection_release() {
         let scope = cancellation_scope();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1493,6 +1553,14 @@ mod tests {
 
     #[test]
     fn cancelled_owner_scope_rolls_back_a_published_transaction() {
+        crate::isolate_test!(
+            cancelled_owner_scope_rolls_back_a_published_transaction,
+            __isolated_body_cancelled_owner_scope_rolls_back_a_published_transaction
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancelled_owner_scope_rolls_back_a_published_transaction() {
         let scope = cancellation_scope();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1542,6 +1610,14 @@ mod tests {
 
     #[test]
     fn dropped_owner_scope_rolls_back_a_published_transaction() {
+        crate::isolate_test!(
+            dropped_owner_scope_rolls_back_a_published_transaction,
+            __isolated_body_dropped_owner_scope_rolls_back_a_published_transaction
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_dropped_owner_scope_rolls_back_a_published_transaction() {
         let scope = cancellation_scope();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1591,6 +1667,14 @@ mod tests {
 
     #[test]
     fn cancelled_transaction_commit_interrupts_busy_wait_and_rolls_back() {
+        crate::isolate_test!(
+            cancelled_transaction_commit_interrupts_busy_wait_and_rolls_back,
+            __isolated_body_cancelled_transaction_commit_interrupts_busy_wait_and_rolls_back
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancelled_transaction_commit_interrupts_busy_wait_and_rolls_back() {
         let scope = cancellation_scope();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1661,6 +1745,14 @@ mod tests {
 
     #[test]
     fn cancelled_transaction_rollback_still_releases_transaction_state() {
+        crate::isolate_test!(
+            cancelled_transaction_rollback_still_releases_transaction_state,
+            __isolated_body_cancelled_transaction_rollback_still_releases_transaction_state
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_cancelled_transaction_rollback_still_releases_transaction_state() {
         let scope = cancellation_scope();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1709,6 +1801,14 @@ mod tests {
 
     #[test]
     fn abandoned_cancellation_handlers_are_cleared_before_pool_reuse() {
+        crate::isolate_test!(
+            abandoned_cancellation_handlers_are_cleared_before_pool_reuse,
+            __isolated_body_abandoned_cancellation_handlers_are_cleared_before_pool_reuse
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_abandoned_cancellation_handlers_are_cleared_before_pool_reuse() {
         let scope = cancellation_scope();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1736,6 +1836,14 @@ mod tests {
 
     #[test]
     fn batch_rejects_nonfinite_float_parameters_without_effects() {
+        crate::isolate_test!(
+            batch_rejects_nonfinite_float_parameters_without_effects,
+            __isolated_body_batch_rejects_nonfinite_float_parameters_without_effects
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_batch_rejects_nonfinite_float_parameters_without_effects() {
         let scope = cancellation_scope();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1790,6 +1898,14 @@ mod tests {
 
     #[test]
     fn execute_and_transaction_report_zero_for_ddl_after_row_changes() {
+        crate::isolate_test!(
+            execute_and_transaction_report_zero_for_ddl_after_row_changes,
+            __isolated_body_execute_and_transaction_report_zero_for_ddl_after_row_changes
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_execute_and_transaction_report_zero_for_ddl_after_row_changes() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -1864,6 +1980,14 @@ mod tests {
 
     #[test]
     fn execute_rejects_second_statement_before_effects() {
+        crate::isolate_test!(
+            execute_rejects_second_statement_before_effects,
+            __isolated_body_execute_rejects_second_statement_before_effects
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_execute_rejects_second_statement_before_effects() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -1894,6 +2018,14 @@ mod tests {
 
     #[test]
     fn execute_rejects_sql_without_a_statement() {
+        crate::isolate_test!(
+            execute_rejects_sql_without_a_statement,
+            __isolated_body_execute_rejects_sql_without_a_statement
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_execute_rejects_sql_without_a_statement() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -1920,6 +2052,14 @@ mod tests {
 
     #[test]
     fn execute_rejects_nul_sql_before_effects() {
+        crate::isolate_test!(
+            execute_rejects_nul_sql_before_effects,
+            __isolated_body_execute_rejects_nul_sql_before_effects
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_execute_rejects_nul_sql_before_effects() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -1941,6 +2081,14 @@ mod tests {
 
     #[test]
     fn sqlite_open_applies_cpp_default_storage_policy_to_existing_database() {
+        crate::isolate_test!(
+            sqlite_open_applies_cpp_default_storage_policy_to_existing_database,
+            __isolated_body_sqlite_open_applies_cpp_default_storage_policy_to_existing_database
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sqlite_open_applies_cpp_default_storage_policy_to_existing_database() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -1998,6 +2146,14 @@ mod tests {
 
     #[test]
     fn sqlite_open_keeps_memory_database_ephemeral_with_cpp_default_profile() {
+        crate::isolate_test!(
+            sqlite_open_keeps_memory_database_ephemeral_with_cpp_default_profile,
+            __isolated_body_sqlite_open_keeps_memory_database_ephemeral_with_cpp_default_profile
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sqlite_open_keeps_memory_database_ephemeral_with_cpp_default_profile() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2027,6 +2183,14 @@ mod tests {
 
     #[test]
     fn sqlite_close_waits_for_admitted_query_to_finish() {
+        crate::isolate_test!(
+            sqlite_close_waits_for_admitted_query_to_finish,
+            __isolated_body_sqlite_close_waits_for_admitted_query_to_finish
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sqlite_close_waits_for_admitted_query_to_finish() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2088,6 +2252,14 @@ mod tests {
 
     #[test]
     fn sqlite_close_preserves_operation_admitted_before_task_spawn() {
+        crate::isolate_test!(
+            sqlite_close_preserves_operation_admitted_before_task_spawn,
+            __isolated_body_sqlite_close_preserves_operation_admitted_before_task_spawn
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sqlite_close_preserves_operation_admitted_before_task_spawn() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2132,6 +2304,11 @@ mod tests {
 
     #[test]
     fn transaction_admission_index_does_not_wait_for_transaction_execution_lock() {
+        crate::isolate_test!(transaction_admission_index_does_not_wait_for_transaction_execution_lock, __isolated_body_transaction_admission_index_does_not_wait_for_transaction_execution_lock);
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_transaction_admission_index_does_not_wait_for_transaction_execution_lock() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2162,6 +2339,14 @@ mod tests {
 
     #[test]
     fn sqlite_close_rejects_transaction_begin_admitted_before_close_finishes() {
+        crate::isolate_test!(
+            sqlite_close_rejects_transaction_begin_admitted_before_close_finishes,
+            __isolated_body_sqlite_close_rejects_transaction_begin_admitted_before_close_finishes
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sqlite_close_rejects_transaction_begin_admitted_before_close_finishes() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2223,6 +2408,14 @@ mod tests {
 
     #[test]
     fn sqlite_open_treats_query_suffix_as_filename_like_cpp() {
+        crate::isolate_test!(
+            sqlite_open_treats_query_suffix_as_filename_like_cpp,
+            __isolated_body_sqlite_open_treats_query_suffix_as_filename_like_cpp
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sqlite_open_treats_query_suffix_as_filename_like_cpp() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2258,6 +2451,14 @@ mod tests {
 
     #[test]
     fn sqlite_enforces_foreign_keys_for_each_connection() {
+        crate::isolate_test!(
+            sqlite_enforces_foreign_keys_for_each_connection,
+            __isolated_body_sqlite_enforces_foreign_keys_for_each_connection
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sqlite_enforces_foreign_keys_for_each_connection() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2347,6 +2548,14 @@ mod tests {
 
     #[test]
     fn query_rejects_second_statement_before_effects() {
+        crate::isolate_test!(
+            query_rejects_second_statement_before_effects,
+            __isolated_body_query_rejects_second_statement_before_effects
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_query_rejects_second_statement_before_effects() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2376,6 +2585,14 @@ mod tests {
 
     #[test]
     fn query_rejects_invalid_utf8_text() {
+        crate::isolate_test!(
+            query_rejects_invalid_utf8_text,
+            __isolated_body_query_rejects_invalid_utf8_text
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_query_rejects_invalid_utf8_text() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2405,6 +2622,14 @@ mod tests {
 
     #[test]
     fn query_sync_rejects_second_statement_before_effects() {
+        crate::isolate_test!(
+            query_sync_rejects_second_statement_before_effects,
+            __isolated_body_query_sync_rejects_second_statement_before_effects
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_query_sync_rejects_second_statement_before_effects() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2435,6 +2660,14 @@ mod tests {
 
     #[test]
     fn transaction_query_rejects_second_statement_before_effects() {
+        crate::isolate_test!(
+            transaction_query_rejects_second_statement_before_effects,
+            __isolated_body_transaction_query_rejects_second_statement_before_effects
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_transaction_query_rejects_second_statement_before_effects() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

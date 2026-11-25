@@ -1,8 +1,8 @@
 #include "vj/value_construction.hpp"
 #include "vj/value_store.hpp"
 #include <array>
-#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest/doctest.h"
+#include "isolated_doctest.hpp"
 #include <iostream>
 #include <stdexcept>
 
@@ -48,6 +48,10 @@ static void collect(Heap& heap, ConstructionRoots& roots) {
     REQUIRE(heap.values.trace_root_sources(&source, reachable, error));
     REQUIRE(heap.values.prepare_collection(error));
     REQUIRE(heap.values.sweep_traced(reachable));
+}
+
+int main(int argc, char** argv) {
+    return vj::test::run_doctest_modules(argc, argv, "component resource");
 }
 
 TEST_CASE("component resource capability construction, transfer, and roots") {

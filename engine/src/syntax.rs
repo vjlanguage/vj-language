@@ -1844,6 +1844,14 @@ mod tests {
 
     #[test]
     fn parses_declarations_and_nested_control_flow() {
+        crate::isolate_test!(
+            parses_declarations_and_nested_control_flow,
+            __isolated_body_parses_declarations_and_nested_control_flow
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_parses_declarations_and_nested_control_flow() {
         let source = "export async func main() -> int { let mut total: int = 0; if (total == 0) { total = 1; } else { total = 2; } return total; }";
         let module = parse_module(source).unwrap();
         assert_eq!(module.items.len(), 1);
@@ -1856,6 +1864,14 @@ mod tests {
 
     #[test]
     fn preserves_constant_immutable_and_mutable_declaration_kinds() {
+        crate::isolate_test!(
+            preserves_constant_immutable_and_mutable_declaration_kinds,
+            __isolated_body_preserves_constant_immutable_and_mutable_declaration_kinds
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_preserves_constant_immutable_and_mutable_declaration_kinds() {
         let module = parse_module(
             "const answer: int = 42;\nlet label: string = \"answer\";\nvar count: int = 0;\n",
         )
@@ -1883,6 +1899,14 @@ mod tests {
 
     #[test]
     fn parses_operator_precedence_and_associativity() {
+        crate::isolate_test!(
+            parses_operator_precedence_and_associativity,
+            __isolated_body_parses_operator_precedence_and_associativity
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_parses_operator_precedence_and_associativity() {
         let module = parse_module("func f() { let x = a + b * c ?? d && e; }").unwrap();
         let ItemKind::Function(function) = &module.items[0].kind else {
             panic!("expected function")
@@ -1907,6 +1931,14 @@ mod tests {
 
     #[test]
     fn retains_parentheses_in_source_spans() {
+        crate::isolate_test!(
+            retains_parentheses_in_source_spans,
+            __isolated_body_retains_parentheses_in_source_spans
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_retains_parentheses_in_source_spans() {
         let source = "func f() { let value = (a + b) * c; }";
         let module = parse_module(source).unwrap();
         let ItemKind::Function(function) = &module.items[0].kind else {
@@ -1924,6 +1956,14 @@ mod tests {
 
     #[test]
     fn parses_imports_once_as_module_items() {
+        crate::isolate_test!(
+            parses_imports_once_as_module_items,
+            __isolated_body_parses_imports_once_as_module_items
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_parses_imports_once_as_module_items() {
         let source = "import { thing as local } from \"./thing\"; func f() { let text = \"import fake from 'x'\"; }";
         let module = parse_module(source).unwrap();
         let imports = imports(&module);
@@ -1934,6 +1974,14 @@ mod tests {
 
     #[test]
     fn parses_named_reexports_using_the_product_module_contract() {
+        crate::isolate_test!(
+            parses_named_reexports_using_the_product_module_contract,
+            __isolated_body_parses_named_reexports_using_the_product_module_contract
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_parses_named_reexports_using_the_product_module_contract() {
         let module = parse_module(
             "export { SigningKey as Key, VerificationKey } from \"std.cryptoTypes\"\n",
         )
@@ -1948,6 +1996,14 @@ mod tests {
 
     #[test]
     fn parses_nested_template_interpolations_as_source_spanned_expressions() {
+        crate::isolate_test!(
+            parses_nested_template_interpolations_as_source_spanned_expressions,
+            __isolated_body_parses_nested_template_interpolations_as_source_spanned_expressions
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_parses_nested_template_interpolations_as_source_spanned_expressions() {
         let source = r#"func render(name: string) { let text = `outer ${`inner ${name}`}`; }"#;
         let module = parse_module(source).unwrap();
         let ItemKind::Function(function) = &module.items[0].kind else {
@@ -1978,6 +2034,14 @@ mod tests {
 
     #[test]
     fn rejects_invalid_template_expression_at_global_source_offset() {
+        crate::isolate_test!(
+            rejects_invalid_template_expression_at_global_source_offset,
+            __isolated_body_rejects_invalid_template_expression_at_global_source_offset
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_rejects_invalid_template_expression_at_global_source_offset() {
         let source = "func render() { let text = `value ${1 + }`; }";
         let errors = parse_module(source).unwrap_err();
 
@@ -1987,6 +2051,14 @@ mod tests {
 
     #[test]
     fn syntax_errors_do_not_publish_a_partial_module() {
+        crate::isolate_test!(
+            syntax_errors_do_not_publish_a_partial_module,
+            __isolated_body_syntax_errors_do_not_publish_a_partial_module
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_syntax_errors_do_not_publish_a_partial_module() {
         let error = parse_module("func f() { let x = a + ; }").unwrap_err();
         assert_eq!(error.len(), 1);
         assert!(error[0].byte_offset.is_some());
@@ -1994,6 +2066,14 @@ mod tests {
 
     #[test]
     fn parses_language_generics_function_types_unions_and_payload_enums() {
+        crate::isolate_test!(
+            parses_language_generics_function_types_unions_and_payload_enums,
+            __isolated_body_parses_language_generics_function_types_unions_and_payload_enums
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_parses_language_generics_function_types_unions_and_payload_enums() {
         let source = "export enum Option<T> { None, Some(T) }\nexport type JsonValue = bool | string | [JsonValue];\nexport func map<T, U>(value: T, callback: func(T) -> U) -> Option<U> { return Option<U> { Some: callback(value) }; }";
         let module = parse_module(source).unwrap();
         assert_eq!(module.items.len(), 3);
@@ -2028,6 +2108,14 @@ mod tests {
 
     #[test]
     fn parses_enum_match_patterns_and_arm_local_payload_names() {
+        crate::isolate_test!(
+            parses_enum_match_patterns_and_arm_local_payload_names,
+            __isolated_body_parses_enum_match_patterns_and_arm_local_payload_names
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_parses_enum_match_patterns_and_arm_local_payload_names() {
         let source = "func inspect(value: JsonValue) { match value {\nJsonValue::Null => { return; }\nJsonValue::Bool(flag) => { use(flag); }\nJsonValue::Array(_) => { return; }\n_ => { return; }\n} }";
         let module = parse_module(source).unwrap();
         let ItemKind::Function(function) = &module.items[0].kind else {
@@ -2058,6 +2146,14 @@ mod tests {
 
     #[test]
     fn parses_typed_arrow_functions_and_newline_terminated_statements() {
+        crate::isolate_test!(
+            parses_typed_arrow_functions_and_newline_terminated_statements,
+            __isolated_body_parses_typed_arrow_functions_and_newline_terminated_statements
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_parses_typed_arrow_functions_and_newline_terminated_statements() {
         let module = parse_module(
             "func bind() -> func(Request, Response) -> void { return (req: Request, res: Response) => { send(req, res)\n};\n}",
         ).unwrap();
