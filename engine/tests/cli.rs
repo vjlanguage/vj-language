@@ -7,10 +7,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "../src/isolated_test_process.rs"]
+mod isolated_test_process;
+
 static NEXT_PACKAGE_ID: AtomicU64 = AtomicU64::new(0);
 
 struct TemporaryPackage(PathBuf);
-struct TemporaryWorkspaceSource(PathBuf);
+struct TemporaryWorkspaceSource(PathBuf, PathBuf);
 
 struct KillOnDrop(Option<std::process::Child>);
 
@@ -25,16 +28,24 @@ impl Drop for KillOnDrop {
 
 impl TemporaryPackage {
     fn new(source: &str) -> Self {
-        let id = NEXT_PACKAGE_ID.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("vj-cli-process-{}-{id}", std::process::id()));
-        fs::create_dir_all(&root).unwrap();
+        let root = loop {
+            let id = NEXT_PACKAGE_ID.fetch_add(1, Ordering::Relaxed);
+            let root =
+                std::env::temp_dir().join(format!("vj-cli-process-{}-{id}", std::process::id()));
+            match fs::create_dir(&root) {
+                Ok(()) => break root,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("failed to create isolated CLI package: {error}"),
+            }
+        };
+        let package = Self(root);
         fs::write(
-            root.join("vj.json"),
+            package.0.join("vj.json"),
             r#"{"manifestVersion":1,"name":"cli-process-test","version":"0.1.0","entry":"main.vj","exports":{".":"main.vj"}}"#,
         )
         .unwrap();
-        fs::write(root.join("main.vj"), source).unwrap();
-        Self(root)
+        fs::write(package.0.join("main.vj"), source).unwrap();
+        package
     }
 
     fn entry(&self) -> PathBuf {
@@ -44,20 +55,26 @@ impl TemporaryPackage {
 
 impl TemporaryWorkspaceSource {
     fn new(source: &str) -> Self {
-        let id = NEXT_PACKAGE_ID.fetch_add(1, Ordering::Relaxed);
         let repository_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let path = repository_root.join("vjblog/tests").join(format!(
-            "publicTaxonomyRouteProcess{}-{id}.vj",
-            std::process::id()
-        ));
-        fs::write(&path, source).unwrap();
-        Self(path)
+        let tests_root = repository_root.join("vjblog/tests");
+        let root = loop {
+            let id = NEXT_PACKAGE_ID.fetch_add(1, Ordering::Relaxed);
+            let root = tests_root.join(format!(".vj-cli-workspace-{}-{id}", std::process::id()));
+            match fs::create_dir(&root) {
+                Ok(()) => break root,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("failed to create isolated VJBlog workspace: {error}"),
+            }
+        };
+        let workspace_source = Self(root.join("main.vj"), root);
+        fs::write(&workspace_source.0, source).unwrap();
+        workspace_source
     }
 }
 
 impl Drop for TemporaryWorkspaceSource {
     fn drop(&mut self) {
-        fs::remove_file(&self.0).unwrap();
+        fs::remove_dir_all(&self.1).unwrap();
     }
 }
 
@@ -107,6 +124,15 @@ impl vj_engine::execution::HostFunctions for RejectingHostLink {
 #[cfg(any())]
 #[test]
 fn cpp_backends_validate_host_links_before_backend_execution() {
+    crate::isolate_test!(
+        cpp_backends_validate_host_links_before_backend_execution,
+        __isolated_body_cpp_backends_validate_host_links_before_backend_execution
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_backends_validate_host_links_before_backend_execution() {
     let package = TemporaryPackage::new(
         "import io from \"std.io\"; func main() -> int { io.print(\"must-not-run\"); return 42; }",
     );
@@ -138,6 +164,15 @@ fn cpp_backends_validate_host_links_before_backend_execution() {
 #[cfg(any())]
 #[test]
 fn cpp_typed_slot_interpreter_runs_checked_scalar_cfg_through_ordinary_cli() {
+    crate::isolate_test!(
+        cpp_typed_slot_interpreter_runs_checked_scalar_cfg_through_ordinary_cli,
+        __isolated_body_cpp_typed_slot_interpreter_runs_checked_scalar_cfg_through_ordinary_cli
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_typed_slot_interpreter_runs_checked_scalar_cfg_through_ordinary_cli() {
     let package = TemporaryPackage::new(
         "func main() -> int { let start = 40; if start < 41 { return start + 2; } return 1; }",
     );
@@ -166,6 +201,15 @@ fn cpp_typed_slot_interpreter_runs_checked_scalar_cfg_through_ordinary_cli() {
 #[cfg(any())]
 #[test]
 fn cpp_typed_slot_interpreter_runs_direct_calls_with_live_caller_values() {
+    crate::isolate_test!(
+        cpp_typed_slot_interpreter_runs_direct_calls_with_live_caller_values,
+        __isolated_body_cpp_typed_slot_interpreter_runs_direct_calls_with_live_caller_values
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_typed_slot_interpreter_runs_direct_calls_with_live_caller_values() {
     let package = TemporaryPackage::new(
         "func add(left: int, right: int) -> int { return left + right; }\
          func double(value: int) -> int { return value * 2; }\
@@ -189,6 +233,15 @@ fn cpp_typed_slot_interpreter_runs_direct_calls_with_live_caller_values() {
 #[cfg(any())]
 #[test]
 fn cpp_typed_slot_interpreter_calls_checked_host_functions() {
+    crate::isolate_test!(
+        cpp_typed_slot_interpreter_calls_checked_host_functions,
+        __isolated_body_cpp_typed_slot_interpreter_calls_checked_host_functions
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_typed_slot_interpreter_calls_checked_host_functions() {
     let package = TemporaryPackage::new(
         "import clock from \"std.clock\";\
          func main() -> int { if clock.now() < 0 { return 0; } return 42; }",
@@ -208,6 +261,15 @@ fn cpp_typed_slot_interpreter_calls_checked_host_functions() {
 #[cfg(any())]
 #[test]
 fn cpp_typed_slot_interpreter_roots_dynamic_string_host_results_between_calls() {
+    crate::isolate_test!(
+        cpp_typed_slot_interpreter_roots_dynamic_string_host_results_between_calls,
+        __isolated_body_cpp_typed_slot_interpreter_roots_dynamic_string_host_results_between_calls
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_typed_slot_interpreter_roots_dynamic_string_host_results_between_calls() {
     let package = TemporaryPackage::new(
         "import strings from \"std.string\";\
          func normalize(value: string) -> string { return strings.toUpper(value); }\
@@ -228,6 +290,15 @@ fn cpp_typed_slot_interpreter_roots_dynamic_string_host_results_between_calls() 
 #[cfg(any())]
 #[test]
 fn cpp_typed_slot_interpreter_passes_managed_json_values_between_host_calls() {
+    crate::isolate_test!(
+        cpp_typed_slot_interpreter_passes_managed_json_values_between_host_calls,
+        __isolated_body_cpp_typed_slot_interpreter_passes_managed_json_values_between_host_calls
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_typed_slot_interpreter_passes_managed_json_values_between_host_calls() {
     let package = TemporaryPackage::new(
         r#"import { parse, stringify } from "std.json";
            import strings from "std.string";
@@ -256,6 +327,15 @@ fn cpp_typed_slot_interpreter_passes_managed_json_values_between_host_calls() {
 #[cfg(any())]
 #[test]
 fn cpp_typed_slot_interpreter_runs_module_initializers_and_global_loads() {
+    crate::isolate_test!(
+        cpp_typed_slot_interpreter_runs_module_initializers_and_global_loads,
+        __isolated_body_cpp_typed_slot_interpreter_runs_module_initializers_and_global_loads
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_typed_slot_interpreter_runs_module_initializers_and_global_loads() {
     let package = TemporaryPackage::new(
         "var seed: int = 40; var computed: int = calculate();\
          func calculate() -> int { return seed + 2; }\
@@ -276,6 +356,15 @@ fn cpp_typed_slot_interpreter_runs_module_initializers_and_global_loads() {
 #[cfg(any())]
 #[test]
 fn cpp_typed_slot_interpreter_initializes_imported_modules_before_importers() {
+    crate::isolate_test!(
+        cpp_typed_slot_interpreter_initializes_imported_modules_before_importers,
+        __isolated_body_cpp_typed_slot_interpreter_initializes_imported_modules_before_importers
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_typed_slot_interpreter_initializes_imported_modules_before_importers() {
     let package = TemporaryPackage::new(
         "import { seed } from \"./seed.vj\";\
          var derived: int = seed + 2;\
@@ -298,6 +387,12 @@ fn cpp_typed_slot_interpreter_initializes_imported_modules_before_importers() {
 #[cfg(any())]
 #[test]
 fn cpp_typed_slot_interpreter_roots_string_globals_across_initializer_host_calls() {
+    crate::isolate_test!(cpp_typed_slot_interpreter_roots_string_globals_across_initializer_host_calls, __isolated_body_cpp_typed_slot_interpreter_roots_string_globals_across_initializer_host_calls);
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_typed_slot_interpreter_roots_string_globals_across_initializer_host_calls() {
     let package = TemporaryPackage::new(
         "import strings from \"std.string\";\
          let seed: string = \"vj runtime\";\
@@ -319,6 +414,15 @@ fn cpp_typed_slot_interpreter_roots_string_globals_across_initializer_host_calls
 #[cfg(any())]
 #[test]
 fn cpp_typed_slot_interpreter_runs_recursive_calls_on_owned_frames() {
+    crate::isolate_test!(
+        cpp_typed_slot_interpreter_runs_recursive_calls_on_owned_frames,
+        __isolated_body_cpp_typed_slot_interpreter_runs_recursive_calls_on_owned_frames
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_typed_slot_interpreter_runs_recursive_calls_on_owned_frames() {
     let package = TemporaryPackage::new(
         "func factorial(value: int) -> int {\
             if value < 2 { return 1; }\
@@ -341,6 +445,15 @@ fn cpp_typed_slot_interpreter_runs_recursive_calls_on_owned_frames() {
 #[cfg(any())]
 #[test]
 fn cpp_typed_slot_interpreter_rejects_recursion_past_owned_frame_limit() {
+    crate::isolate_test!(
+        cpp_typed_slot_interpreter_rejects_recursion_past_owned_frame_limit,
+        __isolated_body_cpp_typed_slot_interpreter_rejects_recursion_past_owned_frame_limit
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_typed_slot_interpreter_rejects_recursion_past_owned_frame_limit() {
     let package = TemporaryPackage::new(
         "func descend(value: int) -> int { return descend(value + 1); }\
          func main() -> int { return descend(0); }",
@@ -356,6 +469,15 @@ fn cpp_typed_slot_interpreter_rejects_recursion_past_owned_frame_limit() {
 #[cfg(any())]
 #[test]
 fn cpp_typed_slot_interpreter_rejects_dynamic_calls_at_backend_boundary() {
+    crate::isolate_test!(
+        cpp_typed_slot_interpreter_rejects_dynamic_calls_at_backend_boundary,
+        __isolated_body_cpp_typed_slot_interpreter_rejects_dynamic_calls_at_backend_boundary
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_typed_slot_interpreter_rejects_dynamic_calls_at_backend_boundary() {
     let package = TemporaryPackage::new(
         "func identity(value: int) -> int { return value; }\
          func main() -> int { let callable = identity; return callable(42); }",
@@ -371,6 +493,15 @@ fn cpp_typed_slot_interpreter_rejects_dynamic_calls_at_backend_boundary() {
 #[cfg(any())]
 #[test]
 fn cpp_typed_slot_interpreter_rejects_unsupported_cfg_without_fallback() {
+    crate::isolate_test!(
+        cpp_typed_slot_interpreter_rejects_unsupported_cfg_without_fallback,
+        __isolated_body_cpp_typed_slot_interpreter_rejects_unsupported_cfg_without_fallback
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_typed_slot_interpreter_rejects_unsupported_cfg_without_fallback() {
     let package =
         TemporaryPackage::new("func main() -> int { let values = [42]; return values[0]; }");
     let result = run_package(&package).output().unwrap();
@@ -381,6 +512,15 @@ fn cpp_typed_slot_interpreter_rejects_unsupported_cfg_without_fallback() {
 #[cfg(any())]
 #[test]
 fn cpp_native_baseline_runs_checked_scalar_cfg_through_ordinary_cli() {
+    crate::isolate_test!(
+        cpp_native_baseline_runs_checked_scalar_cfg_through_ordinary_cli,
+        __isolated_body_cpp_native_baseline_runs_checked_scalar_cfg_through_ordinary_cli
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_native_baseline_runs_checked_scalar_cfg_through_ordinary_cli() {
     let package = TemporaryPackage::new("func main() -> int { return 19 * 2 + 4; }");
     let build_info = Command::new(env!("CARGO_BIN_EXE_vj"))
         .arg("build-info")
@@ -401,6 +541,15 @@ fn cpp_native_baseline_runs_checked_scalar_cfg_through_ordinary_cli() {
 #[cfg(any())]
 #[test]
 fn cpp_native_baseline_rejects_unsupported_locals_without_fallback() {
+    crate::isolate_test!(
+        cpp_native_baseline_rejects_unsupported_locals_without_fallback,
+        __isolated_body_cpp_native_baseline_rejects_unsupported_locals_without_fallback
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_native_baseline_rejects_unsupported_locals_without_fallback() {
     let package = TemporaryPackage::new("func main() -> int { let value = 40; return value + 2; }");
     let result = run_package(&package).output().unwrap();
     assert_eq!(result.status.code(), Some(1));
@@ -415,6 +564,15 @@ fn cpp_native_baseline_rejects_unsupported_locals_without_fallback() {
 #[cfg(any())]
 #[test]
 fn cpp_tiered_jit_runs_ordinary_cli_with_interpreter_first_tier() {
+    crate::isolate_test!(
+        cpp_tiered_jit_runs_ordinary_cli_with_interpreter_first_tier,
+        __isolated_body_cpp_tiered_jit_runs_ordinary_cli_with_interpreter_first_tier
+    );
+}
+
+#[cfg(any())]
+#[allow(dead_code)]
+fn __isolated_body_cpp_tiered_jit_runs_ordinary_cli_with_interpreter_first_tier() {
     let package = TemporaryPackage::new("func main() -> int { return 40 + 2; }");
     let build_info = Command::new(env!("CARGO_BIN_EXE_vj"))
         .arg("build-info")
@@ -434,6 +592,14 @@ fn cpp_tiered_jit_runs_ordinary_cli_with_interpreter_first_tier() {
 
 #[test]
 fn ordinary_run_command_checks_executes_writes_and_returns_status() {
+    crate::isolate_test!(
+        ordinary_run_command_checks_executes_writes_and_returns_status,
+        __isolated_body_ordinary_run_command_checks_executes_writes_and_returns_status
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_command_checks_executes_writes_and_returns_status() {
     let package = TemporaryPackage::new(
         "import io from \"std.io\"; func main() -> int { io.print(\"ready\"); return 7; }",
     );
@@ -446,6 +612,15 @@ fn ordinary_run_command_checks_executes_writes_and_returns_status() {
 #[cfg(feature = "solution-native-baseline")]
 #[test]
 fn native_baseline_runs_a_fully_checked_program_through_ordinary_cli() {
+    crate::isolate_test!(
+        native_baseline_runs_a_fully_checked_program_through_ordinary_cli,
+        __isolated_body_native_baseline_runs_a_fully_checked_program_through_ordinary_cli
+    );
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(dead_code)]
+fn __isolated_body_native_baseline_runs_a_fully_checked_program_through_ordinary_cli() {
     let package = TemporaryPackage::new(
         "func scale(value: int) -> int { return value * 7; } func sum(value: int) -> int { if value <= 0 { return 0; } return value + sum(value - 1); } func main() -> int { var answer = sum(3) + 0x1_0; answer = scale(answer); return answer; }",
     );
@@ -458,6 +633,12 @@ fn native_baseline_runs_a_fully_checked_program_through_ordinary_cli() {
 #[cfg(feature = "solution-native-baseline")]
 #[test]
 fn native_baseline_calls_a_function_value_stored_in_a_local_through_ordinary_cli() {
+    crate::isolate_test!(native_baseline_calls_a_function_value_stored_in_a_local_through_ordinary_cli, __isolated_body_native_baseline_calls_a_function_value_stored_in_a_local_through_ordinary_cli);
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(dead_code)]
+fn __isolated_body_native_baseline_calls_a_function_value_stored_in_a_local_through_ordinary_cli() {
     let package = TemporaryPackage::new(
         "func addOne(value: int) -> int { return value + 1; } func main() -> int { let operation = addOne; let selected = true ? operation : operation; return selected(41); }",
     );
@@ -470,6 +651,13 @@ fn native_baseline_calls_a_function_value_stored_in_a_local_through_ordinary_cli
 #[cfg(feature = "solution-native-baseline")]
 #[test]
 fn native_baseline_dispatches_between_checked_local_function_targets_through_ordinary_cli() {
+    crate::isolate_test!(native_baseline_dispatches_between_checked_local_function_targets_through_ordinary_cli, __isolated_body_native_baseline_dispatches_between_checked_local_function_targets_through_ordinary_cli);
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(dead_code)]
+fn __isolated_body_native_baseline_dispatches_between_checked_local_function_targets_through_ordinary_cli()
+ {
     let package = TemporaryPackage::new(
         "func addOne(value: int) -> int { return value + 1; } func double(value: int) -> int { return value * 2; } func main() -> int { var operation = addOne; if true { operation = double; } return operation(21); }",
     );
@@ -487,6 +675,15 @@ fn native_baseline_dispatches_between_checked_local_function_targets_through_ord
 #[cfg(feature = "solution-native-baseline")]
 #[test]
 fn native_baseline_passes_a_checked_function_value_through_a_parameter() {
+    crate::isolate_test!(
+        native_baseline_passes_a_checked_function_value_through_a_parameter,
+        __isolated_body_native_baseline_passes_a_checked_function_value_through_a_parameter
+    );
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(dead_code)]
+fn __isolated_body_native_baseline_passes_a_checked_function_value_through_a_parameter() {
     let package = TemporaryPackage::new(
         "func addOne(value: int) -> int { return value + 1; } func apply(operation: (int) -> int, value: int) -> int { return operation(value); } func main() -> int { return apply(addOne, 41); }",
     );
@@ -504,6 +701,15 @@ fn native_baseline_passes_a_checked_function_value_through_a_parameter() {
 #[cfg(feature = "solution-native-baseline")]
 #[test]
 fn native_baseline_dispatches_higher_order_targets_through_function_parameters() {
+    crate::isolate_test!(
+        native_baseline_dispatches_higher_order_targets_through_function_parameters,
+        __isolated_body_native_baseline_dispatches_higher_order_targets_through_function_parameters
+    );
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(dead_code)]
+fn __isolated_body_native_baseline_dispatches_higher_order_targets_through_function_parameters() {
     let package = TemporaryPackage::new(
         "func addOne(value: int) -> int { return value + 1; } func apply(operation: (int) -> int, value: int) -> int { return operation(value); } func applyPlusOne(operation: (int) -> int, value: int) -> int { return operation(value) + 1; } func main() -> int { var runner = apply; if true { runner = applyPlusOne; } return runner(addOne, 40); }",
     );
@@ -521,6 +727,15 @@ fn native_baseline_dispatches_higher_order_targets_through_function_parameters()
 #[cfg(feature = "solution-native-baseline")]
 #[test]
 fn native_baseline_does_not_include_callable_targets_from_unreachable_callers() {
+    crate::isolate_test!(
+        native_baseline_does_not_include_callable_targets_from_unreachable_callers,
+        __isolated_body_native_baseline_does_not_include_callable_targets_from_unreachable_callers
+    );
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(dead_code)]
+fn __isolated_body_native_baseline_does_not_include_callable_targets_from_unreachable_callers() {
     let package = TemporaryPackage::new(
         "func addOne(value: int) -> int { return value + 1; } func apply(operation: (int) -> int, value: int) -> int { return operation(value); } func unsupported(value: int) -> int { let message = \"not native\"; return value; } func unreachable() -> int { return apply(unsupported, 41); } func main() -> int { return apply(addOne, 41); }",
     );
@@ -538,6 +753,15 @@ fn native_baseline_does_not_include_callable_targets_from_unreachable_callers() 
 #[cfg(feature = "solution-native-baseline")]
 #[test]
 fn native_baseline_runs_a_void_entry_through_ordinary_cli() {
+    crate::isolate_test!(
+        native_baseline_runs_a_void_entry_through_ordinary_cli,
+        __isolated_body_native_baseline_runs_a_void_entry_through_ordinary_cli
+    );
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(dead_code)]
+fn __isolated_body_native_baseline_runs_a_void_entry_through_ordinary_cli() {
     let package = TemporaryPackage::new("func main() { }");
     let result = run_package(&package).output().unwrap();
     assert_eq!(result.status.code(), Some(0));
@@ -548,6 +772,15 @@ fn native_baseline_runs_a_void_entry_through_ordinary_cli() {
 #[cfg(feature = "solution-native-baseline")]
 #[test]
 fn native_baseline_completes_a_no_suspension_async_entry_through_ordinary_cli() {
+    crate::isolate_test!(
+        native_baseline_completes_a_no_suspension_async_entry_through_ordinary_cli,
+        __isolated_body_native_baseline_completes_a_no_suspension_async_entry_through_ordinary_cli
+    );
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(dead_code)]
+fn __isolated_body_native_baseline_completes_a_no_suspension_async_entry_through_ordinary_cli() {
     let package = TemporaryPackage::new(
         "func addOne(value: int) -> int { return value + 1; } async func main() -> int { return addOne(41); }",
     );
@@ -559,6 +792,14 @@ fn native_baseline_completes_a_no_suspension_async_entry_through_ordinary_cli() 
 
 #[test]
 fn ordinary_run_entry_directory_tracks_source_when_working_directory_differs() {
+    crate::isolate_test!(
+        ordinary_run_entry_directory_tracks_source_when_working_directory_differs,
+        __isolated_body_ordinary_run_entry_directory_tracks_source_when_working_directory_differs
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_entry_directory_tracks_source_when_working_directory_differs() {
     let package = TemporaryPackage::new(
         "import fs from \"std.fs\"; import io from \"std.io\"; func main() -> int { let entry = fs.entryDirectory(); let cwd = fs.currentDirectory(); let source = fs.metadata(entry + \"/main.vj\"); if !source.isFile || source.isDirectory || source.length <= 0 || source.modifiedUnixSeconds == null { return 1; } if !fs.exists(entry + \"/main.vj\") || fs.exists(entry + \"/missing-entry-file\") || !fs.isDirectory(entry) || fs.isFile(entry) || fs.isFile(entry + \"/missing-entry-file\") { return 2; } let resolved = fs.absolutePath(\"main.vj\"); if fs.canonicalize(resolved) != resolved { return 3; } let created = entry + \"/created-directory\"; if !fs.createDirectory(created) || !fs.isDirectory(created) || !fs.createDirectory(created) { return 4; } io.print(entry); io.print(cwd); io.print(resolved); return 0; }",
     );
@@ -591,6 +832,14 @@ fn ordinary_run_entry_directory_tracks_source_when_working_directory_differs() {
 
 #[test]
 fn ordinary_run_separates_wall_clock_monotonic_time_and_utc_dates() {
+    crate::isolate_test!(
+        ordinary_run_separates_wall_clock_monotonic_time_and_utc_dates,
+        __isolated_body_ordinary_run_separates_wall_clock_monotonic_time_and_utc_dates
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_separates_wall_clock_monotonic_time_and_utc_dates() {
     let package = TemporaryPackage::new(
         r#"import io from "std.io";
 import clock from "std.clock";
@@ -625,6 +874,14 @@ async func main() -> int {
 
 #[test]
 fn ordinary_run_renders_gfm_without_raw_html_or_unsafe_url_schemes() {
+    crate::isolate_test!(
+        ordinary_run_renders_gfm_without_raw_html_or_unsafe_url_schemes,
+        __isolated_body_ordinary_run_renders_gfm_without_raw_html_or_unsafe_url_schemes
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_renders_gfm_without_raw_html_or_unsafe_url_schemes() {
     let package = TemporaryPackage::new(
         r##"import io from "std.io";
 import markdown from "std.markdown";
@@ -654,6 +911,14 @@ func main() {
 
 #[test]
 fn ordinary_run_renders_vjblog_markdown_with_the_node_html_contract() {
+    crate::isolate_test!(
+        ordinary_run_renders_vjblog_markdown_with_the_node_html_contract,
+        __isolated_body_ordinary_run_renders_vjblog_markdown_with_the_node_html_contract
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_renders_vjblog_markdown_with_the_node_html_contract() {
     let source = r###"import io from "std.io";
 import blogMarkdown from "vjblog/src/services/replacementMarkdown";
 func main() {
@@ -665,10 +930,7 @@ func main() {
     let result = Command::new(env!("CARGO_BIN_EXE_vj"))
         .args(["run"])
         .arg(&workspace_source.0)
-        .env(
-            "VJ_CACHE_DIR",
-            std::env::temp_dir().join("vj-markdown-contract-cache"),
-        )
+        .env("VJ_CACHE_DIR", workspace_source.1.join("cache"))
         .output()
         .unwrap();
     let expected = "<h2 id=\"hllo-world\">HÉllo World!</h2><p>A<br>\nB</p><ul><li><input type=\"checkbox\" disabled> todo</li><li><input type=\"checkbox\" disabled checked> done</li></ul><p><a href=\"https://example.test/?a=1&amp;amp;b=2\" title=\"title\" target=\"_blank\" rel=\"noreferrer\">external</a></p><p><img src=\"https://example.test/a.png\" alt=\"alt\" title=\"image\" loading=\"lazy\" decoding=\"async\" referrerpolicy=\"no-referrer\"></p><p><video controls preload=\"metadata\" src=\"/media/uploads/clip.mp4\" title=\"clip\"></video></p>\n";
@@ -684,6 +946,11 @@ func main() {
 
 #[test]
 fn ordinary_run_uses_validated_ed25519_capabilities_and_secure_crypto_primitives() {
+    crate::isolate_test!(ordinary_run_uses_validated_ed25519_capabilities_and_secure_crypto_primitives, __isolated_body_ordinary_run_uses_validated_ed25519_capabilities_and_secure_crypto_primitives);
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_uses_validated_ed25519_capabilities_and_secure_crypto_primitives() {
     let package = TemporaryPackage::new(
         r#"import crypto from "std.crypto";
 import io from "std.io";
@@ -725,6 +992,14 @@ func main() -> int {
 
 #[test]
 fn ordinary_run_verifies_bcrypt_on_the_bounded_async_host_pool() {
+    crate::isolate_test!(
+        ordinary_run_verifies_bcrypt_on_the_bounded_async_host_pool,
+        __isolated_body_ordinary_run_verifies_bcrypt_on_the_bounded_async_host_pool
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_verifies_bcrypt_on_the_bounded_async_host_pool() {
     let hash = bcrypt::hash("secret password", 4).unwrap();
     let high_cost_hash = hash.replacen("$04$", "$17$", 1);
     let source = format!(
@@ -758,6 +1033,14 @@ async func main() -> int {{
 
 #[test]
 fn ordinary_run_rejects_mismatched_ed25519_seed_and_public_key() {
+    crate::isolate_test!(
+        ordinary_run_rejects_mismatched_ed25519_seed_and_public_key,
+        __isolated_body_ordinary_run_rejects_mismatched_ed25519_seed_and_public_key
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_mismatched_ed25519_seed_and_public_key() {
     let package = TemporaryPackage::new(
         r#"import crypto from "std.crypto";
 
@@ -779,6 +1062,14 @@ func main() {
 
 #[test]
 fn ordinary_run_rejects_unregistered_crypto_key_capabilities() {
+    crate::isolate_test!(
+        ordinary_run_rejects_unregistered_crypto_key_capabilities,
+        __isolated_body_ordinary_run_rejects_unregistered_crypto_key_capabilities
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_unregistered_crypto_key_capabilities() {
     let package = TemporaryPackage::new(
         r#"import crypto from "std.crypto";
 import { SigningKey } from "std.crypto";
@@ -799,6 +1090,14 @@ func main() {
 
 #[test]
 fn ordinary_run_uses_explicit_utf8_byte_and_scalar_string_operations() {
+    crate::isolate_test!(
+        ordinary_run_uses_explicit_utf8_byte_and_scalar_string_operations,
+        __isolated_body_ordinary_run_uses_explicit_utf8_byte_and_scalar_string_operations
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_uses_explicit_utf8_byte_and_scalar_string_operations() {
     let package = TemporaryPackage::new(
         "import io from \"std.io\"; import string from \"std.string\"; func main() -> int { let value = \"aé🙂b\"; if string.byteLen(value) != 8 || string.scalarLen(value) != 4 || string.indexOf(value, \"🙂\") != 2 || string.substring(value, 1, 3) != \"é🙂\" { return 1; } io.print(string.substring(value, 1, 3)); return 0; }",
     );
@@ -812,6 +1111,14 @@ fn ordinary_run_uses_explicit_utf8_byte_and_scalar_string_operations() {
 
 #[test]
 fn ordinary_run_parses_url_query_pairs_with_node_search_params_semantics() {
+    crate::isolate_test!(
+        ordinary_run_parses_url_query_pairs_with_node_search_params_semantics,
+        __isolated_body_ordinary_run_parses_url_query_pairs_with_node_search_params_semantics
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_parses_url_query_pairs_with_node_search_params_semantics() {
     let package = TemporaryPackage::new(
         r#"import io from "std.io"; import url from "std.url"; import strings from "std.string";
 func main() {
@@ -844,6 +1151,14 @@ func main() {
 
 #[test]
 fn ordinary_run_preserves_string_search_replacement_and_split_semantics() {
+    crate::isolate_test!(
+        ordinary_run_preserves_string_search_replacement_and_split_semantics,
+        __isolated_body_ordinary_run_preserves_string_search_replacement_and_split_semantics
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_preserves_string_search_replacement_and_split_semantics() {
     let package = TemporaryPackage::new(
         "import io from \"std.io\"; import string from \"std.string\"; func main() -> int { let value = string.trim(\"  Straße  \" ); if string.toUpper(value) != \"STRASSE\" || !string.contains(value, \"aße\") || !string.startsWith(value, \"Stra\") || !string.endsWith(value, \"ße\") || string.replace(value, \"ß\", \"ss\") != \"Strasse\" { return 1; } mut joined = \"\"; for part in string.split(\"a,,b\", \",\") { joined = joined + \"[\" + part + \"]\"; } if joined != \"[a][][b]\" { return 2; } io.print(joined); return 0; }",
     );
@@ -857,6 +1172,14 @@ fn ordinary_run_preserves_string_search_replacement_and_split_semantics() {
 
 #[test]
 fn ordinary_run_uses_owned_environment_snapshot_and_preserves_missing_values() {
+    crate::isolate_test!(
+        ordinary_run_uses_owned_environment_snapshot_and_preserves_missing_values,
+        __isolated_body_ordinary_run_uses_owned_environment_snapshot_and_preserves_missing_values
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_uses_owned_environment_snapshot_and_preserves_missing_values() {
     let package = TemporaryPackage::new(
         r#"import io from "std.io"
 import env from "std.env"
@@ -898,6 +1221,14 @@ func main() -> int {
 
 #[test]
 fn ordinary_run_rejects_invalid_environment_names() {
+    crate::isolate_test!(
+        ordinary_run_rejects_invalid_environment_names,
+        __isolated_body_ordinary_run_rejects_invalid_environment_names
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_invalid_environment_names() {
     let package = TemporaryPackage::new(
         r#"import { get } from "std.env"
 func main() {
@@ -913,6 +1244,14 @@ func main() {
 
 #[test]
 fn ordinary_run_rejects_string_scalar_ranges_outside_the_value() {
+    crate::isolate_test!(
+        ordinary_run_rejects_string_scalar_ranges_outside_the_value,
+        __isolated_body_ordinary_run_rejects_string_scalar_ranges_outside_the_value
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_string_scalar_ranges_outside_the_value() {
     let package = TemporaryPackage::new(
         "import string from \"std.string\"; func main() -> int { let value = string.substring(\"é\", 0, 2); return 0; }",
     );
@@ -927,6 +1266,14 @@ fn ordinary_run_rejects_string_scalar_ranges_outside_the_value() {
 
 #[test]
 fn ordinary_run_appends_to_mutable_arrays_with_copy_on_write_value_semantics() {
+    crate::isolate_test!(
+        ordinary_run_appends_to_mutable_arrays_with_copy_on_write_value_semantics,
+        __isolated_body_ordinary_run_appends_to_mutable_arrays_with_copy_on_write_value_semantics
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_appends_to_mutable_arrays_with_copy_on_write_value_semantics() {
     let package = TemporaryPackage::new(
         "func main() -> int { mut values: [int] = []; values.append(1); let snapshot = values; values.append(2); if values.length != 2 || snapshot.length != 1 { return 1; } return values[1] + snapshot[0]; }",
     );
@@ -949,6 +1296,14 @@ fn ordinary_run_appends_to_mutable_arrays_with_copy_on_write_value_semantics() {
 
 #[test]
 fn ordinary_run_updates_array_elements_with_copy_on_write_value_semantics() {
+    crate::isolate_test!(
+        ordinary_run_updates_array_elements_with_copy_on_write_value_semantics,
+        __isolated_body_ordinary_run_updates_array_elements_with_copy_on_write_value_semantics
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_updates_array_elements_with_copy_on_write_value_semantics() {
     let package = TemporaryPackage::new(
         "func main() -> int { mut values = [1, 2]; let snapshot = values; values[1] = 9; if values[1] != 9 || snapshot[1] != 2 { return 1; } return values[1] + snapshot[1]; }",
     );
@@ -970,6 +1325,14 @@ fn ordinary_run_updates_array_elements_with_copy_on_write_value_semantics() {
 
 #[test]
 fn ordinary_run_updates_arrays_through_a_shared_mutable_closure_cell() {
+    crate::isolate_test!(
+        ordinary_run_updates_arrays_through_a_shared_mutable_closure_cell,
+        __isolated_body_ordinary_run_updates_arrays_through_a_shared_mutable_closure_cell
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_updates_arrays_through_a_shared_mutable_closure_cell() {
     let package = TemporaryPackage::new(
         "func main() -> int { mut values = [4]; let snapshot = values; let setValue: func(int) -> int = (value: int) => { values[0] = value; return values[0]; }; let assigned = setValue(7); return assigned + snapshot[0]; }",
     );
@@ -983,6 +1346,14 @@ fn ordinary_run_updates_arrays_through_a_shared_mutable_closure_cell() {
 
 #[test]
 fn ordinary_run_rejects_array_element_assignment_to_an_immutable_binding() {
+    crate::isolate_test!(
+        ordinary_run_rejects_array_element_assignment_to_an_immutable_binding,
+        __isolated_body_ordinary_run_rejects_array_element_assignment_to_an_immutable_binding
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_array_element_assignment_to_an_immutable_binding() {
     let package = TemporaryPackage::new(
         "import io from \"std.io\"; func main() -> int { let values = [1]; values[0] = 2; io.print(\"should not print\"); return 0; }",
     );
@@ -999,6 +1370,14 @@ fn ordinary_run_rejects_array_element_assignment_to_an_immutable_binding() {
 
 #[test]
 fn ordinary_run_rejects_array_element_assignment_with_a_mismatched_type() {
+    crate::isolate_test!(
+        ordinary_run_rejects_array_element_assignment_with_a_mismatched_type,
+        __isolated_body_ordinary_run_rejects_array_element_assignment_with_a_mismatched_type
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_array_element_assignment_with_a_mismatched_type() {
     let package = TemporaryPackage::new(
         "func main() -> int { mut values = [1]; values[0] = \"wrong type\"; return 0; }",
     );
@@ -1014,6 +1393,14 @@ fn ordinary_run_rejects_array_element_assignment_with_a_mismatched_type() {
 
 #[test]
 fn ordinary_run_reports_out_of_bounds_array_element_assignment() {
+    crate::isolate_test!(
+        ordinary_run_reports_out_of_bounds_array_element_assignment,
+        __isolated_body_ordinary_run_reports_out_of_bounds_array_element_assignment
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_reports_out_of_bounds_array_element_assignment() {
     let package =
         TemporaryPackage::new("func main() -> int { mut values = [1]; values[1] = 2; return 0; }");
 
@@ -1025,6 +1412,14 @@ fn ordinary_run_reports_out_of_bounds_array_element_assignment() {
 
 #[test]
 fn ordinary_run_rejects_array_append_with_a_mismatched_element_type() {
+    crate::isolate_test!(
+        ordinary_run_rejects_array_append_with_a_mismatched_element_type,
+        __isolated_body_ordinary_run_rejects_array_append_with_a_mismatched_element_type
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_array_append_with_a_mismatched_element_type() {
     let package = TemporaryPackage::new(
         "func main() -> int { mut values: [int] = []; values.append(\"wrong type\"); return 0; }",
     );
@@ -1040,6 +1435,14 @@ fn ordinary_run_rejects_array_append_with_a_mismatched_element_type() {
 
 #[test]
 fn ordinary_run_rejects_array_append_to_an_immutable_binding_before_execution() {
+    crate::isolate_test!(
+        ordinary_run_rejects_array_append_to_an_immutable_binding_before_execution,
+        __isolated_body_ordinary_run_rejects_array_append_to_an_immutable_binding_before_execution
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_array_append_to_an_immutable_binding_before_execution() {
     let package = TemporaryPackage::new(
         "import io from \"std.io\"; func main() -> int { let values = [1]; values.append(2); io.print(\"should not print\"); return 0; }",
     );
@@ -1056,6 +1459,14 @@ fn ordinary_run_rejects_array_append_to_an_immutable_binding_before_execution() 
 
 #[test]
 fn ordinary_run_appends_through_a_shared_mutable_closure_cell() {
+    crate::isolate_test!(
+        ordinary_run_appends_through_a_shared_mutable_closure_cell,
+        __isolated_body_ordinary_run_appends_through_a_shared_mutable_closure_cell
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_appends_through_a_shared_mutable_closure_cell() {
     let package = TemporaryPackage::new(
         "func main() -> int { mut values = [4]; let appendValue: func(int) -> void = (value: int) => { values.append(value); }; appendValue(5); return values[1]; }",
     );
@@ -1069,6 +1480,14 @@ fn ordinary_run_appends_through_a_shared_mutable_closure_cell() {
 
 #[test]
 fn ordinary_run_array_iteration_keeps_its_snapshot_while_the_binding_changes() {
+    crate::isolate_test!(
+        ordinary_run_array_iteration_keeps_its_snapshot_while_the_binding_changes,
+        __isolated_body_ordinary_run_array_iteration_keeps_its_snapshot_while_the_binding_changes
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_array_iteration_keeps_its_snapshot_while_the_binding_changes() {
     let package = TemporaryPackage::new(
         "func main() -> int { mut values = [1]; mut total = 0; for item in values { total = total + item; values.append(item + 1); } if values.length != 2 { return 1; } return total + values[1]; }",
     );
@@ -1082,6 +1501,14 @@ fn ordinary_run_array_iteration_keeps_its_snapshot_while_the_binding_changes() {
 
 #[test]
 fn ordinary_run_completes_an_async_entry_on_cold_and_cached_paths() {
+    crate::isolate_test!(
+        ordinary_run_completes_an_async_entry_on_cold_and_cached_paths,
+        __isolated_body_ordinary_run_completes_an_async_entry_on_cold_and_cached_paths
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_completes_an_async_entry_on_cold_and_cached_paths() {
     let package = TemporaryPackage::new(
         "async func value() -> int { return 42; } async func main() -> int { return await value(); }",
     );
@@ -1107,6 +1534,14 @@ fn ordinary_run_completes_an_async_entry_on_cold_and_cached_paths() {
 
 #[test]
 fn ordinary_run_closes_a_settled_task_through_the_standard_library() {
+    crate::isolate_test!(
+        ordinary_run_closes_a_settled_task_through_the_standard_library,
+        __isolated_body_ordinary_run_closes_a_settled_task_through_the_standard_library
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_closes_a_settled_task_through_the_standard_library() {
     let package = TemporaryPackage::new(
         r#"import task from "std.task";
 async func value() -> int { return 42; }
@@ -1133,6 +1568,14 @@ async func main() -> int {
 
 #[test]
 fn ordinary_run_executes_generic_struct_values_on_cold_and_cached_paths() {
+    crate::isolate_test!(
+        ordinary_run_executes_generic_struct_values_on_cold_and_cached_paths,
+        __isolated_body_ordinary_run_executes_generic_struct_values_on_cold_and_cached_paths
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_executes_generic_struct_values_on_cold_and_cached_paths() {
     let package = TemporaryPackage::new(
         "struct Box<T> { value: T } func main() -> int { let boxed: Box<int> = Box { value: 42 }; return boxed.value; }",
     );
@@ -1158,6 +1601,11 @@ fn ordinary_run_executes_generic_struct_values_on_cold_and_cached_paths() {
 
 #[test]
 fn ordinary_run_uses_validated_cfg_artifact_and_invalidates_it_on_source_change() {
+    crate::isolate_test!(ordinary_run_uses_validated_cfg_artifact_and_invalidates_it_on_source_change, __isolated_body_ordinary_run_uses_validated_cfg_artifact_and_invalidates_it_on_source_change);
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_uses_validated_cfg_artifact_and_invalidates_it_on_source_change() {
     let package =
         TemporaryPackage::new("import io from \"std.io\"; func main() { io.print(\"ready\"); }");
     let cache = package.0.join("cache");
@@ -1206,6 +1654,14 @@ fn ordinary_run_uses_validated_cfg_artifact_and_invalidates_it_on_source_change(
 
 #[test]
 fn cached_cfg_recreates_process_local_enum_globals_and_closures() {
+    crate::isolate_test!(
+        cached_cfg_recreates_process_local_enum_globals_and_closures,
+        __isolated_body_cached_cfg_recreates_process_local_enum_globals_and_closures
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_cached_cfg_recreates_process_local_enum_globals_and_closures() {
     let package = TemporaryPackage::new(
         r#"
 let seed: int = 40;
@@ -1254,6 +1710,14 @@ func main() -> int {
 
 #[test]
 fn concurrent_first_runs_never_observe_a_partial_artifact() {
+    crate::isolate_test!(
+        concurrent_first_runs_never_observe_a_partial_artifact,
+        __isolated_body_concurrent_first_runs_never_observe_a_partial_artifact
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_concurrent_first_runs_never_observe_a_partial_artifact() {
     let package =
         TemporaryPackage::new("import io from \"std.io\"; func main() { io.print(\"parallel\"); }");
     let cache = package.0.join("cache");
@@ -1291,6 +1755,14 @@ fn concurrent_first_runs_never_observe_a_partial_artifact() {
 
 #[test]
 fn ordinary_run_rejects_an_invalid_uncalled_function_before_output() {
+    crate::isolate_test!(
+        ordinary_run_rejects_an_invalid_uncalled_function_before_output,
+        __isolated_body_ordinary_run_rejects_an_invalid_uncalled_function_before_output
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_an_invalid_uncalled_function_before_output() {
     let package = TemporaryPackage::new(
         "import io from \"std.io\"; func main() { io.print(\"should not run\"); } func unused() -> int { return true; }",
     );
@@ -1302,6 +1774,14 @@ fn ordinary_run_rejects_an_invalid_uncalled_function_before_output() {
 
 #[test]
 fn ordinary_run_round_trips_nested_json_without_reordering_object_keys() {
+    crate::isolate_test!(
+        ordinary_run_round_trips_nested_json_without_reordering_object_keys,
+        __isolated_body_ordinary_run_round_trips_nested_json_without_reordering_object_keys
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_round_trips_nested_json_without_reordering_object_keys() {
     let package = TemporaryPackage::new(
         "import io from \"std.io\"; import json from \"std.json\"; func main() { let source: string = \"{\\\"z\\\":1,\\\"a\\\":[true,null]}\"; if (json.isValid(source)) { io.print(json.stringify(json.parse(source))); } }",
     );
@@ -1337,6 +1817,15 @@ func main() -> int {
 #[test]
 #[cfg(feature = "solution-specialized-interpreter")]
 fn ordinary_run_uses_binary_byte_operations_and_filesystem_write() {
+    crate::isolate_test!(
+        ordinary_run_uses_binary_byte_operations_and_filesystem_write,
+        __isolated_body_ordinary_run_uses_binary_byte_operations_and_filesystem_write
+    );
+}
+
+#[cfg(feature = "solution-specialized-interpreter")]
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_uses_binary_byte_operations_and_filesystem_write() {
     let package = TemporaryPackage::new(BINARY_FILESYSTEM_PROGRAM);
     fs::create_dir_all(package.0.join("real/deep")).unwrap();
     fs::write(package.0.join("real/marker"), b"target").unwrap();
@@ -1356,6 +1845,15 @@ fn ordinary_run_uses_binary_byte_operations_and_filesystem_write() {
 #[test]
 #[cfg(feature = "solution-native-baseline")]
 fn native_baseline_runs_binary_filesystem_workload() {
+    crate::isolate_test!(
+        native_baseline_runs_binary_filesystem_workload,
+        __isolated_body_native_baseline_runs_binary_filesystem_workload
+    );
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(dead_code)]
+fn __isolated_body_native_baseline_runs_binary_filesystem_workload() {
     let package = TemporaryPackage::new(BINARY_FILESYSTEM_PROGRAM);
     fs::create_dir_all(package.0.join("real/deep")).unwrap();
     fs::write(package.0.join("real/marker"), b"target").unwrap();
@@ -1375,6 +1873,15 @@ fn native_baseline_runs_binary_filesystem_workload() {
 #[test]
 #[cfg(feature = "solution-native-baseline")]
 fn native_baseline_resumes_optional_int_task_result() {
+    crate::isolate_test!(
+        native_baseline_resumes_optional_int_task_result,
+        __isolated_body_native_baseline_resumes_optional_int_task_result
+    );
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(dead_code)]
+fn __isolated_body_native_baseline_resumes_optional_int_task_result() {
     let package = TemporaryPackage::new(
         r#"
 import bytes from "std.bytes"
@@ -1403,6 +1910,15 @@ async func main() -> int {
 #[test]
 #[cfg(feature = "solution-native-baseline")]
 fn native_baseline_coalesces_optional_int_results() {
+    crate::isolate_test!(
+        native_baseline_coalesces_optional_int_results,
+        __isolated_body_native_baseline_coalesces_optional_int_results
+    );
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(dead_code)]
+fn __isolated_body_native_baseline_coalesces_optional_int_results() {
     let package = TemporaryPackage::new(
         r#"
 import bytes from "std.bytes"
@@ -1437,6 +1953,15 @@ func main() -> int {
 #[test]
 #[cfg(feature = "solution-specialized-interpreter")]
 fn interpreter_coalesces_optional_int_results_lazily() {
+    crate::isolate_test!(
+        interpreter_coalesces_optional_int_results_lazily,
+        __isolated_body_interpreter_coalesces_optional_int_results_lazily
+    );
+}
+
+#[cfg(feature = "solution-specialized-interpreter")]
+#[allow(dead_code)]
+fn __isolated_body_interpreter_coalesces_optional_int_results_lazily() {
     let package = TemporaryPackage::new(
         r#"
 import bytes from "std.bytes"
@@ -1471,6 +1996,15 @@ func main() -> int {
 #[test]
 #[cfg(unix)]
 fn ordinary_run_uses_isolated_async_filesystem_scope_resources() {
+    crate::isolate_test!(
+        ordinary_run_uses_isolated_async_filesystem_scope_resources,
+        __isolated_body_ordinary_run_uses_isolated_async_filesystem_scope_resources
+    );
+}
+
+#[cfg(unix)]
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_uses_isolated_async_filesystem_scope_resources() {
     let package = TemporaryPackage::new(
         r#"
 import bytes from "std.bytes"
@@ -1516,6 +2050,15 @@ async func main() -> int {
 #[test]
 #[cfg(feature = "solution-native-baseline")]
 fn native_baseline_rejects_stored_server_task_before_filesystem_effects() {
+    crate::isolate_test!(
+        native_baseline_rejects_stored_server_task_before_filesystem_effects,
+        __isolated_body_native_baseline_rejects_stored_server_task_before_filesystem_effects
+    );
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(dead_code)]
+fn __isolated_body_native_baseline_rejects_stored_server_task_before_filesystem_effects() {
     let package = TemporaryPackage::new("");
     let effect_path = package.0.join("route-pre-effect-marker");
     let source = format!(
@@ -1564,6 +2107,14 @@ func main() -> int {{
 
 #[test]
 fn ordinary_run_serves_one_dynamic_http_request_through_vj_router() {
+    crate::isolate_test!(
+        ordinary_run_serves_one_dynamic_http_request_through_vj_router,
+        __isolated_body_ordinary_run_serves_one_dynamic_http_request_through_vj_router
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_serves_one_dynamic_http_request_through_vj_router() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -1647,7 +2198,118 @@ async func main() {{
 }
 
 #[test]
+fn ordinary_run_rejects_request_target_fragment_before_route_effects() {
+    crate::isolate_test!(
+        ordinary_run_rejects_request_target_fragment_before_route_effects,
+        __isolated_body_ordinary_run_rejects_request_target_fragment_before_route_effects
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_request_target_fragment_before_route_effects() {
+    let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+    let package = TemporaryPackage::new("");
+    let effect_path = package.0.join("fragment-callback-effect");
+    let source = format!(
+        r#"
+import bytes from "std.bytes"
+import fs from "std.fs"
+import {{ Request, Response, ServerConfig }} from "std.http"
+import {{ PathParameter, Route }} from "std.httpRouter"
+import httpRouter from "std.httpRouter"
+
+async func routeHandler(_request: Request, _parameters: [PathParameter]) -> Response {{
+    fs.writeBytes("{}", bytes.fromString("called"))
+    return Response {{
+        filePath: "",
+        removeFileAfterOpen: false,
+        status: 200,
+        headers: [],
+        body: "called",
+    }}
+}}
+
+async func main() {{
+    let routes: [Route] = [Route {{
+        method: "GET",
+        pattern: "/users/:id",
+        handler: routeHandler,
+    }}]
+    await httpRouter.serve(
+        ServerConfig {{ host: "127.0.0.1", port: {}, maxRequestBodyBytes: 1024 }},
+        routes,
+    )
+}}
+"#,
+        effect_path.display(),
+        port
+    );
+    fs::write(package.entry(), source).unwrap();
+    let cache = package.0.join("cache");
+    let mut child = KillOnDrop(Some(
+        Command::new(env!("CARGO_BIN_EXE_vj"))
+            .args(["run"])
+            .arg(package.entry())
+            .env("VJ_CACHE_DIR", cache)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let response = loop {
+        if let Some(status) = child.0.as_mut().unwrap().try_wait().unwrap() {
+            let output = child.0.take().unwrap().wait_with_output().unwrap();
+            panic!(
+                "VJ HTTP server exited before accepting a request ({status}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(stream) => break send_http_request(stream, b"GET /users/4#fragment"),
+            Err(error) if Instant::now() < deadline => {
+                let _ = error;
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => {
+                let mut process = child.0.take().unwrap();
+                process.kill().unwrap();
+                let output = process.wait_with_output().unwrap();
+                panic!(
+                    "VJ HTTP listener did not become ready: {error}; server stderr: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+        }
+    };
+
+    let mut process = child.0.take().unwrap();
+    process.kill().unwrap();
+    let output = process.wait_with_output().unwrap();
+    assert!(
+        response.starts_with("HTTP/1.1 400 Bad Request\r\n"),
+        "fragment-bearing request target was not rejected: {response:?}; server stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !effect_path.exists(),
+        "route callback effects ran for a fragment-bearing request target"
+    );
+}
+
+#[test]
 fn ordinary_run_serves_an_http_request_through_the_vj_handler() {
+    crate::isolate_test!(
+        ordinary_run_serves_an_http_request_through_the_vj_handler,
+        __isolated_body_ordinary_run_serves_an_http_request_through_the_vj_handler
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_serves_an_http_request_through_the_vj_handler() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -1831,6 +2493,14 @@ async func main() {{
 
 #[test]
 fn ordinary_run_delivers_bounded_binary_multipart_fields_to_vj() {
+    crate::isolate_test!(
+        ordinary_run_delivers_bounded_binary_multipart_fields_to_vj,
+        __isolated_body_ordinary_run_delivers_bounded_binary_multipart_fields_to_vj
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_delivers_bounded_binary_multipart_fields_to_vj() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -1945,6 +2615,14 @@ async func main() {{
 
 #[test]
 fn ordinary_run_composes_http_middleware_around_routes_and_not_found() {
+    crate::isolate_test!(
+        ordinary_run_composes_http_middleware_around_routes_and_not_found,
+        __isolated_body_ordinary_run_composes_http_middleware_around_routes_and_not_found
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_composes_http_middleware_around_routes_and_not_found() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -2038,6 +2716,14 @@ async func main() {{
 
 #[test]
 fn ordinary_run_completes_http_handler_after_async_sqlite_query() {
+    crate::isolate_test!(
+        ordinary_run_completes_http_handler_after_async_sqlite_query,
+        __isolated_body_ordinary_run_completes_http_handler_after_async_sqlite_query
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_completes_http_handler_after_async_sqlite_query() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -2121,6 +2807,14 @@ async func main() {{
 
 #[test]
 fn ordinary_run_serves_vjblog_public_taxonomy_routes_with_node_equivalent_json() {
+    crate::isolate_test!(
+        ordinary_run_serves_vjblog_public_taxonomy_routes_with_node_equivalent_json,
+        __isolated_body_ordinary_run_serves_vjblog_public_taxonomy_routes_with_node_equivalent_json
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_serves_vjblog_public_taxonomy_routes_with_node_equivalent_json() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -2216,6 +2910,14 @@ async func main() {{
 
 #[test]
 fn ordinary_run_serves_vjblog_login_with_node_equivalent_contract_and_token() {
+    crate::isolate_test!(
+        ordinary_run_serves_vjblog_login_with_node_equivalent_contract_and_token,
+        __isolated_body_ordinary_run_serves_vjblog_login_with_node_equivalent_contract_and_token
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_serves_vjblog_login_with_node_equivalent_contract_and_token() {
     use base64::Engine as _;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
@@ -2579,6 +3281,14 @@ async func main() {{
 
 #[test]
 fn ordinary_run_composes_vjblog_public_and_auth_routes_under_one_router() {
+    crate::isolate_test!(
+        ordinary_run_composes_vjblog_public_and_auth_routes_under_one_router,
+        __isolated_body_ordinary_run_composes_vjblog_public_and_auth_routes_under_one_router
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_composes_vjblog_public_and_auth_routes_under_one_router() {
     let password_hash = bcrypt::hash("correct-horse", 4).unwrap();
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
@@ -3459,6 +4169,14 @@ async func main() -> int {{
 
 #[test]
 fn ordinary_run_starts_the_vjblog_product_entry_through_the_replacement_router() {
+    crate::isolate_test!(
+        ordinary_run_starts_the_vjblog_product_entry_through_the_replacement_router,
+        __isolated_body_ordinary_run_starts_the_vjblog_product_entry_through_the_replacement_router
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_starts_the_vjblog_product_entry_through_the_replacement_router() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -3624,6 +4342,14 @@ fn ordinary_run_starts_the_vjblog_product_entry_through_the_replacement_router()
 
 #[test]
 fn ordinary_run_serves_vjblog_public_archive_routes_with_node_equivalent_json() {
+    crate::isolate_test!(
+        ordinary_run_serves_vjblog_public_archive_routes_with_node_equivalent_json,
+        __isolated_body_ordinary_run_serves_vjblog_public_archive_routes_with_node_equivalent_json
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_serves_vjblog_public_archive_routes_with_node_equivalent_json() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -3739,6 +4465,15 @@ async func main() {{
 #[cfg(feature = "solution-specialized-interpreter")]
 #[test]
 fn ordinary_run_serves_vjblog_public_feed_with_node_equivalent_json() {
+    crate::isolate_test!(
+        ordinary_run_serves_vjblog_public_feed_with_node_equivalent_json,
+        __isolated_body_ordinary_run_serves_vjblog_public_feed_with_node_equivalent_json
+    );
+}
+
+#[cfg(feature = "solution-specialized-interpreter")]
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_serves_vjblog_public_feed_with_node_equivalent_json() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -3824,6 +4559,15 @@ async func main() {{
 #[cfg(feature = "solution-native-baseline")]
 #[test]
 fn native_backend_serves_vjblog_public_feed_with_node_equivalent_json() {
+    crate::isolate_test!(
+        native_backend_serves_vjblog_public_feed_with_node_equivalent_json,
+        __isolated_body_native_backend_serves_vjblog_public_feed_with_node_equivalent_json
+    );
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(dead_code)]
+fn __isolated_body_native_backend_serves_vjblog_public_feed_with_node_equivalent_json() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -3909,6 +4653,15 @@ async func main() {{
 #[cfg(feature = "solution-native-baseline")]
 #[test]
 fn native_backend_serves_vjblog_public_feed_metadata_with_nullable_sql_rows() {
+    crate::isolate_test!(
+        native_backend_serves_vjblog_public_feed_metadata_with_nullable_sql_rows,
+        __isolated_body_native_backend_serves_vjblog_public_feed_metadata_with_nullable_sql_rows
+    );
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[allow(dead_code)]
+fn __isolated_body_native_backend_serves_vjblog_public_feed_metadata_with_nullable_sql_rows() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -3997,6 +4750,14 @@ async func main() {{
 
 #[test]
 fn ordinary_run_serves_vjblog_public_post_list_with_node_equivalent_pagination() {
+    crate::isolate_test!(
+        ordinary_run_serves_vjblog_public_post_list_with_node_equivalent_pagination,
+        __isolated_body_ordinary_run_serves_vjblog_public_post_list_with_node_equivalent_pagination
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_serves_vjblog_public_post_list_with_node_equivalent_pagination() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -4091,6 +4852,14 @@ async func main() {{
 
 #[test]
 fn ordinary_run_serves_vjblog_public_post_and_page_details() {
+    crate::isolate_test!(
+        ordinary_run_serves_vjblog_public_post_and_page_details,
+        __isolated_body_ordinary_run_serves_vjblog_public_post_and_page_details
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_serves_vjblog_public_post_and_page_details() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -4186,6 +4955,14 @@ async func main() {{
 
 #[test]
 fn ordinary_run_serves_vjblog_public_search_with_node_equivalent_filtering() {
+    crate::isolate_test!(
+        ordinary_run_serves_vjblog_public_search_with_node_equivalent_filtering,
+        __isolated_body_ordinary_run_serves_vjblog_public_search_with_node_equivalent_filtering
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_serves_vjblog_public_search_with_node_equivalent_filtering() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -4269,6 +5046,12 @@ async func main() {{
 
 #[test]
 fn ordinary_run_serves_vjblog_health_with_node_equivalent_schema_and_directory_state() {
+    crate::isolate_test!(ordinary_run_serves_vjblog_health_with_node_equivalent_schema_and_directory_state, __isolated_body_ordinary_run_serves_vjblog_health_with_node_equivalent_schema_and_directory_state);
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_serves_vjblog_health_with_node_equivalent_schema_and_directory_state()
+ {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
@@ -4365,6 +5148,14 @@ async func main() {{
 
 #[test]
 fn ordinary_run_uses_shared_host_runtime_for_sqlite_queries() {
+    crate::isolate_test!(
+        ordinary_run_uses_shared_host_runtime_for_sqlite_queries,
+        __isolated_body_ordinary_run_uses_shared_host_runtime_for_sqlite_queries
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_uses_shared_host_runtime_for_sqlite_queries() {
     let package = TemporaryPackage::new("");
     let database = package.0.join("test.sqlite");
     let package_source = r#"
@@ -4415,6 +5206,18 @@ async func main() -> int {
 ))]
 #[test]
 fn executes_atomic_database_batches() {
+    crate::isolate_test!(
+        executes_atomic_database_batches,
+        __isolated_body_executes_atomic_database_batches
+    );
+}
+
+#[cfg(any(
+    feature = "solution-specialized-interpreter",
+    feature = "solution-native-baseline"
+))]
+#[allow(dead_code)]
+fn __isolated_body_executes_atomic_database_batches() {
     let package = TemporaryPackage::new("");
     let database = package.0.join("sync-and-batch.sqlite");
     let source = format!(
@@ -4479,6 +5282,15 @@ async func main() -> int {{
 #[cfg(feature = "solution-specialized-interpreter")]
 #[test]
 fn specialized_interpreter_runs_sync_database_reads() {
+    crate::isolate_test!(
+        specialized_interpreter_runs_sync_database_reads,
+        __isolated_body_specialized_interpreter_runs_sync_database_reads
+    );
+}
+
+#[cfg(feature = "solution-specialized-interpreter")]
+#[allow(dead_code)]
+fn __isolated_body_specialized_interpreter_runs_sync_database_reads() {
     let package = TemporaryPackage::new("");
     let database = package.0.join("sync-read.sqlite");
     let source = format!(
@@ -4521,6 +5333,15 @@ async func main() -> int {{
 #[cfg(feature = "solution-specialized-interpreter")]
 #[test]
 fn specialized_interpreter_rejects_row_producing_transaction_execute() {
+    crate::isolate_test!(
+        specialized_interpreter_rejects_row_producing_transaction_execute,
+        __isolated_body_specialized_interpreter_rejects_row_producing_transaction_execute
+    );
+}
+
+#[cfg(feature = "solution-specialized-interpreter")]
+#[allow(dead_code)]
+fn __isolated_body_specialized_interpreter_rejects_row_producing_transaction_execute() {
     let package = TemporaryPackage::new("");
     let database = package.0.join("transaction-execute-returning.sqlite");
     let source = format!(
@@ -4567,6 +5388,14 @@ async func main() -> int {{
 
 #[test]
 fn ordinary_run_rejects_writes_from_sync_database_query() {
+    crate::isolate_test!(
+        ordinary_run_rejects_writes_from_sync_database_query,
+        __isolated_body_ordinary_run_rejects_writes_from_sync_database_query
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_writes_from_sync_database_query() {
     let package = TemporaryPackage::new("");
     let database = package.0.join("sync-read-only.sqlite");
     let source = format!(
@@ -4595,6 +5424,14 @@ async func main() {{
 
 #[test]
 fn ordinary_run_rejects_connection_configuration_sql() {
+    crate::isolate_test!(
+        ordinary_run_rejects_connection_configuration_sql,
+        __isolated_body_ordinary_run_rejects_connection_configuration_sql
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_connection_configuration_sql() {
     let package = TemporaryPackage::new("");
     let database = package.0.join("database-authorizer.sqlite");
     let source = format!(
@@ -4622,6 +5459,14 @@ async func main() {{
 
 #[test]
 fn ordinary_run_rejects_row_producing_sql_before_execute_effect() {
+    crate::isolate_test!(
+        ordinary_run_rejects_row_producing_sql_before_execute_effect,
+        __isolated_body_ordinary_run_rejects_row_producing_sql_before_execute_effect
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_row_producing_sql_before_execute_effect() {
     let package = TemporaryPackage::new("");
     let database = package.0.join("execute-returning.sqlite");
     let source = format!(
@@ -4668,6 +5513,14 @@ async func main() {{
 
 #[test]
 fn ordinary_run_supports_the_complete_standard_string_host_surface() {
+    crate::isolate_test!(
+        ordinary_run_supports_the_complete_standard_string_host_surface,
+        __isolated_body_ordinary_run_supports_the_complete_standard_string_host_surface
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_supports_the_complete_standard_string_host_surface() {
     let package = TemporaryPackage::new(
         r#"
 import strings from "std.string"
@@ -4700,6 +5553,14 @@ func main() -> int {
 
 #[test]
 fn ordinary_run_pins_database_transactions_and_commits_or_rolls_back() {
+    crate::isolate_test!(
+        ordinary_run_pins_database_transactions_and_commits_or_rolls_back,
+        __isolated_body_ordinary_run_pins_database_transactions_and_commits_or_rolls_back
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_pins_database_transactions_and_commits_or_rolls_back() {
     let package = TemporaryPackage::new("");
     let database = package.0.join("transactions.sqlite");
     let source = format!(
@@ -4756,6 +5617,14 @@ async func main() -> int {{
 
 #[test]
 fn closing_database_rolls_back_open_transactions_before_pool_shutdown() {
+    crate::isolate_test!(
+        closing_database_rolls_back_open_transactions_before_pool_shutdown,
+        __isolated_body_closing_database_rolls_back_open_transactions_before_pool_shutdown
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_closing_database_rolls_back_open_transactions_before_pool_shutdown() {
     let package = TemporaryPackage::new("");
     let database = package.0.join("close-transaction.sqlite");
     let source = format!(
@@ -4803,6 +5672,14 @@ async func main() -> int {{
 
 #[test]
 fn ordinary_run_propagates_sqlite_open_failures() {
+    crate::isolate_test!(
+        ordinary_run_propagates_sqlite_open_failures,
+        __isolated_body_ordinary_run_propagates_sqlite_open_failures
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_propagates_sqlite_open_failures() {
     let package = TemporaryPackage::new("");
     let impossible_path = package.0.join("missing-parent").join("data.sqlite");
     let source = format!(
@@ -4824,6 +5701,14 @@ async func main() {{
 
 #[test]
 fn ordinary_run_database_query_or_null_is_an_explicit_recovery_policy() {
+    crate::isolate_test!(
+        ordinary_run_database_query_or_null_is_an_explicit_recovery_policy,
+        __isolated_body_ordinary_run_database_query_or_null_is_an_explicit_recovery_policy
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_database_query_or_null_is_an_explicit_recovery_policy() {
     let package = TemporaryPackage::new("");
     let database = package.0.join("query-recovery.sqlite");
     let source = format!(
@@ -4863,6 +5748,14 @@ async func main() -> int {{
 
 #[test]
 fn ordinary_run_still_propagates_strict_sqlite_query_failures() {
+    crate::isolate_test!(
+        ordinary_run_still_propagates_strict_sqlite_query_failures,
+        __isolated_body_ordinary_run_still_propagates_strict_sqlite_query_failures
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_still_propagates_strict_sqlite_query_failures() {
     let package = TemporaryPackage::new("");
     let database = package.0.join("strict-query.sqlite");
     let source = format!(
@@ -4908,6 +5801,14 @@ fn send_http_exchange(mut stream: TcpStream, request: &str) -> String {
 
 #[test]
 fn ordinary_run_round_trips_recursive_json_nominals_on_cold_and_cached_paths() {
+    crate::isolate_test!(
+        ordinary_run_round_trips_recursive_json_nominals_on_cold_and_cached_paths,
+        __isolated_body_ordinary_run_round_trips_recursive_json_nominals_on_cold_and_cached_paths
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_round_trips_recursive_json_nominals_on_cold_and_cached_paths() {
     let package = TemporaryPackage::new(
         "import io from \"std.io\"; import json from \"std.json\"; import { JsonValue } from \"std.jsonValue\"; func main() { let value: JsonValue = json.parseValue(\"{\\\"outer\\\":[null,true,{\\\"n\\\":-2.5}]}\"); io.print(json.stringifyValue(value)); }",
     );
@@ -4945,6 +5846,14 @@ fn ordinary_run_round_trips_recursive_json_nominals_on_cold_and_cached_paths() {
 
 #[test]
 fn ordinary_run_rejects_json_numbers_outside_the_vj_integer_range() {
+    crate::isolate_test!(
+        ordinary_run_rejects_json_numbers_outside_the_vj_integer_range,
+        __isolated_body_ordinary_run_rejects_json_numbers_outside_the_vj_integer_range
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_json_numbers_outside_the_vj_integer_range() {
     let package = TemporaryPackage::new(
         "import io from \"std.io\"; import json from \"std.json\"; func main() { io.print(json.stringify(json.parse(\"9223372036854775808\"))); }",
     );
@@ -4956,6 +5865,11 @@ fn ordinary_run_rejects_json_numbers_outside_the_vj_integer_range() {
 
 #[test]
 fn ordinary_run_keeps_first_key_position_and_last_value_for_duplicate_json_keys() {
+    crate::isolate_test!(ordinary_run_keeps_first_key_position_and_last_value_for_duplicate_json_keys, __isolated_body_ordinary_run_keeps_first_key_position_and_last_value_for_duplicate_json_keys);
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_keeps_first_key_position_and_last_value_for_duplicate_json_keys() {
     let package = TemporaryPackage::new(
         "import io from \"std.io\"; import json from \"std.json\"; func main() { io.print(json.stringify(json.parse(\"{\\\"a\\\":1,\\\"b\\\":2,\\\"a\\\":3}\"))); }",
     );
@@ -4967,6 +5881,14 @@ fn ordinary_run_keeps_first_key_position_and_last_value_for_duplicate_json_keys(
 
 #[test]
 fn ordinary_run_rejects_non_json_runtime_values() {
+    crate::isolate_test!(
+        ordinary_run_rejects_non_json_runtime_values,
+        __isolated_body_ordinary_run_rejects_non_json_runtime_values
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_non_json_runtime_values() {
     let package = TemporaryPackage::new(
         "import json from \"std.json\"; func value() -> int { return 1; } func main() { json.stringify(value); }",
     );
@@ -4977,6 +5899,14 @@ fn ordinary_run_rejects_non_json_runtime_values() {
 
 #[test]
 fn ordinary_run_validates_the_entire_json_document() {
+    crate::isolate_test!(
+        ordinary_run_validates_the_entire_json_document,
+        __isolated_body_ordinary_run_validates_the_entire_json_document
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_validates_the_entire_json_document() {
     let package = TemporaryPackage::new(
         "import io from \"std.io\"; import json from \"std.json\"; func main() { if (json.isValid(\"{} {}\")) { io.print(\"trailing input accepted\"); } }",
     );
@@ -4988,6 +5918,14 @@ fn ordinary_run_validates_the_entire_json_document() {
 
 #[test]
 fn ordinary_run_reports_invalid_json_at_the_host_call() {
+    crate::isolate_test!(
+        ordinary_run_reports_invalid_json_at_the_host_call,
+        __isolated_body_ordinary_run_reports_invalid_json_at_the_host_call
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_reports_invalid_json_at_the_host_call() {
     let package =
         TemporaryPackage::new("import json from \"std.json\"; func main() { json.parse(\"{\"); }");
     let result = run_package(&package).output().unwrap();

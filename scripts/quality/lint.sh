@@ -189,6 +189,16 @@ run_quick_check() {
     fi
 }
 
+run_rust_test_isolation_check() {
+    echo -e "${YELLOW}Checking Rust test process isolation...${NC}"
+    python3 "$VJ_ROOT/scripts/quality/check_rust_test_isolation.py"
+}
+
+run_cpp_test_isolation_check() {
+    echo -e "${YELLOW}Checking C++ doctest process isolation...${NC}"
+    python3 "$VJ_ROOT/scripts/quality/check_cpp_doctest_isolation.py"
+}
+
 # Main
 case "${1:-all}" in
     build|zig)
@@ -206,10 +216,18 @@ case "${1:-all}" in
     quick)
         run_quick_check
         ;;
+    test-isolation)
+        run_rust_test_isolation_check
+        run_cpp_test_isolation_check
+        ;;
     all)
         run_zig_check
         echo ""
         run_quick_check
+        echo ""
+        run_rust_test_isolation_check
+        echo ""
+        run_cpp_test_isolation_check
         echo ""
         run_clang_tidy
         echo ""
@@ -218,7 +236,7 @@ case "${1:-all}" in
         run_cppcheck
         ;;
     *)
-        echo "Usage: $0 [build|tidy|tidy-cpp|cppcheck|quick|all]"
+        echo "Usage: $0 [build|tidy|tidy-cpp|cppcheck|quick|test-isolation|all]"
         exit 1
         ;;
 esac
