@@ -7672,9 +7672,10 @@ fn native_unit_enum_variant_is_valid(
     ty: crate::types::TypeId,
     variant: usize,
 ) -> bool {
-    native_unit_enum_declaration(program, ty).is_some_and(|declaration| {
-        program.enum_variant_payload_count(declaration, variant) == Some(0)
-    })
+    native_unit_enum_declaration(program, ty)
+        .and_then(|declaration| native_enum_payload_counts(program, declaration))
+        .and_then(|variants| variants.get(variant))
+        == Some(&0)
 }
 
 #[cfg(feature = "solution-native-baseline")]
@@ -7695,7 +7696,9 @@ fn native_unit_enum_discriminant(
     };
     if *actual != declaration
         || !payload.is_empty()
-        || program.enum_variant_payload_count(declaration, *variant) != Some(0)
+        || native_enum_payload_counts(program, declaration)
+            .and_then(|variants| variants.get(*variant))
+            != Some(&0)
     {
         return Err(native_abi_error(
             "native unit-enum value does not match its checked type",
@@ -13360,31 +13363,19 @@ fn native_unit_enum_variant_count(
     declaration: DeclarationId,
 ) -> Option<usize> {
     let variants = native_enum_payload_counts(program, declaration)?;
-    (!variants.is_empty()
-        && variants
-            .iter()
-            .all(|(_, payload_count)| *payload_count == 0))
-    .then_some(variants.len())
+    variants
+        .iter()
+        .all(|payload_count| *payload_count == 0)
+        .then_some(variants.len())
 }
 
-fn native_enum_payload_counts(
-    program: &TypedCfgProgram<'_>,
+fn native_enum_payload_counts<'program>(
+    program: &'program TypedCfgProgram<'_>,
     declaration: DeclarationId,
-) -> Option<Vec<(usize, usize)>> {
-    let mut variants = program
-        .enum_variant_payload_counts()
-        .iter()
-        .filter_map(|((candidate, variant), payload_count)| {
-            (candidate == &declaration).then_some((*variant, *payload_count))
-        })
-        .collect::<Vec<_>>();
-    variants.sort_unstable_by_key(|(variant, _)| *variant);
-    (!variants.is_empty()
-        && variants
-            .iter()
-            .enumerate()
-            .all(|(index, (variant, _))| index == *variant))
-    .then_some(variants)
+) -> Option<&'program [usize]> {
+    program
+        .enum_payload_layout(declaration)
+        .filter(|variants| !variants.is_empty())
 }
 
 fn native_type_contains_unresolved_variable(
@@ -13424,7 +13415,7 @@ fn is_native_payload_enum(program: &TypedCfgProgram<'_>, ty: crate::types::TypeI
         .iter()
         .any(|argument| native_type_contains_unresolved_variable(program.types(), *argument))
         && native_enum_payload_counts(program, *declaration)
-            .is_some_and(|variants| variants.iter().any(|(_, count)| *count > 0))
+            .is_some_and(|variants| variants.iter().any(|count| *count > 0))
 }
 
 fn is_native_optional_string(program: &TypedCfgProgram<'_>, ty: crate::types::TypeId) -> bool {

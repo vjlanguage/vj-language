@@ -37,6 +37,7 @@ pub struct TypedCfgProgram<'types> {
     pub host_modules: Arc<Vec<HostModule>>,
     source_buffers: Arc<HashMap<ModuleId, Arc<str>>>,
     enum_variant_payload_counts: Arc<HashMap<(DeclarationId, usize), usize>>,
+    enum_payload_layouts: Arc<HashMap<DeclarationId, Arc<[usize]>>>,
     declaration_index: OnceLock<(
         Arc<Vec<TypedCfgModule>>,
         Arc<HashMap<DeclarationId, (usize, usize, bool)>>,
@@ -117,8 +118,9 @@ impl TypedCfgProgram<'_> {
         declaration: DeclarationId,
         variant: usize,
     ) -> Option<usize> {
-        self.enum_variant_payload_counts
-            .get(&(declaration, variant))
+        self.enum_payload_layouts
+            .get(&declaration)?
+            .get(variant)
             .copied()
     }
 
@@ -128,6 +130,12 @@ impl TypedCfgProgram<'_> {
 
     pub(crate) fn enum_variant_payload_counts(&self) -> &HashMap<(DeclarationId, usize), usize> {
         &self.enum_variant_payload_counts
+    }
+
+    pub(crate) fn enum_payload_layout(&self, declaration: DeclarationId) -> Option<&[usize]> {
+        self.enum_payload_layouts
+            .get(&declaration)
+            .map(AsRef::as_ref)
     }
 
     #[cfg(test)]
@@ -144,6 +152,9 @@ impl TypedCfgProgram<'_> {
             initialization_order: Arc::new(initialization_order),
             host_modules: Arc::new(host_modules),
             source_buffers: Arc::new(source_buffers),
+            enum_payload_layouts: Arc::new(index_enum_payload_layouts(
+                &enum_variant_payload_counts,
+            )),
             enum_variant_payload_counts: Arc::new(enum_variant_payload_counts),
             declaration_index: OnceLock::new(),
             types,
@@ -163,11 +174,48 @@ impl TypedCfgProgram<'_> {
             initialization_order,
             host_modules,
             source_buffers,
+            enum_payload_layouts: Arc::new(index_enum_payload_layouts(
+                &enum_variant_payload_counts,
+            )),
             enum_variant_payload_counts,
             declaration_index: OnceLock::new(),
             types,
         }
     }
+}
+
+fn index_enum_payload_layouts(
+    payload_counts: &HashMap<(DeclarationId, usize), usize>,
+) -> HashMap<DeclarationId, Arc<[usize]>> {
+    let mut grouped = HashMap::<DeclarationId, Vec<(usize, usize)>>::new();
+    for ((declaration, variant), payload_count) in payload_counts {
+        grouped
+            .entry(*declaration)
+            .or_default()
+            .push((*variant, *payload_count));
+    }
+
+    grouped
+        .into_iter()
+        .filter_map(|(declaration, mut variants)| {
+            variants.sort_unstable_by_key(|(variant, _)| *variant);
+            variants
+                .iter()
+                .enumerate()
+                .all(|(index, (variant, _))| index == *variant)
+                .then(|| {
+                    (
+                        declaration,
+                        Arc::from(
+                            variants
+                                .into_iter()
+                                .map(|(_, payload_count)| payload_count)
+                                .collect::<Vec<_>>(),
+                        ),
+                    )
+                })
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -513,12 +561,15 @@ pub fn lower_typed_hir<'checked, 'session>(
             closures,
         });
     }
+    let enum_variant_payload_counts = hir.enum_variant_payload_counts();
+    let enum_payload_layouts = index_enum_payload_layouts(&enum_variant_payload_counts);
     Ok(TypedCfgProgram {
         modules: Arc::new(modules),
         initialization_order: Arc::new(hir.initialization_order.clone()),
         host_modules: Arc::new(hir.host_modules()),
         source_buffers: Arc::new(hir.source_buffers()),
-        enum_variant_payload_counts: Arc::new(hir.enum_variant_payload_counts()),
+        enum_variant_payload_counts: Arc::new(enum_variant_payload_counts),
+        enum_payload_layouts: Arc::new(enum_payload_layouts),
         declaration_index: OnceLock::new(),
         types,
     })
@@ -2433,5 +2484,39 @@ impl CfgTerminator {
             Self::Return(_) | Self::Failure(_) | Self::Cancelled | Self::Unreachable => Vec::new(),
         };
         successors.into_iter()
+    }
+}
+
+#[cfg(test)]
+mod enum_payload_layout_tests {
+    use super::index_enum_payload_layouts;
+    use crate::module_graph::ModuleId;
+    use crate::semantic::DeclarationId;
+    use std::collections::HashMap;
+
+    #[test]
+    fn indexes_contiguous_enum_payloads_and_rejects_gaps() {
+        let contiguous = DeclarationId {
+            module: ModuleId::from_index(0),
+            item_index: 3,
+        };
+        let gapped = DeclarationId {
+            module: ModuleId::from_index(0),
+            item_index: 4,
+        };
+        let payload_counts = HashMap::from([
+            ((contiguous, 2), 1),
+            ((contiguous, 0), 0),
+            ((contiguous, 1), 2),
+            ((gapped, 1), 1),
+        ]);
+
+        let layouts = index_enum_payload_layouts(&payload_counts);
+
+        assert_eq!(
+            layouts.get(&contiguous).map(AsRef::as_ref),
+            Some(&[0, 2, 1][..])
+        );
+        assert!(!layouts.contains_key(&gapped));
     }
 }
