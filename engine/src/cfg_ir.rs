@@ -15,7 +15,7 @@ use crate::typed_hir::{
 use crate::types::{BuiltinType, TypeId, TypeKind, TypeStore};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub struct CfgBlockId(pub usize);
@@ -37,10 +37,64 @@ pub struct TypedCfgProgram<'types> {
     pub host_modules: Arc<Vec<HostModule>>,
     source_buffers: Arc<HashMap<ModuleId, Arc<str>>>,
     enum_variant_payload_counts: Arc<HashMap<(DeclarationId, usize), usize>>,
+    declaration_index: OnceLock<(
+        Arc<Vec<TypedCfgModule>>,
+        Arc<HashMap<DeclarationId, (usize, usize, bool)>>,
+    )>,
     types: &'types TypeStore,
 }
 
 impl TypedCfgProgram<'_> {
+    pub(crate) fn function_by_declaration(
+        &self,
+        declaration: DeclarationId,
+    ) -> Option<&TypedCfgFunction> {
+        let (indexed_modules, index) = self.declaration_index.get_or_init(|| {
+            let modules = self.modules.clone();
+            let mut index = HashMap::new();
+            for (module_index, module) in modules.iter().enumerate() {
+                for (function_index, function) in module.functions.iter().enumerate() {
+                    if let Some(declaration) = function.declaration {
+                        index
+                            .entry(declaration)
+                            .or_insert((module_index, function_index, false));
+                    }
+                }
+                for (function_index, function) in module.closures.iter().enumerate() {
+                    if let Some(declaration) = function
+                        .closure_code
+                        .and_then(typed_cfg_closure_declaration)
+                    {
+                        index
+                            .entry(declaration)
+                            .or_insert((module_index, function_index, true));
+                    }
+                }
+            }
+            (modules, Arc::new(index))
+        });
+        if !Arc::ptr_eq(indexed_modules, &self.modules) {
+            return self
+                .modules
+                .iter()
+                .flat_map(|module| module.functions.iter().chain(&module.closures))
+                .find(|function| {
+                    function.declaration == Some(declaration)
+                        || function
+                            .closure_code
+                            .and_then(typed_cfg_closure_declaration)
+                            == Some(declaration)
+                });
+        }
+        let &(module_index, function_index, is_closure) = index.get(&declaration)?;
+        let module = self.modules.get(module_index)?;
+        if is_closure {
+            module.closures.get(function_index)
+        } else {
+            module.functions.get(function_index)
+        }
+    }
+
     /// Type IDs are valid only while their owning compilation session lives.
     pub fn types(&self) -> &TypeStore {
         self.types
@@ -91,6 +145,7 @@ impl TypedCfgProgram<'_> {
             host_modules: Arc::new(host_modules),
             source_buffers: Arc::new(source_buffers),
             enum_variant_payload_counts: Arc::new(enum_variant_payload_counts),
+            declaration_index: OnceLock::new(),
             types,
         }
     }
@@ -109,6 +164,7 @@ impl TypedCfgProgram<'_> {
             host_modules,
             source_buffers,
             enum_variant_payload_counts,
+            declaration_index: OnceLock::new(),
             types,
         }
     }
@@ -463,7 +519,20 @@ pub fn lower_typed_hir<'checked, 'session>(
         host_modules: Arc::new(hir.host_modules()),
         source_buffers: Arc::new(hir.source_buffers()),
         enum_variant_payload_counts: Arc::new(hir.enum_variant_payload_counts()),
+        declaration_index: OnceLock::new(),
         types,
+    })
+}
+
+pub(crate) fn typed_cfg_closure_declaration(code: ClosureCodeId) -> Option<DeclarationId> {
+    const SYNTHETIC_CLOSURE_DECLARATION_BIT: u32 = 1 << 31;
+    let span_start = u32::try_from(code.span.start).ok()?;
+    if span_start & SYNTHETIC_CLOSURE_DECLARATION_BIT != 0 {
+        return None;
+    }
+    Some(DeclarationId {
+        module: code.module,
+        item_index: (SYNTHETIC_CLOSURE_DECLARATION_BIT | span_start) as usize,
     })
 }
 

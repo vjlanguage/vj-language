@@ -593,21 +593,6 @@ impl NativeValueStore {
             let normalized = self.normalize(*root)?;
             live_handles.insert(normalized.payload);
         }
-        for (slot_index, slot) in self.slots.iter().enumerate() {
-            if slot.generation < 75 {
-                continue;
-            }
-            if let Some(value @ RuntimeValue::Closure(_)) = &slot.value {
-                let payload = (u64::from(slot.generation) << 32) | (slot_index as u64 + 1);
-                eprintln!(
-                    "TEMP native closure sweep slot={} generation={} rooted={} value={value:?}",
-                    slot_index + 1,
-                    slot.generation,
-                    live_handles.contains(&payload)
-                );
-            }
-        }
-
         self.interned_strings
             .retain(|_, handle| live_handles.contains(&handle.payload));
         self.nominal_structs

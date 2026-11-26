@@ -691,6 +691,10 @@ pub(crate) struct ExecutionState<'program> {
     recycled_frames: RefCell<RecycledFramePool>,
     #[cfg(feature = "solution-native-baseline")]
     native_task_entries: HashMap<DeclarationId, crate::native_baseline::NativeTaskEntry>,
+    #[cfg(feature = "solution-native-baseline")]
+    native_type_tags: HashMap<TypeId, u32>,
+    #[cfg(feature = "solution-native-baseline")]
+    native_array_kinds: HashMap<TypeId, crate::native_baseline::NativeArrayKinds>,
     #[cfg(any(feature = "solution-native-baseline",))]
     native_values: crate::native_values::NativeValueStore,
     #[cfg(any(feature = "solution-native-baseline",))]
@@ -779,6 +783,10 @@ impl<'program> ExecutionState<'program> {
             recycled_frames: RefCell::new(RecycledFramePool::default()),
             #[cfg(feature = "solution-native-baseline")]
             native_task_entries: HashMap::new(),
+            #[cfg(feature = "solution-native-baseline")]
+            native_type_tags: HashMap::new(),
+            #[cfg(feature = "solution-native-baseline")]
+            native_array_kinds: HashMap::new(),
             #[cfg(any(feature = "solution-native-baseline",))]
             native_values: crate::native_values::NativeValueStore::new().map_err(|_| {
                 RuntimeError::global(RuntimeErrorKind::NativeBackendCompile(
@@ -936,6 +944,115 @@ impl<'program> ExecutionState<'program> {
         entries: HashMap<DeclarationId, crate::native_baseline::NativeTaskEntry>,
     ) {
         self.native_task_entries = entries;
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn set_native_type_facts(
+        &mut self,
+        tags: HashMap<TypeId, u32>,
+        array_kinds: HashMap<TypeId, crate::native_baseline::NativeArrayKinds>,
+    ) {
+        self.native_type_tags = tags;
+        self.native_array_kinds = array_kinds;
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_type_tag(&self, ty: TypeId) -> Option<u32> {
+        self.native_type_tags.get(&ty).copied()
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_array_kinds(
+        &self,
+        ty: TypeId,
+    ) -> Option<crate::native_baseline::NativeArrayKinds> {
+        self.native_array_kinds.get(&ty).copied()
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_value_tag_matches_type(&self, ty: TypeId, tag: u32) -> bool {
+        if matches!(
+            self.native_type_tag(ty),
+            Some(crate::native_abi::VJ_VALUE_FUNCTION_ID)
+        ) {
+            matches!(
+                tag,
+                crate::native_abi::VJ_VALUE_FUNCTION_ID | crate::native_abi::VJ_VALUE_HEAP_HANDLE
+            )
+        } else {
+            self.native_type_tag(ty) == Some(tag)
+        }
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_optional_heap_inner_type(
+        &self,
+        program: &TypedCfgProgram<'_>,
+        ty: TypeId,
+    ) -> Option<TypeId> {
+        let Ok(TypeKind::Optional(inner)) = program.types().get(ty) else {
+            return None;
+        };
+        if matches!(program.types().get(*inner), Ok(TypeKind::Optional(_)))
+            || self.native_type_tag(*inner) != Some(crate::native_abi::VJ_VALUE_HEAP_HANDLE)
+        {
+            return None;
+        }
+        Some(*inner)
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn is_native_optional_heap_value(
+        &self,
+        program: &TypedCfgProgram<'_>,
+        ty: TypeId,
+    ) -> bool {
+        self.native_optional_heap_inner_type(program, ty).is_some()
+            || crate::native_baseline::is_native_optional_int(program, ty)
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_value_matches_prevalidated_type(
+        &self,
+        value: &RuntimeValue,
+        ty: TypeId,
+        program: &TypedCfgProgram<'_>,
+    ) -> bool {
+        let types = program.types();
+        if self.native_type_tag(ty).is_none() {
+            return false;
+        }
+        match (types.get(ty), value) {
+            (Ok(TypeKind::Function { .. }), value) => {
+                matches!(value, RuntimeValue::Function(_) | RuntimeValue::Closure(_))
+            }
+            (Ok(TypeKind::Optional(inner)), RuntimeValue::Null) => {
+                self.native_type_tag(ty).is_some() && self.native_type_tag(*inner).is_some()
+            }
+            (Ok(TypeKind::Optional(inner)), value) => {
+                self.native_value_matches_prevalidated_type(value, *inner, program)
+            }
+            (Ok(TypeKind::Array(element)), RuntimeValue::Array(values)) => {
+                values.len() <= crate::native_values::MAX_NATIVE_INT_ARRAY_LENGTH
+                    && self.native_type_tag(*element).is_some()
+                    && values.iter().all(|value| {
+                        self.native_value_matches_prevalidated_type(value, *element, program)
+                    })
+            }
+            (
+                Ok(TypeKind::Nominal { declaration, .. }),
+                RuntimeValue::Enum {
+                    declaration: actual,
+                    variant,
+                    payload,
+                },
+            ) => {
+                actual == declaration
+                    && program.enum_variant_payload_count(*declaration, *variant)
+                        == Some(payload.len())
+            }
+            _ => self.native_value_matches_type(value, ty, types),
+        }
     }
 
     #[cfg(feature = "solution-native-baseline")]
@@ -2898,6 +3015,15 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         entries: HashMap<DeclarationId, crate::native_baseline::NativeTaskEntry>,
     ) {
         self.state.set_native_task_entries(entries);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn set_native_type_facts(
+        &mut self,
+        tags: HashMap<TypeId, u32>,
+        array_kinds: HashMap<TypeId, crate::native_baseline::NativeArrayKinds>,
+    ) {
+        self.state.set_native_type_facts(tags, array_kinds);
     }
 
     pub fn new(

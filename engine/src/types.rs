@@ -290,6 +290,19 @@ impl TypeStore {
         self.get(id).ok().map(|_| id)
     }
 
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn indexed_types(&self) -> impl Iterator<Item = (TypeId, &TypeKind)> + '_ {
+        self.types.iter().enumerate().map(|(index, kind)| {
+            (
+                TypeId {
+                    arena: self.arena,
+                    index: index as u32,
+                },
+                kind,
+            )
+        })
+    }
+
     pub fn builtin(&self, builtin: BuiltinType) -> Option<TypeId> {
         let kind = TypeKind::Builtin(builtin);
         let hash = self.hash_builder.hash_one(&kind);
