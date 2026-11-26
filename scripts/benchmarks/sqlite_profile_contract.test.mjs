@@ -68,5 +68,9 @@ test("effective connection diagnostics gate every reported setting and connectio
     assert.throws(() => qualifySqliteProfile("wal-full-local", output), /diagnostics/);
   }
   assert.throws(() => qualifySqliteProfile("wal-full-local", wal, 2), /diagnostics/);
+  assert.equal(qualifySqliteProfile("rollback-full", "", null,
+    { requireDiagnostics: false }).diagnosticsAvailable, false);
+  assert.throws(() => qualifySqliteProfile("rollback-full", rollback.replace("journal=delete", "journal=wal"), null,
+    { requireDiagnostics: false }), /diagnostics/);
   assert.equal(qualifySqliteProfile(null, ""), null);
 });

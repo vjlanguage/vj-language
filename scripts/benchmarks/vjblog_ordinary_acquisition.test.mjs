@@ -7,6 +7,7 @@ import http from "node:http";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { configuration, commandLine, descriptor, validateResponse, request, packageIdentity, requireCleanShutdown, replayResponses, validateFixtureManifest, bindFixtureAuthentication, parseLinuxMemory } from "./run_vjblog_api_baseline.mjs";
+import { posts, siteMetadata } from "./vjblog_response_contract.mjs";
 import { configuration as currentConfiguration, descriptor as currentDescriptor,
   validateFixtureManifest as validateCurrentFixtureManifest } from "./run_vjblog_api_promotion_lanes_vj_only_current.mjs";
 import { createRequire } from "node:module";
@@ -46,8 +47,14 @@ test("Linux RSS and HWM retain their units and missing observations remain unkno
 
 test("ordinary configuration has a correctness-only default and rejects retired runtime/acquisition selectors", () => {
   const config = configuration(base); assert.equal(config.mode, "correctness"); assert.equal(config.rounds, 1); assert.equal(config.requests, 32);
+  assert.equal(config.sqliteDiagnostics, "required");
+  assert.equal(configuration({ ...base, BENCHMARK_SQLITE_DIAGNOSTICS: "optional" }).sqliteDiagnostics, "optional");
+  assert.throws(() => configuration({ ...base, BENCHMARK_SQLITE_DIAGNOSTICS: "skip" }), /SQLite diagnostic policy/);
   const currentDefaults = currentConfiguration(base);
   assert.deepEqual(currentDefaults.lanes, ["source", "program", "aot", "node-equivalent"]);
+  assert.equal(currentDefaults.sqliteDiagnostics, "required");
+  assert.equal(currentConfiguration({ ...base, BENCHMARK_SQLITE_DIAGNOSTICS: "optional" }).sqliteDiagnostics, "optional");
+  assert.throws(() => currentConfiguration({ ...base, BENCHMARK_SQLITE_DIAGNOSTICS: "skip" }), /SQLite diagnostic policy/);
   const programLane = currentConfiguration({ ...base, BENCHMARK_LANES: "program" });
   assert.deepEqual(programLane.lanes, ["program"]);
   assert.throws(() => currentConfiguration({ ...base, BENCHMARK_LANES: "program,program" }), /lane selection/);
@@ -120,6 +127,59 @@ test("post responses cannot replace the documented post identity", () => {
   const spec = descriptor("post-edit", 0, 0, 1);
   validateResponse("post-edit", spec, { body: JSON.stringify({ post: spec.expected.post }), statusCode: 200, rawHeaders });
   assert.throws(() => validateResponse("post-edit", spec, { body: JSON.stringify({ post: { ...spec.expected.post, id: "9" } }), statusCode: 200, rawHeaders }));
+});
+
+test("public response validation honors the frozen metadata and CMS contract versions", async () => {
+  const postsBody = JSON.stringify({
+    ...posts,
+    items: posts.items.map(item => ({ ...item, cover_intrinsic_width: "" })),
+  });
+  const postsResponse = { body: postsBody, statusCode: 200, rawHeaders };
+  const currentContract = { metadataContract: "site-v2", publicResponseContract: "cms-v2" };
+  validateResponse("public-read", { path: "/api/posts" }, postsResponse, currentContract);
+  assert.throws(() => validateResponse("public-read", { path: "/api/posts" }, postsResponse));
+
+  const metadataResponse = { body: JSON.stringify(siteMetadata), statusCode: 200, rawHeaders };
+  validateResponse("public-read", { path: "/api/metadata" }, metadataResponse, currentContract);
+  assert.throws(() => validateResponse("public-read", { path: "/api/metadata" }, metadataResponse));
+
+  const root = await mkdtemp(join(tmpdir(), "vj-blog-public-replay-"));
+  const responsePath = join(root, "responses.json.gz");
+  const healthBody = JSON.stringify({ status: "ok", app: {
+    name: "vjblog", env: "development", root_dir: "/fixture", content_dir_ready: true,
+    media_dir_ready: true, uploads_dir_ready: true, derived_dir_ready: true, status: "ok",
+  }, database: {
+    engine: "sqlite", url: "sqlite:/fixture/data/vjblog.db", connected: true, schema_ready: true,
+    status: "ok", required_tables_present: true, schema_version: 1, admin_user_count: 1,
+    published_post_count: 2, site_title_present: true,
+  } });
+  const payload = {
+    schema: "vj-blog-response-evidence/v1",
+    mode: "correctness",
+    profile: "public-read",
+    lane: "source",
+    round: 1,
+    concurrency: 1,
+    requests: 2,
+    contract: currentContract,
+    samples: [
+      { index: 0, client: 0, version: 1, path: "/health", method: "GET",
+        requestBody: "", statusCode: 200, body: healthBody, rawHeaders },
+      { index: 1, client: 0, version: 1, path: "/api/posts", method: "GET",
+        requestBody: "", statusCode: 200, body: postsBody, rawHeaders },
+    ],
+  };
+  try {
+    const bytes = gzipSync(JSON.stringify(payload));
+    await writeFile(responsePath, bytes);
+    const row = { mode: "correctness", profile: "public-read", lane: "source", round: 1,
+      concurrency: 1, requests: 2, responseEvidence: { path: responsePath,
+        sha256: createHash("sha256").update(bytes).digest("hex") },
+      fixture: { afterShutdown: { expected: null } } };
+    assert.equal((await replayResponses({ results: [row] })).validatedResponses, 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("checked package identity rejects wrong producer format and mismatched AOT flag", async () => {

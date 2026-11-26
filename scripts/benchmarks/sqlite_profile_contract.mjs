@@ -38,7 +38,7 @@ export function prepareSqliteFixture(profile, databasePath) {
   return result;
 }
 
-export function qualifySqliteProfile(profile, stderr, expectedConnections = null) {
+export function qualifySqliteProfile(profile, stderr, expectedConnections = null, { requireDiagnostics = true } = {}) {
   if (profile === null) return null;
   sqliteProfileRequest(profile);
   if (expectedConnections !== null && (!Number.isSafeInteger(expectedConnections) || expectedConnections <= 0)) {
@@ -46,13 +46,18 @@ export function qualifySqliteProfile(profile, stderr, expectedConnections = null
   }
   const policy = getStoragePolicy(profile);
   const lines = stderr.split(/\r?\n/).filter(line => line.startsWith("SQLite storage:"));
+  if (lines.length === 0 && !requireDiagnostics) {
+    return { requested: profile, diagnosticsAvailable: false, verifiedConnectionCount: 0,
+      expectedConnectionCount: expectedConnections, journal: policy.journal, synchronous: 2,
+      autocheckpoint: policy.autocheckpoint, diagnostics: [] };
+  }
   const expected = formatStorageDiagnostic({ profile, journal: policy.journal, synchronous: 2,
     autocheckpoint: policy.autocheckpoint, ephemeral: false });
   if (lines.length === 0 || lines.some(line => line !== expected) ||
       (expectedConnections !== null && lines.length !== expectedConnections)) {
     throw new Error("SQLite effective storage diagnostics do not match the requested comparison contract");
   }
-  return { requested: profile, verifiedConnectionCount: lines.length, expectedConnectionCount: expectedConnections,
+  return { requested: profile, diagnosticsAvailable: true, verifiedConnectionCount: lines.length, expectedConnectionCount: expectedConnections,
     journal: policy.journal, synchronous: 2,
     autocheckpoint: policy.autocheckpoint, diagnostics: lines };
 }

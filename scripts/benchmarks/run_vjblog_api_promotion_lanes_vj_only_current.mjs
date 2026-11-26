@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
 import os from "node:os";
 import { nativeServerPortPlan, withServerPortLease } from "./server_port_plan.mjs";
-import { readProcessCpuTimeMs, readProcessResourceSnapshot, summarizeProcessCpu,
+import { prepareProcessResourceObserver, readProcessCpuTimeMs, readProcessResourceSnapshot, summarizeProcessCpu,
   validateProcessResourceSequence } from "./process_metrics.mjs";
 import { requireCollectorExecution, requireNodeExecution } from "./node_execution_contract.mjs";
 import { qualifyHealthReadiness, seedResponseFixture, validateFixtureHeaders, validateFixtureResponse } from "./vjblog_response_contract.mjs";
@@ -37,7 +37,7 @@ const acceptedSettings = new Set(["BENCHMARK_MODE", "BENCHMARK_WORKLOAD_PROFILE"
   "BENCHMARK_EVIDENCE_REPOSITORY",
   "BENCHMARK_REQUESTS", "BENCHMARK_ROUNDS", "BENCHMARK_CONCURRENCIES", "BENCHMARK_PROMOTION_PRELOAD_MS", "BENCHMARK_LANES", "BENCHMARK_FIXTURE_MANIFEST",
   "BENCHMARK_STARTUP_TRACE_DIR", "BENCHMARK_STARTUP_TRACE_MAX_BYTES", "BENCHMARK_CPP_CODE_PROFILE_DIR", "BENCHMARK_COMPONENT_COST_PROFILE_DIR",
-  "BENCHMARK_PROCESS_METRICS_OBSERVER"]);
+  "BENCHMARK_PROCESS_METRICS_OBSERVER", "BENCHMARK_SQLITE_DIAGNOSTICS"]);
 const now = () => process.hrtime.bigint();
 const milliseconds = (start, end = now()) => Number(end - start) / 1e6;
 const pause = duration => new Promise(done => setTimeout(done, duration));
@@ -138,8 +138,10 @@ export function configuration(environment) {
   const mode = environment.BENCHMARK_MODE ?? "correctness";
   const profile = environment.BENCHMARK_WORKLOAD_PROFILE ?? "public-read";
   const selectedLanes = String(environment.BENCHMARK_LANES ?? lanes.join(",")).split(",");
+  const sqliteDiagnostics = environment.BENCHMARK_SQLITE_DIAGNOSTICS ?? "required";
   assert.ok(selectedLanes.length > 0 && new Set(selectedLanes).size === selectedLanes.length &&
     selectedLanes.every(lane => lanes.includes(lane)), "Invalid promotion lane selection");
+  assert.ok(["required", "optional"].includes(sqliteDiagnostics), "Invalid SQLite diagnostic policy");
   const count = (key, fallback) => {
     const value = Number(environment[key] ?? fallback);
     assert.ok(Number.isSafeInteger(value) && value > 0, `Invalid ${key}`);
@@ -162,7 +164,7 @@ export function configuration(environment) {
     ? sha(readFileSync(processResourceObserver)) : null;
   assert.ok(process.platform !== "darwin" || mode !== "performance" || processResourceObserver,
     "Darwin performance acquisition requires a pinned process resource observer");
-  return { mode, profile, rounds: count("BENCHMARK_ROUNDS", mode === "performance" ? 10 : 1),
+  return { mode, profile, sqliteDiagnostics, rounds: count("BENCHMARK_ROUNDS", mode === "performance" ? 10 : 1),
     requests: count("BENCHMARK_REQUESTS", mode === "performance" ? 8192 : 32), concurrencies, lanes: selectedLanes, preloadMs,
     phase: preloadMs === 0 ? "initial-load" : "post-warmup", binary: resolve(environment.VJ_BINARY),
     sourceRoot: resolve(environment.BENCHMARK_SOURCE_ROOT ?? repoRoot),
@@ -552,7 +554,8 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
         httpSpanEvidence = { path, sha256: sha(bytes), bytes: bytes.length };
       }
       const afterShutdown = databaseState(database, config.profile, finalItems); assert.deepEqual(afterShutdown, beforeShutdown, "Committed business state survives shutdown");
-      const sqlite = qualifySqliteProfile("rollback-full", stderr, config.expectedSqliteConnections);
+      const sqlite = qualifySqliteProfile("rollback-full", stderr, config.expectedSqliteConnections,
+        { requireDiagnostics: config.sqliteDiagnostics === "required" });
       let componentCostProfile = null;
       if (diagnosticCostPath) {
         try { const bytes = await readFile(diagnosticCostPath); componentCostProfile = { path: diagnosticCostPath, sha256: sha(bytes), bytes: bytes.length }; }
@@ -631,6 +634,8 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
 
 export async function main(environment = process.env) {
   const config = configuration(environment);
+  const processResourceObserverAdmission = config.processResourceObserver
+    ? prepareProcessResourceObserver(config.processResourceObserver) : null;
   assert.ok(existsSync(config.application), `Source root has no VJBlog entry point: ${config.sourceRoot}`);
   assert.ok(existsSync(resolve(config.sourceRoot, "engine/stdlib/std")),
     `Source root has no VJ standard library: ${config.sourceRoot}`);
@@ -678,6 +683,7 @@ export async function main(environment = process.env) {
   }
   const report = { schema: "vjblog-api-baseline/v2", repoRoot, collectorPid: process.pid, collectorExecution, nodeVersion: process.version,
     vjBinary: config.binary, artifactIdentities: artifacts, configuration: config, networkPortPlan,
+    processResourceObserverAdmission,
     networkPortPlanEvidence: { path: networkPortPlanPath, sha256: sha(await readFile(networkPortPlanPath)) }, workRoot, artifactRunRoot, results,
     performance: config.mode === "correctness" ? "not acquired" : "raw acquisition only; independent response replay and statistics required",
     isolatedPromotionAndSteadyState: "unknown", peakRss: "unknown" };

@@ -29,7 +29,7 @@ const lanes = ["node-equivalent", "source", "program", "aot"];
 const profiles = ["public-read", "admin-read", "category-edit", "post-edit"];
 const acceptedSettings = new Set(["BENCHMARK_MODE", "BENCHMARK_WORKLOAD_PROFILE", "BENCHMARK_OUTPUT", "BENCHMARK_RUN_ROOT_PARENT",
   "BENCHMARK_REQUESTS", "BENCHMARK_ROUNDS", "BENCHMARK_CONCURRENCIES", "BENCHMARK_PROMOTION_PRELOAD_MS", "BENCHMARK_FIXTURE_MANIFEST",
-  "BENCHMARK_BLOG_PACKAGE_ROOT", "BENCHMARK_LANE"]);
+  "BENCHMARK_BLOG_PACKAGE_ROOT", "BENCHMARK_LANE", "BENCHMARK_SQLITE_DIAGNOSTICS"]);
 const now = () => process.hrtime.bigint();
 const milliseconds = (start, end = now()) => Number(end - start) / 1e6;
 const pause = duration => new Promise(done => setTimeout(done, duration));
@@ -59,6 +59,7 @@ export function configuration(environment) {
   const mode = environment.BENCHMARK_MODE ?? "correctness";
   const profile = environment.BENCHMARK_WORKLOAD_PROFILE ?? "public-read";
   const selectedLane = environment.BENCHMARK_LANE;
+  const sqliteDiagnostics = environment.BENCHMARK_SQLITE_DIAGNOSTICS ?? "required";
   const count = (key, fallback) => {
     const value = Number(environment[key] ?? fallback);
     assert.ok(Number.isSafeInteger(value) && value > 0, `Invalid ${key}`);
@@ -67,6 +68,7 @@ export function configuration(environment) {
   assert.ok(["correctness", "performance"].includes(mode), "Acquisition mode must be correctness or performance");
   assert.ok(profiles.includes(profile), "Unknown ordinary Blog workload");
   assert.ok(selectedLane === undefined || lanes.includes(selectedLane), "Unknown benchmark lane");
+  assert.ok(["required", "optional"].includes(sqliteDiagnostics), "Invalid SQLite diagnostic policy");
   const concurrencies = String(environment.BENCHMARK_CONCURRENCIES ?? "1,16").split(",").map(Number);
   assert.ok(concurrencies.length > 0 && new Set(concurrencies).size === concurrencies.length && concurrencies.every(n => Number.isSafeInteger(n) && n > 0 && n <= 64), "Invalid concurrency matrix");
   const preloadMs = Number(environment.BENCHMARK_PROMOTION_PRELOAD_MS ?? 0);
@@ -74,7 +76,7 @@ export function configuration(environment) {
   assert.ok(environment.VJ_BINARY && environment.BENCHMARK_OUTPUT && environment.BENCHMARK_RUN_ROOT_PARENT && environment.BENCHMARK_FIXTURE_MANIFEST, "Explicit producer,fixed fixture and owned output roots are required");
   assert.ok(count("BENCHMARK_REQUESTS", mode === "performance" ? 8192 : 32) >= Math.max(...concurrencies), "Every client must perform measured work");
   return { mode, profile, lanes: selectedLane ? [selectedLane] : lanes,
-    rounds: count("BENCHMARK_ROUNDS", mode === "performance" ? 10 : 1),
+    rounds: count("BENCHMARK_ROUNDS", mode === "performance" ? 10 : 1), sqliteDiagnostics,
     requests: count("BENCHMARK_REQUESTS", mode === "performance" ? 8192 : 32), concurrencies, preloadMs,
     phase: preloadMs === 0 ? "initial-load" : "post-warmup", binary: resolve(environment.VJ_BINARY),
     output: resolve(environment.BENCHMARK_OUTPUT), parent: resolve(environment.BENCHMARK_RUN_ROOT_PARENT), fixtureManifest: resolve(environment.BENCHMARK_FIXTURE_MANIFEST),
@@ -140,12 +142,13 @@ export function descriptor(profile, index, client, version) {
   return { path: paths[index % paths.length], method: "GET", body: "" };
 }
 
-export function validateResponse(profile, spec, response) {
+export function validateResponse(profile, spec, response, contract = {}) {
   validateFixtureHeaders(spec.path, response.rawHeaders);
   if (profile === "category-edit") validateMutationBody(spec, response.body, response.statusCode);
   else if (profile === "post-edit") validatePostMutationBody(spec, response.body, response.statusCode);
   else if (profile === "admin-read") validateAdminReadResponse(spec.path, response.body, response.statusCode);
-  else validateFixtureResponse(spec.path, response.body, response.statusCode);
+  else validateFixtureResponse(spec.path, response.body, response.statusCode,
+    contract.metadataContract, contract.publicResponseContract);
 }
 
 export async function replayResponses(report) {
@@ -172,7 +175,7 @@ export async function replayResponses(report) {
       if (["category-edit", "post-edit"].includes(row.profile)) assert.equal(sample.index, sample.client + (sample.version - 1) * row.concurrency);
       const spec = descriptor(row.profile, sample.index, sample.client, sample.version);
       assert.equal(sample.path, spec.path); assert.equal(sample.method, spec.method); assert.equal(sample.requestBody, spec.body);
-      validateResponse(row.profile, spec, sample); count++;
+      validateResponse(row.profile, spec, sample, payload.contract ?? {}); count++;
       if (writes && sample.version > finalVersions[sample.client]) {
         finalVersions[sample.client] = sample.version;
         finalItems[sample.client] = row.profile === "post-edit" ? spec.expected.persistence : spec.expected.item;
@@ -338,7 +341,7 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
       const qualificationCount = writeProfile ? concurrency : config.profile === "admin-read" ? adminReadPaths.length : 3;
       for (let index = 0; index < qualificationCount; index++) {
         const spec = descriptor(config.profile, index, index, 0);
-        validateResponse(config.profile, spec, await request(port, spec, agent, authorization));
+        validateResponse(config.profile, spec, await request(port, spec, agent, authorization), fixedFixture);
       }
       const allPathsReadyMs = milliseconds(started); let warmupRequests = 0;
       if (config.preloadMs > 0) {
@@ -352,7 +355,7 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
         const preloadRequests = Math.max(config.requests, qualificationCount);
         for (let index = 0; index < preloadRequests; index++) {
           const spec = descriptor(config.profile, index, index % concurrency, 0);
-          validateResponse(config.profile, spec, await request(port, spec, agent, authorization)); warmupRequests++;
+          validateResponse(config.profile, spec, await request(port, spec, agent, authorization), fixedFixture); warmupRequests++;
         }
         const remaining = config.preloadMs - milliseconds(warmupStarted); if (remaining > 0) await pause(remaining);
       }
@@ -376,7 +379,7 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
             samples.push({ index, client, version, path: spec.path, method: spec.method, requestBody: spec.body,
               statusCode: response.statusCode, body: response.body, rawHeaders: response.rawHeaders,
               ...(config.mode === "performance" ? { requestStartedFromLoadMs, latencyMs: response.latencyMs } : {}) });
-            validateResponse(config.profile, spec, response);
+            validateResponse(config.profile, spec, response, fixedFixture);
             firstLoadResponseMs ??= milliseconds(started, response.completedAtNs);
             if (writeProfile) finalItems[client] = config.profile === "post-edit" ? spec.expected.persistence : spec.expected.item;
           } catch (error) {
@@ -394,6 +397,7 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
       const loadEndMemory = config.mode === "performance" ? memory(child.pid) : null;
       const rawPath = resolve(caseRoot, "responses.json.gz");
       const raw = await compress(Buffer.from(`${JSON.stringify({ schema: "vj-blog-response-evidence/v1", mode: config.mode, profile: config.profile,
+        contract: { metadataContract: fixedFixture.metadataContract, publicResponseContract: fixedFixture.publicResponseContract },
         lane, round: roundNumber, concurrency, requests: config.requests, samples })}\n`));
       await writeFile(rawPath, raw, { flag: "wx" });
       responseEvidence = { path: rawPath, sha256: sha(raw), codec: "gzip-json", records: samples.length };
@@ -408,7 +412,8 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
       const preShutdownMemory = config.mode === "performance" ? memory(child.pid) : null;
       const shutdown = termination = await stop(child); retired = true; requireCleanShutdown(shutdown);
       const afterShutdown = databaseState(database, config.profile, finalItems); assert.deepEqual(afterShutdown, beforeShutdown, "Committed business state survives shutdown");
-      const sqlite = qualifySqliteProfile("rollback-full", stderr);
+      const sqlite = qualifySqliteProfile("rollback-full", stderr, null,
+        { requireDiagnostics: config.sqliteDiagnostics === "required" });
       let componentCostProfile = null;
       if (diagnosticCostPath) {
         try { const bytes = await readFile(diagnosticCostPath); componentCostProfile = { path: diagnosticCostPath, sha256: sha(bytes), bytes: bytes.length }; }
@@ -426,7 +431,9 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
         requests: config.requests, validatedResponseBodies: samples.length, validatedResponseHeaders: samples.length, equivalenceValidated: true,
         readiness: { response: { statusCode: readiness.response.statusCode, body: readiness.response.body, rawHeaders: readiness.response.rawHeaders }, attempts: readiness.attempts },
         warmupRequests, promotionPreloadMs: config.preloadMs, childPid: child.pid, port, shutdown, sqlite,
-        fixture: { manifestSha256: sha(await readFile(config.fixtureManifest)), sourceSeedSha256: fixedFixture.seed.sha256, seedSha256, databaseArchive, beforeShutdown, afterShutdown },
+        fixture: { manifestSha256: sha(await readFile(config.fixtureManifest)), sourceSeedSha256: fixedFixture.seed.sha256,
+          metadataContract: fixedFixture.metadataContract ?? null, publicResponseContract: fixedFixture.publicResponseContract ?? null,
+          seedSha256, databaseArchive, beforeShutdown, afterShutdown },
         ...(parseHttpProfile(stderr) ? { httpTransportProfile: parseHttpProfile(stderr) } : {}),
         ...(databaseAsyncProfile ? { databaseAsyncProfile } : {}),
         ...(componentCostProfile ? { componentCostProfile } : {}),

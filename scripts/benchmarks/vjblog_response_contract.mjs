@@ -25,7 +25,7 @@ const metadata = {
   site_description: "Escapes: \\ / < > &", site_about_url: "/about",
   site_github_url: "", site_x_url: "",
 };
-const siteMetadata = {
+export const siteMetadata = {
   ...metadata,
   site_footer_text: "Built with the VJ Language for a real publishing workflow.",
   site_logo_storage_path: "", site_logo_alt_text: "", site_favicon_storage_path: "",
@@ -34,7 +34,7 @@ const siteMetadata = {
 
 // Literal public-contract expectations, independent of either server's query
 // and serialization implementation. Keep identifiers as public JSON strings.
-const posts = {
+export const posts = {
   items: [
     { id: "9001", title: 'Quoted "post"', slug: "fixture-one", excerpt: "line one\nline two",
       published_at: "2020-02-01 00:00:00", author_username: "fixture-author",
