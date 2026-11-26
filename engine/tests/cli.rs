@@ -945,6 +945,77 @@ func main() {
 }
 
 #[test]
+fn ordinary_run_computes_binary_hmac_sha256_through_crypto_module() {
+    crate::isolate_test!(
+        ordinary_run_computes_binary_hmac_sha256_through_crypto_module,
+        __isolated_body_ordinary_run_computes_binary_hmac_sha256_through_crypto_module
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_computes_binary_hmac_sha256_through_crypto_module() {
+    let package = TemporaryPackage::new(
+        r#"import bytes from "std.bytes";
+import crypto from "std.crypto";
+import io from "std.io";
+import strings from "std.string";
+
+func main() -> int {
+    let tag = crypto.hmacSha256(bytes.fromString("Jefe"), bytes.fromString("what do ya want for nothing?"));
+    if bytes.len(tag) != 32 { return 1; }
+    io.print(strings.fromInt(bytes.at(tag, 0) ?? -1));
+    io.print(strings.fromInt(bytes.at(tag, 31) ?? -1));
+    return 0;
+}"#,
+    );
+    let result = run_package(&package).output().unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.stdout, b"91\n67\n");
+    assert!(result.stderr.is_empty());
+}
+
+#[test]
+fn ordinary_run_computes_empty_binary_hmac_through_crypto_module() {
+    crate::isolate_test!(
+        ordinary_run_computes_empty_binary_hmac_through_crypto_module,
+        __isolated_body_ordinary_run_computes_empty_binary_hmac_through_crypto_module
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_computes_empty_binary_hmac_through_crypto_module() {
+    let package = TemporaryPackage::new(
+        r#"import bytes from "std.bytes";
+import crypto from "std.crypto";
+import io from "std.io";
+import strings from "std.string";
+
+func main() -> int {
+    let empty = bytes.fromString("");
+    let tag = crypto.hmacSha256(empty, empty);
+    if bytes.len(tag) != 32 { return 1; }
+    io.print(strings.fromInt(bytes.at(tag, 0) ?? -1));
+    io.print(strings.fromInt(bytes.at(tag, 31) ?? -1));
+    return 0;
+}"#,
+    );
+    let result = run_package(&package).output().unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.stdout, b"182\n173\n");
+    assert!(result.stderr.is_empty());
+}
+
+#[test]
 fn ordinary_run_uses_validated_ed25519_capabilities_and_secure_crypto_primitives() {
     crate::isolate_test!(ordinary_run_uses_validated_ed25519_capabilities_and_secure_crypto_primitives, __isolated_body_ordinary_run_uses_validated_ed25519_capabilities_and_secure_crypto_primitives);
 }

@@ -675,6 +675,31 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     _ = addModule(b, all, crypto_primitives, "test-doctest-crypto-primitives", "Run C++ crypto primitive doctest cases");
 
+    const crypto_hmac = b.addExecutable(.{
+        .name = "test_doctest_crypto_hmac",
+        .root_module = b.createModule(.{
+            .target = base.target,
+            .optimize = base.optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    addIsolatedRunner(b, crypto_hmac, base.cpp_flags);
+    crypto_hmac.root_module.addIncludePath(b.path("include"));
+    crypto_hmac.root_module.addIncludePath(b.path("engine/cpp/include"));
+    crypto_hmac.root_module.addIncludePath(b.path("engine/include"));
+    crypto_hmac.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/engine/crypto_hmac_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    compiler_core.linkThirdPartyCrypto(b, crypto_hmac, base.target.result, base.cpp_flags, base.use_libsodium, .{
+        .skip_crypto_c = true,
+        .skip_project_crypto_cpp = true,
+        .skip_modern_uuid = true,
+        .skip_mbedtls = true,
+    });
+    _ = addModule(b, all, crypto_hmac, "test-doctest-crypto-hmac", "Run isolated C++ HMAC host tests");
+
     const declaration_catalogue = b.addExecutable(.{
         .name = "test_doctest_declaration_catalogue",
         .root_module = b.createModule(.{
@@ -2806,6 +2831,14 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     });
     crypto.root_module.addCSourceFile(.{
         .file = b.path("tests/doctest/security/crypto_vectors_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    crypto.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/security/crypto_sodium_init_test.cpp"),
+        .flags = base.cpp_flags,
+    });
+    crypto.root_module.addCSourceFile(.{
+        .file = b.path("tests/doctest/security/crypto_sodium_init_probe.cpp"),
         .flags = base.cpp_flags,
     });
     compiler_core.linkThirdPartyCrypto(b, crypto, base.target.result, base.cpp_flags, base.use_libsodium, .{});

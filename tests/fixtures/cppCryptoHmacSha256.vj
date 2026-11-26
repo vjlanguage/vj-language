@@ -1,0 +1,12 @@
+import { hmacSha256 } from "std.crypto"
+import { at, fromString, len } from "std.bytes"
+
+func main() -> int {
+    let tag = hmacSha256(
+        fromString("Jefe"),
+        fromString("what do ya want for nothing?"))
+    if len(tag) != 32 { return 1 }
+    if (at(tag, 0) ?? -1) != 91 { return 2 }
+    if (at(tag, 31) ?? -1) != 67 { return 3 }
+    return 42
+}

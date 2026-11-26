@@ -4,6 +4,7 @@
 #include "vj/value_store.hpp"
 #include "vj/compiler_host_contract.hpp"
 #include "vj/component_scalar_cfg_abi.h"
+#include "vj/crypto_sodium_init.hpp"
 #include <bcrypt.h>
 #include <sodium.h>
 #include <array>
@@ -97,8 +98,7 @@ public:
             }
         }
         if(valid && cost>16) {error="Bcrypt work factor exceeds host resource limit 16";return false;}
-        static const int initialized=sodium_init();
-        if(initialized<0) {error="libsodium initialization failed";return false;}
+        if(vj_sodium_init_once()!=0) {error="libsodium initialization failed";return false;}
         BcryptRequest request;request.id=next_;request.valid=valid;request.closing=&closing_;
         const auto length=std::min(password->size(),request.password.size()-1);
         if(length)std::memcpy(request.password.data(),password->data(),length);

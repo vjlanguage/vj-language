@@ -1,5 +1,6 @@
 #ifndef VJ_CPP_CRYPTO_PRIMITIVES_HPP
 #define VJ_CPP_CRYPTO_PRIMITIVES_HPP
+#include "vj/crypto_sodium_init.hpp"
 
 #include <array>
 #include <optional>
@@ -20,8 +21,7 @@ public:
 
 [[nodiscard]] inline std::optional<std::string> ed25519_keypair_hex(std::string& error) {
     error.clear();
-    static const int initialized = sodium_init();
-    if (initialized < 0) {
+    if (vj_sodium_init_once() != 0) {
         error = "libsodium initialization failed";
         return std::nullopt;
     }

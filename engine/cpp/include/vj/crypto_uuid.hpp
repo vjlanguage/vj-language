@@ -3,6 +3,7 @@
 #include "vj/value_store.hpp"
 #include "vj/compiler_host_identity.hpp"
 #include "vj/compiler_host_contract.hpp"
+#include "vj/crypto_sodium_init.hpp"
 #include <array>
 #include <algorithm>
 #include <cstddef>
@@ -59,8 +60,7 @@ inline VjStatus call_crypto_uuid(ValueStore& values, VJCompilerHostIdentity oper
         error = "C++ UUID operation signature mismatch";
         return VJ_STATUS_FAILED;
     }
-    static const int initialized = sodium_init();
-    if (initialized < 0) {
+    if (vj_sodium_init_once() != 0) {
         error = "libsodium initialization failed";
         return VJ_STATUS_FAILED;
     }

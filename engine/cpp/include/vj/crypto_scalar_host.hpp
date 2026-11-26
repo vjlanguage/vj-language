@@ -2,21 +2,52 @@
 #include "vj/value_store.hpp"
 #include "vj/compiler_host_contract.hpp"
 #include "vj/utf8_scalars.hpp"
+#include "vj/crypto_sodium_init.hpp"
 #include <sodium.h>
 #include <array>
 #include <bit>
+#include <cstdint>
 #include <vector>
 
 namespace vj::engine::cpp {
-inline std::array<std::uint8_t, crypto_auth_hmacsha256_BYTES> crypto_hmac_sha256(
-    std::span<const std::uint8_t> key, std::span<const std::uint8_t> message) {
+enum class CryptoHmacSha256Status : std::uint8_t {
+    Success,
+    InitializationFailed,
+    OperationFailed,
+};
+
+namespace detail {
+
+template <int (*EnsureInitialized)()>
+inline CryptoHmacSha256Status crypto_hmac_sha256_using(
+    std::span<const std::uint8_t> key,
+    std::span<const std::uint8_t> message,
+    std::array<std::uint8_t, crypto_auth_hmacsha256_BYTES>& tag) noexcept {
+    tag.fill(0);
+    if (EnsureInitialized() != 0) {
+        return CryptoHmacSha256Status::InitializationFailed;
+    }
+
     crypto_auth_hmacsha256_state state{};
-    std::array<std::uint8_t, crypto_auth_hmacsha256_BYTES> tag{};
-    crypto_auth_hmacsha256_init(&state, key.data(), key.size());
-    crypto_auth_hmacsha256_update(&state, message.data(), message.size());
-    crypto_auth_hmacsha256_final(&state, tag.data());
+    const bool initialized = crypto_auth_hmacsha256_init(&state, key.data(), key.size()) == 0;
+    const bool updated = initialized &&
+        crypto_auth_hmacsha256_update(&state, message.data(), message.size()) == 0;
+    const bool finalized = updated && crypto_auth_hmacsha256_final(&state, tag.data()) == 0;
     sodium_memzero(&state, sizeof(state));
-    return tag;
+    if (!finalized) {
+        sodium_memzero(tag.data(), tag.size());
+        return CryptoHmacSha256Status::OperationFailed;
+    }
+    return CryptoHmacSha256Status::Success;
+}
+
+}  // namespace detail
+
+inline CryptoHmacSha256Status crypto_hmac_sha256(
+    std::span<const std::uint8_t> key,
+    std::span<const std::uint8_t> message,
+    std::array<std::uint8_t, crypto_auth_hmacsha256_BYTES>& tag) noexcept {
+    return detail::crypto_hmac_sha256_using<&vj_sodium_init_once>(key, message, tag);
 }
 
 inline VjStatus call_crypto_scalar(ValueStore& values, VJCompilerHostIdentity operation,
@@ -33,7 +64,14 @@ inline VjStatus call_crypto_scalar(ValueStore& values, VJCompilerHostIdentity op
         if (!key) return VJ_STATUS_FAILED;
         const auto message = values.bytes_view(arguments[1], error);
         if (!message) return VJ_STATUS_FAILED;
-        auto tag = crypto_hmac_sha256(*key, *message);
+        std::array<std::uint8_t, crypto_auth_hmacsha256_BYTES> tag{};
+        const auto status = crypto_hmac_sha256(*key, *message, tag);
+        if (status != CryptoHmacSha256Status::Success) {
+            error = status == CryptoHmacSha256Status::InitializationFailed
+                ? "libsodium initialization failed"
+                : "HMAC-SHA256 operation failed";
+            return VJ_STATUS_FAILED;
+        }
         const auto value = values.make_bytes(tag, error);
         sodium_memzero(tag.data(), tag.size());
         if (!value) return VJ_STATUS_FAILED;
@@ -47,8 +85,7 @@ inline VjStatus call_crypto_scalar(ValueStore& values, VJCompilerHostIdentity op
         result_type!=static_cast<std::uint32_t>(expected) || arguments.size()!=1) {
         error="Crypto scalar signature mismatch";return VJ_STATUS_FAILED;
     }
-    static const int initialized=sodium_init();
-    if(initialized<0) {error="libsodium initialization failed";return VJ_STATUS_FAILED;}
+    if(vj_sodium_init_once()!=0) {error="libsodium initialization failed";return VJ_STATUS_FAILED;}
     std::optional<VjValue> owned;
     if(operation==I::CryptoBase64UrlEncode || decode) {
         auto text=values.string_view(arguments[0],error);if(!text)return VJ_STATUS_FAILED;

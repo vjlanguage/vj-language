@@ -280,6 +280,55 @@ TEST_CASE("crypto_hmac_sha256_incremental") {
     (void)0;
 }
 
+TEST_CASE("crypto_hmac_sha256_accepts_empty_key_and_message") {
+    const uint8_t expected[32] = {
+        0xb6, 0x13, 0x67, 0x9a, 0x08, 0x14, 0xd9, 0xec,
+        0x77, 0x2f, 0x95, 0xd7, 0x78, 0xc3, 0x5f, 0xc5,
+        0xff, 0x16, 0x97, 0xc4, 0x93, 0x71, 0x56, 0x53,
+        0xc6, 0xc7, 0x12, 0x14, 0x42, 0x92, 0xc5, 0xad,
+    };
+    uint8_t mac[32];
+
+    REQUIRE(vj_hmac(VJ_HASH_SHA256, nullptr, 0, nullptr, 0, mac));
+    CHECK(std::memcmp(mac, expected, sizeof(expected)) == 0);
+}
+
+TEST_CASE("crypto_hmac_init_rejects_null_key_without_reusing_context_state") {
+    VjHMACContext ctx;
+    const uint8_t key[] = {0x6b};
+    const uint8_t data[] = {0x5a};
+    uint8_t mac[32];
+    std::memset(mac, 0xa5, sizeof(mac));
+
+    vj_hmac_init(&ctx, VJ_HASH_SHA256, key, sizeof(key));
+    REQUIRE(ctx.active);
+    vj_hmac_update(&ctx, data, sizeof(data));
+    vj_hmac_init(&ctx, VJ_HASH_SHA256, nullptr, 1);
+    CHECK_FALSE(ctx.active);
+    vj_hmac_update(&ctx, data, sizeof(data));
+    vj_hmac_final(&ctx, mac);
+
+    const uint8_t zero[32] = {};
+    CHECK(std::memcmp(mac, zero, sizeof(zero)) == 0);
+}
+
+TEST_CASE("crypto_hmac_update_rejects_null_data_and_invalidates_context") {
+    const uint8_t key[] = {0x6b};
+    const uint8_t prefix[] = {0x70};
+    VjHMACContext ctx;
+    vj_hmac_init(&ctx, VJ_HASH_SHA256, key, sizeof(key));
+    REQUIRE(ctx.active);
+    vj_hmac_update(&ctx, prefix, sizeof(prefix));
+    vj_hmac_update(&ctx, nullptr, 1);
+    CHECK_FALSE(ctx.active);
+
+    uint8_t mac[32];
+    std::memset(mac, 0xa5, sizeof(mac));
+    vj_hmac_final(&ctx, mac);
+    const uint8_t zero[32] = {};
+    CHECK(std::memcmp(mac, zero, sizeof(zero)) == 0);
+}
+
 TEST_CASE("crypto_hmac_md5") {
     const uint8_t key[] = "key";
     const uint8_t msg[] = "The quick brown fox jumps over the lazy dog";

@@ -152,14 +152,23 @@ void vj_mb_hmac_update(VjHMACContext* ctx, const uint8_t* data, size_t len) {
     if (!ctx || !ctx->active || ctx->backend != VJ_HMAC_BACKEND_MBEDTLS || !data || len == 0) {
         return;
     }
-    (void)mbedtls_md_hmac_update(&ctx->state.md, data, len);
+    if (mbedtls_md_hmac_update(&ctx->state.md, data, len) != 0) {
+        vj_mb_md_context_free(&ctx->state.md);
+        ctx->active = false;
+    }
 }
 
 void vj_mb_hmac_final(VjHMACContext* ctx, uint8_t* mac) {
     if (!ctx || !mac || !ctx->active || ctx->backend != VJ_HMAC_BACKEND_MBEDTLS) {
         return;
     }
-    (void)mbedtls_md_hmac_finish(&ctx->state.md, mac);
+    const int status = mbedtls_md_hmac_finish(&ctx->state.md, mac);
+    if (status != 0) {
+        const size_t digest_size = vj_hash_digest_size(ctx->algo);
+        if (digest_size != 0) {
+            sodium_memzero(mac, digest_size);
+        }
+    }
     vj_mb_md_context_free(&ctx->state.md);
     ctx->active = false;
 }

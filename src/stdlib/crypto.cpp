@@ -26,7 +26,7 @@
 #include "sodium/crypto_pwhash.h"
 #include "sodium/randombytes.h"
 #include "sodium/utils.h"
-#include "crypto_sodium_internal.hpp"
+#include "vj/crypto_sodium_init.hpp"
 #include "crypto_third_party_internal.hpp"
 #include "crypto_mbedtls_internal.hpp"
 
@@ -141,14 +141,12 @@ bool vj_hash(VjHashAlgorithm algo, const uint8_t* data, size_t len, uint8_t* dig
 
     /* Use libsodium for SHA-256 and SHA-512; fall through for MD5/SHA-1 */
     if (algo == VJ_HASH_SHA256) {
-        vj_sodium_init_once();
-        crypto_hash_sha256(digest, data, (unsigned long long)len);
-        return true;
+        return vj_sodium_init_once() == 0 &&
+               crypto_hash_sha256(digest, data, (unsigned long long)len) == 0;
     }
     if (algo == VJ_HASH_SHA512) {
-        vj_sodium_init_once();
-        crypto_hash_sha512(digest, data, (unsigned long long)len);
-        return true;
+        return vj_sodium_init_once() == 0 &&
+               crypto_hash_sha512(digest, data, (unsigned long long)len) == 0;
     }
 
     switch (algo) {
@@ -183,21 +181,57 @@ bool vj_hash_string(VjHashAlgorithm algo, const char* str, uint8_t* digest) {
 // HMAC Implementation
 // ============================================================================
 
-void vj_hmac_init(VjHMACContext* ctx, VjHashAlgorithm algo, const uint8_t* key, size_t key_len) {
-    if (!ctx || !key) {
+static void vj_hmac_discard_active(VjHMACContext* ctx) {
+    if (!ctx || !ctx->active) {
         return;
     }
 
-    ctx->algo = algo;
+#ifdef VJ_USE_MBEDTLS
+    if (ctx->backend == VJ_HMAC_BACKEND_MBEDTLS) {
+        uint8_t discarded[VJ_SHA512_DIGEST_SIZE] = {};
+        vj_mb_hmac_final(ctx, discarded);
+        sodium_memzero(discarded, sizeof(discarded));
+        return;
+    }
+#endif
 
+    if (ctx->algo == VJ_HASH_SHA256) {
+        sodium_memzero(&ctx->state.sha256, sizeof(ctx->state.sha256));
+    } else if (ctx->algo == VJ_HASH_SHA512) {
+        sodium_memzero(&ctx->state.sha512, sizeof(ctx->state.sha512));
+    }
+#ifndef VJ_USE_MBEDTLS
+    sodium_memzero(ctx->key_pad, sizeof(ctx->key_pad));
+    sodium_memzero(&ctx->hash_ctx, sizeof(ctx->hash_ctx));
+#endif
+    ctx->active = false;
+}
+
+void vj_hmac_init(VjHMACContext* ctx, VjHashAlgorithm algo, const uint8_t* key, size_t key_len) {
+    if (!ctx) {
+        return;
+    }
+
+    vj_hmac_discard_active(ctx);
+    ctx->algo = algo;
     ctx->active = false;
     ctx->backend = VJ_HMAC_BACKEND_SODIUM;
+    if (!key && key_len != 0) {
+        return;
+    }
+    static const uint8_t empty_key = 0;
+    if (!key) {
+        key = &empty_key;
+    }
+
 #ifdef VJ_USE_MBEDTLS
     if (vj_mb_hmac_supported(algo)) {
         vj_mb_hmac_init(ctx, algo, key, key_len);
         return;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return;
+    }
     if (algo == VJ_HASH_SHA256) {
         ctx->active = crypto_auth_hmacsha256_init(&ctx->state.sha256, key, key_len) == 0;
         return;
@@ -208,9 +242,23 @@ void vj_hmac_init(VjHMACContext* ctx, VjHashAlgorithm algo, const uint8_t* key, 
 #else
     size_t block_size = vj_hash_block_size(algo);
     uint8_t key_block[128] = {0};
+    if (block_size == 0) {
+        return;
+    }
+
+#ifdef VJ_USE_LIBSODIUM
+    if ((algo == VJ_HASH_SHA256 || algo == VJ_HASH_SHA384 || algo == VJ_HASH_SHA512) &&
+        vj_sodium_init_once() != 0) {
+        vj_secure_zero(key_block, sizeof(key_block));
+        return;
+    }
+#endif
 
     if (key_len > block_size) {
-        vj_hash(algo, key, key_len, key_block);
+        if (!vj_hash(algo, key, key_len, key_block)) {
+            vj_secure_zero(key_block, sizeof(key_block));
+            return;
+        }
     } else {
         memcpy(key_block, key, key_len);
     }
@@ -240,6 +288,7 @@ void vj_hmac_init(VjHMACContext* ctx, VjHashAlgorithm algo, const uint8_t* key, 
         default:
             break;
     }
+    ctx->active = true;
 
     for (size_t i = 0; i < block_size; i++) {
         ctx->key_pad[i] = key_block[i] ^ 0x5c;
@@ -250,11 +299,15 @@ void vj_hmac_init(VjHMACContext* ctx, VjHashAlgorithm algo, const uint8_t* key, 
 }
 
 void vj_hmac_update(VjHMACContext* ctx, const uint8_t* data, size_t len) {
-    if (!ctx || !data || len == 0) {
+    if (!ctx || len == 0) {
         return;
     }
 
     if (!ctx->active) {
+        return;
+    }
+    if (!data) {
+        vj_hmac_discard_active(ctx);
         return;
     }
 #ifdef VJ_USE_MBEDTLS
@@ -263,9 +316,17 @@ void vj_hmac_update(VjHMACContext* ctx, const uint8_t* data, size_t len) {
         return;
     }
     if (ctx->algo == VJ_HASH_SHA256) {
-        (void)crypto_auth_hmacsha256_update(&ctx->state.sha256, data, (unsigned long long)len);
+        if (crypto_auth_hmacsha256_update(&ctx->state.sha256, data,
+                                          (unsigned long long)len) != 0) {
+            sodium_memzero(&ctx->state.sha256, sizeof(ctx->state.sha256));
+            ctx->active = false;
+        }
     } else if (ctx->algo == VJ_HASH_SHA512) {
-        (void)crypto_auth_hmacsha512_update(&ctx->state.sha512, data, (unsigned long long)len);
+        if (crypto_auth_hmacsha512_update(&ctx->state.sha512, data,
+                                          (unsigned long long)len) != 0) {
+            sodium_memzero(&ctx->state.sha512, sizeof(ctx->state.sha512));
+            ctx->active = false;
+        }
     }
 #else
     switch (ctx->algo) {
@@ -294,6 +355,10 @@ void vj_hmac_final(VjHMACContext* ctx, uint8_t* mac) {
     }
 
     if (!ctx->active) {
+        const size_t digest_size = vj_hash_digest_size(ctx->algo);
+        if (digest_size != 0) {
+            memset(mac, 0, digest_size);
+        }
         return;
     }
 #ifdef VJ_USE_MBEDTLS
@@ -302,9 +367,17 @@ void vj_hmac_final(VjHMACContext* ctx, uint8_t* mac) {
         return;
     }
     if (ctx->algo == VJ_HASH_SHA256) {
-        (void)crypto_auth_hmacsha256_final(&ctx->state.sha256, mac);
+        int const status = crypto_auth_hmacsha256_final(&ctx->state.sha256, mac);
+        sodium_memzero(&ctx->state.sha256, sizeof(ctx->state.sha256));
+        if (status != 0) {
+            sodium_memzero(mac, crypto_auth_hmacsha256_BYTES);
+        }
     } else if (ctx->algo == VJ_HASH_SHA512) {
-        (void)crypto_auth_hmacsha512_final(&ctx->state.sha512, mac);
+        int const status = crypto_auth_hmacsha512_final(&ctx->state.sha512, mac);
+        sodium_memzero(&ctx->state.sha512, sizeof(ctx->state.sha512));
+        if (status != 0) {
+            sodium_memzero(mac, crypto_auth_hmacsha512_BYTES);
+        }
     }
     ctx->active = false;
 #else
@@ -378,46 +451,100 @@ void vj_hmac_final(VjHMACContext* ctx, uint8_t* mac) {
     }
 
     vj_secure_zero(inner_digest, sizeof(inner_digest));
+    vj_secure_zero(ctx->key_pad, sizeof(ctx->key_pad));
+    vj_secure_zero(&ctx->hash_ctx, sizeof(ctx->hash_ctx));
+    ctx->active = false;
 #endif
 }
 
 bool vj_hmac(VjHashAlgorithm algo, const uint8_t* key, size_t key_len, const uint8_t* data,
              size_t data_len, uint8_t* mac) {
-    if (!key || !mac) {
+    if (!mac) {
         return false;
+    }
+    const size_t digest_size = vj_hash_digest_size(algo);
+    if (digest_size != 0) {
+        memset(mac, 0, digest_size);
+    }
+    if ((!key && key_len != 0) || (!data && data_len != 0)) {
+        return false;
+    }
+    static const uint8_t empty_input = 0;
+    if (!key) {
+        key = &empty_input;
+    }
+    if (!data) {
+        data = &empty_input;
     }
 
 #ifdef VJ_USE_MBEDTLS
     if (vj_mb_hmac_supported(algo)) {
-        return vj_mb_hmac(algo, key, key_len, data, data_len, mac);
+        const bool success = vj_mb_hmac(algo, key, key_len, data, data_len, mac);
+        if (!success && digest_size != 0) {
+            sodium_memzero(mac, digest_size);
+        }
+        return success;
     }
     if (algo == VJ_HASH_SHA256) {
-        vj_sodium_init_once();
-        crypto_auth_hmacsha256_state state;
-        if (crypto_auth_hmacsha256_init(&state, key, key_len) != 0) {
+        if (vj_sodium_init_once() != 0) {
+            sodium_memzero(mac, crypto_auth_hmacsha256_BYTES);
             return false;
         }
-        if (crypto_auth_hmacsha256_update(&state, data, (unsigned long long)data_len) != 0) {
+        crypto_auth_hmacsha256_state state{};
+        int status = crypto_auth_hmacsha256_init(&state, key, key_len);
+        if (status == 0) {
+            status = crypto_auth_hmacsha256_update(&state, data,
+                                                   (unsigned long long)data_len);
+        }
+        if (status == 0) {
+            status = crypto_auth_hmacsha256_final(&state, mac);
+        }
+        sodium_memzero(&state, sizeof(state));
+        if (status != 0) {
+            sodium_memzero(mac, crypto_auth_hmacsha256_BYTES);
             return false;
         }
-        return crypto_auth_hmacsha256_final(&state, mac) == 0;
+        return true;
     }
     if (algo == VJ_HASH_SHA512) {
-        vj_sodium_init_once();
-        crypto_auth_hmacsha512_state state;
-        if (crypto_auth_hmacsha512_init(&state, key, key_len) != 0) {
+        if (vj_sodium_init_once() != 0) {
+            sodium_memzero(mac, crypto_auth_hmacsha512_BYTES);
             return false;
         }
-        if (crypto_auth_hmacsha512_update(&state, data, (unsigned long long)data_len) != 0) {
+        crypto_auth_hmacsha512_state state{};
+        int status = crypto_auth_hmacsha512_init(&state, key, key_len);
+        if (status == 0) {
+            status = crypto_auth_hmacsha512_update(&state, data,
+                                                   (unsigned long long)data_len);
+        }
+        if (status == 0) {
+            status = crypto_auth_hmacsha512_final(&state, mac);
+        }
+        sodium_memzero(&state, sizeof(state));
+        if (status != 0) {
+            sodium_memzero(mac, crypto_auth_hmacsha512_BYTES);
             return false;
         }
-        return crypto_auth_hmacsha512_final(&state, mac) == 0;
+        return true;
     }
     return false;
 #else
     VjHMACContext ctx;
     vj_hmac_init(&ctx, algo, key, key_len);
+    if (!ctx.active) {
+        const size_t digest_size = vj_hash_digest_size(algo);
+        if (digest_size != 0) {
+            memset(mac, 0, digest_size);
+        }
+        return false;
+    }
     vj_hmac_update(&ctx, data, data_len);
+    if (!ctx.active) {
+        if (digest_size != 0) {
+            memset(mac, 0, digest_size);
+        }
+        return false;
+    }
     vj_hmac_final(&ctx, mac);
     return true;
 #endif
@@ -458,7 +585,9 @@ bool vj_crypto_random_bytes(VjCryptoRandom* rng, uint8_t* buffer, size_t len) {
         return false;
     }
     (void)rng;
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return false;
+    }
     randombytes_buf(buffer, len);
     return true;
 }
@@ -467,19 +596,21 @@ bool vj_random_bytes(uint8_t* buffer, size_t len) {
     if (!buffer) {
         return false;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return false;
+    }
     randombytes_buf(buffer, len);
     return true;
 }
 
 uint32_t vj_random_uint32(void) {
-    uint32_t value;
+    uint32_t value = 0;
     vj_random_bytes((uint8_t*)&value, sizeof(value));
     return value;
 }
 
 uint64_t vj_random_uint64(void) {
-    uint64_t value;
+    uint64_t value = 0;
     vj_random_bytes((uint8_t*)&value, sizeof(value));
     return value;
 }
@@ -488,7 +619,10 @@ uint32_t vj_random_range(uint32_t max) {
     if (max == 0) {
         return 0;
     }
-    return vj_random_uint32() % max;
+    if (vj_sodium_init_once() != 0) {
+        return 0;
+    }
+    return randombytes_uniform(max);
 }
 
 // vj_random_uuid, vj_nanoid_generate, vj_uuid_v4_generate live in modern_uuid_bridge.cpp
@@ -624,7 +758,9 @@ bool vj_crypto_compare(const uint8_t* a, const uint8_t* b, size_t len) {
     if (!a || !b) {
         return false;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return false;
+    }
     return vj::crypto::constant_time_equal(vj::crypto::byte_span(a, len),
                                            vj::crypto::byte_span(b, len));
 }
@@ -652,7 +788,9 @@ bool vj_hkdf_extract(VjHashAlgorithm algo, const uint8_t* salt, size_t salt_len,
     if (vj_mb_hkdf_supported(algo)) {
         return vj_mb_hkdf_extract(algo, salt, salt_len, ikm, ikm_len, prk);
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return false;
+    }
     if (algo == VJ_HASH_SHA256) {
         return crypto_kdf_hkdf_sha256_extract(prk, salt, salt_len, ikm, ikm_len) == 0;
     }
@@ -685,7 +823,9 @@ bool vj_hkdf_expand(VjHashAlgorithm algo, const uint8_t* prk, size_t prk_len, co
     if (vj_mb_hkdf_supported(algo)) {
         return vj_mb_hkdf_expand(algo, prk, prk_len, info, info_len, okm, okm_len);
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return false;
+    }
     if (algo == VJ_HASH_SHA256 && prk_len == crypto_kdf_hkdf_sha256_KEYBYTES) {
         return crypto_kdf_hkdf_sha256_expand(okm, okm_len, (const char*)info, info_len, prk) == 0;
     }
@@ -808,7 +948,6 @@ void vj_secure_zero(void* ptr, size_t len) {
         return;
     }
 
-    vj_sodium_init_once();
     sodium_memzero(ptr, len);
 }
 

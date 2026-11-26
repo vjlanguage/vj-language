@@ -299,26 +299,26 @@ bool vj_hash_string(VjHashAlgorithm algo, const char* str, uint8_t* digest);
  * @brief HMAC context (libsodium SHA-256/512; mbedTLS MD5/SHA1/SHA384 when enabled)
  */
 struct VjHMACContext {
-    VjHashAlgorithm algo;
-    bool active;
-    uint8_t backend;
+    VjHashAlgorithm algo = VJ_HASH_SHA256;
+    bool active = false;
+    uint8_t backend = VJ_HMAC_BACKEND_SODIUM;
     union {
         crypto_auth_hmacsha256_state sha256;
         crypto_auth_hmacsha512_state sha512;
 #ifdef VJ_USE_MBEDTLS
         mbedtls_md_context_t md;
 #endif
-    } state;
+    } state{};
 };
 #else
 /** Backend-neutral storage for header-only C++ consumers without crypto deps. */
 struct VjHMACContext {
-    uint8_t opaque[512];
+    uint8_t opaque[512]{};
 };
 #endif
 
 /**
- * @brief Initialize HMAC context
+ * @brief Initialize or reset an HMAC context
  *
  * Production: SHA256/512 via libsodium; MD5/SHA1/SHA384 via mbedTLS when VJ_USE_MBEDTLS is set.
  */

@@ -14,6 +14,7 @@
 #include "vj/component_filesystem_service.hpp"
 #include "vj/native_filesystem.hpp"
 #include "vj/crypto_primitives.hpp"
+#include "vj/crypto_sodium_init.hpp"
 #include "vj/crypto_host.hpp"
 #include "vj/crypto_scalar_host.hpp"
 #include "vj/crypto_uuid.hpp"
@@ -1625,7 +1626,7 @@ public:
             if (!error.empty() || input.size() != 1 || binding.parameters.size() != 1) return false;
             const auto size = std::bit_cast<std::int64_t>(input[0]);
             if (size < 0 || size > 1024 * 1024) { error = "Random token entropy must be between 0 and 1048576 bytes"; return false; }
-            static const int initialized = sodium_init(); if (initialized < 0) { error = "libsodium initialization failed"; return false; }
+            if (vj_sodium_init_once() != 0) { error = "libsodium initialization failed"; return false; }
             std::vector<unsigned char> bytes(static_cast<std::size_t>(size)); if (!bytes.empty()) randombytes_buf(bytes.data(), bytes.size());
             const auto length = sodium_base64_encoded_len(bytes.size(), sodium_base64_VARIANT_URLSAFE_NO_PADDING);
             std::string encoded(length, '\0'); sodium_bin2base64(encoded.data(), encoded.size(), bytes.data(), bytes.size(), sodium_base64_VARIANT_URLSAFE_NO_PADDING);
@@ -1642,7 +1643,14 @@ public:
             if (!error.empty() || message_words.size() != 1) return false;
             const auto message = heap_->bytes({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), message_words[0]}, error);
             if (!message) return false;
-            auto tag = crypto_hmac_sha256(*key, *message);
+            std::array<std::uint8_t, crypto_auth_hmacsha256_BYTES> tag{};
+            const auto status = crypto_hmac_sha256(*key, *message, tag);
+            if (status != CryptoHmacSha256Status::Success) {
+                error = status == CryptoHmacSha256Status::InitializationFailed
+                    ? "libsodium initialization failed"
+                    : "HMAC-SHA256 operation failed";
+                return false;
+            }
             const auto value = heap_->make_bytes(binding.result_word, tag, error);
             sodium_memzero(tag.data(), tag.size());
             return value && publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
@@ -1651,7 +1659,7 @@ public:
             const auto input = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || input.size() != 1) return false;
             const auto text = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input[0]}, error); if (!text) return false;
-            static const int initialized = sodium_init(); if (initialized < 0) { error = "libsodium initialization failed"; return false; }
+            if (vj_sodium_init_once() != 0) { error = "libsodium initialization failed"; return false; }
             std::array<unsigned char, crypto_hash_sha256_BYTES> digest{}; crypto_hash_sha256(digest.data(), reinterpret_cast<const unsigned char*>(text->data()), text->size());
             std::array<char, crypto_hash_sha256_BYTES * 2 + 1> hex{}; sodium_bin2hex(hex.data(), hex.size(), digest.data(), digest.size());
             auto value = heap_->make_string(binding.result_word, std::string_view(hex.data(), hex.size() - 1), error); if (!value) return false;
@@ -1660,7 +1668,7 @@ public:
         if (host.module_index == vj_crypto_host_module && identity == VJCompilerHostIdentity::CryptoBase64UrlEncode) {
             const auto input = frame.read(expected_body->call_arguments[op.first_call_argument].value, error); if (!error.empty() || input.size() != 1) return false;
             const auto text = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input[0]}, error); if (!text) return false;
-            static const int initialized = sodium_init(); if (initialized < 0) { error = "libsodium initialization failed"; return false; }
+            if (vj_sodium_init_once() != 0) { error = "libsodium initialization failed"; return false; }
             const auto length = sodium_base64_encoded_len(text->size(), sodium_base64_VARIANT_URLSAFE_NO_PADDING); std::string encoded(length, '\0');
             sodium_bin2base64(encoded.data(), encoded.size(), reinterpret_cast<const unsigned char*>(text->data()), text->size(), sodium_base64_VARIANT_URLSAFE_NO_PADDING);
             auto value = heap_->make_string(binding.result_word, std::string_view(encoded.data(), encoded.size() - 1), error); if (!value) return false;
@@ -2024,7 +2032,7 @@ public:
                 program_->shapes()->graph().nodes()[binding.result_word-1].kind!=IR_TYPE_STRING){
                 error="job crypto UUID host has an invalid admitted signature";return false;
             }
-            static const int initialized=sodium_init();if(initialized<0){error="libsodium initialization failed";return false;}
+            if(vj_sodium_init_once()!=0){error="libsodium initialization failed";return false;}
             std::array<unsigned char,16> bytes{};crypto_uuid_random_block(bytes);
             bytes[6]=static_cast<unsigned char>((bytes[6]&0x0f)|0x40);
             bytes[8]=static_cast<unsigned char>((bytes[8]&0x3f)|0x80);
@@ -2045,7 +2053,7 @@ public:
                 const auto words=frame.read(expected_body->call_arguments[op.first_call_argument+i].value,error);if(!error.empty())return false;
                 const auto text=heap_->string({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),words[0]},error);if(!text)return false;texts[i]=*text;
             }
-            static const int initialized=sodium_init();if(initialized<0){error="libsodium initialization failed";return false;}
+            if(vj_sodium_init_once()!=0){error="libsodium initialization failed";return false;}
             auto key=std::make_shared<Ed25519KeyResource>(signing);
             if(!decode_key_hex(texts[signing?1:0],key->public_key)){error="Invalid Ed25519 public key hex";return false;}
             if(signing){

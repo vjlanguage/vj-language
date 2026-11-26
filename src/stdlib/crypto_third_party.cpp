@@ -17,7 +17,7 @@
 
 #ifdef VJ_USE_LIBSODIUM
 
-#include "crypto_sodium_internal.hpp"
+#include "vj/crypto_sodium_init.hpp"
 #include "crypto_third_party_internal.hpp"
 #include "vj/crypto_third_party_impl.hpp"
 #include <cstdint>
@@ -158,7 +158,10 @@ void vj_sha256(const uint8_t* data, size_t len, uint8_t digest[32]) {
     if (!digest) {
         return;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        memset(digest, 0, 32);
+        return;
+    }
     (void)crypto_hash_sha256(digest, data, (unsigned long long)len);
 }
 
@@ -205,7 +208,10 @@ void vj_sha512(const uint8_t* data, size_t len, uint8_t digest[64]) {
     if (!digest) {
         return;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        memset(digest, 0, 64);
+        return;
+    }
     (void)crypto_hash_sha512(digest, data, (unsigned long long)len);
 }
 
@@ -279,7 +285,9 @@ void vj_sha384(const uint8_t* data, size_t len, uint8_t digest[48]) {
 // ============================================================================
 
 static bool vj_aes256gcm_ready(void) {
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return false;
+    }
     return crypto_aead_aes256gcm_is_available() != 0;
 }
 
@@ -292,7 +300,9 @@ bool vj_aead_aes256gcm_encrypt(const uint8_t* key, // NOLINT(readability-functio
     if (!key || !nonce || !plaintext || !ciphertext || !ciphertext_len_out) {
         return false;
     }
-    if (ciphertext_capacity < plaintext_len + crypto_aead_aes256gcm_ABYTES) {
+    *ciphertext_len_out = 0;
+    if (plaintext_len > ciphertext_capacity ||
+        crypto_aead_aes256gcm_ABYTES > ciphertext_capacity - plaintext_len) {
         return false;
     }
     if (!vj_aes256gcm_ready()) {
@@ -320,10 +330,11 @@ bool vj_aead_aes256gcm_decrypt(const uint8_t* key, // NOLINT(readability-functio
     if (!key || !nonce || !ciphertext || !plaintext || !plaintext_len_out) {
         return false;
     }
+    *plaintext_len_out = 0;
     if (ciphertext_len < crypto_aead_aes256gcm_ABYTES) {
         return false;
     }
-    if (plaintext_capacity + crypto_aead_aes256gcm_ABYTES < ciphertext_len) {
+    if (plaintext_capacity < ciphertext_len - crypto_aead_aes256gcm_ABYTES) {
         return false;
     }
     if (!vj_aes256gcm_ready()) {
@@ -526,7 +537,9 @@ char* vj_tp_base64_encode(const uint8_t* data, size_t len, char* output, size_t 
     if (output_size < vj_tp_base64_encode_len(len)) {
         return nullptr;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return nullptr;
+    }
     if (sodium_bin2base64(output, output_size, data, len,
                           sodium_base64_VARIANT_ORIGINAL) == nullptr) {
         return nullptr;
@@ -538,7 +551,9 @@ size_t vj_tp_base64_decode(const char* input, size_t input_len, uint8_t* output,
     if (!input || !output || input_len == 0) {
         return 0;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return 0;
+    }
     size_t bin_len = 0;
     if (sodium_base642bin(output, output_size, input, input_len, nullptr, &bin_len, nullptr,
                           sodium_base64_VARIANT_ORIGINAL) != 0) {
@@ -608,7 +623,9 @@ size_t vj_tp_base64url_decode(const char* input, size_t input_len,
     if (!input || !output || input_len == 0) {
         return 0;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return 0;
+    }
     size_t bin_len = 0;
     if (sodium_base642bin(output, output_size, input, input_len, nullptr, &bin_len, nullptr,
                           sodium_base64_VARIANT_URLSAFE_NO_PADDING) != 0) {
@@ -629,7 +646,9 @@ size_t vj_tp_base64url_encode(const uint8_t* data, size_t len,
     if (output_size < vj_tp_base64url_encode_len(len)) {
         return 0;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return 0;
+    }
     if (sodium_bin2base64(output, output_size, data, len,
                           sodium_base64_VARIANT_URLSAFE_NO_PADDING) == nullptr) {
         return 0;
@@ -644,7 +663,9 @@ char* vj_tp_hex_encode(const uint8_t* data, size_t len, char* output, size_t out
     if (output_size < (len * 2) + 1) {
         return nullptr;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return nullptr;
+    }
     if (sodium_bin2hex(output, output_size, data, len) == nullptr) {
         return nullptr;
     }
@@ -658,7 +679,9 @@ size_t vj_tp_hex_decode(const char* input, size_t input_len, uint8_t* output, si
     if (output_size < input_len / 2) {
         return 0;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return 0;
+    }
     size_t bin_len = 0;
     if (sodium_hex2bin(output, output_size, input, input_len, nullptr, &bin_len, nullptr) != 0) {
         return 0;
@@ -709,7 +732,9 @@ bool vj_tp_crypto_is_zero(const uint8_t* data, size_t len) {
     if (!data) {
         return false;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return false;
+    }
     return sodium_is_zero(data, len) != 0;
 }
 
@@ -731,7 +756,9 @@ bool vj_pwhash_argon2id(const uint8_t* password, size_t password_len,
         return false;
     }
 
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return false;
+    }
     return crypto_pwhash(key, key_len, (const char*)password, password_len,
                          salt, opslimit, memlimit,
                          crypto_pwhash_ALG_DEFAULT) == 0;
@@ -777,11 +804,15 @@ bool vj_aead_xchacha20poly1305_encrypt(const uint8_t* key, // NOLINT(readability
     if (!key || !nonce || !plaintext || !ciphertext || !ciphertext_len_out) {
         return false;
     }
-    if (ciphertext_capacity < plaintext_len + crypto_aead_xchacha20poly1305_ietf_ABYTES) {
+    *ciphertext_len_out = 0;
+    if (plaintext_len > ciphertext_capacity ||
+        crypto_aead_xchacha20poly1305_ietf_ABYTES > ciphertext_capacity - plaintext_len) {
         return false;
     }
 
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return false;
+    }
     unsigned long long clen = 0;
     if (crypto_aead_xchacha20poly1305_ietf_encrypt(
             ciphertext, &clen, plaintext, (unsigned long long)plaintext_len,
@@ -803,14 +834,17 @@ bool vj_aead_xchacha20poly1305_decrypt(const uint8_t* key, // NOLINT(readability
     if (!key || !nonce || !ciphertext || !plaintext || !plaintext_len_out) {
         return false;
     }
+    *plaintext_len_out = 0;
     if (ciphertext_len < crypto_aead_xchacha20poly1305_ietf_ABYTES) {
         return false;
     }
-    if (plaintext_capacity + crypto_aead_xchacha20poly1305_ietf_ABYTES < ciphertext_len) {
+    if (plaintext_capacity < ciphertext_len - crypto_aead_xchacha20poly1305_ietf_ABYTES) {
         return false;
     }
 
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return false;
+    }
     unsigned long long mlen = 0;
     if (crypto_aead_xchacha20poly1305_ietf_decrypt(
             plaintext, &mlen, nullptr, ciphertext, (unsigned long long)ciphertext_len,
@@ -832,7 +866,9 @@ bool vj_ed25519_keypair(uint8_t public_key[VJ_ED25519_PUBLICKEYBYTES],
     if (!public_key || !secret_key) {
         return false;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return false;
+    }
     return crypto_sign_ed25519_keypair(public_key, secret_key) == 0;
 }
 
@@ -842,7 +878,9 @@ bool vj_ed25519_seed_keypair(uint8_t public_key[VJ_ED25519_PUBLICKEYBYTES],
     if (!public_key || !secret_key || !seed) {
         return false;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return false;
+    }
     return crypto_sign_ed25519_seed_keypair(public_key, secret_key, seed) == 0;
 }
 
@@ -852,7 +890,9 @@ bool vj_ed25519_sign(uint8_t signature[VJ_ED25519_SIGNATUREBYTES],
     if (!signature || !message || !secret_key) {
         return false;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return false;
+    }
     unsigned long long siglen = 0;
     return crypto_sign_ed25519_detached(signature, &siglen, message,
                                         (unsigned long long)message_len,
@@ -866,7 +906,9 @@ bool vj_ed25519_verify(const uint8_t signature[VJ_ED25519_SIGNATUREBYTES],
     if (!signature || !message || !public_key) {
         return false;
     }
-    vj_sodium_init_once();
+    if (vj_sodium_init_once() != 0) {
+        return false;
+    }
     return crypto_sign_ed25519_verify_detached(signature, message,
                                                (unsigned long long)message_len,
                                                public_key) == 0;

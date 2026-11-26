@@ -14449,6 +14449,58 @@ static void cpp_async_lambda_shared_cell_cancellation_releases_and_recovers() {
     REQUIRE_UNARY(runtime->scheduler().shutdown(error));
 }
 
+static void execute_cpp_crypto_fixture(const char* fixture, const char* diagnostic) {
+    const auto source_path = vj::test::module_source_path(
+        fixture).string();
+    struct Environment final {
+        const char* key = "VJ_STDLIB_PATH";
+        std::optional<std::string> previous;
+        explicit Environment(const std::string& value) {
+            if (const char* old = std::getenv(key)) previous = old;
+            REQUIRE_UNARY(::setenv(key, value.c_str(), 1) == 0);
+        }
+        ~Environment() {
+            if (previous) (void)::setenv(key, previous->c_str(), 1);
+            else (void)::unsetenv(key);
+        }
+    } stdlib(vj::test::module_source_path(
+        "engine/stdlib/std/io.vj").parent_path().string());
+    std::ifstream input(source_path, std::ios::binary);
+    REQUIRE_UNARY(input.good());
+    const std::string source((std::istreambuf_iterator<char>(input)), {});
+    std::string error;
+    auto compiler = vj::semantic::CheckedSourceOwner::check(source, source_path, error);
+    if (!compiler) std::cerr << diagnostic << " checking: " << error << '\n';
+    REQUIRE_UNARY(compiler);
+    const auto* entry = symbol_table_lookup(
+        compiler->graph().nodes()[0].analyzer->symbol_table, "main");
+    REQUIRE_UNARY(entry);
+    auto lowered = CheckedSourceProgram::lower_admitted_graph(
+        compiler->graph(), *entry, error);
+    if (!lowered) std::cerr << diagnostic << " lowering: " << error << '\n';
+    REQUIRE_UNARY(lowered);
+    lowered->attach_source_generation(compiler);
+    auto source_program = std::move(*lowered).publish(error);
+    REQUIRE_UNARY(source_program);
+    auto component = CheckedComponentProgram::freeze(source_program, 4096, error);
+    REQUIRE_UNARY(component);
+    auto session = ComponentProductSession::create(component, 16, 65536, error);
+    REQUIRE_UNARY(session);
+    auto result = session->execute(error);
+    if (!result) std::cerr << diagnostic << " execution: " << error << '\n';
+    REQUIRE_UNARY(result && result->scalar(error)->bits == 42 && session->close(error));
+}
+
+static void cpp_crypto_hmac_sha256_matches_reference() {
+    execute_cpp_crypto_fixture(
+        "tests/fixtures/cppCryptoHmacSha256.vj", "crypto HMAC");
+}
+
+static void cpp_crypto_hmac_sha256_accepts_empty_key_and_message() {
+    execute_cpp_crypto_fixture(
+        "tests/fixtures/cppCryptoHmacEmptyInput.vj", "empty-input crypto HMAC");
+}
+
 static void generated_lowering_types_survive_source_publication() {
     using Context = CheckedSourceProgram::LoweringContext;
     static_assert(!std::is_copy_constructible_v<Context::GeneratedTypes>);
@@ -16791,6 +16843,13 @@ TEST_CASE("cpp_async_lambda_shared_cell_cancellation_releases_and_recovers") {
     cpp_async_lambda_shared_cell_cancellation_releases_and_recovers();
 }
 
+TEST_CASE("cpp_crypto_hmac_sha256_matches_reference") {
+    cpp_crypto_hmac_sha256_matches_reference();
+}
+
+TEST_CASE("cpp_crypto_hmac_sha256_accepts_empty_key_and_message") {
+    cpp_crypto_hmac_sha256_accepts_empty_key_and_message();
+}
 
 TEST_CASE("http_bodyless_response_reuses_connection") {
     http_bodyless_response_reuses_connection();

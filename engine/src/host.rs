@@ -659,6 +659,9 @@ impl ProcessHost {
                     hex_encode(&private)
                 ))))
             }
+            (11, [RuntimeValue::Bytes(key), RuntimeValue::Bytes(message)]) => {
+                Ok(RuntimeValue::Bytes(hmac_sha256_bytes(key, message)))
+            }
             _ => Err("intrinsic.crypto received invalid arguments".to_owned()),
         }
     }
@@ -2774,6 +2777,11 @@ fn crypto_module() -> HostModuleSpec {
                 ExternalType::Task(Box::new(builtin(BuiltinType::Bool))),
             ),
             function("ed25519KeypairHex", Vec::new(), string.clone()),
+            function(
+                "hmacSha256",
+                vec![builtin(BuiltinType::Bytes), builtin(BuiltinType::Bytes)],
+                builtin(BuiltinType::Bytes),
+            ),
         ],
     }
 }
@@ -2951,6 +2959,12 @@ fn hex_encode(bytes: &[u8]) -> String {
         output.push(HEX[(byte & 0x0f) as usize] as char);
     }
     output
+}
+
+fn hmac_sha256_bytes(key: &[u8], message: &[u8]) -> bytes::Bytes {
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key);
+    let tag = ring::hmac::sign(&key, message);
+    bytes::Bytes::copy_from_slice(tag.as_ref())
 }
 
 fn validate_filesystem_layout(types: &TypeStore) -> Result<FilesystemAbi, String> {
@@ -4223,5 +4237,27 @@ impl<'de> Visitor<'de> for RuntimeJsonVisitor {
             properties.push((key, value));
         }
         Ok(RuntimeJson(RuntimeValue::Object(Arc::from(properties))))
+    }
+}
+
+#[cfg(test)]
+mod crypto_host_tests {
+    #[test]
+    fn hmac_sha256_matches_rfc_4231_test_case_one() {
+        crate::isolate_test!(
+            hmac_sha256_matches_rfc_4231_test_case_one,
+            __isolated_body_hmac_sha256_matches_rfc_4231_test_case_one
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_hmac_sha256_matches_rfc_4231_test_case_one() {
+        let key = [0x0b; 20];
+        let message = b"Hi There";
+        let tag = super::hmac_sha256_bytes(&key, message);
+        assert_eq!(
+            super::hex_encode(&tag),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
     }
 }

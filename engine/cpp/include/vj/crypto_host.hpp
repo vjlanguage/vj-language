@@ -2,6 +2,7 @@
 #define VJ_CPP_CRYPTO_HOST_HPP
 
 #include "vj/crypto_primitives.hpp"
+#include "vj/crypto_sodium_init.hpp"
 #include "vj/value_store.hpp"
 #include "vj/compiler_host_contract.hpp"
 #include <span>
@@ -34,8 +35,7 @@ inline VjStatus call_ed25519_host(ValueStore& values, VJCompilerHostIdentity ope
     std::uint32_t result_type, std::span<const VjValue> arguments,
     VjValue& result, std::string& error) {
     error.clear();
-    static const int initialized = sodium_init();
-    if (initialized < 0) { error = "libsodium initialization failed"; return VJ_STATUS_FAILED; }
+    if (vj_sodium_init_once() != 0) { error = "libsodium initialization failed"; return VJ_STATUS_FAILED; }
     using I = VJCompilerHostIdentity;
     using T = VJCompilerHostType;
     const bool load_signing = operation == I::CryptoLoadSigningKey;
