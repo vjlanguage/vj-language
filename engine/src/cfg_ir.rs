@@ -2496,6 +2496,14 @@ mod enum_payload_layout_tests {
 
     #[test]
     fn indexes_contiguous_enum_payloads_and_rejects_gaps() {
+        crate::isolate_test!(
+            indexes_contiguous_enum_payloads_and_rejects_gaps,
+            __isolated_body_indexes_contiguous_enum_payloads_and_rejects_gaps
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_indexes_contiguous_enum_payloads_and_rejects_gaps() {
         let contiguous = DeclarationId {
             module: ModuleId::from_index(0),
             item_index: 3,
