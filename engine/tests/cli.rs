@@ -5458,6 +5458,42 @@ async func main() {{
 }
 
 #[test]
+fn ordinary_run_rejects_caller_issued_quick_check_pragmas() {
+    crate::isolate_test!(
+        ordinary_run_rejects_caller_issued_quick_check_pragmas,
+        __isolated_body_ordinary_run_rejects_caller_issued_quick_check_pragmas
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_rejects_caller_issued_quick_check_pragmas() {
+    let package = TemporaryPackage::new("");
+    let database = package.0.join("quick-check-authorizer.sqlite");
+    let source = format!(
+        r#"
+import db from "std.db"
+
+async func main() -> int {{
+    let database = await db.open("sqlite:{}")
+    let _ = await db.execute(database, "CREATE TABLE values_table (value INTEGER)", [])
+    let queried = await db.queryOrNull(database, "PRAGMA quick_check(values_table)", [])
+    let executed = await db.executeOrNull(database, "PRAGMA quick_check(values_table)", [])
+    await db.close(database)
+    if queried != null {{ return 1; }}
+    if executed != null {{ return 2; }}
+    return 42
+}}
+"#,
+        database.display()
+    );
+    fs::write(package.entry(), source).unwrap();
+
+    let result = run_package(&package).output().unwrap();
+
+    assert_eq!(result.status.code(), Some(42), "{}", String::from_utf8_lossy(&result.stderr));
+}
+
+#[test]
 fn ordinary_run_rejects_row_producing_sql_before_execute_effect() {
     crate::isolate_test!(
         ordinary_run_rejects_row_producing_sql_before_execute_effect,
@@ -5509,6 +5545,88 @@ async func main() {{
         .unwrap();
     runtime.block_on(pool.close());
     assert_eq!(count, 0, "execute must reject RETURNING before the write");
+}
+
+#[test]
+fn ordinary_run_executes_alter_check_validation_without_accepting_returning_writes() {
+    crate::isolate_test!(
+        ordinary_run_executes_alter_check_validation_without_accepting_returning_writes,
+        __isolated_body_ordinary_run_executes_alter_check_validation_without_accepting_returning_writes
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_executes_alter_check_validation_without_accepting_returning_writes() {
+    let package = TemporaryPackage::new("");
+    let database = package.0.join("alter-check.sqlite");
+    let source = format!(
+        r#"
+import db from "std.db"
+import {{ SqlValue }} from "std.db"
+
+async func main() -> int {{
+    let database = await db.open("sqlite:{}")
+    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY)", [])
+    let _ = await db.execute(database, "INSERT INTO posts VALUES (1)", [])
+    if await db.execute(database,
+        " /* schema upgrade */ ALTER TABLE posts ADD COLUMN visible INTEGER NOT NULL DEFAULT 0 CHECK(visible IN (0,1))", []) < 0 {{
+        await db.close(database)
+        return 1
+    }}
+    let visible = await db.query(database, "SELECT visible FROM posts WHERE id = 1", [])
+    match visible[0][0] {{
+        SqlValue::Integer(value) => {{ if value != 0 {{ return 2; }} }}
+        _ => {{ return 3; }}
+    }}
+
+    let _ = await db.execute(database, "CREATE TABLE legacy_rows (value INTEGER)", [])
+    let _ = await db.execute(database, "INSERT INTO legacy_rows VALUES (7)", [])
+    let rejectedAlter = await db.executeOrNull(database,
+        "ALTER TABLE legacy_rows ADD COLUMN checked INTEGER NOT NULL DEFAULT 0 CHECK(checked = 1)", [])
+    if rejectedAlter != null {{
+        await db.close(database)
+        return 4
+    }}
+    if await db.execute(database,
+        "ALTER TABLE legacy_rows ADD COLUMN checked INTEGER NOT NULL DEFAULT 0 CHECK(checked IN (0,1))", []) < 0 {{
+        await db.close(database)
+        return 5
+    }}
+    let checked = await db.query(database, "SELECT checked FROM legacy_rows", [])
+    match checked[0][0] {{
+        SqlValue::Integer(value) => {{ if value != 0 {{ return 6; }} }}
+        _ => {{ return 7; }}
+    }}
+
+    let returning = await db.executeOrNull(database,
+        "INSERT INTO posts (id) VALUES (2) RETURNING id", [])
+    let count = await db.query(database, "SELECT COUNT(*) FROM posts", [])
+    await db.close(database)
+    if returning != null {{ return 8; }}
+    match count[0][0] {{
+        SqlValue::Integer(value) => {{ if value != 1 {{ return 9; }} }}
+        _ => {{ return 10; }}
+    }}
+    return 42
+}}
+"#,
+        database.display()
+    );
+    fs::write(package.entry(), source).unwrap();
+
+    let result = run_package(&package).output().unwrap();
+
+    assert_eq!(
+        result.status.code(),
+        Some(42),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        result.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
 }
 
 #[test]

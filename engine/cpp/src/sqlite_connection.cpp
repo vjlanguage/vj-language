@@ -34,6 +34,64 @@ bool fail(SqliteError& error, int code, std::string_view message) {
 bool sqlite_fail(sqlite3* db, SqliteError& error, int code) {
     return fail(error, code, db ? sqlite3_errmsg(db) : sqlite3_errstr(code));
 }
+bool next_sql_keyword(std::string_view sql, std::size_t& index, std::string_view& keyword) {
+    for (;;) {
+        while (index < sql.size() && static_cast<unsigned char>(sql[index]) <= ' ')
+            ++index;
+        if (sql.substr(index, 2) == "--") {
+            const auto newline = sql.find('\n', index + 2);
+            if (newline == std::string_view::npos) return false;
+            index = newline + 1;
+            continue;
+        }
+        if (sql.substr(index, 2) == "/*") {
+            const auto end = sql.find("*/", index + 2);
+            if (end == std::string_view::npos) return false;
+            index = end + 2;
+            continue;
+        }
+        break;
+    }
+    const auto start = index;
+    while (index < sql.size()) {
+        const auto byte = static_cast<unsigned char>(sql[index]);
+        if (!((byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z'))) break;
+        ++index;
+    }
+    if (index == start) return false;
+    keyword = sql.substr(start, index - start);
+    return true;
+}
+bool equals_sql_keyword(std::string_view actual, std::string_view expected) {
+    if (actual.size() != expected.size()) return false;
+    for (std::size_t index = 0; index < actual.size(); ++index) {
+        auto left = static_cast<unsigned char>(actual[index]);
+        auto right = static_cast<unsigned char>(expected[index]);
+        if (left >= 'a' && left <= 'z') left -= 'a' - 'A';
+        if (right >= 'a' && right <= 'z') right -= 'a' - 'A';
+        if (left != right) return false;
+    }
+    return true;
+}
+bool is_alter_table_statement(std::string_view sql) {
+    std::size_t index = 0;
+    std::string_view verb;
+    std::string_view object;
+    return next_sql_keyword(sql, index, verb) && equals_sql_keyword(verb, "ALTER") &&
+        next_sql_keyword(sql, index, object) && equals_sql_keyword(object, "TABLE");
+}
+class ScopedBool final {
+public:
+    ScopedBool(bool& target, bool value) noexcept : target_(target), previous_(target) {
+        target_ = value;
+    }
+    ~ScopedBool() noexcept { target_ = previous_; }
+    ScopedBool(const ScopedBool&) = delete;
+    ScopedBool& operator=(const ScopedBool&) = delete;
+private:
+    bool& target_;
+    bool previous_;
+};
 // Setup runs before the request authorizer. Each statement is fully consumed
 // and finalized before the connection can be published.
 bool setup_scalar(sqlite3* db, const char* sql, std::string& text, int& number,
@@ -294,6 +352,7 @@ private:
     std::size_t retained_bytes_ = 0;
 };
 struct SqliteConnection::Impl { sqlite3* db = nullptr; std::mutex mutex; bool trusted_control=false;
+    bool allow_internal_quick_check=false;
     Query::Impl* active_query = nullptr;
     // Keep the implementation state aligned with the public storage contract.
     // The open path installs the caller's budget immediately; these values are
@@ -391,8 +450,13 @@ std::unique_ptr<SqliteConnection> SqliteConnection::open(std::string_view filena
     if (!configure_storage(impl->db, memory, storage, impl->storage, error)) return {};
     // Request SQL cannot change configuration or open another database file.
     setup = sqlite3_set_authorizer(impl->db, [](void* context, int action,
-        const char*, const char*, const char*, const char*) -> int {
-        if(action==SQLITE_PRAGMA || action==SQLITE_SAVEPOINT || action==SQLITE_ATTACH || action==SQLITE_DETACH)
+        const char* first, const char* second, const char*, const char*) -> int {
+        const auto& owner = *static_cast<Impl*>(context);
+        const bool read_only_check = owner.allow_internal_quick_check &&
+            action == SQLITE_PRAGMA && first && second &&
+            equals_sql_keyword(first, "quick_check");
+        if ((action == SQLITE_PRAGMA && !read_only_check) || action==SQLITE_SAVEPOINT ||
+            action==SQLITE_ATTACH || action==SQLITE_DETACH)
             return SQLITE_DENY;
         if(action==SQLITE_TRANSACTION && !static_cast<Impl*>(context)->trusted_control)return SQLITE_DENY;
         return SQLITE_OK;
@@ -541,7 +605,10 @@ std::unique_ptr<SqliteConnection::Query> SqliteConnection::start_query_locked(st
     // Allocate the outer owner before transferring a live borrow: an allocation
     // failure must not run a query destructor while this mutex is held.
     auto query = std::unique_ptr<Query>(new Query());
-    auto statement = impl_->statements.acquire(impl_->db, sql, error);
+    auto statement = [&] {
+        ScopedBool internal_validation(impl_->allow_internal_quick_check, false);
+        return impl_->statements.acquire(impl_->db, sql, error);
+    }();
     if (!statement) return {};
     if (!bind(impl_->db, statement.get(), parameters, error, &impl_->cost)) {
         error.phase = SqliteFailurePhase::Bind; return {};
@@ -585,13 +652,19 @@ std::optional<std::int64_t> SqliteConnection::execute(std::string_view sql,
     std::lock_guard lock(impl_->mutex); error = {};
     SqliteCostProfile::Scope total_cost(&impl_->cost, SqliteCostProfile::Phase::Execute);
     if (impl_->active_query) { fail(error, SQLITE_MISUSE, "SQLite connection has an owned query"); return std::nullopt; }
-    auto statement = impl_->statements.acquire(impl_->db, sql, error);
+    auto statement = [&] {
+        ScopedBool internal_validation(
+            impl_->allow_internal_quick_check, is_alter_table_statement(sql));
+        return impl_->statements.acquire(impl_->db, sql, error);
+    }();
     if (!statement) return std::nullopt;
     if (!bind(impl_->db, statement.get(), parameters, error, &impl_->cost)) {
         error.phase = SqliteFailurePhase::Bind; return std::nullopt;
     }
-    // RETURNING belongs to query; reject before any write takes place.
-    if (sqlite3_column_count(statement.get()) != 0) {
+    // SQLite exposes ALTER TABLE CHECK validation as an internal result
+    // expression; it produces no application rows when stepped. Other
+    // result-producing statements, especially DML RETURNING, belong to query.
+    if (sqlite3_column_count(statement.get()) != 0 && !is_alter_table_statement(sql)) {
         fail(error, SQLITE_MISUSE, "Row-producing SQL requires query"); return std::nullopt;
     }
     const auto before = sqlite3_total_changes64(impl_->db);

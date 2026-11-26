@@ -494,22 +494,16 @@ mod sqlite_batch {
                 connection_reusable: handlers_cleared,
             };
         }
-        if set_request_authorizer(handle, true).is_err() {
-            let handlers_cleared = cancellation_handlers.clear().is_ok();
-            let rolled_back = unsafe { exec(database, "ROLLBACK") }.is_ok();
-            return Execution {
-                committed: false,
-                connection_reusable: handlers_cleared && rolled_back,
-            };
-        }
-
         let outcome = batch.iter().try_for_each(|(sql, parameters)| {
             if scope.is_cancelled() {
                 return Err(());
             }
+            if set_request_authorizer(handle, true, is_alter_table_statement(sql)).is_err() {
+                return Err(());
+            }
             unsafe { execute_statement(database, sql, parameters) }
         });
-        if set_request_authorizer(handle, false).is_err() {
+        if set_request_authorizer(handle, false, false).is_err() {
             let _ = cancellation_handlers.clear();
             let _ = unsafe { exec(database, "ROLLBACK") };
             return Execution {
@@ -703,13 +697,23 @@ mod sqlite_batch {
         if context.scope.is_cancelled() { 0 } else { 1 }
     }
 
+    static ALLOW_INTERNAL_QUICK_CHECK_CONTEXT: u8 = 0;
+
     pub(super) fn set_request_authorizer(
         handle: &mut sqlx::sqlite::LockedSqliteHandle<'_>,
         enabled: bool,
+        allow_internal_quick_check: bool,
     ) -> Result<(), ()> {
         let database = handle.as_raw_handle().as_ptr();
         let callback = enabled.then_some(authorize_request_sql as Authorizer);
-        let status = unsafe { sqlite::sqlite3_set_authorizer(database, callback, ptr::null_mut()) };
+        let context = if enabled && allow_internal_quick_check {
+            std::ptr::addr_of!(ALLOW_INTERNAL_QUICK_CHECK_CONTEXT)
+                .cast_mut()
+                .cast::<c_void>()
+        } else {
+            ptr::null_mut()
+        };
+        let status = unsafe { sqlite::sqlite3_set_authorizer(database, callback, context) };
         if status == sqlite::SQLITE_OK {
             Ok(())
         } else {
@@ -718,21 +722,28 @@ mod sqlite_batch {
     }
 
     unsafe extern "C" fn authorize_request_sql(
-        _context: *mut c_void,
+        context: *mut c_void,
         action: c_int,
-        _first: *const c_char,
-        _second: *const c_char,
+        first: *const c_char,
+        second: *const c_char,
         _database: *const c_char,
         _trigger: *const c_char,
     ) -> c_int {
+        let allowed_check = !context.is_null()
+            && action == sqlite::SQLITE_PRAGMA
+            && !first.is_null()
+            && !second.is_null()
+            && unsafe { CStr::from_ptr(first) }
+                .to_bytes()
+                .eq_ignore_ascii_case(b"quick_check");
         if matches!(
             action,
-            sqlite::SQLITE_PRAGMA
-                | sqlite::SQLITE_TRANSACTION
+            sqlite::SQLITE_TRANSACTION
                 | sqlite::SQLITE_SAVEPOINT
                 | sqlite::SQLITE_ATTACH
                 | sqlite::SQLITE_DETACH
-        ) {
+        ) || (action == sqlite::SQLITE_PRAGMA && !allowed_check)
+        {
             sqlite::SQLITE_DENY
         } else {
             sqlite::SQLITE_OK
@@ -777,6 +788,50 @@ mod sqlite_batch {
         }
     }
 
+    pub(super) fn execute_result_columns_require_query(sql: &str, has_result_columns: bool) -> bool {
+        has_result_columns && !is_alter_table_statement(sql)
+    }
+
+    pub(super) fn is_alter_table_statement(sql: &str) -> bool {
+        let bytes = sql.as_bytes();
+        let Some((verb, next)) = next_sql_keyword(bytes, 0) else {
+            return false;
+        };
+        if !verb.eq_ignore_ascii_case(b"ALTER") {
+            return false;
+        }
+        next_sql_keyword(bytes, next)
+            .is_some_and(|(object, _)| object.eq_ignore_ascii_case(b"TABLE"))
+    }
+
+    fn next_sql_keyword(bytes: &[u8], mut index: usize) -> Option<(&[u8], usize)> {
+        loop {
+            while bytes.get(index).is_some_and(u8::is_ascii_whitespace) {
+                index += 1;
+            }
+            if bytes.get(index..index + 2) == Some(b"--") {
+                index = bytes[index + 2..]
+                    .iter()
+                    .position(|byte| *byte == b'\n')
+                    .map(|newline| index + 2 + newline + 1)?;
+                continue;
+            }
+            if bytes.get(index..index + 2) == Some(b"/*") {
+                index = bytes[index + 2..]
+                    .windows(2)
+                    .position(|pair| pair == b"*/")
+                    .map(|end| index + 2 + end + 2)?;
+                continue;
+            }
+            break;
+        }
+        let start = index;
+        while bytes.get(index).is_some_and(u8::is_ascii_alphabetic) {
+            index += 1;
+        }
+        (index > start).then_some((&bytes[start..index], index))
+    }
+
     pub(super) fn total_changes(handle: &mut sqlx::sqlite::LockedSqliteHandle<'_>) -> i64 {
         let database = handle.as_raw_handle().as_ptr();
         unsafe { sqlite::sqlite3_total_changes64(database) }
@@ -787,12 +842,12 @@ mod sqlite_batch {
         sql: &str,
         parameters: &[HostValue],
     ) -> Result<(), ()> {
-        let sql = CString::new(sql).map_err(|_| ())?;
+        let sql_cstring = CString::new(sql).map_err(|_| ())?;
         let expected_parameters = c_int::try_from(parameters.len()).map_err(|_| ())?;
         let mut statement = ptr::null_mut();
         let mut tail = ptr::null();
         let status = unsafe {
-            sqlite::sqlite3_prepare_v3(database, sql.as_ptr(), -1, 0, &mut statement, &mut tail)
+            sqlite::sqlite3_prepare_v3(database, sql_cstring.as_ptr(), -1, 0, &mut statement, &mut tail)
         };
         if status != sqlite::SQLITE_OK || statement.is_null() {
             if !statement.is_null() {
@@ -804,7 +859,10 @@ mod sqlite_batch {
         }
         let prepared = unsafe { CStr::from_ptr(tail) }.to_bytes();
         if !trailing_sql_is_trivia(prepared)
-            || unsafe { sqlite::sqlite3_column_count(statement) } != 0
+            || execute_result_columns_require_query(
+                sql,
+                unsafe { sqlite::sqlite3_column_count(statement) } != 0,
+            )
             || unsafe { sqlite::sqlite3_bind_parameter_count(statement) } != expected_parameters
         {
             unsafe {
@@ -962,7 +1020,20 @@ async fn set_request_sql_authorizer(
         .lock_handle()
         .await
         .map_err(|error| format!("SQLite could not lock the database handle: {error}"))?;
-    sqlite_batch::set_request_authorizer(&mut handle, enabled)
+    sqlite_batch::set_request_authorizer(&mut handle, enabled, false)
+        .map_err(|_| "SQLite request SQL authorizer could not be updated".to_owned())
+}
+
+async fn set_request_sql_authorizer_for_statement(
+    connection: &mut sqlx::SqliteConnection,
+    sql: &str,
+) -> Result<(), String> {
+    let mut handle = connection
+        .lock_handle()
+        .await
+        .map_err(|error| format!("SQLite could not lock the database handle: {error}"))?;
+    let allow_internal_quick_check = sqlite_batch::is_alter_table_statement(sql);
+    sqlite_batch::set_request_authorizer(&mut handle, true, allow_internal_quick_check)
         .map_err(|_| "SQLite request SQL authorizer could not be updated".to_owned())
 }
 
@@ -2801,7 +2872,7 @@ pub(crate) async fn execute_with_admission(
     }
     let mut reusable = true;
     let execution_result = async {
-        if let Err(error) = set_request_sql_authorizer(&mut connection, true).await {
+        if let Err(error) = set_request_sql_authorizer_for_statement(&mut connection, &sql).await {
             reusable = false;
             return Err(error);
         }
@@ -2817,7 +2888,7 @@ pub(crate) async fn execute_with_admission(
                 return Err(error);
             }
         };
-        if has_result_columns {
+        if sqlite_batch::execute_result_columns_require_query(&sql, has_result_columns) {
             if set_request_sql_authorizer(&mut connection, false)
                 .await
                 .is_err()
@@ -3152,7 +3223,7 @@ pub(crate) async fn execute_transaction_with_admission(
                 for parameter in parameters {
                     statement = bind_parameter(statement, parameter)?;
                 }
-                set_request_sql_authorizer(&mut **transaction, true).await?;
+                set_request_sql_authorizer_for_statement(&mut **transaction, &sql).await?;
                 let has_result_columns =
                     match statement_returns_rows(&mut **transaction, &sql).await {
                         Ok(has_result_columns) => has_result_columns,
@@ -3161,7 +3232,7 @@ pub(crate) async fn execute_transaction_with_admission(
                             return Err(error);
                         }
                     };
-                if has_result_columns {
+                if sqlite_batch::execute_result_columns_require_query(&sql, has_result_columns) {
                     set_request_sql_authorizer(&mut **transaction, false).await?;
                     return Err("Row-producing SQL requires query".to_owned());
                 }

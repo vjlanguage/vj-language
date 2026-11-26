@@ -232,6 +232,45 @@ TEST_CASE("SQLite statement owner handles statements larger than its cache budge
     CHECK(sqlite_allocator_errors.load() == 0);
 }
 
+TEST_CASE("SQLite execute allows ALTER TABLE check validation and preserves RETURNING rejection") {
+    REQUIRE(install_sqlite_allocation_ledger());
+    SqliteError error;
+    auto db = SqliteConnection::open(":memory:", {SqliteStorageProfile::RollbackFull, 100}, error);
+    REQUIRE(db);
+    REQUIRE(db->execute("CREATE TABLE posts (id INTEGER PRIMARY KEY)", {}, error) == 0);
+    REQUIRE(db->execute("INSERT INTO posts VALUES (1)", {}, error) == 1);
+    CHECK(db->execute(
+        " /* schema upgrade */ ALTER TABLE posts ADD COLUMN visible INTEGER NOT NULL DEFAULT 0 "
+        "CHECK(visible IN (0,1))", {}, error) == 0);
+    expect_value(*db, "SELECT visible FROM posts WHERE id = 1", 0);
+
+    REQUIRE(db->execute("CREATE TABLE legacy_rows (value INTEGER)", {}, error) == 0);
+    REQUIRE(db->execute("INSERT INTO legacy_rows VALUES (7)", {}, error) == 1);
+    CHECK(!db->execute(
+        "ALTER TABLE legacy_rows ADD COLUMN checked INTEGER NOT NULL DEFAULT 0 CHECK(checked = 1)",
+        {}, error));
+    CHECK(db->execute(
+        "ALTER TABLE legacy_rows ADD COLUMN checked INTEGER NOT NULL DEFAULT 0 CHECK(checked IN (0,1))",
+        {}, error) == 0);
+    expect_value(*db, "SELECT checked FROM legacy_rows", 0);
+
+    CHECK(!db->execute("INSERT INTO posts (id) VALUES (2) RETURNING id", {}, error));
+    expect_value(*db, "SELECT COUNT(*) FROM posts", 1);
+    CHECK(db->close_code() == SQLITE_OK);
+    CHECK(sqlite_allocator_errors.load() == 0);
+}
+
+TEST_CASE("SQLite request authorizer rejects caller-issued quick_check pragmas") {
+    SqliteError error;
+    auto db = SqliteConnection::open(":memory:", {SqliteStorageProfile::RollbackFull, 100}, error);
+    REQUIRE(db);
+    REQUIRE(db->execute("CREATE TABLE values_table (value INTEGER)", {}, error) == 0);
+
+    CHECK(!db->query("PRAGMA quick_check(values_table)", {}, error));
+    CHECK(!db->execute("PRAGMA quick_check(values_table)", {}, error));
+    CHECK(db->close_code() == SQLITE_OK);
+}
+
 TEST_CASE("SQLite statement owner clears bindings after a failed parameter bind") {
     REQUIRE(install_sqlite_allocation_ledger());
     SqliteError error;
