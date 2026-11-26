@@ -71,3 +71,4 @@ unsafe_code = "deny"
 
 [patch.crates-io]
 hyper = { path = "../third_party/vendor/hyper" }
+sqlx-sqlite = { path = "../third_party/vendor/sqlx-sqlite" }

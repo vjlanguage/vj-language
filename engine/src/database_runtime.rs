@@ -266,10 +266,10 @@ pub(crate) async fn query_with_admission(
         let _ = connection.close().await;
         return Err(error);
     }
-    let mut statement = sqlx::query(AssertSqlSafe(&*sql));
-    for parameter in parameters {
-        statement = bind_parameter(statement, parameter)?;
-    }
+    let parameters = parameters
+        .into_iter()
+        .map(raw_query_parameter)
+        .collect::<Result<Vec<_>, _>>()?;
     if let Some(scope) = &scope {
         if scope.is_cancelled() {
             return Err("SQLite query was cancelled before execution".to_owned());
@@ -283,33 +283,63 @@ pub(crate) async fn query_with_admission(
         };
         busy_handler = Some(handler);
     }
+    let mut connection = Some(connection);
     let mut reusable = true;
     let query_result = async {
-        if let Err(error) = set_request_sql_authorizer(&mut connection, true).await {
+        let Some(mut query_connection) = connection.take() else {
             reusable = false;
+            return Err("SQLite query connection is unavailable".to_owned());
+        };
+        if let Err(error) = set_request_sql_authorizer(&mut query_connection, true).await {
+            reusable = false;
+            connection = Some(query_connection);
             return Err(error);
         }
-        if let Err(error) = statement_returns_rows(&mut connection, &sql).await {
-            if set_request_sql_authorizer(&mut connection, false)
-                .await
-                .is_err()
-            {
+
+        let runtime = tokio::runtime::Handle::current();
+        let query_sql = sql.clone();
+        let query_scope = scope.clone();
+        let (returned_connection, rows) = match tokio::task::spawn_blocking(move || {
+            let query_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut handle =
+                    runtime
+                        .block_on(query_connection.lock_handle())
+                        .map_err(|error| {
+                            format!("SQLite could not lock the database handle: {error}")
+                        })?;
+                sqlite_batch::query(&mut handle, &query_sql, &parameters, query_scope.as_ref())
+            }))
+            .unwrap_or_else(|_| Err("SQLite query worker panicked".to_owned()));
+            (query_connection, query_result)
+        })
+        .await
+        {
+            Ok(result) => result,
+            Err(error) => {
                 reusable = false;
+                return Err(format!("SQLite query worker failed: {error}"));
             }
-            return Err(error);
-        }
-        let rows = statement
-            .fetch_all(&mut *connection)
-            .await
-            .map_err(|error| format!("SQLite query failed: {error}"));
-        if let Err(error) = set_request_sql_authorizer(&mut connection, false).await {
+        };
+        query_connection = returned_connection;
+        if let Err(error) = set_request_sql_authorizer(&mut query_connection, false).await {
             reusable = false;
+            connection = Some(query_connection);
             return Err(error);
         }
-        rows.map(|rows| rows_to_host_value(&rows))
-            .and_then(|rows| rows)
+        connection = Some(query_connection);
+        rows
     }
     .await;
+    let Some(mut connection) = connection else {
+        if scope
+            .as_ref()
+            .is_some_and(WeakCancellationScope::is_cancelled)
+            && query_result.is_err()
+        {
+            return Err("SQLite query was cancelled".to_owned());
+        }
+        return query_result;
+    };
     if let Err(error) = clear_cancellation_handlers(&mut connection, &mut busy_handler).await {
         let _ = connection.close().await;
         return Err(error);
@@ -433,7 +463,7 @@ pub(crate) async fn execute_batch_with_admission(
 
 #[allow(unsafe_code)]
 mod sqlite_batch {
-    use std::ffi::{CStr, CString, c_char, c_int, c_void};
+    use std::ffi::{CStr, CString, c_int, c_void};
     use std::ptr;
     use std::sync::Arc;
 
@@ -445,15 +475,6 @@ mod sqlite_batch {
         scope: WeakCancellationScope,
         busy_sleep_milliseconds: std::sync::atomic::AtomicU64,
     }
-
-    type Authorizer = unsafe extern "C" fn(
-        *mut c_void,
-        c_int,
-        *const c_char,
-        *const c_char,
-        *const c_char,
-        *const c_char,
-    ) -> c_int;
 
     pub(super) struct Execution {
         pub committed: bool,
@@ -697,57 +718,19 @@ mod sqlite_batch {
         if context.scope.is_cancelled() { 0 } else { 1 }
     }
 
-    static ALLOW_INTERNAL_QUICK_CHECK_CONTEXT: u8 = 0;
-
     pub(super) fn set_request_authorizer(
         handle: &mut sqlx::sqlite::LockedSqliteHandle<'_>,
         enabled: bool,
         allow_internal_quick_check: bool,
     ) -> Result<(), ()> {
-        let database = handle.as_raw_handle().as_ptr();
-        let callback = enabled.then_some(authorize_request_sql as Authorizer);
-        let context = if enabled && allow_internal_quick_check {
-            std::ptr::addr_of!(ALLOW_INTERNAL_QUICK_CHECK_CONTEXT)
-                .cast_mut()
-                .cast::<c_void>()
+        let mode = if !enabled {
+            sqlx::sqlite::RequestAuthorizationMode::Disabled
+        } else if allow_internal_quick_check {
+            sqlx::sqlite::RequestAuthorizationMode::RestrictedAllowQuickCheck
         } else {
-            ptr::null_mut()
+            sqlx::sqlite::RequestAuthorizationMode::Restricted
         };
-        let status = unsafe { sqlite::sqlite3_set_authorizer(database, callback, context) };
-        if status == sqlite::SQLITE_OK {
-            Ok(())
-        } else {
-            Err(())
-        }
-    }
-
-    unsafe extern "C" fn authorize_request_sql(
-        context: *mut c_void,
-        action: c_int,
-        first: *const c_char,
-        second: *const c_char,
-        _database: *const c_char,
-        _trigger: *const c_char,
-    ) -> c_int {
-        let allowed_check = !context.is_null()
-            && action == sqlite::SQLITE_PRAGMA
-            && !first.is_null()
-            && !second.is_null()
-            && unsafe { CStr::from_ptr(first) }
-                .to_bytes()
-                .eq_ignore_ascii_case(b"quick_check");
-        if matches!(
-            action,
-            sqlite::SQLITE_TRANSACTION
-                | sqlite::SQLITE_SAVEPOINT
-                | sqlite::SQLITE_ATTACH
-                | sqlite::SQLITE_DETACH
-        ) || (action == sqlite::SQLITE_PRAGMA && !allowed_check)
-        {
-            sqlite::SQLITE_DENY
-        } else {
-            sqlite::SQLITE_OK
-        }
+        handle.set_request_authorization_mode(mode).map_err(|_| ())
     }
 
     pub(super) fn statement_returns_rows(
@@ -786,6 +769,119 @@ mod sqlite_batch {
         } else {
             Err(())
         }
+    }
+
+    pub(super) fn query(
+        handle: &mut sqlx::sqlite::LockedSqliteHandle<'_>,
+        sql: &str,
+        parameters: &[HostValue],
+        scope: Option<&WeakCancellationScope>,
+    ) -> Result<HostValue, String> {
+        if sql.is_empty() || sql.as_bytes().contains(&0) {
+            return Err(sql_contract_error());
+        }
+        handle
+            .with_cached_statement(sql, |statement| {
+                if !statement.prepare_single()? {
+                    return Err(sqlx::Error::Protocol(sql_contract_error()));
+                }
+                let parameter_count = statement.parameter_count()?;
+                if parameter_count != parameters.len() {
+                    return Err(sqlx::Error::Protocol(format!(
+                        "SQLite query expected {parameter_count} parameters but received {}",
+                        parameters.len()
+                    )));
+                }
+
+                for (index, value) in parameters.iter().enumerate() {
+                    let value = match value {
+                        HostValue::Null => sqlx::sqlite::CachedSqliteBindValue::Null,
+                        HostValue::Boolean(value) => {
+                            sqlx::sqlite::CachedSqliteBindValue::Integer(i64::from(*value))
+                        }
+                        HostValue::Integer(value) => {
+                            sqlx::sqlite::CachedSqliteBindValue::Integer(*value)
+                        }
+                        HostValue::Float(value) if value.is_finite() => {
+                            sqlx::sqlite::CachedSqliteBindValue::Real(*value)
+                        }
+                        HostValue::Float(_) => {
+                            return Err(sqlx::Error::Protocol(
+                                "SQLite parameters cannot contain non-finite floats".to_owned(),
+                            ));
+                        }
+                        HostValue::String(value) => {
+                            sqlx::sqlite::CachedSqliteBindValue::Text(value)
+                        }
+                        HostValue::Bytes(value) => sqlx::sqlite::CachedSqliteBindValue::Blob(value),
+                        HostValue::Array(_)
+                        | HostValue::Object(_)
+                        | HostValue::Struct { .. }
+                        | HostValue::Enum { .. } => {
+                            return Err(sqlx::Error::Protocol(
+                                "SQLite parameter has an invalid std.db.SqlValue payload"
+                                    .to_owned(),
+                            ));
+                        }
+                    };
+                    statement.bind(index + 1, value)?;
+                }
+
+                let mut rows = Vec::new();
+                while statement.step()? {
+                    if scope.is_some_and(WeakCancellationScope::is_cancelled) {
+                        return Err(sqlx::Error::Protocol(
+                            "SQLite query was cancelled".to_owned(),
+                        ));
+                    }
+                    let column_count = statement.column_count()?;
+                    let mut values = Vec::with_capacity(column_count);
+                    for index in 0..column_count {
+                        let value = match statement.column_value(index)? {
+                            sqlx::sqlite::CachedSqliteColumnValue::Null => {
+                                super::sql_value("Null", Vec::new())
+                            }
+                            sqlx::sqlite::CachedSqliteColumnValue::Integer(value) => {
+                                super::sql_value("Integer", vec![HostValue::Integer(value)])
+                            }
+                            sqlx::sqlite::CachedSqliteColumnValue::Real(value) => {
+                                super::sql_value("Float", vec![HostValue::Float(value)])
+                            }
+                            sqlx::sqlite::CachedSqliteColumnValue::Text(bytes) => {
+                                let text = std::str::from_utf8(bytes).map_err(|error| {
+                                    sqlx::Error::Protocol(format!(
+                                        "SQLite result text is not valid UTF-8: {error}"
+                                    ))
+                                })?;
+                                super::sql_value(
+                                    "String",
+                                    vec![HostValue::String(Arc::<str>::from(text))],
+                                )
+                            }
+                            sqlx::sqlite::CachedSqliteColumnValue::Blob(_) => {
+                                return Err(sqlx::Error::Protocol(
+                                    "SQLite result column has unsupported type 'BLOB'".to_owned(),
+                                ));
+                            }
+                            sqlx::sqlite::CachedSqliteColumnValue::Unknown => {
+                                return Err(sqlx::Error::Protocol(
+                                    "SQLite result column has unsupported type 'UNKNOWN'"
+                                        .to_owned(),
+                                ));
+                            }
+                        };
+                        values.push(value);
+                    }
+                    rows.push(HostValue::Array(values));
+                }
+                Ok(HostValue::Array(rows))
+            })
+            .map_err(|error| format!("SQLite query failed: {error}"))
+    }
+
+    fn sql_contract_error() -> String {
+        "SQLite SQL must be nonempty, NUL-free, and contain one statement with valid trailing trivia"
+            .to_owned()
     }
 
     pub(super) fn execute_result_columns_require_query(
@@ -2702,6 +2798,164 @@ mod tests {
     }
 
     #[test]
+    fn query_cached_sqlite_row_decode_preserves_values_and_parameters() {
+        crate::isolate_test!(
+            query_cached_sqlite_row_decode_preserves_values_and_parameters,
+            __isolated_body_query_cached_sqlite_row_decode_preserves_values_and_parameters
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_query_cached_sqlite_row_decode_preserves_values_and_parameters() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        runtime.block_on(async {
+            let (_database, pools) = sqlite_test_database("cached-query-row-decode", false).await;
+            assert!(
+                query(&pools, 1, "SELECT ?, ?, ?, ?, ?".to_owned(), Vec::new(),)
+                    .await
+                    .is_err()
+            );
+            let rows = query(
+                &pools,
+                1,
+                "SELECT ?, ?, ?, ?, ?".to_owned(),
+                vec![
+                    sql_value("Null", Vec::new()),
+                    sql_value("Bool", vec![HostValue::Boolean(true)]),
+                    sql_value("Integer", vec![HostValue::Integer(42)]),
+                    sql_value("Float", vec![HostValue::Float(3.5)]),
+                    sql_value("String", vec![HostValue::String(Arc::from("hello"))]),
+                ],
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                rows,
+                HostValue::Array(vec![HostValue::Array(vec![
+                    sql_value("Null", Vec::new()),
+                    sql_value("Integer", vec![HostValue::Integer(1)]),
+                    sql_value("Integer", vec![HostValue::Integer(42)]),
+                    sql_value("Float", vec![HostValue::Float(3.5)]),
+                    sql_value("String", vec![HostValue::String(Arc::from("hello"))]),
+                ])])
+            );
+            let reused_rows = query(
+                &pools,
+                1,
+                "SELECT ?, ?, ?, ?, ?".to_owned(),
+                vec![
+                    sql_value("Null", Vec::new()),
+                    sql_value("Bool", vec![HostValue::Boolean(false)]),
+                    sql_value("Integer", vec![HostValue::Integer(-19)]),
+                    sql_value("Float", vec![HostValue::Float(-2.25)]),
+                    sql_value("String", vec![HostValue::String(Arc::from("reused"))]),
+                ],
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                reused_rows,
+                HostValue::Array(vec![HostValue::Array(vec![
+                    sql_value("Null", Vec::new()),
+                    sql_value("Integer", vec![HostValue::Integer(0)]),
+                    sql_value("Integer", vec![HostValue::Integer(-19)]),
+                    sql_value("Float", vec![HostValue::Float(-2.25)]),
+                    sql_value("String", vec![HostValue::String(Arc::from("reused"))]),
+                ])])
+            );
+            let pool = get_pool(&pools, 1).await.unwrap();
+            pool.close().await;
+        });
+    }
+
+    #[test]
+    fn request_authorizer_mode_changes_do_not_reprepare_cached_sql() {
+        crate::isolate_test!(
+            request_authorizer_mode_changes_do_not_reprepare_cached_sql,
+            __isolated_body_request_authorizer_mode_changes_do_not_reprepare_cached_sql
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_request_authorizer_mode_changes_do_not_reprepare_cached_sql() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        runtime.block_on(async {
+            let (_database, pools) = sqlite_test_database("authorizer-cache-reuse", false).await;
+            let pool = get_pool(&pools, 1).await.unwrap();
+            let mut connection = pool.acquire().await.unwrap();
+            let mut handle = connection.lock_handle().await.unwrap();
+            let restricted = sqlx::sqlite::RequestAuthorizationMode::Restricted;
+
+            handle.set_request_authorization_mode(restricted).unwrap();
+            handle
+                .with_cached_statement("SELECT 7", |statement| {
+                    assert!(statement.prepare_single()?);
+                    assert!(statement.step()?);
+                    assert!(matches!(
+                        statement.column_value(0)?,
+                        sqlx::sqlite::CachedSqliteColumnValue::Integer(7)
+                    ));
+                    Ok(())
+                })
+                .unwrap();
+            handle
+                .set_request_authorization_mode(sqlx::sqlite::RequestAuthorizationMode::Disabled)
+                .unwrap();
+
+            handle.set_request_authorization_mode(restricted).unwrap();
+            handle
+                .with_cached_statement("SELECT 7", |statement| {
+                    assert!(statement.prepare_single()?);
+                    assert_eq!(statement.reprepare_count()?, 0);
+                    assert!(statement.step()?);
+                    assert!(matches!(
+                        statement.column_value(0)?,
+                        sqlx::sqlite::CachedSqliteColumnValue::Integer(7)
+                    ));
+                    Ok(())
+                })
+                .unwrap();
+
+            handle
+                .set_request_authorization_mode(
+                    sqlx::sqlite::RequestAuthorizationMode::RestrictedAllowQuickCheck,
+                )
+                .unwrap();
+            handle
+                .with_cached_statement("PRAGMA quick_check", |statement| {
+                    assert!(statement.prepare_single()?);
+                    assert!(statement.step()?);
+                    Ok(())
+                })
+                .unwrap();
+            handle.set_request_authorization_mode(restricted).unwrap();
+            assert!(
+                handle
+                    .with_cached_statement("PRAGMA quick_check", |statement| {
+                        statement.prepare_single()?;
+                        Ok(())
+                    })
+                    .is_err()
+            );
+
+            handle
+                .set_request_authorization_mode(sqlx::sqlite::RequestAuthorizationMode::Disabled)
+                .unwrap();
+            drop(handle);
+            drop(connection);
+            pool.close().await;
+        });
+    }
+
+    #[test]
     fn query_sync_rejects_second_statement_before_effects() {
         crate::isolate_test!(
             query_sync_rejects_second_statement_before_effects,
@@ -2735,6 +2989,70 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(count, 1);
+            pool.close().await;
+        });
+    }
+
+    #[test]
+    fn sqlite_statement_metadata_is_refreshed_after_schema_change() {
+        crate::isolate_test!(
+            sqlite_statement_metadata_is_refreshed_after_schema_change,
+            __isolated_body_sqlite_statement_metadata_is_refreshed_after_schema_change
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sqlite_statement_metadata_is_refreshed_after_schema_change() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        runtime.block_on(async {
+            let (_database, pools) =
+                sqlite_test_database("single-statement-schema-refresh", true).await;
+            let select = "SELECT value FROM values_table".to_owned();
+            assert!(query(&pools, 1, select.clone(), Vec::new()).await.is_ok());
+            assert_eq!(
+                execute(&pools, 1, select.clone(), Vec::new())
+                    .await
+                    .unwrap_err(),
+                "Row-producing SQL requires query"
+            );
+
+            let pool = get_pool(&pools, 1).await.unwrap();
+            sqlx::query("DROP TABLE values_table")
+                .execute(&pool)
+                .await
+                .unwrap();
+            let table_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'values_table'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(table_count, 0);
+            let error = execute(&pools, 1, select, Vec::new()).await.unwrap_err();
+            assert!(
+                !error.contains("Row-producing SQL requires query"),
+                "result-column metadata must reflect the current schema: {error}"
+            );
+
+            let later_select = "SELECT value FROM later_table".to_owned();
+            assert!(
+                query(&pools, 1, later_select.clone(), Vec::new())
+                    .await
+                    .is_err()
+            );
+            execute(
+                &pools,
+                1,
+                "CREATE TABLE later_table (value INTEGER)".to_owned(),
+                Vec::new(),
+            )
+            .await
+            .unwrap();
+            assert!(query(&pools, 1, later_select, Vec::new()).await.is_ok());
             pool.close().await;
         });
     }
@@ -3662,6 +3980,31 @@ fn bind_parameter<'q>(
             Err("SQLite parameters cannot contain non-finite floats".to_owned())
         }
         ("String", [HostValue::String(value)]) => Ok(query.bind(value.to_string())),
+        _ => Err("SQLite parameter has an invalid std.db.SqlValue payload".to_owned()),
+    }
+}
+
+fn raw_query_parameter(value: HostValue) -> Result<HostValue, String> {
+    let HostValue::Enum {
+        nominal,
+        variant,
+        payload,
+    } = value
+    else {
+        return Err("SQLite parameter must use std.db.SqlValue".to_owned());
+    };
+    if nominal.module != "std.db" || nominal.name != "SqlValue" {
+        return Err("SQLite parameter has the wrong nominal type".to_owned());
+    }
+    match (variant.as_str(), payload.as_slice()) {
+        ("Null", []) => Ok(HostValue::Null),
+        ("Bool", [HostValue::Boolean(value)]) => Ok(HostValue::Boolean(*value)),
+        ("Integer", [HostValue::Integer(value)]) => Ok(HostValue::Integer(*value)),
+        ("Float", [HostValue::Float(value)]) if value.is_finite() => Ok(HostValue::Float(*value)),
+        ("Float", [HostValue::Float(_)]) => {
+            Err("SQLite parameters cannot contain non-finite floats".to_owned())
+        }
+        ("String", [HostValue::String(value)]) => Ok(HostValue::String(Arc::clone(value))),
         _ => Err("SQLite parameter has an invalid std.db.SqlValue payload".to_owned()),
     }
 }
