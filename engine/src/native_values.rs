@@ -45,21 +45,6 @@ struct Slot {
     retired: bool,
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-enum NominalStructFieldKey {
-    Integer(i64),
-    Boolean(bool),
-    String(Arc<str>),
-    Function(crate::semantic::DeclarationId),
-}
-
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct NominalStructKey {
-    declaration: crate::semantic::DeclarationId,
-    type_arguments: Vec<crate::types::TypeId>,
-    fields: Vec<(String, NominalStructFieldKey)>,
-}
-
 /// Owns dynamic Rust values referenced by one native execution session.
 ///
 /// Handles are capabilities: they may only be decoded by the arena that
@@ -72,7 +57,6 @@ pub(crate) struct NativeValueStore {
     live: usize,
     allocations_since_sweep: usize,
     interned_strings: HashMap<Arc<str>, VjValue>,
-    nominal_structs: HashMap<NominalStructKey, VjValue>,
     array_count: usize,
     array_element_count: usize,
     byte_payload_count: usize,
@@ -97,7 +81,6 @@ impl NativeValueStore {
             live: 0,
             allocations_since_sweep: 0,
             interned_strings: HashMap::new(),
-            nominal_structs: HashMap::new(),
             array_count: 0,
             array_element_count: 0,
             byte_payload_count: 0,
@@ -383,9 +366,10 @@ impl NativeValueStore {
         self.insert_array(values)
     }
 
-    /// Store an immutable nongeneric struct behind an owner-local handle.
-    /// Structs whose fields cannot be compared structurally are retained
-    /// without interning. All structs consume the same bounded session budget.
+    /// Store an immutable nominal struct behind an owner-local handle. Each
+    /// construction owns a distinct value; struct equality is evaluated by
+    /// the language value semantics rather than handle interning. All structs
+    /// consume the same bounded session budget.
     pub(crate) fn insert_nominal_struct(
         &mut self,
         declaration: crate::semantic::DeclarationId,
@@ -424,44 +408,6 @@ impl NativeValueStore {
         }) {
             return Err(NativeValueError::InvalidValue);
         }
-        let key = fields
-            .iter()
-            .map(|(name, value)| {
-                let field = match value {
-                    RuntimeValue::Integer(value) => Some(NominalStructFieldKey::Integer(*value)),
-                    RuntimeValue::Boolean(value) => Some(NominalStructFieldKey::Boolean(*value)),
-                    RuntimeValue::String(value) => {
-                        Some(NominalStructFieldKey::String(value.clone()))
-                    }
-                    RuntimeValue::Function(declaration) => {
-                        Some(NominalStructFieldKey::Function(*declaration))
-                    }
-                    RuntimeValue::Closure(_)
-                    | RuntimeValue::HttpRouteIndex(_)
-                    | RuntimeValue::Float(_)
-                    | RuntimeValue::Enum { .. }
-                    | RuntimeValue::Null
-                    | RuntimeValue::Array(_)
-                    | RuntimeValue::Struct { .. }
-                    | RuntimeValue::Bytes(_) => None,
-                    _ => unreachable!("field values were checked above"),
-                }?;
-                Some((name.clone(), field))
-            })
-            .collect::<Option<Vec<_>>>()
-            .map(|fields| NominalStructKey {
-                declaration,
-                type_arguments: type_arguments.clone(),
-                fields,
-            });
-        if let Some(key) = &key {
-            if let Some(handle) = self.nominal_structs.get(key).copied() {
-                if self.get(handle).is_ok() {
-                    return Ok(handle);
-                }
-                self.nominal_structs.remove(key);
-            }
-        }
         let value = RuntimeValue::Struct {
             declaration,
             type_arguments: Arc::from(type_arguments),
@@ -470,9 +416,6 @@ impl NativeValueStore {
         let handle = self.insert(value)?;
         self.struct_count += 1;
         self.struct_field_count += field_count;
-        if let Some(key) = key {
-            self.nominal_structs.insert(key, handle);
-        }
         Ok(handle)
     }
 
@@ -595,9 +538,6 @@ impl NativeValueStore {
         }
         self.interned_strings
             .retain(|_, handle| live_handles.contains(&handle.payload));
-        self.nominal_structs
-            .retain(|_, handle| live_handles.contains(&handle.payload));
-
         let dead_handles = self
             .slots
             .iter()
@@ -778,8 +718,20 @@ mod tests {
                 ],
             )
             .unwrap();
+        let equal_value = owner
+            .insert_nominal_struct(
+                declaration,
+                Vec::new(),
+                vec![
+                    ("right".to_owned(), RuntimeValue::Integer(20)),
+                    ("name".to_owned(), string("payload")),
+                ],
+            )
+            .unwrap();
 
         assert_eq!(handle.tag, VJ_VALUE_HEAP_HANDLE);
+        assert_ne!(handle, equal_value);
+        assert_eq!(owner.get(handle).unwrap(), owner.get(equal_value).unwrap());
         assert_eq!(
             owner.get(handle).unwrap(),
             &RuntimeValue::Struct {
@@ -805,7 +757,7 @@ mod tests {
             ),
             Err(NativeValueError::CapacityExceeded)
         );
-        assert_eq!(owner.live_len(), 1);
+        assert_eq!(owner.live_len(), 2);
     }
 
     #[test]
