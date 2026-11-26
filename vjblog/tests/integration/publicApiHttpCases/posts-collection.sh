@@ -3,6 +3,7 @@ run_selected_case() {
     assert_status 200 "GET /api/posts"
     assert_body '"items":[' "GET /api/posts returns a collection"
     assert_header 'X-Request-ID: live-posts-001' "GET /api/posts echoes request id"
+    assert_header 'X-Content-Type-Options: nosniff' "GET /api/posts sends nosniff"
     assert_header 'Cache-Control: no-store, max-age=0, must-revalidate' "GET /api/posts disables session-sensitive caching"
 
     request "$BASE/api/posts?limit=2&page=1"

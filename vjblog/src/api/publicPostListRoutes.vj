@@ -11,7 +11,6 @@ import strings from "std.string"
 
 const PUBLIC_POST_LIST_COLUMNS: string = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), '')"
 const PUBLIC_POST_LIST_ORDER: string = " ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC"
-const PUBLIC_POST_SUMMARY_KEYS: [string] = ["id", "title", "slug", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "updated_at", "cover_intrinsic_width"]
 func integer(value: SqlValue) -> int {
     match value {
         SqlValue::Integer(value) => { return value; }
@@ -23,10 +22,10 @@ func field(key: string, value: string) -> JsonField {
     return JsonField { key: key, value: JsonValue::String(value) }
 }
 
-func summary(row: [SqlValue]) -> JsonValue {
+func summary(row: [SqlValue], keys: [string]) -> JsonValue {
     mut fields: [JsonField] = []
     mut index = 0
-    while index < PUBLIC_POST_SUMMARY_KEYS.length {
+    while index < keys.length {
         mut text = ""
         match row[index] {
             SqlValue::String(value) => { text = value; }
@@ -37,7 +36,7 @@ func summary(row: [SqlValue]) -> JsonValue {
             SqlValue::Float(value) => { text = json.stringifyValue(JsonValue::Float(value)); }
             SqlValue::Null => {}
         }
-        fields.append(JsonField { key: PUBLIC_POST_SUMMARY_KEYS[index], value: JsonValue::String(text) })
+        fields.append(JsonField { key: keys[index], value: JsonValue::String(text) })
         index = index + 1
     }
     return JsonValue::Object(fields)
@@ -100,9 +99,10 @@ async func countPublicPosts(database: Database) -> int {
 func response(rows: [[SqlValue]], page: int, pageSize: int, total: int) -> Response {
     mut totalPages = 1
     if total > 0 { totalPages = (total + pageSize - 1) / pageSize; }
+    let keys: [string] = ["id", "title", "slug", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "updated_at", "cover_intrinsic_width"]
     mut items: [JsonValue] = []
     for row in rows {
-        items.append(summary(row))
+        items.append(summary(row, keys))
     }
     let payload = JsonValue::Object([
         JsonField { key: "items", value: JsonValue::Array(items) },

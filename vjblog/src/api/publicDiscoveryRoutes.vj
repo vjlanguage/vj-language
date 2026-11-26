@@ -14,7 +14,6 @@ import xml from "vjblog/src/xmlSupport"
 const XML_HEADER: string = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 const SITEMAP_NS: string = "http://www.sitemaps.org/schemas/sitemap/0.9"
 const SITEMAP_SIZE: int = 5000
-const SITE_PATHS: [string] = ["/", "/archive", "/categories", "/tags"]
 const ALPHABET: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 const UNRESERVED: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
 const HEX: string = "0123456789ABCDEF"
@@ -182,6 +181,7 @@ func sitemapIndex(origin: string, totalPages: int) -> Response {
 
 async func handleSitemap(database: Database, origin: string, request: Request) -> Response {
     if origin == "" { return originUnavailable(); }
+    let sitePaths = ["/", "/archive", "/categories", "/tags"]
     let pageValues = url.getAll(url.parseQuery(request.query), "page")
     mut page = 1
     if pageValues.length > 0 {
@@ -203,15 +203,15 @@ async func handleSitemap(database: Database, origin: string, request: Request) -
     if counts == null { return databaseUnavailable(); }
     let countRows = counts ?? []
     if countRows.length == 0 { return databaseUnavailable(); }
-    let totalEntries = integer(countRows[0][0]) + SITE_PATHS.length
+    let totalEntries = integer(countRows[0][0]) + sitePaths.length
     let totalPages = (totalEntries + SITEMAP_SIZE - 1) / SITEMAP_SIZE
     if pageValues.length == 0 && totalPages > 1 { return sitemapIndex(origin, totalPages); }
     if page > totalPages { return discoveryError(404, "not_found", "Sitemap page not found."); }
     mut limit = SITEMAP_SIZE
-    mut offset = (page - 1) * SITEMAP_SIZE - SITE_PATHS.length
+    mut offset = (page - 1) * SITEMAP_SIZE - sitePaths.length
     if page == 1 {
         offset = 0
-        limit = limit - SITE_PATHS.length
+        limit = limit - sitePaths.length
     }
     let rows = await db.queryOrNull(database,
         listedPosts + "SELECT kind, slug, lastmod FROM (" + entries + ") ORDER BY kind, id, slug LIMIT ? OFFSET ?",
@@ -219,7 +219,7 @@ async func handleSitemap(database: Database, origin: string, request: Request) -
     if rows == null { return databaseUnavailable(); }
     mut parts = [XML_HEADER, "<urlset xmlns=\"" + SITEMAP_NS + "\">\n"]
     if page == 1 {
-        for path in SITE_PATHS { parts.append(sitemapEntry(origin + path, "")); }
+        for path in sitePaths { parts.append(sitemapEntry(origin + path, "")); }
     }
     for row in rows ?? [] {
         let slug = text(row[1])

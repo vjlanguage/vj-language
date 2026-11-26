@@ -170,6 +170,26 @@ test("posts preserves row order, string identifiers, joined fields and null defa
   }
 });
 
+test("cms-v2 public posts require the documented intrinsic-width field", () => {
+  const body = {
+    items: [
+      { id: "9001", title: 'Quoted "post"', slug: "fixture-one", excerpt: "line one\nline two",
+        published_at: "2020-02-01 00:00:00", author_username: "fixture-author",
+        author_display_name: "Fixture Author", cover_media_id: "9001",
+        cover_storage_path: "media/fixture.png", cover_alt_text: 'An "image"',
+        cover_mime_type: "image/png", cover_intrinsic_width: "", updated_at: "2020-02-02 00:00:00" },
+      { id: "9002", title: "Second post", slug: "fixture-two", excerpt: "Backslash: \\ end",
+        published_at: "2020-01-01 00:00:00", author_username: "", author_display_name: "",
+        cover_media_id: "0", cover_storage_path: "", cover_alt_text: "",
+        cover_mime_type: "", cover_intrinsic_width: "", updated_at: "2020-01-02 00:00:00" },
+    ], page: "1", page_size: "10", total_items: "2", total_pages: "1",
+  };
+  assert.doesNotThrow(() => validateFixtureResponse("/api/posts", JSON.stringify(body), 200, "site-v2", "cms-v2"));
+  const missingWidth = structuredClone(body);
+  delete missingWidth.items[0].cover_intrinsic_width;
+  assert.throws(() => validateFixtureResponse("/api/posts", JSON.stringify(missingWidth), 200, "site-v2", "cms-v2"));
+});
+
 test("health rejects a successful HTTP body reporting a disconnected database", () => {
   const body = { status: "ok", app: { name: "vjblog", env: "development", root_dir: "/tmp/vjblog",
     content_dir_ready: true, media_dir_ready: true, uploads_dir_ready: true,

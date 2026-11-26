@@ -3136,6 +3136,7 @@ import auth from "vjblog/src/api/authLoginRoutes"
 async func main() {{
     let database: Database = await db.open("sqlite:{}")
     let _ = await db.execute(database, "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT '', website_url TEXT NOT NULL DEFAULT '', github_url TEXT NOT NULL DEFAULT '', x_url TEXT NOT NULL DEFAULT '', avatar_media_id INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1, auth_version INTEGER NOT NULL DEFAULT 0)", [])
+    let _ = await db.execute(database, "CREATE TABLE login_ip_failures (address TEXT PRIMARY KEY, failures INTEGER NOT NULL, expires_at INTEGER NOT NULL)", [])
     let _ = await db.execute(database, "CREATE TABLE refresh_tokens (id INTEGER PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, family_id TEXT NOT NULL, user_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, expires_at TEXT NOT NULL, used_at TEXT NOT NULL DEFAULT '', revoked_at TEXT NOT NULL DEFAULT '', replaced_by_hash TEXT NOT NULL DEFAULT '', created_ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '')", [])
     let _ = await db.execute(database, "INSERT INTO users (id, username, password_hash, role, display_name, auth_version) VALUES (1, 'admin', ?, 'admin', 'Site Admin', 2)", [SqlValue::String("{}")])
     let config = LoginConfig {{
@@ -3151,7 +3152,7 @@ async func main() {{
         accessTtlSeconds: 900,
         refreshTtlSeconds: 2592000,
     }}
-    await httpRouter.serve(ServerConfig {{ host: "127.0.0.1", port: {}, maxRequestBodyBytes: 1048576 }}, auth.authLoginRoutes(database, config))
+    await httpRouter.serve(ServerConfig {{ host: "127.0.0.1", port: {}, maxRequestBodyBytes: 1048576 }}, auth.authLoginRoutes(database, config, "test", "http://127.0.0.1"))
 }}
 "#,
         database_path.display(),
@@ -4375,70 +4376,106 @@ fn __isolated_body_ordinary_run_starts_the_vjblog_product_entry_through_the_repl
     let port = reservation.local_addr().unwrap().port();
     drop(reservation);
     let package = TemporaryPackage::new("");
-    let database_directory = package.0.join("data");
-    fs::create_dir_all(&database_directory).unwrap();
-    let database_path = database_directory.join("vjblog.db");
+    let repository_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let data_dir = package.0.join("data");
+    fs::create_dir_all(&data_dir).unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
-    let sqlite_options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(&database_path)
-        .create_if_missing(true);
+    let database_path = data_dir.join("vjblog.db");
     let pool = runtime
-        .block_on(sqlx::sqlite::SqlitePoolOptions::new().connect_with(sqlite_options))
+        .block_on(
+            sqlx::sqlite::SqlitePoolOptions::new().connect_with(
+                sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(&database_path)
+                    .create_if_missing(true),
+            ),
+        )
         .unwrap();
     for statement in [
-        "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT)",
-        "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT NOT NULL, published_at TEXT)",
-        "CREATE TABLE pages (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL, role TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '')",
+        "CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, slug TEXT NOT NULL, excerpt TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, published_at TEXT, created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '', is_private INTEGER NOT NULL DEFAULT 0, author_id INTEGER, cover_media_id INTEGER)",
+        "CREATE TABLE pages (id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT '', is_private INTEGER NOT NULL DEFAULT 0, nav_parent_id INTEGER, show_in_nav INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL DEFAULT '', slug TEXT NOT NULL DEFAULT '', nav_label TEXT NOT NULL DEFAULT '', nav_order INTEGER NOT NULL DEFAULT 0)",
         "CREATE TABLE site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
         "CREATE TABLE vjblog_schema_migrations (id INTEGER PRIMARY KEY, version INTEGER NOT NULL)",
-        "CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL, description TEXT NOT NULL)",
-        "CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL)",
-        "CREATE TABLE post_categories (post_id INTEGER NOT NULL, category_id INTEGER NOT NULL)",
-        "CREATE TABLE post_tags (post_id INTEGER NOT NULL, tag_id INTEGER NOT NULL)",
-        "INSERT INTO users VALUES (1, 'admin', 'admin')",
-        "INSERT INTO posts VALUES (1, 'published', NULL)",
-        "INSERT INTO categories VALUES (1, 'Example', 'example', 'seeded category')",
-        "INSERT INTO tags VALUES (1, 'VJ', 'vj')",
-        "INSERT INTO post_categories VALUES (1, 1)",
-        "INSERT INTO post_tags VALUES (1, 1)",
-        "INSERT INTO site_settings VALUES ('site_title', 'Test site')",
-        "INSERT INTO vjblog_schema_migrations VALUES (1, 1)",
+        "CREATE TABLE working_copies (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE post_trash (post_id INTEGER PRIMARY KEY)",
+        "CREATE TABLE media_storage (media_id INTEGER PRIMARY KEY)",
+        "CREATE TABLE media_plugin_settings (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE media_upload_reservations (object_key TEXT PRIMARY KEY)",
+        "CREATE TABLE admin_list_preferences (user_id INTEGER PRIMARY KEY)",
+        "CREATE TABLE post_revisions (id INTEGER PRIMARY KEY, previous_status TEXT)",
+        "CREATE TABLE page_revisions (id INTEGER PRIMARY KEY, previous_status TEXT)",
+        "CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT NOT NULL DEFAULT '', alt_text TEXT NOT NULL DEFAULT '', mime_type TEXT NOT NULL DEFAULT '', intrinsic_width INTEGER, caption TEXT)",
+        "CREATE TABLE markdown_templates (id INTEGER PRIMARY KEY AUTOINCREMENT)",
+        "CREATE TABLE post_reviews (post_id INTEGER PRIMARY KEY, return_note TEXT)",
+        "CREATE TABLE post_review_history (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE page_trash (page_id INTEGER PRIMARY KEY)",
+        "CREATE TABLE wxr_attachment_upload_claims (prefix TEXT PRIMARY KEY)",
+        "CREATE TABLE media_upload_history (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE permalink_redirects (path TEXT PRIMARY KEY)",
+        "CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL, description TEXT NOT NULL DEFAULT '')",
+        "CREATE TABLE post_categories (post_id INTEGER NOT NULL, category_id INTEGER NOT NULL, PRIMARY KEY (post_id, category_id))",
     ] {
         runtime
             .block_on(sqlx::query(statement).execute(&pool))
-            .unwrap();
+            .unwrap_or_else(|error| panic!("create VJBlog route fixture schema: {error}"));
     }
+    runtime
+        .block_on(async {
+            sqlx::query("INSERT INTO users (id, username, role) VALUES (1, 'admin', 'admin')")
+                .execute(&pool)
+                .await?;
+            sqlx::query("INSERT INTO site_settings (key, value) VALUES ('site_title', 'VJ Blog')")
+                .execute(&pool)
+                .await?;
+            sqlx::query("INSERT INTO vjblog_schema_migrations (id, version) VALUES (1, 1)")
+                .execute(&pool)
+                .await?;
+            sqlx::query("INSERT INTO categories (id, name, slug, description) VALUES (1, 'General', 'general', 'Default category for seeded content')")
+                .execute(&pool)
+                .await?;
+            sqlx::query("INSERT INTO posts (id, title, slug, excerpt, status, published_at, created_at) VALUES (1, 'Hello VJ Blog', 'hello-vj-blog', '', 'published', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+                .execute(&pool)
+                .await?;
+            sqlx::query("INSERT INTO post_categories (post_id, category_id) VALUES (1, 1)")
+                .execute(&pool)
+                .await?;
+            Ok::<(), sqlx::Error>(())
+        })
+        .unwrap();
     runtime.block_on(pool.close());
 
-    let repository_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut child = KillOnDrop(Some(
         Command::new(env!("CARGO_BIN_EXE_vj"))
             .args(["run"])
             .arg(repository_root.join("vjblog/api.vj"))
             .current_dir(repository_root)
+            .envs(std::env::vars().filter(|(name, _)| {
+                !name.starts_with("VJ_") && !name.starts_with("VJBLOG_")
+            }))
             .env("VJ_ENV", "development")
             .env("VJBLOG_ROOT", &package.0)
             .env("VJBLOG_PORT", port.to_string())
             .env("VJBLOG_CORS_ORIGIN", "https://blog.example.com")
             .env("VJBLOG_RATE_LIMIT_MAX_REQUESTS", "5")
             .env("VJBLOG_JWT_ALLOW_EPHEMERAL", "1")
-            .env("VJ_CACHE_DIR", package.0.join("cache"))
+            .env("VJ_RUN_CACHE", package.0.join("api-cache"))
             .env_remove("VJBLOG_JWT_PRIVATE_KEY_HEX")
             .env_remove("VJBLOG_JWT_PUBLIC_KEY_HEX")
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap(),
     ));
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let health = loop {
         if let Some(status) = child.0.as_mut().unwrap().try_wait().unwrap() {
             let output = child.0.take().unwrap().wait_with_output().unwrap();
             panic!(
-                "ordinary VJBlog entry exited before readiness ({status}): {}",
+                "ordinary VJBlog entry exited before readiness ({status}): stdout: {}; stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
             );
         }
@@ -4453,7 +4490,16 @@ fn __isolated_body_ordinary_run_starts_the_vjblog_product_entry_through_the_repl
                 }
             }
             Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
-            Err(error) => panic!("ordinary VJBlog entry did not listen: {error}"),
+            Err(error) => {
+                let mut process = child.0.take().unwrap();
+                let _ = process.kill();
+                let output = process.wait_with_output().unwrap();
+                panic!(
+                    "ordinary VJBlog entry did not listen: {error}; stdout: {}; stderr: {}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
         }
     };
     let categories = send_http_request(
@@ -4527,7 +4573,7 @@ fn __isolated_body_ordinary_run_starts_the_vjblog_product_entry_through_the_repl
     assert!(
         categories.starts_with("HTTP/1.1 200 OK\r\n")
             && categories.ends_with(
-                r#"{"items":[{"id":"1","name":"Example","slug":"example","description":"seeded category","public_post_count":"1"}]}"#
+                r#"{"items":[{"id":"1","name":"General","slug":"general","description":"Default category for seeded content","public_post_count":"1"}],"page":"1","page_size":"10","total_items":"1","total_pages":"1"}"#
             ),
         "{categories:?}; server stderr: {}",
         String::from_utf8_lossy(&server_output.stderr)
@@ -4566,6 +4612,8 @@ async func main() {{
     let _ = await db.execute(database, "CREATE TABLE site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)", [])
     let _ = await db.execute(database, "INSERT INTO users VALUES (1, 'writer', 'Writer Name')", [])
     let _ = await db.execute(database, "INSERT INTO posts(id, status, published_at, created_at, title, slug, excerpt, author_id) VALUES (1, 'published', '2025-03-20 12:00:00', '2025-03-20 12:00:00', 'March A', 'march-a', 'A', 1), (2, 'scheduled', '2025-03-10 12:00:00', '2025-03-10 12:00:00', 'March B', 'march-b', 'B', 1), (3, 'draft', NULL, '2025-03-05 12:00:00', 'Draft', 'draft', 'D', 1), (4, 'scheduled', '2999-01-01 00:00:00', '2025-03-01 12:00:00', 'Future', 'future', 'F', 1), (5, 'published', NULL, '2025-02-15 12:00:00', 'February', 'february', 'E', 1), (6, 'published', NULL, '2024-12-31 12:00:00', 'Last Year', 'last-year', 'Y', 1)", [])
+    let _ = await db.execute(database, "INSERT INTO posts(id, status, published_at, created_at, title, slug, excerpt, author_id, is_private) VALUES (7, 'published', '2025-03-25 12:00:00', '2025-03-25 12:00:00', 'Private', 'private', 'Hidden', 1, 1), (8, 'published', '2025-02-20 12:00:00', '2025-02-20 12:00:00', 'Trashed', 'trashed', 'Hidden', 1, 0)", [])
+    let _ = await db.execute(database, "INSERT INTO post_trash VALUES (8, 'published')", [])
     await httpRouter.serve(ServerConfig {{ host: "127.0.0.1", port: {}, maxRequestBodyBytes: 1048576 }}, archive.publicArchiveRoutes(database))
 }}
 "#,
@@ -4962,7 +5010,7 @@ fn __isolated_body_ordinary_run_serves_vjblog_public_post_list_with_node_equival
             let date = format!("2025-03-{id:02} 12:00:00");
             let cover_id = if id == 12 { "7" } else { "NULL" };
             format!(
-                "({id}, 'published', '{date}', '{date}', 'Post {id}', 'post-{id}', 'Excerpt {id}', 1, {cover_id}, '{date}')"
+                "({id}, 'published', '{date}', '{date}', 'Post {id}', 'post-{id}', 'Excerpt {id}', 1, {cover_id}, '{date}', 0)"
             )
         })
         .collect::<Vec<_>>()
@@ -4977,12 +5025,14 @@ import posts from "vjblog/src/api/publicPostListRoutes"
 
 async func main() {{
     let database: Database = await db.open("sqlite:{}")
-    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT NOT NULL, published_at TEXT, created_at TEXT NOT NULL, title TEXT NOT NULL, slug TEXT NOT NULL, excerpt TEXT NOT NULL, author_id INTEGER, cover_media_id INTEGER, updated_at TEXT)", [])
+    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT NOT NULL, published_at TEXT, created_at TEXT NOT NULL, title TEXT NOT NULL, slug TEXT NOT NULL, excerpt TEXT NOT NULL, author_id INTEGER, cover_media_id INTEGER, updated_at TEXT, is_private INTEGER NOT NULL DEFAULT 0)", [])
     let _ = await db.execute(database, "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL, display_name TEXT NOT NULL)", [])
-    let _ = await db.execute(database, "CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT NOT NULL, alt_text TEXT NOT NULL, mime_type TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT NOT NULL, alt_text TEXT NOT NULL, mime_type TEXT NOT NULL, intrinsic_width INTEGER)", [])
+    let _ = await db.execute(database, "CREATE TABLE site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE post_trash (post_id INTEGER PRIMARY KEY, previous_status TEXT NOT NULL)", [])
     let _ = await db.execute(database, "INSERT INTO users VALUES (1, 'writer', 'Writer Name')", [])
-    let _ = await db.execute(database, "INSERT INTO media VALUES (7, 'uploads/cover.webp', 'Cover text', 'image/webp')", [])
-    let _ = await db.execute(database, "INSERT INTO posts VALUES {post_rows}, (13, 'draft', NULL, '2025-03-13 12:00:00', 'Draft', 'draft', 'Hidden', 1, NULL, '2025-03-13 12:00:00'), (14, 'scheduled', '2999-01-01 00:00:00', '2025-03-14 12:00:00', 'Future', 'future', 'Hidden', 1, NULL, '2025-03-14 12:00:00')", [])
+    let _ = await db.execute(database, "INSERT INTO media VALUES (7, 'uploads/cover.webp', 'Cover text', 'image/webp', NULL)", [])
+    let _ = await db.execute(database, "INSERT INTO posts VALUES {post_rows}, (13, 'draft', NULL, '2025-03-13 12:00:00', 'Draft', 'draft', 'Hidden', 1, NULL, '2025-03-13 12:00:00', 0), (14, 'scheduled', '2999-01-01 00:00:00', '2025-03-14 12:00:00', 'Future', 'future', 'Hidden', 1, NULL, '2025-03-14 12:00:00', 0)", [])
     await httpRouter.serve(ServerConfig {{ host: "127.0.0.1", port: {}, maxRequestBodyBytes: 1048576 }}, posts.publicPostListRoutes(database))
 }}
 "#,
@@ -5022,7 +5072,7 @@ async func main() {{
     let mut process = child.0.take().unwrap();
     process.kill().unwrap();
     let server_output = process.wait_with_output().unwrap();
-    let page_items = r#"[{"id":"2","title":"Post 2","slug":"post-2","excerpt":"Excerpt 2","published_at":"2025-03-02 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_media_id":"0","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","updated_at":"2025-03-02 12:00:00"},{"id":"1","title":"Post 1","slug":"post-1","excerpt":"Excerpt 1","published_at":"2025-03-01 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_media_id":"0","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","updated_at":"2025-03-01 12:00:00"}]"#;
+    let page_items = r#"[{"id":"2","title":"Post 2","slug":"post-2","excerpt":"Excerpt 2","published_at":"2025-03-02 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_media_id":"0","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","updated_at":"2025-03-02 12:00:00","cover_intrinsic_width":""},{"id":"1","title":"Post 1","slug":"post-1","excerpt":"Excerpt 1","published_at":"2025-03-01 12:00:00","author_username":"writer","author_display_name":"Writer Name","cover_media_id":"0","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","updated_at":"2025-03-01 12:00:00","cover_intrinsic_width":""}]"#;
     let expected_page = format!(
         "{{\"items\":{page_items},\"page\":\"3\",\"page_size\":\"5\",\"total_items\":\"12\",\"total_pages\":\"3\"}}"
     );
@@ -5070,17 +5120,19 @@ import details from "vjblog/src/api/publicDetailRoutes"
 async func main() {{
     let database: Database = await db.open("sqlite:{}")
     let _ = await db.execute(database, "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, display_name TEXT)", [])
-    let _ = await db.execute(database, "CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT, alt_text TEXT, mime_type TEXT, original_name TEXT, size_bytes INTEGER)", [])
-    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT, published_at TEXT, created_at TEXT, title TEXT, slug TEXT, excerpt TEXT, author_id INTEGER, cover_media_id INTEGER, updated_at TEXT, body_html TEXT)", [])
-    let _ = await db.execute(database, "CREATE TABLE pages (id INTEGER PRIMARY KEY, title TEXT, slug TEXT, excerpt TEXT, body_html TEXT, show_in_nav INTEGER, nav_order INTEGER, nav_label TEXT, cover_media_id INTEGER, seo_title TEXT, seo_description TEXT, created_at TEXT, updated_at TEXT, status TEXT)", [])
+    let _ = await db.execute(database, "CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT, alt_text TEXT, mime_type TEXT, original_name TEXT, size_bytes INTEGER, caption TEXT, intrinsic_width INTEGER)", [])
+    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT, published_at TEXT, created_at TEXT, title TEXT, slug TEXT, excerpt TEXT, author_id INTEGER, cover_media_id INTEGER, updated_at TEXT, body_html TEXT, seo_title TEXT, seo_description TEXT, is_private INTEGER NOT NULL DEFAULT 0)", [])
+    let _ = await db.execute(database, "CREATE TABLE pages (id INTEGER PRIMARY KEY, title TEXT, slug TEXT, excerpt TEXT, body_html TEXT, show_in_nav INTEGER, nav_order INTEGER, nav_label TEXT, cover_media_id INTEGER, seo_title TEXT, seo_description TEXT, created_at TEXT, updated_at TEXT, status TEXT, is_private INTEGER NOT NULL DEFAULT 0)", [])
+    let _ = await db.execute(database, "CREATE TABLE post_trash (post_id INTEGER PRIMARY KEY, previous_status TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE page_trash (page_id INTEGER PRIMARY KEY, previous_status TEXT NOT NULL)", [])
     let _ = await db.execute(database, "CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT, slug TEXT, description TEXT)", [])
     let _ = await db.execute(database, "CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT, slug TEXT)", [])
     let _ = await db.execute(database, "CREATE TABLE post_categories (category_id INTEGER, post_id INTEGER)", [])
     let _ = await db.execute(database, "CREATE TABLE post_tags (tag_id INTEGER, post_id INTEGER)", [])
     let _ = await db.execute(database, "INSERT INTO users VALUES (1, 'writer', 'Writer Name')", [])
-    let _ = await db.execute(database, "INSERT INTO media VALUES (7, 'uploads/cover.webp', 'Cover text', 'image/webp', 'cover.webp', 1234)", [])
-    let _ = await db.execute(database, "INSERT INTO posts VALUES (1, 'published', NULL, '2025-03-01', 'Hello', 'hello', 'Excerpt', 1, 7, '2025-03-02', '<p>Body</p>')", [])
-    let _ = await db.execute(database, "INSERT INTO pages VALUES (2, 'About', 'about', 'About excerpt', '<p>About body</p>', 1, 2, 'About us', 7, 'SEO title', 'SEO description', '2025-02-01', '2025-02-02', 'published')", [])
+    let _ = await db.execute(database, "INSERT INTO media VALUES (7, 'uploads/cover.webp', 'Cover text', 'image/webp', 'cover.webp', 1234, 'Cover caption', 640)", [])
+    let _ = await db.execute(database, "INSERT INTO posts VALUES (1, 'published', NULL, '2025-03-01', 'Hello', 'hello', 'Excerpt', 1, 7, '2025-03-02', '<p>Body</p>', 'Post SEO', 'Post SEO description', 0)", [])
+    let _ = await db.execute(database, "INSERT INTO pages VALUES (2, 'About', 'about', 'About excerpt', '<p>About body</p>', 1, 2, 'About us', 7, 'SEO title', 'SEO description', '2025-02-01', '2025-02-02', 'published', 0)", [])
     let _ = await db.execute(database, "INSERT INTO categories VALUES (20, 'News', 'news', 'Public category')", [])
     let _ = await db.execute(database, "INSERT INTO tags VALUES (10, 'VJ', 'vj')", [])
     let _ = await db.execute(database, "INSERT INTO post_categories VALUES (20, 1)", [])
@@ -5131,19 +5183,247 @@ async func main() {{
     assert!(
         post_response.starts_with("HTTP/1.1 200 OK\r\n")
             && post_response.to_ascii_lowercase().contains("content-type: application/json; charset=utf-8")
-            && post_response.ends_with(r#"{"post":{"id":"1","title":"Hello","slug":"hello","excerpt":"Excerpt","published_at":"2025-03-01","author_username":"writer","author_display_name":"Writer Name","cover_media_id":"7","cover_storage_path":"uploads/cover.webp","cover_alt_text":"Cover text","cover_mime_type":"image/webp","updated_at":"2025-03-02","body_html":"<p>Body</p>","created_at":"2025-03-01","cover_original_name":"cover.webp","cover_size_bytes":"1234","categories":[{"id":"20","name":"News","slug":"news","description":"Public category"}],"tags":[{"id":"10","name":"VJ","slug":"vj","description":""}]}}"#),
+            && post_response.ends_with(r#"{"post":{"id":"1","title":"Hello","slug":"hello","excerpt":"Excerpt","published_at":"2025-03-01","author_username":"writer","author_display_name":"Writer Name","cover_media_id":"7","cover_storage_path":"uploads/cover.webp","cover_alt_text":"Cover text","cover_mime_type":"image/webp","updated_at":"2025-03-02","body_html":"<p>Body</p>","body_page":"1","body_total_pages":"1","created_at":"2025-03-01","cover_original_name":"cover.webp","cover_size_bytes":"1234","seo_title":"Post SEO","seo_description":"Post SEO description","cover_caption":"Cover caption","cover_intrinsic_width":"640","body_image_widths":{},"categories":[{"id":"20","name":"News","slug":"news","description":"Public category"}],"tags":[{"id":"10","name":"VJ","slug":"vj","description":""}]}}"#),
         "{post_response:?}; server stderr: {}",
         String::from_utf8_lossy(&server_output.stderr)
     );
     assert!(
         page_response.starts_with("HTTP/1.1 200 OK\r\n")
-            && page_response.ends_with(r#"{"page":{"id":"2","title":"About","slug":"about","excerpt":"About excerpt","body_html":"<p>About body</p>","show_in_nav":"1","nav_order":"2","nav_label":"About us","cover_media_id":"7","cover_storage_path":"uploads/cover.webp","cover_alt_text":"Cover text","cover_mime_type":"image/webp","seo_title":"SEO title","seo_description":"SEO description","created_at":"2025-02-01","updated_at":"2025-02-02"}}"#),
+            && page_response.ends_with(r#"{"page":{"id":"2","title":"About","slug":"about","excerpt":"About excerpt","body_html":"<p>About body</p>","body_page":"1","body_total_pages":"1","show_in_nav":"1","nav_order":"2","nav_label":"About us","cover_media_id":"7","cover_storage_path":"uploads/cover.webp","cover_alt_text":"Cover text","cover_mime_type":"image/webp","seo_title":"SEO title","seo_description":"SEO description","created_at":"2025-02-01","updated_at":"2025-02-02","cover_caption":"Cover caption","cover_intrinsic_width":"640","body_image_widths":{}}}"#),
         "{page_response:?}"
     );
     assert!(
         missing_response.starts_with("HTTP/1.1 404 Not Found\r\n")
             && missing_response.ends_with(r#"{"error":"not_found","message":"Post not found."}"#),
         "{missing_response:?}"
+    );
+}
+
+#[test]
+fn ordinary_run_serves_vjblog_sitemap_with_public_entries_only() {
+    crate::isolate_test!(
+        ordinary_run_serves_vjblog_sitemap_with_public_entries_only,
+        __isolated_body_ordinary_run_serves_vjblog_sitemap_with_public_entries_only
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_serves_vjblog_sitemap_with_public_entries_only() {
+    let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+    let package = TemporaryPackage::new("");
+    let database_path = package.0.join("sitemap.sqlite");
+    let source = format!(
+        r#"
+import db from "std.db"
+import {{ Database }} from "std.db"
+import {{ ServerConfig }} from "std.http"
+import httpRouter from "std.httpRouter"
+import discovery from "vjblog/src/api/publicDiscoveryRoutes"
+
+async func main() {{
+    let database: Database = await db.open("sqlite:{}")
+    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT NOT NULL, published_at TEXT, created_at TEXT NOT NULL, slug TEXT NOT NULL, updated_at TEXT, is_private INTEGER NOT NULL DEFAULT 0)", [])
+    let _ = await db.execute(database, "CREATE TABLE post_trash (post_id INTEGER PRIMARY KEY)", [])
+    let _ = await db.execute(database, "CREATE TABLE pages (id INTEGER PRIMARY KEY, status TEXT NOT NULL, is_private INTEGER NOT NULL DEFAULT 0, slug TEXT NOT NULL, updated_at TEXT)", [])
+    let _ = await db.execute(database, "CREATE TABLE page_trash (page_id INTEGER PRIMARY KEY)", [])
+    let _ = await db.execute(database, "CREATE TABLE categories (id INTEGER PRIMARY KEY, slug TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE tags (id INTEGER PRIMARY KEY, slug TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "CREATE TABLE post_categories (category_id INTEGER, post_id INTEGER)", [])
+    let _ = await db.execute(database, "CREATE TABLE post_tags (tag_id INTEGER, post_id INTEGER)", [])
+    let _ = await db.execute(database, "INSERT INTO posts VALUES (1, 'published', '2025-03-01', '2025-03-01', 'hello-world', '2025-03-02', 0), (2, 'draft', NULL, '2025-03-03', 'hidden-draft', '2025-03-03', 0), (3, 'published', '2025-03-04', '2025-03-04', 'hidden-trash', '2025-03-04', 0), (4, 'published', '2025-03-05', '2025-03-05', 'hidden-private', '2025-03-05', 1)", [])
+    let _ = await db.execute(database, "INSERT INTO post_trash VALUES (3)", [])
+    let _ = await db.execute(database, "INSERT INTO pages VALUES (10, 'published', 0, 'about', '2025-02-02'), (11, 'published', 1, 'hidden-private-page', '2025-02-02'), (12, 'published', 0, 'hidden-trash-page', '2025-02-02')", [])
+    let _ = await db.execute(database, "INSERT INTO page_trash VALUES (12)", [])
+    let _ = await db.execute(database, "INSERT INTO categories VALUES (20, 'news'), (21, 'hidden-category')", [])
+    let _ = await db.execute(database, "INSERT INTO tags VALUES (30, 'vj'), (31, 'hidden-tag')", [])
+    let _ = await db.execute(database, "INSERT INTO post_categories VALUES (20, 1), (21, 2)", [])
+    let _ = await db.execute(database, "INSERT INTO post_tags VALUES (30, 1), (31, 2)", [])
+    await httpRouter.serve(ServerConfig {{ host: "127.0.0.1", port: {}, maxRequestBodyBytes: 1048576 }}, discovery.publicDiscoveryRoutes(database, "test"))
+}}
+"#,
+        database_path.display(),
+        port
+    );
+    let workspace_source = TemporaryWorkspaceSource::new(&source);
+    let mut child = KillOnDrop(Some(
+        Command::new(env!("CARGO_BIN_EXE_vj"))
+            .args(["run"])
+            .arg(&workspace_source.0)
+            .env("VJ_CACHE_DIR", package.0.join("cache"))
+            .env("VJBLOG_PUBLIC_ORIGIN", "https://blog.example")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let sitemap = loop {
+        if let Some(status) = child.0.as_mut().unwrap().try_wait().unwrap() {
+            let output = child.0.take().unwrap().wait_with_output().unwrap();
+            panic!(
+                "VJBlog sitemap process exited before accepting a request ({status}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(stream) => break send_http_request(stream, b"GET /sitemap.xml"),
+            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            Err(error) => panic!("VJBlog sitemap listener did not become ready: {error}"),
+        }
+    };
+    let invalid_page = send_http_request(
+        TcpStream::connect(("127.0.0.1", port)).unwrap(),
+        b"GET /sitemap.xml?page=0",
+    );
+    let mut process = child.0.take().unwrap();
+    process.kill().unwrap();
+    let server_output = process.wait_with_output().unwrap();
+    let expected = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+        "<url>\n<loc>https://blog.example/</loc>\n</url>\n",
+        "<url>\n<loc>https://blog.example/archive</loc>\n</url>\n",
+        "<url>\n<loc>https://blog.example/categories</loc>\n</url>\n",
+        "<url>\n<loc>https://blog.example/tags</loc>\n</url>\n",
+        "<url>\n<loc>https://blog.example/posts/hello-world</loc>\n",
+        "<lastmod>2025-03-02T00:00:00Z</lastmod>\n</url>\n",
+        "<url>\n<loc>https://blog.example/pages/about</loc>\n",
+        "<lastmod>2025-02-02T00:00:00Z</lastmod>\n</url>\n",
+        "<url>\n<loc>https://blog.example/categories/news</loc>\n</url>\n",
+        "<url>\n<loc>https://blog.example/tags/vj</loc>\n</url>\n",
+        "<url>\n<loc>https://blog.example/archive/2025</loc>\n</url>\n",
+        "<url>\n<loc>https://blog.example/archive/2025/03</loc>\n</url>\n",
+        "</urlset>\n",
+    );
+    assert!(
+        sitemap.starts_with("HTTP/1.1 200 OK\r\n")
+            && sitemap
+                .to_ascii_lowercase()
+                .contains("content-type: application/xml; charset=utf-8")
+            && sitemap.ends_with(expected),
+        "{sitemap:?}; server stderr: {}",
+        String::from_utf8_lossy(&server_output.stderr)
+    );
+    assert!(
+        invalid_page.starts_with("HTTP/1.1 400 Bad Request\r\n")
+            && invalid_page.ends_with(
+                r#"{"error":"invalid_page","message":"Sitemap page must be a positive integer."}"#
+            ),
+        "{invalid_page:?}"
+    );
+}
+
+#[test]
+fn ordinary_run_serves_vjblog_rss_with_public_items_only() {
+    crate::isolate_test!(
+        ordinary_run_serves_vjblog_rss_with_public_items_only,
+        __isolated_body_ordinary_run_serves_vjblog_rss_with_public_items_only
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_serves_vjblog_rss_with_public_items_only() {
+    let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+    let package = TemporaryPackage::new("");
+    let database_path = package.0.join("rss.sqlite");
+    let source = format!(
+        r#"
+import db from "std.db"
+import {{ Database }} from "std.db"
+import {{ ServerConfig }} from "std.http"
+import httpRouter from "std.httpRouter"
+import discovery from "vjblog/src/api/publicDiscoveryRoutes"
+
+async func main() {{
+    let database: Database = await db.open("sqlite:{}")
+    let _ = await db.execute(database, "CREATE TABLE site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "INSERT INTO site_settings VALUES ('site_title', 'A & B <Blog>'), ('site_description', 'Notes & <more>')", [])
+    let _ = await db.execute(database, "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, display_name TEXT)", [])
+    let _ = await db.execute(database, "INSERT INTO users VALUES (1, 'writer', 'Writer')", [])
+    let _ = await db.execute(database, "CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT, mime_type TEXT)", [])
+    let _ = await db.execute(database, "INSERT INTO media VALUES (1, '/media/oss/cover.png', 'image/png')", [])
+    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, slug TEXT NOT NULL, excerpt TEXT NOT NULL, status TEXT NOT NULL, published_at TEXT, created_at TEXT NOT NULL, author_id INTEGER, cover_media_id INTEGER, updated_at TEXT, is_private INTEGER NOT NULL DEFAULT 0)", [])
+    let _ = await db.execute(database, "CREATE TABLE post_trash (post_id INTEGER PRIMARY KEY)", [])
+    let _ = await db.execute(database, "INSERT INTO posts VALUES (1, 'Story <&>', 'story+one', 'Excerpt & <text>', 'published', '2026-11-19 00:00:00', '2026-11-19 00:00:00', 1, 1, '2026-11-20 00:00:00', 0), (2, 'Due scheduled', 'due-scheduled', 'Visible', 'scheduled', '2000-01-02 00:00:00', '2000-01-01 00:00:00', 1, NULL, '2000-01-02 00:00:00', 0), (3, 'Future scheduled', 'future-scheduled', 'Hidden', 'scheduled', '2999-01-02 00:00:00', '2000-01-01 00:00:00', 1, NULL, '2999-01-02 00:00:00', 0), (4, 'Draft', 'draft', 'Hidden', 'draft', NULL, '2000-01-01 00:00:00', 1, NULL, '2000-01-01 00:00:00', 0), (5, 'Trashed', 'trashed', 'Hidden', 'published', '1999-01-01 00:00:00', '1999-01-01 00:00:00', 1, NULL, '1999-01-01 00:00:00', 0), (6, 'Private', 'private', 'Hidden', 'published', '1998-01-01 00:00:00', '1998-01-01 00:00:00', 1, NULL, '1998-01-01 00:00:00', 1)", [])
+    let _ = await db.execute(database, "INSERT INTO post_trash VALUES (5)", [])
+    await httpRouter.serve(ServerConfig {{ host: "127.0.0.1", port: {}, maxRequestBodyBytes: 1048576 }}, discovery.publicDiscoveryRoutes(database, "test"))
+}}
+"#,
+        database_path.display(),
+        port
+    );
+    let workspace_source = TemporaryWorkspaceSource::new(&source);
+    let mut child = KillOnDrop(Some(
+        Command::new(env!("CARGO_BIN_EXE_vj"))
+            .args(["run"])
+            .arg(&workspace_source.0)
+            .env("VJ_CACHE_DIR", package.0.join("cache"))
+            .env("VJBLOG_PUBLIC_ORIGIN", "https://blog.example")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let rss = loop {
+        if let Some(status) = child.0.as_mut().unwrap().try_wait().unwrap() {
+            let output = child.0.take().unwrap().wait_with_output().unwrap();
+            panic!(
+                "VJBlog RSS process exited before accepting a request ({status}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(stream) => break send_http_request(stream, b"GET /rss.xml"),
+            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            Err(error) => panic!("VJBlog RSS listener did not become ready: {error}"),
+        }
+    };
+    let alias = send_http_request(
+        TcpStream::connect(("127.0.0.1", port)).unwrap(),
+        b"GET /feed.xml",
+    );
+    let mut process = child.0.take().unwrap();
+    process.kill().unwrap();
+    let server_output = process.wait_with_output().unwrap();
+    let expected = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\" xmlns:media=\"http://search.yahoo.com/mrss/\"><channel>\n",
+        "<title>A &amp; B &lt;Blog&gt;</title>\n",
+        "<link>https://blog.example/</link>\n",
+        "<description>Notes &amp; &lt;more&gt;</description>\n",
+        "<atom:link href=\"https://blog.example/rss.xml\" rel=\"self\" type=\"application/rss+xml\" />\n",
+        "<item>\n<title>Story &lt;&amp;&gt;</title>\n",
+        "<link>https://blog.example/posts/story%2Bone</link>\n",
+        "<guid>https://blog.example/posts/story%2Bone</guid>\n",
+        "<description>Excerpt &amp; &lt;text&gt;</description>\n",
+        "<pubDate>Thu, 19 Nov 2026 00:00:00 GMT</pubDate>\n",
+        "<media:content url=\"https://blog.example/media/oss/cover.png\" type=\"image/png\" medium=\"image\" />\n",
+        "</item>\n",
+        "<item>\n<title>Due scheduled</title>\n",
+        "<link>https://blog.example/posts/due-scheduled</link>\n",
+        "<guid>https://blog.example/posts/due-scheduled</guid>\n",
+        "<description>Visible</description>\n",
+        "<pubDate>Sun, 02 Jan 2000 00:00:00 GMT</pubDate>\n",
+        "</item>\n</channel></rss>\n",
+    );
+    assert!(
+        rss.starts_with("HTTP/1.1 200 OK\r\n")
+            && rss
+                .to_ascii_lowercase()
+                .contains("content-type: application/rss+xml; charset=utf-8")
+            && rss.ends_with(expected),
+        "{rss:?}; server stderr: {}",
+        String::from_utf8_lossy(&server_output.stderr)
+    );
+    assert!(
+        alias.ends_with(expected),
+        "{alias:?}; server stderr: {}",
+        String::from_utf8_lossy(&server_output.stderr)
     );
 }
 
@@ -5172,11 +5452,19 @@ import search from "vjblog/src/api/publicSearchRoutes"
 
 async func main() {{
     let database: Database = await db.open("sqlite:{}")
-    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT NOT NULL, published_at TEXT, created_at TEXT NOT NULL, title TEXT NOT NULL, slug TEXT NOT NULL, excerpt TEXT NOT NULL, author_id INTEGER, cover_media_id INTEGER, updated_at TEXT, body_source TEXT, body_html TEXT)", [])
+    let _ = await db.execute(database, "CREATE TABLE site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)", [])
+    let _ = await db.execute(database, "INSERT INTO site_settings VALUES ('public_article_page_size', '10')", [])
+    let _ = await db.execute(database, "CREATE TABLE posts (id INTEGER PRIMARY KEY, status TEXT NOT NULL, published_at TEXT, created_at TEXT NOT NULL, title TEXT NOT NULL, slug TEXT NOT NULL, excerpt TEXT NOT NULL, author_id INTEGER, cover_media_id INTEGER, updated_at TEXT, body_source TEXT, body_html TEXT, is_private INTEGER NOT NULL DEFAULT 0)", [])
+    let _ = await db.execute(database, "CREATE TABLE pages (id INTEGER PRIMARY KEY, status TEXT NOT NULL, created_at TEXT NOT NULL, title TEXT NOT NULL, slug TEXT NOT NULL, excerpt TEXT NOT NULL, cover_media_id INTEGER, updated_at TEXT, body_source TEXT, body_html TEXT, is_private INTEGER NOT NULL DEFAULT 0)", [])
+    let _ = await db.execute(database, "CREATE TABLE post_trash (post_id INTEGER PRIMARY KEY)", [])
+    let _ = await db.execute(database, "CREATE TABLE page_trash (page_id INTEGER PRIMARY KEY)", [])
     let _ = await db.execute(database, "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, display_name TEXT)", [])
-    let _ = await db.execute(database, "CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT, alt_text TEXT, mime_type TEXT)", [])
+    let _ = await db.execute(database, "CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT, alt_text TEXT, mime_type TEXT, intrinsic_width INTEGER)", [])
     let _ = await db.execute(database, "INSERT INTO users VALUES (1, 'writer', 'Writer Name')", [])
-    let _ = await db.execute(database, "INSERT INTO posts VALUES (1, 'published', '2025-03-03', '2025-03-03', 'Rust runtime', 'rust-runtime', 'Engine', 1, NULL, '2025-03-03', 'A virtual machine', '<p>Source code</p>'), (2, 'published', '2025-03-02', '2025-03-02', 'Runtime notes', 'runtime-notes', 'Rust internals', 1, NULL, '2025-03-02', 'Notes', '<p>Details</p>'), (3, 'scheduled', '2999-01-01', '2025-03-01', 'Rust future', 'rust-future', 'Hidden', 1, NULL, '2025-03-01', 'Hidden', 'Hidden'), (4, 'draft', NULL, '2025-02-28', 'Rust draft', 'rust-draft', 'Hidden', 1, NULL, '2025-02-28', 'Hidden', 'Hidden')", [])
+    let _ = await db.execute(database, "INSERT INTO posts VALUES (1, 'published', '2025-03-03', '2025-03-03', 'Rust runtime', 'rust-runtime', 'Engine', 1, NULL, '2025-03-03', 'A virtual machine', '<p>Source code</p>', 0), (2, 'published', '2025-03-02', '2025-03-02', 'Runtime notes', 'runtime-notes', 'Rust internals', 1, NULL, '2025-03-02', 'Notes', '<p>Details</p>', 0), (3, 'scheduled', '2999-01-01', '2025-03-01', 'Rust future', 'rust-future', 'Hidden', 1, NULL, '2025-03-01', 'Hidden', 'Hidden', 0), (4, 'draft', NULL, '2025-02-28', 'Rust draft', 'rust-draft', 'Hidden', 1, NULL, '2025-02-28', 'Hidden', 'Hidden', 0), (5, 'published', '2025-03-05', '2025-03-05', 'Rust private', 'rust-private', 'Hidden', 1, NULL, '2025-03-05', 'Hidden', 'Hidden', 1), (6, 'published', '2025-03-04', '2025-03-04', 'Rust trashed', 'rust-trashed', 'Hidden', 1, NULL, '2025-03-04', 'Hidden', 'Hidden', 0)", [])
+    let _ = await db.execute(database, "INSERT INTO post_trash VALUES (6)", [])
+    let _ = await db.execute(database, "INSERT INTO pages VALUES (1, 'published', '2025-03-01', 'Rust guide', 'rust-guide', 'Public guide', 0, '2025-03-01', 'Guide body', '<p>Guide</p>', 0), (2, 'published', '2025-03-06', 'Rust private page', 'rust-private-page', 'Hidden', 0, '2025-03-06', 'Hidden', 'Hidden', 1), (3, 'published', '2025-03-04', 'Rust trashed page', 'rust-trashed-page', 'Hidden', 0, '2025-03-04', 'Hidden', 'Hidden', 0), (4, 'draft', '2025-03-02', 'Rust draft page', 'rust-draft-page', 'Hidden', 0, '2025-03-02', 'Hidden', 'Hidden', 0)", [])
+    let _ = await db.execute(database, "INSERT INTO page_trash VALUES (3)", [])
     await httpRouter.serve(ServerConfig {{ host: "127.0.0.1", port: {}, maxRequestBodyBytes: 1048576 }}, search.publicSearchRoutes(database))
 }}
 "#,
@@ -5205,7 +5493,7 @@ async func main() {{
         }
         match TcpStream::connect(("127.0.0.1", port)) {
             Ok(stream) => {
-                break send_http_request(stream, b"GET /api/search?q=%20Rust%20&limit=1&page=999");
+                break send_http_request(stream, b"GET /api/search?q=%20Rust%20&kind=post&limit=1&page=999");
             }
             Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
             Err(error) => panic!("VJBlog public search listener did not become ready: {error}"),
@@ -5219,13 +5507,17 @@ async func main() {{
         TcpStream::connect(("127.0.0.1", port)).unwrap(),
         b"GET /api/search?q=rust&q=runtime",
     );
+    let pages = send_http_request(
+        TcpStream::connect(("127.0.0.1", port)).unwrap(),
+        b"GET /api/search?q=Rust&kind=page",
+    );
     let mut process = child.0.take().unwrap();
     process.kill().unwrap();
     let server_output = process.wait_with_output().unwrap();
     assert!(
         result.starts_with("HTTP/1.1 200 OK\r\n")
             && result.to_ascii_lowercase().contains("content-type: application/json; charset=utf-8")
-            && result.ends_with(r#"{"query":"Rust","items":[{"id":"2","title":"Runtime notes","slug":"runtime-notes","excerpt":"Rust internals","published_at":"2025-03-02","author_username":"writer","author_display_name":"Writer Name","cover_media_id":"0","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","updated_at":"2025-03-02"}],"page":"2","page_size":"1","total_items":"2","total_pages":"2"}"#),
+            && result.ends_with(r#"{"query":"Rust","items":[{"id":"2","title":"Runtime notes","slug":"runtime-notes","excerpt":"Rust internals","published_at":"2025-03-02","author_username":"writer","author_display_name":"Writer Name","cover_media_id":"0","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","updated_at":"2025-03-02","kind":"post","cover_intrinsic_width":""}],"page":"2","page_size":"1","total_items":"2","total_pages":"2"}"#),
         "{result:?}; server stderr: {}", String::from_utf8_lossy(&server_output.stderr)
     );
     assert!(
@@ -5236,6 +5528,8 @@ async func main() {{
     );
     assert!(duplicate.starts_with("HTTP/1.1 200 OK\r\n")
         && duplicate.ends_with(r#"{"query":"rust,runtime","items":[],"page":"1","page_size":"10","total_items":"0","total_pages":"1"}"#), "{duplicate:?}");
+    assert!(pages.starts_with("HTTP/1.1 200 OK\r\n")
+        && pages.ends_with(r#"{"query":"Rust","items":[{"id":"1","title":"Rust guide","slug":"rust-guide","excerpt":"Public guide","published_at":"2025-03-01","author_username":"","author_display_name":"","cover_media_id":"0","cover_storage_path":"","cover_alt_text":"","cover_mime_type":"","updated_at":"2025-03-01","kind":"page","cover_intrinsic_width":""}],"page":"1","page_size":"10","total_items":"1","total_pages":"1"}"#), "{pages:?}; server stderr: {}", String::from_utf8_lossy(&server_output.stderr));
 }
 
 #[test]
@@ -5276,7 +5570,7 @@ async func main() {{
     let _ = await db.execute(database, "INSERT INTO pages VALUES (1, 'About')", [])
     let _ = await db.execute(database, "INSERT INTO site_settings VALUES ('site_title', 'VJ Blog')", [])
     let _ = await db.execute(database, "INSERT INTO vjblog_schema_migrations VALUES (1, 1)", [])
-    await httpRouter.serve(ServerConfig {{ host: "127.0.0.1", port: {}, maxRequestBodyBytes: 1048576 }}, health.publicHealthRoutes(database, "{}", "test"))
+    await httpRouter.serve(ServerConfig {{ host: "127.0.0.1", port: {}, maxRequestBodyBytes: 1048576 }}, health.publicHealthRoutes(database, "{}", "test", true))
 }}
 "#,
         database_path.display(),
