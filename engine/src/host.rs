@@ -3724,6 +3724,79 @@ mod json_string_encoding_tests {
 }
 
 #[cfg(test)]
+mod typed_json_serialization_tests {
+    use std::sync::Arc;
+
+    use crate::module_graph::ModuleId;
+    use crate::semantic::DeclarationId;
+
+    use super::{RuntimeValue, stringify_typed_json};
+
+    #[test]
+    fn nested_typed_json_serializes_without_changing_order_or_escaping() {
+        crate::isolate_test!(
+            nested_typed_json_serializes_without_changing_order_or_escaping,
+            __isolated_body_nested_typed_json_serializes_without_changing_order_or_escaping
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_nested_typed_json_serializes_without_changing_order_or_escaping() {
+        let json_value = DeclarationId {
+            module: ModuleId::from_index(1),
+            item_index: 0,
+        };
+        let json_field = DeclarationId {
+            module: ModuleId::from_index(1),
+            item_index: 1,
+        };
+        let scalar = |variant, value| RuntimeValue::Enum {
+            declaration: json_value,
+            variant,
+            payload: Arc::from([value]),
+        };
+        let field = |key: &str, value| RuntimeValue::Struct {
+            declaration: json_field,
+            type_arguments: Arc::from([]),
+            fields: Arc::from([
+                ("key".to_owned(), RuntimeValue::String(Arc::from(key))),
+                ("value".to_owned(), value),
+            ]),
+        };
+        let value = RuntimeValue::Enum {
+            declaration: json_value,
+            variant: 6,
+            payload: Arc::from([RuntimeValue::Array(Arc::new(vec![
+                field(
+                    "items",
+                    scalar(
+                        5,
+                        RuntimeValue::Array(Arc::new(vec![
+                            RuntimeValue::Enum {
+                                declaration: json_value,
+                                variant: 0,
+                                payload: Arc::from([]),
+                            },
+                            scalar(1, RuntimeValue::Boolean(true)),
+                            scalar(2, RuntimeValue::Integer(-7)),
+                            scalar(3, RuntimeValue::Float(1.25)),
+                            scalar(4, RuntimeValue::String(Arc::from("quote\"/\\"))),
+                        ])),
+                    ),
+                ),
+                field("dup", scalar(2, RuntimeValue::Integer(1))),
+                field("dup", scalar(2, RuntimeValue::Integer(2))),
+            ]))]),
+        };
+
+        assert_eq!(
+            stringify_typed_json(&value, json_value, json_field),
+            Ok(r#"{"items":[null,true,-7,1.25,"quote\"/\\"],"dup":1,"dup":2}"#.to_owned())
+        );
+    }
+}
+
+#[cfg(test)]
 mod json_parse_error_tests {
     use super::parse_json;
 
@@ -4035,8 +4108,7 @@ fn call_json(
             let value = parse_json(text)?;
             dynamic_to_json_value(value, json_value, json_field)
         }
-        (4, [value]) => typed_json_to_dynamic(value, json_value, json_field)
-            .and_then(|value| stringify_json(&value))
+        (4, [value]) => stringify_typed_json(value, json_value, json_field)
             .map(|text| RuntimeValue::String(Arc::from(text))),
         (0, _) => Err("intrinsic.json.parseJson expects one string".to_owned()),
         (1, _) => Err("intrinsic.json.stringifyJson expects one value".to_owned()),
@@ -4097,11 +4169,26 @@ fn dynamic_to_json_value(
     })
 }
 
-fn typed_json_to_dynamic(
+fn stringify_typed_json(
     value: &RuntimeValue,
     json_value: crate::semantic::DeclarationId,
     json_field: crate::semantic::DeclarationId,
-) -> Result<RuntimeValue, String> {
+) -> Result<String, String> {
+    let mut output = String::new();
+    write_typed_json(value, json_value, json_field, &mut output, 0)?;
+    Ok(output)
+}
+
+fn write_typed_json(
+    value: &RuntimeValue,
+    json_value: crate::semantic::DeclarationId,
+    json_field: crate::semantic::DeclarationId,
+    output: &mut String,
+    depth: usize,
+) -> Result<(), String> {
+    if depth > 512 {
+        return Err("JsonValue nesting exceeds the serialization depth limit".to_owned());
+    }
     let RuntimeValue::Enum {
         declaration,
         variant,
@@ -4114,29 +4201,37 @@ fn typed_json_to_dynamic(
         return Err("value belongs to a different nominal enum".to_owned());
     }
     match (*variant, payload.as_ref()) {
-        (0, []) => Ok(RuntimeValue::Null),
-        (1, [RuntimeValue::Boolean(value)]) => Ok(RuntimeValue::Boolean(*value)),
-        (2, [RuntimeValue::Integer(value)]) => Ok(RuntimeValue::Integer(*value)),
-        (3, [RuntimeValue::Float(value)]) if value.is_finite() => Ok(RuntimeValue::Float(*value)),
-        (4, [RuntimeValue::String(value)]) => Ok(RuntimeValue::String(value.clone())),
-        (5, [RuntimeValue::Array(values)]) => values
-            .iter()
-            .map(|value| typed_json_to_dynamic(value, json_value, json_field))
-            .collect::<Result<Vec<_>, _>>()
-            .map(|values| RuntimeValue::Array(Arc::new(values))),
-        (6, [RuntimeValue::Array(fields)]) => fields
-            .iter()
-            .map(|field| {
+        (0, []) => output.push_str("null"),
+        (1, [value @ RuntimeValue::Boolean(_)])
+        | (2, [value @ RuntimeValue::Integer(_)])
+        | (3, [value @ RuntimeValue::Float(_)])
+        | (4, [value @ RuntimeValue::String(_)]) => write_json(value, output)?,
+        (5, [RuntimeValue::Array(values)]) => {
+            output.push('[');
+            for (index, value) in values.iter().enumerate() {
+                if index != 0 {
+                    output.push(',');
+                }
+                write_typed_json(value, json_value, json_field, output, depth + 1)?;
+            }
+            output.push(']');
+        }
+        (6, [RuntimeValue::Array(fields)]) => {
+            output.push('{');
+            for (index, field) in fields.iter().enumerate() {
+                if index != 0 {
+                    output.push(',');
+                }
                 let (key, field_value) = typed_json_field(field, json_field)?;
-                Ok((
-                    key.to_string(),
-                    typed_json_to_dynamic(field_value, json_value, json_field)?,
-                ))
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map(|properties| RuntimeValue::Object(Arc::from(properties))),
-        _ => Err("JsonValue variant payload does not match its declaration".to_owned()),
+                write_json_string(key, output);
+                output.push(':');
+                write_typed_json(field_value, json_value, json_field, output, depth + 1)?;
+            }
+            output.push('}');
+        }
+        _ => return Err("JsonValue variant payload does not match its declaration".to_owned()),
     }
+    Ok(())
 }
 
 fn typed_json_field(
@@ -4209,10 +4304,7 @@ fn write_json(value: &RuntimeValue, output: &mut String) -> Result<(), String> {
         }
         RuntimeValue::Float(_) => return Err("JSON cannot represent a non-finite float".to_owned()),
         RuntimeValue::Bytes(_) => return Err("JSON cannot represent a byte buffer".to_owned()),
-        RuntimeValue::String(value) => output.push_str(
-            &serde_json::to_string(value.as_ref())
-                .map_err(|error| format!("could not encode JSON string: {error}"))?,
-        ),
+        RuntimeValue::String(value) => write_json_string(value, output),
         RuntimeValue::Array(values) => {
             output.push('[');
             for (index, value) in values.iter().enumerate() {
@@ -4229,10 +4321,7 @@ fn write_json(value: &RuntimeValue, output: &mut String) -> Result<(), String> {
                 if index != 0 {
                     output.push(',');
                 }
-                output.push_str(
-                    &serde_json::to_string(key)
-                        .map_err(|error| format!("could not encode JSON object key: {error}"))?,
-                );
+                write_json_string(key, output);
                 output.push(':');
                 write_json(value, output)?;
             }
@@ -4251,6 +4340,39 @@ fn write_json(value: &RuntimeValue, output: &mut String) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn write_json_string(value: &str, output: &mut String) {
+    output.push('"');
+    let mut unescaped_start = 0;
+    for (index, character) in value.char_indices() {
+        let escaped = match character {
+            '"' => Some("\\\""),
+            '\\' => Some("\\\\"),
+            '\u{0008}' => Some("\\b"),
+            '\u{000c}' => Some("\\f"),
+            '\n' => Some("\\n"),
+            '\r' => Some("\\r"),
+            '\t' => Some("\\t"),
+            character if character <= '\u{001f}' => {
+                output.push_str(&value[unescaped_start..index]);
+                output.push_str("\\u00");
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                output.push(HEX[((character as u8) >> 4) as usize] as char);
+                output.push(HEX[(character as u8 & 0x0f) as usize] as char);
+                unescaped_start = index + character.len_utf8();
+                None
+            }
+            _ => None,
+        };
+        if let Some(escaped) = escaped {
+            output.push_str(&value[unescaped_start..index]);
+            output.push_str(escaped);
+            unescaped_start = index + character.len_utf8();
+        }
+    }
+    output.push_str(&value[unescaped_start..]);
+    output.push('"');
 }
 
 struct RuntimeJson(RuntimeValue);
