@@ -3873,19 +3873,12 @@ unsafe extern "C" fn native_host_call_thunk(
     } else {
         unsafe { std::slice::from_raw_parts(arguments, argument_count) }
     };
-    let mut normalized_arguments = arguments.to_vec();
-    let task_arena_id = adapter.state.native_task_arena_id();
-    for value in &mut normalized_arguments {
-        if value.tag == VJ_VALUE_TASK_HANDLE && value.auxiliary == 0 {
-            value.auxiliary = task_arena_id;
-        }
-    }
     #[cfg(feature = "solution-native-baseline")]
-    {
+    let native_roots_active = if adapter.state.native_safepoint_collection_due(0) {
         let native_roots = match unsafe {
             native_safepoint_values(
                 runtime_context.frame,
-                &normalized_arguments,
+                arguments,
                 runtime_context.safepoint_roots,
                 adapter.state.native_value_arena_id(),
                 adapter.state.native_task_arena_id(),
@@ -3899,7 +3892,10 @@ unsafe extern "C" fn native_host_call_thunk(
             }
         };
         adapter.state.begin_native_safepoint(native_roots);
-    }
+        true
+    } else {
+        false
+    };
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         #[cfg(feature = "solution-native-baseline")]
         adapter.state.sweep_native_values_if_due()?;
@@ -3908,11 +3904,11 @@ unsafe extern "C" fn native_host_call_thunk(
             ordinal,
             expected_result_tag,
             expected_result_type_index,
-            &normalized_arguments,
+            arguments,
         )
     }));
     #[cfg(feature = "solution-native-baseline")]
-    {
+    if native_roots_active {
         let root_scope = adapter.state.end_native_safepoint();
         if let Err(error) = root_scope {
             adapter.error = Some(error);
@@ -5027,16 +5023,19 @@ fn with_native_helper_roots_with_heap_allocation<T>(
     panic_message: &str,
     operation: impl FnOnce(&mut ExecutionState<'_>) -> Result<T, RuntimeError>,
 ) -> Result<T, RuntimeError> {
-    let roots = unsafe {
-        native_safepoint_values(
-            runtime_context.frame,
-            arguments,
-            runtime_context.safepoint_roots,
-            state.native_value_arena_id(),
-            state.native_task_arena_id(),
-        )
-    }?;
-    state.begin_native_safepoint(roots);
+    let roots_active = state.native_safepoint_collection_due(pending_heap_allocations);
+    if roots_active {
+        let roots = unsafe {
+            native_safepoint_values(
+                runtime_context.frame,
+                arguments,
+                runtime_context.safepoint_roots,
+                state.native_value_arena_id(),
+                state.native_task_arena_id(),
+            )
+        }?;
+        state.begin_native_safepoint(roots);
+    }
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let collected =
             state.maybe_collect_runtime_at_native_safepoint(pending_heap_allocations)?;
@@ -5045,7 +5044,9 @@ fn with_native_helper_roots_with_heap_allocation<T>(
         }
         operation(state)
     }));
-    state.end_native_safepoint()?;
+    if roots_active {
+        state.end_native_safepoint()?;
+    }
     match outcome {
         Ok(result) => result,
         Err(_) => Err(native_abi_error(panic_message)),

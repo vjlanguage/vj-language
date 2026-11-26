@@ -1833,6 +1833,17 @@ impl<'program> ExecutionState<'program> {
     }
 
     #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_safepoint_collection_due(&self, pending_heap_allocations: usize) -> bool {
+        self.native_values.collection_due()
+            || self.tasks.collection_due()
+            || self
+                .heap
+                .live_len()
+                .saturating_add(pending_heap_allocations)
+                >= self.next_heap_collection_at
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
     fn sweep_native_values_for_tasks(
         &mut self,
         tasks: impl IntoIterator<Item = TaskId>,
