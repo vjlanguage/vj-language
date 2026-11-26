@@ -1005,6 +1005,98 @@ mod tests {
     }
 
     #[test]
+    fn file_response_content_length_matches_body_on_live_listener() {
+        crate::isolated_test_process::run(
+            "http-runtime-file-response-content-length",
+            "http_runtime::tests::file_response_content_length_matches_body_on_live_listener",
+            || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                runtime.block_on(async {
+                    let path = std::env::temp_dir().join(format!(
+                        "vj-http-runtime-file-response-{}.txt",
+                        std::process::id()
+                    ));
+                    let payload = b"live listener file representation";
+                    std::fs::write(&path, payload).unwrap();
+                    struct FileCleanup(std::path::PathBuf);
+                    impl Drop for FileCleanup {
+                        fn drop(&mut self) {
+                            let _ = std::fs::remove_file(&self.0);
+                        }
+                    }
+                    let _cleanup = FileCleanup(path.clone());
+
+                    let (sender, receiver) = bounded::<HostEvent>(4).unwrap();
+                    let dispatcher = HttpDispatcher::new(sender);
+                    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    let address = listener.local_addr().unwrap();
+                    let server = tokio::spawn(accept_connections(
+                        listener,
+                        dispatcher.clone(),
+                        HostCallbackHandle(91),
+                        1024,
+                    ));
+
+                    let mut client = TcpStream::connect(address).await.unwrap();
+                    client
+                        .write_all(
+                            b"GET /file HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\n\r\n",
+                        )
+                        .await
+                        .unwrap();
+                    let invocation = tokio::task::spawn_blocking(move || {
+                        receiver.receive_timeout(Duration::from_secs(2))
+                    })
+                    .await
+                    .unwrap();
+                    let Receive::Event(HostEvent::Callback(invocation)) = invocation else {
+                        panic!("HTTP listener did not enqueue the file-response callback");
+                    };
+                    assert_eq!(invocation.callback, HostCallbackHandle(91));
+                    dispatcher
+                        .complete_callback(
+                            invocation.request,
+                            Ok(HttpResponse {
+                                status: 200,
+                                headers: vec![("content-type".to_owned(), "text/plain".to_owned())],
+                                body: String::new(),
+                                file_path: path.to_string_lossy().into_owned(),
+                                remove_file_after_open: false,
+                            }),
+                        )
+                        .unwrap();
+
+                    let mut response = Vec::new();
+                    tokio::time::timeout(
+                        Duration::from_secs(2),
+                        client.read_to_end(&mut response),
+                    )
+                    .await
+                    .expect("file response timed out")
+                    .unwrap();
+                    let response = String::from_utf8(response).unwrap();
+                    let (headers, body) = response
+                        .split_once("\r\n\r\n")
+                        .expect("HTTP response has no header terminator");
+                    assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+                    assert!(headers.to_ascii_lowercase().contains(&format!(
+                        "\r\ncontent-length: {}\r\n",
+                        payload.len()
+                    )));
+                    assert!(!headers.to_ascii_lowercase().contains("\r\ntransfer-encoding:"));
+                    assert_eq!(body.as_bytes(), payload);
+
+                    server.abort();
+                    let _ = server.await;
+                });
+            },
+        );
+    }
+
+    #[test]
     fn rejected_callback_returns_generic_json_500() {
         crate::isolated_test_process::run(
             "http-runtime-rejected-callback-returns-generic-json-500",
