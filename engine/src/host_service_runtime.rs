@@ -33,6 +33,7 @@ const MAX_SERVICE_TASKS: usize = 128;
 const MAX_BCRYPT_PARALLELISM: usize = 4;
 const MAX_BCRYPT_COST: u32 = 16;
 const FILESYSTEM_WORKERS: usize = 2;
+const HTTPS_WORKERS: usize = 16;
 const FILESYSTEM_INPUT_BUDGET: usize = 128 * 1024 * 1024;
 const RUNTIME_START_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -186,6 +187,14 @@ enum HostServiceCommand {
         _budget: OwnedSemaphorePermit,
         task: TaskId,
     },
+    HttpsTransfer {
+        metadata_path: String,
+        options: bytes::Bytes,
+        cwd: PathBuf,
+        scope: WeakCancellationScope,
+        _permit: OwnedSemaphorePermit,
+        task: TaskId,
+    },
 }
 
 /// Lazy process-wide Tokio owner and bounded event bridge for async services.
@@ -201,6 +210,7 @@ pub(crate) struct HostServiceRuntime {
     next_transaction_token: AtomicI64,
     filesystem_resources: Arc<Mutex<crate::filesystem_runtime::ScopedResources>>,
     filesystem_input_budget: Arc<Semaphore>,
+    https_transfer_permits: Arc<Semaphore>,
     standalone_shutdown: bool,
 }
 
@@ -224,6 +234,7 @@ impl HostServiceRuntime {
                 crate::filesystem_runtime::ScopedResources::default(),
             )),
             filesystem_input_budget: Arc::new(Semaphore::new(FILESYSTEM_INPUT_BUDGET)),
+            https_transfer_permits: Arc::new(Semaphore::new(HTTPS_WORKERS)),
             standalone_shutdown,
         })
     }
@@ -271,6 +282,32 @@ impl HostServiceRuntime {
             scope,
             resources: self.filesystem_resources.clone(),
             _budget: budget,
+            task,
+        })
+    }
+
+    pub(crate) fn submit_https_transfer(
+        &mut self,
+        metadata_path: String,
+        options: bytes::Bytes,
+        cwd: PathBuf,
+        scope: WeakCancellationScope,
+        task: TaskId,
+    ) -> Result<(), String> {
+        if options.len() > crate::https_runtime::MAX_OPTIONS_BYTES {
+            return Err("HTTPS transfer options exceed the input limit".to_owned());
+        }
+        let permit = self
+            .https_transfer_permits
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| "HTTPS transfer concurrency limit reached".to_owned())?;
+        self.submit_database(HostServiceCommand::HttpsTransfer {
+            metadata_path,
+            options,
+            cwd,
+            scope,
+            _permit: permit,
             task,
         })
     }
@@ -709,8 +746,10 @@ async fn run_services(
                 }
             }, if shutdown.is_some() && !shutdown_requested => {
                 shutdown_requested = true;
-                commands.close();
-                sync_commands.close();
+                // Stop HTTP listeners through their shutdown watch, but keep
+                // service commands available while the VJ entry unwinds.
+                // The entry may need to close databases or finish other
+                // lifecycle work after its awaited serve task completes.
             }
             sync_command = sync_commands.recv(), if !sync_commands.is_closed() || !sync_commands.is_empty() => match sync_command {
                 Some(HostServiceCommand::QueryDatabaseSync { token, sql, parameters, response }) => {
@@ -967,6 +1006,29 @@ async fn run_services(
                             Err(_) => Err("filesystem worker pool is closed".to_owned()),
                         }
                         .map(HostValue::Boolean);
+                        send_database_completion(event_sender, task, outcome).await;
+                    });
+                }
+                Some(HostServiceCommand::HttpsTransfer {
+                    metadata_path,
+                    options,
+                    cwd,
+                    scope,
+                    _permit,
+                    task,
+                }) => {
+                    let event_sender = event_sender.clone();
+                    servers.spawn(async move {
+                        let _permit = _permit;
+                        let outcome = Ok(HostValue::Boolean(
+                            crate::https_runtime::run_transfer(
+                                &cwd,
+                                &scope,
+                                &metadata_path,
+                                &options,
+                            )
+                            .await,
+                        ));
                         send_database_completion(event_sender, task, outcome).await;
                     });
                 }

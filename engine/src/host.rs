@@ -36,6 +36,7 @@ const IO_MODULE_NAME: &str = "intrinsic.io";
 const TASK_MODULE_NAME: &str = "intrinsic.task";
 const JSON_MODULE_NAME: &str = "intrinsic.json";
 const HTTP_MODULE_NAME: &str = "intrinsic.http";
+const HTTPS_MODULE_NAME: &str = "intrinsic.https";
 const HTTP_ROUTER_MODULE_NAME: &str = "intrinsic.httpRouter";
 const DATABASE_MODULE_NAME: &str = "intrinsic.db";
 const STRING_MODULE_NAME: &str = "intrinsic.string";
@@ -113,6 +114,7 @@ pub fn modules() -> Vec<HostModuleSpec> {
         task_module(),
         json_module(),
         http_module(),
+        https_module(),
         http_router_module(),
         database_module(),
         string_module(),
@@ -161,6 +163,7 @@ pub struct ProcessHost {
     json_value: Option<crate::semantic::DeclarationId>,
     json_field: Option<crate::semantic::DeclarationId>,
     http_module: Option<HostModuleId>,
+    https_module: Option<HostModuleId>,
     http_abi: Option<HttpAbi>,
     http_router_module: Option<HostModuleId>,
     http_route_index: Option<crate::semantic::DeclarationId>,
@@ -203,6 +206,7 @@ impl Default for ProcessHost {
             json_value: None,
             json_field: None,
             http_module: None,
+            https_module: None,
             http_abi: None,
             http_router_module: None,
             http_route_index: None,
@@ -260,6 +264,7 @@ impl HostFunctions for ProcessHost {
         self.json_value = None;
         self.json_field = None;
         self.http_module = None;
+        self.https_module = None;
         self.http_abi = None;
         self.http_router_module = None;
         self.http_route_index = None;
@@ -309,6 +314,12 @@ impl HostFunctions for ProcessHost {
                     self.http_dispatcher
                         .get_or_insert_with(|| HttpDispatcher::new(services.event_sender()));
                     self.http_module = Some(module.id);
+                }
+                HTTPS_MODULE_NAME if module.spec == https_module() => {
+                    if self.services.is_none() {
+                        self.services = Some(HostServiceRuntime::new(self.standalone_shutdown)?);
+                    }
+                    self.https_module = Some(module.id);
                 }
                 HTTP_ROUTER_MODULE_NAME if module.spec == http_router_module() => {
                     self.http_route_index = Some(validate_http_route_index_layout(types)?);
@@ -363,6 +374,7 @@ impl HostFunctions for ProcessHost {
                 | TASK_MODULE_NAME
                 | JSON_MODULE_NAME
                 | HTTP_MODULE_NAME
+                | HTTPS_MODULE_NAME
                 | HTTP_ROUTER_MODULE_NAME
                 | DATABASE_MODULE_NAME
                 | STRING_MODULE_NAME
@@ -424,6 +436,9 @@ impl HostFunctions for ProcessHost {
         }
         if Some(function.module()) == self.http_module {
             return self.call_http(function, arguments, tasks);
+        }
+        if Some(function.module()) == self.https_module {
+            return self.call_https(function, arguments, tasks);
         }
         if Some(function.module()) == self.http_router_module {
             return self.call_http_router(function, arguments, tasks);
@@ -494,6 +509,42 @@ impl HostFunctions for ProcessHost {
 }
 
 impl ProcessHost {
+    fn call_https(
+        &mut self,
+        function: HostFunctionId,
+        arguments: &[RuntimeValue],
+        tasks: &mut HostCallContext<'_>,
+    ) -> Result<RuntimeValue, String> {
+        if function.ordinal() != 0 {
+            return Err("intrinsic.https function identity is invalid".to_owned());
+        }
+        let [
+            RuntimeValue::String(metadata_path),
+            RuntimeValue::Bytes(options),
+        ] = arguments
+        else {
+            return Err("intrinsic.https.transfer received invalid arguments".to_owned());
+        };
+        let scope = tasks
+            .cancellation_scope()
+            .ok_or_else(|| "HTTPS task has no cancellation scope".to_owned())?
+            .downgrade();
+        let cwd = self
+            .current_directory
+            .clone()
+            .ok_or_else(|| "process working directory is unavailable".to_owned())?;
+        let task = tasks
+            .create_pending_task_for_call()
+            .map_err(|_| "could not create HTTPS task".to_owned())?;
+        let submitted = self
+            .services
+            .as_mut()
+            .ok_or_else(|| "host service runtime was not initialized".to_owned())?
+            .submit_https_transfer(metadata_path.to_string(), options.clone(), cwd, scope, task);
+        settle_host_task_submission(tasks, task, submitted)?;
+        Ok(RuntimeValue::Task(task))
+    }
+
     fn call_crypto(
         &mut self,
         function: HostFunctionId,
@@ -2212,6 +2263,18 @@ fn http_module() -> HostModuleSpec {
                 rate_limit_decision,
             ),
         ],
+    }
+}
+
+fn https_module() -> HostModuleSpec {
+    HostModuleSpec {
+        key: module_key(HTTPS_MODULE_NAME),
+        nominal_types: Vec::new(),
+        functions: vec![function(
+            "transfer",
+            vec![builtin(BuiltinType::String), builtin(BuiltinType::Bytes)],
+            ExternalType::Task(Box::new(builtin(BuiltinType::Bool))),
+        )],
     }
 }
 
