@@ -16,7 +16,7 @@
 #include <sys/file.h>
 #include <sys/wait.h>
 #include <unistd.h>
-extern char** environ;
+extern "C" char** environ;
 #endif
 
 namespace vj::test {

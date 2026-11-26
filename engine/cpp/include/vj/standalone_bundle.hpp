@@ -9,6 +9,8 @@
 #include <span>
 #include <stdexcept>
 #include <string_view>
+#include <stdlib.h>
+#include <unistd.h>
 #include <vector>
 
 namespace vj::standalone {
