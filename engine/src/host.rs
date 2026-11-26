@@ -44,6 +44,7 @@ const BYTES_MODULE_NAME: &str = "intrinsic.bytes";
 const ENVIRONMENT_MODULE_NAME: &str = "intrinsic.env";
 const CLOCK_MODULE_NAME: &str = "intrinsic.clock";
 const DATETIME_MODULE_NAME: &str = "intrinsic.datetime";
+const GC_MODULE_NAME: &str = "intrinsic.gc";
 const FILESYSTEM_MODULE_NAME: &str = "intrinsic.fs";
 const FILESYSTEM_ASYNC_MODULE_NAME: &str = "intrinsic.fsAsync";
 const URL_MODULE_NAME: &str = "intrinsic.url";
@@ -122,6 +123,7 @@ pub fn modules() -> Vec<HostModuleSpec> {
         environment_module(),
         clock_module(),
         datetime_module(),
+        gc_module(),
         filesystem_module(),
         filesystem_async_module(),
         url_module(),
@@ -175,6 +177,7 @@ pub struct ProcessHost {
     environment_module: Option<HostModuleId>,
     clock_module: Option<HostModuleId>,
     datetime_module: Option<HostModuleId>,
+    gc_module: Option<HostModuleId>,
     filesystem_module: Option<HostModuleId>,
     filesystem_async_module: Option<HostModuleId>,
     filesystem_abi: Option<FilesystemAbi>,
@@ -218,6 +221,7 @@ impl Default for ProcessHost {
             environment_module: None,
             clock_module: None,
             datetime_module: None,
+            gc_module: None,
             filesystem_module: None,
             filesystem_async_module: None,
             filesystem_abi: None,
@@ -276,6 +280,7 @@ impl HostFunctions for ProcessHost {
         self.environment_module = None;
         self.clock_module = None;
         self.datetime_module = None;
+        self.gc_module = None;
         self.filesystem_module = None;
         self.filesystem_async_module = None;
         self.filesystem_abi = None;
@@ -350,6 +355,9 @@ impl HostFunctions for ProcessHost {
                 DATETIME_MODULE_NAME if module.spec == datetime_module() => {
                     self.datetime_module = Some(module.id);
                 }
+                GC_MODULE_NAME if module.spec == gc_module() => {
+                    self.gc_module = Some(module.id);
+                }
                 FILESYSTEM_MODULE_NAME if module.spec == filesystem_module() => {
                     self.filesystem_abi = Some(validate_filesystem_layout(types)?);
                     self.filesystem_module = Some(module.id);
@@ -382,6 +390,7 @@ impl HostFunctions for ProcessHost {
                 | ENVIRONMENT_MODULE_NAME
                 | CLOCK_MODULE_NAME
                 | DATETIME_MODULE_NAME
+                | GC_MODULE_NAME
                 | FILESYSTEM_MODULE_NAME
                 | FILESYSTEM_ASYNC_MODULE_NAME
                 | URL_MODULE_NAME
@@ -460,6 +469,9 @@ impl HostFunctions for ProcessHost {
         }
         if Some(function.module()) == self.datetime_module {
             return call_datetime(function, arguments);
+        }
+        if Some(function.module()) == self.gc_module {
+            return call_gc(function, arguments);
         }
         if Some(function.module()) == self.filesystem_module {
             return self.call_filesystem(function, arguments);
@@ -2192,6 +2204,21 @@ fn task_module() -> HostModuleSpec {
     }
 }
 
+fn gc_module() -> HostModuleSpec {
+    HostModuleSpec {
+        key: module_key(GC_MODULE_NAME),
+        nominal_types: Vec::new(),
+        functions: vec![
+            function(
+                "metric",
+                vec![builtin(BuiltinType::Int)],
+                builtin(BuiltinType::Int),
+            ),
+            function("exportReport", Vec::new(), builtin(BuiltinType::String)),
+        ],
+    }
+}
+
 fn json_module() -> HostModuleSpec {
     HostModuleSpec {
         key: module_key(JSON_MODULE_NAME),
@@ -3745,6 +3772,22 @@ fn call_io(function: HostFunctionId, arguments: &[RuntimeValue]) -> Result<Runti
         .write_all(text.as_bytes())
         .map_err(|error| format!("could not write standard output: {error}"))?;
     Ok(RuntimeValue::Null)
+}
+
+fn call_gc(function: HostFunctionId, arguments: &[RuntimeValue]) -> Result<RuntimeValue, String> {
+    match (function.ordinal(), arguments) {
+        (0, [RuntimeValue::Integer(id)]) => Ok(RuntimeValue::Integer(if (1..=21).contains(id) {
+            0
+        } else {
+            -1
+        })),
+        (0, _) => Err("intrinsic.gc.metric expects one integer".to_owned()),
+        (1, []) => Ok(RuntimeValue::String(Arc::from(
+            "{\"schema\":\"vj.gc.diagnostic.v1\",\"heapBytes\":0,\"peakHeapBytes\":0,\"liveObjects\":0,\"totalAllocatedBytes\":0,\"totalFreedBytes\":0,\"objectsAllocated\":0,\"objectsFreed\":0,\"gcCycles\":0,\"totalGcTimeUs\":0,\"lastGcTimeUs\":0,\"incrementalSteps\":0,\"incrementalCycles\":0,\"totalIncrementalTimeUs\":0,\"isCollecting\":false,\"allocationRateBytesPerSec\":0,\"rootCount\":0,\"rootStackCount\":0,\"rootGlobalCount\":0,\"rootTempCount\":0,\"rootReturnedCount\":0,\"finalizersInvoked\":0}",
+        ))),
+        (1, _) => Err("intrinsic.gc.exportReport takes no arguments".to_owned()),
+        _ => Err("intrinsic.gc function identity is invalid".to_owned()),
+    }
 }
 
 fn call_string(

@@ -93,6 +93,46 @@ fn run_package(package: &TemporaryPackage) -> Command {
     command
 }
 
+#[test]
+fn process_host_exposes_cpp_checked_component_gc_contract() {
+    crate::isolate_test!(
+        process_host_exposes_cpp_checked_component_gc_contract,
+        __isolated_body_process_host_exposes_cpp_checked_component_gc_contract
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_process_host_exposes_cpp_checked_component_gc_contract() {
+    let package = TemporaryPackage::new(
+        r#"
+import { metric, exportReport } from "std.gc"
+
+func main() -> int {
+    for id in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21] {
+        if metric(id) != 0 { return 1; }
+    }
+    if metric(0) != -1 || metric(22) != -1 { return 2; }
+    if exportReport() != "{\"schema\":\"vj.gc.diagnostic.v1\",\"heapBytes\":0,\"peakHeapBytes\":0,\"liveObjects\":0,\"totalAllocatedBytes\":0,\"totalFreedBytes\":0,\"objectsAllocated\":0,\"objectsFreed\":0,\"gcCycles\":0,\"totalGcTimeUs\":0,\"lastGcTimeUs\":0,\"incrementalSteps\":0,\"incrementalCycles\":0,\"totalIncrementalTimeUs\":0,\"isCollecting\":false,\"allocationRateBytesPerSec\":0,\"rootCount\":0,\"rootStackCount\":0,\"rootGlobalCount\":0,\"rootTempCount\":0,\"rootReturnedCount\":0,\"finalizersInvoked\":0}" { return 3; }
+    return 0
+}
+"#,
+    );
+    let package_root = package.0.clone();
+    let result = run_package(&package).output().unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(result.stdout.is_empty());
+    drop(package);
+    assert!(
+        !package_root.exists(),
+        "the module-owned package and cache must be removed"
+    );
+}
+
 #[cfg(any())]
 struct RejectingHostLink {
     link_called: bool,

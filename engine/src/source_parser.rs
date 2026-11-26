@@ -92,6 +92,98 @@ func main() { let text = "import hidden from 'string'"; }
     }
 
     #[test]
+    fn standard_library_intrinsics_are_registered_by_the_host() {
+        crate::isolate_test!(
+            standard_library_intrinsics_are_registered_by_the_host,
+            __isolated_body_standard_library_intrinsics_are_registered_by_the_host
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_standard_library_intrinsics_are_registered_by_the_host() {
+        use crate::syntax::ImportBindingKind;
+        use std::collections::{BTreeMap, BTreeSet};
+        use std::path::{Path, PathBuf};
+
+        fn visit(directory: &Path, files: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    visit(&path, files);
+                } else if path.extension().is_some_and(|extension| extension == "vj") {
+                    files.push(path);
+                }
+            }
+        }
+
+        let mut host_functions = BTreeMap::new();
+        for module in crate::host::modules() {
+            let functions = module
+                .functions
+                .into_iter()
+                .map(|function| function.name)
+                .collect::<BTreeSet<_>>();
+            assert!(
+                host_functions
+                    .insert(module.key.name.clone(), functions)
+                    .is_none(),
+                "duplicate Rust host module registration: {}",
+                module.key.name
+            );
+        }
+
+        let stdlib_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib/std");
+        let mut files = Vec::new();
+        visit(&stdlib_root, &mut files);
+        files.sort();
+
+        let mut imported_functions = BTreeMap::<String, BTreeSet<String>>::new();
+        for path in files {
+            let source = std::fs::read_to_string(&path).unwrap();
+            let imports = VjSourceParser
+                .parse(&source)
+                .unwrap_or_else(|errors| panic!("{}: {errors:?}", path.display()));
+            for import in imports {
+                if !import.specifier.starts_with("intrinsic.") {
+                    continue;
+                }
+                let functions = imported_functions
+                    .entry(import.specifier.clone())
+                    .or_default();
+                for binding in import.bindings {
+                    let ImportBindingKind::Named(name) = binding.kind else {
+                        panic!(
+                            "{} imports a non-named intrinsic binding from {}",
+                            path.display(),
+                            import.specifier
+                        );
+                    };
+                    functions.insert(name);
+                }
+            }
+        }
+
+        for (module_name, imported) in &imported_functions {
+            let registered = host_functions.get(module_name).unwrap_or_else(|| {
+                panic!("standard library imports unregistered host module {module_name}")
+            });
+            for function in imported.difference(registered) {
+                panic!(
+                    "standard library imports unregistered host function {module_name}.{function}"
+                );
+            }
+        }
+        assert_eq!(imported_functions.len(), 18);
+        assert_eq!(
+            imported_functions
+                .values()
+                .map(BTreeSet::len)
+                .sum::<usize>(),
+            103
+        );
+    }
+
+    #[test]
     fn parses_every_selected_non_test_source_file() {
         crate::isolate_test!(
             parses_every_selected_non_test_source_file,
