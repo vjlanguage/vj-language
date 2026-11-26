@@ -29,7 +29,7 @@ This is the sole progress denominator for the replacement plan. The former
 P1–P7 records and scores are excluded. One row is one acceptance module and
 earns one point only when its stated contract passes in its own isolated
 process with module-owned evidence. A partial result earns zero until the
-whole row passes. The 26 rows below are the current frozen scope; changing the
+whole row passes. The rows below are the current frozen scope; changing the
 denominator requires an explicit plan revision with a reason and a preserved
 prior ledger snapshot. Revision 2026-11-26 adds V1-20 after the C++/Rust source
 comparison found a shared runtime-boundary behavior that Rust rejected before
@@ -37,7 +37,19 @@ lowering. Revision 2026-11-26 also adds V1-21 after source comparison found
 that Rust parsed but rejected lexical `defer`, while the C++ source engine
 implements lexical cleanup. The prior frozen total was 22/25 (88.00%); the new
 row was registered before its isolated acceptance run.
-On 2026-11-26 V1-21 was reopened within the same frozen 26-row denominator:
+Revision 2026-11-26 adds V1-22 after direct host-contract comparison found
+that C++ registers `intrinsic.gc` but the Rust `ProcessHost` does not. The
+module is added before its independent acceptance run and is bounded to the
+current C++ checked-component contract: metric IDs 1–21 return zero, unknown
+IDs return -1, and report export returns the `vj.gc.diagnostic.v1` JSON shape.
+The follow-up registry audit parsed all 24 standard-library source files and
+found 18 imported intrinsic modules containing 103 module-qualified imported
+function names; all are now present in the Rust host registry. The audit is a
+wiring-completeness check, not a semantic parity claim for every host function.
+V1-22 passed its isolated interpreter and Cranelift behavior checks and this
+isolated registry audit on native ARM64; the evidence is under
+[`rust-std-gc-host-contract-arm64-20261126-r1`](evidence/runtime-backend-validation/rust-std-gc-host-contract-arm64-20261126-r1/).
+On 2026-11-26 V1-21 was reopened within the then-frozen 26-row denominator:
 comparison with the C++ checked-component cancellation path found that Rust
 must run registered `defer` cleanup before settling a cancelled suspended
 task. The Rust interpreter and Cranelift now route cancellation through a
@@ -52,17 +64,25 @@ fixture is retained as an explicit fail-closed boundary test and does not
 qualify dynamic-object payload support. V1-19 is accepted again; its previously
 recorded HTTP, database, and runtime subcases remain evidenced.
 
-As of 2026-11-26, **24/26 modules are accepted (92.31%)**. This is progress
-through the defined validation work packages, not a claim of full language
-parity, product readiness, or performance improvement.
+The original frozen validation scope is complete at **27/27 modules (100%)**;
+its ARM64 result records a Cranelift regression against the Rust interpreter,
+not a Rust-versus-C++ comparison. The user has now made Rust performance at
+least equal to C++ an explicit requirement. The current scope therefore adds
+two atomic modules: one freezes the real-workload comparison protocol, and one
+requires both Rust execution solutions to meet that protocol. The first
+Rust-versus-C++ acquisition is complete but failed its performance threshold:
+Rust interpreter throughput is 63.42% of C++, and Cranelift throughput is
+2.15%. Current progress is **28/29 modules (96.55%)**. The remaining module is
+the root-cause fixes and ARM64 parity re-acquisition; Rust/C++ parity is not
+claimed until it passes.
 
 | Workstream | Accepted / target | Progress | Remaining boundary |
 |---|---:|---:|---|
 | V0 — bounded same-CFG feasibility | 1 / 1 | 100% | None within the scalar smoke contract. |
-| V1 — selected correctness and failure-boundary modules | 21 / 21 | 100% | V1-19 payload inference is accepted for the supported `[int]` shape; `[object]` remains rejected at checked type admission. |
+| V1 — selected correctness and failure-boundary modules | 22 / 22 | 100% | V1-22 `std.gc` contract and standard-library intrinsic registration audit passed. |
 | V2 — backend-owner decision | 1 / 1 | 100% | Bounded Rust Cranelift viability is recorded; ordinary product ownership is unchanged. |
-| V3 — performance qualification | 1 / 3 | 33.33% | Acquire paired native ARM64 data and apply the frozen decision rule. |
-| **Total** | **24 / 26** | **92.31%** | **Only V3-02 and V3-03 remain.** |
+| V3 — performance qualification | 4 / 5 | 80% | The C++ comparison is measured; both Rust backends fail throughput and other bounds, so root-cause work and parity re-acquisition remain. |
+| **Total** | **28 / 29** | **96.55%** | **One new parity module is pending; 27/27 remains the completed original scope.** |
 
 ### Frozen acceptance-module register
 
@@ -91,13 +111,16 @@ Passing a row proves only its named workload and contract.
 | V1-16 | Selected real VJBlog service routes produce the registered response contracts on interpreter and Cranelift. | 1 → 1 | Accepted for the listed routes only; [VJBlog service modules](#v1-vjblog-public-post-list-pagination-on-interpreter-and-cranelift). |
 | V1-17 | Selected ordinary CLI/filesystem automation workload produces identical exit and persisted-file results. | 1 → 1 | Accepted; [binary filesystem differential](#v1-forty-seventh-verification-cell-binary-filesystem-interpretercranelift-differential). |
 | V1-18 | Every in-scope test module runs in a separate process with isolated mutable state, environment, paths, caches, and evidence; failures do not suppress sibling results. | 1 → 1 | Accepted; [V1-18 isolation audit](#v1-eighteenth-module-runtime-backend-test-isolation-audit). |
-| V1-19 | Selected C++/Rust shared semantic, HTTP, database, and runtime-boundary contracts match their recorded oracle. | 1 → 1 | Accepted; supported `[int]` payload inference passes in C++ and Rust, and `[object]` is explicitly rejected at the C++ checked-type boundary. See [the runtime contract record](#follow-up-async-lambda-shared-cell-capture-across-await) and [generic enum inference](#follow-up-rust-generic-enum-payload-inference). |
+| V1-19 | Selected C++/Rust shared semantic, HTTP, database, and runtime-boundary contracts match their recorded oracle. | 1 → 1 | Accepted; supported `[int]` payload inference passes in C++ and Rust, and `[object]` is explicitly rejected at the C++ checked-type boundary. See [the runtime contract record](#follow-up-async-lambda-shared-cell-capture-across-await) and [generic enum inference](#v1-19-follow-up-generic-enum-payload-inference-boundary). |
 | V1-20 | A non-void language `throw` lowers to a failure terminator; interpreter and Cranelift report the same language failure, stop before following statements, and remain reusable after the failed entry. | 1 → 1 | Accepted; [Rust language-throw module](#v1-20-rust-language-throw-failure-propagation). |
 | V1-21 | Rust implements lexical `defer` for LIFO block exit, return-value preservation, loop break/continue, and async-task cancellation before task settlement; interpreter and Cranelift agree on one checked CFG. | 1 → 1 | Accepted; synchronous cleanup and isolated async cancellation subcases pass. See [V1-21 Rust lexical defer cleanup](#v1-21-rust-lexical-defer-cleanup) and the [cancellation acquisition contract](evidence/runtime-backend-validation/rust-defer-cancellation-arm64-20261126-r1/acquisition-plan.md). |
-| V2-01 | Written backend-owner decision based on V1 correctness, coverage, complexity, target support, and real workload evidence. | 1 → 1 | Accepted as a bounded Rust-engine decision; see [V2 backend-owner decision](#v2-backend-owner-decision-record). |
+| V1-22 | Rust exposes the C++ checked-component `std.gc` source contract: all 21 assigned metric IDs return `0`, unknown IDs return `-1`, and `exportReport()` returns the exact `vj.gc.diagnostic.v1` JSON schema; independently audit that every named `intrinsic.*` import across the standard library has a Rust host registration. | 1 → 1 | Accepted; interpreter and Cranelift behavior tests pass in isolated processes, as does the isolated 18-module/103-symbol registry audit; [frozen module contract and evidence](evidence/runtime-backend-validation/rust-std-gc-host-contract-arm64-20261126-r1/acquisition-plan.md). |
+| V2-01 | Written backend-owner decision based on V1 correctness, coverage, complexity, target support, and real workload evidence. | 1 → 1 | Accepted as a bounded Rust-engine decision; see [V2 backend-owner decision](#v2-backend-owner-decision-record-2026-11-26). |
 | V3-01 | Freeze workload, producer, target, comparison, metrics, numerical thresholds, sample/CI rule, and stop condition before measurement. | 1 → 1 | Accepted before acquisition; [frozen ARM64 VJBlog interpreter/native protocol](evidence/runtime-backend-validation/vjblog-rust-backend-pair-arm64-20261126-r1/acquisition-plan.md). |
-| V3-02 | Acquire paired native ARM64 measurements for the frozen workload and preserve raw evidence. | 0 → 1 | Pending; performance is ARM64-native only. |
-| V3-03 | Apply the frozen rule to the results and record pass, no-change, or stop decision. | 0 → 1 | Pending; no performance claim currently accepted. |
+| V3-02 | Acquire paired native ARM64 measurements for the frozen workload and preserve raw evidence. | 1 → 1 | Accepted; 10/10 pairs passed all response and cleanup gates (40,960 validated requests per backend). [r16 raw evidence](evidence/runtime-backend-validation/vjblog-rust-backend-pair-arm64-20261126-r16/). |
+| V3-03 | Apply the frozen rule to the results and record pass, no-change, or stop decision. | 1 → 1 | Accepted with `regression`: throughput ratio 0.035785 (95% CI 0.035103–0.036138), p95 ratio 23.874 (23.710–24.659), peak RSS ratio 2.617 (2.607–2.625). Do not claim Cranelift acceleration for this workload; [r16 summary](evidence/runtime-backend-validation/vjblog-rust-backend-pair-arm64-20261126-r16/raw/summary.json). |
+| V3-04 | Freeze a native ARM64 real-service protocol comparing C++ component runtime with both Rust interpreter and Cranelift, including correctness, isolation, five numerical metrics, paired confidence rules, and stop condition. | 1 → 1 | Frozen before measurement; parity-decision, deterministic-bootstrap, and producer-output checks pass 3/3; r1/r2 stopped in preflight without application samples; [current Rust/C++ parity acquisition contract](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261126-r3/acquisition-plan.md). |
+| V3-05 | Both Rust execution solutions meet or exceed C++ on validated throughput, startup, p95 latency, server CPU per response, and peak RSS under the frozen V3-04 workload. | 0 → 1 | Measured `below-cpp`: interpreter throughput ratio 0.6342 (95% CI 0.6286–0.6391), p95 1.795×, CPU/response 3.989×; Cranelift throughput 0.02148 (0.02127–0.02212), startup 40.87×, p95 46.55×, CPU/response 39.26×. Root-cause analysis and optimized ARM64 re-acquisition remain; [r3 raw evidence and summary](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261126-r3/raw/summary.json). |
 
 Progress is recomputed only from this register. New discoveries that fall inside
 an existing row are recorded as sub-items and do not increase the denominator;
@@ -810,6 +833,16 @@ The binary-filesystem workload now has isolated interpreter and Cranelift module
 - **Result:** V2-01 passes with this bounded owner disposition. The remaining
   performance questions are isolated in V3-01 through V3-03.
 
+#### V2 applicability follow-up — ARM64 paired measurement
+
+- The later V3 acquisition confirms the selected Cranelift path is correct for
+  the registered observable contract but is not a performance tier for this
+  workload: throughput is 0.035785× the interpreter, p95 latency is 23.874×,
+  and peak RSS is 2.617×. The bounded V2 decision remains unchanged: keep the
+  Rust backend as an isolated correctness/prototype path and retain the
+  ordinary C++/Zig product owner. This result does not justify product migration
+  or a speedup claim. See [the paired ARM64 result](evidence/runtime-backend-validation/vjblog-rust-backend-pair-arm64-20261126-r16/raw/summary.json).
+
 ### V3 — Performance qualification (only after V1/V2)
 
 - Freeze a representative workload, exact producer/target/fixture, paired
@@ -833,6 +866,26 @@ called materially faster; p95 latency may regress by at most 10%, and sampled
 server RSS by at most 20%. Results that do not resolve those thresholds after
 the fixed sample count end as inconclusive, without extension or a performance
 claim.
+
+#### V3-02 and V3-03 — paired ARM64 result
+
+- Acquisition r16 completed all ten pairs. Each backend passed the 2,048
+  warm-up requests and 4,096 measured requests per measured process across
+  `/health`, `/api/posts`, and `/api/metadata`; all 40,960 measured responses
+  per backend matched the frozen status, header, and body oracle. Every cold
+  start and measured process exited with status 0 after graceful shutdown, and
+  all 22 process-local database copies remained byte-identical to the fixture.
+- Frozen-rule decision: `regression`. The paired Cranelift/interpreter
+  throughput ratio is 0.035785 (95% CI 0.035103–0.036138), p95 latency ratio
+  is 23.874 (23.710–24.659), peak RSS ratio is 2.617 (2.607–2.625), and CPU
+  seconds per validated response ratio is 12.883 (12.721–13.148). Both
+  guardrail confidence intervals lie above their maximum allowed ratios.
+- This completes V3-02 and V3-03 as validation modules while rejecting the
+  claim that this Cranelift configuration accelerates the selected VJBlog
+  workload. It does not establish a product-level performance SLA or blanket
+  backend suitability. The isolated acquisition plan, fixture, source manifest,
+  builds, per-process records, raw samples, and summary are under
+  [r16 evidence](evidence/runtime-backend-validation/vjblog-rust-backend-pair-arm64-20261126-r16/).
 
 ## First acquisition: V0 ARM64 correctness smoke
 
@@ -6110,3 +6163,34 @@ or claim performance improvement.
   scope, not new ledger rows or points. They establish only the exercised
   closure-summary and product-entry shapes, not blanket Rust/C++ parity,
   service parity, or performance.
+
+#### Follow-up: Rust Cranelift closure-capture roots across repeated VJBlog requests
+
+- A fresh ARM64 VJBlog process previously failed on request 948
+  (`/api/metadata`) with HTTP 500 and no `X-Content-Type-Options: nosniff`.
+  The native-value-store trace identified a closure handle that had been
+  extracted from a captured closure but was absent from the collector's live
+  root set when a later capture helper ran. Closure-capture helper results are
+  temporary native SSA values, so ordinary CFG liveness did not publish them
+  as roots.
+- Rust Cranelift now appends each extracted capture to the current linked
+  safepoint root set until the enclosing CFG call finishes. Root-buffer
+  capacity includes the maximum capture count among the call's analyzed
+  targets, covering direct synchronous, direct asynchronous, and dynamic
+  multi-target calls. The safepoint count is cleared after the instruction,
+  including calls whose ordinary live-root set was empty. Decode validation
+  and collection policy are unchanged.
+- The independent ARM64 retest passed all 2,048 sequential warm-up responses
+  against the frozen status, header, and body contracts: `/health` 683,
+  `/api/posts` 683, and `/api/metadata` 682. Each API response carried one
+  `nosniff` header. The service exited cleanly, and its fixture database SHA-256
+  remained
+  `3783e98c923a23ece01e924418c956eaec1c580ed6eaa1883c4a0c9b4e1ac218` before
+  and after the run. No timing or performance result was collected.
+- The acquisition plan, exact producer command, isolated inputs, receipt, and
+  service logs are in
+  `evidence/runtime-backend-validation/rust-cranelift-vjblog-repeated-response-headers-arm64-20261126-r8/`.
+  This is a correctness repair retest within existing service/runtime scope; it
+  has no separate canonical ledger row and does not change the frozen 26-module
+  denominator. This subcase is recorded only as supporting evidence; progress
+  is computed from the single frozen acceptance-module register.
