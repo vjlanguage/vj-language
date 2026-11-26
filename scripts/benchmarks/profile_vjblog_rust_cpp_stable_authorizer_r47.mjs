@@ -28,15 +28,15 @@ const candidateDefinitions = [
   },
   {
     name: "rust-interpreter",
-    binary: "docs/plan/evidence/runtime-backend-validation/vjblog-rust-cpp-cached-sqlite-statement-arm64-20261126-r44/producer/vj-interpreter",
+    binary: "docs/plan/evidence/runtime-backend-validation/vjblog-rust-cpp-cached-sqlite-statement-arm64-20261126-r46/producer/vj-interpreter",
     executionSolution: "specialized-interpreter",
-    sha256: "af47794ac61e042ffc497ea3af665e42e610663e7517e10142d55f707eeecc96",
+    sha256: "c0eb0892f1d53a63541e8f373197da507d6e986d7d57392b86177f53b323fc19",
   },
   {
     name: "rust-cranelift",
-    binary: "docs/plan/evidence/runtime-backend-validation/vjblog-rust-cpp-cached-sqlite-statement-arm64-20261126-r44/producer/vj-cranelift",
+    binary: "docs/plan/evidence/runtime-backend-validation/vjblog-rust-cpp-cached-sqlite-statement-arm64-20261126-r46/producer/vj-cranelift",
     executionSolution: "native-baseline",
-    sha256: "00ae1e0f67f4c35bd810e7e4fb84d10a15374fe5862428ed92670d62bfb6a4d6",
+    sha256: "0f0adf7997c19add7075ff7091ef363694f041a2b6e74e4a2ab2f3bc28e3ce03",
   },
 ];
 const sourceRoots = [
@@ -44,7 +44,8 @@ const sourceRoots = [
   "engine/build.rs", "engine/Cargo.toml", "engine/Cargo.lock", "vjblog/api.vj", "vjblog/vj.json",
   "vjblog/src", "vjblog/migrate.vj", "scripts/benchmarks/bench_vjblog_rust_cpp_parity.mjs",
   "scripts/benchmarks/bench_vjblog_rust_cpp_parity.test.mjs", "scripts/benchmarks/bench_vjblog_rust_cpp_parity_r23.mjs",
-  "scripts/benchmarks/profile_vjblog_rust_cpp_cached_sqlite_statement_r45.mjs",
+  "scripts/benchmarks/profile_vjblog_rust_cpp_stable_authorizer_r47.mjs",
+  "scripts/benchmarks/bench_vjblog_rust_cpp_stable_authorizer_r46.mjs",
   "scripts/benchmarks/bench_vjblog_rust_cpp_cached_sqlite_statement_r44.mjs",
   "scripts/benchmarks/summarize_vjblog_rust_cpp_cached_sqlite_statement_r44.mjs",
   "scripts/benchmarks/run_vjblog_api_promotion_lanes_vj_only_profile.mjs",
