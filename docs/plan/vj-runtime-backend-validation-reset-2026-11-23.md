@@ -6,18 +6,104 @@ Owner: Runtime implementation maintainers.
 
 ## Purpose
 
-Replace the former P1–P7 optimization sequence as the active implementation
-roadmap. The former status and quantitative acceptance documents are archived
-under [`archive/optimization-p1-p7/`](archive/optimization-p1-p7/). Their
-summary measurements and recorded score snapshots remain historical facts; the
+Replace the former P1–P7 validation and optimization sequence with a new,
+module-based runtime-backend validation plan. The former status and quantitative
+acceptance documents are archived under
+[`archive/optimization-p1-p7/`](archive/optimization-p1-p7/). Their summary
+measurements and recorded score snapshots remain historical facts; the
 high-volume raw P1–P7 experiment trees were purged at the user's request (see
 the [cleanup receipt](archive/optimization-p1-p7/evidence-purge-2026-11-23.json)).
-This plan does not rewrite or inherit the old acceptance totals.
+The new validation modules replace the old acceptance process; they do not
+continue its tasks, reuse its denominator, or inherit its scores. Each module
+has an independent workload and evidence boundary, and a pass establishes only
+that module's result.
 
-The new goal is to select and validate one maintainable execution path for the
-current checked-program work, using real backend-service and automation
-workloads. Do not add execution tiers or performance claims until correctness,
-ownership, and workload evidence justify them.
+The replacement plan validates whether a maintainable execution path for the
+current checked-program work is correct and suitable for real backend-service
+and automation workloads. Do not add execution tiers or performance claims
+until correctness, ownership, and workload evidence justify them.
+
+## Quantified progress ledger
+
+This is the sole progress denominator for the replacement plan. The former
+P1–P7 records and scores are excluded. One row is one acceptance module and
+earns one point only when its stated contract passes in its own isolated
+process with module-owned evidence. A partial result earns zero until the
+whole row passes. The 26 rows below are the current frozen scope; changing the
+denominator requires an explicit plan revision with a reason and a preserved
+prior ledger snapshot. Revision 2026-11-26 adds V1-20 after the C++/Rust source
+comparison found a shared runtime-boundary behavior that Rust rejected before
+lowering. Revision 2026-11-26 also adds V1-21 after source comparison found
+that Rust parsed but rejected lexical `defer`, while the C++ source engine
+implements lexical cleanup. The prior frozen total was 22/25 (88.00%); the new
+row was registered before its isolated acceptance run.
+On 2026-11-26 V1-21 was reopened within the same frozen 26-row denominator:
+comparison with the C++ checked-component cancellation path found that Rust
+must run registered `defer` cleanup before settling a cancelled suspended
+task. The Rust interpreter and Cranelift now route cancellation through a
+checked CFG cleanup edge; the isolated cancellation subcase passed on ARM64.
+V1-19 was reopened within that denominator after C++/Rust comparison exposed
+an unverified generic enum payload-inference case. The comparison established
+that the checked C++ engine rejects the legacy `[object]` fixture at checked
+type admission, while both engines accept payload-driven inference for the
+supported `[int]` array case. Rust now implements that case in body analysis
+and Cranelift; isolated interpreter/native and C++ checks pass. The object
+fixture is retained as an explicit fail-closed boundary test and does not
+qualify dynamic-object payload support. V1-19 is accepted again; its previously
+recorded HTTP, database, and runtime subcases remain evidenced.
+
+As of 2026-11-26, **24/26 modules are accepted (92.31%)**. This is progress
+through the defined validation work packages, not a claim of full language
+parity, product readiness, or performance improvement.
+
+| Workstream | Accepted / target | Progress | Remaining boundary |
+|---|---:|---:|---|
+| V0 — bounded same-CFG feasibility | 1 / 1 | 100% | None within the scalar smoke contract. |
+| V1 — selected correctness and failure-boundary modules | 21 / 21 | 100% | V1-19 payload inference is accepted for the supported `[int]` shape; `[object]` remains rejected at checked type admission. |
+| V2 — backend-owner decision | 1 / 1 | 100% | Bounded Rust Cranelift viability is recorded; ordinary product ownership is unchanged. |
+| V3 — performance qualification | 1 / 3 | 33.33% | Acquire paired native ARM64 data and apply the frozen decision rule. |
+| **Total** | **24 / 26** | **92.31%** | **Only V3-02 and V3-03 remain.** |
+
+### Frozen acceptance-module register
+
+`1 → 1` means accepted; `0 → 1` means not yet accepted. “Evidence” points to
+the detailed receipt in this plan or its module-owned evidence directory.
+Passing a row proves only its named workload and contract.
+
+| ID | Atomic module and acceptance boundary | Current → target | Status / evidence |
+|---|---|---:|---|
+| V0-01 | Same checked scalar CFG returns `42` in interpreter and Cranelift; native code-generation smoke succeeds. | 1 → 1 | Accepted; [V0 acquisition](#first-acquisition-v0-arm64-correctness-smoke). |
+| V1-01 | Whole-program admission and scalar checked-CFG result. | 1 → 1 | Accepted; [V1 first differential cell](#v1-first-differential-cell-same-typed-cfg). |
+| V1-02 | Branches, direct/indirect calls, function values, recursion error, and activation cleanup. | 1 → 1 | Accepted; [coverage inventory](#existing-test-inventory). |
+| V1-03 | Selected bounded array and nominal-struct construction, indexing, and field reads. | 1 → 1 | Accepted; [coverage inventory](#existing-test-inventory). |
+| V1-04 | Direct mutable-local integer compound operators and float `+`, `-`, `*`, `/`, prefix, and postfix updates. | 1 → 1 | Accepted; [assignment and update follow-ups](#follow-up-rust-integer-compound-assignment). |
+| V1-05 | One-level `[int]` element and nominal integer-field assignment/update, including nongeneric and closed-generic direct-field cases and the recorded array copy-on-write case. | 1 → 1 | Accepted; [projected update follow-ups](#follow-up-rust-array-element-incrementdecrement), including [generic struct identity](#follow-up-rust-generic-struct-field-identity). |
+| V1-06 | Recursive nested array/struct Places preserve checked types, update ordering, and copy-on-write ownership. | 1 → 1 | Accepted; [Rust nested Place differential](#v1-sixty-second-verification-cell-rust-recursive-nested-place-differential), with the [shared-cell captured struct-field follow-up](#follow-up-rust-shared-cell-captured-struct-field-assignment). |
+| V1-07 | Selected String/Bytes host values, ordering, UTF-8 replacement, and HTTP text-decoding contracts. | 1 → 1 | Accepted for the enumerated cases; [UTF-8 replacement contract](#c-and-rust-utf-8-replacement-decoding-contract). |
+| V1-08 | Selected function-value, closure-capture, dynamic-callable, mutable function-array, and native-root retention cases. | 1 → 1 | Accepted for the enumerated cases; [closure follow-ups](#rust-cranelift-closure-valued-function-captures), including [direct assignment](evidence/runtime-backend-validation/rust-function-array-assignment-arm64-20261126-r1/) and [nested replacement](evidence/runtime-backend-validation/rust-nested-function-array-replacement-arm64-20261126-r1/). |
+| V1-09 | Native Task result ABI for the selected scalar, aggregate, nullable, and enum results. | 1 → 1 | Accepted for the registered result shapes; [Task ABI modules](#native-taskvoid-local-and-await-contract). |
+| V1-10 | Same-CFG async suspension/resumption and task outcome propagation. | 1 → 1 | Accepted for the registered cases; [async task outcomes](#v1-sixth-differential-cell-async-task-outcomes). |
+| V1-11 | Cancellation during suspension, error propagation, and same-session recovery. | 1 → 1 | Accepted for the registered cases; [cancellation modules](#v1-seventh-differential-cell-cancellation-during-async-suspension). |
+| V1-12 | Selected native heap reclamation, safepoint root retention, and captured-value lifetime. | 1 → 1 | Accepted for the registered cases; [native heap collection](#v1-rust-cranelift-runtime-heap-collection-at-native-allocation-safepoints). |
+| V1-13 | Production Rust SQLite query/batch and nullable result contracts on both Rust execution backends. | 1 → 1 | Accepted for selected workloads; [SQLite batch modules](#v1-fiftieth-verification-cell-sqlite-batch-cancellation-parity). |
+| V1-14 | Real router compilation/dispatch and selected HTTP callback delivery. | 1 → 1 | Accepted for the registered routes; [router callback modules](#current-source-public-http-router-callback-retest). |
+| V1-15 | Selected HTTP wire, live listener, socket, and graceful-shutdown contracts. | 1 → 1 | Accepted for the recorded cases; [HTTP listener modules](#rust-http-listener-request-and-callback-response-path). |
+| V1-16 | Selected real VJBlog service routes produce the registered response contracts on interpreter and Cranelift. | 1 → 1 | Accepted for the listed routes only; [VJBlog service modules](#v1-vjblog-public-post-list-pagination-on-interpreter-and-cranelift). |
+| V1-17 | Selected ordinary CLI/filesystem automation workload produces identical exit and persisted-file results. | 1 → 1 | Accepted; [binary filesystem differential](#v1-forty-seventh-verification-cell-binary-filesystem-interpretercranelift-differential). |
+| V1-18 | Every in-scope test module runs in a separate process with isolated mutable state, environment, paths, caches, and evidence; failures do not suppress sibling results. | 1 → 1 | Accepted; [V1-18 isolation audit](#v1-eighteenth-module-runtime-backend-test-isolation-audit). |
+| V1-19 | Selected C++/Rust shared semantic, HTTP, database, and runtime-boundary contracts match their recorded oracle. | 1 → 1 | Accepted; supported `[int]` payload inference passes in C++ and Rust, and `[object]` is explicitly rejected at the C++ checked-type boundary. See [the runtime contract record](#follow-up-async-lambda-shared-cell-capture-across-await) and [generic enum inference](#follow-up-rust-generic-enum-payload-inference). |
+| V1-20 | A non-void language `throw` lowers to a failure terminator; interpreter and Cranelift report the same language failure, stop before following statements, and remain reusable after the failed entry. | 1 → 1 | Accepted; [Rust language-throw module](#v1-20-rust-language-throw-failure-propagation). |
+| V1-21 | Rust implements lexical `defer` for LIFO block exit, return-value preservation, loop break/continue, and async-task cancellation before task settlement; interpreter and Cranelift agree on one checked CFG. | 1 → 1 | Accepted; synchronous cleanup and isolated async cancellation subcases pass. See [V1-21 Rust lexical defer cleanup](#v1-21-rust-lexical-defer-cleanup) and the [cancellation acquisition contract](evidence/runtime-backend-validation/rust-defer-cancellation-arm64-20261126-r1/acquisition-plan.md). |
+| V2-01 | Written backend-owner decision based on V1 correctness, coverage, complexity, target support, and real workload evidence. | 1 → 1 | Accepted as a bounded Rust-engine decision; see [V2 backend-owner decision](#v2-backend-owner-decision-record). |
+| V3-01 | Freeze workload, producer, target, comparison, metrics, numerical thresholds, sample/CI rule, and stop condition before measurement. | 1 → 1 | Accepted before acquisition; [frozen ARM64 VJBlog interpreter/native protocol](evidence/runtime-backend-validation/vjblog-rust-backend-pair-arm64-20261126-r1/acquisition-plan.md). |
+| V3-02 | Acquire paired native ARM64 measurements for the frozen workload and preserve raw evidence. | 0 → 1 | Pending; performance is ARM64-native only. |
+| V3-03 | Apply the frozen rule to the results and record pass, no-change, or stop decision. | 0 → 1 | Pending; no performance claim currently accepted. |
+
+Progress is recomputed only from this register. New discoveries that fall inside
+an existing row are recorded as sub-items and do not increase the denominator;
+a genuinely new acceptance boundary requires an explicit plan revision before
+it is counted. The row-level receipts remain isolated and are not pooled into a
+second score.
 
 ## Current evidence and scope
 
@@ -125,8 +211,16 @@ ownership, and workload evidence justify them.
 | Whole-program checking, scalar arithmetic | `driver::tests::runs_entry_only_after_whole_program_check_and_cfg_lowering`; `driver::tests::executes_a_fully_checked_entry_through_the_product_pipeline` | The same selected product-pipeline tests under the native feature; `native_baseline::tests::compiles_checked_integer_cfg_to_native_machine_code` | Scalar same-input smoke and direct checked-CFG comparison pass. |
 | Branches, direct calls, function values | `execution::tests::executes_checked_module_initialization_calls_branches_and_integer_rules`; `execution::tests::synchronous_calls_use_the_activation_stack_and_preserve_return_destinations` | `driver::tests::native_baseline_resolves_a_function_value_through_a_local_slot`; native dynamic-call lowering | New isolated source-CFG comparison passes for a local function value, a same-target merge, and a two-target mutable local. |
 | Recursion and activation cleanup | `execution::tests::synchronous_calls_use_the_activation_stack_and_preserve_return_destinations` | `driver::tests::native_recursion_enforces_the_interpreter_activation_limit` | New same-CFG differential passes: both report `RecursionLimit`, then both sessions invoke a safe function and return `7`. |
+| Integer compound assignment | C++ checked CFG lowers `+=`, `-=`, `*=`, `/=`, and `%=` through a checked Place and scalar operation | `driver::tests::native_compound_integer_assignments_match_the_interpreter` | Rust body analysis and CFG now lower the five operators for local integer bindings; one isolated same-CFG ARM64 differential passes with result `3`. Projected Places and floating-point compound assignment remain unqualified. |
+| Integer array-element compound assignment | C++ checked CFG reads and commits an array projection through a checked Place | `driver::tests::native_compound_array_element_assignments_match_the_interpreter` | Rust typed HIR, CFG, interpreter storage, and Cranelift's owner-local array helper now execute all five operators on a mutable local `[int]`; one isolated same-CFG ARM64 differential passes with result `3`. Other projections and element types remain unqualified. |
+| Array compound-assignment copy-on-write | C++ checked Place commits the projected update without modifying a copied aggregate value | `driver::tests::native_compound_array_assignment_preserves_copied_value` | One isolated same-CFG ARM64 differential passes with encoded result `815`, proving the copied value remains `8` while the updated binding becomes `15`. This qualifies only one `[int]` alias shape. |
+| Integer struct-field compound assignment | C++ checked-CFG lowering reads and commits a mutable `Box.value` place for all five scalar compound operators | `driver::tests::native_compound_struct_field_assignments_match_the_interpreter` | Rust body analysis, typed HIR, CFG, interpreter storage, and Cranelift's owner-local copy-on-write struct helper now support the direct mutable-local case. The isolated same-CFG ARM64 differential passes in parent and fresh child with result `1`. Generic and captured receivers remain unqualified. |
+| Prefix and postfix increment/decrement | C++ checked-CFG lowering updates a checked mutable Place and returns the updated value for prefix and old value for postfix | `driver::tests::native_prefix_increment_decrement_match_the_interpreter`; `driver::tests::native_postfix_increment_decrement_match_the_interpreter`; `driver::tests::native_float_increment_decrement_match_the_interpreter`; `driver::tests::native_array_element_increment_decrement_match_the_interpreter`; `driver::tests::native_struct_field_increment_decrement_match_the_interpreter` | Rust handles direct mutable locals, integer elements of local arrays, and integer fields of local nominal structs. Separate isolated same-CFG ARM64 differentials pass in parent and fresh child: integer prefix `43`, integer postfix `34`, float predicate `1`, array element `3553`, struct field `3553`. Nested projections remain unqualified. |
+| Float compound assignment | C++ checked-CFG lowering supports all four arithmetic compound operators on float Places | `driver::tests::native_float_compound_assignments_match_the_interpreter` | The isolated same-CFG ARM64 module applies `+=`, `-=`, `*=`, and `/=`; interpreter and Cranelift both return `1`. Cranelift now lowers float `+`, `-`, `*`, and `/`. Direct mutable local only; projected Places and modulo remain unqualified. |
+| Float comparisons | C++ checked-CFG lowering supports equality, inequality, and all four relational comparisons on float values | `driver::tests::native_float_comparisons_match_the_interpreter` | The isolated same-CFG ARM64 module passes finite comparisons and NaN semantics in parent and fresh child; both backends return `1`. This qualifies only the exercised values and operators. |
 | Async tasks, suspension and cancellation | `execution::tests::pending_await_resumes_the_async_task`; `execution::tests::nested_hot_async_calls_use_the_iterative_dispatcher` | `driver::tests::native_backend_creates_async_child_tasks_with_arguments`; `native_baseline::tests::native_generated_suspend_and_resume_preserve_task_result_type`; async outcome and cancellation differential tests | Same-CFG differentials pass success, host-error propagation, root cancellation during host wait, and same-session recovery. |
 | Host ABI, Boolean, String values and ordering | `driver::tests::links_required_host_abi_before_running_a_checked_application`; interpreter String ordering in `execution.rs` | `driver::tests::native_backend_preserves_boolean_values_across_host_calls`; `driver::tests::native_backend_passes_string_literals_to_host_calls`; `driver::tests::native_backend_matches_string_ordering_for_all_comparison_operators`; native safepoint tests | String and Boolean host calls and all six String comparison operators now have direct same-CFG interpreter/Cranelift comparisons with independent host instances. |
+| Async lambda with mutable shared-cell capture across `await` | C++ component-product selector `cpp_async_lambda_shared_cell_survives_await` | Rust same-CFG selector `driver::tests::native_async_lambda_preserves_shared_cell_capture_across_await` | Each engine ran its own isolated ARM64 module. Both awaited a pending child/host task and returned `18`; the Rust module also matched the interpreter on the same checked CFG. This is the registered capture/task-boundary case, not blanket C++/Rust parity. |
 | Aggregates, collections, closures, safepoints, shutdown | Interpreter tests include `execution::tests::constructs_nominal_structs_and_reads_fields_by_declaration_identity` and `execution::tests::array_for_in_preserves_order_break_continue_and_empty_exit`; cancellation/resource cases are in `execution.rs` | Same-CFG `[Int]/[String]`, nominal arrays, async function fields, Request/PathParameter Task<Response>, finite appended Route dispatch, actual `std.httpRouter.compileRoutes`/`dispatch`, a public `serve` callback through middleware composition, actual VJBlog taxonomy route construction, and the production async category handler with isolated mock database hosts. | Bounded arrays, value-mode captures, statically targeted closures, and the selected production category-handler path pass separate differentials. A separate ordinary-process workload exercises production SQLite and a real loopback HTTP listener on both Rust execution backends against the same fixed JSON contract. A separate native-value-store cell verifies limited safepoint reclamation and root retention. This remains one selected service slice, not full application parity; general GC semantics and unbounded arrays are not claimed. |
 
 The inventory distinguishes “a test exists” from “the same checked input has
@@ -143,7 +237,7 @@ evidence below.
 
 | Role | Existing Rust-engine test | Checked-CFG features | Current Cranelift boundary |
 |---|---|---|---|
-| Backend service | `engine/tests/cli.rs::ordinary_run_serves_vjblog_public_taxonomy_routes_with_node_equivalent_json` | VJBlog taxonomy HTTP routes; async SQLite open/query; `Route` arrays and async named handlers; `JsonValue` arrays/objects; row indexing; String response construction | Same-CFG differentials cover actual `compileRoutes`/`dispatch` and a separate production async category-handler call using isolated mock database hosts. The selected ordinary-process slice additionally covers production Rust SQLite, public `serveHttp` callback delivery, and loopback listener/socket behavior in interpreter and Cranelift builds. The broader VJBlog application and Node process comparison remain unproven. |
+| Backend service | `engine/tests/cli.rs::ordinary_run_serves_vjblog_public_taxonomy_routes_with_node_equivalent_json`; `engine/tests/cli.rs::ordinary_run_serves_vjblog_public_post_and_page_details`; `engine/tests/cli.rs::ordinary_run_serves_vjblog_sitemap_with_public_entries_only`; `engine/tests/cli.rs::ordinary_run_serves_vjblog_rss_with_public_items_only`; `engine/tests/cli.rs::ordinary_run_serves_vjblog_public_search_with_node_equivalent_filtering`; `engine/tests/cli.rs::ordinary_run_serves_vjblog_health_with_node_equivalent_schema_and_directory_state`; `engine/tests/cli.rs::ordinary_run_serves_vjblog_public_archive_routes_with_node_equivalent_json`; `engine/tests/cli.rs::ordinary_run_serves_vjblog_public_feed_with_node_equivalent_json`; `engine/tests/cli.rs::native_backend_serves_vjblog_public_feed_metadata_with_nullable_sql_rows` | VJBlog taxonomy, detail, sitemap, RSS, search, health, archive, and JSON-feed HTTP routes; async SQLite open/query; public visibility and paging; filesystem readiness; `Route` arrays and async handlers; JSON/XML response construction | Same-CFG differentials cover actual `compileRoutes`/`dispatch` and a separate production async category-handler call using isolated mock database hosts. The selected ordinary-process slices cover production Rust SQLite, public `serveHttp` callback delivery, and loopback listener/socket behavior in interpreter and Cranelift builds for the listed routes. The broader VJBlog application and live Node-process comparison remain unproven. |
 | Automation | `engine/tests/cli.rs::ordinary_run_uses_binary_byte_operations_and_filesystem_write`; `native_baseline_runs_binary_filesystem_workload`; `native_baseline_runs_a_fully_checked_program_through_ordinary_cli` | Bytes construction/index/slice/search/text conversion; filesystem read/write/metadata/exclusive-create/removal; symlink-aware canonicalization; CLI integer exit status and control flow | The exact same `BINARY_FILESYSTEM_PROGRAM` source passed in separate interpreter and Cranelift ARM64 processes, with the same exit result and persisted-file state. Evidence: `docs/plan/evidence/runtime-backend-validation/binary-filesystem-backend-differential-arm64-20261123-r1/` and `cli-automation-native-arm64-20261123-r1/`. This qualifies only the selected local filesystem workload, not network automation or broader CLI semantics. |
 
 Current-source native ARM64 retest (2026-11-25): the exact isolated module
@@ -685,6 +779,37 @@ The binary-filesystem workload now has isolated interpreter and Cranelift module
 - Do not bridge Rust and the ordinary C++/Zig product or migrate product
   ownership without a separate explicit architecture decision.
 
+#### V2 backend-owner decision record — 2026-11-26
+
+- **Decision:** Cranelift is viable for the registered Rust
+  `solution-native-baseline` checked-CFG correctness and selected
+  backend-service/automation workloads. Keep the ordinary product under its
+  existing guarded Zig build and C++ implementation owner. Do not migrate
+  product ownership or bridge the Rust package into that product.
+- **Correctness and workload basis:** at the time this decision was recorded,
+  all 19 registered V1 acceptance modules were accepted, including same-CFG
+  interpreter differentials, selected database and HTTP workloads, live
+  listener/callback cases, VJBlog routes, filesystem automation, and the
+  C++/Rust shared-boundary cases. The V1 register defines the scope; it does
+  not claim exhaustive language parity.
+- **Implementation comparison:** targeted C++ behavior review found the
+  supported mutable captured-struct-field contract was rejected by Rust
+  Cranelift. Rust now implements the shared-cell load/update/store path. Its
+  nongeneric and closed-generic captured-field differentials pass in isolated
+  ARM64 processes; see the
+  [captured field receipt](evidence/runtime-backend-validation/rust-shared-cell-struct-field-arm64-20261126-r1/)
+  and [generic identity receipt](evidence/runtime-backend-validation/rust-shared-cell-generic-struct-field-arm64-20261126-r1/).
+- **Complexity, target, and evidence limits:** the Rust backend remains inside
+  its Cargo package and has its own checked-CFG, native-value, execution, and
+  host boundaries. The root product build remains a separate C++/Zig owner.
+  V1 evidence is native ARM64 correctness evidence; it contains no paired
+  performance qualification or cold-build cost comparison. The decision is
+  therefore limited to correctness/workload viability and does not select a
+  product migration, claim performance parity, or qualify unregistered
+  language behaviors.
+- **Result:** V2-01 passes with this bounded owner disposition. The remaining
+  performance questions are isolated in V3-01 through V3-03.
+
 ### V3 — Performance qualification (only after V1/V2)
 
 - Freeze a representative workload, exact producer/target/fixture, paired
@@ -695,6 +820,19 @@ The binary-filesystem workload now has isolated interpreter and Cranelift module
 - If a single native backend cannot meet measured workload needs, use
   profile-backed evidence to justify at most one additional optimization tier.
 - Do not rerun an unchanged candidate merely to move an interval.
+
+#### V3-01 — Frozen ARM64 Rust backend comparison
+
+The performance acquisition is frozen in
+[`vjblog-rust-backend-pair-arm64-20261126-r1`](evidence/runtime-backend-validation/vjblog-rust-backend-pair-arm64-20261126-r1/acquisition-plan.md)
+before any timed run. It compares the Rust specialized interpreter and Rust
+Cranelift builds of the same source against three real VJBlog public routes.
+The decision thresholds are relative non-inferiority gates, not an external
+latency or capacity SLA: Cranelift needs a measured 10% throughput gain to be
+called materially faster; p95 latency may regress by at most 10%, and sampled
+server RSS by at most 20%. Results that do not resolve those thresholds after
+the fixed sample count end as inconclusive, without extension or a performance
+claim.
 
 ## First acquisition: V0 ARM64 correctness smoke
 
@@ -1250,21 +1388,26 @@ or claim performance improvement.
   does not establish general GC correctness, full C++/Rust parity, GA status,
   or performance; it adds no GA point and no performance claim.
 
-### V1 forty-sixth verification cell: actual-router unsupported-local rejection
+### V1 forty-sixth verification cell: actual-router `Task<void>` local and listener
 
-- The actual standard-library router source creates a route with an async
-  handler and calls `serve`, while the synchronous entry stores the resulting
-  `Task<void>` in a local. The unsupported local is rejected before the
-  test-owned filesystem marker is created; stdout remains empty and stderr
-  identifies the current native-baseline local-store boundary.
-- The ARM64 native-baseline CLI module passed 1/1 in its own process. Its exact
-  command, separate stdout/stderr/exit status, target identity, and source
-  snapshots are in
-  `docs/plan/evidence/runtime-backend-validation/real-http-router-stored-task-rejection-arm64-20261123-r1/`.
-- This preserves fail-closed behavior for this specific local representation;
-  it does not reject the supported Route handler field or the separately
-  validated public callback path. It adds no GA point, no performance data, and
-  no broader route or service claim.
+- C++ comparison showed that the component frame stores checked Task-typed
+  locals as task-arena handles and traverses them as task roots. Rust Cranelift
+  already had the task tag, spill, continuation, decoding, and root mechanisms;
+  its local-store admission predicate was the missing implementation boundary.
+- Rust now admits ordinary Task-typed local stores and publishes their task
+  handle at native safepoints. The isolated same-CFG router module passes in
+  the parent and fresh child: interpreter and Cranelift each create their own
+  filesystem marker, compile the real route indexes, reach `serveHttp`, and
+  stop with the same expected host sentinel.
+- A separate isolated ordinary `vj run` module stores and awaits the real
+  `httpRouter.serve` task, opens a loopback listener, and serves `GET /health`
+  with HTTP 200 and exact body `ok`. Both Cargo parent and fresh child passed.
+  Commands, raw outputs, exit codes, source snapshots, and hashes are in
+  `evidence/runtime-backend-validation/rust-taskvoid-router-local-arm64-20261125-r2/`.
+- This supersedes the earlier rejection as the implementation result for this
+  specific Task<void> local and route/listener path. It does not establish
+  arbitrary Task values, complete router or service parity, GA completion, or
+  performance.
 
 ### V1 forty-seventh verification cell: binary filesystem interpreter/Cranelift differential
 
@@ -2562,7 +2705,9 @@ or claim performance improvement.
   after open is excluded from `Content-Length` and the body, truncation fails
   with `UnexpectedEof`, and a production-builder/Hyper wire response uses the
   captured length rather than chunked framing. The existing Rust live-router assertion was updated to
-  expect the known length; that Cargo integration test has not been rerun.
+  expect the known length. At the time of this acquisition, the production
+  listener callback chain still needed a dedicated framing assertion; the
+  follow-up module below closes that boundary.
   Evidence and exact source snapshots are in
   `docs/plan/evidence/runtime-backend-validation/http-response-file-length-snapshot-arm64-20261125-r1/`.
 - C++ transport file-length snapshot behavior now has isolated native ARM64
@@ -2587,6 +2732,16 @@ or claim performance improvement.
   missing-file behavior. No production code changed in this test-isolation
   step. Evidence and source snapshots are in
   `evidence/runtime-backend-validation/http-response-builder-modules-arm64-20261125-r1/`.
+- A separate isolated ARM64 module now sends a real loopback request through
+  `accept_connections`, fulfills the callback with a production file response,
+  and checks the received Content-Length against the exact body bytes while
+  rejecting chunked framing. It passed 1/1. The stable Cargo target grew by
+  3,072 KiB, from 5,575,560 KiB to 5,578,632 KiB; evidence and source snapshots
+  are in
+  `evidence/runtime-backend-validation/http-file-length-live-listener-arm64-20261125-r1/`.
+- This closes the listener-callback framing path for one regular-file GET. It
+  does not establish complete C++/Rust HTTP parity or cover every file-response
+  failure mode.
 
 
 ### C++/Rust HTTP text decoding
@@ -2738,8 +2893,7 @@ or claim performance improvement.
   disposition parameters. The matching ARM64 C++ doctest passed 1/1 module with
   21/21 assertions. The Rust production owner compiled against the existing
   locked ARM64 artifacts, and its exact-filtered child-process regression
-  passed 1/1 without invoking Cargo. The Rust Cargo integration remains unrun
-  because its stable target caches exceed the recorded 4 GiB budget.
+  passed 1/1 without invoking Cargo.
   Formatting and `git diff --check` pass.
 - C++ inputs, command output, target/cache identity, and SHA-256 manifest are in
   `evidence/runtime-backend-validation/http-multipart-parameter-duplicates-cpp-arm64-20261124-r1/`.
@@ -2747,8 +2901,13 @@ or claim performance improvement.
   and SHA-256 manifest are in
   `evidence/runtime-backend-validation/http-multipart-parameter-duplicates-rust-arm64-20261124-r1/`.
 - These module results cover duplicate-parameter and boundary admission only;
-  the Cargo-integrated Rust suite and end-to-end HTTP multipart transport remain
-  separate acceptance scopes.
+  end-to-end HTTP multipart transport remains a separate acceptance scope.
+- Cargo integration was subsequently verified through the active `mbx 1.31.0`
+  target manager. The two exact ARM64 selectors ran as independent commands;
+  each passed 1/1 in the parent Cargo harness and its isolated child. The
+  shared target remained 25.2 GiB and the configured combined cache budget was
+  unchanged. Commands, outputs, source snapshots and manifests are in
+  `evidence/runtime-backend-validation/http-multipart-parameter-duplicates-rust-cargo-arm64-20261125-r1/`.
 
 ### C++/Rust multipart UTF-8 charset labels
 
@@ -2984,6 +3143,14 @@ or claim performance improvement.
 - Source snapshots, dependency identities, command, output, and hash manifest
   are archived in
   `evidence/runtime-backend-validation/http-runtime-socket-callback-arm64-20261124-r1/`.
+- The same focused test also passed through the real Cargo test target on native
+  ARM64: `cargo test --manifest-path engine/Cargo.toml --lib
+  http_runtime::tests::socket_request_uses_text_decoder_and_callback_response_path
+  -- --exact --nocapture` passed 1/1, with its isolated child also passing 1/1.
+  Rust was `1.98.1` (`aarch64-apple-darwin`). The stable `engine/target` grew
+  from 21,999,780 KiB to 22,351,612 KiB (351,832 KiB); available volume space
+  remained above 900 GiB. This confirms Cargo integration for this one module,
+  not the complete Rust test suite.
 - This verifies one Rust listener callback round trip only. It does not
   establish interpreter callback execution, full V1 completion, GA completion,
   or performance.
@@ -3349,6 +3516,16 @@ or claim performance improvement.
 - This validates the `Task<void>` local/await slice only. It adds no V1 cell or
   performance claim, and does not establish broad backend parity or full
   `httpRouter.serve` service behavior.
+- The Cargo-integrated test later exposed a second `Task<void>` boundary defect:
+  async completion returns `RuntimeValue::Null`, but the Rust host-result
+  encoder accepted null only for optional types and rejected `Builtin(Void)`.
+  It now maps a checked void result to canonical `VjValue::null()`. C++ already
+  uses `VJ_VALUE_NULL` for `ScalarType::Void` and validates a zero payload, so no
+  C++ change was needed. The exact Cargo module passed 1/1 in its parent harness
+  and isolated child after the fix; the adjacent Cargo `Task<float>` module also
+  passed 1/1. The original failure, passing runs, source snapshots and target
+  identities are in
+  `evidence/runtime-backend-validation/native-task-void-cargo-root-fix-arm64-20261125-r1/`.
 
 ### Native `Task<float>` value ABI round trip
 
@@ -3363,13 +3540,16 @@ or claim performance improvement.
   `engine/src/native_task_float_test.rs`; it passes a Float parameter into an
   async function, awaits its `Task<float>`, and compares interpreter and
   Cranelift results.
-- The exact-filtered ARM64 test now passes 1/1 in both the parent harness and
+- The exact-filtered ARM64 test passed 1/1 in both the parent harness and
   isolated child using direct `rustc --test`; peak temporary compiler output
   was 52,115,816 bytes and both Cargo target directory sizes were unchanged.
   Its fixture keeps Float task completion and equality inside the supported
-  `main() -> int` entry contract. Cargo-integrated validation remains open.
-  Commands, source snapshots, target identities and receipts are in
-  `evidence/runtime-backend-validation/native-task-float-typed-resume-arm64-20261124-r1/`.
+  `main() -> int` entry contract. Cargo-integrated validation subsequently
+  passed 1/1 in the parent harness and isolated child with the stable target
+  already built; Cargo target size remained unchanged. Direct-harness evidence
+  is in `evidence/runtime-backend-validation/native-task-float-typed-resume-arm64-20261124-r1/`,
+  and Cargo evidence is in
+  `evidence/runtime-backend-validation/native-task-float-cargo-arm64-20261125-r1/`.
 - The Float ABI audit also covered async argument encoding, closure signatures
   and closure capture validation. These paths now admit Float64, which uses the
   existing fixed-width payload and needs no managed-handle rooting. A separate
@@ -3546,6 +3726,14 @@ or claim performance improvement.
   validates the declaration's discriminant, and component traversal rejects a
   tag outside that declaration. This scalar-discriminant/native-enum mismatch
   is specific to the Rust Cranelift ABI; no C++ change was indicated.
+- The six focused modules later passed through the Cargo test target using the
+  active `mbx 1.31.0` managed target: `Task<UnitEnum>`, `Task<[UnitEnum]>`,
+  unit-enum array append/index, struct field, payload-enum nesting, and closure
+  capture. Each exact selector ran separately and passed in the parent Cargo
+  harness and isolated child. Evidence, commands, results, source snapshots,
+  and hashes are in
+  `evidence/runtime-backend-validation/native-unit-enum-cargo-modules-arm64-20261125-r1/`.
+  Full-crate validation remains a separate unrun scope.
 
 ### Rust Cranelift native entry-result heap-kind validation
 
@@ -3570,6 +3758,11 @@ or claim performance improvement.
 - The corresponding C++ synchronous result boundary validates returned values
   against the canonical declared result shape before exposing them. No C++
   change was indicated.
+- Cargo integration was subsequently verified on native ARM64 through the
+  managed `mbx 1.31.0` target. The exact-filtered module passed in the parent
+  harness and isolated child. Its command, output, target, source snapshot, and
+  hashes are in
+  `evidence/runtime-backend-validation/native-result-boundary-cargo-arm64-20261125-r1/heap-kind/`.
 - Command, current source and manifest snapshots, target/cache identities,
   output, and SHA-256 manifest are in
   `evidence/runtime-backend-validation/native-result-heap-kind-arm64-20261124-r1/`.
@@ -3599,6 +3792,10 @@ or claim performance improvement.
   admitted Task shape against the stored completion shape, and scheduler
   preparation and producer binding call it with their checked shape. No
   corresponding C++ defect was found, so C++ was not changed.
+- The Cargo-integrated `native_task_result_rejects_wrong_inner_type` selector
+  also passed in the parent harness and isolated child on native ARM64 through
+  `mbx 1.31.0`. Its command, output, source snapshot, and hashes are in
+  `evidence/runtime-backend-validation/native-result-boundary-cargo-arm64-20261125-r1/task-completion-type/`.
 - Pre-fix and post-fix source snapshots, acquisition commands, target/cache
   identities and outputs are recorded in
   `evidence/runtime-backend-validation/native-task-result-type-arm64-20261124-r1-red/`
@@ -3830,6 +4027,44 @@ or claim performance improvement.
 - Current source snapshots, exact command, initial compiler failure, raw test
   output and binary digest are archived in
   `evidence/runtime-backend-validation/actual-router-target-propagation-arm64-20261125-r1/`.
+
+### Live loopback callback through Cranelift and the reference interpreter
+
+- The isolated `ordinary_run_serves_one_dynamic_http_request_through_vj_router`
+  integration module was run separately with
+  `solution-specialized-interpreter` and `solution-native-baseline`. Each
+  configuration launched its own VJ server process on an OS-selected loopback
+  port, sent the same `GET /users/4%32` request through the production
+  `std.httpRouter.serve` listener, and asserted HTTP 200 with body
+  `id=42 path=/users/4%32`. Both passed 1/1 in their Cargo harness and isolated
+  child process.
+- This supplies the previously missing real listener/socket evidence for one
+  dynamic route callback, including the Cranelift async handler path. The two
+  backend runs are isolated and use identical source and response assertions;
+  they are not one shared checked-CFG differential, nor do they establish
+  broad service parity or GA completion. Per-backend commands, outputs, exact
+  target, binary and source snapshots, and manifests are in
+  `evidence/runtime-backend-validation/http-router-live-callback-interpreter-arm64-20261125-r1/`
+  and
+  `evidence/runtime-backend-validation/http-router-live-callback-native-arm64-20261125-r1/`.
+
+### Live callback with a capturing async route closure
+
+- Added an independent loopback integration module whose `Route` stores an
+  async lambda capturing a String. A real `GET /users/4%32` request must
+  receive HTTP 200 and body `captured=42 path=/users/4%32`, exercising closure
+  retention, capture transport, async callback execution, dynamic route
+  parameters, response materialization, and listener delivery together.
+- The module passed separately under `solution-specialized-interpreter` and
+  `solution-native-baseline`, each 1/1 in its Cargo harness and isolated child
+  process. Each backend has separate source/binary snapshot, command, output,
+  target and source manifest under
+  `evidence/runtime-backend-validation/http-router-live-capturing-closure-interpreter-arm64-20261125-r1/`
+  and
+  `evidence/runtime-backend-validation/http-router-live-capturing-closure-native-arm64-20261125-r1/`.
+- No implementation defect appeared in this path. This establishes one captured
+  async closure route on a real listener for both backends, not general
+  callback/closure parity, broad service parity, GA completion, or performance.
 
 ### C++/Rust oversized HEAD request-body-limit behavior
 
@@ -4176,6 +4411,40 @@ or claim performance improvement.
   passed on the current worktree. This checks source registration and runner
   wiring; it does not claim every C++ test in the repository is active.
 
+### V1 eighteenth module: runtime-backend test isolation audit
+
+- The current Rust engine inventory contains 568 unit and integration test
+  entries across `engine/src` and `engine/tests`. The source audit reports 567
+  entries wired to the process runner; the remaining entry is the runner's own
+  contract test, which directly calls that runner. The guarded ARM64 Cargo
+  selection passed both the parent and isolated child execution (1 test, 328
+  filtered).
+- The active C++ engine inventory reports 582 doctest cases across 129
+  Zig-registered sources, plus 9 cases in the conditionally registered Linux
+  x86_64 CMake source. `cfg_safepoints_test.cpp` is the sole engine doctest
+  source outside the active build. The C++ isolation source audit passed; its
+  guarded ARM64 runner contract passed 1 case with 4 assertions.
+- Both runners give each test a fresh process, working directory, temporary
+  root, home, and XDG state. C++ remaps declared output paths per module. Cargo
+  and Zig build caches remain shared only by their matching target and
+  configuration identity; test-created mutable caches live under each
+  module's private environment. C++ continues its sibling loop after a child
+  failure. Rust's test harness continues sibling cases in a test binary;
+  aggregate Cargo runs must use `--no-fail-fast` so a failed binary does not
+  suppress later test binaries.
+- No runtime implementation change was warranted: both test owners already
+  enforce the required boundary. Neither language's result was used to qualify
+  the other.
+- Commands and results on native ARM64 macOS (`aarch64-macos.27.2.1`):
+  `python3 scripts/quality/check_rust_test_isolation.py` passed with 567
+  entries; `cargo test --manifest-path engine/Cargo.toml --lib
+  isolated_test_process::tests::relative_files_use_the_module_scratch_directory
+  -- --exact` passed parent and child; `python3
+  scripts/quality/check_cpp_doctest_isolation.py` passed with the counts above;
+  `scripts/maintenance/vj_build.sh test-doctest-isolated-runner` passed 1/1
+  case and 4/4 assertions. The module receipt and inventory are archived in
+  `evidence/runtime-backend-validation/isolation-audit-arm64-20261126-r1/`.
+
 ### C++ HTTP transport doctest isolation
 
 - Registered `http_transport_test.cpp` as the focused `test-doctest-http-transport`
@@ -4276,6 +4545,37 @@ or claim performance improvement.
   runtimes, so their internal tags are not a shared ABI contract. This records
   no GA point and no performance result.
 
+#### Follow-up: mutable function-array assignment and nested replacement dispatch
+
+- C++ checked callable values distinguish closures by their closure-code identity;
+  capture count alone does not determine whether a callable is a closure. Rust
+  Cranelift previously compared a zero-capture lambda as a named function ID
+  when a mutable function array contained multiple possible targets. The
+  runtime representation is an owner-managed closure reference, so that
+  comparison could not match and the generated dispatch failed.
+- Rust dynamic-call lowering now selects closure-identity matching whenever the
+  checked target has `closure_code`, including targets with zero captures. The
+  native array owner accepts the same function and closure values already
+  admitted for array construction; the typed native helper validates the
+  checked function signature before storing them.
+- A second gap prevented target facts from surviving a function-array field
+  update: Rust did not propagate function-array summaries through a struct
+  field read, `ArrayReplace`, `StructReplace`, and the later local reload. The
+  checked target analysis now carries those field values through the nested
+  replacement and seeds self-derived local updates only from known stored
+  values.
+- Two isolated ARM64 same-CFG modules pass 1/1 in both parent and child
+  processes. One assigns a non-capturing lambda to a local function array; the
+  other performs the assignment through a nominal struct field, exercising the
+  separate `ArrayReplace` path. Interpreter and Cranelift return `42` in both.
+  The exact commands, inputs, output logs, and input SHA-256 values are retained
+  in
+  `evidence/runtime-backend-validation/rust-function-array-assignment-arm64-20261126-r1/`.
+  The nested replacement acquisition and its failure diagnostics are in
+  `evidence/runtime-backend-validation/rust-nested-function-array-replacement-arm64-20261126-r1/`.
+- These close only local and nested function-array assignment and dispatch for
+  the tested contracts. They add no ledger point and no performance result.
+
 #### Follow-up: nested closure reachability at native safepoints
 
 - A separate isolated ARM64 regression builds an inner closure capturing an
@@ -4294,7 +4594,7 @@ or claim performance improvement.
   This validates one transitive closure-root path only; it adds no GA point,
   cross-language ABI claim, or performance result.
 
-### Rust Cranelift shared-cell capture rejection boundary
+### Historical Rust Cranelift shared-cell capture rejection boundary (superseded)
 
 - The interpreter accepts closures that capture mutable locals by shared cell.
   The Rust Cranelift prototype does not yet implement that capture mode and
@@ -4320,7 +4620,9 @@ or claim performance improvement.
   `evidence/runtime-backend-validation/native-shared-cell-capture-rejection-arm64-20261125-r1/`.
 - This closes only the pre-effect rejection contract for this unsupported
   capture mode; it adds no GA point, service-parity claim, or performance
-  result.
+  result. The implementation status in this historical record was superseded
+  by the synchronous and asynchronous shared-cell implementation records
+  below; it is not the current Rust boundary.
 
 #### Follow-up: synchronous shared-cell closure execution
 
@@ -4356,9 +4658,9 @@ or claim performance improvement.
   tag, or a null tag when the cell has not yet been allocated; resume restores
   both the handle and initialized state. The ordinary local spill clears its
   payload after cell initialization so it cannot retain a stale pre-mutation
-  value. The separate async-closure capture mode remains rejected during
-  preflight because async closure task ownership is not implemented; this
-  change supports mutable closures created within an async function.
+  value. This closes shared-cell continuation state for closures created within
+  an async function. Async lambdas that capture shared cells across their own
+  task boundary are covered by the following separate implementation entry.
 - The isolated ARM64 differential
   `native_async_continuation_preserves_shared_cell_closure_state` passes 1/1 in
   the parent and child processes. It mutates a captured integer before
@@ -4374,6 +4676,57 @@ or claim performance improvement.
   establish complete closure semantics, service parity, a GA point, or
   performance.
 
+#### Follow-up: async lambda shared-cell capture across await
+
+- Root cause: Rust's lambda syntax and typed HIR only constructed synchronous
+  closures, and Cranelift preflight rejected `SharedCell` captures for async
+  closure calls. The async task ABI also treated a shared-cell capture as its
+  underlying scalar type instead of a managed heap handle, so the closure entry
+  rejected the capture before executing.
+- Rust now parses and type-checks `async (...) => ...` lambdas against a
+  contextual function type returning `Task<T>`, preserves the async effect in
+  typed HIR, and passes shared cells through the native task ABI as rooted cell
+  handles. The isolated ARM64 differential
+  `native_async_lambda_preserves_shared_cell_capture_across_await` passes 1/1
+  in parent and child processes: both interpreter and Cranelift return `18`
+  after a genuinely pending host task settles.
+- The ordinary C++ product now parses `async (...) => ...`, preserves the
+  async effect through AST cloning/comparison, semantic analysis, checked-body
+  transport, and lazy callable publication, and lowers the body through its
+  existing async Task ABI. The root cause found during the first execution was
+  that lambda signature publication omitted the async flag, so it published
+  `Task<T>` as the callable completion identity while the descriptor correctly
+  carried `T`. The lambda now uses the same completion publication contract as
+  named async functions.
+- C++ body-image wire output is version 2 because async-lambda effect is now a
+  transported checked fact; the reader keeps version-1 package images valid and
+  defaults their absent async flag to false. One isolated ARM64 C++ product
+  module awaits an async child while mutating a captured cell and observes the
+  final result `18`. A separate isolated codec module verifies v1 decoding,
+  v2 roundtrip with the async flag set, 772 malformed wire controls, and 31
+  malformed shape controls. A third isolated module verifies v2 images through
+  the existing body-catalogue container and its resource limits with 902
+  malformed wire controls, 35 malformed shape/resource controls, and three
+  declaration-key vectors. This is ordinary C++ product coverage, not a
+  same-CFG C++/Rust differential.
+- The focused evidence and immutable source snapshot are in
+  `evidence/runtime-backend-validation/native-async-shared-cell-lambda-arm64-20261125-r1/`.
+  C++ module evidence is in
+  `evidence/runtime-backend-validation/cpp-async-shared-cell-lambda-arm64-20261125-r1/`.
+  These results close only the tested async shared-cell closure paths; they do
+  not establish complete closure semantics, service parity, a GA point, or
+  performance.
+- Current-source revalidation on 2026-11-26 initially exposed a regression:
+  `execute_task_step` treated the valid `VJ_STATUS_PENDING` context value as a
+  failure even when the generated task step returned `VJ_STATUS_PENDING`.
+  The owner check now treats only `VJ_STATUS_FAILED` as a context failure; the
+  generated status still controls the returned/pending outcome. The same
+  isolated Rust selector then passed in parent and child processes, with both
+  interpreter and Cranelift returning `18`. The failed attempt, passing rerun,
+  command, target, and current source files are retained in
+  `evidence/runtime-backend-validation/native-async-shared-cell-retest-arm64-20261126-r1/`.
+  This fixes the Rust status-boundary regression and adds no ledger point.
+
 ### C++/Rust multipart quoted-pair and escaped obs-text contract
 
 - C++ parses the raw `Content-Disposition` parameter bytes, consumes quoted-pairs, then replacement-decodes the resulting field name and path-stripped filename. Rust now follows that order.
@@ -4387,3 +4740,1373 @@ or claim performance improvement.
 - Rust now parses this header's token and quoted-string parameters from raw field bytes, decodes quoted-pairs, and applies UTF-8 replacement to the resulting `name` and path-stripped `filename`. It rejects malformed syntax and duplicate names and retains the existing `filename*` rejection. C++ already parses quoted-pairs before decoding the field values, so no C++ production change was needed.
 - Three isolated ARM64 correctness modules passed 3/3: direct parser, full multipart `parse()` entrypoint, and escaped raw `obs-text` byte. They cover escaped quotes and backslashes as well as replacement decoding after byte-level parameter parsing. The acquisition plan and result, including source and test-binary identities, are in `evidence/runtime-backend-validation/rust-multipart-quoted-pair-arm64-20261125-r1/`.
 - This closes only the quoted-pair behavior covered by that module; it does not establish complete multipart parity, a GA point, or performance.
+
+### V1: VJBlog public post-list pagination on interpreter and Cranelift
+
+- The first live route run exposed an unsupported module-level array constant in
+  `publicPostListRoutes.vj`. The language's current constant contract is
+  scalar-only, so the route now creates its response-local summary-key array
+  once per response and passes it to row serialization. It does not widen constant
+  semantics or allocate one key array per returned row.
+- The isolated test fixture was incomplete for the production query: it lacked
+  `site_settings`, `post_trash`, `posts.is_private`, and
+  `media.intrinsic_width`. The fixture now includes those query dependencies.
+  Its exact expected response also includes `cover_intrinsic_width`, required by
+  the VJBlog API contract.
+- The real loopback route and SQLite-backed pagination test passed 1/1 through
+  Cargo in separate native ARM64 processes under both
+  `solution-specialized-interpreter` and `solution-native-baseline`. It checks
+  the page upper clamp, duplicate `page` fallback, JSON content type, and exact
+  body. No C++ change was indicated: the failure was in VJBlog source use of
+  the new language contract and in the test's fixture/expectation.
+- Commands, source snapshots, producer hashes, and cache accounting are in
+  `evidence/runtime-backend-validation/vjblog-post-list-pagination-arm64-20261125-r1/`.
+- This validates one public list endpoint under two Rust execution strategies.
+  It does not establish all VJBlog route parity, live Node process parity, full
+  C++/Rust parity, GA completion, or performance.
+
+### V1: VJBlog public post and page detail routes on interpreter and Cranelift
+
+- The `import string` collision is a Rust-only type-name-resolution defect:
+  C++ already resolves builtins before module bindings. Rust now keeps builtin
+  type lookup separate from the value namespace, so the original import and
+  `string.echo(...)` value lookup remain intact while `string` annotations
+  resolve as the builtin. The isolated Rust regression covers both uses.
+- The accepted type-name rule checks active generic parameters before builtins.
+  Rust already follows this order; the C++ resolver had the reverse order in
+  both general and module-scoped lookup. C++ now checks generic parameters
+  first, and its isolated type-checker suite contains a regression that verifies
+  a generic parameter named `string` shadows the builtin only within its scope.
+  The Rust regression also covers that rule. The C++ isolated ARM64 module
+  passed 1/1 case with 6/6 assertions in its own child process. A previous
+  guarded attempt exceeded its 131,072 KiB cap; a subsequent 90,000 KiB cap
+  stopped at 104,032 KiB of observed growth. The successful continuation reused
+  the same target cache, stayed within its 450,000 KiB acquisition budget, and
+  grew local/global caches from 4,104,392/76,948 KiB to 4,169,352/76,948 KiB.
+  The combined cache is 4,246,300 KiB, below the 6 GiB hard limit. Logs, source
+  snapshots, cache receipts, and manifests are in
+  `evidence/runtime-backend-validation/cpp-type-parameter-shadow-arm64-20261125-r3/`.
+- The route's static dependency graph also uses generic `Result<T, E>` enum
+  constructors in `std.env`. Body analysis substitutes enum payload types
+  from an expected nominal result type. The existing C++ object-array fixture
+  additionally proves payload-based inference without an expected enum type;
+  the corresponding Rust behavior is the reopened V1-19 subcase below.
+- `publicDiscoveryRoutes.vj` used a module-level array constant despite the
+  scalar-only constant rule. `handleSitemap` now creates the immutable path
+  array once per request. The isolated detail fixture now includes the trash,
+  privacy, SEO, caption, and intrinsic-width columns required by its real SQL
+  and asserts the current post/page JSON contract.
+- The first Cranelift run identified a Rust native-backend root cause: payload
+  enum constructors such as `JsonValue::Object` are compile-time call markers,
+  but continuation liveness treated their function-typed SSA values as runtime
+  functions and tried to spill them across `await`. The backend now excludes
+  these markers from continuation spill/restore and GC safepoint roots. The
+  marker's declaration and variant remain in the checked CFG and select the
+  enum-construction lowering after resume; ordinary function values retain
+  their existing typed spill rules. No C++ defect was reproduced in this path,
+  so no C++ source change was warranted.
+- `ordinary_run_serves_vjblog_public_post_and_page_details` passed 1/1 in
+  separate native ARM64 Cargo processes under both
+  `solution-specialized-interpreter` and `solution-native-baseline`. The real
+  SQLite-backed listener checks published post detail, published page detail,
+  and the missing-post 404 contract. Rust Cranelift cache net growth for this
+  acquisition was 6,268 KiB (21,768 KiB peak observed growth). The acquisition plan, immutable source snapshots,
+  failed and passing attempts, binary identities, output, and checksums are in
+  `evidence/runtime-backend-validation/vjblog-detail-routes-cranelift-arm64-20261125-r1/`.
+- This validates the selected detail routes under two Rust execution
+  strategies; it does not establish all VJBlog route parity, live Node-process
+  parity, complete C++/Rust service parity, GA completion, or performance.
+
+### V1: VJBlog sitemap visibility and XML response on interpreter and Cranelift
+
+- The isolated test exercises the real `publicDiscoveryRoutes`, SQLite-backed
+  public-content query, `httpRouter.serve` callback, and loopback HTTP listener.
+  It includes published, draft, private, and trashed content plus public and
+  hidden taxonomy, then checks the exact XML response and invalid-page contract.
+- The first Cranelift request exposed a Rust host-result encoding defect:
+  `db.queryOrNull` returns `Optional<[SqlValue]>`, represented at runtime by an
+  array for `Some(rows)`. Optional heap values share the payload's heap handle,
+  but the encoder matched the outer `Optional` instead of the checked payload
+  type and rejected the valid array. The encoder now resolves the optional heap
+  payload type before type-checking and encoding strings, bytes, arrays,
+  structs, enums, and HTTP route indices; null remains the absent-value handle.
+  Scalar results are also checked against their declared type before encoding.
+  This is a Rust Cranelift boundary defect; no C++ defect was reproduced here.
+- The isolated module passed 1/1 in separate ARM64 processes under
+  `solution-specialized-interpreter` and `solution-native-baseline`. Sitemap
+  output contains only expected public entries; `page=0` returns the exact 400
+  JSON contract. Evidence, snapshots, commands, full logs, and cache accounting
+  are in `evidence/runtime-backend-validation/vjblog-sitemap-native-arm64-20261125-r1/`.
+- This qualifies only the sitemap visibility/XML slice on the two Rust
+  execution strategies. It does not establish all VJBlog route parity, live
+  Node-process parity, complete C++/Rust service parity, GA completion, or
+  performance.
+
+
+### V1: VJBlog public search visibility and paging on interpreter and Cranelift
+
+- The first isolated run reached the production handler and returned HTTP 500:
+  the test database lacked `site_settings`. Source inspection confirmed the
+  fixture also omitted query dependencies (`posts.is_private`, pages, post/page
+  trash, and `media.intrinsic_width`) and expected JSON fields that are now part
+  of the search response. The production query and serializer were correct for
+  their current schema and API contract; no production code change was needed.
+- The isolated fixture now covers published public posts and pages, private
+  content, drafts, trashed records, and future-scheduled posts. It checks query
+  trimming, post/page filtering, oversized-page clamping, empty-query rejection,
+  duplicate `q` behavior, and exact response JSON including `kind` and
+  `cover_intrinsic_width`.
+- The module passed 1/1 in separate native ARM64 processes under
+  `solution-specialized-interpreter` and `solution-native-baseline`. Full logs,
+  commands, source snapshots, and SHA-256 digests are in
+  `evidence/runtime-backend-validation/vjblog-public-search-native-arm64-20261125-r1/`.
+- This validates only the selected public-search route and fixture-covered
+  visibility and query contract. It does not establish all VJBlog route parity,
+  live Node-process parity, complete C++/Rust service parity, GA completion, or
+  performance.
+
+### V1: VJBlog public JSON feed and site metadata on interpreter and Cranelift
+
+- Separate ARM64 modules execute the real `/api/feed` and `/api/metadata`
+  routes against their own temporary SQLite databases and loopback listeners.
+  The feed fixture includes published and due-scheduled posts plus draft and
+  future-scheduled posts; the assertions check exact JSON, site-title and
+  description fallback, media fields, HTTP status and content type.
+- Both the interpreter module and Cranelift module passed 1/1. Full commands,
+  output, source snapshots, binary identities, and cache accounting are under
+  `evidence/runtime-backend-validation/vjblog-public-feed-native-arm64-20261125-r1/`.
+- This qualifies only these JSON feed/metadata responses on the two Rust
+  execution strategies. It does not establish live Node-process parity, the
+  entire VJBlog application, full C++/Rust service parity, GA completion, or
+  performance.
+- The separate `native_backend_serves_vjblog_public_feed_metadata_with_nullable_sql_rows`
+  module also passed 1/1 on Cranelift. It exercises nullable SQLite results in
+  the real metadata and navigation routes after the native nullable-handle root
+  fix. Its independent evidence is in
+  `evidence/runtime-backend-validation/vjblog-nullable-feed-native-arm64-20261125-r1/`.
+
+### V1: VJBlog public archive visibility and period queries on interpreter and Cranelift
+
+- The isolated SQLite fixture covers published and due-scheduled posts, drafts,
+  future-scheduled posts, private published posts, trashed published posts, and
+  month/year boundaries. Private and trashed rows are placed in otherwise
+  visible periods so a missing public predicate changes both counts and results.
+- The test checks the archive index, year and month routes, upper-page clamping,
+  decoded/trimmed year values, the exact JSON bodies, and invalid-month HTTP 400.
+- The isolated module passed 1/1 in separate native ARM64 interpreter and
+  Cranelift processes. Commands, full logs, source snapshots, binary identities,
+  and cache accounting are under
+  `evidence/runtime-backend-validation/vjblog-public-archive-native-arm64-20261125-r1/`.
+- This qualifies only the tested archive routes and public-post visibility
+  cases. It does not establish all VJBlog route parity, live Node-process parity,
+  complete C++/Rust service parity, GA completion, or performance.
+
+### V1: VJBlog health route and directory readiness on interpreter and Cranelift
+
+- The existing isolated test called `publicHealthRoutes` with three arguments,
+  while the production constructor accepts a fourth startup schema-readiness
+  proof. Production application assembly passes that proof; the test was stale.
+  The fixture's health-count tables and rows already matched the query.
+- The test now invokes the real constructor contract and checks the exact HTTP
+  200 health response with schema counts, then removes only its own temporary
+  content directory and checks the HTTP 500 unhealthy response while database
+  schema state remains ready. No production-code or C++ defect was found.
+- The exact isolated module passed 1/1 in separate native ARM64 processes under
+  `solution-specialized-interpreter` and `solution-native-baseline`. Full logs,
+  commands, source snapshots and digests are in
+  `evidence/runtime-backend-validation/vjblog-health-native-arm64-20261125-r1/`.
+- This qualifies only the tested health response and filesystem-readiness
+  transition. It does not establish all VJBlog route parity, live Node-process
+  parity, complete C++/Rust service parity, GA completion, or performance.
+
+### V1: VJBlog RSS visibility and XML response on interpreter and Cranelift
+
+- The isolated module drives the real `publicDiscoveryRoutes`, SQLite queries,
+  `httpRouter.serve` callback, and loopback listener. Its private database
+  contains a public post, due and future scheduled posts, draft, trashed and
+  private posts, plus XML-special text, a plus-sign slug, and an image cover.
+  It checks exact RSS 2.0 output from `/rss.xml` and its `/feed.xml` alias.
+- The second Cranelift request exposed a native root-set defect. The safepoint
+  snapshot included a nullable heap-handle sentinel (`tag=heap handle`,
+  `payload=0`) and treated it as a live object. `NativeValueStore::sweep_unrooted`
+  tried to normalize this sentinel and returned `InvalidHeapHandle`. The C++
+  collector already ignores payload-zero heap handles; no C++ defect was found.
+- Rust now centralizes the zero-payload sentinel predicate in `VjValue` and
+  applies it to native-value sweeping, `NativeTaskActivation` roots, safepoint
+  snapshot collection, and the runtime root visitor. This prevents collection
+  and task-graph tracing from attempting to resolve an absent optional value;
+  nonzero handles still pass through arena and generation validation. Each path
+  has an isolated regression.
+- The exact RSS route module passed 1/1 in separate native ARM64 processes
+  under `solution-specialized-interpreter` and `solution-native-baseline` after
+  the fix. The store sweep and continuation-root regression modules each passed
+  1/1 under the native-baseline feature. The follow-up safepoint snapshot and
+  runtime root visitor regressions also pass independently on ARM64. Evidence
+  and final source snapshots are in
+  `evidence/runtime-backend-validation/vjblog-rss-native-arm64-20261125-r1/`
+  and `evidence/runtime-backend-validation/native-nullable-heap-root-sentinel-arm64-20261125-r1/`.
+- This validates the RSS visibility/XML slice and nullable native-root contract.
+  It does not establish all VJBlog route parity, live Node-process parity,
+  complete C++/Rust service parity, GA completion, or performance.
+
+### V1: Rust VJBlog login route and HMAC host contract
+
+- The first real login-route run exposed a Rust parser incompatibility: C++'s
+  match-arm grammar permits adjacent arms without separators (with an optional
+  comma), while Rust required a comma, semicolon, or line break. The Rust parser
+  now follows the existing grammar contract; its isolated regression accepts
+  adjacent arms. The native ARM64 C++ product accepts the same minimal program,
+  and the C++ grammar source confirms the optional-comma rule.
+- Static linking then exposed a Rust host-registry omission: `std.crypto.vj`
+  exports `hmacSha256(Bytes, Bytes) -> Bytes`, but `intrinsic.crypto` lacked both
+  its signature and dispatch case. Rust now appends the matching byte-only host
+  function without changing existing ordinals and uses the existing `ring`
+  dependency's HMAC-SHA256 implementation. The isolated RFC 4231 test case 1
+  matches its published 32-byte tag; an isolated VJ program also verifies the
+  standard-library call links and returns 32 bytes. The C++ intrinsic provider
+  already exposes the same byte contract, so no C++ implementation change was
+  warranted.
+- The login fixture was stale in two places: it called the route constructor
+  with two arguments instead of its current four-argument contract, and omitted
+  the `login_ip_failures` table required by the production handler. The fixture
+  now supplies its test environment/origin and creates the table using the
+  current schema. No production login-route defect was found.
+- The first Cranelift login-route run exposed a backend ABI validation gap:
+  native internal functions already encode `Void` as the canonical null result,
+  but direct-call signature validation rejected non-entry `Void` functions, and
+  host-call lowering rejected `Void` despite the native result decoder already
+  accepting the null tag. Both owning checks now accept that representation.
+  The same route then passed Cranelift without changing the application.
+- Four independent native ARM64 Rust modules passed 4/4 under
+  `solution-specialized-interpreter`: the RFC HMAC vector, the VJ HMAC ABI call,
+  and the real login route with malformed-request, invalid-credential, and
+  successful-token response checks. A separate native ARM64 C++ parser check
+  accepted the same adjacent-arm construct. The HMAC ABI call and real login
+  route also passed 2/2 under `solution-native-baseline`. Commands, logs,
+  sources, and binary identities are in
+  `evidence/runtime-backend-validation/rust-vjblog-login-auth-arm64-20261125-r1/`.
+- The native-baseline follow-up evidence and Cranelift source snapshot are in
+  `evidence/runtime-backend-validation/rust-vjblog-login-native-arm64-20261125-r1/`.
+- Strengthening the VJ HMAC ABI assertion to check RFC 4231 test case 2's digest
+  length and boundary bytes (`91`, `67`) exposed one more Rust Cranelift root
+  defect: host-call lowering passed `Void` as `VJ_VALUE_NULL`, while the shared
+  `native_value_tag` table omitted `Void`. The table now maps it to the canonical
+  null tag. The isolated HMAC module passed on both interpreter and Cranelift;
+  the isolated real login route passed on Cranelift after the same fix. No C++
+  fault was demonstrated or changed. Logs and source snapshots are in
+  `evidence/runtime-backend-validation/native-host-void-tag-arm64-20261125-r1/`.
+- The Rust Cargo target directory measured 7,766,710,476 bytes before and after
+  this follow-up, exceeding the prior 6 GiB storage cap without growing during
+  the two tests. Do not run additional builds or remove artifacts from this
+  directory until its storage owner reconciles the stale size record.
+- This qualifies only the Rust interpreter login slice, HMAC host contract, and
+  corresponding parser grammar behavior on two Rust execution strategies. It
+  does not establish all C++/Rust crypto behavior, full VJBlog or Node process
+  parity, GA completion, or performance.
+
+### Cross-language defect follow-up: C++ libsodium HMAC initialization
+
+- The Rust type-name resolution defect is in the Rust resolver and is distinct
+  from this C++ runtime defect. A separate audit found both C++ HMAC host
+  entries reached `crypto_auth_hmacsha256_*` without first calling the required
+  `sodium_init()`. Other C++ crypto branches initialized libsodium, but HMAC
+  branched before those initialization sites.
+- The shared C++ HMAC owner now performs thread-safe, one-time libsodium
+  initialization before its first HMAC API call, checks initialization and
+  operation results, clears intermediate state, and returns an explicit status
+  to both scalar and Cranelift host callers. Rust remains unchanged: its
+  `ring::hmac` implementation has no global initialization contract and the
+  Rust HMAC vectors and host path already pass.
+- Added an isolated C++ HMAC doctest module and registered it as
+  `test-doctest-crypto-hmac`. Test-only symbol wrappers confirm initialization
+  occurs before each HMAC primitive and the real libsodium implementation
+  matches RFC 4231 test case 1. Native ARM64 Clang 21.0.0 with libsodium 1.0.22
+  compiled and passed the standalone module (1 case, 4 assertions). The binary
+  is kept under the ARM64 target artifact root; command, logs, snapshots, and
+  digest are kept in `evidence/runtime-backend-validation/cpp-hmac-initialization-arm64-20261125-r1/`.
+- The guarded ARM64 Zig target `test-doctest-crypto-hmac` passes its isolated
+  doctest (1 case, 4 assertions). Its target configuration includes the owning
+  `engine/include` ABI headers, and the test links the real libsodium library.
+  Cache growth was 34,356 KiB with automatic pruning disabled. Command,
+  output, target identity, source snapshot, and digests are in
+  `evidence/runtime-backend-validation/cpp-hmac-initialization-arm64-20261125-r2/`.
+- A separate isolated C++ product module now calls public
+  `std.crypto.hmacSha256` through `ComponentProductSession` and the component
+  host executor. It runs RFC 4231 test case 2 (`Jefe` / `what do ya want for
+  nothing?`) and checks the 32-byte result plus boundary bytes `91` and `67`,
+  matching the same Rust public-API workload. One case and 9 assertions pass
+  on ARM64. This also compiles the full component host executor in the guarded
+  product target, resolving the earlier standalone `bcrypt.h` build limitation
+  without changing that unrelated dependency. Its command, output, source
+  snapshot, and cache receipts are in
+  `evidence/runtime-backend-validation/cpp-hmac-product-call-arm64-20261125-r1/`.
+- These checks cover the HMAC helper, public C++ host path, and initialization
+  order. They do not establish broad C++/Rust crypto parity, service parity,
+  GA completion, or performance.
+
+### Cross-language defect follow-up: C++ type-checker null context
+
+- A source audit found five C++ type-checking paths that tested `!checker` and
+  then evaluated `checker->types` while constructing an error return. The two
+  public type-name/type-expression resolvers and the public binary/unary result
+  helpers now return `nullptr` when no checker exists; invalid operands with a
+  valid checker still return that checker's error type. The internal destruct
+  assignment path uses the same split. This fixes the guard's owning boundary
+  instead of relying on callers to avoid the intended null-input branch.
+- The public header now documents the no-context return contract. An isolated
+  regression case covers all four public APIs with a null checker and confirms
+  the invalid-argument behavior remains an error type when a checker exists.
+  Apple Clang 21.0.0 syntax checks passed for the modified implementation and
+  test source, and a scoped scan found no remaining identical null-check/error-
+  construction pattern in `src/semantic/`.
+- Rust's resolver requires borrowed graph and symbol-table references and returns
+  structured diagnostics for invalid inputs, so it has no nullable checker
+  pointer boundary to mirror; no Rust change is indicated by this defect.
+- A bounded isolated-doctest build stopped before running tests when observed
+  cache growth reached 174,312 KiB, exceeding its 131,072 KiB acquisition cap;
+  the guarded child process was reaped. The exact command and cache receipt are
+  in `evidence/runtime-backend-validation/cpp-type-checker-null-context-arm64-20261125-r1/`.
+  At that acquisition the matching target cache totaled 4,078,252 KiB, below
+  the 4 GiB soft limit by 116,052 KiB. Subsequent acquisitions measured
+  4,077,308 KiB before the generic-precedence attempts and 4,246,300 KiB after
+  the successful generic-precedence module. That bounded attempt remains
+  historical and is not a test failure.
+- A later guarded ARM64 acquisition reused the stable target cache with
+  automatic pruning disabled. The isolated
+  `type_checker_type_resolution_null_context_returns_without_dereference`
+  module passed 1/1 with 10/10 assertions. It verifies all four public APIs
+  return `nullptr` without a checker and preserve error-type behavior for
+  invalid operands with a valid checker. The run used target
+  `aarch64-macos.27.2.1...27.2.1-none`; cache growth was 259,368 KiB. Its
+  independent command, output, source manifest, and result are in
+  `evidence/runtime-backend-validation/cpp-type-checker-null-context-arm64-20261125-r2/`.
+- This closes the null-context runtime regression only; it does not establish
+  broad C++/Rust type-checking parity, service parity, GA completion, or
+  performance.
+
+### Cross-language defect follow-up: C++ libsodium initialization concurrency
+
+- The former private `crypto_sodium_internal.hpp` used a `volatile int` as a
+  first-use guard. Concurrent calls read and write it without synchronization,
+  which is a C++ data race. Its `static inline` linkage also gave each
+  translation unit a separate guard, so callers in the two crypto translation
+  units could each initialize libsodium. Initialization is now owned by the
+  shared public `include/vj/crypto_sodium_init.hpp`: one external-linkage inline
+  definition has an acquire/release atomic fast path and mutex-protected
+  initialization. Failed initialization is not cached, so a later call can
+  retry.
+- The isolated ARM64 test splits eight simultaneous callers across two
+  translation units. Both cases ran in separate child processes: concurrent
+  first use passed with 9/9 assertions; retry after failure passed with 5/5.
+  Two negative controls failed as expected: the baseline `volatile` guard
+  entered initialization eight times, while an atomic/mutex helper restored to
+  `static inline` entered twice, exposing the per-translation-unit state.
+- Native ARM64 Clang 21.0.0 syntax checks passed for `crypto.cpp` and
+  `crypto_third_party.cpp`. Fallible sodium-backed operations now return their
+  existing failure value when initialization fails. AEAD capacity checks use
+  subtraction-based bounds to avoid `size_t` overflow. The focused modules
+  passed without growing Zig or Cargo caches; the full guarded crypto doctest
+  target was not run. This change is C++-specific: Rust's `ring` path has no
+  process-global libsodium initializer to mirror.
+- Commands, target identity, binary, source snapshots, test output, negative
+  control, and digests are archived in
+  `evidence/runtime-backend-validation/cpp-sodium-init-concurrency-arm64-20261125-r1/`.
+- The shared owner has now replaced independent `static const int` initializers
+  throughout the C++ standard-library crypto files and engine host operations
+  (HMAC, scalar crypto, UUID, Ed25519, SHA-256, token generation, and bcrypt).
+  The obsolete private helper was removed, and the focused test target no
+  longer needs its private include directory. The two-TU concurrent-first-use
+  test passed 9/9 assertions and failure-retry test passed 5/5 after this
+  migration. The isolated public C++ HMAC product call passed the RFC 4231
+  test-case-2 result checks (9/9 assertions) after a full component target
+  rebuild. ARM64 commands and output, current source snapshots and hashes, and
+  target identity are archived in
+  `evidence/runtime-backend-validation/cpp-sodium-init-shared-owner-arm64-20261125-r1/`.
+- Rust remains unchanged because it uses `ring::hmac` and has no process-wide
+  libsodium initialization state to synchronize. These checks validate the
+  shared C++ initializer and the public HMAC product call; they do not establish
+  every sodium-backed operation, broad C++/Rust crypto parity, service parity,
+  GA completion, or performance.
+
+### Cross-language defect follow-up: empty-input HMAC contract
+
+- C++'s public one-shot HMAC API rejected a null pointer even when its length
+  was zero. That is a valid empty byte span and `ring::hmac` accepts the same
+  input, so the C++/Rust public behavior differed. The C++ API now rejects only
+  null pointers paired with nonzero lengths, normalizes valid empty inputs
+  before backend calls, initializes the output to zero on failure, checks
+  incremental fallback state before reporting success, and clears output when
+  finalization receives an inactive context. The incremental API also
+  invalidates and clears its active backend state when a positive-length update
+  has a null data pointer, rather than returning a tag for a truncated message.
+  Contexts default to an inactive state, and reinitialization disposes of an
+  active backend before starting another operation. mbedTLS update/final
+  failures release the context and failed one-shot results are zeroed.
+- The C++ initialization test previously macro-redefined `sodium_init` while
+  including a public inline helper. This made inline definitions differ across
+  translation units and caused an independent HMAC test to resolve to a
+  concurrency-test stub. Initialization and HMAC test dependencies now use
+  explicit template injection, preserving production entry points and allowing
+  each isolated module to run independently.
+- ARM64 isolated checks passed: the complete C++ empty-input HMAC vector (1
+  case, 2 assertions), the C++ public VJ `std.crypto.hmacSha256` product path
+  (1 case, 9 assertions), C++ invalid-key reset and invalid-update cases (1
+  case each, 3 assertions each), and the Rust `solution-native-baseline` public
+  VJ path (1 case, 3 assertions). Both product tests check the 32-byte output
+  and boundary bytes `182` and `173`. Commands, logs, target identity, source
+  snapshots, and digests are in
+  `evidence/runtime-backend-validation/cpp-rust-hmac-empty-input-arm64-20261125-r1/`.
+- Because the selected product target omits mbedTLS, an ARM64 syntax-only
+  compile separately enabled `VJ_USE_MBEDTLS` for both modified crypto source
+  files and completed without diagnostics; the guarded `vj` product build also
+  completed successfully.
+- Rust production code remains on `ring::hmac`; it already handles this input
+  correctly, so no Rust implementation change is indicated. This check covers
+  empty-input HMAC semantics only; it does not establish broad crypto parity,
+  backend parity for every algorithm, service parity, GA completion, or
+  performance.
+
+### V1: Cranelift dynamic closures with captured callable values
+
+- Root cause: dynamic multi-target closure lowering rejected every function-
+  typed capture before using the existing owner-managed closure-capture ABI.
+  That ABI already decodes captured values against the checked function type,
+  and program callable analysis propagates function targets through closure
+  captures. The unconditional rejection therefore blocked a supported,
+  statically analyzable case without protecting an unsafe boundary.
+- Dynamic closure calls now admit by-value callable captures. Runtime capture
+  decoding still validates the actual function identity or closure handle
+  against the checked signature. Shared-cell callable captures were outside
+  this V1 slice and are handled separately in V2 below.
+- The isolated ARM64 same-CFG differential
+  `driver::tests::native_dynamic_closures_dispatch_with_captured_function_values`
+  passed in both parent and child test processes. Interpreter and Cranelift
+  each return `23` after dispatching between two closures that capture and
+  invoke the same named function. The acquisition plan, output, result, and
+  source snapshot are under
+  `evidence/runtime-backend-validation/native-dynamic-callable-captures-arm64-20261125-r1/`.
+- This closes only by-value callable captures for the tested statically known
+  dynamic closure targets. Shared-cell callable captures, arbitrary runtime
+  function values, complete closure semantics, service parity, GA completion,
+  and performance remain unproven.
+
+### V2: Cranelift dynamic closures with shared-cell callable captures
+
+- Root cause: Cranelift encoded function-typed shared-cell values as bare
+  function IDs even when the value was an owner-managed capturing-closure
+  handle. The cell's checked type was correct, but its ABI value tag was not;
+  a later closure invocation could therefore decode the callable using the
+  wrong representation. Shared-cell creation had the same issue for an
+  initialized capturing closure.
+- Rust now gives every function-typed runtime value one `FUNCTION_ID` ABI tag.
+  A reserved callable-payload bit distinguishes owner-managed closure handles
+  from named function IDs, so a local or shared cell can hold either identity
+  without guessing from the checked type or requiring all possible targets to
+  have one representation. Decoding validates the owner arena and checked
+  signature; unknown target sets still fail closed.
+- Two independent isolated ARM64 same-CFG differentials passed in separate
+  modules. `driver::tests::native_dynamic_closures_dispatch_with_shared_cell_function_values`
+  exercises the `FUNCTION_ID` representation; interpreter and Cranelift both
+  return `21`. `driver::tests::native_dynamic_closures_dispatch_with_shared_cell_capturing_closure_values`
+  exercises `HEAP_HANDLE` values by initializing and reassigning the cell with
+  capturing closures; both executors return `24`.
+- Both modules passed in the parent and child test processes. Each module has
+  its own command, output, target, source snapshot and manifest under
+  `evidence/runtime-backend-validation/native-dynamic-shared-cell-callable-captures-arm64-20261125-r1/`
+  and
+  `evidence/runtime-backend-validation/native-dynamic-shared-cell-capturing-closure-captures-arm64-20261125-r1/`.
+- This closes the tested statically analyzable shared-cell callable capture
+  case only; it does not establish arbitrary dynamic callable values, complete
+  closure semantics, service parity, GA completion, or performance.
+
+#### Follow-up: mixed named-function and capturing-closure identity
+
+- The C++ callable owner already gives closure handles and named function
+  indices disjoint identities. The Rust defect was in Cranelift value lowering:
+  it discarded `VjValue.tag` and carried only the numeric payload, allowing a
+  named function ID and a closure handle to be interpreted as the same kind of
+  value. No C++ defect reproduced, so the C++ owner was not changed.
+- Rust now preserves a disjoint callable identity in its native ABI. Closure
+  references use the `FUNCTION_ID` tag with the reserved
+  `VJ_NATIVE_CLOSURE_REFERENCE_BIT`; the owning value arena is supplied and
+  checked when the reference is decoded or traced. Native-value slots remain
+  below the reserved bit, and named-function decoding rejects marked closure
+  references.
+- The isolated ARM64 same-CFG module
+  `driver::tests::native_dynamic_call_dispatches_mixed_function_and_closure_targets`
+  runs the same call site once with a capturing closure and once with a named
+  function. Interpreter and Cranelift both return `1708`. The ABI identity
+  codec, continuation-root conversion, named-function shared-cell dispatch,
+  and capturing-closure shared-cell dispatch selectors also passed 1/1 in both
+  parent and isolated child processes. Commands and preserved red/green output
+  and source snapshots are in
+  `evidence/runtime-backend-validation/native-dynamic-mixed-callable-representation-arm64-20261125-r1/`.
+- This closes only the tested callable-identity and shared-cell paths. It does
+  not establish arbitrary runtime callable support, complete closure
+  semantics, service parity, GA completion, or performance.
+
+#### Follow-up: dynamic callables passed through function parameters
+
+- The isolated ARM64 module passes a named function and a capturing closure to
+  the same checked `apply(operation, value)` function. Its dynamic call site
+  invokes the callable parameter for both inputs; the interpreter and Cranelift
+  each return `1708` (`17 * 100 + 8`).
+- The exact selector passed 1/1 in the parent and fresh isolated child process.
+  The module command, output, result, target, and source manifest are in
+  `evidence/runtime-backend-validation/native-dynamic-callable-parameters-arm64-20261125-r1/`.
+- This closes only callable-target propagation through the tested function
+  parameter and dynamic call. It does not establish arbitrary runtime callable
+  support, full closure semantics, service parity, GA completion, or
+  performance.
+
+#### Follow-up: checked `any` callable parameters
+
+- The C++ reference path accepts a boxed `any` callable, narrows it to the
+  checked function signature, and dispatches through the callable owner. Rust
+  body analysis and HIR previously rejected the explicit `any`-to-function
+  cast; Cranelift also rejected the `any` parameter ABI and did not publish a
+  statically identified closure held in an `any` local as a GC root.
+- Rust now lowers only `any` values whose possible callable targets are proven
+  from the closed checked call graph and whose every target matches the
+  narrowing signature. The existing disjoint callable identity word is
+  preserved through parameter passing and safepoints. Unproven values and
+  mismatched signatures remain fail-closed; this is not general boxed-`any`
+  support.
+- The isolated ARM64 module
+  `driver::tests::native_cross_module_dynamic_any_callable_parameter_dispatches_captured_closure`
+  sends both a named function and a capturing closure through the same
+  cross-module `any` parameter, narrows each to `func(int) -> int`, and checks
+  the combined result `1307`. Interpreter and Cranelift both pass 1/1 in the
+  parent and isolated child processes. The typed-callback control module also
+  passes 1/1 in both processes and returns `12`.
+- Commands, results, target identity, source snapshot, and hashes are in
+  `evidence/runtime-backend-validation/native-cross-module-callable-parameters-arm64-20261125-r1/`.
+  This closes only the checked cross-module `any` callable case; it adds no
+  performance claim or language-wide parity claim.
+
+#### Follow-up: statically proven callable transport through `any` returns
+
+- The C++ reference fixture
+  `tests/misc/testNativeUnknownCalleeAnyClosureEscapeContract.vj` passes a
+  capturing closure as `any` through an `any`-returning dynamic caller, narrows
+  the returned value to its checked callback signature, and invokes it. The
+  Rust Cranelift path previously lacked target propagation across the
+  `CallableNarrow` and transparent `any`-return edges.
+- Rust callable analysis now propagates only statically proven targets through
+  immutable `any` parameters and transparent `any` returns. Native preflight
+  verifies that every narrowed target exists and matches the checked signature.
+  Mixed known/non-callable inputs, unknown targets, mutable `any` parameter
+  storage, and mismatched signatures remain rejected before execution. The
+  C++ reference implementation required no change for this comparison.
+- Three independent ARM64 correctness modules passed 1/1 in both the parent
+  harness and their isolated child: the captured closure survives `any` return
+  and returns 12 after narrowing; mixed callable/non-callable inputs are
+  rejected; and a known callable narrowed to a different signature is rejected.
+- Per-module commands, stdout/stderr, exit codes, target/toolchain identity,
+  source snapshots, and hashes are recorded in
+  `evidence/runtime-backend-validation/native-dynamic-any-callable-return-arm64-20261125-r1/`.
+  These results establish only the tested statically proven `any` paths. They
+  add no arbitrary runtime `any`, complete backend parity, GA, or performance
+  claim.
+
+### V3: Same-CFG live HTTP callback through async capturing route closure
+
+- The earlier live listener checks ran the interpreter and Cranelift in
+  separate product processes, so they did not prove a same-checked-CFG
+  differential. The new isolated ARM64 module compiles the package once,
+  retains that single checked CFG, and runs it sequentially through the
+  interpreter and Cranelift `NativeBaseline` with separate production
+  `ProcessHost` instances.
+- Each backend handles one real loopback `GET /users/4%32` through
+  `std.httpRouter.serve`. The async route lambda mutates a captured shared
+  string, awaits the real `std.clock.sleep` host timer for 25 ms, then reads and
+  mutates that capture after resumption. Both responses are HTTP 200 with body
+  `captured=before:42 captured=before:after: path=/users/4%32`. Stable response
+  bytes match after excluding the standard time-dependent `Date` header.
+- The exact-filtered module passed in both the parent and its isolated child
+  process. Its command, ARM64 target identity, test-binary digest, source
+  snapshots, logs, result, and acquisition budget are recorded in
+  `evidence/runtime-backend-validation/http-router-same-cfg-native-interpreter-arm64-20261125-r1/`.
+- This closes same-CFG, one-request callback parity for the tested async
+  shared-cell capture across `await`. It does not establish multi-request
+  behavior, all HTTP routes, full runtime/service parity, GA completion, or
+  performance.
+
+### V1: Async shared-cell lambda cancellation and session recovery
+
+- An isolated ARM64 same-CFG differential now cancels the root scope while an
+  async lambda that captured and mutated a shared cell is suspended on a
+  pending host task. Both the interpreter and Cranelift report `Cancelled`,
+  then execute a synchronous recovery call in the same session and return 7.
+- The requested test passed 1/1 in the parent and isolated child processes.
+  The captured value is mutated before suspension, so the case enters the
+  async closure task with a live cell capture before cancellation.
+- Exact command, outputs, target identity, and source snapshot are in
+  `evidence/runtime-backend-validation/native-async-shared-cell-cancel-arm64-20261125-r1/`.
+  This closes the tested cancellation and session-recovery boundary only; it
+  does not establish all cancellation interleavings, closure semantics, a GA
+  point, or performance.
+
+### V1: C++ async shared-cell lambda across a pending timer
+
+- The ordinary C++ component product was rebuilt from the current source with
+  an isolated ARM64 cache and ran only
+  `cpp_async_lambda_shared_cell_survives_pending_timer_await`. The lambda
+  mutates its captured cell, awaits a genuinely pending `std.clock.sleep`,
+  resumes, mutates the same cell again, and returns the expected result 18.
+- The isolated module passed 1/1 in parent and child processes with 9/9
+  assertions. The persistent cache remained intact; the temporary cache was
+  removed by the guarded build entrypoint. The cache hard limit was not
+  changed.
+- Build output, exact command, target identity, source snapshot, and result
+  are in
+  `evidence/runtime-backend-validation/cpp-async-shared-cell-pending-timer-arm64-20261125-r1/`.
+  This establishes only the tested C++ pending-timer capture path; it does not
+  establish cross-runtime ABI parity, complete async closure semantics, a GA
+  point, or performance.
+
+### V1: C++ async shared-cell lambda cancellation and session recovery
+
+- An isolated ARM64 C++ component product module starts the real async lambda,
+  mutates its captured shared cell, and suspends on a pending 60-second
+  `std.clock.sleep` task. The test cancels the owning scheduler root before the
+  timer settles and verifies the root task reaches `Cancelled`.
+- The same runtime then executes a separate synchronous recovery function and
+  returns `7`, showing cancellation leaves the scheduler usable and does not
+  poison the next root. The isolated selector passed 1/1 case with 17/17
+  assertions.
+- The test command, target, result, source snapshot, and source hashes are in
+  `evidence/runtime-backend-validation/cpp-async-shared-cell-cancel-arm64-20261125-r1/`.
+  This closes the tested C++ cancellation and recovery boundary only; it does
+  not establish every cancellation interleaving, complete async closure
+  semantics, cross-runtime ABI parity, a GA point, or performance.
+
+### V1: Rust Cranelift runtime-heap collection at native allocation safepoints
+
+- Root cause: native helper safepoints published exact Cranelift frame roots
+  and swept the native-value store, but did not invoke the shared runtime
+  heap/task collector. The interpreter did invoke that collector before
+  managed cell/closure allocation. Consequently, unreachable managed cells and
+  closures created by long-running native execution could accumulate, while
+  treating the array churn in an earlier test as proof of runtime-heap
+  collection was insufficient.
+- Runtime root traversal, marking, sweeping, and collection-budget updates now
+  live on `ExecutionState`, the owner of both native and interpreted runtime
+  resources. Native helper safepoints call that shared collector with the
+  precise pending allocation count before creating a managed cell or closure;
+  active native frame roots and parked task continuations are included.
+- An isolated ARM64 same-CFG differential suspends an async lambda holding a
+  mutable shared cell while another task creates 2,200 captured closures.
+  Both executors collect twice and reclaim managed objects (interpreter: 2,041;
+  Cranelift: 2,044), then complete the pending host task and return 2217. The
+  exact selector passes in the parent and isolated child processes.
+- Independent exact-filter checks also passed for runtime root enumeration,
+  closure/cell cycle reclamation, async capture across await, and cancellation
+  with same-session recovery. Commands, output, ARM64 target, source snapshots,
+  and hashes are retained in
+  `evidence/runtime-backend-validation/native-runtime-heap-gc-at-native-safepoints-arm64-20261125-r1/`.
+- The same exact selector also passed through the Cargo library test target
+  using the installed `mr-boxington 1.31.0` managed target. Parent and isolated
+  child both passed; the combined managed-cache receipt decreased by 3,671,010
+  bytes. This confirms Cargo feature/dependency/test wiring for the module and
+  does not add a second acceptance point. The command, receipts, and Cargo
+  source snapshot are in
+  `evidence/runtime-backend-validation/native-runtime-heap-cargo-arm64-20261125-r1/`.
+- The C++ component runtime has a separate owner and collection path; no C++
+  behavior is inferred from Rust's result. This closes the tested Rust native
+  helper allocation boundary only; it does not establish complete GC
+  semantics, a GA point, or performance.
+
+### V1: C++ environment collection through the scheduler Effect owner
+
+- Root cause: `ComponentJobScheduler::advance_impl` directly completed closure
+  and shared-local Effect boundaries before calling its configured EffectHandler.
+  That bypassed the product pump's environment-debt check and joint collector,
+  so a supported long-running program could exhaust closure/cell capacity even
+  though the collector and scheduler roots were available.
+- With an EffectHandler, the scheduler now delegates closure/shared-local Effects
+  to that owner and preserves the exact pending boundary on a collection retry.
+  Product collection therefore runs after scheduler busy is released and marks
+  the real continuation roots. Scheduler-only callers without an EffectHandler
+  retain their direct completion behavior. Native closure helpers hand off at the
+  same uncommitted instruction when collection debt is due.
+- The isolated ARM64 capacity-8 module performs 64 iterations that allocate a
+  mutable captured cell and capturing closure, then reads the updated cell via
+  the closure. It passed 1/1 case and 8/8 assertions, returning 65. The isolated
+  suspended shared-cell root regression passed 1/1 case and 33/33 assertions,
+  resuming to 18.
+- The existing cancellation/session-recovery regression was rerun after the
+  scheduler change and passed 1/1 case and 17/17 assertions, returning 7 after
+  cancellation. This is regression revalidation, not a second point.
+- Evidence, exact selectors/commands, target identity, producer hash, source
+  snapshot, and source manifest are in
+  `evidence/runtime-backend-validation/cpp-environment-gc-effect-owner-arm64-20261125-r1/`.
+  These modules validate only the tested C++ product paths; they do not establish
+  complete GC semantics, Rust/C++ ABI parity, service parity, or performance.
+
+### V1: Rust async Task ABI for callable captures
+
+- Root cause: Rust async-call lowering selected the `FUNCTION_ID` tag from the
+  checked function type alone, although runtime callables can be either a named
+  function ID or an owning closure heap handle. It also treated shared-cell
+  captures as if their cell contents, rather than the cell reference, were the
+  Task ABI argument. The first isolated shared-cell regression exposed the
+  second mismatch before the ABI change was accepted.
+- Task lowering now receives the ABI tag and shared-cell-reference bit for each
+  argument. It accepts only tags compatible with the checked type; function
+  values require callable-target analysis, and unknown targets fail closed
+  rather than defaulting to a function ID. Closure handles are decoded against
+  the checked signature, while shared-cell slots must be heap handles from the
+  current arena.
+- Three isolated ARM64 Rust same-CFG modules passed in both parent and child
+  processes: named-function capture across await, capturing-closure handle
+  capture across await, and callable tags through dynamic async closure
+  selection. Interpreter and Cranelift returned the same checked results. The
+  shared-cell await, cancellation/recovery, and live HTTP callback modules were
+  rerun as regressions and passed.
+- Two isolated ARM64 C++ product modules passed 1/1 case and 8/8 assertions
+  each: named-function capture and owning closure-handle capture across await.
+  The module runner reported +1/1 for each selected module; no aggregate GA
+  score was recomputed. No C++ root defect reproduced, so no C++ production
+  change was made.
+- Per-module plans, commands, outputs, results, source snapshots/manifests, and
+  checksums are under `evidence/runtime-backend-validation/` using the
+  `native-async-callable-capture`, `native-async-closure-handle-capture`,
+  `native-dynamic-async-callable-capture-tags`, `cpp-async-callable-capture`,
+  and `cpp-async-closure-handle-capture` ARM64 evidence directories.
+- This closes only these statically analyzed callable-capture Task ABI paths.
+  It does not establish arbitrary runtime callable support, complete async
+  closure semantics, service parity, GA completion, or performance.
+
+#### Follow-up: by-value callable capture during native runtime-heap collection
+
+- Added one isolated same-CFG ARM64 module in which an async lambda retains an
+  owning closure across a pending host task while a second task creates 2,200
+  captured closures. This specifically checks that the Task-owned callable
+  remains reachable while allocation triggers runtime-heap collection.
+- The parent and isolated child both passed. Each executor performed one host
+  wait and returned 2219; the interpreter collected twice and reclaimed 2,041
+  objects, while Cranelift collected twice and reclaimed 2,044.
+- The test command, output, source snapshot, and checksums are in
+  `evidence/runtime-backend-validation/native-async-callable-capture-gc-root-arm64-20261125-r1/`.
+  This proves the exercised suspended-task capture path only and does not close
+  arbitrary mixed runtime callable representations.
+
+#### Follow-up: Rust Task value capture across collection
+
+- C++'s owning Task-capture test defines the reference lifecycle: a Task
+  captured by value remains reachable while its closure is rooted and becomes
+  collectible after the closure releases it. Rust Cranelift previously rejected
+  this capture. The first Rust implementation attempt exposed a deeper ABI bug:
+  Task arena ownership was left in a payload-only generated activation argument,
+  so the closure entry failed before its body ran.
+- The Rust owner boundary now normalizes and roots captured Task handles, then
+  clears the owner field at the generated-entry ABI boundary; runtime decoding
+  restores and validates the current arena.
+- One isolated native ARM64 same-CFG module passed in its parent and fresh child
+  processes. Interpreter and Cranelift both returned 2217 after one host callback
+  wait and collection. The interpreter collected twice and reclaimed 2,042
+  objects; Cranelift collected twice and reclaimed 2,045.
+- Exact command, target identity, parent/child output, and source snapshots are
+  archived in
+  `evidence/runtime-backend-validation/rust-native-task-value-capture-arm64-20261125-r1/`.
+  The initial failures are retained as separate attempts.
+- This validates only the exercised `Task<int>` by-value async-closure capture
+  and suspended-task root path. It does not establish arbitrary Task captures,
+  full C++/Rust parity, complete service or GA acceptance, or performance.
+
+#### Follow-up: C++ callable and shared-cell capture across collection
+
+- The isolated C++ ARM64 callable-capture selector passed 1/1 case and 35/35
+  assertions. It suspends an async lambda that owns a closure handle, collects
+  while suspended, resumes the timer, and returns 20.
+- The separately selected existing shared-cell collection selector also passed
+  1/1 case and 35/35 assertions after extracting their common fixture runner.
+  This preserves coverage of the original mutable-cell path while adding the
+  owning-callable path. No C++ root-lifetime defect reproduced, so production
+  C++ code was not changed.
+- Each result is retained in its own module directory under
+  `evidence/runtime-backend-validation/cpp-async-callable-capture-gc-root-arm64-20261125-r1/`.
+  These are correctness results for the two exercised paths only.
+
+#### Follow-up: Cargo acceptance for Rust Task result ABI modules
+
+- Cargo integration was completed for the isolated `Task<void>`, `Task<float>`,
+  `Task<Bytes>`, `Task<int?>`, `Task<[int]>`, and `Task<Outcome>` modules using
+  the active `mbx 1.31.0` managed target on native ARM64. Each selector ran as a
+  separate Cargo command; the parent test and its fresh isolated child passed.
+  The earlier statement that these Cargo checks were blocked by a 4 GiB target
+  budget is superseded: the active mbx configuration manages a shared target
+  root with its existing 28 GiB combined budget, which was left unchanged.
+- The first Cargo run of `Task<Bytes>` failed during native preflight. Its live
+  safepoint SSA set contained a statically resolved host callable, but Rust's
+  root-tag analysis required every function-typed value to have a user-function
+  target. The fix now assigns `VJ_VALUE_HOST_FUNCTION_ID` to statically resolved
+  host/prelude callable IDs. They remain immediate ABI identities, and the
+  runtime safepoint scanner continues to root only heap and task handles. C++'s
+  root-liveness analysis likewise treats host-function-ID loads as scalar
+  definitions rather than managed roots; no C++ defect was found.
+- The isolated `Task<Bytes>` selector passed in parent and child after the fix.
+  The final owner-local safepoint implementation and both the `Task<Bytes>`
+  and dependent `Task<int?>` selectors were rerun in parent and child under
+  `evidence/runtime-backend-validation/native-task-host-callable-root-final-arm64-20261125-r3/`.
+  The original failing output remains preserved under
+  `evidence/runtime-backend-validation/native-task-abi-cargo-arm64-20261125-r1/`;
+  the earlier passing rerun is under
+  `evidence/runtime-backend-validation/native-task-bytes-safepoint-host-callable-arm64-20261125-r2/`.
+- The remaining `Task<int?>`, `Task<[int]>`, and `Task<Outcome>` Cargo selectors
+  each passed in parent and child as separate ARM64 invocations. Their commands,
+  outputs, source snapshots, and checksum manifest are in
+  `evidence/runtime-backend-validation/native-task-abi-cargo-arm64-20261125-r2/`.
+- These results validate only the six named Task result ABI modules. They do
+  not establish arbitrary Task result types, full backend parity, GA completion,
+  or performance.
+
+#### Follow-up: Rust integer compound assignment
+
+- C++ checked-CFG lowering supports the five scalar compound operators through
+  a checked Place. Rust's body checker and CFG lowering previously rejected
+  them. Rust now checks each operation against the local's declared type and
+  lowers it as read, binary operation, and write-back; unsupported operators
+  remain rejected.
+- The isolated same-CFG ARM64 module
+  `driver::tests::native_compound_integer_assignments_match_the_interpreter`
+  exercised `+=`, `-=`, `*=`, `/=`, and `%=` in sequence. Interpreter and
+  Cranelift both returned `3`; the parent and fresh isolated child passed.
+- Its contract, command, result note, and current source snapshots are in
+  `evidence/runtime-backend-validation/rust-compound-assignment-arm64-20261125-r1/`.
+  The first pre-fix failure reported that compound-assignment type checking was
+  not implemented; the available record preserves the diagnostic summary but
+  not a raw terminal log.
+- This validates local integer compound assignment only. Projected Places,
+  floating-point assignment, broader C++/Rust parity, service parity, and
+  performance remain unqualified.
+
+#### Follow-up: Rust integer array-element compound assignment
+
+- C++ checked-CFG lowering already supports compound operations on array
+  projections. Rust's typed HIR rejected the operator after body checking, and
+  Cranelift had no mutable-array assignment helper. The Rust path now type
+  checks the element operation, lowers read/operate/write-back, and replaces
+  the owner-local array handle with a copy-on-write value. The native helper
+  validates the declared element type and roots the old array and new value
+  while allocating the updated array.
+- The frozen isolated same-CFG ARM64 module
+  `driver::tests::native_compound_array_element_assignments_match_the_interpreter`
+  exercises `+=`, `-=`, `*=`, `/=`, and `%=` on `values[0]`. Interpreter and
+  Cranelift returned `3`; parent and fresh child both passed 1/1.
+- The acquisition contract, pre-fix lowering failure, passing result, command,
+  source snapshots, and checksums are in
+  `evidence/runtime-backend-validation/rust-array-compound-assignment-arm64-20261125-r1/`.
+- This validates only integer elements of a mutable local array. Struct-field
+  projections, nested/non-local arrays, other element types, broader service
+  parity, and performance remain open.
+
+#### Follow-up: Rust array compound-assignment copy-on-write
+
+- Added an independent module that aliases a one-element `[int]`, updates one
+  binding with `+=`, and returns both values in a single integer. The preserved
+  alias must remain `8` and the updated binding must become `15`.
+- The isolated ARM64 same-CFG module
+  `driver::tests::native_compound_array_assignment_preserves_copied_value`
+  passed 1/1 in the parent and fresh child. Both the interpreter and Cranelift
+  returned `815`.
+- Its pre-run contract, result, source snapshot, command, and checksums are in
+  `evidence/runtime-backend-validation/rust-array-compound-assignment-cow-arm64-20261125-r1/`.
+- This validates one copied local-array shape only; it does not qualify general
+  aggregate ownership or nested projections.
+
+#### Follow-up: Rust integer struct-field compound assignment
+
+- C++ checked-CFG lowering and its executable operator-matrix fixture support
+  all five scalar compound operators on a mutable `Box.value` place. Rust
+  previously rejected member assignment during body analysis. Rust now checks
+  and lowers direct fields on mutable nongeneric nominal locals, and Cranelift
+  commits the updated nominal value through its owner-local copy-on-write store.
+- The isolated same-CFG ARM64 module
+  `driver::tests::native_compound_struct_field_assignments_match_the_interpreter`
+  applies `+=`, `-=`, `*=`, `/=`, and `%=`. Interpreter and Cranelift both
+  return `1`; the parent and fresh child each pass 1/1.
+- The frozen contract, initial body-analysis failure summary, passing result,
+  command, source snapshots, and checksums are in
+  `evidence/runtime-backend-validation/rust-struct-field-compound-assignment-arm64-20261125-r1/`.
+- This validates a direct integer field on a mutable nongeneric local only.
+  Generic records, captured receivers, nested projections, other field types,
+  broader service parity, and performance remain unqualified.
+
+#### Follow-up: Rust generic struct-field identity
+
+- The C++ type checker substitutes applied struct arguments when resolving a
+  field type, and checked-Place lowering accepts the resulting mutable field
+  projection. Rust Cranelift rejected every generic nominal struct at native
+  eligibility and field-helper boundaries. Its native value store also erased
+  type arguments, so simply removing the eligibility rejection would have
+  allowed same-declaration instantiations to lose their checked identity.
+- Rust now admits closed generic structs only when their concrete checked CFG
+  contains a supported matching construction. Native struct handles retain
+  type arguments, interning keys include them, and field reads and writes
+  compare them against the checked receiver type. Generic enum and array
+  eligibility remain unchanged.
+- The isolated same-CFG ARM64 module
+  `driver::tests::native_generic_struct_field_updates_match_the_interpreter`
+  constructs `Box<int>` and `Box<string>` from the same declaration, assigns
+  and updates the integer field, and verifies the string field remains
+  `keep`. Interpreter and Cranelift both returned `42`; parent and fresh child
+  passed the exact selector 1/1.
+- The frozen contract, exact input, command output, source snapshots, and hashes
+  are in
+  `evidence/runtime-backend-validation/rust-generic-struct-field-arm64-20261126-r1/`.
+- This is an implementation-parity subcase of V1-05, not a new acceptance row;
+  it changes no module score. Open generic parameters, captured
+  receivers, nested generic aggregate layouts, service parity, and performance
+  remain unqualified.
+
+#### Follow-up: Rust shared-cell captured struct-field assignment
+
+- The C++ nested-capture contract updates `CounterState.count` from a closure
+  across repeated calls. Rust's checked-CFG Cranelift path rejected
+  `StructSet` whenever the receiver local was stored in a shared cell, although
+  its native cell ABI already provided typed load/store operations.
+- Rust now reads the captured struct through the checked cell-load ABI, applies
+  the field update using the concrete nominal identity, and stores the updated
+  struct back through the checked cell-store ABI. Uncaptured locals keep their
+  existing local-variable path.
+- The isolated ARM64 same-CFG module
+  `driver::tests::native_shared_cell_struct_field_assignment_matches_the_interpreter`
+  invokes a mutable captured `CounterState` twice. Interpreter and Cranelift
+  both return `1317` (updated values 13 and 17); parent and fresh child each
+  pass the exact selector 1/1.
+- The frozen contract, pre-fix rejection, passing rerun, C++ reference fixture,
+  Rust/C++ source snapshots, and checksums are in
+  `evidence/runtime-backend-validation/rust-shared-cell-struct-field-arm64-20261126-r1/`.
+- This is an implementation-parity subcase of V1-06 and adds no ledger row;
+  it changes no module score. Nested captured projections,
+  broader service parity, and performance remain unqualified.
+
+#### Follow-up: Rust shared-cell generic struct identity
+
+- Closed generic structs are supported by the direct-field path, and captured
+  nongeneric struct fields are supported by the shared-cell path. This isolated
+  differential checks that combining those paths preserves the applied type
+  identity across cell creation, cell load, field update, and cell store.
+- The module
+  `driver::tests::native_shared_cell_generic_struct_field_assignment_matches_the_interpreter`
+  captures a mutable `Box<int>`, updates its `value` twice, and returns
+  `1317`. Interpreter and Cranelift agree; the parent and fresh child each
+  pass the exact selector 1/1.
+- The frozen contract, exact input, command/result record, source snapshots,
+  and checksums are in
+  `evidence/runtime-backend-validation/rust-shared-cell-generic-struct-field-arm64-20261126-r1/`.
+- This composition check adds no ledger row and changes no module score. Open generic
+  parameters, nested generic aggregate layouts, broader
+  service parity, and performance remain unqualified.
+
+#### Follow-up: Rust prefix integer increment/decrement
+
+- C++ checked-CFG lowering handles prefix increment/decrement by loading a
+  checked mutable Place, applying the scalar update, committing the place, and
+  returning the updated value. Rust's parser already recognized prefix `++` and
+  `--`, but body analysis rejected them.
+- Rust now admits direct mutable local integer operands and lowers prefix
+  `++`/`--` through the existing checked compound-assignment path. The isolated
+  same-CFG ARM64 differential
+  `driver::tests::native_prefix_increment_decrement_match_the_interpreter`
+  passed in parent and fresh child; both backends returned `43`.
+- The acquisition and initial result records are retained under
+  `evidence/runtime-backend-validation/rust-prefix-increment-decrement-arm64-20261125-r1/`;
+  the corrected contract, successful result, command, source snapshots, and
+  checksums are under the corresponding `-r2/` directory. The first attempt's
+  expected-value typo is preserved as evidence, not counted as an implementation
+  failure.
+- This qualifies prefix integer updates on direct mutable local bindings only.
+  Postfix has a separate module. Float updates have their own module; projected
+  places, broader service parity, and performance remain unqualified.
+
+#### Follow-up: Rust postfix integer increment/decrement
+
+- C++ checked-CFG lowering returns the old value for postfix `++`/`--` while
+  storing the updated value. Rust previously had no postfix expression form.
+  The Rust parser now records prefix/postfix position, body analysis enforces a
+  mutable local integer operand, and typed HIR lowers postfix as read, update,
+  write-back while preserving the original value expression.
+- The isolated same-CFG ARM64 module
+  `driver::tests::native_postfix_increment_decrement_match_the_interpreter`
+  passed in parent and fresh child. Both backends returned `34`, with the
+  expected old-value results `3` and `4`.
+- Its frozen contract, result, command, source snapshots, and checksums are in
+  `evidence/runtime-backend-validation/rust-postfix-increment-decrement-arm64-20261125-r1/`.
+- This validates postfix integer updates on direct mutable local bindings only.
+  Float updates have a separate module. Projected places, broader service
+  parity, and performance remain unqualified.
+
+#### Follow-up: Rust float increment/decrement
+
+- C++ checked-CFG lowering supports integer and float increment/decrement.
+  Rust's parser and body checker now accept direct mutable local float operands,
+  and typed HIR emits a float unit value. The Cranelift omission exposed by the
+  module was missing checked float addition and subtraction; native lowering
+  now emits `fadd`/`fsub` for those checked float operations.
+- The isolated same-CFG ARM64 module
+  `driver::tests::native_float_increment_decrement_match_the_interpreter`
+  verifies old-value and updated-value semantics for both prefix and postfix,
+  plus final storage. It passed in parent and fresh child; both backends
+  returned `1`.
+- The frozen contract and first diagnostic records are under r1/r2; the
+  corrected contract, final result, source snapshots, and checksums are in
+  `evidence/runtime-backend-validation/rust-float-increment-decrement-arm64-20261125-r2/`.
+- This qualifies float prefix/postfix updates on direct mutable local bindings
+  only. Other float operators, projected places, broader service parity, and
+  performance remain unqualified.
+
+#### Follow-up: Rust float compound assignment
+
+- C++ checked-CFG lowering supports `+=`, `-=`, `*=`, and `/=` on float Places.
+  Rust's body checker and CFG already admitted these direct-local assignments,
+  but Cranelift rejected float multiplication and division during native
+  compilation. Native baseline now lowers checked float `+`, `-`, `*`, and `/`
+  with Cranelift floating-point instructions.
+- The isolated same-CFG ARM64 module
+  `driver::tests::native_float_compound_assignments_match_the_interpreter`
+  passed in parent and fresh child after applying all four operators; both
+  backends returned `1`.
+- The frozen contract, initial failure, final result, command, source snapshots,
+  and checksums are in
+  `evidence/runtime-backend-validation/rust-float-compound-assignment-arm64-20261125-r1/`.
+- This qualifies float compound assignment on direct mutable local bindings
+  only. Projected Places, modulo, broader service parity, and performance
+  remain unqualified.
+
+#### Follow-up: Rust float comparisons
+
+- C++ checked-CFG lowering handles float equality, inequality, and all four
+  ordered comparisons. Rust Cranelift already lowered `==` and `!=`, but
+  rejected relational comparisons. The native baseline now lowers all six
+  comparisons with Cranelift's IEEE-aware `FloatCC` conditions.
+- The isolated same-CFG ARM64 module
+  `driver::tests::native_float_comparisons_match_the_interpreter` verifies
+  finite values and NaN behavior. Parent and fresh child pass; both backends
+  return `1`.
+- Its contract, initial failure, final result, command, source snapshots, and
+  checksums are in
+  `evidence/runtime-backend-validation/rust-float-comparison-arm64-20261125-r1/`.
+- This qualifies only the exercised float comparisons. Other comparison types,
+  broader service parity, and performance remain unqualified.
+
+#### Follow-up: Rust array-element increment/decrement
+
+- C++ checked-CFG lowers prefix and postfix updates through a recursive checked
+  Place loader/committer. Rust body analysis previously rejected all projected
+  increment/decrement operands. Rust now supports the bounded direct-local
+  array-element case: prefix reuses array compound assignment, while postfix
+  loads the old element, commits the updated array value, and returns the old
+  element.
+- The isolated same-CFG ARM64 module
+  `driver::tests::native_array_element_increment_decrement_match_the_interpreter`
+  passed in the parent and fresh child. Interpreter and Cranelift both returned
+  `3553`, encoding old/new values `3`, `5`, `5`, and `3`; the final element is
+  `3`.
+- Its frozen contract, initial source snapshots, command, environment, output,
+  exit code, result, and checksums are in
+  `evidence/runtime-backend-validation/rust-array-element-increment-decrement-arm64-20261126-r1/`.
+- This qualifies integer array elements rooted in a direct mutable local only.
+  Struct-field updates, nested projections, captured/global roots, other
+  element types, broader service parity, and performance remain unqualified.
+
+#### Follow-up: Rust struct-field increment/decrement
+
+- C++ checked-CFG updates fields through a checked mutable Place. Rust body
+  analysis previously restricted increment/decrement to direct local bindings.
+  Rust now admits a field rooted in a direct mutable local nominal struct;
+  prefix reuses struct-field assignment, while postfix reads, updates, commits,
+  and returns the old value.
+- The isolated same-CFG ARM64 module
+  `driver::tests::native_struct_field_increment_decrement_match_the_interpreter`
+  passed in the parent and fresh child. Interpreter and Cranelift both returned
+  `3553`, encoding old/new values `3`, `5`, `5`, and `3`; the final field is
+  `3`.
+- Its frozen contract, initial source snapshots, command, environment, output,
+  exit code, result, and checksums are in
+  `evidence/runtime-backend-validation/rust-struct-field-increment-decrement-arm64-20261126-r1/`.
+- This qualifies integer fields rooted in a direct mutable local nominal
+  struct only. Nested projections, captured/global roots, other field types,
+  broader service parity, and performance remain unqualified.
+- After adding projected updates, the direct-local integer prefix, direct-local
+  integer postfix, and direct-local float increment/decrement modules were each
+  rerun as separate isolated regressions; all passed in parent and fresh child.
+  Their receipts are preserved in each module's
+  `post-implementation-regression/` subdirectory.
+
+### V1 sixty-second verification cell: Rust recursive nested Place differential
+
+- C++ `checked_expression_cfg.hpp` constructs a Place by evaluating projection
+  indexes in source order, evaluates the assignment value, then loads the
+  current root and commits replacements from the leaf back to the local root.
+  Rust previously lacked recursive Place lowering. Its early root load could
+  also overwrite root changes made by index or right-side closures, and a plain
+  nested assignment omitted the last projection's receiver during commit.
+- Rust checked-HIR lowering now records a typed sequence of field and array
+  projections. Checked-CFG lowering evaluates index expressions once, reloads
+  the current root after assignment value evaluation, reads projected values,
+  and rebuilds aggregate owners in reverse order. Interpreter and Cranelift
+  implement typed struct/array replacement; native aggregate eligibility
+  traverses nested nominal fields without looping on recursive types.
+- The isolated module
+  `driver::tests::native_nested_projected_place_updates_preserve_copied_value`
+  exercises a `Root -> Branch -> [Leaf] -> value` path, root mutations during
+  index and right-side evaluation, postfix/prefix update values, compound
+  assignment, and preservation of a copied root snapshot. On native ARM64
+  (`aarch64-apple-darwin`, Rust 1.98.1), parent and fresh child each passed the
+  single selector. Interpreter and Cranelift returned `308170` from the same
+  checked CFG.
+- Contract, attempts, command, and full test stdout are in
+  `evidence/runtime-backend-validation/rust-nested-place-arm64-20261126-r1/`.
+- This qualifies the registered nongeneric local-root nested struct/array
+  workload only. Projected global Places, Places rooted in captured locals,
+  generic aggregate layouts, arbitrary nested types, full language parity, and
+  performance remain unqualified. A separate scalar module-global mutation
+  comparison is recorded below as an implementation-parity subcase.
+
+### V1-20 — Rust language-throw failure propagation
+
+- **Reference:** C++ `checked_expression_cfg.hpp` lowers a checked non-void
+  `throw` operand to `VJ_CPP_TERMINATOR_FAILURE`; the component-job executor
+  reports it as `language throw` and does not execute later statements.
+- **Rust producer and target:** `vj-engine`, `solution-native-baseline`, native
+  ARM64 macOS (`aarch64-apple-darwin`), Rust 1.98.1; one source is checked and
+  lowered once, then executed by the interpreter and Cranelift.
+- **Input and expected result:**
+  `func fail() -> int { throw "expected failure"; return 0; } func main() -> int { return fail(); } func safe() -> int { return 7; }`.
+  Both engines must return `RuntimeErrorKind::LanguageThrow` from `main`; the
+  following `return 0` must not run. Reusing each engine/session to invoke
+  `safe` must return integer `7`.
+- **Isolation and cleanup:** the selector uses `crate::isolate_test!`; its
+  child owns a fresh process, environment, home/XDG paths, temporary package,
+  and scratch directory. No host calls or persistent files are used. The
+  child scratch tree is removed by the harness.
+- **Cache:** reuse the existing managed Rust target cache; do not create a
+  per-module target directory or clean shared build products.
+- **Exact command:**
+  `python3 scripts/lib/maintenance/with_vj_build_lock.py -- env CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=engine/target/solutions/rust/aarch64-apple-darwin-rust-1.98.1-debug-cranelift cargo test --manifest-path engine/Cargo.toml --target aarch64-apple-darwin --no-default-features --features solution-native-baseline --lib driver::tests::native_language_throw_matches_interpreter_and_session_recovers -- --exact --nocapture`.
+- **Result:** accepted. The isolated parent and fresh child passed; interpreter
+  and Cranelift both reported `LanguageThrow` and both sessions returned `7`
+  from `safe`. Full command output is retained in the module evidence
+  directory.
+- **Stop rule:** accept only if the isolated parent and fresh child both pass,
+  interpreter and Cranelift report `LanguageThrow`, and both sessions return
+  `7` from `safe`. On failure, preserve the full output, keep V1-20 at zero,
+  and fix the owning semantic/CFG/execution boundary before rerunning this
+  selector. No performance measurement is part of this module.
+- **Scope:** this covers only the non-void uncaught-throw path and post-failure
+  session reuse. It does not claim caught exceptions, `try/catch`, `defer`,
+  thrown-value propagation, exhaustive C++/Rust parity, or performance.
+
+### V1-21 — Rust lexical defer cleanup
+
+- **Reference:** the C++ source engine records each `defer` with its lexical
+  block depth in `src/ir/ir_builder.cpp` and emits cleanup in reverse
+  registration order when a scope exits. Registered source contracts cover
+  block exit, return, throw, and loop transfers in
+  `tests/misc/testDeferTryFinallyContract.vj`,
+  `tests/misc/testReturnStatementNativeContract.vj`,
+  `tests/misc/testWhileStatementNativeContract.vj`, and
+  `tests/misc/testForStatementNativeContract.vj`.
+- **Implementation boundary:** this module validates lexical cleanup in the
+  Rust checked-CFG engine. The C++ checked-component reference registers
+  cleanup regions and executes them before settling a task cancellation. Rust
+  must preserve that ordering for an async task suspended inside a lexical
+  `defer` scope. This does not establish ordinary lexical-block parity in the
+  separate C++ checked-component path.
+- **Rust producer and target:** `vj-engine`, interpreter and
+  `solution-native-baseline`, native ARM64 macOS
+  (`aarch64-apple-darwin`), Rust 1.98.1. The source is checked and lowered
+  once; both backends consume that same checked CFG.
+- **Input and expected result:** the synchronous source exercises LIFO cleanup
+  at normal block exit, a return value evaluated before cleanup, and cleanup
+  on both `continue` and `break` per loop iteration; interpreter and Cranelift
+  must return `2203`. A second isolated source suspends `main` in `fetch()` with
+  two registered `defer` blocks capturing a live local, then requests
+  cancellation from the host wait. Both engines must report `Cancelled`, the
+  host cleanup observer must receive `[73, 74]` in LIFO order, and a safe entry
+  in the same session must return `7`.
+- **Root cause and fix:** Rust settled a cancelled suspended task before
+  resuming its continuation, so checked-CFG cleanup was unreachable. The CFG
+  now carries an explicit cancellation successor from each suspension; that
+  edge runs active lexical cleanups and ends at a `Cancelled` terminator. The
+  interpreter and Cranelift restore continuation liveness and enter that edge
+  before task settlement. The portable CFG artifact version includes the new
+  edge.
+- **Isolation and cleanup:** use `crate::isolate_test!`; the child owns a fresh
+  process, environment, home/XDG paths, temporary package, and scratch path.
+  Only deterministic in-process host stubs are used; there is no network or
+  persistent test output. The harness removes the child scratch tree.
+- **Cache:** reuse the existing managed Rust target cache; do not create a
+  per-module target directory or clean shared build products.
+- **Exact command:**
+  `python3 scripts/lib/maintenance/with_vj_build_lock.py -- env CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=engine/target/solutions/rust/aarch64-apple-darwin-rust-1.98.1-debug-cranelift cargo test --manifest-path engine/Cargo.toml --target aarch64-apple-darwin --no-default-features --features solution-native-baseline --lib driver::tests::native_defer_cleanup_matches_interpreter_for_scope_exit_return_and_loop_transfer -- --exact --nocapture`.
+- **Cancellation command and stop rule:** run the separate selector recorded in
+  [the cancellation acquisition contract](evidence/runtime-backend-validation/rust-defer-cancellation-arm64-20261126-r1/acquisition-plan.md).
+  The isolated parent and fresh child must both pass; interpreter and Cranelift
+  must each return `Cancelled`, observe `[73, 74]` in LIFO order, and remain
+  usable.
+  On failure, preserve the output and fix the owning Rust CFG/runtime boundary
+  before rerunning only this selector. No performance measurement is part of
+  this module.
+- **Stop rule:** accept only if the isolated parent and fresh child pass and
+  both execution backends return `2203`, encoding the LIFO block result `21`,
+  preserved return result `7`, and loop cleanup result `33`.
+  On failure, preserve output, keep V1-21 at zero, and fix the owning checked
+  body/CFG/runtime boundary before rerunning the selector. No performance
+  measurement is part of this module.
+- **Result:** the isolated parent and fresh child each passed 1/1 on ARM64 with
+  interpreter and Cranelift agreeing on synchronous result `2203`; the separate
+  cancellation subcase also passed with matching `Cancelled`, cleanup values
+  `[73, 74]`, and recovery result `7`. Module-owned logs and the exact async
+  input are retained in the cancellation evidence directory.
+- **Scope:** this is the synchronous Rust checked-CFG contract for the listed
+  paths plus the separately isolated async cancellation subcase. Caught
+  exceptions, C++ checked-component lexical-block parity, and exhaustive
+  C++/Rust feature parity are not established by this module.
+
+### V1-19 follow-up — generic enum payload inference boundary
+
+- **C++ comparison:** the checked C++ engine does not admit `object` as a
+  checked source type. The earlier positive `[object]` expectation therefore
+  tested behavior outside this engine boundary; its preserved run failed
+  before execution with `source type graph kind is not implemented: 14`.
+  The isolated C++ selector now asserts that this input is rejected at checked
+  type admission. This is not evidence of dynamic-object support.
+- **Shared supported contract:**
+  `tests/misc/testGenericEnumArrayPayloadInferenceContract.vj` constructs
+  `GenericEnvelope::Values([2, 3])` without an expected enum type, reads both
+  values, and exits `0`. C++ already inferred `T = int` from the `[int]`
+  payload. Rust previously required an expected applied enum type and rejected
+  this constructor before checked-CFG creation. Body analysis now collects
+  enum-owned type arguments from matching array and nominal payload structure;
+  Cranelift admits concrete generic payload enums while recursively rejecting
+  unresolved type variables nested in their type arguments. An isolated
+  regression covers a variable under `Optional<Array<T>>`.
+- **Acceptance:** the selected C++ Doctest and executable pass; the Rust
+  isolated parent and fresh child both pass, with interpreter and Cranelift
+  executing the same checked CFG and returning `0`. The separate negative C++
+  module passes by observing nonzero compilation and the checked-type-boundary
+  diagnostic for `[object]`; the nested unresolved-type regression passes in
+  isolated parent and child. V1-19 is accepted for this supported shape; the
+  result does not generalize to arbitrary generic payloads or object arrays.
+- **Isolation and target:** each selected C++ Doctest case runs in its own
+  process with module-owned temporary output; the Rust selector uses
+  `crate::isolate_test!` for parent and fresh child processes. Target is native
+  ARM64 macOS, correctness-only, with no performance measurements.
+- **Acquisition contract and evidence:** exact inputs, commands, source
+  identities, positive and negative outputs, and preserved initial failures
+  are in [the V1-19 generic enum acquisition](evidence/runtime-backend-validation/rust-generic-enum-inference-arm64-20261126-r1/acquisition-plan.md).
+
+#### Follow-up: Rust mutable module-global storage
+
+- The C++ checked-CFG engine accepts assignment to mutable module declarations
+  and lowers global reads and writes through its checked storage boundary. Rust
+  previously rejected such assignments during body analysis, had no typed-HIR
+  assignment form, and rejected native programs containing globals before
+  compilation.
+- Rust now checks mutable module-name assignments against their declaration,
+  represents them as typed global assignments, lowers them to `LoadResolved`
+  and `StoreGlobal`, and validates global values against their checked type in
+  the execution state. Cranelift global helpers resolve the declaration and
+  type from the checked program on every access; module initializers remain
+  owned by the existing interpreter initialization path. Native global storage
+  admits scalar `Int`, `Bool`, `Float`, `string`, and `Bytes`, supported
+  nominal structs, and the array representations already supported by the
+  native value ABI. Optional String globals now use that nullable heap-handle
+  representation; optional null loads and stores preserve the zero-payload
+  sentinel instead of treating it as a live handle. Rust contextual checking
+  accepts String where the expected type is `string?`, matching the C++ checked
+  assignment conversion contract. Other global types remain fail-closed;
+  nominal and generic
+  array global storage eligibility is implemented but only `[Int]` is covered
+  by the isolated projected-global differential so far.
+- The isolated ARM64 module
+  `driver::tests::native_mutable_module_global_matches_interpreter_across_invocations`
+  initializes `counter` to `40`, applies `counter += 1`, and invokes `main`
+  twice in one interpreter session and one Cranelift session. Both return
+  `[41, 42]`; the exact selector passed in the parent and fresh child.
+- The existing isolated module
+  `execution::tests::executes_checked_module_initialization_calls_branches_and_integer_rules`
+  also passed 1/1 in the parent and fresh child, verifying that module constant
+  reads and initialized globals continue to work after adding global lookup.
+- Contract and command output are in
+  `evidence/runtime-backend-validation/rust-module-global-storage-arm64-20261126-r1/`.
+- A separate isolated ARM64 module verifies mutable global `string` persistence
+  across repeated interpreter and Cranelift calls. The same checked CFG returns
+  `[1, 2]`; both parent and fresh child pass. Evidence is in
+  `evidence/runtime-backend-validation/rust-global-string-storage-arm64-20261126-r1/`.
+- A separate isolated ARM64 module verifies mutable global `Bytes` persistence
+  across repeated interpreter and Cranelift calls using a module-owned host
+  stub for byte construction and length. The same checked CFG returns `[1, 2]`;
+  both parent and fresh child pass. Evidence is in
+  `evidence/runtime-backend-validation/rust-global-bytes-storage-arm64-20261126-r1/`.
+- A separate isolated ARM64 module transitions a mutable global `string?` from
+  null to `"after"` and back to null across two calls. Interpreter and Cranelift
+  both return `[1, 2]`; parent and fresh child pass. It verifies the contextual
+  optional assignment and native nullable-sentinel load/store paths. Evidence is
+  in `evidence/runtime-backend-validation/rust-global-optional-string-arm64-20261126-r1/`.
+- This is an implementation-parity subcase, not a new ledger row or point. It
+  does not qualify captured
+  projected roots, optional global payloads beyond String, global
+  nominal/generic arrays beyond the tested `[Int]` case, other unsupported
+  global runtime types, complete Rust/C++ parity, service parity, or performance.
+
+#### Follow-up: Rust global struct-field and array-element Places
+
+- C++ `checked_place` and `commit_place` accept a mutable module global as the
+  root of a projected Place, load each checked projection, rebuild the
+  aggregate, and store the updated value through the global slot. Rust's
+  projected HIR/CFG path now represents both local and global roots and
+  reloads the root after RHS side effects before committing the rebuilt value.
+- Rust's native global ABI eligibility had admitted scalar values and nominal
+  structs but omitted String, Bytes, and array values even though the native ABI and
+  their lowering already supported these representations. The eligibility
+  predicate now admits the native `string` and Bytes handles and existing
+  native `[Int]`, `[String]`, nominal-array, and supported generic-array
+  representations.
+  Global initialization remains in the existing execution state; native
+  helpers validate declaration identity, mutability, and checked type while
+  rooting heap values across allocation-capable loads.
+- Isolated ARM64 same-CFG modules cover a nominal struct field and an `[Int]`
+  element. In each, the compound-assignment RHS mutates the same global root;
+  interpreter and Cranelift return `[42, 44]` over two calls in one session.
+  Both tests pass in the parent and fresh child. Evidence is in
+  `evidence/runtime-backend-validation/rust-global-struct-place-arm64-20261126-r1/`
+  and `evidence/runtime-backend-validation/rust-global-array-place-arm64-20261126-r1/`.
+- These are implementation-parity subcases, not new ledger rows or points.
+  Captured projected roots, optional
+  global payloads beyond String, global nominal/generic arrays beyond the
+  tested `[Int]` case,
+  other unsupported global runtime types, full language parity, service parity,
+  and performance remain unqualified.
+
+#### Follow-up: Rust callable-target propagation through mutable struct fields
+
+- C++ checked-Place lowering accepts direct and nested record mutation through
+  `checked_place` and `commit_place`. Rust Cranelift already lowered
+  `StructSet` and `StructReplace`, but its indirect-call target analysis only
+  collected callable targets from struct construction. Assigning a closure to
+  a field after construction, or replacing a nested field, therefore left a
+  reachable indirect-call target unresolved before execution.
+- Rust target analysis now propagates summaries through both mutation forms.
+  Replacement results seed an empty aggregate summary so local-load and
+  replacement flows can converge instead of waiting cyclically on each other.
+- Two isolated same-CFG ARM64 modules exercise closure dispatch after direct
+  field assignment and nested field replacement. Interpreter and Cranelift
+  both return `42`; the exact-filtered selector passed in the parent and fresh
+  child for each module. The regression selectors are
+  `driver::tests::native_backend_dispatches_closure_field_assigned_after_struct_construction`
+  and
+  `driver::tests::native_backend_dispatches_closure_after_nested_struct_field_replacement`.
+- The isolated ordinary VJBlog entry test also passes against the current
+  paginated category response, health route, CORS behavior, preflight, and rate
+  limit contract. Its stale category-body expectation was updated to the
+  response currently produced by the product route; the runtime started and
+  served the requests successfully.
+- These are correctness regressions within the accepted V1 service/runtime
+  scope, not new ledger rows or points. They establish only the exercised
+  closure-summary and product-entry shapes, not blanket Rust/C++ parity,
+  service parity, or performance.
