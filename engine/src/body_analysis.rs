@@ -36,10 +36,62 @@ pub struct ModuleBodyAnalysis {
     pub module: ModuleId,
     /// Inferred types for expressions, keyed by source span.
     pub expression_types: HashMap<crate::syntax::Span, TypeId>,
+    /// Source types for values that need the checked scalar-to-optional wrapper.
+    pub optional_int_injections: HashMap<crate::syntax::Span, TypeId>,
     /// Canonical types for lexical bindings in this module.
     pub local_types: HashMap<LocalBindingId, TypeId>,
     /// Whether a resolved lexical binding can be reassigned in its scope.
     pub local_mutability: HashMap<LocalBindingId, bool>,
+}
+
+fn collect_enum_payload_type_arguments(
+    declared: TypeId,
+    actual: TypeId,
+    declaration: DeclarationId,
+    inferred: &mut [Option<TypeId>],
+    types: &TypeStore,
+) -> Result<(), ()> {
+    let declared_kind = types.get(declared).map_err(|_| ())?.clone();
+    let actual_kind = types.get(actual).map_err(|_| ())?.clone();
+    match (declared_kind, actual_kind) {
+        (TypeKind::Variable(variable), _) if variable.owner() == declaration => {
+            let Some(slot) = inferred.get_mut(variable.ordinal() as usize) else {
+                return Err(());
+            };
+            match slot {
+                Some(previous) if *previous != actual => Err(()),
+                Some(_) => Ok(()),
+                None => {
+                    *slot = Some(actual);
+                    Ok(())
+                }
+            }
+        }
+        (TypeKind::Array(declared), TypeKind::Array(actual)) => {
+            collect_enum_payload_type_arguments(declared, actual, declaration, inferred, types)
+        }
+        (
+            TypeKind::Nominal {
+                arguments: declared,
+                ..
+            },
+            TypeKind::Nominal {
+                arguments: actual, ..
+            },
+        ) => {
+            for (declared, actual) in declared.into_iter().zip(actual) {
+                collect_enum_payload_type_arguments(
+                    declared,
+                    actual,
+                    declaration,
+                    inferred,
+                    types,
+                )?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Check named function bodies, explicitly typed module initializers, and
@@ -126,6 +178,7 @@ pub fn analyze_bodies(
             initialized_locals: HashSet::new(),
             maybe_initialized_locals: HashSet::new(),
             expression_types: HashMap::new(),
+            optional_int_injections: HashMap::new(),
             local_constants: HashMap::new(),
             evaluated_local_constants: HashMap::new(),
             return_type: None,
@@ -213,6 +266,7 @@ pub fn analyze_bodies(
         expression_types.push(ModuleBodyAnalysis {
             module: module.id,
             expression_types: checker.expression_types,
+            optional_int_injections: checker.optional_int_injections,
             local_types: checker.all_local_types,
             local_mutability: checker.all_local_mutability,
         });
@@ -254,6 +308,7 @@ struct FunctionBodyChecker<'a> {
     initialized_locals: HashSet<LocalBindingId>,
     maybe_initialized_locals: HashSet<LocalBindingId>,
     expression_types: HashMap<crate::syntax::Span, TypeId>,
+    optional_int_injections: HashMap<crate::syntax::Span, TypeId>,
     local_constants: HashMap<LocalBindingId, crate::constant_analysis::ConstantValue>,
     evaluated_local_constants: HashMap<LocalBindingId, crate::constant_analysis::ConstantValue>,
     return_type: Option<TypeId>,
@@ -636,8 +691,15 @@ impl FunctionBodyChecker<'_> {
                 }
             }
             StmtKind::Throw(expression) => {
-                self.expression(expression, None);
-                self.unsupported(statement.span.start, "throw and exception types");
+                if let Some(value_type) = self.expression(expression, None)
+                    && self.is_void(value_type)
+                {
+                    self.report(
+                        expression.span.start,
+                        SemanticDiagnosticCode::TypeMismatch,
+                        "throw requires a non-void value",
+                    );
+                }
                 ControlFlow::terminating()
             }
             StmtKind::Try {
@@ -650,10 +712,6 @@ impl FunctionBodyChecker<'_> {
             }
             StmtKind::Defer(block) => {
                 self.block(block);
-                self.unsupported(
-                    statement.span.start,
-                    "defer execution and capture semantics",
-                );
                 ControlFlow::fallthrough()
             }
         }
@@ -945,7 +1003,11 @@ impl FunctionBodyChecker<'_> {
                 }
                 Some(self.builtin(BuiltinType::Object, expression.span.start)?)
             }
-            ExprKind::Unary { operator, operand } => self.unary_type(expression, operator, operand),
+            ExprKind::Unary {
+                operator,
+                operand,
+                prefix,
+            } => self.unary_type(expression, operator, operand, *prefix),
             ExprKind::Binary {
                 operator,
                 left,
@@ -956,7 +1018,9 @@ impl FunctionBodyChecker<'_> {
                 target,
                 value,
             } => self.assignment_type(expression, operator, target, value),
-            ExprKind::Call { callee, arguments } => self.call_type(expression, callee, arguments),
+            ExprKind::Call { callee, arguments } => {
+                self.call_type(expression, callee, arguments, expected)
+            }
             ExprKind::Conditional {
                 condition,
                 then_value,
@@ -1037,14 +1101,36 @@ impl FunctionBodyChecker<'_> {
                 }
             }
             ExprKind::Await(value) => self.await_type(expression, value),
-            ExprKind::Lambda { parameters, body } => {
-                self.lambda_type(expression, parameters, body, expected)
-            }
+            ExprKind::Lambda {
+                asynchronous,
+                parameters,
+                body,
+            } => self.lambda_type(expression, *asynchronous, parameters, body, expected),
             ExprKind::StructInit { name, fields } => {
                 self.struct_init_type(expression, *name, fields, expected)
             }
-            ExprKind::Function(_) | ExprKind::Cast { .. } => {
-                self.unsupported(expression.span.start, "this expression form");
+            ExprKind::Cast { value, ty } => {
+                let source = self.expression(value, None)?;
+                let Some(target) = self.type_roots.get(&ty.span).copied() else {
+                    self.report(
+                        ty.span.start,
+                        SemanticDiagnosticCode::InvalidSemanticInput,
+                        "cast target has no resolved type identity",
+                    );
+                    return None;
+                };
+                let source_is_any = self.is_any(source);
+                let target_is_function =
+                    matches!(self.types.get(target), Ok(TypeKind::Function { .. }));
+                if (source_is_any && target_is_function) || source == target {
+                    Some(target)
+                } else {
+                    self.unsupported(expression.span.start, "this cast type pair");
+                    None
+                }
+            }
+            ExprKind::Function(_) => {
+                self.unsupported(expression.span.start, "function expressions");
                 None
             }
         };
@@ -1052,6 +1138,15 @@ impl FunctionBodyChecker<'_> {
         if let Some(actual) = inferred {
             if let Some(expected) = expected {
                 self.require_assignable(expression.span.start, actual, expected);
+                if self.is_optional_string_injection(actual, expected) {
+                    self.expression_types.insert(expression.span, expected);
+                    return Some(expected);
+                }
+                if self.is_optional_int_injection(actual, expected) {
+                    self.optional_int_injections.insert(expression.span, actual);
+                    self.expression_types.insert(expression.span, expected);
+                    return Some(expected);
+                }
             }
             self.expression_types.insert(expression.span, actual);
             Some(actual)
@@ -1165,6 +1260,7 @@ impl FunctionBodyChecker<'_> {
     fn lambda_type(
         &mut self,
         expression: &Expr,
+        asynchronous: bool,
         parameters: &[crate::syntax::Parameter],
         body: &LambdaBody,
         expected: Option<TypeId>,
@@ -1178,7 +1274,7 @@ impl FunctionBodyChecker<'_> {
         };
         let TypeKind::Function {
             parameters: parameter_types,
-            result,
+            result: function_result,
         } = self.types.get(expected).ok()?.clone()
         else {
             self.mismatch(
@@ -1194,6 +1290,20 @@ impl FunctionBodyChecker<'_> {
             );
             return None;
         }
+        let result = if asynchronous {
+            match self.types.get(function_result).ok()?.clone() {
+                TypeKind::Task(result) => result,
+                _ => {
+                    self.mismatch(
+                        expression.span.start,
+                        "an async lambda requires a function type returning Task<T>",
+                    );
+                    return None;
+                }
+            }
+        } else {
+            function_result
+        };
 
         // A closure body shares lexical bindings for name resolution and type
         // lookup, but its control-flow facts belong to a separate invocation.
@@ -1212,7 +1322,7 @@ impl FunctionBodyChecker<'_> {
 
         self.return_type = Some(result);
         self.loop_depth = 0;
-        self.asynchronous_context = false;
+        self.asynchronous_context = asynchronous;
         let mut valid_parameters = true;
         for (parameter, ty) in parameters.iter().zip(parameter_types.iter().copied()) {
             if parameter.default.is_some() || parameter.variadic {
@@ -1550,7 +1660,44 @@ impl FunctionBodyChecker<'_> {
             })
     }
 
-    fn unary_type(&mut self, expression: &Expr, operator: &str, operand: &Expr) -> Option<TypeId> {
+    fn unary_type(
+        &mut self,
+        expression: &Expr,
+        operator: &str,
+        operand: &Expr,
+        _prefix: bool,
+    ) -> Option<TypeId> {
+        if matches!(operator, "++" | "--") {
+            let Some(binding) = self.local_place_root(operand) else {
+                self.unsupported(
+                    operand.span.start,
+                    "increment or decrement requires a place rooted in a local binding",
+                );
+                return None;
+            };
+            if self.for_in_bindings.contains(&binding)
+                || !self.mutable_locals.get(&binding).copied().unwrap_or(false)
+            {
+                self.report(
+                    operand.span.start,
+                    SemanticDiagnosticCode::TypeMismatch,
+                    "increment or decrement requires a mutable local, array, or struct binding",
+                );
+                return None;
+            }
+            let operand_type = self.expression(operand, None)?;
+            if !matches!(
+                self.types.get(operand_type),
+                Ok(TypeKind::Builtin(BuiltinType::Int | BuiltinType::Float))
+            ) {
+                self.mismatch(
+                    expression.span.start,
+                    "increment or decrement requires an integer or float value",
+                );
+                return None;
+            }
+            return Some(operand_type);
+        }
         if operator == "-"
             && let ExprKind::Number {
                 kind: NumberLiteralKind::Integer,
@@ -1672,6 +1819,12 @@ impl FunctionBodyChecker<'_> {
                 return None;
             }
         };
+        if operator == "??" {
+            // CFG lowering branches on an explicit Bool null check. Keep the
+            // Bool identity in the checked type arena even when the source
+            // module contains no other Bool expression.
+            self.builtin(BuiltinType::Bool, expression.span.start)?;
+        }
         Some(result)
     }
 
@@ -1682,19 +1835,104 @@ impl FunctionBodyChecker<'_> {
         target: &Expr,
         value: &Expr,
     ) -> Option<TypeId> {
-        if operator != "=" {
-            self.unsupported(expression.span.start, "compound assignment operators");
-            return None;
+        let compound_operator = match operator {
+            "=" => None,
+            "+=" => Some("+"),
+            "-=" => Some("-"),
+            "*=" => Some("*"),
+            "/=" => Some("/"),
+            "%=" => Some("%"),
+            _ => {
+                self.unsupported(expression.span.start, "this assignment operator");
+                return None;
+            }
+        };
+        let has_global_root = matches!(
+            self.place_root(target),
+            Some(ResolvedValue::Module(ModuleBinding::Declaration(_)))
+        );
+        if Self::place_projection_count(target) > 1 || has_global_root {
+            return self.nested_projected_assignment_type(
+                expression,
+                compound_operator,
+                target,
+                value,
+            );
         }
         if let ExprKind::Index { receiver, index } = &target.kind {
-            return self.array_element_assignment_type(receiver, index, value);
+            return self.array_element_assignment_type(
+                expression,
+                compound_operator,
+                receiver,
+                index,
+                target,
+                value,
+            );
         }
-        let ExprKind::Name(name) = target.kind else {
+        if let ExprKind::Member {
+            receiver,
+            name,
+            optional: false,
+            scoped: false,
+        } = &target.kind
+        {
+            return self.struct_field_assignment_type(
+                expression,
+                compound_operator,
+                receiver,
+                name,
+                target,
+                value,
+            );
+        }
+        let ExprKind::Name(name) = &target.kind else {
             self.unsupported(expression.span.start, "assignment to members or indexes");
             return None;
         };
-        let Some(ResolvedValue::Local(binding)) = self.names.references.get(&name.span).copied()
-        else {
+        let Some(resolved) = self.names.references.get(&name.span).copied() else {
+            self.report(
+                target.span.start,
+                SemanticDiagnosticCode::InvalidSemanticInput,
+                "assignment target has no resolved value identity",
+            );
+            return None;
+        };
+        if let ResolvedValue::Module(ModuleBinding::Declaration(declaration)) = resolved {
+            let Some(ty) = self.module_values.get(&declaration).copied() else {
+                self.unsupported(
+                    target.span.start,
+                    "assignment to non-variable module values",
+                );
+                return None;
+            };
+            let is_mutable = self
+                .graph
+                .module(declaration.module)
+                .and_then(|module| module.syntax.items.get(declaration.item_index))
+                .is_some_and(|item| {
+                    matches!(
+                        &item.kind,
+                        crate::syntax::ItemKind::Variable(variable)
+                            if variable.kind == crate::syntax::VariableKind::Mutable
+                    )
+                });
+            if !is_mutable {
+                self.report(
+                    target.span.start,
+                    SemanticDiagnosticCode::TypeMismatch,
+                    "assignment requires a mutable module variable",
+                );
+                return None;
+            }
+            if let Some(binary_operator) = compound_operator {
+                let result = self.binary_type(expression, binary_operator, target, value)?;
+                self.require_assignable(expression.span.start, result, ty);
+            } else {
+                self.expression(value, Some(ty))?;
+            }
+            return Some(ty);
+        }
+        let ResolvedValue::Local(binding) = resolved else {
             self.unsupported(target.span.start, "assignment to non-local values");
             return None;
         };
@@ -1723,16 +1961,234 @@ impl FunctionBodyChecker<'_> {
             return None;
         }
         let expected = self.locals.get(&binding).copied()?;
-        self.expression(value, Some(expected))?;
+        if let Some(binary_operator) = compound_operator {
+            let result = self.binary_type(expression, binary_operator, target, value)?;
+            self.require_assignable(expression.span.start, result, expected);
+        } else {
+            self.expression(value, Some(expected))?;
+        }
         self.initialized_locals.insert(binding);
         self.maybe_initialized_locals.insert(binding);
         Some(expected)
     }
 
+    fn nested_projected_assignment_type(
+        &mut self,
+        expression: &Expr,
+        compound_operator: Option<&str>,
+        target: &Expr,
+        value: &Expr,
+    ) -> Option<TypeId> {
+        let Some(root) = self.place_root(target) else {
+            self.unsupported(
+                target.span.start,
+                "projected assignment requires a mutable storage root",
+            );
+            return None;
+        };
+        let local_binding = match root {
+            ResolvedValue::Local(binding) => {
+                if self.for_in_bindings.contains(&binding)
+                    || !self.mutable_locals.get(&binding).copied().unwrap_or(false)
+                {
+                    self.report(
+                        target.span.start,
+                        SemanticDiagnosticCode::TypeMismatch,
+                        "projected assignment requires a mutable local root",
+                    );
+                    return None;
+                }
+                Some(binding)
+            }
+            ResolvedValue::Module(ModuleBinding::Declaration(declaration)) => {
+                if !self.module_values.contains_key(&declaration) {
+                    self.unsupported(
+                        target.span.start,
+                        "projected assignment to non-variable module values",
+                    );
+                    return None;
+                }
+                let mutable = self
+                    .graph
+                    .module(declaration.module)
+                    .and_then(|module| module.syntax.items.get(declaration.item_index))
+                    .is_some_and(|item| {
+                        matches!(
+                            &item.kind,
+                            crate::syntax::ItemKind::Variable(variable)
+                                if variable.kind == crate::syntax::VariableKind::Mutable
+                        )
+                    });
+                if !mutable {
+                    self.report(
+                        target.span.start,
+                        SemanticDiagnosticCode::TypeMismatch,
+                        "projected assignment requires a mutable module variable",
+                    );
+                    return None;
+                }
+                None
+            }
+            _ => {
+                self.unsupported(
+                    target.span.start,
+                    "projected assignment to non-storage values",
+                );
+                return None;
+            }
+        };
+        let target_type = self.expression(target, None)?;
+        if let Some(operator) = compound_operator {
+            let result = self.binary_type(expression, operator, target, value)?;
+            self.require_assignable(expression.span.start, result, target_type);
+        } else {
+            self.expression(value, Some(target_type))?;
+        }
+        if let Some(binding) = local_binding {
+            self.initialized_locals.insert(binding);
+            self.maybe_initialized_locals.insert(binding);
+        }
+        Some(target_type)
+    }
+
+    fn place_root(&self, place: &Expr) -> Option<ResolvedValue> {
+        match &place.kind {
+            ExprKind::Name(name) => {
+                self.names
+                    .references
+                    .get(&name.span)
+                    .copied()
+                    .filter(|resolved| {
+                        matches!(
+                            resolved,
+                            ResolvedValue::Local(_)
+                                | ResolvedValue::Module(ModuleBinding::Declaration(_))
+                        )
+                    })
+            }
+            ExprKind::Index { receiver, .. }
+            | ExprKind::Member {
+                receiver,
+                optional: false,
+                scoped: false,
+                ..
+            } => self.place_root(receiver),
+            _ => None,
+        }
+    }
+
+    fn local_place_root(&self, place: &Expr) -> Option<LocalBindingId> {
+        match self.place_root(place)? {
+            ResolvedValue::Local(binding) => Some(binding),
+            _ => None,
+        }
+    }
+
+    fn place_projection_count(place: &Expr) -> usize {
+        match &place.kind {
+            ExprKind::Index { receiver, .. }
+            | ExprKind::Member {
+                receiver,
+                optional: false,
+                scoped: false,
+                ..
+            } => Self::place_projection_count(receiver).saturating_add(1),
+            _ => 0,
+        }
+    }
+
+    fn struct_field_assignment_type(
+        &mut self,
+        expression: &Expr,
+        compound_operator: Option<&str>,
+        receiver: &Expr,
+        name: &crate::syntax::Name,
+        target: &Expr,
+        value: &Expr,
+    ) -> Option<TypeId> {
+        let ExprKind::Name(receiver_name) = receiver.kind else {
+            self.unsupported(
+                receiver.span.start,
+                "struct field assignment through non-local values",
+            );
+            return None;
+        };
+        let Some(ResolvedValue::Local(binding)) =
+            self.names.references.get(&receiver_name.span).copied()
+        else {
+            self.unsupported(
+                receiver.span.start,
+                "struct field assignment to non-local values",
+            );
+            return None;
+        };
+        if self.for_in_bindings.contains(&binding)
+            || !self.mutable_locals.get(&binding).copied().unwrap_or(false)
+        {
+            self.report(
+                receiver.span.start,
+                SemanticDiagnosticCode::TypeMismatch,
+                "struct field assignment requires a mutable local binding",
+            );
+            return None;
+        }
+
+        let receiver_type = self.expression(receiver, None)?;
+        if !matches!(self.types.get(receiver_type), Ok(TypeKind::Nominal { .. })) {
+            self.report(
+                target.span.start,
+                SemanticDiagnosticCode::TypeMismatch,
+                "struct field assignment requires a nominal struct",
+            );
+            return None;
+        }
+        let field_name = self
+            .graph
+            .module(self.module)?
+            .syntax
+            .name_text(*name)
+            .to_owned();
+        let fields = match self
+            .definitions
+            .nominal_struct_fields(receiver_type, self.types)
+        {
+            Ok(fields) => fields,
+            Err(error) => {
+                self.report(
+                    name.span.start,
+                    error.diagnostic_code(),
+                    format!("could not resolve struct assignment field: {error:?}"),
+                );
+                return None;
+            }
+        };
+        let Some((_, field_type, _)) = fields
+            .into_iter()
+            .find(|(field, _, _)| *field == field_name)
+        else {
+            self.report(
+                name.span.start,
+                SemanticDiagnosticCode::UnresolvedValueName,
+                format!("struct has no field '{field_name}'"),
+            );
+            return None;
+        };
+        if let Some(operator) = compound_operator {
+            let result = self.binary_type(expression, operator, target, value)?;
+            self.require_assignable(expression.span.start, result, field_type);
+        } else {
+            self.expression(value, Some(field_type))?;
+        }
+        Some(field_type)
+    }
+
     fn array_element_assignment_type(
         &mut self,
+        expression: &Expr,
+        compound_operator: Option<&str>,
         receiver: &Expr,
         index: &Expr,
+        target: &Expr,
         value: &Expr,
     ) -> Option<TypeId> {
         let ExprKind::Name(receiver_name) = receiver.kind else {
@@ -1771,8 +2227,13 @@ impl FunctionBodyChecker<'_> {
             }
         };
         let int_type = self.builtin(BuiltinType::Int, index.span.start)?;
-        self.expression(index, Some(int_type))?;
-        self.expression(value, Some(element_type))?;
+        if let Some(operator) = compound_operator {
+            let result = self.binary_type(expression, operator, target, value)?;
+            self.require_assignable(expression.span.start, result, element_type);
+        } else {
+            self.expression(index, Some(int_type))?;
+            self.expression(value, Some(element_type))?;
+        }
         Some(element_type)
     }
 
@@ -1781,7 +2242,25 @@ impl FunctionBodyChecker<'_> {
         expression: &Expr,
         callee: &Expr,
         arguments: &[Expr],
+        expected: Option<TypeId>,
     ) -> Option<TypeId> {
+        if let ExprKind::Member { name, .. } = &callee.kind
+            && let Some(ResolvedValue::Module(ModuleBinding::EnumVariant {
+                declaration,
+                variant_index,
+            })) = self.names.member_references.get(&name.span).copied()
+        {
+            let constructor = self.enum_variant_constructor_type(
+                declaration,
+                variant_index,
+                expected,
+                arguments,
+                expression.span.start,
+            )?;
+            self.expression_types.insert(callee.span, constructor);
+            return self.apply_call_type(expression, callee.span.start, constructor, arguments);
+        }
+
         if let ExprKind::Member {
             receiver,
             name,
@@ -1797,12 +2276,19 @@ impl FunctionBodyChecker<'_> {
         }
 
         let callee_type = self.expression(callee, None)?;
+        self.apply_call_type(expression, callee.span.start, callee_type, arguments)
+    }
+
+    fn apply_call_type(
+        &mut self,
+        expression: &Expr,
+        callee_offset: usize,
+        callee_type: TypeId,
+        arguments: &[Expr],
+    ) -> Option<TypeId> {
         let TypeKind::Function { parameters, result } = self.types.get(callee_type).ok()?.clone()
         else {
-            self.mismatch(
-                callee.span.start,
-                "called value does not have a function type",
-            );
+            self.mismatch(callee_offset, "called value does not have a function type");
             return None;
         };
         if parameters.len() != arguments.len() {
@@ -1816,6 +2302,169 @@ impl FunctionBodyChecker<'_> {
             self.expression(argument, Some(parameter));
         }
         Some(result)
+    }
+
+    fn enum_variant_constructor_type(
+        &mut self,
+        declaration: DeclarationId,
+        variant_index: usize,
+        expected: Option<TypeId>,
+        arguments: &[Expr],
+        byte_offset: usize,
+    ) -> Option<TypeId> {
+        let (type_parameter_count, variant_payload) = {
+            let Some(item) = self
+                .graph
+                .module(declaration.module)
+                .and_then(|module| module.syntax.items.get(declaration.item_index))
+            else {
+                self.report(
+                    byte_offset,
+                    SemanticDiagnosticCode::InvalidSemanticInput,
+                    "enum variant declaration is outside the source graph",
+                );
+                return None;
+            };
+            let ItemKind::Enum(definition) = &item.kind else {
+                self.report(
+                    byte_offset,
+                    SemanticDiagnosticCode::InvalidSemanticInput,
+                    "enum variant identity does not refer to an enum declaration",
+                );
+                return None;
+            };
+            if definition.type_parameters.is_empty() {
+                return self.enum_variant_type(declaration, variant_index, byte_offset);
+            }
+            let Some(variant) = definition.variants.get(variant_index) else {
+                self.report(
+                    byte_offset,
+                    SemanticDiagnosticCode::InvalidSemanticInput,
+                    "enum variant index is outside its declaration",
+                );
+                return None;
+            };
+            (definition.type_parameters.len(), variant.payload.clone())
+        };
+        if type_parameter_count == 0 {
+            return self.enum_variant_type(declaration, variant_index, byte_offset);
+        }
+        let expected = match expected {
+            Some(expected)
+                if matches!(
+                    self.types.get(expected),
+                    Ok(TypeKind::Nominal {
+                        declaration: expected_declaration,
+                        arguments,
+                    }) if *expected_declaration == declaration
+                        && arguments.len() == type_parameter_count
+                ) =>
+            {
+                expected
+            }
+            Some(_) => {
+                self.mismatch(
+                    byte_offset,
+                    "generic enum variant does not match the expected enum type",
+                );
+                return None;
+            }
+            None => {
+                if arguments.len() != variant_payload.len() {
+                    self.mismatch(
+                        byte_offset,
+                        "generic enum variant payload count does not match its declaration",
+                    );
+                    return None;
+                }
+                let mut inferred = vec![None; type_parameter_count];
+                for (payload, argument) in variant_payload.iter().zip(arguments) {
+                    let actual = self.expression(argument, None)?;
+                    let declared =
+                        match self
+                            .definitions
+                            .lower(declaration.module, payload, self.types)
+                        {
+                            Ok(declared) => declared,
+                            Err(error) => {
+                                self.report(
+                                    payload.span.start,
+                                    error.diagnostic_code(),
+                                    format!(
+                                        "could not lower generic enum variant payload: {error:?}"
+                                    ),
+                                );
+                                return None;
+                            }
+                        };
+                    if collect_enum_payload_type_arguments(
+                        declared,
+                        actual,
+                        declaration,
+                        &mut inferred,
+                        self.types,
+                    )
+                    .is_err()
+                    {
+                        self.mismatch(
+                            argument.span.start,
+                            "generic enum payloads infer conflicting type arguments",
+                        );
+                        return None;
+                    }
+                }
+                let Some(inferred) = inferred.into_iter().collect::<Option<Vec<_>>>() else {
+                    self.unsupported(
+                        byte_offset,
+                        "generic enum variant whose type parameters cannot be inferred from its payload",
+                    );
+                    return None;
+                };
+                match self.types.intern(TypeKind::Nominal {
+                    declaration,
+                    arguments: inferred,
+                }) {
+                    Ok(ty) => ty,
+                    Err(error) => {
+                        self.report(
+                            byte_offset,
+                            SemanticDiagnosticCode::ResourceLimit,
+                            format!("could not construct inferred generic enum type: {error:?}"),
+                        );
+                        return None;
+                    }
+                }
+            }
+        };
+        let payloads =
+            match self
+                .definitions
+                .enum_variant_payloads(expected, variant_index, self.types)
+            {
+                Ok(payloads) => payloads.into_iter().map(|(ty, _)| ty).collect(),
+                Err(error) => {
+                    self.report(
+                        byte_offset,
+                        error.diagnostic_code(),
+                        format!("could not lower generic enum variant payload: {error:?}"),
+                    );
+                    return None;
+                }
+            };
+        self.types
+            .intern(TypeKind::Function {
+                parameters: payloads,
+                result: expected,
+            })
+            .map(Some)
+            .unwrap_or_else(|error| {
+                self.report(
+                    byte_offset,
+                    SemanticDiagnosticCode::ResourceLimit,
+                    format!("could not construct generic enum variant type: {error:?}"),
+                );
+                None
+            })
     }
 
     fn array_append_type(
@@ -1924,6 +2573,12 @@ impl FunctionBodyChecker<'_> {
         if actual == expected {
             return true;
         }
+        if self.is_optional_string_injection(actual, expected) {
+            return true;
+        }
+        if self.is_optional_int_injection(actual, expected) {
+            return true;
+        }
         // Gradual compatibility is a boundary on the complete expression
         // type. Do not recurse into arrays, functions, or nominal arguments:
         // that would silently introduce variance without runtime casts.
@@ -1933,6 +2588,30 @@ impl FunctionBodyChecker<'_> {
         ) || matches!(
             self.types.get(expected),
             Ok(TypeKind::Builtin(BuiltinType::Any))
+        )
+    }
+
+    fn is_optional_string_injection(&self, actual: TypeId, expected: TypeId) -> bool {
+        matches!(
+            self.types.get(expected),
+            Ok(TypeKind::Optional(inner))
+                if *inner == actual
+                    && matches!(
+                        self.types.get(*inner),
+                        Ok(TypeKind::Builtin(BuiltinType::String))
+                    )
+        )
+    }
+
+    fn is_optional_int_injection(&self, actual: TypeId, expected: TypeId) -> bool {
+        matches!(
+            self.types.get(expected),
+            Ok(TypeKind::Optional(inner))
+                if *inner == actual
+                    && matches!(
+                        self.types.get(*inner),
+                        Ok(TypeKind::Builtin(BuiltinType::Int))
+                    )
         )
     }
 

@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 7;
+pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 8;
 const MAX_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -363,8 +363,31 @@ fn remap_instruction_types(
         | Kind::LoadLocal(_)
         | Kind::ClearArrayIteration(_)
         | Kind::ResumeValue => {}
-        Kind::StoreLocal { value, .. } | Kind::StoreGlobal { value, .. } => remap(value)?,
-        Kind::Unary { operand, .. } | Kind::OptionalUnwrap(operand) => remap(operand)?,
+        Kind::StoreLocal { value, .. }
+        | Kind::StoreGlobal { value, .. }
+        | Kind::StructSet { value, .. } => remap(value)?,
+        Kind::StructReplace {
+            receiver,
+            value,
+            field_type,
+            ..
+        } => {
+            remap(receiver)?;
+            remap(value)?;
+            *field_type = remap_type(*field_type, map, expected_arena)?;
+        }
+        Kind::ArrayReplace {
+            receiver,
+            index,
+            value,
+        } => {
+            remap(receiver)?;
+            remap(index)?;
+            remap(value)?;
+        }
+        Kind::Unary { operand, .. }
+        | Kind::OptionalIntWrap(operand)
+        | Kind::OptionalUnwrap(operand) => remap(operand)?,
         Kind::Binary { left, right, .. }
         | Kind::ArraySet {
             index: left,
@@ -410,7 +433,8 @@ fn remap_instruction_types(
         | Kind::EnumPayload {
             value: receiver, ..
         }
-        | Kind::ArrayLength(receiver) => remap(receiver)?,
+        | Kind::ArrayLength(receiver)
+        | Kind::CallableNarrow(receiver) => remap(receiver)?,
         Kind::Phi(inputs) => {
             for input in inputs {
                 remap(&mut input.value)?;
@@ -427,7 +451,8 @@ fn remap_terminator_types(
     expected_arena: u64,
 ) -> Result<(), CfgArtifactError> {
     match terminator {
-        CfgTerminator::Jump(_) | CfgTerminator::Unreachable => {}
+        CfgTerminator::Jump(_) | CfgTerminator::Cancelled | CfgTerminator::Unreachable => {}
+        CfgTerminator::Failure(value) => remap_cfg_value(value, map, expected_arena)?,
         CfgTerminator::Branch { condition, .. }
         | CfgTerminator::ForEachArray {
             iterable: condition,
@@ -544,15 +569,33 @@ fn validate_function(
                 CfgInstructionKind::LoadLocal(slot) => local_slot_valid(*slot),
                 CfgInstructionKind::ClearArrayIteration(_) => true,
                 CfgInstructionKind::StoreLocal { slot, value }
-                | CfgInstructionKind::ArrayAppend { slot, value } => {
+                | CfgInstructionKind::ArrayAppend { slot, value }
+                | CfgInstructionKind::StructSet { slot, value, .. } => {
                     local_slot_valid(*slot) && value_valid(*value)
                 }
                 CfgInstructionKind::StoreGlobal { value, .. } => value_valid(*value),
                 CfgInstructionKind::ArraySet { slot, index, value } => {
                     local_slot_valid(*slot) && value_valid(*index) && value_valid(*value)
                 }
+                CfgInstructionKind::ArrayReplace {
+                    receiver,
+                    index,
+                    value,
+                } => value_valid(*receiver) && value_valid(*index) && value_valid(*value),
+                CfgInstructionKind::StructReplace {
+                    receiver,
+                    field_type,
+                    value,
+                    ..
+                } => {
+                    value_valid(*receiver)
+                        && value_valid(*value)
+                        && TypeStore::portable_id_valid(*field_type, type_arena, type_count)
+                }
                 CfgInstructionKind::Unary { operand, .. }
-                | CfgInstructionKind::OptionalUnwrap(operand) => value_valid(*operand),
+                | CfgInstructionKind::OptionalIntWrap(operand)
+                | CfgInstructionKind::OptionalUnwrap(operand)
+                | CfgInstructionKind::CallableNarrow(operand) => value_valid(*operand),
                 CfgInstructionKind::ArrayLength(operand) => value_valid(*operand),
                 CfgInstructionKind::Binary { operator, .. } if operator == "??" => false,
                 CfgInstructionKind::Binary { left, right, .. } => {
@@ -606,16 +649,20 @@ fn validate_function(
             } => value_valid(*condition) && target_valid(*if_true) && target_valid(*if_false),
             CfgTerminator::Return(Some(value)) => value_valid(*value),
             CfgTerminator::Return(None) => true,
+            CfgTerminator::Cancelled => true,
+            CfgTerminator::Failure(value) => value_valid(*value),
             CfgTerminator::Suspend {
                 task,
                 task_type,
                 result_type,
                 resume,
+                cancel,
             } => {
                 value_valid(*task)
                     && TypeStore::portable_id_valid(*task_type, type_arena, type_count)
                     && TypeStore::portable_id_valid(*result_type, type_arena, type_count)
                     && target_valid(*resume)
+                    && target_valid(*cancel)
             }
             CfgTerminator::ForEachArray {
                 slot,
@@ -665,7 +712,7 @@ mod tests {
     use crate::module_graph::{CompilationSession, ModuleId};
     use crate::resolver::PackageResolver;
     use crate::source_parser::VjSourceParser;
-    use crate::types::{BuiltinType, TypeKind};
+    use crate::types::{BuiltinType, ExternalFunctionSignature, ExternalType, TypeKind};
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -804,6 +851,63 @@ mod tests {
             )
             .unwrap();
         assert_eq!(result, RuntimeValue::Integer(42));
+    }
+
+    #[test]
+    fn typed_cfg_artifact_preserves_async_cancellation_edges() {
+        crate::isolate_test!(
+            typed_cfg_artifact_preserves_async_cancellation_edges,
+            __isolated_body_typed_cfg_artifact_preserves_async_cancellation_edges
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_typed_cfg_artifact_preserves_async_cancellation_edges() {
+        let package = TempPackage::new("async func main() -> int { return await fetch(); }");
+        let resolver = package.resolver();
+        let prelude = crate::semantic::PreludeSymbols::from_functions([(
+            "fetch",
+            ExternalFunctionSignature {
+                parameters: Vec::new(),
+                result: ExternalType::Task(Box::new(ExternalType::Builtin(BuiltinType::Int))),
+            },
+        )])
+        .unwrap();
+        let session =
+            CompilationSession::load(package.entry(), &VjSourceParser, &resolver).unwrap();
+        let identity =
+            CompilationInputManifest::from_graph_with_prelude(session.graph(), &resolver, &prelude)
+                .unwrap();
+        let checked = crate::checked_program::CheckedProgram::check(&session, &prelude).unwrap();
+        let entry_module = session.graph().entry();
+        let entry = checked.module_analysis().module_symbols[entry_module.index()]
+            .declaration("main")
+            .unwrap();
+        let cfg = checked.lower_typed_cfg().unwrap();
+        let artifact = cfg.to_portable_artifact(identity, entry).unwrap();
+        let bytes = artifact.encode().unwrap();
+        let decoded =
+            PortableCfgArtifact::decode_validated(&bytes, &package.entry(), &resolver, &prelude)
+                .unwrap();
+        let restored = decoded.restore().unwrap();
+        let restored_program = restored.program();
+        let function = restored_program.modules[entry_module.index()]
+            .functions
+            .iter()
+            .find(|function| function.declaration == Some(entry))
+            .unwrap();
+        let suspension = function
+            .blocks
+            .iter()
+            .find_map(|block| match &block.terminator {
+                CfgTerminator::Suspend { cancel, .. } => Some(*cancel),
+                _ => None,
+            })
+            .unwrap();
+        assert!(matches!(
+            &function.blocks[suspension.0].terminator,
+            CfgTerminator::Cancelled
+        ));
     }
 
     #[test]

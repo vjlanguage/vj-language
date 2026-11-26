@@ -106,6 +106,17 @@ impl CancellationScope {
             }),
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn isolated_test_root() -> Self {
+        Self {
+            arena: 0,
+            state: Arc::new(CancellationState {
+                cancelled: Arc::new(AtomicBool::new(false)),
+                parent: None,
+            }),
+        }
+    }
 }
 
 impl WeakCancellationScope {
@@ -204,6 +215,7 @@ pub enum RuntimeErrorKind {
     MissingValue,
     InvalidLiteral,
     InvalidControlFlow,
+    LanguageThrow,
     InvalidEnumValue,
     InvalidOperand,
     InvalidIndex,
@@ -222,6 +234,7 @@ pub enum RuntimeErrorKind {
     ClosureNotExternallyRooted,
     ClosureRootCountOverflow,
     ArgumentTypeMismatch,
+    InvalidCallableCast,
     TaskArenaIdExhausted,
     ForeignCancellationScope,
     Cancelled,
@@ -660,6 +673,10 @@ pub(crate) struct ExecutionState<'program> {
     closures: HashMap<ClosureCodeId, &'program TypedCfgFunction>,
     heap: ManagedHeap<RuntimeHeapObject>,
     next_heap_collection_at: usize,
+    #[cfg(test)]
+    runtime_heap_collections: usize,
+    #[cfg(test)]
+    runtime_heap_objects_reclaimed: usize,
     globals: HashMap<DeclarationId, RuntimeValue>,
     external_closure_roots: HashMap<HeapId, usize>,
     callbacks: HashMap<HostCallbackHandle, RuntimeValue>,
@@ -744,6 +761,10 @@ impl<'program> ExecutionState<'program> {
             closures,
             heap: ManagedHeap::new().map_err(heap_error)?,
             next_heap_collection_at: 1024,
+            #[cfg(test)]
+            runtime_heap_collections: 0,
+            #[cfg(test)]
+            runtime_heap_objects_reclaimed: 0,
             globals: HashMap::new(),
             external_closure_roots: HashMap::new(),
             callbacks: HashMap::new(),
@@ -922,7 +943,7 @@ impl<'program> ExecutionState<'program> {
         &self,
         declaration: &DeclarationId,
     ) -> Option<crate::native_baseline::NativeTaskEntry> {
-        self.native_task_entries.get(declaration).copied()
+        self.native_task_entries.get(declaration).cloned()
     }
 
     #[cfg(any(feature = "solution-native-baseline",))]
@@ -1024,10 +1045,11 @@ impl<'program> ExecutionState<'program> {
     pub(crate) fn create_native_struct(
         &mut self,
         declaration: DeclarationId,
+        type_arguments: Vec<TypeId>,
         fields: Vec<(String, RuntimeValue)>,
     ) -> Result<crate::native_abi::VjValue, RuntimeError> {
         self.native_values
-            .insert_nominal_struct(declaration, fields)
+            .insert_nominal_struct(declaration, type_arguments, fields)
             .map_err(|error| {
                 RuntimeError::global(match error {
                     crate::native_values::NativeValueError::CapacityExceeded => {
@@ -1081,6 +1103,54 @@ impl<'program> ExecutionState<'program> {
                     _ => RuntimeErrorKind::InvalidHeapHandle,
                 })
             })
+    }
+
+    pub(crate) fn load_global_value(
+        &self,
+        program: &TypedCfgProgram<'_>,
+        declaration: DeclarationId,
+        expected_type: TypeId,
+    ) -> Result<RuntimeValue, RuntimeError> {
+        let global = program
+            .modules
+            .iter()
+            .flat_map(|module| &module.globals)
+            .find(|global| global.declaration == declaration)
+            .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::MissingGlobal))?;
+        if global.ty != expected_type {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidControlFlow));
+        }
+        let value = self
+            .globals
+            .get(&declaration)
+            .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::MissingGlobal))?;
+        if !runtime_value_matches_type(program.types(), &self.tasks, value, global.ty) {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidControlFlow));
+        }
+        Ok(value.clone())
+    }
+
+    pub(crate) fn store_global_value(
+        &mut self,
+        program: &TypedCfgProgram<'_>,
+        declaration: DeclarationId,
+        value: RuntimeValue,
+        expected_type: TypeId,
+    ) -> Result<(), RuntimeError> {
+        let global = program
+            .modules
+            .iter()
+            .flat_map(|module| &module.globals)
+            .find(|global| global.declaration == declaration)
+            .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::MissingGlobal))?;
+        if !global.mutable
+            || global.ty != expected_type
+            || !runtime_value_matches_type(program.types(), &self.tasks, &value, global.ty)
+        {
+            return Err(RuntimeError::global(RuntimeErrorKind::InvalidControlFlow));
+        }
+        self.globals.insert(declaration, value);
+        Ok(())
     }
 
     #[cfg(feature = "solution-native-baseline")]
@@ -1273,6 +1343,7 @@ impl<'program> ExecutionState<'program> {
         &self,
         handle: crate::native_abi::VjValue,
         expected_declaration: DeclarationId,
+        expected_type_arguments: &[TypeId],
         name: &str,
     ) -> Result<RuntimeValue, RuntimeError> {
         let value = self.decode_native_heap_value(handle)?;
@@ -1292,7 +1363,8 @@ impl<'program> ExecutionState<'program> {
         else {
             return Err(RuntimeError::global(RuntimeErrorKind::InvalidStructValue));
         };
-        if declaration != expected_declaration || !type_arguments.is_empty() {
+        if declaration != expected_declaration || type_arguments.as_ref() != expected_type_arguments
+        {
             return Err(RuntimeError::global(RuntimeErrorKind::InvalidStructValue));
         }
         match fields.iter().find(|(field_name, _)| field_name == name) {
@@ -1313,6 +1385,32 @@ impl<'program> ExecutionState<'program> {
             Some(_) => Err(RuntimeError::global(RuntimeErrorKind::InvalidStructValue)),
             None => Err(RuntimeError::global(RuntimeErrorKind::MissingStructField)),
         }
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn set_native_struct_field(
+        &mut self,
+        handle: crate::native_abi::VjValue,
+        declaration: DeclarationId,
+        type_arguments: &[TypeId],
+        name: &str,
+        value: RuntimeValue,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        let handle = self.normalize_native_heap_handle(handle)?;
+        self.native_values
+            .set_nominal_struct_field(handle, declaration, type_arguments, name, value)
+            .map_err(|error| {
+                RuntimeError::global(match error {
+                    crate::native_values::NativeValueError::CapacityExceeded
+                    | crate::native_values::NativeValueError::SlotIdExhausted => {
+                        RuntimeErrorKind::HeapHandleExhausted
+                    }
+                    crate::native_values::NativeValueError::InvalidValue => {
+                        RuntimeErrorKind::InvalidStructValue
+                    }
+                    _ => RuntimeErrorKind::InvalidHeapHandle,
+                })
+            })
     }
 
     #[cfg(feature = "solution-native-baseline")]
@@ -1472,6 +1570,32 @@ impl<'program> ExecutionState<'program> {
     }
 
     #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn set_native_array_element(
+        &mut self,
+        array: crate::native_abi::VjValue,
+        index: i64,
+        value: RuntimeValue,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        let array = self.normalize_native_heap_handle(array)?;
+        self.native_values
+            .set_array_element(array, index, value)
+            .map_err(|error| {
+                RuntimeError::global(match error {
+                    crate::native_values::NativeValueError::CapacityExceeded => {
+                        RuntimeErrorKind::HeapHandleExhausted
+                    }
+                    crate::native_values::NativeValueError::InvalidIndex => {
+                        RuntimeErrorKind::InvalidIndex
+                    }
+                    crate::native_values::NativeValueError::InvalidValue => {
+                        RuntimeErrorKind::InvalidOperand
+                    }
+                    _ => RuntimeErrorKind::InvalidHeapHandle,
+                })
+            })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
     pub(crate) fn native_int_array_index(
         &self,
         handle: crate::native_abi::VjValue,
@@ -1485,31 +1609,6 @@ impl<'program> ExecutionState<'program> {
             .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidIndex))?;
         match values.get(index) {
             Some(RuntimeValue::Integer(value)) => Ok(*value),
-            Some(_) => Err(RuntimeError::global(RuntimeErrorKind::InvalidOperand)),
-            None => Err(RuntimeError::global(RuntimeErrorKind::InvalidIndex)),
-        }
-    }
-
-    #[cfg(feature = "solution-native-baseline")]
-    pub(crate) fn native_function_array_index(
-        &self,
-        handle: crate::native_abi::VjValue,
-        index: i64,
-    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
-        let array = self.decode_native_heap_value(handle)?;
-        let RuntimeValue::Array(values) = array else {
-            return Err(RuntimeError::global(RuntimeErrorKind::InvalidOperand));
-        };
-        let index = usize::try_from(index)
-            .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidIndex))?;
-        match values.get(index) {
-            Some(RuntimeValue::Function(declaration)) => {
-                let module = u32::try_from(declaration.module.index())
-                    .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidOperand))?;
-                let item = u32::try_from(declaration.item_index)
-                    .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidOperand))?;
-                Ok(crate::native_abi::VjValue::function_id(module, item))
-            }
             Some(_) => Err(RuntimeError::global(RuntimeErrorKind::InvalidOperand)),
             None => Err(RuntimeError::global(RuntimeErrorKind::InvalidIndex)),
         }
@@ -1585,7 +1684,7 @@ impl<'program> ExecutionState<'program> {
             return Err(RuntimeError::global(RuntimeErrorKind::InvalidStructValue));
         }
         self.native_values
-            .insert_nominal_struct(declaration, fields.to_vec())
+            .insert_nominal_struct(declaration, Vec::new(), fields.to_vec())
             .map_err(|error| {
                 RuntimeError::global(match error {
                     crate::native_values::NativeValueError::CapacityExceeded => {
@@ -1621,11 +1720,18 @@ impl<'program> ExecutionState<'program> {
         &mut self,
         tasks: impl IntoIterator<Item = TaskId>,
     ) -> Result<usize, RuntimeError> {
+        let value_arena_id = self.native_value_arena_id();
         let mut roots = self
             .active_native_roots
             .iter()
             .flat_map(|frame| frame.iter().copied())
-            .filter(|root| root.tag == crate::native_abi::VJ_VALUE_HEAP_HANDLE)
+            .filter_map(|root| {
+                if root.tag == crate::native_abi::VJ_VALUE_HEAP_HANDLE {
+                    Some(root)
+                } else {
+                    root.as_native_closure_handle(value_arena_id)
+                }
+            })
             .collect::<Vec<_>>();
         for task in tasks {
             let Some(record) = self.tasks.get(task) else {
@@ -1635,11 +1741,7 @@ impl<'program> ExecutionState<'program> {
                 if !activation.is_root_safe() {
                     return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
                 }
-                roots.extend(
-                    activation
-                        .runtime_value_handles()
-                        .filter(|root| root.tag == crate::native_abi::VJ_VALUE_HEAP_HANDLE),
-                );
+                roots.extend(activation.runtime_value_handles(value_arena_id));
             }
         }
         self.native_values
@@ -2004,6 +2106,8 @@ struct ExecutionFrame {
     predecessor: Option<CfgBlockId>,
     resume_value: Option<Result<RuntimeValue, RuntimeError>>,
     next_instruction: usize,
+    cancellation_target: Option<CfgBlockId>,
+    cancellation_unwinding: bool,
 }
 
 #[derive(Default)]
@@ -2021,6 +2125,8 @@ impl ExecutionFrame {
         self.predecessor = None;
         self.resume_value = None;
         self.next_instruction = 0;
+        self.cancellation_target = None;
+        self.cancellation_unwinding = false;
     }
 
     fn clear_for_reuse(&mut self) {
@@ -2031,6 +2137,8 @@ impl ExecutionFrame {
         self.predecessor = None;
         self.resume_value = None;
         self.next_instruction = 0;
+        self.cancellation_target = None;
+        self.cancellation_unwinding = false;
     }
 
     fn retained_slot_capacity(&self) -> usize {
@@ -2546,7 +2654,244 @@ enum InitializationState {
     Failed(RuntimeError),
 }
 
+impl<'program> ExecutionState<'program> {
+    fn collect_unreachable_runtime_at_safepoint(
+        &mut self,
+        current_frame: Option<&ExecutionFrame>,
+    ) -> Result<(usize, usize), RuntimeError> {
+        let (marked_tasks, marked_heap) = self.mark_runtime_graph(current_frame)?;
+        #[cfg(feature = "solution-native-baseline")]
+        self.sweep_native_values(&marked_tasks)?;
+        let reclaimed_heap = self
+            .heap
+            .collect(marked_heap, |_, _| {})
+            .map_err(heap_error)?;
+        let unreachable = self
+            .tasks
+            .ids()
+            .filter(|id| {
+                !marked_tasks.contains(id)
+                    && self.tasks.get(*id).is_some_and(|task| {
+                        matches!(
+                            task.state,
+                            RuntimeTaskState::Fulfilled(_) | RuntimeTaskState::Failed(_)
+                        )
+                    })
+            })
+            .collect::<Vec<_>>();
+        let reclaimed_tasks = unreachable
+            .into_iter()
+            .filter(|id| self.tasks.release(*id))
+            .count();
+        self.tasks.reset_collection_budget();
+        #[cfg(test)]
+        {
+            self.runtime_heap_collections = self.runtime_heap_collections.saturating_add(1);
+            self.runtime_heap_objects_reclaimed = self
+                .runtime_heap_objects_reclaimed
+                .saturating_add(reclaimed_heap);
+        }
+        Ok((reclaimed_tasks, reclaimed_heap))
+    }
+
+    fn maybe_collect_runtime_at_safepoint(
+        &mut self,
+        current_frame: Option<&ExecutionFrame>,
+        pending_heap_allocations: usize,
+    ) -> Result<bool, RuntimeError> {
+        let heap_collection_due = self
+            .heap
+            .live_len()
+            .saturating_add(pending_heap_allocations)
+            >= self.next_heap_collection_at;
+        if !heap_collection_due && !self.tasks.collection_due() {
+            return Ok(false);
+        }
+        self.collect_unreachable_runtime_at_safepoint(current_frame)?;
+        let live = self.heap.live_len();
+        self.next_heap_collection_at = live.saturating_mul(2).max(live.saturating_add(1024));
+        Ok(true)
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn maybe_collect_runtime_at_native_safepoint(
+        &mut self,
+        pending_heap_allocations: usize,
+    ) -> Result<bool, RuntimeError> {
+        self.maybe_collect_runtime_at_safepoint(None, pending_heap_allocations)
+    }
+
+    fn mark_runtime_graph(
+        &self,
+        current_frame: Option<&ExecutionFrame>,
+    ) -> Result<(HashSet<TaskId>, Vec<HeapId>), RuntimeError> {
+        let mut marked_tasks = HashSet::new();
+        let mut marked_heap = HashSet::new();
+        let mut pending_tasks = Vec::new();
+        let mut pending_heap = Vec::new();
+        self.visit_runtime_roots(current_frame, &mut |root| match root {
+            RuntimeRoot::Value(value) => {
+                collect_runtime_references(value, &mut pending_tasks, &mut pending_heap)
+            }
+            RuntimeRoot::Task(task) => pending_tasks.push(task),
+            RuntimeRoot::Heap(handle) => pending_heap.push(handle),
+        })?;
+
+        while !pending_tasks.is_empty() || !pending_heap.is_empty() {
+            while let Some(task) = pending_tasks.pop() {
+                if !marked_tasks.insert(task) {
+                    continue;
+                }
+                self.visit_task_roots(task, &mut |root| match root {
+                    RuntimeRoot::Value(value) => {
+                        collect_runtime_references(value, &mut pending_tasks, &mut pending_heap)
+                    }
+                    RuntimeRoot::Task(task) => pending_tasks.push(task),
+                    RuntimeRoot::Heap(handle) => pending_heap.push(handle),
+                })?;
+            }
+            while let Some(handle) = pending_heap.pop() {
+                if !marked_heap.insert(handle) {
+                    continue;
+                }
+                let object = self.heap.get(handle).map_err(heap_error)?;
+                match object {
+                    RuntimeHeapObject::Cell(value) => {
+                        collect_runtime_references(value, &mut pending_tasks, &mut pending_heap)
+                    }
+                    RuntimeHeapObject::Closure { captures, .. } => {
+                        for capture in captures {
+                            collect_runtime_references(
+                                capture,
+                                &mut pending_tasks,
+                                &mut pending_heap,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Ok((marked_tasks, marked_heap.into_iter().collect()))
+    }
+
+    fn visit_runtime_roots(
+        &self,
+        current_frame: Option<&ExecutionFrame>,
+        visitor: &mut impl FnMut(RuntimeRoot<'_>),
+    ) -> Result<(), RuntimeError> {
+        for value in self.globals.values() {
+            visitor(RuntimeRoot::Value(value));
+        }
+        for handle in self.external_closure_roots.keys().copied() {
+            visitor(RuntimeRoot::Heap(handle));
+        }
+        if let Some(frame) = current_frame {
+            visit_frame_roots(frame, visitor);
+        }
+        for caller in &self.active_callers {
+            visit_frame_roots(&caller.frame, visitor);
+        }
+        for task in self.tasks.external_roots.keys().copied() {
+            visitor(RuntimeRoot::Task(task));
+        }
+        for task in &self.ready {
+            visitor(RuntimeRoot::Task(*task));
+        }
+        for task in self.tasks.ids() {
+            if self.tasks.get(task).is_some_and(|record| {
+                matches!(
+                    record.state,
+                    RuntimeTaskState::Pending
+                        | RuntimeTaskState::Runnable
+                        | RuntimeTaskState::Running
+                        | RuntimeTaskState::Waiting
+                )
+            }) {
+                visitor(RuntimeRoot::Task(task));
+            }
+        }
+        #[cfg(feature = "solution-native-baseline")]
+        for roots in &self.active_native_roots {
+            for handle in roots {
+                match handle.tag {
+                    crate::native_abi::VJ_VALUE_HEAP_HANDLE
+                        if handle.is_nullable_heap_handle_sentinel() => {}
+                    crate::native_abi::VJ_VALUE_HEAP_HANDLE => {
+                        let handle = self.normalize_native_heap_handle(*handle)?;
+                        let value = self.native_values.get(handle).map_err(|_| {
+                            RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle)
+                        })?;
+                        visitor(RuntimeRoot::Value(value));
+                    }
+                    crate::native_abi::VJ_VALUE_TASK_HANDLE => {
+                        visitor(RuntimeRoot::Task(self.decode_native_task(*handle)?));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn visit_task_roots(
+        &self,
+        task: TaskId,
+        visitor: &mut impl FnMut(RuntimeRoot<'_>),
+    ) -> Result<(), RuntimeError> {
+        let Some(record) = self.tasks.get(task) else {
+            return Ok(());
+        };
+        for waiter in &record.waiters {
+            visitor(RuntimeRoot::Task(*waiter));
+        }
+        if let Some(dependency) = record.waiting_on {
+            visitor(RuntimeRoot::Task(dependency));
+        }
+        if let Some(continuation) = &record.continuation {
+            match continuation {
+                TaskContinuation::Interpreted(frame) => visit_frame_roots(frame, visitor),
+                #[cfg(feature = "solution-native-baseline")]
+                TaskContinuation::Native { activation, .. } => {
+                    if !activation.is_root_safe() {
+                        return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
+                    }
+                    for handle in activation.runtime_value_handles(self.native_value_arena_id()) {
+                        let handle = self.normalize_native_heap_handle(handle)?;
+                        let value = self.native_values.get(handle).map_err(|_| {
+                            RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle)
+                        })?;
+                        visitor(RuntimeRoot::Value(value));
+                    }
+                    for mut handle in activation.runtime_task_handles() {
+                        if handle.auxiliary == 0 {
+                            handle.auxiliary = self.tasks.id;
+                        }
+                        visitor(RuntimeRoot::Task(self.decode_native_task(handle)?));
+                    }
+                }
+            }
+        }
+        if let RuntimeTaskState::Fulfilled(value) = &record.state {
+            visitor(RuntimeRoot::Value(value));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn runtime_heap_gc_stats(&self) -> (usize, usize) {
+        (
+            self.runtime_heap_collections,
+            self.runtime_heap_objects_reclaimed,
+        )
+    }
+}
+
 impl<'program, 'host> Interpreter<'program, 'host> {
+    #[cfg(test)]
+    pub(crate) fn runtime_heap_gc_stats(&self) -> (usize, usize) {
+        self.state.runtime_heap_gc_stats()
+    }
+
     #[cfg(feature = "solution-native-baseline")]
     pub(crate) fn set_native_task_entries(
         &mut self,
@@ -2770,6 +3115,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         entry: DeclarationId,
         complete_async_entry: bool,
     ) -> Result<RuntimeValue, RuntimeError> {
+        self.initialize_modules()?;
         let root_scope = self.create_cancellation_scope();
         let previous = self
             .state
@@ -3256,6 +3602,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 let mut activation = crate::native_baseline::NativeActivation::for_native_task(
                     entry.continuation_slot_count,
                     native_arguments,
+                    entry.cancellation_resume_states.clone(),
                 );
                 if function.asynchronous {
                     self.state
@@ -3338,58 +3685,24 @@ impl<'program, 'host> Interpreter<'program, 'host> {
     /// Pending and runnable tasks remain roots because they may still settle
     /// or execute; stale handles are rejected by their generation number.
     pub fn collect_unreachable_tasks(&mut self) -> Result<usize, RuntimeError> {
-        self.collect_unreachable_tasks_with_current_frame(None)
+        self.state
+            .collect_unreachable_runtime_at_safepoint(None)
+            .map(|(reclaimed_tasks, _)| reclaimed_tasks)
     }
 
-    /// Reclaim terminal tasks while treating the executing frame as a root.
-    /// The dispatcher supplies its current frame when collection is triggered
-    /// at an execution safepoint.
     fn collect_unreachable_tasks_with_current_frame(
         &mut self,
         current_frame: Option<&ExecutionFrame>,
     ) -> Result<usize, RuntimeError> {
-        self.collect_unreachable_runtime_with_current_frame(current_frame)
+        self.state
+            .collect_unreachable_runtime_at_safepoint(current_frame)
             .map(|(reclaimed_tasks, _)| reclaimed_tasks)
     }
 
     /// Collect both runtime heap objects and terminal tasks using one graph
     /// traversal, so heap-held tasks and task-held closures remain reachable.
     pub fn collect_unreachable_runtime(&mut self) -> Result<(usize, usize), RuntimeError> {
-        self.collect_unreachable_runtime_with_current_frame(None)
-    }
-
-    fn collect_unreachable_runtime_with_current_frame(
-        &mut self,
-        current_frame: Option<&ExecutionFrame>,
-    ) -> Result<(usize, usize), RuntimeError> {
-        let (marked_tasks, marked_heap) = self.mark_runtime_graph(current_frame)?;
-        #[cfg(feature = "solution-native-baseline")]
-        self.state.sweep_native_values(&marked_tasks)?;
-        let reclaimed_heap = self
-            .state
-            .heap
-            .collect(marked_heap, |_, _| {})
-            .map_err(heap_error)?;
-        let unreachable = self
-            .state
-            .tasks
-            .ids()
-            .filter(|id| {
-                !marked_tasks.contains(id)
-                    && self.state.tasks.get(*id).is_some_and(|task| {
-                        matches!(
-                            task.state,
-                            RuntimeTaskState::Fulfilled(_) | RuntimeTaskState::Failed(_)
-                        )
-                    })
-            })
-            .collect::<Vec<_>>();
-        let reclaimed_tasks = unreachable
-            .into_iter()
-            .filter(|id| self.state.tasks.release(*id))
-            .count();
-        self.state.tasks.reset_collection_budget();
-        Ok((reclaimed_tasks, reclaimed_heap))
+        self.state.collect_unreachable_runtime_at_safepoint(None)
     }
 
     fn maybe_collect_runtime_at_safepoint(
@@ -3397,72 +3710,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         current_frame: Option<&ExecutionFrame>,
         pending_heap_allocations: usize,
     ) -> Result<bool, RuntimeError> {
-        let heap_collection_due = self
-            .state
-            .heap
-            .live_len()
-            .saturating_add(pending_heap_allocations)
-            >= self.state.next_heap_collection_at;
-        if !heap_collection_due && !self.state.tasks.collection_due() {
-            return Ok(false);
-        }
-        self.collect_unreachable_runtime_with_current_frame(current_frame)?;
-        let live = self.state.heap.live_len();
-        self.state.next_heap_collection_at = live.saturating_mul(2).max(live.saturating_add(1024));
-        Ok(true)
-    }
-
-    fn mark_runtime_graph(
-        &self,
-        current_frame: Option<&ExecutionFrame>,
-    ) -> Result<(HashSet<TaskId>, Vec<HeapId>), RuntimeError> {
-        let mut marked_tasks = HashSet::new();
-        let mut marked_heap = HashSet::new();
-        let mut pending_tasks = Vec::new();
-        let mut pending_heap = Vec::new();
-        self.visit_runtime_roots(current_frame, &mut |root| match root {
-            RuntimeRoot::Value(value) => {
-                collect_runtime_references(value, &mut pending_tasks, &mut pending_heap)
-            }
-            RuntimeRoot::Task(task) => pending_tasks.push(task),
-            RuntimeRoot::Heap(handle) => pending_heap.push(handle),
-        })?;
-
-        while !pending_tasks.is_empty() || !pending_heap.is_empty() {
-            while let Some(task) = pending_tasks.pop() {
-                if !marked_tasks.insert(task) {
-                    continue;
-                }
-                self.visit_task_roots(task, &mut |root| match root {
-                    RuntimeRoot::Value(value) => {
-                        collect_runtime_references(value, &mut pending_tasks, &mut pending_heap)
-                    }
-                    RuntimeRoot::Task(task) => pending_tasks.push(task),
-                    RuntimeRoot::Heap(handle) => pending_heap.push(handle),
-                })?;
-            }
-            while let Some(handle) = pending_heap.pop() {
-                if !marked_heap.insert(handle) {
-                    continue;
-                }
-                let object = self.state.heap.get(handle).map_err(heap_error)?;
-                match object {
-                    RuntimeHeapObject::Cell(value) => {
-                        collect_runtime_references(value, &mut pending_tasks, &mut pending_heap)
-                    }
-                    RuntimeHeapObject::Closure { captures, .. } => {
-                        for capture in captures {
-                            collect_runtime_references(
-                                capture,
-                                &mut pending_tasks,
-                                &mut pending_heap,
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        Ok((marked_tasks, marked_heap.into_iter().collect()))
+        self.state
+            .maybe_collect_runtime_at_safepoint(current_frame, pending_heap_allocations)
     }
 
     fn closure_target(
@@ -3685,6 +3934,72 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         Ok(result)
     }
 
+    fn set_struct_field_binding(
+        &mut self,
+        function: &TypedCfgFunction,
+        locals: &mut DenseLocalSlots,
+        slot: LocalSlotId,
+        name: &str,
+        value: RuntimeValue,
+        field_type: TypeId,
+        span: Span,
+    ) -> Result<RuntimeValue, RuntimeError> {
+        let fail = |kind| RuntimeError::at(function.module, span, kind);
+        let local = function
+            .locals
+            .iter()
+            .find(|local| local.slot == slot)
+            .ok_or_else(|| fail(RuntimeErrorKind::MissingLocal))?;
+        if !matches!(
+            self.program.types().get(local.ty),
+            Ok(TypeKind::Nominal { .. })
+        ) || !runtime_value_matches_type(
+            self.program.types(),
+            &self.state.tasks,
+            &value,
+            field_type,
+        ) {
+            return Err(fail(RuntimeErrorKind::InvalidStructValue));
+        }
+        let result = value.clone();
+        let target = locals
+            .get_mut(slot)
+            .ok_or_else(|| fail(RuntimeErrorKind::MissingLocal))?;
+        let set_field =
+            |target: &mut RuntimeValue, value: RuntimeValue| -> Result<(), RuntimeErrorKind> {
+                let (declaration, type_arguments, mut fields) = match target {
+                    RuntimeValue::Struct {
+                        declaration,
+                        type_arguments,
+                        fields,
+                    } => (*declaration, Arc::clone(type_arguments), fields.to_vec()),
+                    _ => return Err(RuntimeErrorKind::InvalidStructValue),
+                };
+                let Some((_, field)) = fields.iter_mut().find(|(field, _)| field == name) else {
+                    return Err(RuntimeErrorKind::MissingStructField);
+                };
+                *field = value;
+                *target = RuntimeValue::Struct {
+                    declaration,
+                    type_arguments,
+                    fields: Arc::from(fields),
+                };
+                Ok(())
+            };
+        match target {
+            RuntimeValue::Cell(handle) => {
+                let RuntimeHeapObject::Cell(cell) =
+                    self.state.heap.get_mut(*handle).map_err(heap_error)?
+                else {
+                    return Err(fail(RuntimeErrorKind::InvalidHeapHandle));
+                };
+                set_field(cell, value).map_err(fail)?;
+            }
+            _ => set_field(target, value).map_err(fail)?,
+        }
+        Ok(result)
+    }
+
     fn load_local(
         &self,
         locals: &DenseLocalSlots,
@@ -3751,56 +4066,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         current_frame: Option<&ExecutionFrame>,
         visitor: &mut impl FnMut(RuntimeRoot<'_>),
     ) -> Result<(), RuntimeError> {
-        for value in self.state.globals.values() {
-            visitor(RuntimeRoot::Value(value));
-        }
-        for handle in self.state.external_closure_roots.keys().copied() {
-            visitor(RuntimeRoot::Heap(handle));
-        }
-        if let Some(frame) = current_frame {
-            visit_frame_roots(frame, visitor);
-        }
-        for caller in &self.state.active_callers {
-            visit_frame_roots(&caller.frame, visitor);
-        }
-        for task in self.state.tasks.external_roots.keys().copied() {
-            visitor(RuntimeRoot::Task(task));
-        }
-        for task in &self.state.ready {
-            visitor(RuntimeRoot::Task(*task));
-        }
-        for task in self.state.tasks.ids() {
-            if self.state.tasks.get(task).is_some_and(|record| {
-                matches!(
-                    record.state,
-                    RuntimeTaskState::Pending
-                        | RuntimeTaskState::Runnable
-                        | RuntimeTaskState::Running
-                        | RuntimeTaskState::Waiting
-                )
-            }) {
-                visitor(RuntimeRoot::Task(task));
-            }
-        }
-        #[cfg(any(feature = "solution-native-baseline",))]
-        for roots in &self.state.active_native_roots {
-            for handle in roots {
-                match handle.tag {
-                    crate::native_abi::VJ_VALUE_HEAP_HANDLE => {
-                        let handle = self.state.normalize_native_heap_handle(*handle)?;
-                        let value = self.state.native_values.get(handle).map_err(|_| {
-                            RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle)
-                        })?;
-                        visitor(RuntimeRoot::Value(value));
-                    }
-                    crate::native_abi::VJ_VALUE_TASK_HANDLE => {
-                        visitor(RuntimeRoot::Task(self.state.decode_native_task(*handle)?));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Ok(())
+        self.state.visit_runtime_roots(current_frame, visitor)
     }
 
     /// Enumerate the task graph edges and values owned by one reachable task.
@@ -3809,43 +4075,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         task: TaskId,
         visitor: &mut impl FnMut(RuntimeRoot<'_>),
     ) -> Result<(), RuntimeError> {
-        let Some(record) = self.state.tasks.get(task) else {
-            return Ok(());
-        };
-        for waiter in &record.waiters {
-            visitor(RuntimeRoot::Task(*waiter));
-        }
-        if let Some(dependency) = record.waiting_on {
-            visitor(RuntimeRoot::Task(dependency));
-        }
-        if let Some(continuation) = &record.continuation {
-            match continuation {
-                TaskContinuation::Interpreted(frame) => visit_frame_roots(frame, visitor),
-                #[cfg(feature = "solution-native-baseline")]
-                TaskContinuation::Native { activation, .. } => {
-                    if !activation.is_root_safe() {
-                        return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
-                    }
-                    for handle in activation.runtime_value_handles() {
-                        let handle = self.state.normalize_native_heap_handle(handle)?;
-                        let value = self.state.native_values.get(handle).map_err(|_| {
-                            RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle)
-                        })?;
-                        visitor(RuntimeRoot::Value(value));
-                    }
-                    for mut handle in activation.runtime_task_handles() {
-                        if handle.auxiliary == 0 {
-                            handle.auxiliary = self.state.tasks.id;
-                        }
-                        visitor(RuntimeRoot::Task(self.state.decode_native_task(handle)?));
-                    }
-                }
-            }
-        }
-        if let RuntimeTaskState::Fulfilled(value) = &record.state {
-            visitor(RuntimeRoot::Value(value));
-        }
-        Ok(())
+        self.state.visit_task_roots(task, visitor)
     }
 
     fn run_ready_tasks(&mut self) {
@@ -3869,12 +4099,10 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             .get(task)
             .and_then(|record| record.cancellation_scope.clone());
         let previous = std::mem::replace(&mut self.state.active_cancellation_scope, scope.clone());
-        if scope.as_ref().is_some_and(CancellationScope::is_cancelled) {
-            self.state
-                .settle_task(task, Err(RuntimeError::global(RuntimeErrorKind::Cancelled)));
-        } else {
-            self.advance_task_inner(task);
-        }
+        // A cancelled task still owns its parked continuation. Let the
+        // execution owner route that continuation through its checked cleanup
+        // edge before the task is settled as Cancelled.
+        self.advance_task_inner(task);
         self.state.active_cancellation_scope = previous;
     }
 
@@ -4096,6 +4324,11 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         entry: crate::native_abi::VjNativeStepFn,
     ) {
         loop {
+            if self.cancellation_is_requested() && !activation.route_cancellation() {
+                self.state
+                    .settle_task(task, Err(RuntimeError::global(RuntimeErrorKind::Cancelled)));
+                return;
+            }
             let Some(result_type) = self.state.tasks.get(task).map(|record| record.result_type)
             else {
                 return;
@@ -4165,7 +4398,9 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     };
                     match dependency_state {
                         RuntimeTaskState::Fulfilled(value) => {
-                            let native_roots = activation.runtime_value_handles().collect();
+                            let native_roots = activation
+                                .runtime_value_handles(self.state.native_value_arena_id())
+                                .collect();
                             self.state.begin_native_safepoint(native_roots);
                             let encoded = self.state.sweep_native_values_if_due().and_then(|()| {
                                 crate::native_baseline::encode_native_resume_value(
@@ -4229,6 +4464,24 @@ impl<'program, 'host> Interpreter<'program, 'host> {
 
     fn value_matches_type(&self, value: &RuntimeValue, expected: TypeId) -> bool {
         runtime_value_matches_type(self.program.types(), &self.state.tasks, value, expected)
+    }
+
+    fn callable_matches_type(
+        &self,
+        value: &RuntimeValue,
+        expected: TypeId,
+        module: ModuleId,
+        span: Span,
+    ) -> Result<bool, RuntimeError> {
+        let function = match value {
+            RuntimeValue::Function(declaration) => self.state.function(declaration),
+            RuntimeValue::Closure(handle) => Some(self.closure_target(*handle, module, span)?.0),
+            RuntimeValue::HostCallable(_) => None,
+            _ => return Ok(false),
+        };
+        Ok(function.is_some_and(|function| {
+            callable_signature_matches(self.program.types(), expected, function)
+        }))
     }
 
     fn cancellation_is_requested(&self) -> bool {
@@ -4834,12 +5087,22 @@ impl<'program, 'host> Interpreter<'program, 'host> {
     ) -> Result<FrameOutcome<'program>, RuntimeError> {
         let mut active_function = function;
         'dispatch: loop {
-            if frame.next_instruction == 0 && self.cancellation_is_requested() {
-                return Err(RuntimeError::at(
-                    active_function.module,
-                    UNKNOWN_SPAN,
-                    RuntimeErrorKind::Cancelled,
-                ));
+            if frame.next_instruction == 0 {
+                if self.cancellation_is_requested() && !frame.cancellation_unwinding {
+                    if let Some(target) = frame.cancellation_target.take() {
+                        frame.current = Some(target);
+                        frame.cancellation_unwinding = true;
+                        continue 'dispatch;
+                    }
+                    return Err(RuntimeError::at(
+                        active_function.module,
+                        UNKNOWN_SPAN,
+                        RuntimeErrorKind::Cancelled,
+                    ));
+                }
+                if !self.cancellation_is_requested() {
+                    frame.cancellation_target = None;
+                }
             }
             let current = frame.current.ok_or_else(|| {
                 RuntimeError::at(
@@ -5261,10 +5524,19 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     }
                     continue 'dispatch;
                 }
+                CfgTerminator::Failure(value) => {
+                    self.value(&frame.values, *value, active_function.module, UNKNOWN_SPAN)?;
+                    return Err(RuntimeError::at(
+                        active_function.module,
+                        UNKNOWN_SPAN,
+                        RuntimeErrorKind::LanguageThrow,
+                    ));
+                }
                 CfgTerminator::Suspend {
                     task,
                     result_type,
                     resume,
+                    cancel,
                     ..
                 } => {
                     let task =
@@ -5278,12 +5550,21 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     }
                     frame.predecessor = Some(current);
                     frame.current = Some(*resume);
+                    frame.cancellation_target = Some(*cancel);
                     return Ok(FrameOutcome::Suspended {
                         function: active_function,
                         task,
                         result_type: *result_type,
                         block: current,
                     });
+                }
+                CfgTerminator::Cancelled => {
+                    frame.cancellation_unwinding = false;
+                    return Err(RuntimeError::at(
+                        active_function.module,
+                        UNKNOWN_SPAN,
+                        RuntimeErrorKind::Cancelled,
+                    ));
                 }
                 CfgTerminator::Unreachable => {
                     return Err(RuntimeError::at(
@@ -5350,9 +5631,121 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     instruction.source,
                 )?)
             }
-            CfgInstructionKind::StoreGlobal { declaration, value } => {
+            CfgInstructionKind::StructSet { slot, name, value } => {
                 let value = self.value(values, *value, function.module, instruction.source)?;
-                self.state.globals.insert(*declaration, value);
+                let field_type = instruction.result.map(|result| result.ty).ok_or_else(|| {
+                    RuntimeError::at(
+                        function.module,
+                        instruction.source,
+                        RuntimeErrorKind::InvalidControlFlow,
+                    )
+                })?;
+                Some(self.set_struct_field_binding(
+                    function,
+                    locals,
+                    *slot,
+                    name,
+                    value,
+                    field_type,
+                    instruction.source,
+                )?)
+            }
+            CfgInstructionKind::ArrayReplace {
+                receiver,
+                index,
+                value,
+            } => {
+                let receiver =
+                    self.value(values, *receiver, function.module, instruction.source)?;
+                let index = self.value(values, *index, function.module, instruction.source)?;
+                let value = self.value(values, *value, function.module, instruction.source)?;
+                let Some(result) = instruction.result else {
+                    return Err(fail(RuntimeErrorKind::InvalidControlFlow));
+                };
+                let TypeKind::Array(element_type) = self
+                    .program
+                    .types()
+                    .get(result.ty)
+                    .map_err(|_| fail(RuntimeErrorKind::InvalidControlFlow))?
+                else {
+                    return Err(fail(RuntimeErrorKind::InvalidControlFlow));
+                };
+                let RuntimeValue::Integer(index) = index else {
+                    return Err(fail(RuntimeErrorKind::InvalidOperand));
+                };
+                let index =
+                    usize::try_from(index).map_err(|_| fail(RuntimeErrorKind::InvalidIndex))?;
+                if !runtime_value_matches_type(
+                    self.program.types(),
+                    &self.state.tasks,
+                    &value,
+                    *element_type,
+                ) {
+                    return Err(fail(RuntimeErrorKind::InvalidOperand));
+                }
+                let RuntimeValue::Array(mut values) = receiver else {
+                    return Err(fail(RuntimeErrorKind::InvalidOperand));
+                };
+                let Some(target) = Arc::make_mut(&mut values).get_mut(index) else {
+                    return Err(fail(RuntimeErrorKind::InvalidIndex));
+                };
+                *target = value;
+                Some(RuntimeValue::Array(values))
+            }
+            CfgInstructionKind::StructReplace {
+                receiver,
+                name,
+                field_type,
+                value,
+            } => {
+                let receiver =
+                    self.value(values, *receiver, function.module, instruction.source)?;
+                let value = self.value(values, *value, function.module, instruction.source)?;
+                let Some(result) = instruction.result else {
+                    return Err(fail(RuntimeErrorKind::InvalidControlFlow));
+                };
+                if !runtime_value_matches_type(
+                    self.program.types(),
+                    &self.state.tasks,
+                    &receiver,
+                    result.ty,
+                ) || !runtime_value_matches_type(
+                    self.program.types(),
+                    &self.state.tasks,
+                    &value,
+                    *field_type,
+                ) {
+                    return Err(fail(RuntimeErrorKind::InvalidStructValue));
+                }
+                let RuntimeValue::Struct {
+                    declaration,
+                    type_arguments,
+                    fields,
+                } = receiver
+                else {
+                    return Err(fail(RuntimeErrorKind::InvalidStructValue));
+                };
+                let mut fields = fields.to_vec();
+                let Some((_, target)) =
+                    fields.iter_mut().find(|(field_name, _)| field_name == name)
+                else {
+                    return Err(fail(RuntimeErrorKind::MissingStructField));
+                };
+                *target = value;
+                Some(RuntimeValue::Struct {
+                    declaration,
+                    type_arguments,
+                    fields: Arc::from(fields),
+                })
+            }
+            CfgInstructionKind::StoreGlobal { declaration, value } => {
+                let expected_type = self
+                    .program
+                    .global_type(declaration)
+                    .ok_or_else(|| fail(RuntimeErrorKind::InvalidControlFlow))?;
+                let value = self.value(values, *value, function.module, instruction.source)?;
+                self.state
+                    .store_global_value(self.program, *declaration, value, expected_type)?;
                 None
             }
             CfgInstructionKind::ClearArrayIteration(header) => {
@@ -5362,6 +5755,9 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             CfgInstructionKind::Unary { operator, operand } => {
                 let operand = self.value(values, *operand, function.module, instruction.source)?;
                 Some(unary(operator, operand).map_err(&fail)?)
+            }
+            CfgInstructionKind::OptionalIntWrap(operand) => {
+                Some(self.value(values, *operand, function.module, instruction.source)?)
             }
             CfgInstructionKind::OptionalUnwrap(operand) => {
                 match self.value(values, *operand, function.module, instruction.source)? {
@@ -5399,6 +5795,21 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     instruction.source,
                     instruction.result.map(|result| result.ty),
                 )?)
+            }
+            CfgInstructionKind::CallableNarrow(value) => {
+                let callable = self.value(values, *value, function.module, instruction.source)?;
+                let Some(result) = instruction.result else {
+                    return Err(fail(RuntimeErrorKind::InvalidControlFlow));
+                };
+                if !self.callable_matches_type(
+                    &callable,
+                    result.ty,
+                    function.module,
+                    instruction.source,
+                )? {
+                    return Err(fail(RuntimeErrorKind::InvalidCallableCast));
+                }
+                Some(callable)
             }
             CfgInstructionKind::MakeClosure { code, captures } => Some(self.make_closure(
                 *code,
@@ -5616,12 +6027,20 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             ResolvedValue::Module(ModuleBinding::Declaration(declaration)) => {
                 if self.state.function(&declaration).is_some() {
                     Ok(RuntimeValue::Function(declaration))
+                } else if let Some(constant) = self
+                    .program
+                    .modules
+                    .iter()
+                    .flat_map(|module| &module.constants)
+                    .find(|constant| constant.declaration == declaration)
+                {
+                    Ok(constant_value(&constant.value))
                 } else {
-                    self.state
-                        .globals
-                        .get(&declaration)
-                        .cloned()
-                        .ok_or_else(|| error(RuntimeErrorKind::MissingGlobal))
+                    let ty = self
+                        .program
+                        .global_type(&declaration)
+                        .ok_or_else(|| error(RuntimeErrorKind::MissingGlobal))?;
+                    self.state.load_global_value(self.program, declaration, ty)
                 }
             }
         }
@@ -5763,6 +6182,27 @@ fn take_or_clone_frame_value(
             .cloned()
             .ok_or_else(|| RuntimeError::at(module, span, RuntimeErrorKind::MissingValue))
     }
+}
+
+fn callable_signature_matches(
+    types: &TypeStore,
+    expected: TypeId,
+    function: &TypedCfgFunction,
+) -> bool {
+    let Ok(TypeKind::Function { parameters, result }) = types.get(expected) else {
+        return false;
+    };
+    let result_matches = if function.asynchronous {
+        matches!(types.get(*result), Ok(TypeKind::Task(inner)) if function.result == Some(*inner))
+    } else {
+        function.result == Some(*result)
+    };
+    parameters.len() == function.parameters.len()
+        && parameters
+            .iter()
+            .zip(&function.parameters)
+            .all(|(expected, actual)| *expected == actual.ty)
+        && result_matches
 }
 
 fn runtime_value_matches_type(
@@ -7596,6 +8036,45 @@ mod tests {
         assert_eq!(activation.awaited_task, VjValue::null());
         assert_eq!(activation.resume_outcome(), Ok(VjValue::integer(42)));
         interpreter.visit_task_roots(waiter, &mut |_| {}).unwrap();
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_nullable_heap_sentinel_is_ignored_by_runtime_root_visitor() {
+        crate::isolate_test!(
+            native_nullable_heap_sentinel_is_ignored_by_runtime_root_visitor,
+            __isolated_body_native_nullable_heap_sentinel_is_ignored_by_runtime_root_visitor
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_nullable_heap_sentinel_is_ignored_by_runtime_root_visitor() {
+        let tree = TempTree::new();
+        let session = tree.checked("func main() -> int { return 0; }\n");
+        let checked = CheckedProgram::check(&session, &PreludeSymbols::default()).unwrap();
+        let cfg = checked.lower_typed_cfg().unwrap();
+        let mut host = NoHostFunctions;
+        let mut interpreter = Interpreter::new(&cfg, &mut host).unwrap();
+        let nullable_sentinel = crate::native_abi::VjValue {
+            tag: crate::native_abi::VJ_VALUE_HEAP_HANDLE,
+            auxiliary: interpreter.state.native_value_arena_id(),
+            payload: 0,
+        };
+        interpreter
+            .state
+            .active_native_roots
+            .push(vec![nullable_sentinel]);
+
+        let mut visited_values = 0;
+        interpreter
+            .visit_runtime_roots(None, &mut |root| {
+                if matches!(root, RuntimeRoot::Value(_)) {
+                    visited_values += 1;
+                }
+            })
+            .unwrap();
+        assert_eq!(visited_values, 0);
     }
 
     #[cfg(feature = "solution-native-baseline")]

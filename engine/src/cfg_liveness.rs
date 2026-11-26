@@ -11,7 +11,7 @@ use crate::cfg_ir::{
 use crate::semantic::{DeclarationId, LocalBindingId};
 use crate::typed_hir::ClosureCodeId;
 use crate::types::TypeId;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CfgFunctionLiveness {
@@ -20,6 +20,7 @@ pub struct CfgFunctionLiveness {
     pub local_slots: Vec<CfgLocalSlot>,
     pub value_slots: Vec<CfgValueSlot>,
     pub safepoints: Vec<CfgSafepointLiveness>,
+    pub terminator_safepoints: Vec<CfgSafepointLiveness>,
 }
 
 /// Backwards-compatible name for consumers that only inspect suspension data.
@@ -35,6 +36,7 @@ pub enum CfgFunctionIdentity {
 pub struct CfgSuspensionLiveness {
     pub block: CfgBlockId,
     pub resume: CfgBlockId,
+    pub cancel: CfgBlockId,
     /// The awaited task is retained by the pending-task state machine, not as a
     /// normal SSA spill slot.
     pub awaited_task: CfgValue,
@@ -255,37 +257,45 @@ fn expected_call_argument_transfers(
         facts.push(block_facts);
     }
 
+    let mut predecessors = vec![Vec::new(); facts.len()];
+    for (index, block) in function.blocks.iter().enumerate() {
+        for successor in block.terminator.successors() {
+            if successor.0 >= facts.len() {
+                return Err(CfgLivenessError::InvalidControlFlow);
+            }
+            predecessors[successor.0].push(index);
+        }
+    }
     let mut live_in = vec![LiveSet::default(); facts.len()];
     let mut live_out = vec![LiveSet::default(); facts.len()];
-    loop {
-        let mut changed = false;
-        for index in (0..facts.len()).rev() {
-            let block = &function.blocks[index];
-            let mut out = LiveSet::default();
-            for successor in block.terminator.successors() {
-                if successor.0 >= facts.len() {
-                    return Err(CfgLivenessError::InvalidControlFlow);
-                }
-                let mut edge_live = live_in[successor.0].clone();
-                edge_live
-                    .values
-                    .retain(|value| !facts[successor.0].phi_defs.contains(value));
-                if let Some(phi_uses) = facts[successor.0].phi_edge_uses.get(&CfgBlockId(index)) {
-                    edge_live.union_with(phi_uses);
-                }
-                out.union_with(&edge_live);
+    let mut work = (0..facts.len()).rev().collect::<VecDeque<_>>();
+    let mut queued = vec![true; facts.len()];
+    while let Some(index) = work.pop_front() {
+        queued[index] = false;
+        let mut out = LiveSet::default();
+        for successor in function.blocks[index].terminator.successors() {
+            let mut edge_live = live_in[successor.0].clone();
+            edge_live
+                .values
+                .retain(|value| !facts[successor.0].phi_defs.contains(value));
+            if let Some(phi_uses) = facts[successor.0].phi_edge_uses.get(&CfgBlockId(index)) {
+                edge_live.union_with(phi_uses);
             }
-            let mut input = out.clone();
-            input.remove_defs(&facts[index].defs);
-            input.union_with(&facts[index].uses);
-            if !same_live_set(&out, &live_out[index]) || !same_live_set(&input, &live_in[index]) {
-                live_out[index] = out;
-                live_in[index] = input;
-                changed = true;
-            }
+            out.union_with(&edge_live);
         }
-        if !changed {
-            break;
+        let mut input = out.clone();
+        input.remove_defs(&facts[index].defs);
+        input.union_with(&facts[index].uses);
+        if same_live_set(&out, &live_out[index]) && same_live_set(&input, &live_in[index]) {
+            continue;
+        }
+        live_out[index] = out;
+        live_in[index] = input;
+        for predecessor in &predecessors[index] {
+            if !queued[*predecessor] {
+                queued[*predecessor] = true;
+                work.push_back(*predecessor);
+            }
         }
     }
 
@@ -385,7 +395,8 @@ fn analyze_function(
                 block_facts.defs.locals.insert(*slot);
             }
             if let CfgInstructionKind::ArrayAppend { slot, .. }
-            | CfgInstructionKind::ArraySet { slot, .. } = &instruction.kind
+            | CfgInstructionKind::ArraySet { slot, .. }
+            | CfgInstructionKind::StructSet { slot, .. } = &instruction.kind
             {
                 if !block_facts.defs.locals.contains(slot) {
                     block_facts.uses.locals.insert(*slot);
@@ -401,37 +412,45 @@ fn analyze_function(
         facts.push(block_facts);
     }
 
+    let mut predecessors = vec![Vec::new(); facts.len()];
+    for (index, block) in function.blocks.iter().enumerate() {
+        for successor in block.terminator.successors() {
+            if successor.0 >= facts.len() {
+                return Err(CfgLivenessError::InvalidControlFlow);
+            }
+            predecessors[successor.0].push(index);
+        }
+    }
     let mut live_in = vec![LiveSet::default(); facts.len()];
     let mut live_out = vec![LiveSet::default(); facts.len()];
-    loop {
-        let mut changed = false;
-        for index in (0..facts.len()).rev() {
-            let block = &function.blocks[index];
-            let mut out = LiveSet::default();
-            for successor in block.terminator.successors() {
-                if successor.0 >= facts.len() {
-                    return Err(CfgLivenessError::InvalidControlFlow);
-                }
-                let mut edge_live = live_in[successor.0].clone();
-                edge_live
-                    .values
-                    .retain(|value| !facts[successor.0].phi_defs.contains(value));
-                if let Some(phi_uses) = facts[successor.0].phi_edge_uses.get(&CfgBlockId(index)) {
-                    edge_live.union_with(phi_uses);
-                }
-                out.union_with(&edge_live);
+    let mut work = (0..facts.len()).rev().collect::<VecDeque<_>>();
+    let mut queued = vec![true; facts.len()];
+    while let Some(index) = work.pop_front() {
+        queued[index] = false;
+        let mut out = LiveSet::default();
+        for successor in function.blocks[index].terminator.successors() {
+            let mut edge_live = live_in[successor.0].clone();
+            edge_live
+                .values
+                .retain(|value| !facts[successor.0].phi_defs.contains(value));
+            if let Some(phi_uses) = facts[successor.0].phi_edge_uses.get(&CfgBlockId(index)) {
+                edge_live.union_with(phi_uses);
             }
-            let mut input = out.clone();
-            input.remove_defs(&facts[index].defs);
-            input.union_with(&facts[index].uses);
-            if !same_live_set(&out, &live_out[index]) || !same_live_set(&input, &live_in[index]) {
-                live_out[index] = out;
-                live_in[index] = input;
-                changed = true;
-            }
+            out.union_with(&edge_live);
         }
-        if !changed {
-            break;
+        let mut input = out.clone();
+        input.remove_defs(&facts[index].defs);
+        input.union_with(&facts[index].uses);
+        if same_live_set(&out, &live_out[index]) && same_live_set(&input, &live_in[index]) {
+            continue;
+        }
+        live_out[index] = out;
+        live_in[index] = input;
+        for predecessor in &predecessors[index] {
+            if !queued[*predecessor] {
+                queued[*predecessor] = true;
+                work.push_back(*predecessor);
+            }
         }
     }
 
@@ -439,10 +458,16 @@ fn analyze_function(
     let mut all_live_locals = BTreeSet::new();
     let mut all_live_values = BTreeSet::new();
     for (index, block) in function.blocks.iter().enumerate() {
-        let CfgTerminator::Suspend { task, resume, .. } = &block.terminator else {
+        let CfgTerminator::Suspend {
+            task,
+            resume,
+            cancel,
+            ..
+        } = &block.terminator
+        else {
             continue;
         };
-        if resume.0 >= function.blocks.len() {
+        if resume.0 >= function.blocks.len() || cancel.0 >= function.blocks.len() {
             return Err(CfgLivenessError::InvalidControlFlow);
         }
         let mut live_slots = live_out[index].locals.iter().copied().collect::<Vec<_>>();
@@ -476,6 +501,7 @@ fn analyze_function(
         suspensions.push(CfgSuspensionLiveness {
             block: CfgBlockId(index),
             resume: *resume,
+            cancel: *cancel,
             awaited_task: *task,
             live_locals: locals,
             live_slots,
@@ -483,11 +509,50 @@ fn analyze_function(
         });
     }
     let mut safepoints = Vec::new();
+    let mut terminator_safepoints = Vec::new();
     for (block_index, block) in function.blocks.iter().enumerate() {
         let mut live = live_out[block_index].clone();
         let (_, terminal_values) = terminator_uses(&block.terminator);
         for value in terminal_values {
             live.values.insert(value.id);
+        }
+        if terminator_may_safepoint(&block.terminator) {
+            let mut live_slots = live.locals.iter().copied().collect::<Vec<_>>();
+            live_slots.sort_unstable();
+            let live_slots = live_slots
+                .into_iter()
+                .map(|slot| {
+                    function
+                        .locals
+                        .iter()
+                        .find(|local| local.slot == slot)
+                        .map(|local| CfgLocalSlot {
+                            binding: local.binding,
+                            slot,
+                            ty: local.ty,
+                        })
+                        .ok_or(CfgLivenessError::MissingLocalType)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut live_values = live
+                .values
+                .iter()
+                .copied()
+                .map(|id| {
+                    value_types
+                        .get(&id)
+                        .copied()
+                        .map(|ty| CfgValue { id, ty })
+                        .ok_or(CfgLivenessError::MissingValueType)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            live_values.sort_by_key(|value| value.id);
+            terminator_safepoints.push(CfgSafepointLiveness {
+                block: CfgBlockId(block_index),
+                instruction_index: block.instructions.len(),
+                live_slots,
+                live_values,
+            });
         }
         for (instruction_index, instruction) in block.instructions.iter().enumerate().rev() {
             if let Some(result) = instruction.result {
@@ -501,7 +566,8 @@ fn analyze_function(
                     live.locals.remove(slot);
                 }
                 CfgInstructionKind::ArrayAppend { slot, .. }
-                | CfgInstructionKind::ArraySet { slot, .. } => {
+                | CfgInstructionKind::ArraySet { slot, .. }
+                | CfgInstructionKind::StructSet { slot, .. } => {
                     live.locals.remove(slot);
                     live.locals.insert(*slot);
                 }
@@ -589,16 +655,25 @@ fn analyze_function(
         local_slots,
         value_slots,
         safepoints,
+        terminator_safepoints,
     })
 }
 
-fn instruction_may_safepoint(kind: &CfgInstructionKind) -> bool {
+pub(crate) fn terminator_may_safepoint(terminator: &CfgTerminator) -> bool {
+    matches!(
+        terminator,
+        CfgTerminator::ForEachArray { .. } | CfgTerminator::EnumMatch { .. }
+    )
+}
+
+pub(crate) fn instruction_may_safepoint(kind: &CfgInstructionKind) -> bool {
     matches!(
         kind,
         CfgInstructionKind::Literal(CfgLiteral::String(_))
             | CfgInstructionKind::LoadResolved(_)
             | CfgInstructionKind::Unary { .. }
             | CfgInstructionKind::Binary { .. }
+            | CfgInstructionKind::OptionalIntWrap(_)
             | CfgInstructionKind::Call { .. }
             | CfgInstructionKind::MakeClosure { .. }
             | CfgInstructionKind::StoreGlobal { .. }
@@ -611,6 +686,9 @@ fn instruction_may_safepoint(kind: &CfgInstructionKind) -> bool {
             | CfgInstructionKind::EnumPayload { .. }
             | CfgInstructionKind::ArrayAppend { .. }
             | CfgInstructionKind::ArraySet { .. }
+            | CfgInstructionKind::StructSet { .. }
+            | CfgInstructionKind::ArrayReplace { .. }
+            | CfgInstructionKind::StructReplace { .. }
             | CfgInstructionKind::ArrayLength(_)
     )
 }
@@ -637,13 +715,16 @@ fn instruction_uses(kind: &CfgInstructionKind) -> (Vec<LocalSlotId>, Vec<CfgValu
         CfgInstructionKind::MakeClosure { captures, .. } => {
             captures.iter().map(|capture| capture.slot).collect()
         }
+        CfgInstructionKind::StructSet { slot, .. } => vec![*slot],
         _ => Vec::new(),
     };
     let values = match kind {
         CfgInstructionKind::StoreLocal { value, .. }
         | CfgInstructionKind::StoreGlobal { value, .. }
+        | CfgInstructionKind::StructSet { value, .. }
         | CfgInstructionKind::ArrayAppend { value, .. }
         | CfgInstructionKind::Unary { operand: value, .. }
+        | CfgInstructionKind::OptionalIntWrap(value)
         | CfgInstructionKind::OptionalUnwrap(value)
         | CfgInstructionKind::EnumPayload { value, .. }
         | CfgInstructionKind::ArrayLength(value)
@@ -651,6 +732,14 @@ fn instruction_uses(kind: &CfgInstructionKind) -> (Vec<LocalSlotId>, Vec<CfgValu
             receiver: value, ..
         } => vec![*value],
         CfgInstructionKind::ArraySet { index, value, .. } => vec![*index, *value],
+        CfgInstructionKind::StructReplace {
+            receiver, value, ..
+        } => vec![*receiver, *value],
+        CfgInstructionKind::ArrayReplace {
+            receiver,
+            index,
+            value,
+        } => vec![*receiver, *index, *value],
         CfgInstructionKind::Binary { left, right, .. }
         | CfgInstructionKind::Index {
             receiver: left,
@@ -682,10 +771,13 @@ fn terminator_uses(terminator: &CfgTerminator) -> (Vec<LocalSlotId>, Vec<CfgValu
     let values = match terminator {
         CfgTerminator::Branch { condition, .. } => vec![*condition],
         CfgTerminator::Return(value) => value.iter().copied().collect(),
+        CfgTerminator::Failure(value) => vec![*value],
         CfgTerminator::Suspend { task, .. } => vec![*task],
         CfgTerminator::ForEachArray { iterable, .. } => vec![*iterable],
         CfgTerminator::EnumMatch { value, .. } => vec![*value],
-        CfgTerminator::Jump(_) | CfgTerminator::Unreachable => Vec::new(),
+        CfgTerminator::Jump(_) | CfgTerminator::Cancelled | CfgTerminator::Unreachable => {
+            Vec::new()
+        }
     };
     (Vec::new(), values)
 }

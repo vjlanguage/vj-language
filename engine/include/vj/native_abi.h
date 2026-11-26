@@ -16,6 +16,10 @@
 #define VJ_VALUE_HOST_FUNCTION_ID 7u
 #define VJ_VALUE_TASK_HANDLE 8u
 
+/* Reserved in the low payload word of Rust native callable identities to
+ * distinguish owner-managed closure handles from named function indices. */
+#define VJ_NATIVE_CLOSURE_REFERENCE_BIT UINT64_C(0x0000000080000000)
+
 #define VJ_STATUS_OK 0
 #define VJ_STATUS_FAILED 1
 #define VJ_STATUS_PENDING 2
@@ -27,10 +31,12 @@ typedef struct VjNativeAbiValue {
     uint32_t tag;
     uint32_t auxiliary;
     /* Runtime-value handles use auxiliary as arena id and low/high payload
-     * halves as slot/generation. Function and host-function IDs pack module
-     * and declaration/ordinal indices into high/low payload words and require
-     * auxiliary == 0. Task handles use auxiliary as the TaskArena identity and
-     * pack slot/generation into low/high payload halves. */
+     * halves as slot/generation. Named function IDs pack module and declaration
+     * indices into high/low payload words and require auxiliary == 0. Rust
+     * native callable payloads reserve VJ_NATIVE_CLOSURE_REFERENCE_BIT for
+     * owner-managed closure handles; native value slots stay below that bit.
+     * Host-function IDs pack module/ordinal, and task handles use auxiliary as
+     * the TaskArena identity and pack slot/generation into low/high halves. */
     uint64_t payload;
 } VjValue;
 

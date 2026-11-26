@@ -22,6 +22,12 @@ pub const VJ_VALUE_FUNCTION_ID: u32 = 6;
 pub const VJ_VALUE_HOST_FUNCTION_ID: u32 = 7;
 pub const VJ_VALUE_TASK_HANDLE: u32 = 8;
 
+/// Reserved in the low word of native function payloads to distinguish
+/// owner-managed closure references after generated code scalarizes values.
+/// Checked declaration indices used by the native backend must stay below
+/// this bit; heap handles already use a much smaller owner-local slot range.
+pub const VJ_NATIVE_CLOSURE_REFERENCE_BIT: u64 = 1 << 31;
+
 /// A value crossing generated-code/runtime helper boundaries.
 ///
 /// `payload` contains immediate bits or an opaque owner-validated identity.
@@ -29,7 +35,10 @@ pub const VJ_VALUE_TASK_HANDLE: u32 = 8;
 /// and the low/high 32-bit halves of `payload` as slot-plus-one/generation,
 /// reserving a zero low word for nullable handles. Function
 /// IDs pack the checked module and declaration indices into the high and low
-/// payload words and require `auxiliary` to be zero. Task handles use
+/// payload words and require `auxiliary` to be zero. Native generated code
+/// reserves bit 31 of the declaration word for owner-managed closure handles;
+/// `VjValue::as_function_id` remains the lossless general ABI unpacker, while
+/// backend-specific code must distinguish that reserved encoding first. Task handles use
 /// `auxiliary` as the owning `TaskArena` identity and the low/high payload
 /// halves for task slot/generation. Callers validate each tag and identity
 /// against its owner before use.
@@ -77,6 +86,12 @@ pub type VjNativeStepFn =
     unsafe extern "C" fn(context: *mut c_void, frame: *mut VjNativeFrame) -> VjStatus;
 
 impl VjValue {
+    /// A zero-payload heap handle is the ABI sentinel for an absent optional
+    /// heap value, not an allocated value that can be dereferenced or traced.
+    pub const fn is_nullable_heap_handle_sentinel(self) -> bool {
+        self.tag == VJ_VALUE_HEAP_HANDLE && self.payload == 0
+    }
+
     pub const fn function_id(module_index: u32, declaration_index: u32) -> Self {
         Self {
             tag: VJ_VALUE_FUNCTION_ID,
@@ -86,11 +101,48 @@ impl VjValue {
     }
 
     pub const fn as_function_id(self) -> Option<(u32, u32)> {
-        if self.tag == VJ_VALUE_FUNCTION_ID && self.auxiliary == 0 {
+        if self.tag == VJ_VALUE_FUNCTION_ID
+            && self.auxiliary == 0
+            && self.payload & VJ_NATIVE_CLOSURE_REFERENCE_BIT == 0
+        {
             Some(((self.payload >> 32) as u32, self.payload as u32))
         } else {
             None
         }
+    }
+
+    pub const fn native_closure_reference(handle: Self) -> Option<Self> {
+        if handle.tag == VJ_VALUE_HEAP_HANDLE
+            && handle.auxiliary != 0
+            && handle.payload != 0
+            && handle.payload & VJ_NATIVE_CLOSURE_REFERENCE_BIT == 0
+        {
+            Some(Self {
+                tag: VJ_VALUE_FUNCTION_ID,
+                auxiliary: 0,
+                payload: handle.payload | VJ_NATIVE_CLOSURE_REFERENCE_BIT,
+            })
+        } else {
+            None
+        }
+    }
+
+    pub const fn as_native_closure_handle(self, value_arena: u32) -> Option<Self> {
+        if self.tag == VJ_VALUE_FUNCTION_ID
+            && self.auxiliary == 0
+            && value_arena != 0
+            && self.payload & VJ_NATIVE_CLOSURE_REFERENCE_BIT != 0
+        {
+            let payload = self.payload & !VJ_NATIVE_CLOSURE_REFERENCE_BIT;
+            if payload != 0 {
+                return Some(Self {
+                    tag: VJ_VALUE_HEAP_HANDLE,
+                    auxiliary: value_arena,
+                    payload,
+                });
+            }
+        }
+        None
     }
 
     pub const fn host_function_id(module_index: u32, ordinal: u32) -> Self {
@@ -271,6 +323,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn native_callable_identity_disambiguates_named_functions_and_closures() {
+        crate::isolate_test!(
+            native_callable_identity_disambiguates_named_functions_and_closures,
+            __isolated_body_native_callable_identity_disambiguates_named_functions_and_closures
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_native_callable_identity_disambiguates_named_functions_and_closures() {
+        let named = VjValue::function_id(1, 5);
+        let closure_handle = VjValue {
+            tag: VJ_VALUE_HEAP_HANDLE,
+            auxiliary: 19,
+            payload: (3_u64 << 32) | 5,
+        };
+        let closure = VjValue::native_closure_reference(closure_handle).unwrap();
+
+        assert_eq!(named.as_function_id(), Some((1, 5)));
+        assert_eq!(closure.as_function_id(), None);
+        assert_eq!(closure.as_native_closure_handle(19), Some(closure_handle));
+        assert_eq!(
+            closure
+                .as_native_closure_handle(20)
+                .map(|value| value.auxiliary),
+            Some(20)
+        );
+    }
+
     #[allow(dead_code)]
     fn __isolated_body_immediate_values_round_trip_without_rust_enum_layout() {
         assert_eq!(VjValue::null().tag, VJ_VALUE_NULL);
@@ -298,9 +379,12 @@ mod tests {
 
     #[allow(dead_code)]
     fn __isolated_body_checked_function_ids_round_trip_module_and_declaration_identity() {
-        let value = VjValue::function_id(u32::MAX, u32::MAX);
+        let value = VjValue::function_id(u32::MAX, VJ_NATIVE_CLOSURE_REFERENCE_BIT as u32 - 1);
         assert_eq!(value.tag, VJ_VALUE_FUNCTION_ID);
-        assert_eq!(value.as_function_id(), Some((u32::MAX, u32::MAX)));
+        assert_eq!(
+            value.as_function_id(),
+            Some((u32::MAX, VJ_NATIVE_CLOSURE_REFERENCE_BIT as u32 - 1))
+        );
         assert_eq!(VjValue::integer(7).as_function_id(), None);
         assert_eq!(
             VjValue {

@@ -288,12 +288,14 @@ pub enum ExprKind {
     Object(Vec<(PropertyName, Expr)>),
     Function(FunctionExpr),
     Lambda {
+        asynchronous: bool,
         parameters: Vec<Parameter>,
         body: LambdaBody,
     },
     Unary {
         operator: String,
         operand: Box<Expr>,
+        prefix: bool,
     },
     Binary {
         operator: String,
@@ -986,11 +988,8 @@ impl Parser<'_> {
                         end: self.previous_end(),
                     },
                 });
-                if self.eat_punct(',') || self.eat_punct(';') {
+                if self.eat_punct(',') {
                     continue;
-                }
-                if !self.peek_punct('}') && !self.line_break_before_current() {
-                    return self.fail("expected match arm separator");
                 }
             }
             StmtKind::Match { value, arms }
@@ -1282,6 +1281,20 @@ impl Parser<'_> {
                 };
                 continue;
             }
+            if self.peek_operator("++") || self.peek_operator("--") {
+                let operator = self.bump().unwrap().text(self.source).to_owned();
+                let start = left.span.start;
+                let end = self.previous_end();
+                left = Expr {
+                    kind: ExprKind::Unary {
+                        operator,
+                        operand: Box::new(left),
+                        prefix: false,
+                    },
+                    span: Span { start, end },
+                };
+                continue;
+            }
             let Some((operator, precedence, right_associative, assignment)) =
                 self.binary_operator()
             else {
@@ -1335,6 +1348,10 @@ impl Parser<'_> {
 
     fn prefix(&mut self) -> Result<Expr, Vec<ParseError>> {
         let start = self.position();
+        let asynchronous = self.looks_like_async_lambda();
+        if asynchronous {
+            self.bump();
+        }
         if self.looks_like_lambda() {
             self.expect_punct('(')?;
             let parameters = self.parameters_after_open_paren()?;
@@ -1349,7 +1366,11 @@ impl Parser<'_> {
                 LambdaBody::Expression(expr) => expr.span.end,
             };
             return Ok(Expr {
-                kind: ExprKind::Lambda { parameters, body },
+                kind: ExprKind::Lambda {
+                    asynchronous,
+                    parameters,
+                    body,
+                },
                 span: Span { start, end },
             });
         }
@@ -1380,6 +1401,7 @@ impl Parser<'_> {
                 kind: ExprKind::Unary {
                     operator,
                     operand: Box::new(operand),
+                    prefix: true,
                 },
             });
         }
@@ -1640,11 +1662,23 @@ impl Parser<'_> {
     }
 
     fn looks_like_lambda(&self) -> bool {
-        if !self.peek_punct('(') {
+        self.lambda_at(self.index)
+    }
+
+    fn looks_like_async_lambda(&self) -> bool {
+        self.word("async") && self.lambda_at(self.index + 1)
+    }
+
+    fn lambda_at(&self, start: usize) -> bool {
+        if !self
+            .tokens
+            .get(start)
+            .is_some_and(|token| token.kind == TokenKind::Punctuation('('))
+        {
             return false;
         }
         let mut depth = 0_u32;
-        for index in self.index..self.tokens.len() {
+        for index in start..self.tokens.len() {
             match self.tokens[index].kind {
                 TokenKind::Punctuation('(') => depth += 1,
                 TokenKind::Punctuation(')') => {
@@ -2142,6 +2176,27 @@ mod tests {
                 if payload.len() == 1 && payload[0].is_none()
         ));
         assert!(matches!(arms[3].pattern, MatchPattern::Wildcard(_)));
+    }
+
+    #[test]
+    fn parses_match_arms_without_explicit_separators() {
+        crate::isolate_test!(
+            parses_match_arms_without_explicit_separators,
+            __isolated_body_parses_match_arms_without_explicit_separators
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_parses_match_arms_without_explicit_separators() {
+        let source = "enum State { Ready, Done } func inspect(value: State) { match value { State::Ready => {} State::Done => {} } }";
+        let module = parse_module(source).unwrap();
+        let ItemKind::Function(function) = &module.items[1].kind else {
+            panic!("expected function")
+        };
+        let StmtKind::Match { arms, .. } = &function.body.statements[0].kind else {
+            panic!("expected match statement")
+        };
+        assert_eq!(arms.len(), 2);
     }
 
     #[test]

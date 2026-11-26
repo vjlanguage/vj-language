@@ -24,9 +24,10 @@ closures.
    alias. Their identity is `(declaration ID, parameter ordinal)`, not spelling.
    Duplicate parameters in one declaration are errors.
 2. For a single-segment name, lookup checks the active generic-parameter scopes,
-   then the module's local/import bindings, then the builtin type set. A module
-   binding shadows a builtin; if it names a value or namespace, using it as a
-   type is an error rather than a fallback to a builtin.
+   then the builtin type set, then module type declarations. Value declarations
+   and namespace imports remain in the value namespace and do not hide a
+   same-spelled builtin type. A non-builtin value or namespace used as a type
+   remains an error.
 3. The initial builtin set is `int`, `float`, `bool`, `string`, `void`, `any`,
    and `object`, based on the replacement workload's current annotations.
    `any` is an explicit dynamic type, not a recovery value for unknown names.
@@ -73,10 +74,9 @@ Sources: [Go compiler phases](https://go.dev/src/cmd/compile/README),
 
 This policy keeps type lookup deterministic and produces precise failures before
 user code runs. Its costs are whole-graph traversal and declaration lookups;
-those costs have not been measured. A separate type namespace could permit a
-value and type with the same spelling, but there is no replacement-language
-requirement for that behavior yet. The initial shared declaration lookup keeps
-name shadowing explicit instead of silently accepting an ambiguous fallback.
+those costs have not been measured. Value and namespace bindings remain
+available to expression resolution without changing the interpretation of a
+builtin type spelling.
 
 ## Failure behavior
 

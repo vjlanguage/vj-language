@@ -1863,7 +1863,7 @@ fn __isolated_body_ordinary_run_round_trips_nested_json_without_reordering_objec
 }
 
 const BINARY_FILESYSTEM_PROGRAM: &str = r#"
-import bytes from "std.bytes"
+import byteOps from "std.bytes"
 import fs from "std.fs"
 
 func main() -> int {
@@ -2120,18 +2120,22 @@ async func main() -> int {
 
 #[test]
 #[cfg(feature = "solution-native-baseline")]
-fn native_baseline_rejects_stored_server_task_before_filesystem_effects() {
+fn native_baseline_stores_server_task_and_serves_route() {
     crate::isolate_test!(
-        native_baseline_rejects_stored_server_task_before_filesystem_effects,
-        __isolated_body_native_baseline_rejects_stored_server_task_before_filesystem_effects
+        native_baseline_stores_server_task_and_serves_route,
+        __isolated_body_native_baseline_stores_server_task_and_serves_route
     );
 }
 
 #[cfg(feature = "solution-native-baseline")]
 #[allow(dead_code)]
-fn __isolated_body_native_baseline_rejects_stored_server_task_before_filesystem_effects() {
+fn __isolated_body_native_baseline_stores_server_task_and_serves_route() {
+    let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
     let package = TemporaryPackage::new("");
-    let effect_path = package.0.join("route-pre-effect-marker");
+    let marker_path = package.0.clone();
+    let marker = marker_path.join("route-task-local-marker");
     let source = format!(
         r#"
 import fs from "std.fs"
@@ -2143,36 +2147,75 @@ async func routeHandler(request: Request, _parameters: [PathParameter]) -> Respo
     return Response {{ status: 200, headers: [], body: "ok", filePath: "", removeFileAfterOpen: false }}
 }}
 
-func main() -> int {{
-    fs.createDirectory("{}")
+async func main() -> void {{
+    fs.createDirectory("{marker}")
     let routes: [Route] = [Route {{
         method: "GET",
         pattern: "/health",
         handler: routeHandler,
     }}]
     let serveTask = httpRouter.serve(
-        ServerConfig {{ host: "127.0.0.1", port: 0, maxRequestBodyBytes: 1024 }},
+        ServerConfig {{ host: "127.0.0.1", port: {port}, maxRequestBodyBytes: 1024 }},
         routes,
     )
-    return 0
+    await serveTask
 }}
 "#,
-        effect_path.display()
+        marker = marker.display(),
+        port = port,
     );
-    fs::write(package.entry(), source).unwrap();
+    fs::write(marker_path.join("main.vj"), source).unwrap();
+    fs::write(
+        marker_path.join("vj.json"),
+        r#"{"manifestVersion":1,"name":"native-stored-server-task","version":"0.1.0","entry":"main.vj","exports":{".":"main.vj"}}"#,
+    )
+    .unwrap();
 
-    let result = run_package(&package).output().unwrap();
-    assert!(!result.status.success());
-    assert!(result.stdout.is_empty());
+    let mut child = KillOnDrop(Some(
+        Command::new(env!("CARGO_BIN_EXE_vj"))
+            .args(["run"])
+            .arg(marker_path.join("main.vj"))
+            .env("VJ_CACHE_DIR", marker_path.join("cache"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let response = loop {
+        if let Some(status) = child.0.as_mut().unwrap().try_wait().unwrap() {
+            let output = child.0.take().unwrap().wait_with_output().unwrap();
+            panic!(
+                "native server exited before accepting a request ({status}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(stream) => break send_http_request(stream, b"GET /health"),
+            Err(error) if Instant::now() < deadline => {
+                let _ = error;
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => {
+                let mut process = child.0.take().unwrap();
+                process.kill().unwrap();
+                let output = process.wait_with_output().unwrap();
+                panic!(
+                    "native server listener did not become ready: {error}; stderr: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+        }
+    };
+    assert!(marker.is_dir());
+
+    let mut process = child.0.take().unwrap();
+    process.kill().unwrap();
+    let output = process.wait_with_output().unwrap();
     assert!(
-        String::from_utf8_lossy(&result.stderr)
-            .contains("native baseline local stores require supported scalar/heap values"),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert!(
-        !effect_path.exists(),
-        "filesystem host effect ran before the unsupported Task<void> local was rejected"
+        response.starts_with("HTTP/1.1 200 OK\r\n") && response.ends_with("ok"),
+        "{response:?}; server stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 
@@ -2181,6 +2224,14 @@ fn ordinary_run_serves_one_dynamic_http_request_through_vj_router() {
     crate::isolate_test!(
         ordinary_run_serves_one_dynamic_http_request_through_vj_router,
         __isolated_body_ordinary_run_serves_one_dynamic_http_request_through_vj_router
+    );
+}
+
+#[test]
+fn ordinary_run_serves_request_through_capturing_async_route_closure() {
+    crate::isolate_test!(
+        ordinary_run_serves_request_through_capturing_async_route_closure,
+        __isolated_body_ordinary_run_serves_request_through_capturing_async_route_closure
     );
 }
 
@@ -2263,6 +2314,78 @@ async func main() {{
     let output = process.wait_with_output().unwrap();
     assert!(
         response.starts_with("HTTP/1.1 200 OK\r\n") && response.ends_with("id=42 path=/users/4%32"),
+        "{response:?}; server stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_ordinary_run_serves_request_through_capturing_async_route_closure() {
+    let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+    let package = TemporaryPackage::new(&format!(
+        r#"
+import {{ Request, Response, ServerConfig }} from "std.http"
+import {{ PathParameter, Route }} from "std.httpRouter"
+import httpRouter from "std.httpRouter"
+
+async func main() {{
+    let label: string = "captured="
+    let routes: [Route] = [Route {{
+        method: "GET",
+        pattern: "/users/:id",
+        handler: async (request: Request, parameters: [PathParameter]) => {{
+            let id = httpRouter.parameter(parameters, "id")
+            return Response {{
+                filePath: "",
+                removeFileAfterOpen: false,
+                status: 200,
+                headers: [],
+                body: label + id + " path=" + request.path,
+            }}
+        }},
+    }}]
+    await httpRouter.serve(
+        ServerConfig {{ host: "127.0.0.1", port: {port}, maxRequestBodyBytes: 1024 }},
+        routes,
+    )
+}}
+"#
+    ));
+    let mut child = KillOnDrop(Some(
+        Command::new(env!("CARGO_BIN_EXE_vj"))
+            .args(["run"])
+            .arg(package.entry())
+            .env("VJ_CACHE_DIR", package.0.join("cache"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let response = loop {
+        if let Some(status) = child.0.as_mut().unwrap().try_wait().unwrap() {
+            let output = child.0.take().unwrap().wait_with_output().unwrap();
+            panic!(
+                "VJ HTTP server exited before accepting a request ({status}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(stream) => break send_http_request(stream, b"GET /users/4%32"),
+            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            Err(error) => panic!("VJ HTTP listener did not become ready: {error}"),
+        }
+    };
+
+    let mut process = child.0.take().unwrap();
+    process.kill().unwrap();
+    let output = process.wait_with_output().unwrap();
+    assert!(
+        response.starts_with("HTTP/1.1 200 OK\r\n")
+            && response.ends_with("captured=42 path=/users/4%32"),
         "{response:?}; server stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );

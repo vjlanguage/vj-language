@@ -1,8 +1,8 @@
-//! Interpreter-owned stable-handle heap with cycle-safe mark/sweep collection.
+//! Runtime-owned stable-handle heap with cycle-safe mark/sweep collection.
 //!
 //! The heap does not decide which runtime values are roots or which objects
-//! point to other objects. The interpreter supplies those two policies at a
-//! safepoint, keeping execution ownership and heap mechanics separate.
+//! point to other objects. The execution-state owner supplies both policies
+//! at a safepoint, keeping runtime ownership and heap mechanics separate.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -29,7 +29,7 @@ struct Slot<T> {
 }
 
 /// Stable, non-moving object slots. A collection is a full stop-the-world
-/// mark/sweep pass over the roots supplied by the single interpreter owner.
+/// mark/sweep pass over roots supplied by the single execution-state owner.
 pub struct ManagedHeap<T> {
     arena: u64,
     slots: Vec<Slot<T>>,

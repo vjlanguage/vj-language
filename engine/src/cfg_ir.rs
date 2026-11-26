@@ -5,11 +5,12 @@
 //! No source-name resolution or type inference occurs in this phase.
 
 use crate::module_graph::{HostModule, ModuleId};
-use crate::semantic::{DeclarationId, LocalBindingId, ResolvedValue};
+use crate::semantic::{DeclarationId, LocalBindingId, ModuleBinding, ResolvedValue};
 use crate::syntax::Span;
 use crate::typed_hir::{
     CaptureMode, ClosureCodeId, TypedBlock, TypedCapture, TypedExpr, TypedExprKind, TypedFunction,
-    TypedHirError, TypedModuleItem, TypedProgram, TypedStmt, TypedStmtKind, TypedTemplatePart,
+    TypedHirError, TypedModuleItem, TypedPlacePath, TypedPlaceProjection, TypedPlaceRoot,
+    TypedProgram, TypedStmt, TypedStmtKind, TypedTemplatePart,
 };
 use crate::types::{BuiltinType, TypeId, TypeKind, TypeStore};
 use serde::{Deserialize, Serialize};
@@ -47,6 +48,14 @@ impl TypedCfgProgram<'_> {
 
     pub fn source_text(&self, module: ModuleId, span: Span) -> Option<&str> {
         self.source_buffers.get(&module)?.get(span.start..span.end)
+    }
+
+    pub(crate) fn global_type(&self, declaration: &DeclarationId) -> Option<TypeId> {
+        self.modules
+            .iter()
+            .flat_map(|module| &module.globals)
+            .find(|global| global.declaration == *declaration)
+            .map(|global| global.ty)
     }
 
     pub(crate) fn enum_variant_payload_count(
@@ -208,6 +217,7 @@ pub enum CfgInstructionKind {
         operator: String,
         operand: CfgValue,
     },
+    OptionalIntWrap(CfgValue),
     OptionalUnwrap(CfgValue),
     Binary {
         operator: String,
@@ -218,6 +228,7 @@ pub enum CfgInstructionKind {
         callee: CfgValue,
         arguments: Vec<CfgCallArgument>,
     },
+    CallableNarrow(CfgValue),
     MakeClosure {
         code: ClosureCodeId,
         captures: Vec<CfgCapture>,
@@ -252,6 +263,22 @@ pub enum CfgInstructionKind {
     ArraySet {
         slot: LocalSlotId,
         index: CfgValue,
+        value: CfgValue,
+    },
+    StructSet {
+        slot: LocalSlotId,
+        name: String,
+        value: CfgValue,
+    },
+    ArrayReplace {
+        receiver: CfgValue,
+        index: CfgValue,
+        value: CfgValue,
+    },
+    StructReplace {
+        receiver: CfgValue,
+        name: String,
+        field_type: TypeId,
         value: CfgValue,
     },
     ArrayLength(CfgValue),
@@ -302,7 +329,9 @@ pub enum CfgTerminator {
         task_type: TypeId,
         result_type: TypeId,
         resume: CfgBlockId,
+        cancel: CfgBlockId,
     },
+    Cancelled,
     ForEachArray {
         iterable: CfgValue,
         slot: LocalSlotId,
@@ -316,6 +345,7 @@ pub enum CfgTerminator {
         wildcard: Option<CfgBlockId>,
     },
     Unreachable,
+    Failure(CfgValue),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -358,6 +388,7 @@ pub fn lower_typed_hir<'checked, 'session>(
             None,
             types,
         )?;
+        initializer.cleanup_scopes.push(Vec::new());
         let mut has_initializer = false;
         for item in &module.initializers {
             match item {
@@ -399,6 +430,10 @@ pub fn lower_typed_hir<'checked, 'session>(
             }
         }
         let initializer = if has_initializer {
+            if initializer.current.is_some() {
+                initializer.run_cleanup_scope(0)?;
+            }
+            initializer.cleanup_scopes.pop();
             Some(initializer.finish_initializer()?)
         } else {
             None
@@ -482,6 +517,29 @@ fn lower_closure(
 struct LoopTargets {
     break_target: CfgBlockId,
     continue_target: CfgBlockId,
+    cleanup_scope_depth: usize,
+}
+
+#[derive(Clone)]
+enum LoweredPlaceProjection {
+    ArrayIndex {
+        receiver: Option<CfgValue>,
+        index: CfgValue,
+        owner_type: TypeId,
+        value_type: TypeId,
+    },
+    StructField {
+        receiver: Option<CfgValue>,
+        name: String,
+        owner_type: TypeId,
+        value_type: TypeId,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum LoweredPlaceRoot {
+    Local(LocalSlotId),
+    Global(DeclarationId),
 }
 
 #[derive(Default)]
@@ -513,6 +571,7 @@ struct FunctionBuilder<'a> {
     locals: HashMap<LocalBindingId, TypeId>,
     local_slots: HashMap<LocalBindingId, LocalSlotId>,
     loops: Vec<LoopTargets>,
+    cleanup_scopes: Vec<Vec<TypedBlock>>,
 }
 
 impl<'a> FunctionBuilder<'a> {
@@ -538,6 +597,7 @@ impl<'a> FunctionBuilder<'a> {
             locals: HashMap::new(),
             local_slots: HashMap::new(),
             loops: Vec::new(),
+            cleanup_scopes: Vec::new(),
         };
         let initial_locals = builder
             .parameters
@@ -569,6 +629,193 @@ impl<'a> FunctionBuilder<'a> {
             .get(&binding)
             .copied()
             .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+    }
+
+    fn prepare_projected_place(
+        &mut self,
+        span: Span,
+        place: &TypedPlacePath,
+    ) -> Result<(LoweredPlaceRoot, CfgValue, Vec<LoweredPlaceProjection>), CfgLoweringError> {
+        let root = match place.root {
+            TypedPlaceRoot::Local(binding) => {
+                let root_type = self
+                    .locals
+                    .get(&binding)
+                    .copied()
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                if root_type != place.root_type {
+                    return Err(CfgLoweringError::InvalidCheckedControlFlow);
+                }
+                LoweredPlaceRoot::Local(self.local_slot(binding)?)
+            }
+            TypedPlaceRoot::Global(declaration) => LoweredPlaceRoot::Global(declaration),
+        };
+        // Evaluate each dynamic index once, in source order, before reading the
+        // path. This matches checked Place construction and preserves side effects.
+        let mut projections = Vec::with_capacity(place.projections.len());
+        for projection in &place.projections {
+            projections.push(match projection {
+                TypedPlaceProjection::ArrayIndex {
+                    index,
+                    owner_type,
+                    value_type,
+                } => LoweredPlaceProjection::ArrayIndex {
+                    receiver: None,
+                    index: self.expression(index)?,
+                    owner_type: *owner_type,
+                    value_type: *value_type,
+                },
+                TypedPlaceProjection::StructField {
+                    name,
+                    owner_type,
+                    value_type,
+                } => LoweredPlaceProjection::StructField {
+                    receiver: None,
+                    name: name.clone(),
+                    owner_type: *owner_type,
+                    value_type: *value_type,
+                },
+            });
+        }
+        let value = self.load_projected_root(span, root, place.root_type)?;
+        Ok((root, value, projections))
+    }
+
+    fn load_projected_root(
+        &mut self,
+        span: Span,
+        root: LoweredPlaceRoot,
+        root_type: TypeId,
+    ) -> Result<CfgValue, CfgLoweringError> {
+        let kind = match root {
+            LoweredPlaceRoot::Local(slot) => CfgInstructionKind::LoadLocal(slot),
+            LoweredPlaceRoot::Global(declaration) => CfgInstructionKind::LoadResolved(
+                ResolvedValue::Module(ModuleBinding::Declaration(declaration)),
+            ),
+        };
+        self.emit(span, Some(root_type), kind)?
+            .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+    }
+
+    fn read_projected_place(
+        &mut self,
+        span: Span,
+        root: CfgValue,
+        projections: &mut [LoweredPlaceProjection],
+        count: usize,
+    ) -> Result<CfgValue, CfgLoweringError> {
+        if count > projections.len() {
+            return Err(CfgLoweringError::InvalidCheckedControlFlow);
+        }
+        let mut receiver = root;
+        for projection in projections.iter_mut().take(count) {
+            let parent = receiver;
+            receiver = match projection {
+                LoweredPlaceProjection::ArrayIndex {
+                    receiver: parent_slot,
+                    index,
+                    value_type,
+                    ..
+                } => {
+                    *parent_slot = Some(parent);
+                    self.emit(
+                        span,
+                        Some(*value_type),
+                        CfgInstructionKind::Index {
+                            receiver: parent,
+                            index: *index,
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?
+                }
+                LoweredPlaceProjection::StructField {
+                    receiver: parent_slot,
+                    name,
+                    value_type,
+                    ..
+                } => {
+                    *parent_slot = Some(parent);
+                    self.emit(
+                        span,
+                        Some(*value_type),
+                        CfgInstructionKind::StructField {
+                            receiver: parent,
+                            name: name.clone(),
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?
+                }
+            };
+        }
+        if let Some(projection) = projections.get_mut(count) {
+            match projection {
+                LoweredPlaceProjection::ArrayIndex {
+                    receiver: parent, ..
+                }
+                | LoweredPlaceProjection::StructField {
+                    receiver: parent, ..
+                } => {
+                    *parent = Some(receiver);
+                }
+            }
+        }
+        Ok(receiver)
+    }
+
+    fn commit_projected_place(
+        &mut self,
+        span: Span,
+        root: LoweredPlaceRoot,
+        projections: &[LoweredPlaceProjection],
+        mut value: CfgValue,
+    ) -> Result<(), CfgLoweringError> {
+        for projection in projections.iter().rev() {
+            value = match projection {
+                LoweredPlaceProjection::ArrayIndex {
+                    receiver,
+                    index,
+                    owner_type,
+                    ..
+                } => self
+                    .emit(
+                        span,
+                        Some(*owner_type),
+                        CfgInstructionKind::ArrayReplace {
+                            receiver: receiver
+                                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?,
+                            index: *index,
+                            value,
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?,
+                LoweredPlaceProjection::StructField {
+                    receiver,
+                    name,
+                    owner_type,
+                    value_type,
+                } => self
+                    .emit(
+                        span,
+                        Some(*owner_type),
+                        CfgInstructionKind::StructReplace {
+                            receiver: receiver
+                                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?,
+                            name: name.clone(),
+                            field_type: *value_type,
+                            value,
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?,
+            };
+        }
+        let store = match root {
+            LoweredPlaceRoot::Local(slot) => CfgInstructionKind::StoreLocal { slot, value },
+            LoweredPlaceRoot::Global(declaration) => {
+                CfgInstructionKind::StoreGlobal { declaration, value }
+            }
+        };
+        self.emit(span, None, store)?;
+        Ok(())
     }
 
     fn new_block(&mut self) -> Result<CfgBlockId, CfgLoweringError> {
@@ -628,13 +875,56 @@ impl<'a> FunctionBuilder<'a> {
     }
 
     fn block(&mut self, block: &TypedBlock) -> Result<(), CfgLoweringError> {
+        self.cleanup_scopes.push(Vec::new());
         for statement in &block.statements {
             if self.current.is_none() {
                 break;
             }
             self.statement(statement)?;
         }
+        if self.current.is_some() {
+            self.run_cleanup_scope(self.cleanup_scopes.len() - 1)?;
+        }
+        self.cleanup_scopes
+            .pop()
+            .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
         Ok(())
+    }
+
+    fn run_cleanup_scope(&mut self, scope: usize) -> Result<(), CfgLoweringError> {
+        loop {
+            if self.current.is_none() {
+                break;
+            }
+            let cleanup = self
+                .cleanup_scopes
+                .get_mut(scope)
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?
+                .pop();
+            let Some(cleanup) = cleanup else {
+                break;
+            };
+            self.block(&cleanup)?;
+        }
+        Ok(())
+    }
+
+    fn run_cleanups_to(&mut self, scope_depth: usize) -> Result<(), CfgLoweringError> {
+        if scope_depth > self.cleanup_scopes.len() {
+            return Err(CfgLoweringError::InvalidCheckedControlFlow);
+        }
+        let registered = self.cleanup_scopes.clone();
+        let result = (|| {
+            for scope in (scope_depth..self.cleanup_scopes.len()).rev() {
+                self.run_cleanup_scope(scope)?;
+                if self.current.is_none() {
+                    break;
+                }
+            }
+            Ok(())
+        })();
+        self.cleanup_scopes = registered;
+        result
     }
 
     fn statement(&mut self, statement: &TypedStmt) -> Result<(), CfgLoweringError> {
@@ -697,23 +987,50 @@ impl<'a> FunctionBuilder<'a> {
                     .as_ref()
                     .map(|expression| self.expression(expression))
                     .transpose()?;
-                self.terminate(CfgTerminator::Return(value))
+                self.run_cleanups_to(0)?;
+                if self.current.is_some() {
+                    self.terminate(CfgTerminator::Return(value))?;
+                }
+                Ok(())
+            }
+            TypedStmtKind::Throw(expression) => {
+                let value = self.expression(expression)?;
+                self.run_cleanups_to(0)?;
+                if self.current.is_some() {
+                    self.terminate(CfgTerminator::Failure(value))?;
+                }
+                Ok(())
+            }
+            TypedStmtKind::Defer(block) => {
+                self.cleanup_scopes
+                    .last_mut()
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?
+                    .push(block.clone());
+                Ok(())
             }
             TypedStmtKind::Break => {
-                let target = self
+                let targets = self
                     .loops
                     .last()
-                    .map(|targets| targets.break_target)
+                    .copied()
                     .ok_or(CfgLoweringError::InvalidLoopControl)?;
-                self.terminate(CfgTerminator::Jump(target))
+                self.run_cleanups_to(targets.cleanup_scope_depth)?;
+                if self.current.is_some() {
+                    self.terminate(CfgTerminator::Jump(targets.break_target))?;
+                }
+                Ok(())
             }
             TypedStmtKind::Continue => {
-                let target = self
+                let targets = self
                     .loops
                     .last()
-                    .map(|targets| targets.continue_target)
+                    .copied()
                     .ok_or(CfgLoweringError::InvalidLoopControl)?;
-                self.terminate(CfgTerminator::Jump(target))
+                self.run_cleanups_to(targets.cleanup_scope_depth)?;
+                if self.current.is_some() {
+                    self.terminate(CfgTerminator::Jump(targets.continue_target))?;
+                }
+                Ok(())
             }
         }
     }
@@ -782,6 +1099,7 @@ impl<'a> FunctionBuilder<'a> {
         self.loops.push(LoopTargets {
             break_target: exit,
             continue_target: header,
+            cleanup_scope_depth: self.cleanup_scopes.len(),
         });
         self.block(body)?;
         self.loops.pop();
@@ -828,6 +1146,7 @@ impl<'a> FunctionBuilder<'a> {
         self.loops.push(LoopTargets {
             break_target: exit,
             continue_target: update_id,
+            cleanup_scope_depth: self.cleanup_scopes.len(),
         });
         self.block(body)?;
         self.loops.pop();
@@ -870,6 +1189,7 @@ impl<'a> FunctionBuilder<'a> {
         self.loops.push(LoopTargets {
             break_target: exit,
             continue_target: header,
+            cleanup_scope_depth: self.cleanup_scopes.len(),
         });
         self.block(body)?;
         self.loops.pop();
@@ -996,6 +1316,15 @@ impl<'a> FunctionBuilder<'a> {
                 )?
                 .ok_or(CfgLoweringError::InvalidCheckedControlFlow),
             TypedExprKind::Group(inner) => self.expression(inner),
+            TypedExprKind::OptionalIntWrap(inner) => {
+                let value = self.expression(inner)?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::OptionalIntWrap(value),
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
             TypedExprKind::IntegerLiteral(value) => {
                 self.literal(expression, CfgLiteral::Integer(value.clone()))
             }
@@ -1121,11 +1450,38 @@ impl<'a> FunctionBuilder<'a> {
                 binding,
                 value,
             } => {
-                if operator != "=" {
-                    return Err(CfgLoweringError::UnsupportedCheckedForm);
-                }
                 self.ensure_local(*binding, expression.ty);
-                let value = self.expression(value)?;
+                let rhs = self.expression(value)?;
+                let value = if operator == "=" {
+                    rhs
+                } else {
+                    let binary_operator = match operator.as_str() {
+                        "+=" => "+",
+                        "-=" => "-",
+                        "*=" => "*",
+                        "/=" => "/",
+                        "%=" => "%",
+                        _ => return Err(CfgLoweringError::UnsupportedCheckedForm),
+                    };
+                    let slot = self.local_slot(*binding)?;
+                    let lhs = self
+                        .emit(
+                            expression.span,
+                            Some(expression.ty),
+                            CfgInstructionKind::LoadLocal(slot),
+                        )?
+                        .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                    self.emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::Binary {
+                            operator: binary_operator.to_owned(),
+                            left: lhs,
+                            right: rhs,
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?
+                };
                 self.emit(
                     expression.span,
                     None,
@@ -1135,6 +1491,350 @@ impl<'a> FunctionBuilder<'a> {
                     },
                 )?;
                 Ok(value)
+            }
+            TypedExprKind::GlobalAssign {
+                declaration,
+                operator,
+                value,
+            } => {
+                let rhs = self.expression(value)?;
+                let value = if operator == "=" {
+                    rhs
+                } else {
+                    let binary_operator = match operator.as_str() {
+                        "+=" => "+",
+                        "-=" => "-",
+                        "*=" => "*",
+                        "/=" => "/",
+                        "%=" => "%",
+                        _ => return Err(CfgLoweringError::UnsupportedCheckedForm),
+                    };
+                    let lhs = self
+                        .emit(
+                            expression.span,
+                            Some(expression.ty),
+                            CfgInstructionKind::LoadResolved(ResolvedValue::Module(
+                                ModuleBinding::Declaration(*declaration),
+                            )),
+                        )?
+                        .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                    self.emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::Binary {
+                            operator: binary_operator.to_owned(),
+                            left: lhs,
+                            right: rhs,
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?
+                };
+                self.emit(
+                    expression.span,
+                    None,
+                    CfgInstructionKind::StoreGlobal {
+                        declaration: *declaration,
+                        value,
+                    },
+                )?;
+                Ok(value)
+            }
+            TypedExprKind::PostfixUpdate { binding, operator } => {
+                self.ensure_local(*binding, expression.ty);
+                let slot = self.local_slot(*binding)?;
+                let previous = self
+                    .emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::LoadLocal(slot),
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                let one = self
+                    .emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::Literal(match self.types.get(expression.ty) {
+                            Ok(TypeKind::Builtin(BuiltinType::Int)) => {
+                                CfgLiteral::Integer("1".to_owned())
+                            }
+                            Ok(TypeKind::Builtin(BuiltinType::Float)) => {
+                                CfgLiteral::Float("1.0".to_owned())
+                            }
+                            _ => return Err(CfgLoweringError::UnsupportedCheckedForm),
+                        }),
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                let binary_operator = match operator.as_str() {
+                    "++" => "+",
+                    "--" => "-",
+                    _ => return Err(CfgLoweringError::UnsupportedCheckedForm),
+                };
+                let updated = self
+                    .emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::Binary {
+                            operator: binary_operator.to_owned(),
+                            left: previous,
+                            right: one,
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                self.emit(
+                    expression.span,
+                    None,
+                    CfgInstructionKind::StoreLocal {
+                        slot,
+                        value: updated,
+                    },
+                )?;
+                Ok(previous)
+            }
+            TypedExprKind::ArrayPostfixUpdate {
+                binding,
+                index,
+                operator,
+            } => {
+                let array_type = self
+                    .locals
+                    .get(binding)
+                    .copied()
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                let slot = self.local_slot(*binding)?;
+                let index = self.expression(index)?;
+                let array = self
+                    .emit(
+                        expression.span,
+                        Some(array_type),
+                        CfgInstructionKind::LoadLocal(slot),
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                let previous = self
+                    .emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::Index {
+                            receiver: array,
+                            index,
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                let one = self
+                    .emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::Literal(match self.types.get(expression.ty) {
+                            Ok(TypeKind::Builtin(BuiltinType::Int)) => {
+                                CfgLiteral::Integer("1".to_owned())
+                            }
+                            Ok(TypeKind::Builtin(BuiltinType::Float)) => {
+                                CfgLiteral::Float("1.0".to_owned())
+                            }
+                            _ => return Err(CfgLoweringError::UnsupportedCheckedForm),
+                        }),
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                let binary_operator = match operator.as_str() {
+                    "++" => "+",
+                    "--" => "-",
+                    _ => return Err(CfgLoweringError::UnsupportedCheckedForm),
+                };
+                let updated = self
+                    .emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::Binary {
+                            operator: binary_operator.to_owned(),
+                            left: previous,
+                            right: one,
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::ArraySet {
+                        slot,
+                        index,
+                        value: updated,
+                    },
+                )?;
+                Ok(previous)
+            }
+            TypedExprKind::StructPostfixUpdate {
+                binding,
+                name,
+                operator,
+            } => {
+                let struct_type = self
+                    .locals
+                    .get(binding)
+                    .copied()
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                let slot = self.local_slot(*binding)?;
+                let receiver = self
+                    .emit(
+                        expression.span,
+                        Some(struct_type),
+                        CfgInstructionKind::LoadLocal(slot),
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                let previous = self
+                    .emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::StructField {
+                            receiver,
+                            name: name.clone(),
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                let one = self
+                    .emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::Literal(match self.types.get(expression.ty) {
+                            Ok(TypeKind::Builtin(BuiltinType::Int)) => {
+                                CfgLiteral::Integer("1".to_owned())
+                            }
+                            Ok(TypeKind::Builtin(BuiltinType::Float)) => {
+                                CfgLiteral::Float("1.0".to_owned())
+                            }
+                            _ => return Err(CfgLoweringError::UnsupportedCheckedForm),
+                        }),
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                let binary_operator = match operator.as_str() {
+                    "++" => "+",
+                    "--" => "-",
+                    _ => return Err(CfgLoweringError::UnsupportedCheckedForm),
+                };
+                let updated = self
+                    .emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::Binary {
+                            operator: binary_operator.to_owned(),
+                            left: previous,
+                            right: one,
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::StructSet {
+                        slot,
+                        name: name.clone(),
+                        value: updated,
+                    },
+                )?;
+                Ok(previous)
+            }
+            TypedExprKind::ProjectedAssign {
+                place,
+                operator,
+                value,
+            } => {
+                let (place_root, root, mut projections) =
+                    self.prepare_projected_place(expression.span, place)?;
+                let input = self.expression(value)?;
+                // The right side may update a local root through a capture or
+                // mutate a module root; reload the owner before committing.
+                let root = self.load_projected_root(expression.span, place_root, root.ty)?;
+                let updated = if operator == "=" {
+                    // The right-hand side runs before projected loads, while
+                    // the index expressions were evaluated during preparation.
+                    input
+                } else {
+                    let binary_operator = match operator.as_str() {
+                        "+=" => "+",
+                        "-=" => "-",
+                        "*=" => "*",
+                        "/=" => "/",
+                        "%=" => "%",
+                        _ => return Err(CfgLoweringError::UnsupportedCheckedForm),
+                    };
+                    let projection_count = projections.len();
+                    let current = self.read_projected_place(
+                        expression.span,
+                        root,
+                        &mut projections,
+                        projection_count,
+                    )?;
+                    self.emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::Binary {
+                            operator: binary_operator.to_owned(),
+                            left: current,
+                            right: input,
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?
+                };
+                if operator == "=" {
+                    let receiver_count = projections
+                        .len()
+                        .checked_sub(1)
+                        .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                    self.read_projected_place(
+                        expression.span,
+                        root,
+                        &mut projections,
+                        receiver_count,
+                    )?;
+                }
+                self.commit_projected_place(expression.span, place_root, &projections, updated)?;
+                Ok(updated)
+            }
+            TypedExprKind::ProjectedUpdate {
+                place,
+                operator,
+                prefix,
+            } => {
+                let (place_root, root, mut projections) =
+                    self.prepare_projected_place(expression.span, place)?;
+                let projection_count = projections.len();
+                let previous = self.read_projected_place(
+                    expression.span,
+                    root,
+                    &mut projections,
+                    projection_count,
+                )?;
+                let one = self
+                    .emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::Literal(match self.types.get(expression.ty) {
+                            Ok(TypeKind::Builtin(BuiltinType::Int)) => {
+                                CfgLiteral::Integer("1".to_owned())
+                            }
+                            Ok(TypeKind::Builtin(BuiltinType::Float)) => {
+                                CfgLiteral::Float("1.0".to_owned())
+                            }
+                            _ => return Err(CfgLoweringError::UnsupportedCheckedForm),
+                        }),
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                let binary_operator = match operator.as_str() {
+                    "++" => "+",
+                    "--" => "-",
+                    _ => return Err(CfgLoweringError::UnsupportedCheckedForm),
+                };
+                let updated = self
+                    .emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::Binary {
+                            operator: binary_operator.to_owned(),
+                            left: previous,
+                            right: one,
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                self.commit_projected_place(expression.span, place_root, &projections, updated)?;
+                Ok(if *prefix { updated } else { previous })
             }
             TypedExprKind::ArrayAppend { binding, value } => {
                 let value = self.expression(value)?;
@@ -1150,17 +1850,122 @@ impl<'a> FunctionBuilder<'a> {
             }
             TypedExprKind::ArraySet {
                 binding,
+                operator,
                 index,
                 value,
             } => {
-                let index = self.expression(index)?;
                 let value = self.expression(value)?;
+                let index = self.expression(index)?;
+                let slot = self.local_slot(*binding)?;
+                let value = if operator == "=" {
+                    value
+                } else {
+                    let binary_operator = match operator.as_str() {
+                        "+=" => "+",
+                        "-=" => "-",
+                        "*=" => "*",
+                        "/=" => "/",
+                        "%=" => "%",
+                        _ => return Err(CfgLoweringError::UnsupportedCheckedForm),
+                    };
+                    let array_type = self
+                        .locals
+                        .get(binding)
+                        .copied()
+                        .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                    let array = self
+                        .emit(
+                            expression.span,
+                            Some(array_type),
+                            CfgInstructionKind::LoadLocal(slot),
+                        )?
+                        .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                    let current = self
+                        .emit(
+                            expression.span,
+                            Some(expression.ty),
+                            CfgInstructionKind::Index {
+                                receiver: array,
+                                index,
+                            },
+                        )?
+                        .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                    self.emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::Binary {
+                            operator: binary_operator.to_owned(),
+                            left: current,
+                            right: value,
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?
+                };
                 self.emit(
                     expression.span,
                     Some(expression.ty),
-                    CfgInstructionKind::ArraySet {
-                        slot: self.local_slot(*binding)?,
-                        index,
+                    CfgInstructionKind::ArraySet { slot, index, value },
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::StructSet {
+                binding,
+                operator,
+                name,
+                value,
+            } => {
+                let value = self.expression(value)?;
+                let slot = self.local_slot(*binding)?;
+                let value = if operator == "=" {
+                    value
+                } else {
+                    let binary_operator = match operator.as_str() {
+                        "+=" => "+",
+                        "-=" => "-",
+                        "*=" => "*",
+                        "/=" => "/",
+                        "%=" => "%",
+                        _ => return Err(CfgLoweringError::UnsupportedCheckedForm),
+                    };
+                    let struct_type = self
+                        .locals
+                        .get(binding)
+                        .copied()
+                        .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                    let receiver = self
+                        .emit(
+                            expression.span,
+                            Some(struct_type),
+                            CfgInstructionKind::LoadLocal(slot),
+                        )?
+                        .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                    let current = self
+                        .emit(
+                            expression.span,
+                            Some(expression.ty),
+                            CfgInstructionKind::StructField {
+                                receiver,
+                                name: name.clone(),
+                            },
+                        )?
+                        .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                    self.emit(
+                        expression.span,
+                        Some(expression.ty),
+                        CfgInstructionKind::Binary {
+                            operator: binary_operator.to_owned(),
+                            left: current,
+                            right: value,
+                        },
+                    )?
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?
+                };
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::StructSet {
+                        slot,
+                        name: name.clone(),
                         value,
                     },
                 )?
@@ -1181,6 +1986,15 @@ impl<'a> FunctionBuilder<'a> {
                     expression.span,
                     Some(expression.ty),
                     CfgInstructionKind::Call { callee, arguments },
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::CallableNarrow(value) => {
+                let value = self.expression(value)?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::CallableNarrow(value),
                 )?
                 .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
             }
@@ -1246,12 +2060,19 @@ impl<'a> FunctionBuilder<'a> {
                     return Err(CfgLoweringError::MissingTaskType);
                 }
                 let resume = self.new_block()?;
+                let cancel = self.new_block()?;
                 self.terminate(CfgTerminator::Suspend {
                     task,
                     task_type: task.ty,
                     result_type: expression.ty,
                     resume,
+                    cancel,
                 })?;
+                self.current = Some(cancel);
+                self.run_cleanups_to(0)?;
+                if self.current.is_some() {
+                    self.terminate(CfgTerminator::Cancelled)?;
+                }
                 self.current = Some(resume);
                 self.emit(
                     expression.span,
@@ -1539,8 +2360,8 @@ impl CfgTerminator {
                 .copied()
                 .chain(wildcard.iter().copied())
                 .collect(),
-            Self::Suspend { resume, .. } => vec![*resume],
-            Self::Return(_) | Self::Unreachable => Vec::new(),
+            Self::Suspend { resume, cancel, .. } => vec![*resume, *cancel],
+            Self::Return(_) | Self::Failure(_) | Self::Cancelled | Self::Unreachable => Vec::new(),
         };
         successors.into_iter()
     }

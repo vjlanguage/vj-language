@@ -1031,9 +1031,9 @@ impl ValueNameResolver<'_> {
                 }
             }
             ExprKind::Function(function) => self.function_expression(function, expression.span),
-            ExprKind::Lambda { parameters, body } => {
-                self.lambda_expression(expression.span, parameters, body)
-            }
+            ExprKind::Lambda {
+                parameters, body, ..
+            } => self.lambda_expression(expression.span, parameters, body),
             ExprKind::Binary { left, right, .. } => {
                 self.expression(left);
                 self.expression(right);

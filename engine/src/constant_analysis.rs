@@ -227,9 +227,9 @@ fn inspect_constant_expression(
         ExprKind::Group(inner) => {
             inspect_constant_expression(inner, names, graph, constants, dependencies)
         }
-        ExprKind::Unary { operator, operand }
-            if matches!(operator.as_str(), "+" | "-" | "!" | "~") =>
-        {
+        ExprKind::Unary {
+            operator, operand, ..
+        } if matches!(operator.as_str(), "+" | "-" | "!" | "~") => {
             inspect_constant_expression(operand, names, graph, constants, dependencies)
         }
         ExprKind::Binary {
@@ -382,7 +382,9 @@ fn evaluate_expression(
             depth + 1,
             local_constants,
         ),
-        ExprKind::Unary { operator, operand } => {
+        ExprKind::Unary {
+            operator, operand, ..
+        } => {
             if operator == "-"
                 && let ExprKind::Number {
                     kind: crate::syntax::NumberLiteralKind::Integer,

@@ -7,7 +7,9 @@
 
 use crate::checked_program::CheckedProgram;
 use crate::module_graph::{HostModule, ModuleId};
-use crate::semantic::{DeclarationId, LocalBindingId, ModuleNameResolution, ResolvedValue};
+use crate::semantic::{
+    DeclarationId, LocalBindingId, ModuleBinding, ModuleNameResolution, ResolvedValue,
+};
 use crate::syntax::{
     Block, Expr, ExprKind, ItemKind, LambdaBody, MatchPattern, NumberLiteralKind, Parameter,
     PropertyName, Span, Stmt, StmtKind, TemplatePart, VariableKind,
@@ -205,6 +207,8 @@ pub enum TypedStmtKind {
     Return(Option<TypedExpr>),
     Break,
     Continue,
+    Throw(TypedExpr),
+    Defer(TypedBlock),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -236,9 +240,37 @@ pub struct TypedExpr {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TypedPlacePath {
+    pub root: TypedPlaceRoot,
+    pub root_type: TypeId,
+    pub projections: Vec<TypedPlaceProjection>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TypedPlaceRoot {
+    Local(LocalBindingId),
+    Global(DeclarationId),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TypedPlaceProjection {
+    ArrayIndex {
+        index: Box<TypedExpr>,
+        owner_type: TypeId,
+        value_type: TypeId,
+    },
+    StructField {
+        name: String,
+        owner_type: TypeId,
+        value_type: TypeId,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TypedExprKind {
     ResolvedValue(ResolvedValue),
     Group(Box<TypedExpr>),
+    OptionalIntWrap(Box<TypedExpr>),
     IntegerLiteral(String),
     FloatLiteral(String),
     StringLiteral(String),
@@ -265,19 +297,56 @@ pub enum TypedExprKind {
         binding: LocalBindingId,
         value: Box<TypedExpr>,
     },
+    GlobalAssign {
+        declaration: DeclarationId,
+        operator: String,
+        value: Box<TypedExpr>,
+    },
+    PostfixUpdate {
+        binding: LocalBindingId,
+        operator: String,
+    },
+    ArrayPostfixUpdate {
+        binding: LocalBindingId,
+        index: Box<TypedExpr>,
+        operator: String,
+    },
+    StructPostfixUpdate {
+        binding: LocalBindingId,
+        name: String,
+        operator: String,
+    },
+    ProjectedAssign {
+        place: TypedPlacePath,
+        operator: String,
+        value: Box<TypedExpr>,
+    },
+    ProjectedUpdate {
+        place: TypedPlacePath,
+        operator: String,
+        prefix: bool,
+    },
     ArrayAppend {
         binding: LocalBindingId,
         value: Box<TypedExpr>,
     },
     ArraySet {
         binding: LocalBindingId,
+        operator: String,
         index: Box<TypedExpr>,
+        value: Box<TypedExpr>,
+    },
+    StructSet {
+        binding: LocalBindingId,
+        operator: String,
+        name: String,
         value: Box<TypedExpr>,
     },
     Call {
         callee: Box<TypedExpr>,
         arguments: Vec<TypedExpr>,
     },
+    CallableNarrow(Box<TypedExpr>),
     MakeClosure {
         code: ClosureCodeId,
         captures: Vec<TypedCapture>,
@@ -461,22 +530,148 @@ struct Lowerer<'a> {
 }
 
 impl Lowerer<'_> {
+    fn place_path(&mut self, expression: &Expr) -> Result<Option<TypedPlacePath>, TypedHirError> {
+        fn collect<'a>(expression: &'a Expr, projections: &mut Vec<&'a Expr>) -> bool {
+            match &expression.kind {
+                ExprKind::Name(_) => true,
+                ExprKind::Index { receiver, .. }
+                | ExprKind::Member {
+                    receiver,
+                    optional: false,
+                    scoped: false,
+                    ..
+                } => {
+                    if !collect(receiver, projections) {
+                        return false;
+                    }
+                    projections.push(expression);
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        let mut source_projections = Vec::new();
+        if !collect(expression, &mut source_projections) || source_projections.is_empty() {
+            return Ok(None);
+        }
+        let mut root = expression;
+        while let ExprKind::Index { receiver, .. }
+        | ExprKind::Member {
+            receiver,
+            optional: false,
+            scoped: false,
+            ..
+        } = &root.kind
+        {
+            root = receiver;
+        }
+        let ExprKind::Name(name) = &root.kind else {
+            return Ok(None);
+        };
+        let root_span = root.span;
+        let resolved = self
+            .names
+            .references
+            .get(&name.span)
+            .copied()
+            .ok_or(TypedHirError::MissingValueResolution)?;
+        let root = match resolved {
+            ResolvedValue::Local(binding) => TypedPlaceRoot::Local(binding),
+            ResolvedValue::Module(ModuleBinding::Declaration(declaration)) => {
+                TypedPlaceRoot::Global(declaration)
+            }
+            _ => return Ok(None),
+        };
+        if source_projections.len() == 1 && matches!(root, TypedPlaceRoot::Local(_)) {
+            return Ok(None);
+        }
+        let root_type = self
+            .body
+            .expression_types
+            .get(&root_span)
+            .copied()
+            .ok_or(TypedHirError::MissingExpressionType)?;
+
+        let mut projections = Vec::with_capacity(source_projections.len());
+        for projection in source_projections {
+            let receiver_span = match &projection.kind {
+                ExprKind::Index { receiver, .. } | ExprKind::Member { receiver, .. } => {
+                    receiver.span
+                }
+                _ => return Err(TypedHirError::UnsupportedCheckedForm),
+            };
+            let owner_type = self
+                .body
+                .expression_types
+                .get(&receiver_span)
+                .copied()
+                .ok_or(TypedHirError::MissingExpressionType)?;
+            let value_type = self
+                .body
+                .expression_types
+                .get(&projection.span)
+                .copied()
+                .ok_or(TypedHirError::MissingExpressionType)?;
+            match &projection.kind {
+                ExprKind::Index { index, .. } => {
+                    projections.push(TypedPlaceProjection::ArrayIndex {
+                        index: Box::new(self.expression(index)?),
+                        owner_type,
+                        value_type,
+                    })
+                }
+                ExprKind::Member { name, .. } => {
+                    let field_name = self
+                        .source
+                        .get(name.span.start..name.span.end)
+                        .ok_or(TypedHirError::UnsupportedCheckedForm)?
+                        .to_owned();
+                    projections.push(TypedPlaceProjection::StructField {
+                        name: field_name,
+                        owner_type,
+                        value_type,
+                    });
+                }
+                _ => return Err(TypedHirError::UnsupportedCheckedForm),
+            }
+        }
+        Ok(Some(TypedPlacePath {
+            root,
+            root_type,
+            projections,
+        }))
+    }
+
     fn closure(
         &mut self,
         expression: &Expr,
+        asynchronous: bool,
         parameters: &[Parameter],
         body: &LambdaBody,
         ty: TypeId,
     ) -> Result<(ClosureCodeId, Vec<TypedCapture>), TypedHirError> {
         let TypeKind::Function {
             parameters: parameter_types,
-            result,
+            result: function_result,
         } = self
             .types
             .get(ty)
             .map_err(|_| TypedHirError::UnsupportedCheckedForm)?
         else {
             return Err(TypedHirError::UnsupportedCheckedForm);
+        };
+        let result = if asynchronous {
+            match self
+                .types
+                .get(*function_result)
+                .map_err(|_| TypedHirError::UnsupportedCheckedForm)?
+            {
+                TypeKind::Task(result) => *result,
+                _ => return Err(TypedHirError::UnsupportedCheckedForm),
+            }
+        } else {
+            *function_result
         };
         if parameters.len() != parameter_types.len() {
             return Err(TypedHirError::UnsupportedCheckedForm);
@@ -548,9 +743,9 @@ impl Lowerer<'_> {
         };
         self.closures.push(TypedClosure {
             code,
-            asynchronous: false,
+            asynchronous,
             parameters: typed_parameters,
-            result: *result,
+            result,
             captures: captures.clone(),
             body: closure_body,
         });
@@ -741,9 +936,11 @@ impl Lowerer<'_> {
             ),
             StmtKind::Break => TypedStmtKind::Break,
             StmtKind::Continue => TypedStmtKind::Continue,
-            StmtKind::Throw(_) | StmtKind::Try { .. } | StmtKind::Defer(_) => {
+            StmtKind::Throw(expression) => TypedStmtKind::Throw(self.expression(expression)?),
+            StmtKind::Try { .. } => {
                 return Err(TypedHirError::UnsupportedCheckedForm);
             }
+            StmtKind::Defer(block) => TypedStmtKind::Defer(self.block(block)?),
         };
         Ok(TypedStmt {
             span: statement.span,
@@ -805,7 +1002,135 @@ impl Lowerer<'_> {
                     })
                     .collect::<Result<_, TypedHirError>>()?,
             ),
-            ExprKind::Unary { operator, operand } => TypedExprKind::Unary {
+            ExprKind::Unary {
+                operator,
+                operand,
+                prefix,
+            } if matches!(operator.as_str(), "++" | "--") => {
+                if let Some(place) = self.place_path(operand)? {
+                    TypedExprKind::ProjectedUpdate {
+                        place,
+                        operator: operator.clone(),
+                        prefix: *prefix,
+                    }
+                } else {
+                    let (binding, index, member) = match &operand.kind {
+                        crate::syntax::ExprKind::Name(name) => {
+                            let Some(ResolvedValue::Local(binding)) =
+                                self.names.references.get(&name.span).copied()
+                            else {
+                                return Err(TypedHirError::UnsupportedCheckedForm);
+                            };
+                            (binding, None, None)
+                        }
+                        crate::syntax::ExprKind::Index { receiver, index } => {
+                            let crate::syntax::ExprKind::Name(receiver_name) = &receiver.kind
+                            else {
+                                return Err(TypedHirError::UnsupportedCheckedForm);
+                            };
+                            let Some(ResolvedValue::Local(binding)) =
+                                self.names.references.get(&receiver_name.span).copied()
+                            else {
+                                return Err(TypedHirError::UnsupportedCheckedForm);
+                            };
+                            (binding, Some(self.expression(index)?), None)
+                        }
+                        crate::syntax::ExprKind::Member {
+                            receiver,
+                            name,
+                            optional: false,
+                            scoped: false,
+                        } => {
+                            let crate::syntax::ExprKind::Name(receiver_name) = &receiver.kind
+                            else {
+                                return Err(TypedHirError::UnsupportedCheckedForm);
+                            };
+                            let Some(ResolvedValue::Local(binding)) =
+                                self.names.references.get(&receiver_name.span).copied()
+                            else {
+                                return Err(TypedHirError::UnsupportedCheckedForm);
+                            };
+                            let member = self
+                                .source
+                                .get(name.span.start..name.span.end)
+                                .ok_or(TypedHirError::UnsupportedCheckedForm)?
+                                .to_owned();
+                            (binding, None, Some(member))
+                        }
+                        _ => return Err(TypedHirError::UnsupportedCheckedForm),
+                    };
+                    if *prefix {
+                        let one = match self
+                            .types
+                            .get(ty)
+                            .map_err(|_| TypedHirError::UnsupportedCheckedForm)?
+                        {
+                            TypeKind::Builtin(crate::types::BuiltinType::Int) => {
+                                TypedExprKind::IntegerLiteral("1".to_owned())
+                            }
+                            TypeKind::Builtin(crate::types::BuiltinType::Float) => {
+                                TypedExprKind::FloatLiteral("1.0".to_owned())
+                            }
+                            _ => return Err(TypedHirError::UnsupportedCheckedForm),
+                        };
+                        if let Some(index) = index {
+                            TypedExprKind::ArraySet {
+                                binding,
+                                operator: if operator == "++" { "+=" } else { "-=" }.to_owned(),
+                                index: Box::new(index),
+                                value: Box::new(TypedExpr {
+                                    span: operand.span,
+                                    ty,
+                                    kind: one,
+                                }),
+                            }
+                        } else if let Some(name) = member {
+                            TypedExprKind::StructSet {
+                                binding,
+                                operator: if operator == "++" { "+=" } else { "-=" }.to_owned(),
+                                name,
+                                value: Box::new(TypedExpr {
+                                    span: operand.span,
+                                    ty,
+                                    kind: one,
+                                }),
+                            }
+                        } else {
+                            TypedExprKind::Assign {
+                                operator: if operator == "++" { "+=" } else { "-=" }.to_owned(),
+                                binding,
+                                value: Box::new(TypedExpr {
+                                    span: operand.span,
+                                    ty,
+                                    kind: one,
+                                }),
+                            }
+                        }
+                    } else {
+                        if let Some(index) = index {
+                            TypedExprKind::ArrayPostfixUpdate {
+                                binding,
+                                index: Box::new(index),
+                                operator: operator.clone(),
+                            }
+                        } else if let Some(name) = member {
+                            TypedExprKind::StructPostfixUpdate {
+                                binding,
+                                name,
+                                operator: operator.clone(),
+                            }
+                        } else {
+                            TypedExprKind::PostfixUpdate {
+                                binding,
+                                operator: operator.clone(),
+                            }
+                        }
+                    }
+                }
+            }
+            ExprKind::Unary {
+                operator, operand, ..
+            } => TypedExprKind::Unary {
                 operator: operator.clone(),
                 operand: Box::new(self.expression(operand)?),
             },
@@ -823,10 +1148,18 @@ impl Lowerer<'_> {
                 target,
                 value,
             } => {
+                if let Some(place) = self.place_path(target)? {
+                    return Ok(TypedExpr {
+                        span: expression.span,
+                        ty,
+                        kind: TypedExprKind::ProjectedAssign {
+                            place,
+                            operator: operator.clone(),
+                            value: Box::new(self.expression(value)?),
+                        },
+                    });
+                }
                 if let ExprKind::Index { receiver, index } = &target.kind {
-                    if operator != "=" {
-                        return Err(TypedHirError::UnsupportedCheckedForm);
-                    }
                     let ExprKind::Name(receiver_name) = &receiver.kind else {
                         return Err(TypedHirError::UnsupportedCheckedForm);
                     };
@@ -840,7 +1173,39 @@ impl Lowerer<'_> {
                         ty,
                         kind: TypedExprKind::ArraySet {
                             binding,
+                            operator: operator.clone(),
                             index: Box::new(self.expression(index)?),
+                            value: Box::new(self.expression(value)?),
+                        },
+                    });
+                }
+                if let ExprKind::Member {
+                    receiver,
+                    name,
+                    optional: false,
+                    scoped: false,
+                } = &target.kind
+                {
+                    let ExprKind::Name(receiver_name) = &receiver.kind else {
+                        return Err(TypedHirError::UnsupportedCheckedForm);
+                    };
+                    let Some(ResolvedValue::Local(binding)) =
+                        self.names.references.get(&receiver_name.span).copied()
+                    else {
+                        return Err(TypedHirError::UnsupportedCheckedForm);
+                    };
+                    let field_name = self
+                        .source
+                        .get(name.span.start..name.span.end)
+                        .ok_or(TypedHirError::UnsupportedCheckedForm)?
+                        .to_owned();
+                    return Ok(TypedExpr {
+                        span: expression.span,
+                        ty,
+                        kind: TypedExprKind::StructSet {
+                            binding,
+                            operator: operator.clone(),
+                            name: field_name,
                             value: Box::new(self.expression(value)?),
                         },
                     });
@@ -848,15 +1213,20 @@ impl Lowerer<'_> {
                 let ExprKind::Name(name) = &target.kind else {
                     return Err(TypedHirError::UnsupportedCheckedForm);
                 };
-                let Some(ResolvedValue::Local(binding)) =
-                    self.names.references.get(&name.span).copied()
-                else {
-                    return Err(TypedHirError::UnsupportedCheckedForm);
-                };
-                TypedExprKind::Assign {
-                    operator: operator.clone(),
-                    binding,
-                    value: Box::new(self.expression(value)?),
+                match self.names.references.get(&name.span).copied() {
+                    Some(ResolvedValue::Local(binding)) => TypedExprKind::Assign {
+                        operator: operator.clone(),
+                        binding,
+                        value: Box::new(self.expression(value)?),
+                    },
+                    Some(ResolvedValue::Module(ModuleBinding::Declaration(declaration))) => {
+                        TypedExprKind::GlobalAssign {
+                            declaration,
+                            operator: operator.clone(),
+                            value: Box::new(self.expression(value)?),
+                        }
+                    }
+                    _ => return Err(TypedHirError::UnsupportedCheckedForm),
                 }
             }
             ExprKind::Call { callee, arguments } => {
@@ -885,8 +1255,13 @@ impl Lowerer<'_> {
                     }
                 }
             }
-            ExprKind::Lambda { parameters, body } => {
-                let (code, captures) = self.closure(expression, parameters, body, ty)?;
+            ExprKind::Lambda {
+                asynchronous,
+                parameters,
+                body,
+            } => {
+                let (code, captures) =
+                    self.closure(expression, *asynchronous, parameters, body, ty)?;
                 TypedExprKind::MakeClosure { code, captures }
             }
             ExprKind::Member { receiver, name, .. } => {
@@ -955,10 +1330,35 @@ impl Lowerer<'_> {
                         .collect::<Result<_, TypedHirError>>()?,
                 }
             }
-            ExprKind::Function(_) | ExprKind::Cast { .. } => {
+            ExprKind::Cast { value, .. } => {
+                let value = self.expression(value)?;
+                if matches!(
+                    self.types.get(value.ty),
+                    Ok(TypeKind::Builtin(crate::types::BuiltinType::Any))
+                ) && matches!(self.types.get(ty), Ok(TypeKind::Function { .. }))
+                {
+                    TypedExprKind::CallableNarrow(Box::new(value))
+                } else if value.ty == ty {
+                    TypedExprKind::Group(Box::new(value))
+                } else {
+                    return Err(TypedHirError::UnsupportedCheckedForm);
+                }
+            }
+            ExprKind::Function(_) => {
                 return Err(TypedHirError::UnsupportedCheckedForm);
             }
         };
+        if let Some(source_type) = self.body.optional_int_injections.get(&expression.span) {
+            return Ok(TypedExpr {
+                span: expression.span,
+                ty,
+                kind: TypedExprKind::OptionalIntWrap(Box::new(TypedExpr {
+                    span: expression.span,
+                    ty: *source_type,
+                    kind,
+                })),
+            });
+        }
         Ok(TypedExpr {
             span: expression.span,
             ty,

@@ -89,3 +89,5 @@ mod native_unit_enum_closure_test;
 mod native_unit_enum_payload_test;
 #[cfg(all(test, feature = "solution-native-baseline"))]
 mod native_unit_enum_struct_test;
+#[cfg(all(test, feature = "solution-native-baseline"))]
+mod optional_int_injection_test;

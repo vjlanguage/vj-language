@@ -56,6 +56,7 @@ enum NominalStructFieldKey {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct NominalStructKey {
     declaration: crate::semantic::DeclarationId,
+    type_arguments: Vec<crate::types::TypeId>,
     fields: Vec<(String, NominalStructFieldKey)>,
 }
 
@@ -158,7 +159,11 @@ impl NativeValueStore {
 
         let slot_id = u32::try_from(self.slots.len())
             .ok()
-            .filter(|slot_id| slot_id.checked_add(1).is_some())
+            .filter(|slot_id| {
+                slot_id.checked_add(1).is_some_and(|slot_plus_one| {
+                    u64::from(slot_plus_one) < crate::native_abi::VJ_NATIVE_CLOSURE_REFERENCE_BIT
+                })
+            })
             .ok_or(NativeValueError::SlotIdExhausted)?;
         self.slots.push(Slot {
             generation: 0,
@@ -199,7 +204,8 @@ impl NativeValueStore {
             | RuntimeValue::Bytes(_)
             | RuntimeValue::Array(_)
             | RuntimeValue::Enum { .. }
-            | RuntimeValue::Function(_) => false,
+            | RuntimeValue::Function(_)
+            | RuntimeValue::Closure(_) => false,
             RuntimeValue::Struct { type_arguments, .. } => !type_arguments.is_empty(),
             _ => true,
         }) {
@@ -319,7 +325,9 @@ impl NativeValueStore {
             | RuntimeValue::String(_)
             | RuntimeValue::Bytes(_)
             | RuntimeValue::Array(_)
-            | RuntimeValue::Enum { .. } => true,
+            | RuntimeValue::Enum { .. }
+            | RuntimeValue::Function(_)
+            | RuntimeValue::Closure(_) => true,
             RuntimeValue::Struct { type_arguments, .. } => type_arguments.is_empty(),
             _ => false,
         };
@@ -340,12 +348,48 @@ impl NativeValueStore {
         self.insert_array(values)
     }
 
+    pub(crate) fn set_array_element(
+        &mut self,
+        handle: VjValue,
+        index: i64,
+        value: RuntimeValue,
+    ) -> Result<VjValue, NativeValueError> {
+        let supported = match &value {
+            RuntimeValue::Null
+            | RuntimeValue::Boolean(_)
+            | RuntimeValue::Integer(_)
+            | RuntimeValue::Float(_)
+            | RuntimeValue::String(_)
+            | RuntimeValue::Bytes(_)
+            | RuntimeValue::Array(_)
+            | RuntimeValue::Enum { .. }
+            | RuntimeValue::Function(_)
+            | RuntimeValue::Closure(_) => true,
+            RuntimeValue::Struct { type_arguments, .. } => type_arguments.is_empty(),
+            _ => false,
+        };
+        if !supported {
+            return Err(NativeValueError::InvalidValue);
+        }
+        let index = usize::try_from(index).map_err(|_| NativeValueError::InvalidIndex)?;
+        let mut values = match self.get(handle)? {
+            RuntimeValue::Array(values) => values.as_ref().clone(),
+            _ => return Err(NativeValueError::InvalidValue),
+        };
+        let target = values
+            .get_mut(index)
+            .ok_or(NativeValueError::InvalidIndex)?;
+        *target = value;
+        self.insert_array(values)
+    }
+
     /// Store an immutable nongeneric struct behind an owner-local handle.
     /// Structs whose fields cannot be compared structurally are retained
     /// without interning. All structs consume the same bounded session budget.
     pub(crate) fn insert_nominal_struct(
         &mut self,
         declaration: crate::semantic::DeclarationId,
+        type_arguments: Vec<crate::types::TypeId>,
         fields: Vec<(String, RuntimeValue)>,
     ) -> Result<VjValue, NativeValueError> {
         if fields.len() > MAX_NATIVE_STRUCT_FIELDS
@@ -407,6 +451,7 @@ impl NativeValueStore {
             .collect::<Option<Vec<_>>>()
             .map(|fields| NominalStructKey {
                 declaration,
+                type_arguments: type_arguments.clone(),
                 fields,
             });
         if let Some(key) = &key {
@@ -419,7 +464,7 @@ impl NativeValueStore {
         }
         let value = RuntimeValue::Struct {
             declaration,
-            type_arguments: Arc::from([]),
+            type_arguments: Arc::from(type_arguments),
             fields: Arc::from(fields),
         };
         let handle = self.insert(value)?;
@@ -429,6 +474,33 @@ impl NativeValueStore {
             self.nominal_structs.insert(key, handle);
         }
         Ok(handle)
+    }
+
+    pub(crate) fn set_nominal_struct_field(
+        &mut self,
+        handle: VjValue,
+        declaration: crate::semantic::DeclarationId,
+        expected_type_arguments: &[crate::types::TypeId],
+        name: &str,
+        value: RuntimeValue,
+    ) -> Result<VjValue, NativeValueError> {
+        let RuntimeValue::Struct {
+            declaration: actual,
+            type_arguments: actual_type_arguments,
+            fields,
+        } = self.get(handle)?.clone()
+        else {
+            return Err(NativeValueError::InvalidValue);
+        };
+        if actual != declaration || actual_type_arguments.as_ref() != expected_type_arguments {
+            return Err(NativeValueError::InvalidValue);
+        }
+        let mut fields = fields.to_vec();
+        let Some((_, field)) = fields.iter_mut().find(|(field, _)| field == name) else {
+            return Err(NativeValueError::InvalidValue);
+        };
+        *field = value;
+        self.insert_nominal_struct(declaration, expected_type_arguments.to_vec(), fields)
     }
 
     pub(crate) fn array_element(
@@ -510,13 +582,30 @@ impl NativeValueStore {
     }
 
     /// Reclaim handles not present in the caller's complete active-root
-    /// snapshot. Source literals remain in the intern table only while their
-    /// owner has published them as roots.
+    /// snapshot. Null heap-handle sentinels are not object roots. Source
+    /// literals remain interned only while their owner publishes them as roots.
     pub(crate) fn sweep_unrooted(&mut self, roots: &[VjValue]) -> Result<usize, NativeValueError> {
         let mut live_handles = HashSet::with_capacity(roots.len());
         for root in roots {
+            if root.is_nullable_heap_handle_sentinel() {
+                continue;
+            }
             let normalized = self.normalize(*root)?;
             live_handles.insert(normalized.payload);
+        }
+        for (slot_index, slot) in self.slots.iter().enumerate() {
+            if slot.generation < 75 {
+                continue;
+            }
+            if let Some(value @ RuntimeValue::Closure(_)) = &slot.value {
+                let payload = (u64::from(slot.generation) << 32) | (slot_index as u64 + 1);
+                eprintln!(
+                    "TEMP native closure sweep slot={} generation={} rooted={} value={value:?}",
+                    slot_index + 1,
+                    slot.generation,
+                    live_handles.contains(&payload)
+                );
+            }
         }
 
         self.interned_strings
@@ -697,6 +786,7 @@ mod tests {
         let handle = owner
             .insert_nominal_struct(
                 declaration,
+                Vec::new(),
                 vec![
                     ("right".to_owned(), RuntimeValue::Integer(20)),
                     ("name".to_owned(), string("payload")),
@@ -723,6 +813,7 @@ mod tests {
         assert_eq!(
             owner.insert_nominal_struct(
                 declaration,
+                Vec::new(),
                 (0..=MAX_NATIVE_STRUCT_FIELDS)
                     .map(|index| { (format!("field{index}"), RuntimeValue::Integer(index as i64)) })
                     .collect(),
@@ -884,6 +975,29 @@ mod tests {
     }
 
     #[test]
+    fn sweep_ignores_nullable_heap_handle_sentinels() {
+        crate::isolate_test!(
+            sweep_ignores_nullable_heap_handle_sentinels,
+            __isolated_body_sweep_ignores_nullable_heap_handle_sentinels
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sweep_ignores_nullable_heap_handle_sentinels() {
+        let mut store = NativeValueStore::new().unwrap();
+        let dead = store.insert(string("unrooted")).unwrap();
+        let null = VjValue {
+            tag: VJ_VALUE_HEAP_HANDLE,
+            auxiliary: store.arena_id(),
+            payload: 0,
+        };
+
+        assert_eq!(store.sweep_unrooted(&[null]).unwrap(), 1);
+        assert_eq!(store.live_len(), 0);
+        assert_eq!(store.get(dead), Err(NativeValueError::StaleOrInvalidHandle));
+    }
+
+    #[test]
     fn sweeping_releases_live_resource_budgets_for_reuse() {
         crate::isolate_test!(
             sweeping_releases_live_resource_budgets_for_reuse,
@@ -902,6 +1016,7 @@ mod tests {
                     module: crate::module_graph::ModuleId::from_index(1),
                     item_index: 2,
                 },
+                Vec::new(),
                 vec![("value".to_owned(), RuntimeValue::Integer(7))],
             )
             .unwrap();

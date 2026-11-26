@@ -36,9 +36,9 @@ pub struct ModuleTypeResolution<'a> {
 /// Resolve type names in all declarations and bodies in the static module graph.
 ///
 /// Generic parameters are lexical type names scoped to their declaration.
-/// Local and imported declarations are resolved before builtins, so an
-/// explicitly declared name can shadow a builtin. Qualified type paths must
-/// name an imported namespace followed by one exported type declaration.
+/// Builtins occupy the type namespace independently of value and namespace
+/// imports. Qualified type paths must name an imported namespace followed by
+/// one exported type declaration.
 pub fn resolve_type_names<'graph>(
     graph: &'graph ModuleGraph,
     module_symbols: &[ModuleSymbols],
@@ -325,11 +325,11 @@ impl<'graph, 'symbols, 'diagnostics> TypeNameResolver<'graph, 'symbols, 'diagnos
         {
             return Some((ResolvedTypeName::Variable(*parameter), 0));
         }
-        if let Some(binding) = self.module_symbols.binding(&spelling) {
-            return self.resolve_declaration_binding(binding, name.span.start, &spelling);
-        }
         if let Some(builtin) = builtin_type(&spelling) {
             return Some((ResolvedTypeName::Builtin(builtin), 0));
+        }
+        if let Some(binding) = self.module_symbols.binding(&spelling) {
+            return self.resolve_declaration_binding(binding, name.span.start, &spelling);
         }
         if spelling == "Task" {
             return Some((ResolvedTypeName::TaskConstructor, 1));
@@ -551,7 +551,9 @@ impl<'graph, 'symbols, 'diagnostics> TypeNameResolver<'graph, 'symbols, 'diagnos
                 }
             }
             ExprKind::Function(function) => self.function_expression(function),
-            ExprKind::Lambda { parameters, body } => {
+            ExprKind::Lambda {
+                parameters, body, ..
+            } => {
                 for parameter in parameters {
                     self.parameter(parameter);
                 }
@@ -927,6 +929,78 @@ mod tests {
                 .count(),
             4
         );
+    }
+
+    #[test]
+    fn builtin_types_remain_visible_beside_same_named_module_namespaces() {
+        crate::isolate_test!(
+            builtin_types_remain_visible_beside_same_named_module_namespaces,
+            __isolated_body_builtin_types_remain_visible_beside_same_named_module_namespaces
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_builtin_types_remain_visible_beside_same_named_module_namespaces() {
+        let tree = TempTree::new();
+        let entry = tree.write(
+            "main.vj",
+            "import string from \"./stringTools.vj\"\nfunc echo(value: string) -> string { return string.echo(value); }\nfunc preserve<string>(value: string) -> string { return value; }\n",
+        );
+        tree.write(
+            "stringTools.vj",
+            "export func echo(value: string) -> string { return value; }\n",
+        );
+        let graph = tree.graph(&entry);
+
+        let resolved = resolve(&graph).unwrap();
+        assert_eq!(
+            resolved[0]
+                .references
+                .values()
+                .filter(|name| matches!(name, ResolvedTypeName::Builtin(BuiltinType::String)))
+                .count(),
+            2
+        );
+        assert_eq!(
+            resolved[0]
+                .references
+                .values()
+                .filter(|name| matches!(name, ResolvedTypeName::Variable(_)))
+                .count(),
+            2
+        );
+
+        let mut analysis = crate::module_analysis::analyze_modules(
+            &graph,
+            &crate::semantic::PreludeSymbols::default(),
+        )
+        .unwrap();
+        crate::body_analysis::analyze_bodies(&graph, &mut analysis).unwrap();
+    }
+
+    #[test]
+    fn contextual_generic_enum_constructors_use_expected_type_arguments() {
+        crate::isolate_test!(
+            contextual_generic_enum_constructors_use_expected_type_arguments,
+            __isolated_body_contextual_generic_enum_constructors_use_expected_type_arguments
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_contextual_generic_enum_constructors_use_expected_type_arguments() {
+        let tree = TempTree::new();
+        let entry = tree.write(
+            "main.vj",
+            "enum Outcome<T, E> { Okay(T), Failed(E) }\nfunc success() -> Outcome<string, int> { return Outcome::Okay(\"ok\"); }\nfunc failure() -> Outcome<string, int> { return Outcome::Failed(1); }\n",
+        );
+        let graph = tree.graph(&entry);
+
+        let mut analysis = crate::module_analysis::analyze_modules(
+            &graph,
+            &crate::semantic::PreludeSymbols::default(),
+        )
+        .unwrap();
+        crate::body_analysis::analyze_bodies(&graph, &mut analysis).unwrap();
     }
 
     #[test]
