@@ -69,11 +69,15 @@ its ARM64 result records a Cranelift regression against the Rust interpreter,
 not a Rust-versus-C++ comparison. The user has now made Rust performance at
 least equal to C++ an explicit requirement. The current scope therefore adds
 two atomic modules: one freezes the real-workload comparison protocol, and one
-requires both Rust execution solutions to meet that protocol. The first
-Rust-versus-C++ acquisition is complete but failed its performance threshold:
-Rust interpreter throughput is 63.42% of C++, and Cranelift throughput is
-2.15%. Current progress is **28/29 modules (96.55%)**. The remaining module is
-the root-cause fixes and ARM64 parity re-acquisition; Rust/C++ parity is not
+requires both Rust execution solutions to meet that protocol. The latest
+Rust-versus-C++ acquisition is complete but failed its performance threshold.
+A measured local string-operation path did not improve the gap and was removed;
+the R29 acquisition records interpreter throughput at 62.04% of C++ and
+Cranelift throughput at 56.19%. R37 and R38 three-pair SQL-validation-cache
+screens also failed: both Rust solutions measured about 39% of C++ throughput
+and 16.9–18.1x CPU per response, so the cache was removed. These diagnostic
+screens add no modules. Current progress remains **28/29 modules
+(96.55%)**. V3-05 remains the only pending module; Rust/C++ parity is not
 claimed until it passes.
 
 | Workstream | Accepted / target | Progress | Remaining boundary |
@@ -120,7 +124,7 @@ Passing a row proves only its named workload and contract.
 | V3-02 | Acquire paired native ARM64 measurements for the frozen workload and preserve raw evidence. | 1 → 1 | Accepted; 10/10 pairs passed all response and cleanup gates (40,960 validated requests per backend). [r16 raw evidence](evidence/runtime-backend-validation/vjblog-rust-backend-pair-arm64-20261126-r16/). |
 | V3-03 | Apply the frozen rule to the results and record pass, no-change, or stop decision. | 1 → 1 | Accepted with `regression`: throughput ratio 0.035785 (95% CI 0.035103–0.036138), p95 ratio 23.874 (23.710–24.659), peak RSS ratio 2.617 (2.607–2.625). Do not claim Cranelift acceleration for this workload; [r16 summary](evidence/runtime-backend-validation/vjblog-rust-backend-pair-arm64-20261126-r16/raw/summary.json). |
 | V3-04 | Freeze a native ARM64 real-service protocol comparing C++ component runtime with both Rust interpreter and Cranelift, including correctness, isolation, five numerical metrics, paired confidence rules, and stop condition. | 1 → 1 | Frozen before measurement; parity-decision, deterministic-bootstrap, and producer-output checks pass 3/3; r1/r2 stopped in preflight without application samples; [current Rust/C++ parity acquisition contract](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261126-r3/acquisition-plan.md). |
-| V3-05 | Both Rust execution solutions meet or exceed C++ on validated throughput, startup, p95 latency, server CPU per response, and peak RSS under the frozen V3-04 workload. | 0 → 1 | Measured `below-cpp`: interpreter throughput ratio 0.6342 (95% CI 0.6286–0.6391), p95 1.795×, CPU/response 3.989×; Cranelift throughput 0.02148 (0.02127–0.02212), startup 40.87×, p95 46.55×, CPU/response 39.26×. Root-cause analysis and optimized ARM64 re-acquisition remain; [r3 raw evidence and summary](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261126-r3/raw/summary.json). |
+| V3-05 | Both Rust execution solutions meet or exceed C++ on validated throughput, startup, p95 latency, server CPU per response, and peak RSS under the frozen V3-04 workload. | 0 → 1 | R29 remains the canonical ten-pair `below-cpp` result. R37/R38 validation-cache candidates failed near 0.39 throughput and 16.9–18.1× CPU/response. R40 sampling plus SQLx 0.9 source inspection identified per-cell `sqlite3_value_dup/free` row materialization; R41 removed that copy and passed only its three-pair screen. The formal R42 ten-pair result still failed: interpreter throughput 0.6345, p95 2.2579, CPU/response 8.6386; Cranelift throughput 0.7095, p95 2.1427, CPU/response 7.1797. R43 then sampled recurring SQLite preparation/parsing in `sqlite_batch::query`. R44 tested SQLx-owned cached statements but failed its screen: both Rust throughputs fell to about 0.423 of C++, p95 rose to 2.68×, and CPU/response rose to 14.1–15.2×. The root cause is not yet resolved; R45 samples the exact R44 producers to identify the dominant request-stack node before another implementation change. V3-05 stays 0/1; no formal acceptance rerun is justified until the diagnostic screen passes. See [R29 result](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261126-r29/result.md), [R39 control](evidence/runtime-backend-validation/vjblog-rust-cpp-sql-validation-baseline-control-arm64-20261126-r39/result.md), [R40 profile](evidence/runtime-backend-validation/vjblog-rust-cpp-sql-cache-hotpath-arm64-20261126-r40/acquisition/), [R41 screen](evidence/runtime-backend-validation/vjblog-rust-cpp-sql-row-stream-arm64-20261126-r41/result.md), [R42 result](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261126-r4/result.md), and [R44 screen](evidence/runtime-backend-validation/vjblog-rust-cpp-cached-sqlite-statement-arm64-20261126-r44/result.md). |
 
 Progress is recomputed only from this register. New discoveries that fall inside
 an existing row are recorded as sub-items and do not increase the denominator;
