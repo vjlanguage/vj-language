@@ -4492,9 +4492,10 @@ fn __isolated_body_ordinary_run_starts_the_vjblog_product_entry_through_the_repl
             .args(["run"])
             .arg(repository_root.join("vjblog/api.vj"))
             .current_dir(repository_root)
-            .envs(std::env::vars().filter(|(name, _)| {
-                !name.starts_with("VJ_") && !name.starts_with("VJBLOG_")
-            }))
+            .envs(
+                std::env::vars()
+                    .filter(|(name, _)| !name.starts_with("VJ_") && !name.starts_with("VJBLOG_")),
+            )
             .env("VJ_ENV", "development")
             .env("VJBLOG_ROOT", &package.0)
             .env("VJBLOG_PORT", port.to_string())
@@ -5533,7 +5534,10 @@ async func main() {{
         }
         match TcpStream::connect(("127.0.0.1", port)) {
             Ok(stream) => {
-                break send_http_request(stream, b"GET /api/search?q=%20Rust%20&kind=post&limit=1&page=999");
+                break send_http_request(
+                    stream,
+                    b"GET /api/search?q=%20Rust%20&kind=post&limit=1&page=999",
+                );
             }
             Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
             Err(error) => panic!("VJBlog public search listener did not become ready: {error}"),
@@ -6018,7 +6022,12 @@ async func main() -> int {{
 
     let result = run_package(&package).output().unwrap();
 
-    assert_eq!(result.status.code(), Some(42), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(
+        result.status.code(),
+        Some(42),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
 }
 
 #[test]
@@ -6084,7 +6093,8 @@ fn ordinary_run_executes_alter_check_validation_without_accepting_returning_writ
 }
 
 #[allow(dead_code)]
-fn __isolated_body_ordinary_run_executes_alter_check_validation_without_accepting_returning_writes() {
+fn __isolated_body_ordinary_run_executes_alter_check_validation_without_accepting_returning_writes()
+{
     let package = TemporaryPackage::new("");
     let database = package.0.join("alter-check.sqlite");
     let source = format!(

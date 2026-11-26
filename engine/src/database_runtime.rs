@@ -788,7 +788,10 @@ mod sqlite_batch {
         }
     }
 
-    pub(super) fn execute_result_columns_require_query(sql: &str, has_result_columns: bool) -> bool {
+    pub(super) fn execute_result_columns_require_query(
+        sql: &str,
+        has_result_columns: bool,
+    ) -> bool {
         has_result_columns && !is_alter_table_statement(sql)
     }
 
@@ -847,7 +850,14 @@ mod sqlite_batch {
         let mut statement = ptr::null_mut();
         let mut tail = ptr::null();
         let status = unsafe {
-            sqlite::sqlite3_prepare_v3(database, sql_cstring.as_ptr(), -1, 0, &mut statement, &mut tail)
+            sqlite::sqlite3_prepare_v3(
+                database,
+                sql_cstring.as_ptr(),
+                -1,
+                0,
+                &mut statement,
+                &mut tail,
+            )
         };
         if status != sqlite::SQLITE_OK || statement.is_null() {
             if !statement.is_null() {

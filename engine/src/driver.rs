@@ -2583,8 +2583,8 @@ mod tests {
             PackageResolver::load(package.entry(), package.stdlib(), []).expect("package resolves");
         let session = CompilationSession::load(package.entry(), &VjSourceParser, &resolver)
             .expect("package graph loads");
-        let checked = CheckedProgram::check(&session, &PreludeSymbols::default())
-            .expect("package checks");
+        let checked =
+            CheckedProgram::check(&session, &PreludeSymbols::default()).expect("package checks");
         let entry_module = session.graph().entry();
         let entry = checked.module_analysis().module_symbols[entry_module.index()]
             .declaration("main")
@@ -2592,19 +2592,15 @@ mod tests {
         let cfg = checked.lower_typed_cfg().expect("checked CFG lowers");
         let interpreted = {
             let mut host = NoHostFunctions;
-            let mut interpreter = crate::execution::Interpreter::new(&cfg, &mut host)
-                .expect("interpreter starts");
+            let mut interpreter =
+                crate::execution::Interpreter::new(&cfg, &mut host).expect("interpreter starts");
             interpreter
                 .run_entry_to_completion(entry, Vec::new())
                 .expect("interpreter async entry completes")
         };
-        let native = crate::execution_backend::execute_entry(
-            &cfg,
-            entry,
-            &mut NoHostFunctions,
-            true,
-        )
-        .expect("Cranelift async entry completes");
+        let native =
+            crate::execution_backend::execute_entry(&cfg, entry, &mut NoHostFunctions, true)
+                .expect("Cranelift async entry completes");
         assert_eq!(interpreted, RuntimeValue::Integer(42));
         assert_eq!(native, interpreted);
     }
@@ -2756,7 +2752,8 @@ async func main() -> int {
 
     #[cfg(feature = "solution-native-baseline")]
     #[allow(dead_code)]
-    fn __isolated_body_native_backend_preserves_vjblog_policy_headers_through_repeated_aggregate_updates() {
+    fn __isolated_body_native_backend_preserves_vjblog_policy_headers_through_repeated_aggregate_updates()
+     {
         let source = VjBlogWorkspaceEntry::new(
             r#"
 import policies from "vjblog/src/api/httpPolicies"
@@ -5842,7 +5839,8 @@ func main() -> int {{
 
     #[cfg(feature = "solution-native-baseline")]
     #[allow(dead_code)]
-    fn __isolated_body_native_backend_dispatches_closure_field_assigned_after_struct_construction() {
+    fn __isolated_body_native_backend_dispatches_closure_field_assigned_after_struct_construction()
+    {
         let package = TempPackage::new(
             "struct HandlerSlot { handler: (int) -> int } func addOne(value: int) -> int { return value + 1; } func main() -> int { var route = HandlerSlot { handler: addOne }; route.handler = (value: int) => value + 2; return route.handler(40); }",
         );
@@ -9565,9 +9563,11 @@ async func main() -> int {
             let RuntimeValue::Struct { fields, .. } = response else {
                 panic!("public route callback returns a Response struct");
             };
-            assert!(fields.iter().any(|(name, value)| {
-                name == "status" && value == &RuntimeValue::Integer(200)
-            }));
+            assert!(
+                fields.iter().any(|(name, value)| {
+                    name == "status" && value == &RuntimeValue::Integer(200)
+                })
+            );
             assert!(fields.iter().any(|(name, value)| {
                 name == "body"
                     && matches!(value, RuntimeValue::String(body) if body.contains("\"items\":[]") && body.contains("\"page_size\":\"10\""))
