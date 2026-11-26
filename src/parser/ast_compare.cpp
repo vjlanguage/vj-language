@@ -633,6 +633,9 @@ static ASTCompareResult ast_expr_compare_binding_kind(
                        flags, depth + 1);
             break;
         case EXPR_LAMBDA:
+            if (a->as.lambda.is_async != b->as.lambda.is_async) {
+                RETURN_DIFF("lambda async effect mismatch", a, b, depth);
+            }
             if (a->as.lambda.is_expression != b->as.lambda.is_expression) {
                 RETURN_DIFF("lambda body type mismatch", a, b, depth);
             }

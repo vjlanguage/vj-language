@@ -108,6 +108,7 @@ inline std::optional<Image> capture(const CheckedTypedBody& body, const Referenc
         for (const auto& fml : s.lambda_formals) e.lambda_formals.push_back(formal(fml));
         e.lambda_expression = {s.lambda_body_expression_index}; e.lambda_statement = {s.lambda_body_statement_index};
         e.lambda_is_expression = s.lambda_is_expression;
+        e.lambda_asynchronous = s.lambda_asynchronous;
         for (auto id : s.operand_expression_indices) e.operands.push_back({id});
         for (auto id : s.checked_argument_expression_indices) e.checked_arguments.push_back({id});
         for (auto id : s.match_pattern_indices) e.match_patterns.push_back({id});

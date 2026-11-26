@@ -3443,7 +3443,7 @@ static ASTExpr* llstar_parse_grouping_direct(LLStarParser* parser) {
     return ast_grouping_expr_impl(parser->arena, expr, loc);
 }
 
-static ASTNode* llstar_parse_lambda_expr_direct(LLStarParser* parser) {
+static ASTNode* llstar_parse_lambda_expr_direct(LLStarParser* parser, bool is_async = false) {
     ParserTokenView const lparen_view = llstar_current_token_view(parser);
     if (!lparen_view.is(TOKEN_LPAREN)) {
         llstar_error_impl(parser, "Expected '(' to start lambda");
@@ -3476,8 +3476,10 @@ static ASTNode* llstar_parse_lambda_expr_direct(LLStarParser* parser) {
         }
     }
 
-    return (ASTNode*)ast_lambda_expr_impl(
+    ASTExpr* lambda = ast_lambda_expr_impl(
         parser->arena, params, param_count, body_expr, body_block, loc);
+    if (lambda) lambda->as.lambda.is_async = is_async;
+    return (ASTNode*)lambda;
 }
 
 static ASTTypeParam* llstar_parse_type_params_direct(LLStarParser* parser, size_t* out_count) {
@@ -6200,6 +6202,15 @@ static ASTNode* llstar_parse_primary_rule_direct(LLStarParser* parser) {
     }
     if (la1_view.is(vj::parser::parser_token_kind(TOKEN_KW_COMPTIME))) {
         return (ASTNode*)llstar_parse_comptime_expr_direct(parser);
+    }
+    if (la1_view.is(vj::parser::parser_token_kind(TOKEN_KW_ASYNC)) &&
+        la2_view.is(vj::parser::parser_token_kind(TOKEN_LPAREN))) {
+        llstar_consume_impl(parser);
+        if (!llstar_primary_starts_lambda(parser)) {
+            llstar_error_impl(parser, "Expected async lambda after 'async'");
+            return nullptr;
+        }
+        return llstar_parse_lambda_expr_direct(parser, true);
     }
     if (la1_view.is(vj::parser::parser_token_kind(TOKEN_AT))) {
         return (ASTNode*)llstar_parse_macro_call_direct(parser);

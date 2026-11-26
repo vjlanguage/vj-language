@@ -331,7 +331,8 @@ public:
         const auto* signature = instance_types ? instance_types->resolve(lambda.checked_type) : lambda.checked_type;
         if (!signature) { error = "direct CFG lambda instance type resolution failed"; return std::nullopt; }
         const CallableEntry callable{lambda.lambda_formals,
-            lambda.lambda_body_statement_index, lambda.lambda_body_expression_index};
+            lambda.lambda_body_statement_index, lambda.lambda_body_expression_index,
+            lambda.lambda_asynchronous};
         return lower_callable(callable, *signature, error, functions, literals, layouts,
             lambda.captures, lambdas, capture_table, globals, host_types, type_identities,
             variant_payloads, capture_types, instance_types, &body, memory);

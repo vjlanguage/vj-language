@@ -1,0 +1,19 @@
+async func fetchValue() -> int {
+    mut work = 0
+    while work < 1000 {
+        work = work + 1
+    }
+    return 7
+}
+
+async func main() -> int {
+    mut counter = 1
+    let increment: func(int) -> Task<int> = async (amount: int) => {
+        counter = counter + amount
+        let fetched = await fetchValue()
+        counter = counter + fetched
+        return counter
+    }
+    let result = await increment(1)
+    return counter + result
+}

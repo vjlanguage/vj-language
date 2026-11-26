@@ -626,6 +626,7 @@ struct ASTLambdaExpr {
     ASTExpr* body_expr;     // For expression body: (x) => x + 1
     ASTStmt* body_block;    // For block body: (x) => { return x + 1 }
     bool is_expression;     // true if body_expr, false if body_block
+    bool is_async;          // true if declared `async (params) => ...`
 
     // Borrowed lexical scope from the checking session; clones must be checked again.
     struct Scope* checked_scope;

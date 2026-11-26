@@ -3160,7 +3160,7 @@ private:
             }
             auto& lazy = result.owned_.functions_.emplace_back();
             lazy.descriptor.entry_block = VJ_CPP_LAZY_FUNCTION_ENTRY;
-            lazy.descriptor.asynchronous = 0;
+            lazy.descriptor.asynchronous = entry->lambda_asynchronous ? 1U : 0U;
             const auto parameter_count = entry->lambda_formals.size();
             if (parameter_count > UINT32_MAX) {
                 error = "direct source lazy lambda parameter table exceeds ABI limits";
@@ -3215,6 +3215,9 @@ private:
                 lazy.local_type_roots[parameter] = identity->second;
             }
             const auto* completion = signature->as.function.return_type;
+            if (entry->lambda_asynchronous && completion &&
+                completion->kind == TypeKind::TYPE_TASK)
+                completion = completion->as.task.result_type;
             const auto result_scalar = completion
                 ? CheckedExpressionCfg::storage_type(lambda.types->resolve(completion),
                     &lowering_context->record_layouts)
@@ -3224,7 +3227,7 @@ private:
                 return std::nullopt;
             }
             lazy.descriptor.result_type = *result_scalar;
-            if (!publish_signature(signature, "<lambda>")) {
+            if (!publish_signature(signature, "<lambda>", entry->lambda_asynchronous)) {
                 error = "direct source lambda lacks an owned instance signature identity";
                 return std::nullopt;
             }

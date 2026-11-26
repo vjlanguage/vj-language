@@ -75,7 +75,7 @@ VJ_BODY_RECORD(Entry, VJ_BODY_ENTRY)
     X(std::uint32_t, lambda_parameter_count) X(bool, conversions_complete) X(bool, storage_conversions_complete) \
     X(std::vector<Conversion>, conversions) X(std::vector<Conversion>, storage_conversions) \
     X(std::vector<Capture>, captures) X(std::vector<Formal>, lambda_formals) \
-    X(ExpressionRef, lambda_expression) X(StatementRef, lambda_statement) X(bool, lambda_is_expression) \
+    X(ExpressionRef, lambda_expression) X(StatementRef, lambda_statement) X(bool, lambda_is_expression) X(bool, lambda_asynchronous) \
     X(std::vector<ExpressionRef>, operands) X(std::vector<ExpressionRef>, checked_arguments) \
     X(std::vector<PatternRef>, match_patterns) X(std::vector<ExpressionRef>, match_values) \
     X(std::vector<StatementRef>, match_bodies) X(std::vector<bool>, match_is_block) \

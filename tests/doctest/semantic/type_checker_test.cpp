@@ -119,6 +119,55 @@ TEST_CASE("type_checker_checker_init_null") {
 
 }
 
+TEST_CASE("type_checker_type_resolution_null_context_returns_without_dereference") {
+    CHECK(type_checker_resolve_type(nullptr, "int", 3) == nullptr);
+    CHECK(type_checker_resolve_type_expr(nullptr, nullptr) == nullptr);
+    CHECK(type_binary_result(nullptr, static_cast<VJTokenType>(0), nullptr, nullptr) == nullptr);
+    CHECK(type_unary_result(nullptr, static_cast<VJTokenType>(0), nullptr) == nullptr);
+
+    Arena arena;
+    arena_init(&arena, 4096);
+    TypeContext types;
+    REQUIRE(type_context_init(&types, &arena));
+    TypeChecker checker;
+    REQUIRE(type_checker_init(&checker, &types, nullptr, &arena));
+
+    CHECK(type_checker_resolve_type(&checker, nullptr, 0) == type_error(&types));
+    CHECK(type_checker_resolve_type_expr(&checker, nullptr) == type_error(&types));
+    CHECK(type_binary_result(&checker, static_cast<VJTokenType>(0), nullptr, nullptr) == type_error(&types));
+    CHECK(type_unary_result(&checker, static_cast<VJTokenType>(0), nullptr) == type_error(&types));
+
+    type_checker_destroy(&checker);
+    type_context_destroy(&types);
+    arena_destroy_contents(&arena);
+}
+
+TEST_CASE("type_checker_generic_type_parameter_shadows_builtin_type") {
+    Arena arena;
+    arena_init(&arena, 4096);
+    TypeContext types;
+    REQUIRE(type_context_init(&types, &arena));
+
+    TypeChecker checker;
+    REQUIRE(type_checker_init(&checker, &types, nullptr, &arena));
+    const char* names[] = {"string"};
+    const size_t name_lengths[] = {6};
+    GenericContext* const generic =
+        type_checker_enter_generic(&checker, names, name_lengths, nullptr, 1);
+    REQUIRE(generic != nullptr);
+
+    Type* const parameter_type = type_checker_lookup_type_param(&checker, "string", 6);
+    REQUIRE(parameter_type != nullptr);
+    CHECK(type_checker_resolve_type(&checker, "string", 6) == parameter_type);
+
+    type_checker_exit_generic(&checker);
+    CHECK(type_checker_resolve_type(&checker, "string", 6) == type_string(&types));
+
+    type_checker_destroy(&checker);
+    type_context_destroy(&types);
+    arena_destroy_contents(&arena);
+}
+
 TEST_CASE("type_checker_checker_reset") {
     Arena arena;
     arena_init(&arena, 4096);

@@ -321,7 +321,7 @@ inline std::optional<std::vector<std::uint8_t>> encode(const Image& image, const
     if (!validate(image, schema, error)) return std::nullopt;
     detail::Writer writer;
     for (auto c : detail::magic) writer.byte(c);
-    writer.field(std::uint32_t{1}); writer.field(image);
+    writer.field(std::uint32_t{2}); writer.field(image);
     if (!writer.good) { error = "body image wire size limit"; return std::nullopt; }
     return std::move(writer.bytes);
 }
@@ -337,12 +337,49 @@ inline std::optional<Image> read_image(Reader& reader, const Universe& expected,
     }
     std::uint32_t version = 0; reader.field(version);
     Image image; reader.field(image.universe);
-    if (!reader.good || version != 1 || image.universe != expected) {
+    if (!reader.good || (version != 1 && version != 2) || image.universe != expected) {
         error = "body image version or authenticated universe mismatch"; return std::nullopt;
     }
-    std::apply([&](auto& universe, auto&... members) {
-        (void)universe; (reader.field(members), ...);
-    }, image.fields());
+    reader.field(image.entry);
+    if (version == 1) {
+        std::uint32_t count = 0; reader.field(count);
+        if (!reader.good || count > max_items - reader.elements || count > reader.bytes.size() - reader.position ||
+            !reader.charge(count, sizeof(Expression))) {
+            error = "body image malformed expression rows or resource limit"; return std::nullopt;
+        }
+        reader.elements += count;
+        image.expressions.resize(count);
+        for (auto& e : image.expressions) {
+            reader.field(e.kind); reader.field(e.type); reader.field(e.fact_binding);
+            reader.field(e.fact_call_target); reader.field(e.fact_call_signature);
+            reader.field(e.source_offset); reader.field(e.operation); reader.field(e.member_operation);
+            reader.field(e.binding); reader.field(e.reference_declaration); reader.field(e.reference_signature);
+            reader.field(e.reference_identity); reader.field(e.has_reference);
+            reader.field(e.call_target); reader.field(e.call_variant); reader.field(e.call_signature);
+            reader.field(e.instantiation); reader.field(e.receiver_parameter_count);
+            reader.field(e.argument_count); reader.field(e.checked_argument_count);
+            reader.field(e.has_type_arguments); reader.field(e.has_workflow_input); reader.field(e.has_callee_operand);
+            reader.field(e.unary_prefix); reader.field(e.lambda_parameter_count);
+            reader.field(e.conversions_complete); reader.field(e.storage_conversions_complete);
+            reader.field(e.conversions); reader.field(e.storage_conversions); reader.field(e.captures);
+            reader.field(e.lambda_formals); reader.field(e.lambda_expression); reader.field(e.lambda_statement);
+            reader.field(e.lambda_is_expression); reader.field(e.operands); reader.field(e.checked_arguments);
+            reader.field(e.match_patterns); reader.field(e.match_values); reader.field(e.match_bodies);
+            reader.field(e.match_is_block); reader.field(e.field_names); reader.field(e.field_is_spread);
+            reader.field(e.operand_is_spread); reader.field(e.borrowable_access_chain);
+            reader.field(e.borrowable_access_chain_complete); reader.field(e.integer_value);
+            reader.field(e.float_bits); reader.field(e.bool_value); reader.field(e.string_value);
+            reader.field(e.member_name); reader.field(e.has_literal_value);
+            if (!reader.good) break;
+        }
+        reader.field(image.statements); reader.field(image.patterns); reader.field(image.cleanup_regions);
+        reader.field(image.expression_order); reader.field(image.discovery_roots); reader.field(image.discovery_bindings);
+        reader.field(image.hosts); reader.field(image.callable_uses); reader.field(image.lambdas);
+    } else {
+        std::apply([&](auto& universe, auto& entry, auto&... members) {
+            (void)universe; (void)entry; (reader.field(members), ...);
+        }, image.fields());
+    }
     if (!reader.good) {
         error = "body image malformed, truncated or resource limit"; return std::nullopt;
     }
@@ -351,7 +388,7 @@ inline std::optional<Image> read_image(Reader& reader, const Universe& expected,
 }
 inline void write_image(Writer& writer, const Image& image) {
     for (auto c : magic) writer.byte(c);
-    writer.field(std::uint32_t{1}); writer.field(image);
+    writer.field(std::uint32_t{2}); writer.field(image);
 }
 } // namespace detail
 

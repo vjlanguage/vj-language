@@ -525,6 +525,7 @@ static void clone_expr_lambda(Arena* arena, ASTExpr* clone, const ASTExpr* expr,
     clone->as.lambda.checked_formals_published = false;
     clone->as.lambda.param_count = expr->as.lambda.param_count;
     clone->as.lambda.is_expression = expr->as.lambda.is_expression;
+    clone->as.lambda.is_async = expr->as.lambda.is_async;
     if (expr->as.lambda.is_expression) {
         clone->as.lambda.body_expr = ast_clone_expr_impl(arena, expr->as.lambda.body_expr, flags);
         clone->as.lambda.body_block = nullptr;

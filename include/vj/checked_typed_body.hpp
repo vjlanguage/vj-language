@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vj/checked_body_fact.hpp"
+#include "vj/type_view.hpp"
 #include <memory>
 #include <span>
 #include <string>
@@ -516,6 +517,16 @@ struct CheckedTypedBody final {
                         : (!structure.lambda_body_block || structure.lambda_body_expression))) {
                     error = "typed body seal found an incomplete lambda body contract";
                     return {};
+                }
+                if (structure.lambda_asynchronous) {
+                    const auto* function = structure.checked_type
+                        ? vj::TypeView(structure.checked_type).as_function() : nullptr;
+                    const auto* task = function && function->return_type
+                        ? vj::TypeView(function->return_type).as_task() : nullptr;
+                    if (!task || !task->result_type) {
+                        error = "typed body seal found an async lambda without a Task result";
+                        return {};
+                    }
                 }
                 if (structure.lambda_is_expression) {
                     const auto body = result->expression_index.find(structure.lambda_body_expression);

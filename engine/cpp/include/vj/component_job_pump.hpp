@@ -113,6 +113,27 @@ private:
             error="job boundary instruction is outside its admitted body";return false;
         }
         const auto& op=body.instructions[boundary.instruction];
+        const bool captures_environment = op.opcode==VJ_CPP_OPCODE_MAKE_CLOSURE ||
+            ((op.opcode==VJ_CPP_OPCODE_LOAD_LOCAL || op.opcode==VJ_CPP_OPCODE_STORE_LOCAL) &&
+             op.local_slot<layout.shared_locals.size() && layout.shared_locals[op.local_slot]);
+        if(captures_environment){
+            const bool collection_due=runtime_.environments()->collection_due(error);
+            if(!error.empty())return false;
+            if(collection_due){
+                // Environment storage is allocated by Effect handlers rather
+                // than allocating kernels. Defer collection until the exact
+                // pending boundary is outside advance_with_effect so the
+                // collector can enumerate the live scheduler continuation.
+                if(in_turn){
+                    if(!retry_turn){error="environment collection requires a scheduler boundary retry";return false;}
+                    *retry_turn=true;return false;
+                }
+                if(!collect(error)){
+                    if(!error.empty())error="environment collection: "+error;
+                    return false;
+                }
+            }
+        }
         if (runtime_.cost_profile() &&
             (op.opcode==VJ_CPP_OPCODE_CALL_HOST || op.opcode==VJ_CPP_OPCODE_HOST_FUNCTION_ID ||
              op.opcode==VJ_CPP_OPCODE_CALL_INDIRECT))

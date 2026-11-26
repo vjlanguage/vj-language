@@ -1,0 +1,16 @@
+func invokeCapturedValue(value: int) -> int {
+    mut captured = value
+    let callback: func() -> int = () => captured
+    captured = captured + 1
+    return callback()
+}
+
+func main() -> int {
+    mut index = 0
+    mut value = 0
+    while index < 64 {
+        value = invokeCapturedValue(index + 1)
+        index = index + 1
+    }
+    return value
+}

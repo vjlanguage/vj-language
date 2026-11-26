@@ -672,7 +672,7 @@ bool type_is_logical(const Type* type);
  * @param op The operator token type
  * @param left Left operand type
  * @param right Right operand type
- * @return Result type, or error type if invalid
+ * @return Result type, the checker error type for invalid operands, or nullptr when no checker is supplied
  */
 Type* type_binary_result(TypeChecker* checker, VJTokenType op,
                          const Type* left, const Type* right);
@@ -682,7 +682,7 @@ Type* type_binary_result(TypeChecker* checker, VJTokenType op,
  * @param checker The type checker
  * @param op The operator token type
  * @param operand Operand type
- * @return Result type, or error type if invalid
+ * @return Result type, the checker error type for an invalid operand, or nullptr when no checker is supplied
  */
 Type* type_unary_result(TypeChecker* checker, VJTokenType op, const Type* operand);
 
@@ -746,7 +746,7 @@ Type* type_checker_current_return_type(const TypeChecker* checker);
  * @param checker The type checker
  * @param type_name Type name string
  * @param name_length Length of type name
- * @return The resolved type, or error type if not found
+ * @return The resolved type, the checker error type for invalid input or an unresolved name, or nullptr when no checker is supplied
  */
 Type* type_checker_resolve_type(TypeChecker* checker, const char* type_name, size_t name_length);
 
@@ -758,7 +758,7 @@ Type* type_checker_resolve_type(TypeChecker* checker, const char* type_name, siz
  * 
  * @param checker The type checker
  * @param type_expr The AST type expression to resolve
- * @return The resolved type, or error type if resolution fails
+ * @return The resolved type, the checker error type when resolution fails, or nullptr when no checker is supplied
  */
 Type* type_checker_resolve_type_expr(TypeChecker* checker, const ASTTypeExpr* type_expr);
 

@@ -142,6 +142,7 @@ struct CheckedExpressionStructure final {
     std::uint32_t lambda_body_expression_index = UINT32_MAX;
     std::uint32_t lambda_body_statement_index = UINT32_MAX;
     bool lambda_is_expression = false;
+    bool lambda_asynchronous = false;
     std::vector<const ASTExpr*> operands;
     std::vector<std::uint32_t> operand_expression_indices;
     // Receiver-normalized call arguments. These are copied during sealing so

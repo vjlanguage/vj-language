@@ -1,0 +1,13 @@
+async func fetchValue() -> int {
+    return 7
+}
+
+async func main() -> int {
+    let offset: int = 10
+    let operation: func(int) -> int = (value: int) => value + offset
+    let run: func(int) -> Task<int> = async (value: int) => {
+        let fetched = await fetchValue()
+        return operation(value) + fetched
+    }
+    return await run(3)
+}

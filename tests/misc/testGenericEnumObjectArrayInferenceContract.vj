@@ -17,7 +17,8 @@ func structScore(value: GenericEnvelope<int>) -> int {
 
 func objectArrayMatches(value: GenericEnvelope<object>) -> bool {
     return match value {
-        GenericEnvelope::Objects(objects) => objects[0].count == 2 && objects[1].count == 3,
+        GenericEnvelope::Objects(objects) =>
+            (objects[0].count as int) == 2 && (objects[1].count as int) == 3,
         _ => false
     };
 }

@@ -1771,6 +1771,11 @@ static Type* type_checker_resolve_module_type_name(TypeChecker* checker, VJModul
         return type_error(checker ? checker->types : nullptr);
     }
 
+    Type* type_param = type_checker_lookup_type_param(checker, type_name, name_len);
+    if (type_param) {
+        return type_param;
+    }
+
     if (strncmp(type_name, "int", name_len) == 0 && name_len == 3) {
         return type_int(checker->types);
     }
@@ -1804,11 +1809,6 @@ static Type* type_checker_resolve_module_type_name(TypeChecker* checker, VJModul
     // annotation cannot silently become TYPE_UNKNOWN or TYPE_ANY.
     if (name_len == 7 && strncmp(type_name, "unknown", 7) == 0) {
         return type_error(checker->types);
-    }
-
-    Type* type_param = type_checker_lookup_type_param(checker, type_name, name_len);
-    if (type_param) {
-        return type_param;
     }
 
     Type* qualified_type = type_checker_resolve_qualified_type_name(checker, type_name, name_len);
@@ -4619,7 +4619,10 @@ static Type* lookup_operator_overload(TypeChecker* checker, ASTTokenKind op, con
 
 Type* type_binary_result_impl(TypeChecker* checker, ASTTokenKind op, const Type* left,
                               const Type* right) {
-    if (!checker || !left || !right) {
+    if (!checker) {
+        return nullptr;
+    }
+    if (!left || !right) {
         return type_error(checker->types);
     }
 
@@ -4779,7 +4782,10 @@ Type* type_binary_result_impl(TypeChecker* checker, ASTTokenKind op, const Type*
 }
 
 Type* type_unary_result_impl(TypeChecker* checker, ASTTokenKind op, const Type* operand) {
-    if (!checker || !operand) {
+    if (!checker) {
+        return nullptr;
+    }
+    if (!operand) {
         return type_error(checker->types);
     }
 
@@ -5369,6 +5375,7 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
                 if (expression->type == ASTExprType::EXPR_LAMBDA) {
                     structure.lambda_parameter_count = static_cast<std::uint32_t>(expression->as.lambda.param_count);
                     structure.lambda_is_expression = expression->as.lambda.is_expression;
+                    structure.lambda_asynchronous = expression->as.lambda.is_async;
                     structure.lambda_body_expression = expression->as.lambda.body_expr;
                     structure.lambda_body_block = expression->as.lambda.body_block;
                     structure.lambda_formals.clear();
@@ -5644,6 +5651,7 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
             case ASTExprType::EXPR_LAMBDA:
                 structure.lambda_parameter_count = static_cast<std::uint32_t>(expression->as.lambda.param_count);
                 structure.lambda_is_expression = expression->as.lambda.is_expression;
+                structure.lambda_asynchronous = expression->as.lambda.is_async;
                 structure.lambda_body_expression = expression->as.lambda.body_expr;
                 structure.lambda_body_block = expression->as.lambda.body_block;
                 for (size_t index = 0; index < expression->as.lambda.checked_formal_count; ++index) {
@@ -9560,7 +9568,10 @@ static bool type_check_binding_pattern(TypeChecker* checker, const ASTPattern* p
 }
 
 static Type* type_check_destruct_assignment(TypeChecker* checker, const ASTExpr* expr) {
-    if (!checker || !expr || expr->type != EXPR_DESTRUCT_ASSIGN) {
+    if (!checker) {
+        return nullptr;
+    }
+    if (!expr || expr->type != EXPR_DESTRUCT_ASSIGN) {
         return type_error(checker->types);
     }
 
@@ -9683,8 +9694,20 @@ Type* type_check_lambda(TypeChecker* checker, const ASTExpr* expr) {
     auto const inferred_parameters = has_signature
         ? vj::TypeView(inferred).function_parameters()
         : std::span<const Type* const>{};
-    Type* expected_return = has_signature ? type_function_return(inferred)
+    Type* callable_return = has_signature ? type_function_return(inferred)
                                          : type_unknown(checker->types);
+    Type* expected_return = callable_return;
+    if (lambda->is_async) {
+        const auto* task = callable_return
+            ? vj::TypeView(type_resolve(callable_return)).as_task() : nullptr;
+        if (has_signature && !task) {
+            type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_RETURN_TYPE,
+                                   "Async lambda requires a function type returning Task<T>",
+                                   expr->location, callable_return, nullptr);
+            return type_error(checker->types);
+        }
+        if (task) expected_return = const_cast<Type*>(task->result_type);
+    }
 
     // Build parameter types
     Type** param_types = nullptr;
@@ -9844,8 +9867,11 @@ Type* type_check_lambda(TypeChecker* checker, const ASTExpr* expr) {
     if (has_signature && !type_is_unknown(expected_return)) return_type = expected_return;
 
     // Build function type
+    callable_return = lambda->is_async
+        ? vj::semantic::type_task(checker->types, return_type) : return_type;
+    if (!callable_return) return type_error(checker->types);
     Type* function_type =
-        type_function(checker->types, param_types, lambda->param_count, return_type,
+        type_function(checker->types, param_types, lambda->param_count, callable_return,
                       lambda->param_count > 0 &&
                           lambda->params[lambda->param_count - 1].is_variadic);
     size_t min_arity = 0;
@@ -11268,7 +11294,10 @@ static Type* type_checker_apply_implicit_type_defaults(TypeChecker* checker, Typ
 }
 
 Type* type_checker_resolve_type_expr(TypeChecker* checker, const ASTTypeExpr* type_expr) {
-    if (!checker || !type_expr) {
+    if (!checker) {
+        return nullptr;
+    }
+    if (!type_expr) {
         return type_error(checker->types);
     }
 
@@ -11438,8 +11467,17 @@ static Type* type_checker_resolve_type_expr_core(TypeChecker* checker,
 }
 
 Type* type_checker_resolve_type(TypeChecker* checker, const char* type_name, size_t name_length) {
-    if (!checker || !type_name) {
+    if (!checker) {
+        return nullptr;
+    }
+    if (!type_name) {
         return type_error(checker->types);
+    }
+
+    // Generic parameters are lexical type names and shadow builtin spellings.
+    Type* type_param = type_checker_lookup_type_param(checker, type_name, name_length);
+    if (type_param) {
+        return type_param;
     }
 
     // Check primitive types first
@@ -11472,12 +11510,6 @@ Type* type_checker_resolve_type(TypeChecker* checker, const char* type_name, siz
     }
     if (name_length == 5 && strncmp(type_name, "array", 5) == 0) {
         return type_array(checker->types, type_any(checker->types), -1);
-    }
-
-    // Check for type parameters in the current generic context
-    Type* type_param = type_checker_lookup_type_param(checker, type_name, name_length);
-    if (type_param) {
-        return type_param;
     }
 
     Type* qualified_type = type_checker_resolve_qualified_type_name(checker, type_name, name_length);

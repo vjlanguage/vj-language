@@ -1,0 +1,21 @@
+import { sleep } from "std.clock"
+
+async func fetchValue() -> int {
+    await sleep(60000)
+    return 7
+}
+
+async func main() -> int {
+    mut counter = recover() - 6
+    let increment: func(int) -> Task<int> = async (amount: int) => {
+        counter = counter + amount
+        let fetched = await fetchValue()
+        counter = counter + fetched
+        return counter
+    }
+    return await increment(1)
+}
+
+func recover() -> int {
+    return 7
+}

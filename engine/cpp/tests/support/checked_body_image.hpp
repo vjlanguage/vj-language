@@ -48,6 +48,38 @@ inline void checked_body_images_are_bounded_and_source_free() {
     const auto decoded = decode(*bytes, image.universe, schema, error);
     VJ_TEST_REQUIRE(decoded && *decoded == image && error.empty());
     VJ_TEST_REQUIRE(encode(*decoded, schema, error) == bytes);
+    detail::Writer legacy;
+    for (auto c : detail::magic) legacy.byte(c);
+    legacy.field(std::uint32_t{1}); legacy.field(image.universe); legacy.field(image.entry);
+    legacy.field(static_cast<std::uint32_t>(image.expressions.size()));
+    for (const auto& e : image.expressions) {
+        legacy.field(e.kind); legacy.field(e.type); legacy.field(e.fact_binding);
+        legacy.field(e.fact_call_target); legacy.field(e.fact_call_signature);
+        legacy.field(e.source_offset); legacy.field(e.operation); legacy.field(e.member_operation);
+        legacy.field(e.binding); legacy.field(e.reference_declaration); legacy.field(e.reference_signature);
+        legacy.field(e.reference_identity); legacy.field(e.has_reference);
+        legacy.field(e.call_target); legacy.field(e.call_variant); legacy.field(e.call_signature);
+        legacy.field(e.instantiation); legacy.field(e.receiver_parameter_count);
+        legacy.field(e.argument_count); legacy.field(e.checked_argument_count);
+        legacy.field(e.has_type_arguments); legacy.field(e.has_workflow_input); legacy.field(e.has_callee_operand);
+        legacy.field(e.unary_prefix); legacy.field(e.lambda_parameter_count);
+        legacy.field(e.conversions_complete); legacy.field(e.storage_conversions_complete);
+        legacy.field(e.conversions); legacy.field(e.storage_conversions); legacy.field(e.captures);
+        legacy.field(e.lambda_formals); legacy.field(e.lambda_expression); legacy.field(e.lambda_statement);
+        legacy.field(e.lambda_is_expression); legacy.field(e.operands); legacy.field(e.checked_arguments);
+        legacy.field(e.match_patterns); legacy.field(e.match_values); legacy.field(e.match_bodies);
+        legacy.field(e.match_is_block); legacy.field(e.field_names); legacy.field(e.field_is_spread);
+        legacy.field(e.operand_is_spread); legacy.field(e.borrowable_access_chain);
+        legacy.field(e.borrowable_access_chain_complete); legacy.field(e.integer_value);
+        legacy.field(e.float_bits); legacy.field(e.bool_value); legacy.field(e.string_value);
+        legacy.field(e.member_name); legacy.field(e.has_literal_value);
+    }
+    legacy.field(image.statements); legacy.field(image.patterns); legacy.field(image.cleanup_regions);
+    legacy.field(image.expression_order); legacy.field(image.discovery_roots); legacy.field(image.discovery_bindings);
+    legacy.field(image.hosts); legacy.field(image.callable_uses); legacy.field(image.lambdas);
+    VJ_TEST_REQUIRE(legacy.good);
+    auto legacy_image = decode(legacy.bytes, image.universe, schema, error);
+    VJ_TEST_REQUIRE(legacy_image && *legacy_image == image && error.empty());
     // This data-only control deliberately owns no source arena or AST objects.
     auto source_free_bytes = *bytes; const auto universe = image.universe;
     {
@@ -65,7 +97,7 @@ inline void checked_body_images_are_bounded_and_source_free() {
     };
     auto suffix = *bytes; suffix.push_back(0); wire_reject(std::move(suffix));
     auto magic = *bytes; magic[0] ^= 1; wire_reject(std::move(magic));
-    auto version = *bytes; version[8] = 2; wire_reject(std::move(version));
+    auto version = *bytes; version[8] = 3; wire_reject(std::move(version));
     auto foreign = universe; foreign.identity[31] = 1;
     VJ_TEST_REQUIRE(!decode(*bytes, foreign, schema, error)); ++rejected;
     foreign = universe; ++foreign.types;
@@ -87,7 +119,7 @@ inline void checked_body_images_are_bounded_and_source_free() {
         VJ_TEST_REQUIRE(!encode(bad, schema, error) && !error.empty());
         // Bypass encoder validation to prove decoder independently rejects.
         detail::Writer raw; for (auto c : detail::magic) raw.byte(c);
-        raw.field(std::uint32_t{1}); raw.field(bad);
+        raw.field(std::uint32_t{2}); raw.field(bad);
         VJ_TEST_REQUIRE(!decode(raw.bytes, universe, schema, error) && !error.empty());
         ++malformed;
     };
@@ -126,7 +158,7 @@ inline void checked_body_images_are_bounded_and_source_free() {
     aggregate.expressions[0].field_is_spread.resize(max_items / 2);
     VJ_TEST_REQUIRE(!encode(aggregate, schema, error) && error == "body image aggregate resource limit");
     detail::Writer oversized; for (auto c : detail::magic) oversized.byte(c);
-    oversized.field(std::uint32_t{1}); oversized.field(aggregate);
+    oversized.field(std::uint32_t{2}); oversized.field(aggregate);
     VJ_TEST_REQUIRE(oversized.good && !decode(oversized.bytes, universe, schema, error)); ++malformed;
     Image deep = image; deep.statements.resize(4096);
     deep.statements[0].children = {{1}};
@@ -141,6 +173,7 @@ inline void checked_body_images_are_bounded_and_source_free() {
     Image lambda = image; lambda.expressions[1].kind = schema.lambda_kind;
     lambda.expressions[1].has_callee_operand = false;
     lambda.expressions[1].lambda_is_expression = true; lambda.expressions[1].lambda_expression = {0};
+    lambda.expressions[1].lambda_asynchronous = true;
     lambda.expressions[1].lambda_formals = {{{3}, {2}, {}}};
     lambda.expressions[1].lambda_parameter_count = 1; lambda.lambdas = {{{1}, 0}};
     lambda.patterns.resize(2); lambda.patterns[0].inner = {1};

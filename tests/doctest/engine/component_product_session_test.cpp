@@ -14201,6 +14201,254 @@ static void native_baseline_yields_to_pending_host_wake() {
     std::cout << "native host wake yield: bounded native checkpoint and exact cursor resume passed\n";
 }
 
+static void execute_cpp_async_lambda_fixture(std::string_view fixture, std::uint64_t expected = 18) {
+    const auto source_path = vj::test::module_source_path(
+        std::string(fixture)).string();
+    std::ifstream input(source_path, std::ios::binary);
+    REQUIRE_UNARY(input.good());
+    const std::string source((std::istreambuf_iterator<char>(input)), {});
+    std::string error;
+    auto compiler = vj::semantic::CheckedSourceOwner::check(source, source_path, error);
+    if (!compiler) std::cerr << "async lambda checking: " << error << '\n';
+    REQUIRE_UNARY(compiler);
+    const auto* entry = symbol_table_lookup(
+        compiler->graph().nodes()[0].analyzer->symbol_table, "main");
+    REQUIRE_UNARY(entry);
+    auto lowered = CheckedSourceProgram::lower_admitted_graph(
+        compiler->graph(), *entry, error);
+    if (!lowered) std::cerr << "async lambda lowering: " << error << '\n';
+    REQUIRE_UNARY(lowered);
+    lowered->attach_source_generation(compiler);
+    auto source_program = std::move(*lowered).publish(error);
+    REQUIRE_UNARY(source_program);
+    auto component = CheckedComponentProgram::freeze(source_program, 4096, error);
+    REQUIRE_UNARY(component);
+    auto session = ComponentProductSession::create(component, 16, 65536, error);
+    REQUIRE_UNARY(session);
+    auto result = session->execute(error);
+    if (!result) std::cerr << "async lambda execution: " << error << '\n';
+    REQUIRE_UNARY(result && result->scalar(error)->bits == expected && session->close(error));
+}
+
+static void cpp_async_lambda_shared_cell_survives_await() {
+    execute_cpp_async_lambda_fixture("tests/fixtures/cppAsyncSharedCellLambda.vj");
+}
+
+static void cpp_async_lambda_shared_cell_survives_pending_timer_await() {
+    struct Environment final {
+        const char* key;
+        std::optional<std::string> previous;
+        Environment(const char* name, const std::string& value) : key(name) {
+            if (const char* old = std::getenv(key)) previous = old;
+            REQUIRE_UNARY(::setenv(key, value.c_str(), 1) == 0);
+        }
+        ~Environment() {
+            if (previous) (void)::setenv(key, previous->c_str(), 1);
+            else (void)::unsetenv(key);
+        }
+    } stdlib("VJ_STDLIB_PATH", vj::test::module_source_path(
+        "engine/stdlib/std/io.vj").parent_path().string());
+    execute_cpp_async_lambda_fixture(
+        "tests/fixtures/cppAsyncSharedCellLambdaPendingTimer.vj");
+}
+
+static void cpp_async_lambda_callable_capture_survives_await() {
+    execute_cpp_async_lambda_fixture(
+        "tests/fixtures/cppAsyncLambdaCallableCapture.vj", 20);
+}
+
+static void cpp_async_lambda_capturing_closure_handle_survives_await() {
+    execute_cpp_async_lambda_fixture(
+        "tests/fixtures/cppAsyncLambdaCapturingClosureHandle.vj", 20);
+}
+
+static void execute_cpp_async_lambda_survives_collection_while_suspended(
+    std::string_view fixture, std::uint64_t expected, std::string_view diagnostic) {
+    struct Environment final {
+        const char* key;
+        std::optional<std::string> previous;
+        Environment(const char* name, const std::string& value) : key(name) {
+            if (const char* old = std::getenv(key)) previous = old;
+            REQUIRE_UNARY(::setenv(key, value.c_str(), 1) == 0);
+        }
+        ~Environment() {
+            if (previous) (void)::setenv(key, previous->c_str(), 1);
+            else (void)::unsetenv(key);
+        }
+    } stdlib("VJ_STDLIB_PATH", vj::test::module_source_path(
+        "engine/stdlib/std/io.vj").parent_path().string());
+
+    const auto source_path = vj::test::module_source_path(std::string(fixture)).string();
+    std::ifstream input(source_path, std::ios::binary);
+    REQUIRE_UNARY(input.good());
+    const std::string source_text((std::istreambuf_iterator<char>(input)), {});
+    std::string error;
+    auto compiler = vj::semantic::CheckedSourceOwner::check(source_text, source_path, error);
+    if (!compiler) std::cerr << diagnostic << " checking: " << error << '\n';
+    REQUIRE_UNARY(compiler);
+    const auto* entry = symbol_table_lookup(
+        compiler->graph().nodes()[0].analyzer->symbol_table, "main");
+    REQUIRE_UNARY(entry);
+    auto lowered = CheckedSourceProgram::lower_admitted_graph(
+        compiler->graph(), *entry, error);
+    if (!lowered) std::cerr << diagnostic << " lowering: " << error << '\n';
+    REQUIRE_UNARY(lowered);
+    lowered->attach_source_generation(compiler);
+    auto source = std::move(*lowered).publish(error);
+    REQUIRE_UNARY(source);
+    auto component = CheckedComponentProgram::freeze(source, 4096, error);
+    REQUIRE_UNARY(component);
+    auto runtime = ComponentJobRuntime::create(component, 16, 65536, error);
+    REQUIRE_UNARY(runtime);
+
+    const std::array<std::span<const std::uint64_t>, 0> arguments{};
+    auto submitted = runtime->scheduler().submit_root(
+        source->entry_function(), arguments, error, runtime->tiers(), runtime->operations());
+    REQUIRE_UNARY(submitted);
+    ComponentJobPump pump(*runtime);
+    const auto first_turn = pump.pump(UINT64_MAX, error);
+    if (!first_turn) std::cerr << diagnostic << " suspension: " << error << '\n';
+    REQUIRE_UNARY(first_turn);
+    REQUIRE_UNARY(runtime->tasks()->state(submitted->task, error) ==
+        ComponentTaskStore::State::Pending);
+
+    // Collect while the async lambda and captured value are retained only by
+    // the suspended scheduler job, then prove the timer resumes it.
+    REQUIRE_UNARY(pump.collect_now(error));
+    REQUIRE_UNARY(runtime->tasks()->state(submitted->task, error) ==
+        ComponentTaskStore::State::Pending);
+    for (unsigned turn = 0; turn < 100; ++turn) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const auto advanced = pump.pump(UINT64_MAX, error);
+        if (!advanced) std::cerr << diagnostic << " resume: " << error << '\n';
+        REQUIRE_UNARY(advanced);
+        const auto state = runtime->tasks()->state(submitted->task, error);
+        REQUIRE_UNARY(state);
+        if (*state != ComponentTaskStore::State::Pending) break;
+    }
+    REQUIRE_UNARY(runtime->tasks()->state(submitted->task, error) ==
+        ComponentTaskStore::State::Fulfilled);
+    std::uint64_t result = 0;
+    REQUIRE_UNARY(runtime->tasks()->borrow_result(submitted->task,
+        [&](auto words, std::string&) {
+            if (words.size() != 1) return false;
+            result = words.front();
+            return true;
+        }, error));
+    REQUIRE_UNARY(result == expected);
+    REQUIRE_UNARY(runtime->scheduler().shutdown(error));
+}
+
+static void cpp_async_lambda_shared_cell_survives_collection_while_suspended() {
+    execute_cpp_async_lambda_survives_collection_while_suspended(
+        "tests/fixtures/cppAsyncSharedCellLambdaPendingTimer.vj", 18,
+        "async shared-cell collection");
+}
+
+static void cpp_async_lambda_callable_capture_survives_collection_while_suspended() {
+    execute_cpp_async_lambda_survives_collection_while_suspended(
+        "tests/fixtures/cppAsyncLambdaCallableCapturePendingTimer.vj", 20,
+        "async callable collection");
+}
+
+static void cpp_component_environment_collects_during_closure_and_cell_allocation() {
+    const auto source_path = vj::test::module_source_path(
+        "tests/fixtures/cppEnvironmentClosureCollection.vj").string();
+    std::ifstream input(source_path, std::ios::binary);
+    REQUIRE_UNARY(input.good());
+    const std::string source_text((std::istreambuf_iterator<char>(input)), {});
+    std::string error;
+    auto compiler = vj::semantic::CheckedSourceOwner::check(source_text, source_path, error);
+    if (!compiler) std::cerr << "environment closure collection checking: " << error << '\n';
+    REQUIRE_UNARY(compiler);
+    const auto* entry = symbol_table_lookup(
+        compiler->graph().nodes()[0].analyzer->symbol_table, "main");
+    REQUIRE_UNARY(entry);
+    auto lowered = CheckedSourceProgram::lower_admitted_graph(
+        compiler->graph(), *entry, error);
+    if (!lowered) std::cerr << "environment closure collection lowering: " << error << '\n';
+    REQUIRE_UNARY(lowered);
+    lowered->attach_source_generation(compiler);
+    auto source = std::move(*lowered).publish(error);
+    REQUIRE_UNARY(source);
+    auto component = CheckedComponentProgram::freeze(source, 4096, error);
+    REQUIRE_UNARY(component);
+    auto session = ComponentProductSession::create(component, 8, 128, error);
+    REQUIRE_UNARY(session);
+    auto result = session->execute(error);
+    if (!result) std::cerr << "environment closure collection execution: " << error << '\n';
+    REQUIRE_UNARY(result && result->scalar(error)->bits == 65 && session->close(error));
+}
+
+static void cpp_async_lambda_shared_cell_cancellation_releases_and_recovers() {
+    struct Environment final {
+        const char* key;
+        std::optional<std::string> previous;
+        Environment(const char* name, const std::string& value) : key(name) {
+            if (const char* old = std::getenv(key)) previous = old;
+            REQUIRE_UNARY(::setenv(key, value.c_str(), 1) == 0);
+        }
+        ~Environment() {
+            if (previous) (void)::setenv(key, previous->c_str(), 1);
+            else (void)::unsetenv(key);
+        }
+    } stdlib("VJ_STDLIB_PATH", vj::test::module_source_path(
+        "engine/stdlib/std/io.vj").parent_path().string());
+
+    const auto source_path = vj::test::module_source_path(
+        "tests/fixtures/cppAsyncSharedCellLambdaCancel.vj").string();
+    std::ifstream input(source_path, std::ios::binary);
+    REQUIRE_UNARY(input.good());
+    const std::string source_text((std::istreambuf_iterator<char>(input)), {});
+    std::string error;
+    auto compiler = vj::semantic::CheckedSourceOwner::check(source_text, source_path, error);
+    if (!compiler) std::cerr << "async lambda cancellation checking: " << error << '\n';
+    REQUIRE_UNARY(compiler);
+    const auto* entry = symbol_table_lookup(
+        compiler->graph().nodes()[0].analyzer->symbol_table, "main");
+    REQUIRE_UNARY(entry);
+    auto lowered = CheckedSourceProgram::lower_admitted_graph(
+        compiler->graph(), *entry, error);
+    if (!lowered) std::cerr << "async lambda cancellation lowering: " << error << '\n';
+    REQUIRE_UNARY(lowered);
+    lowered->attach_source_generation(compiler);
+    auto source = std::move(*lowered).publish(error);
+    REQUIRE_UNARY(source);
+    auto component = CheckedComponentProgram::freeze(source, 4096, error);
+    REQUIRE_UNARY(component);
+    auto runtime = ComponentJobRuntime::create(component, 8, 8192, error);
+    REQUIRE_UNARY(runtime);
+
+    const auto& function_names = source->owned_tables().function_names_;
+    const auto recovery = std::find(function_names.begin(), function_names.end(), "recover");
+    REQUIRE_UNARY(recovery != function_names.end());
+    const auto recovery_id = static_cast<std::uint32_t>(recovery - function_names.begin());
+    const std::array<std::span<const std::uint64_t>, 0> arguments{};
+    auto suspended = runtime->scheduler().submit_root(
+        source->entry_function(), arguments, error, runtime->tiers(), runtime->operations());
+    REQUIRE_UNARY(suspended);
+    ComponentJobPump pump(*runtime);
+    const auto first_turn = pump.pump(256, error);
+    if (!first_turn) std::cerr << "async lambda cancellation suspension: " << error << '\n';
+    REQUIRE_UNARY(first_turn && runtime->tasks()->state(suspended->task, error) ==
+        ComponentTaskStore::State::Pending);
+    REQUIRE_UNARY(runtime->scheduler().cancel(suspended->id, error));
+    REQUIRE_UNARY(runtime->tasks()->state(suspended->task, error) ==
+        ComponentTaskStore::State::Cancelled);
+
+    auto recovery_run = runtime->scheduler().submit_synchronous_root(
+        recovery_id, arguments, error, runtime->tiers(), runtime->operations());
+    REQUIRE_UNARY(recovery_run && recovery_run->synchronous_result);
+    for (unsigned turn = 0; turn < 8 && recovery_run->synchronous_result->empty(); ++turn) {
+        const auto advanced = pump.pump(256, error);
+        if (!advanced) std::cerr << "async lambda cancellation recovery: " << error << '\n';
+        REQUIRE_UNARY(advanced);
+    }
+    REQUIRE_UNARY(recovery_run->synchronous_result->size() == 1 &&
+        recovery_run->synchronous_result->front() == 7);
+    REQUIRE_UNARY(runtime->scheduler().shutdown(error));
+}
+
 static void generated_lowering_types_survive_source_publication() {
     using Context = CheckedSourceProgram::LoweringContext;
     static_assert(!std::is_copy_constructible_v<Context::GeneratedTypes>);
@@ -16510,6 +16758,39 @@ TEST_CASE("host_wake_during_post_handler_is_replayed") {
 TEST_CASE("host_deferred_wake_drains_sources_once") {
     host_deferred_wake_drains_sources_once();
 }
+
+TEST_CASE("cpp_async_lambda_shared_cell_survives_await") {
+    cpp_async_lambda_shared_cell_survives_await();
+}
+
+TEST_CASE("cpp_async_lambda_shared_cell_survives_pending_timer_await") {
+    cpp_async_lambda_shared_cell_survives_pending_timer_await();
+}
+
+TEST_CASE("cpp_async_lambda_callable_capture_survives_await") {
+    cpp_async_lambda_callable_capture_survives_await();
+}
+
+TEST_CASE("cpp_async_lambda_capturing_closure_handle_survives_await") {
+    cpp_async_lambda_capturing_closure_handle_survives_await();
+}
+
+TEST_CASE("cpp_async_lambda_shared_cell_survives_collection_while_suspended") {
+    cpp_async_lambda_shared_cell_survives_collection_while_suspended();
+}
+
+TEST_CASE("cpp_async_lambda_callable_capture_survives_collection_while_suspended") {
+    cpp_async_lambda_callable_capture_survives_collection_while_suspended();
+}
+
+TEST_CASE("cpp_component_environment_collects_during_closure_and_cell_allocation") {
+    cpp_component_environment_collects_during_closure_and_cell_allocation();
+}
+
+TEST_CASE("cpp_async_lambda_shared_cell_cancellation_releases_and_recovers") {
+    cpp_async_lambda_shared_cell_cancellation_releases_and_recovers();
+}
+
 
 TEST_CASE("http_bodyless_response_reuses_connection") {
     http_bodyless_response_reuses_connection();

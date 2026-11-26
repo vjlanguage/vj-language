@@ -270,6 +270,7 @@ inline std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
         for (const auto& f : e.lambda_formals) s.lambda_formals.push_back(formal(f));
         s.lambda_body_expression_index = e.lambda_expression.value; s.lambda_body_statement_index = e.lambda_statement.value;
         s.lambda_is_expression = e.lambda_is_expression;
+        s.lambda_asynchronous = e.lambda_asynchronous;
         indices(e.operands, s.operand_expression_indices); indices(e.checked_arguments, s.checked_argument_expression_indices);
         indices(e.match_patterns, s.match_pattern_indices); indices(e.match_values, s.match_value_expression_indices);
         indices(e.match_bodies, s.match_body_statement_indices); s.match_is_block = e.match_is_block;

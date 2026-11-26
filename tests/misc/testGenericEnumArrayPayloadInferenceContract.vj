@@ -1,0 +1,14 @@
+enum GenericEnvelope<T> {
+    Values([T]),
+}
+
+func main() -> int {
+    let inferredValues = GenericEnvelope::Values([2, 3]);
+    let mut observed = 0;
+    match inferredValues {
+        GenericEnvelope::Values(values) => {
+            observed = values[0] + values[1];
+        }
+    }
+    return observed - 5;
+}

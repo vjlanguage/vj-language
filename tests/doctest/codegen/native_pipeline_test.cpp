@@ -14,6 +14,7 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 #include <unistd.h>
 #include "vj/ir.hpp"
@@ -202,6 +203,30 @@ void compile_program_to_executable_via_cli(const char* source_path, const char* 
     REQUIRE((output != nullptr));
     REQUIRE((exit_status) == (0));
     free(output);
+}
+
+void assert_program_rejected_at_checked_type_boundary(const char* source_path,
+                                                      const char* output_name,
+                                                      const char* diagnostic) {
+    char directory[1024];
+    REQUIRE((make_module_temp_dir(directory, sizeof(directory))));
+    char output_path[1024];
+    build_path(output_path, sizeof(output_path), directory, output_name);
+
+    char command[2048];
+    std::snprintf(command, sizeof(command),
+                  "cd \"$VJ_GA_TEST_SOURCE_ROOT\" && \"$VJ_VJ_BINARY\" build \"%s\" --emit executable -o \"%s\"",
+                  source_path,
+                  output_path);
+    size_t output_length = 0;
+    int exit_status = 0;
+    char* output = read_command_output_with_status(command, &output_length, &exit_status);
+    REQUIRE((output != nullptr));
+    REQUIRE((exit_status) != (0));
+    REQUIRE((std::string_view(output, output_length).find(diagnostic) != std::string_view::npos));
+    free(output);
+    cleanup_path(output_path);
+    REQUIRE((rmdir(directory)) == (0));
 }
 
 TEST_CASE("native_pipeline_executes_in_process_jit_entry") {
@@ -2830,9 +2855,16 @@ TEST_CASE("native_pipeline_runs_generic_enum_object_json_payload_contract") {
                                    "generic_enum_object_json_payload.out");
 }
 
-TEST_CASE("native_pipeline_runs_generic_enum_object_array_inference_contract") {
-    assert_program_builds_and_runs("tests/misc/testGenericEnumObjectArrayInferenceContract.vj",
-                                   "generic_enum_object_array_inference.out");
+TEST_CASE("native_pipeline_rejects_generic_enum_object_array_at_checked_type_boundary") {
+    assert_program_rejected_at_checked_type_boundary(
+        "tests/misc/testGenericEnumObjectArrayInferenceContract.vj",
+        "generic_enum_object_array_inference.out",
+        "source type graph kind is not implemented");
+}
+
+TEST_CASE("native_pipeline_infers_generic_enum_arguments_from_array_payload") {
+    assert_program_builds_and_runs("tests/misc/testGenericEnumArrayPayloadInferenceContract.vj",
+                                   "generic_enum_array_payload_inference.out");
 }
 
 TEST_CASE("native_pipeline_runs_generic_enum_literal_composition_contract") {

@@ -3337,12 +3337,21 @@ public:
             error="native closure instruction is outside its pinned checked plan";
             return ComponentNativeHelperStatus::Rejected;
         }
+        if(!environment_owner_) return ComponentNativeHelperStatus::Handoff;
+        // Environment allocations are collected only after the scheduler has
+        // exposed this exact instruction as an Effect boundary. Native code
+        // cannot collect in-place: its temporary machine state is not part of
+        // the scheduler root set. Hand the still-uncommitted closure operation
+        // to checked execution so the pump can collect and retry it safely.
+        if(environment_owner_->collection_due(error))
+            return error.empty() ? ComponentNativeHelperStatus::Handoff
+                                 : ComponentNativeHelperStatus::Rejected;
+        if(!error.empty()) return ComponentNativeHelperStatus::Rejected;
         // Checked execution publishes the lazy closure/call-site shape before
         // entering the Effect owner. Native execution must cross that same
         // publication boundary before the capture plan can be consumed.
         if(!execution.program->ensure_call_site(execution.function,instruction,error))
             return ComponentNativeHelperStatus::Rejected;
-        if(!environment_owner_) return ComponentNativeHelperStatus::Handoff;
         if(execution.pending){
             error="native closure cannot replace an existing checked boundary";
             return ComponentNativeHelperStatus::Rejected;

@@ -1348,6 +1348,19 @@ private:
                     const auto& function=*cursor.plan;
                     if(op.opcode==VJ_CPP_OPCODE_MAKE_CLOSURE ||
                         ((op.opcode==VJ_CPP_OPCODE_LOAD_LOCAL || op.opcode==VJ_CPP_OPCODE_STORE_LOCAL) && function.shared_locals[op.local_slot])){
+                        if(effects){
+                            bool settled=false,retry=false;
+                            if(!(*effects)(id,*boundary,error,settled,retry)){
+                                if(retry){boundary->steps=consumed;return Step{boundary,ComponentTaskStore::FailureKind::None};}
+                                if(settled)return Step{{},ComponentTaskStore::FailureKind::None};
+                                if(!failed(slot))return {};
+                                auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);
+                                if(!kind)return {};
+                                return Step{{},*kind};
+                            }
+                            if(settled)return Step{{},ComponentTaskStore::FailureKind::None};
+                            continue;
+                        }
                         const bool completed=op.opcode==VJ_CPP_OPCODE_MAKE_CLOSURE?slot.job->complete_closure(current,error):slot.job->complete_shared_local(current,error);
                         if(!completed){
                             // The completion owner may reject the producer and

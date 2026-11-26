@@ -6781,11 +6781,14 @@ static void async_await_check_expr(SemanticAnalyzer* analyzer, ASTExpr* expr, bo
             async_await_check_expr(analyzer, expr->as.cast.operand, in_async);
             break;
         case EXPR_LAMBDA:
-            // Nested lambdas are not async unless marked; await inside is illegal.
+            // Await is checked against the lambda's own async effect, not the
+            // enclosing function's effect.
             if (expr->as.lambda.is_expression) {
-                async_await_check_expr(analyzer, expr->as.lambda.body_expr, false);
+                async_await_check_expr(analyzer, expr->as.lambda.body_expr,
+                                       expr->as.lambda.is_async);
             } else {
-                async_await_check_stmt(analyzer, expr->as.lambda.body_block, false);
+                async_await_check_stmt(analyzer, expr->as.lambda.body_block,
+                                       expr->as.lambda.is_async);
             }
             break;
         case EXPR_MATCH:
@@ -14334,8 +14337,14 @@ Type* semantic_analyze_lambda(SemanticAnalyzer* analyzer, ASTExpr* expr, Type* e
     }
 
     // 5. Build function type
+    Type* callable_return = lambda->is_async
+        ? vj::semantic::type_task(analyzer->type_ctx, return_type) : return_type;
+    if (!callable_return) {
+        semantic_exit_scope(analyzer);
+        return type_error(analyzer->type_ctx);
+    }
     Type* func_type =
-        type_function(analyzer->type_ctx, param_types.data(), lambda->param_count, return_type,
+        type_function(analyzer->type_ctx, param_types.data(), lambda->param_count, callable_return,
                       lambda->param_count > 0 &&
                           lambda->params[lambda->param_count - 1].is_variadic);
     semantic_apply_param_arity(func_type, lambda->params, lambda->param_count);

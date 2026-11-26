@@ -17313,6 +17313,7 @@ static IRValue* translate_lambda_expr(IRBuilder* builder, ASTExpr* expr, SymbolT
     }
     // Mark as closure if it captures variables
     lambda_func->is_closure = (lambda->capture_count > 0);
+    lambda_func->is_async = lambda->is_async;
     lambda_func->capture_count = lambda->capture_count;
     lambda_func->introspection_capture_count = lambda->capture_count;
     lambda_func->capture_metadata_count = lambda->capture_count;
