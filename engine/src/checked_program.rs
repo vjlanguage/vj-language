@@ -63,7 +63,7 @@ impl<'session> CheckedProgram<'session> {
     /// Lower checked source through resolved HIR into explicit typed CFG.
     pub fn lower_typed_cfg(
         &self,
-    ) -> Result<crate::cfg_ir::TypedCfgProgram<'_>, crate::cfg_ir::CfgLoweringError> {
+    ) -> Result<crate::cfg_ir::TypedCfgProgram, crate::cfg_ir::CfgLoweringError> {
         let hir = self
             .lower_typed_hir()
             .map_err(crate::cfg_ir::CfgLoweringError::from)?;

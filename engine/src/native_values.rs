@@ -104,6 +104,9 @@ pub(crate) struct NativeStruct {
 pub(crate) struct NativeValueStore {
     arena: u32,
     slots: Vec<Slot>,
+    collection_epoch: u32,
+    marked_epochs: Vec<u32>,
+    pending_mark_slots: Vec<u32>,
     free: Vec<u32>,
     live: usize,
     allocations_since_sweep: usize,
@@ -137,6 +140,9 @@ impl NativeValueStore {
         Ok(Self {
             arena,
             slots: Vec::new(),
+            collection_epoch: 0,
+            marked_epochs: Vec::new(),
+            pending_mark_slots: Vec::new(),
             free: Vec::new(),
             live: 0,
             allocations_since_sweep: 0,
@@ -192,76 +198,81 @@ impl NativeValueStore {
 
     /// Generated registers carry the owner-local slot/generation payload and
     /// leave the arena word zero. Reattach this store's arena at helper edges.
-    pub(crate) fn normalize(&self, mut handle: VjValue) -> Result<VjValue, NativeValueError> {
-        if handle.tag != VJ_VALUE_HEAP_HANDLE {
-            return Err(NativeValueError::InvalidTag);
-        }
-        if handle.auxiliary == 0 {
-            handle.auxiliary = self.arena;
-        } else if handle.auxiliary != self.arena {
-            return Err(NativeValueError::ForeignArena);
-        }
-        if let Err(error) = self.slot(handle) {
-            #[cfg(feature = "execution-diagnostics")]
-            if !NATIVE_HANDLE_FAILURE_REPORTED.swap(true, Ordering::Relaxed) {
-                let slot_plus_one = handle.payload as u32;
-                let slot_index = slot_plus_one.checked_sub(1).map(|index| index as usize);
-                let current = slot_index
-                    .and_then(|index| self.slots.get(index))
-                    .map(|slot| (slot.generation, slot.value.is_some(), slot.retired));
-                eprintln!(
-                    "[VJ_NATIVE_HANDLE_VALIDATION_FAILURE] handle={handle:?} requested_generation={} slot_index={slot_index:?} current={current:?} arena={} live={} function={:?} source_start={:?} error={error:?}",
-                    (handle.payload >> 32) as u32,
-                    self.arena,
-                    self.live,
-                    self.diagnostic_active_function,
-                    self.diagnostic_active_source_start,
-                );
-                if handle.payload == 0 {
-                    eprintln!(
-                        "[VJ_NATIVE_HANDLE_VALIDATION_BACKTRACE] {}",
-                        std::backtrace::Backtrace::force_capture()
-                    );
+    pub(crate) fn normalize(&self, handle: VjValue) -> Result<VjValue, NativeValueError> {
+        match Self::normalize_handle_parts(self.arena, &self.slots, handle) {
+            Ok((normalized, _)) => Ok(normalized),
+            Err(error) => {
+                if error != NativeValueError::StaleOrInvalidHandle {
+                    return Err(error);
                 }
-                if let Some(release) = self
-                    .diagnostic_recent_releases
-                    .iter()
-                    .rev()
-                    .find(|release| release.payload == handle.payload)
-                {
+                #[cfg(feature = "execution-diagnostics")]
+                if !NATIVE_HANDLE_FAILURE_REPORTED.swap(true, Ordering::Relaxed) {
+                    let handle = VjValue {
+                        auxiliary: if handle.auxiliary == 0 {
+                            self.arena
+                        } else {
+                            handle.auxiliary
+                        },
+                        ..handle
+                    };
+                    let slot_plus_one = handle.payload as u32;
+                    let slot_index = slot_plus_one.checked_sub(1).map(|index| index as usize);
+                    let current = slot_index
+                        .and_then(|index| self.slots.get(index))
+                        .map(|slot| (slot.generation, slot.value.is_some(), slot.retired));
                     eprintln!(
-                        "[VJ_NATIVE_STALE_HANDLE_RELEASE] payload={} kind={} owner={:?} source_start={:?} child_handles={:?}",
-                        release.payload,
-                        release.kind,
-                        release.owner,
-                        release.source_start,
-                        release.edges,
+                        "[VJ_NATIVE_HANDLE_VALIDATION_FAILURE] handle={handle:?} requested_generation={} slot_index={slot_index:?} current={current:?} arena={} live={} function={:?} source_start={:?} error={error:?}",
+                        (handle.payload >> 32) as u32,
+                        self.arena,
+                        self.live,
+                        self.diagnostic_active_function,
+                        self.diagnostic_active_source_start,
                     );
-                } else {
-                    eprintln!(
-                        "[VJ_NATIVE_STALE_HANDLE_RELEASE] payload={} release_not_in_recent_window recent_count={}",
-                        handle.payload,
-                        self.diagnostic_recent_releases.len(),
-                    );
+                    if handle.payload == 0 {
+                        eprintln!(
+                            "[VJ_NATIVE_HANDLE_VALIDATION_BACKTRACE] {}",
+                            std::backtrace::Backtrace::force_capture()
+                        );
+                    }
+                    if let Some(release) = self
+                        .diagnostic_recent_releases
+                        .iter()
+                        .rev()
+                        .find(|release| release.payload == handle.payload)
+                    {
+                        eprintln!(
+                            "[VJ_NATIVE_STALE_HANDLE_RELEASE] payload={} kind={} owner={:?} source_start={:?} child_handles={:?}",
+                            release.payload,
+                            release.kind,
+                            release.owner,
+                            release.source_start,
+                            release.edges,
+                        );
+                    } else {
+                        eprintln!(
+                            "[VJ_NATIVE_STALE_HANDLE_RELEASE] payload={} release_not_in_recent_window recent_count={}",
+                            handle.payload,
+                            self.diagnostic_recent_releases.len(),
+                        );
+                    }
+                    if let Some(allocation) = self
+                        .diagnostic_recent_allocations
+                        .iter()
+                        .rev()
+                        .find(|allocation| allocation.payload == handle.payload)
+                    {
+                        eprintln!(
+                            "[VJ_NATIVE_STALE_HANDLE_ALLOCATION] payload={} kind={} owner={:?} source_start={:?}",
+                            allocation.payload,
+                            allocation.kind,
+                            allocation.owner,
+                            allocation.source_start,
+                        );
+                    }
                 }
-                if let Some(allocation) = self
-                    .diagnostic_recent_allocations
-                    .iter()
-                    .rev()
-                    .find(|allocation| allocation.payload == handle.payload)
-                {
-                    eprintln!(
-                        "[VJ_NATIVE_STALE_HANDLE_ALLOCATION] payload={} kind={} owner={:?} source_start={:?}",
-                        allocation.payload,
-                        allocation.kind,
-                        allocation.owner,
-                        allocation.source_start,
-                    );
-                }
+                Err(error)
             }
-            return Err(error);
         }
-        Ok(handle)
     }
 
     pub(crate) fn insert(&mut self, value: RuntimeValue) -> Result<VjValue, NativeValueError> {
@@ -303,6 +314,7 @@ impl NativeValueStore {
             value: Some(StoredValue::Runtime(value)),
             retired: false,
         });
+        self.marked_epochs.push(0);
         self.live = live;
         self.allocations_since_sweep = self.allocations_since_sweep.saturating_add(1);
         let handle = self.handle(slot_id, 0);
@@ -413,9 +425,7 @@ impl NativeValueStore {
         handle: VjValue,
     ) -> Result<Option<(crate::types::TypeId, &Vec<VjValue>)>, NativeValueError> {
         match self.slot(handle)?.value.as_ref() {
-            Some(StoredValue::NativeArray(value)) => {
-                Ok(Some((value.element_type, &value.values)))
-            }
+            Some(StoredValue::NativeArray(value)) => Ok(Some((value.element_type, &value.values))),
             Some(StoredValue::Runtime(_)) | Some(StoredValue::NativeStruct(_)) => Ok(None),
             None => Err(NativeValueError::StaleOrInvalidHandle),
         }
@@ -1086,35 +1096,72 @@ impl NativeValueStore {
                 }
             }
         }
-        let mut live_handles = HashSet::with_capacity(roots.len());
-        let mut pending = Vec::with_capacity(roots.len());
-        for root in roots {
-            if let Some(handle) = self.referenced_native_root(*root)? {
-                pending.push(handle);
-            }
+        if self.marked_epochs.len() != self.slots.len() {
+            return Err(NativeValueError::InvalidValue);
         }
-        while let Some(root) = pending.pop() {
-            let normalized = self.normalize(root)?;
-            if !live_handles.insert(normalized.payload) {
-                continue;
+        let epoch = self.begin_collection_epoch();
+        {
+            let arena = self.arena;
+            let slots = &self.slots;
+            let marked_epochs = &mut self.marked_epochs;
+            let pending_mark_slots = &mut self.pending_mark_slots;
+            for root in roots {
+                Self::mark_reachable_value_parts(
+                    arena,
+                    slots,
+                    marked_epochs,
+                    pending_mark_slots,
+                    epoch,
+                    *root,
+                )?;
             }
-            if let Some(fields) = self.native_struct_fields(normalized)? {
-                for field in fields {
-                    if let Some(handle) = self.referenced_native_root(field.value)? {
-                        pending.push(handle);
+            while let Some(slot_id) = pending_mark_slots.pop() {
+                let slot = slots
+                    .get(slot_id as usize)
+                    .ok_or(NativeValueError::StaleOrInvalidHandle)?;
+                let value = slot
+                    .value
+                    .as_ref()
+                    .ok_or(NativeValueError::StaleOrInvalidHandle)?;
+                match value {
+                    StoredValue::NativeStruct(value) => {
+                        for field in &value.fields {
+                            Self::mark_reachable_value_parts(
+                                arena,
+                                slots,
+                                marked_epochs,
+                                pending_mark_slots,
+                                epoch,
+                                field.value,
+                            )?;
+                        }
                     }
+                    StoredValue::NativeArray(value) => {
+                        for child in &value.values {
+                            Self::mark_reachable_value_parts(
+                                arena,
+                                slots,
+                                marked_epochs,
+                                pending_mark_slots,
+                                epoch,
+                                *child,
+                            )?;
+                        }
+                    }
+                    StoredValue::Runtime(_) => {}
                 }
             }
-            if let Some(values) = self.native_array_values(normalized)? {
-                for value in values.iter() {
-                    if let Some(handle) = self.referenced_native_root(*value)? {
-                        pending.push(handle);
-                    }
-                }
-            }
         }
-        self.interned_strings
-            .retain(|_, handle| live_handles.contains(&handle.payload));
+        self.interned_strings.retain(|_, handle| {
+            let Some(slot_id) = (handle.payload as u32).checked_sub(1) else {
+                return false;
+            };
+            let Some(slot) = self.slots.get(slot_id as usize) else {
+                return false;
+            };
+            slot.generation == (handle.payload >> 32) as u32
+                && self.marked_epochs.get(slot_id as usize) == Some(&epoch)
+        });
         let mut reclaimed = 0;
         for slot_id in 0..self.slots.len() {
             let Some(slot) = self.slots.get(slot_id) else {
@@ -1123,10 +1170,10 @@ impl NativeValueStore {
             if slot.value.is_none() {
                 continue;
             }
-            let payload = (u64::from(slot.generation) << 32) | (slot_id as u64 + 1);
-            if live_handles.contains(&payload) {
+            if self.marked_epochs[slot_id] == epoch {
                 continue;
             }
+            let payload = (u64::from(slot.generation) << 32) | (slot_id as u64 + 1);
             self.release_any(VjValue {
                 tag: VJ_VALUE_HEAP_HANDLE,
                 auxiliary: self.arena,
@@ -1164,6 +1211,103 @@ impl NativeValueStore {
             VJ_VALUE_TASK_HANDLE => Ok(None),
             _ => Err(NativeValueError::InvalidTag),
         }
+    }
+
+    fn referenced_native_root_parts(
+        arena: u32,
+        slots: &[Slot],
+        value: VjValue,
+    ) -> Result<Option<(VjValue, u32)>, NativeValueError> {
+        let normalize = |handle| Self::normalize_handle_parts(arena, slots, handle).map(Some);
+        match value.tag {
+            VJ_VALUE_HEAP_HANDLE => {
+                if value.is_nullable_heap_handle_sentinel() {
+                    return Ok(None);
+                }
+                normalize(value)
+            }
+            VJ_VALUE_FUNCTION_ID => {
+                if let Some(handle) = value.as_native_closure_handle(arena) {
+                    normalize(handle)
+                } else if value.as_function_id().is_some() {
+                    Ok(None)
+                } else {
+                    Err(NativeValueError::InvalidTag)
+                }
+            }
+            VJ_VALUE_NULL if value == VjValue::null() => Ok(None),
+            VJ_VALUE_BOOL if value.as_boolean().is_some() => Ok(None),
+            VJ_VALUE_INT if value.as_integer().is_some() => Ok(None),
+            VJ_VALUE_FLOAT64 if value.as_float64().is_some() => Ok(None),
+            VJ_VALUE_HOST_FUNCTION_ID if value.as_host_function_id().is_some() => Ok(None),
+            VJ_VALUE_TASK_HANDLE => Ok(None),
+            _ => Err(NativeValueError::InvalidTag),
+        }
+    }
+
+    fn mark_reachable_value_parts(
+        arena: u32,
+        slots: &[Slot],
+        marked_epochs: &mut [u32],
+        pending_mark_slots: &mut Vec<u32>,
+        epoch: u32,
+        value: VjValue,
+    ) -> Result<(), NativeValueError> {
+        if let Some((_, slot_id)) = Self::referenced_native_root_parts(arena, slots, value)? {
+            Self::enqueue_marked_slot(slot_id, epoch, marked_epochs, pending_mark_slots)?;
+        }
+        Ok(())
+    }
+
+    fn normalize_handle_parts(
+        arena: u32,
+        slots: &[Slot],
+        mut handle: VjValue,
+    ) -> Result<(VjValue, u32), NativeValueError> {
+        if handle.tag != VJ_VALUE_HEAP_HANDLE {
+            return Err(NativeValueError::InvalidTag);
+        }
+        if handle.auxiliary == 0 {
+            handle.auxiliary = arena;
+        } else if handle.auxiliary != arena {
+            return Err(NativeValueError::ForeignArena);
+        }
+        let slot_id = Self::decode_slot_for_arena(arena, handle)?;
+        let slot = slots
+            .get(slot_id as usize)
+            .ok_or(NativeValueError::StaleOrInvalidHandle)?;
+        if slot.retired || slot.generation != (handle.payload >> 32) as u32 {
+            return Err(NativeValueError::StaleOrInvalidHandle);
+        }
+        Ok((handle, slot_id))
+    }
+
+    fn begin_collection_epoch(&mut self) -> u32 {
+        let next_epoch = self.collection_epoch.wrapping_add(1);
+        if next_epoch == 0 {
+            self.marked_epochs.fill(0);
+            self.collection_epoch = 1;
+        } else {
+            self.collection_epoch = next_epoch;
+        }
+        self.pending_mark_slots.clear();
+        self.collection_epoch
+    }
+
+    fn enqueue_marked_slot(
+        slot_id: u32,
+        epoch: u32,
+        marked_epochs: &mut [u32],
+        pending_mark_slots: &mut Vec<u32>,
+    ) -> Result<(), NativeValueError> {
+        let mark = marked_epochs
+            .get_mut(slot_id as usize)
+            .ok_or(NativeValueError::StaleOrInvalidHandle)?;
+        if *mark != epoch {
+            *mark = epoch;
+            pending_mark_slots.push(slot_id);
+        }
+        Ok(())
     }
 
     fn handle(&self, slot: u32, generation: u32) -> VjValue {
@@ -1216,6 +1360,7 @@ impl NativeValueStore {
             value: Some(value),
             retired: false,
         });
+        self.marked_epochs.push(0);
         self.live = live;
         self.allocations_since_sweep = self.allocations_since_sweep.saturating_add(1);
         let handle = self.handle(slot_id, 0);
@@ -1325,10 +1470,14 @@ impl NativeValueStore {
     }
 
     fn decode_slot(&self, handle: VjValue) -> Result<u32, NativeValueError> {
+        Self::decode_slot_for_arena(self.arena, handle)
+    }
+
+    fn decode_slot_for_arena(arena: u32, handle: VjValue) -> Result<u32, NativeValueError> {
         if handle.tag != VJ_VALUE_HEAP_HANDLE {
             return Err(NativeValueError::InvalidTag);
         }
-        if handle.auxiliary != self.arena {
+        if handle.auxiliary != arena {
             return Err(NativeValueError::ForeignArena);
         }
         (handle.payload as u32)
@@ -1338,8 +1487,15 @@ impl NativeValueStore {
 
     fn slot(&self, handle: VjValue) -> Result<&Slot, NativeValueError> {
         let slot_id = self.decode_slot(handle)?;
-        let slot = self
-            .slots
+        Self::slot_for_arena(&self.slots, slot_id, handle)
+    }
+
+    fn slot_for_arena(
+        slots: &[Slot],
+        slot_id: u32,
+        handle: VjValue,
+    ) -> Result<&Slot, NativeValueError> {
+        let slot = slots
             .get(slot_id as usize)
             .ok_or(NativeValueError::StaleOrInvalidHandle)?;
         if slot.retired || slot.generation != (handle.payload >> 32) as u32 {
@@ -1676,6 +1832,44 @@ mod tests {
     }
 
     #[test]
+    fn sweep_traces_native_array_child_handles() {
+        crate::isolate_test!(
+            sweep_traces_native_array_child_handles,
+            __isolated_body_sweep_traces_native_array_child_handles
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sweep_traces_native_array_child_handles() {
+        use crate::types::{BuiltinType, TypeKind, TypeStore};
+
+        let mut types = TypeStore::new().unwrap();
+        let string_type = types
+            .intern(TypeKind::Builtin(BuiltinType::String))
+            .unwrap();
+        let mut store = NativeValueStore::new().unwrap();
+        let child = store.insert(string("array child")).unwrap();
+        let child_without_arena = VjValue {
+            auxiliary: 0,
+            ..child
+        };
+        let unrooted = store.insert(string("sweep this value")).unwrap();
+        let array = store
+            .insert_native_array(string_type, vec![child_without_arena])
+            .unwrap();
+
+        assert_eq!(store.sweep_unrooted(&[array]).unwrap(), 1);
+        assert_eq!(store.get(child).unwrap(), &string("array child"));
+        assert_eq!(
+            store.get(unrooted),
+            Err(NativeValueError::StaleOrInvalidHandle)
+        );
+        assert_eq!(store.sweep_unrooted(&[child]).unwrap(), 1);
+        assert_eq!(store.get(child).unwrap(), &string("array child"));
+        assert_eq!(store.live_len(), 1);
+    }
+
+    #[test]
     fn enum_handles_are_owner_scoped_and_payload_bounded() {
         crate::isolate_test!(
             enum_handles_are_owner_scoped_and_payload_bounded,
@@ -1853,6 +2047,9 @@ mod tests {
             store.insert(string(&format!("transient-{index}"))).unwrap();
         }
         assert!(store.collection_due());
+        assert_eq!(store.sweep_unrooted(&roots).unwrap(), roots.len() / 4);
+        assert_eq!(store.live_len(), roots.len());
+        assert!(roots.iter().all(|root| store.get(*root).is_ok()));
     }
 
     #[test]
@@ -1883,6 +2080,32 @@ mod tests {
             store.get(current),
             Err(NativeValueError::StaleOrInvalidHandle)
         );
+    }
+
+    #[test]
+    fn sweep_epoch_wrap_clears_previous_slot_marks() {
+        crate::isolate_test!(
+            sweep_epoch_wrap_clears_previous_slot_marks,
+            __isolated_body_sweep_epoch_wrap_clears_previous_slot_marks
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sweep_epoch_wrap_clears_previous_slot_marks() {
+        let mut store = NativeValueStore::new().unwrap();
+        let dead = store.insert(string("unrooted before wrap")).unwrap();
+        let native = store.insert_int_array(vec![1, 2]).unwrap();
+        assert_eq!(store.marked_epochs.len(), store.slots.len());
+        let dead_slot = (dead.payload as u32 - 1) as usize;
+        store.collection_epoch = u32::MAX;
+        store.marked_epochs[dead_slot] = 1;
+
+        assert_eq!(store.sweep_unrooted(&[native]).unwrap(), 1);
+        assert_eq!(store.collection_epoch, 1);
+        assert_eq!(store.marked_epochs[dead_slot], 0);
+        assert_eq!(store.live_len(), 1);
+        assert_eq!(store.marked_epochs.len(), store.slots.len());
+        assert_eq!(store.array_len(native).unwrap(), 2);
     }
 
     #[test]

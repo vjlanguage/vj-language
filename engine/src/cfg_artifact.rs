@@ -54,7 +54,7 @@ pub enum CfgArtifactError {
 }
 
 pub struct RestoredCfgParts {
-    pub(crate) types: TypeStore,
+    pub(crate) types: Arc<TypeStore>,
     pub(crate) entry_declaration: DeclarationId,
     pub(crate) modules: Arc<Vec<TypedCfgModule>>,
     pub(crate) initialization_order: Arc<Vec<ModuleId>>,
@@ -68,11 +68,10 @@ impl RestoredCfgParts {
         self.entry_declaration
     }
 
-    /// Build a runtime view whose type IDs are tied to this restored owner.
-    /// The owner must remain alive for as long as the view is used.
-    pub fn program(&self) -> TypedCfgProgram<'_> {
+    /// Build a runtime view that retains the restored type owner.
+    pub fn program(&self) -> TypedCfgProgram {
         TypedCfgProgram::from_shared_parts(
-            &self.types,
+            Arc::clone(&self.types),
             Arc::clone(&self.modules),
             Arc::clone(&self.initialization_order),
             Arc::clone(&self.host_modules),
@@ -82,7 +81,7 @@ impl RestoredCfgParts {
     }
 }
 
-impl TypedCfgProgram<'_> {
+impl TypedCfgProgram {
     pub fn to_portable_artifact(
         &self,
         identity: CompilationInputManifest,
@@ -234,7 +233,7 @@ impl PortableCfgArtifact {
             .map(|(declaration, variant, count)| ((declaration, variant), count))
             .collect();
         Ok(RestoredCfgParts {
-            types,
+            types: Arc::new(types),
             entry_declaration: self.entry_declaration,
             modules: Arc::new(modules),
             initialization_order: Arc::new(self.initialization_order),
@@ -792,7 +791,7 @@ mod tests {
         }
     }
 
-    fn integer_program<'types>(types: &'types mut TypeStore) -> TypedCfgProgram<'types> {
+    fn integer_program(mut types: TypeStore) -> TypedCfgProgram {
         let module = ModuleId::from_index(0);
         let integer = types.intern(TypeKind::Builtin(BuiltinType::Int)).unwrap();
         let result = CfgValue {
@@ -825,7 +824,7 @@ mod tests {
             }],
         };
         TypedCfgProgram::from_parts(
-            types,
+            Arc::new(types),
             vec![TypedCfgModule {
                 module,
                 constants: Vec::<TypedCfgConstant>::new(),
@@ -862,6 +861,42 @@ mod tests {
         crate::isolate_test!(
             typed_cfg_artifact_preserves_nominal_field_indices,
             __isolated_body_typed_cfg_artifact_preserves_nominal_field_indices
+        );
+    }
+
+    #[test]
+    fn typed_cfg_retains_shared_type_owner_after_checked_session_drop() {
+        crate::isolate_test!(
+            typed_cfg_retains_shared_type_owner_after_checked_session_drop,
+            __isolated_body_typed_cfg_retains_shared_type_owner_after_checked_session_drop
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_typed_cfg_retains_shared_type_owner_after_checked_session_drop() {
+        let package = TempPackage::new("func main() -> int { return 42; }");
+        let resolver = package.resolver();
+        let cfg;
+        let type_owner;
+        let checked_type_id;
+        {
+            let session =
+                CompilationSession::load(package.entry(), &VjSourceParser, &resolver).unwrap();
+            let checked =
+                crate::checked_program::CheckedProgram::check(&session, &PreludeSymbols::default())
+                    .unwrap();
+            cfg = checked.lower_typed_cfg().unwrap();
+            type_owner = Arc::clone(cfg.type_owner());
+            assert!(Arc::ptr_eq(&type_owner, &checked.module_analysis().types));
+            checked_type_id = cfg.modules[0].functions[0].result.unwrap();
+            assert!(cfg.types().get(checked_type_id).is_ok());
+        }
+
+        assert!(cfg.types().get(checked_type_id).is_ok());
+        assert!(Arc::ptr_eq(&type_owner, cfg.type_owner()));
+        assert_eq!(
+            cfg.types().get(checked_type_id).unwrap(),
+            &TypeKind::Builtin(BuiltinType::Int)
         );
     }
 
@@ -987,8 +1022,8 @@ mod tests {
         let package = TempPackage::new("func main() -> int { return 42; }");
         let resolver = package.resolver();
         let identity = manifest(&package, &resolver);
-        let mut types = TypeStore::new().unwrap();
-        let program = integer_program(&mut types);
+        let types = TypeStore::new().unwrap();
+        let program = integer_program(types);
         let entry = DeclarationId {
             module: ModuleId::from_index(0),
             item_index: 0,
@@ -1088,8 +1123,8 @@ mod tests {
         let package = TempPackage::new("func main() -> int { return 42; }");
         let resolver = package.resolver();
         let identity = manifest(&package, &resolver);
-        let mut types = TypeStore::new().unwrap();
-        let program = integer_program(&mut types);
+        let types = TypeStore::new().unwrap();
+        let program = integer_program(types);
         let mut artifact = program
             .to_portable_artifact(
                 identity,
@@ -1119,8 +1154,8 @@ mod tests {
         let package = TempPackage::new("func main() -> int { return 42; }");
         let resolver = package.resolver();
         let identity = manifest(&package, &resolver);
-        let mut types = TypeStore::new().unwrap();
-        let program = integer_program(&mut types);
+        let types = TypeStore::new().unwrap();
+        let program = integer_program(types);
         let bytes = program
             .to_portable_artifact(
                 identity,

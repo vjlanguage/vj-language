@@ -388,7 +388,7 @@ fn run_entry_with_policy(
 }
 
 fn execute_cfg_entry(
-    cfg: &crate::cfg_ir::TypedCfgProgram<'_>,
+    cfg: &crate::cfg_ir::TypedCfgProgram,
     entry: crate::semantic::DeclarationId,
     host: &mut dyn HostFunctions,
     complete_async_entry: bool,
@@ -407,7 +407,7 @@ fn publish_compiled_artifact(
     graph: &crate::module_graph::ModuleGraph,
     resolver: &PackageResolver,
     prelude: &PreludeSymbols,
-    cfg: &crate::cfg_ir::TypedCfgProgram<'_>,
+    cfg: &crate::cfg_ir::TypedCfgProgram,
     entry: crate::semantic::DeclarationId,
 ) {
     let Ok(identity) = CompilationInputManifest::from_graph_with_prelude(graph, resolver, prelude)
@@ -977,9 +977,14 @@ mod tests {
         callback: Option<HostCallbackHandle>,
         server_task: Option<TaskId>,
         callback_sent: bool,
+        callback_count: usize,
+        callback_limit: usize,
         callback_released: bool,
         server_completion_sent: bool,
         callback_response: Option<RuntimeValue>,
+        suspend_database_queries: bool,
+        pending_database_task: Option<TaskId>,
+        database_query_completions: usize,
         route_methods: Vec<String>,
         route_patterns: Vec<String>,
         queries: Vec<String>,
@@ -1005,9 +1010,14 @@ mod tests {
                 callback: None,
                 server_task: None,
                 callback_sent: false,
+                callback_count: 0,
+                callback_limit: 1,
                 callback_released: false,
                 server_completion_sent: false,
                 callback_response: None,
+                suspend_database_queries: false,
+                pending_database_task: None,
+                database_query_completions: 0,
                 route_methods: Vec::new(),
                 route_patterns: Vec::new(),
                 queries: Vec::new(),
@@ -1195,9 +1205,16 @@ mod tests {
                 let task = tasks
                     .create_pending_task_for_call()
                     .map_err(|error| format!("could not create query task: {error:?}"))?;
-                tasks
-                    .settle_created_task(task, Ok(RuntimeValue::Array(Arc::new(Vec::new()))))
-                    .map_err(|error| format!("could not settle query task: {error:?}"))?;
+                if self.suspend_database_queries {
+                    if self.pending_database_task.is_some() {
+                        return Err("a database query is already awaiting completion".to_owned());
+                    }
+                    self.pending_database_task = Some(task);
+                } else {
+                    tasks
+                        .settle_created_task(task, Ok(RuntimeValue::Array(Arc::new(Vec::new()))))
+                        .map_err(|error| format!("could not settle query task: {error:?}"))?;
+                }
                 return Ok(RuntimeValue::Task(task));
             }
             if self.route_module == Some(id.module().index()) {
@@ -1237,8 +1254,27 @@ mod tests {
             &mut self,
             _timeout: std::time::Duration,
         ) -> Result<HostEventPoll, String> {
-            if !self.callback_sent {
+            if self.callback_count
+                >= crate::native_baseline::NATIVE_BASELINE_PROMOTION_THRESHOLD as usize + 1
+                && self.callback_count < self.callback_limit
+            {
+                crate::native_baseline::wait_for_catalog_workers_for_test();
+            }
+            if let Some(task) = self.pending_database_task.take() {
+                self.database_query_completions += 1;
+                return Ok(HostEventPoll::Event(HostEvent::TaskCompletion(
+                    HostTaskCompletion {
+                        task,
+                        outcome: Ok(HostValue::Array(Vec::new())),
+                    },
+                )));
+            }
+            if self.callback_response.is_some() && self.callback_count < self.callback_limit {
+                self.callback_response = None;
+            }
+            if self.callback_count < self.callback_limit && self.callback_response.is_none() {
                 self.callback_sent = true;
+                self.callback_count += 1;
                 return Ok(HostEventPoll::Event(HostEvent::Callback(
                     HostCallbackInvocation {
                         request: HostCallbackId(23),
@@ -1399,6 +1435,36 @@ mod tests {
         interpreter_host: &mut dyn HostFunctions,
         native_host: &mut dyn HostFunctions,
     ) -> (RuntimeValue, RuntimeValue) {
+        let (interpreted, native, _, _, _, _, _, _) =
+            run_interpreter_and_native_workspace_entry_with_hosts_and_native_task_count(
+                entry_source,
+                stdlib_root,
+                modules,
+                interpreter_host,
+                native_host,
+            );
+        (interpreted, native)
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    fn run_interpreter_and_native_workspace_entry_with_hosts_and_native_task_count(
+        entry_source: &Path,
+        stdlib_root: &Path,
+        modules: Vec<HostModuleSpec>,
+        interpreter_host: &mut dyn HostFunctions,
+        native_host: &mut dyn HostFunctions,
+    ) -> (
+        RuntimeValue,
+        RuntimeValue,
+        usize,
+        u64,
+        bool,
+        u64,
+        bool,
+        bool,
+    ) {
+        use crate::execution_backend::{ExecutionBackend, ExecutionSession};
+
         let resolver = PackageResolver::load(entry_source, stdlib_root, modules)
             .expect("workspace package graph resolves");
         let session = CompilationSession::load(entry_source, &VjSourceParser, &resolver)
@@ -1418,9 +1484,45 @@ mod tests {
                 .run_entry_to_completion(entry, Vec::new())
                 .expect("interpreter async entry completes")
         };
-        let native = crate::execution_backend::execute_entry(&cfg, entry, native_host, true)
+        let mut backend = crate::native_baseline::NativeBaselineBackend;
+        let mut native_session = backend
+            .create_session(&cfg, native_host)
+            .expect("Cranelift session starts");
+        let native = native_session
+            .run_application(entry, true)
             .expect("Cranelift async entry completes");
-        (interpreted, native)
+        let native_task_entry_count = native_session.native_task_entry_count();
+        #[cfg(feature = "execution-diagnostics")]
+        let native_task_steps = native_session.native_task_step_count();
+        #[cfg(not(feature = "execution-diagnostics"))]
+        let native_task_steps = 0;
+        #[cfg(not(feature = "execution-diagnostics"))]
+        let _ = native_task_steps;
+        #[cfg(feature = "execution-diagnostics")]
+        let native_task_suspensions = native_session.native_task_suspension_count();
+        #[cfg(not(feature = "execution-diagnostics"))]
+        let native_task_suspensions = 0;
+        #[cfg(not(feature = "execution-diagnostics"))]
+        let _ = native_task_suspensions;
+        let native_task_entries_have_live_owner =
+            native_session.native_task_entries_have_live_owner();
+        let owner = native_session
+            .compilation_owner_for_test(entry)
+            .expect("native session retains its compilation owner");
+        drop(native_session);
+        let owner_retired_after_session = owner.retired_for_test();
+        let owner_rejects_dispatch_after_retirement =
+            matches!(owner.ensure_declaration_compiled(&cfg, entry), Ok(None));
+        (
+            interpreted,
+            native,
+            native_task_entry_count,
+            native_task_steps,
+            native_task_entries_have_live_owner,
+            native_task_suspensions,
+            owner_retired_after_session,
+            owner_rejects_dispatch_after_retirement,
+        )
     }
 
     #[cfg(feature = "solution-native-baseline")]
@@ -4359,6 +4461,26 @@ async func main() -> int {
             result,
             Err(RunFailure::RuntimeValueEscapesInterpreter)
         ));
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_static_direct_call_uses_runtime_entry_resolution() {
+        crate::isolate_test!(
+            native_static_direct_call_uses_runtime_entry_resolution,
+            __isolated_body_native_static_direct_call_uses_runtime_entry_resolution
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_static_direct_call_uses_runtime_entry_resolution() {
+        let package = TempPackage::new(
+            "func addOne(value: int) -> int { return value + 1; } func main() -> int { return addOne(41); }",
+        );
+        let (interpreted, native) = run_interpreter_and_native_entry(&package);
+        assert!(matches!(interpreted, RuntimeValue::Integer(42)));
+        assert!(matches!(native, RuntimeValue::Integer(42)));
     }
 
     #[cfg(feature = "solution-native-baseline")]
@@ -10026,7 +10148,7 @@ func safe() -> int { return 7; }
         }
 
         fn run_once(
-            cfg: &crate::cfg_ir::TypedCfgProgram<'_>,
+            cfg: &crate::cfg_ir::TypedCfgProgram,
             entry: crate::semantic::DeclarationId,
             entry_path: &Path,
             port: u16,
@@ -12497,7 +12619,21 @@ async func main() -> int {
         let mut native_host = TaxonomyHandlerHost::default();
         interpreter_host.request_path = "/api/posts".to_owned();
         native_host.request_path = "/api/posts".to_owned();
-        let (interpreted, native) = run_interpreter_and_native_workspace_entry_with_hosts(
+        interpreter_host.callback_limit =
+            crate::native_baseline::NATIVE_BASELINE_PROMOTION_THRESHOLD as usize + 2;
+        native_host.callback_limit = interpreter_host.callback_limit;
+        interpreter_host.suspend_database_queries = true;
+        native_host.suspend_database_queries = true;
+        let (
+            interpreted,
+            native,
+            native_task_entries,
+            native_task_steps,
+            native_task_entries_have_live_owner,
+            native_task_suspensions,
+            owner_retired_after_session,
+            owner_rejects_dispatch_after_retirement,
+        ) = run_interpreter_and_native_workspace_entry_with_hosts_and_native_task_count(
             &source.entry(),
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib/std"),
             modules,
@@ -12510,12 +12646,43 @@ async func main() -> int {
         };
         assert!(route_count > 4);
         assert_eq!(native, RuntimeValue::Integer(route_count));
+        assert!(
+            native_task_entries > 0,
+            "catalog published native Task entries"
+        );
+        #[cfg(feature = "execution-diagnostics")]
+        assert!(
+            native_task_steps > 0,
+            "at least one callback Task ran natively"
+        );
+        assert!(
+            native_task_entries_have_live_owner,
+            "every published Task entry is backed by its live JIT owner"
+        );
+        #[cfg(feature = "execution-diagnostics")]
+        assert!(
+            native_task_suspensions > 0,
+            "a database Task suspends the native callback until a host completion event"
+        );
+        assert!(
+            owner_retired_after_session,
+            "session retirement closes the owner after callback completion"
+        );
+        assert!(
+            owner_rejects_dispatch_after_retirement,
+            "a retired owner cannot publish an entry after session close"
+        );
         for host in [&interpreter_host, &native_host] {
+            assert_eq!(
+                host.database_query_completions,
+                host.database_tokens.len(),
+                "every database Task is resumed by its own host completion event"
+            );
             assert!(host.route_patterns.contains(&"/api/posts".to_owned()));
             assert!(host.callback_sent);
             assert!(host.callback_released);
             assert!(host.server_completion_sent);
-            assert_eq!(host.database_tokens.len(), 2);
+            assert_eq!(host.database_tokens.len(), host.callback_limit * 2);
             assert!(host.database_tokens.iter().all(|token| *token == 23));
             let response = host
                 .callback_response
@@ -12614,5 +12781,645 @@ async func main() -> int {
                 ..
             }))
         ));
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_preflight_rejects_invalid_local_slot_before_lowering() {
+        crate::isolate_test!(
+            native_preflight_rejects_invalid_local_slot_before_lowering,
+            __isolated_body_native_preflight_rejects_invalid_local_slot_before_lowering
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_preflight_rejects_invalid_local_slot_before_lowering() {
+        let package = TempPackage::new("func main() -> int { let value = 7; return value; }");
+        let resolver =
+            PackageResolver::load(package.entry(), package.stdlib(), []).expect("package resolves");
+        let session = CompilationSession::load(package.entry(), &VjSourceParser, &resolver)
+            .expect("package graph loads");
+        let checked =
+            CheckedProgram::check(&session, &PreludeSymbols::default()).expect("package checks");
+        let entry_module = session.graph().entry();
+        let entry = checked.module_analysis().module_symbols[entry_module.index()]
+            .declaration("main")
+            .expect("checked entry exists");
+        let mut cfg = checked.lower_typed_cfg().expect("checked CFG lowers");
+        let module = std::sync::Arc::make_mut(&mut cfg.modules)
+            .iter_mut()
+            .find(|module| module.module == entry.module)
+            .expect("entry module exists");
+        let function = module
+            .functions
+            .iter_mut()
+            .find(|function| function.declaration == Some(entry))
+            .expect("entry function exists");
+        let invalid_slot = crate::cfg_ir::LocalSlotId(function.local_count);
+        let store = function
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.instructions)
+            .find_map(|instruction| match &mut instruction.kind {
+                crate::cfg_ir::CfgInstructionKind::StoreLocal { slot, .. } => Some(slot),
+                _ => None,
+            })
+            .expect("entry stores its local value");
+        *store = invalid_slot;
+
+        let result =
+            crate::execution_backend::execute_entry(&cfg, entry, &mut NoHostFunctions, false);
+        assert!(matches!(
+            result,
+            Err(crate::execution::RuntimeError {
+                kind: RuntimeErrorKind::NativeBackendCompile(message),
+                ..
+            }) if message.contains("invalid local slot")
+        ));
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_preflight_rejects_missing_parameter_slot_before_lowering() {
+        crate::isolate_test!(
+            native_preflight_rejects_missing_parameter_slot_before_lowering,
+            __isolated_body_native_preflight_rejects_missing_parameter_slot_before_lowering
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_preflight_rejects_missing_parameter_slot_before_lowering() {
+        let package = TempPackage::new(
+            "func helper(value: int) -> int { return value; } func main() -> int { return helper(7); }",
+        );
+        let resolver =
+            PackageResolver::load(package.entry(), package.stdlib(), []).expect("package resolves");
+        let session = CompilationSession::load(package.entry(), &VjSourceParser, &resolver)
+            .expect("package graph loads");
+        let checked =
+            CheckedProgram::check(&session, &PreludeSymbols::default()).expect("package checks");
+        let entry_module = session.graph().entry();
+        let symbols = &checked.module_analysis().module_symbols[entry_module.index()];
+        let entry = symbols.declaration("main").expect("checked entry exists");
+        let helper = symbols
+            .declaration("helper")
+            .expect("checked helper exists");
+        let mut cfg = checked.lower_typed_cfg().expect("checked CFG lowers");
+        let helper_function = std::sync::Arc::make_mut(&mut cfg.modules)
+            .iter_mut()
+            .find(|module| module.module == helper.module)
+            .and_then(|module| {
+                module
+                    .functions
+                    .iter_mut()
+                    .find(|function| function.declaration == Some(helper))
+            })
+            .expect("reachable helper exists");
+        assert_eq!(helper_function.parameters.len(), 1);
+        assert!(helper_function.local_count > 0);
+        helper_function.locals.clear();
+
+        let result =
+            crate::execution_backend::execute_entry(&cfg, entry, &mut NoHostFunctions, false);
+        assert!(matches!(
+            result,
+            Err(crate::execution::RuntimeError {
+                kind: RuntimeErrorKind::NativeBackendCompile(message),
+                ..
+            }) if message.contains("invalid local slot")
+        ));
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_preflight_rejects_invalid_reachable_closure_identity_before_execution() {
+        crate::isolate_test!(
+            native_preflight_rejects_invalid_reachable_closure_identity_before_execution,
+            __isolated_body_native_preflight_rejects_invalid_reachable_closure_identity_before_execution
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_preflight_rejects_invalid_reachable_closure_identity_before_execution()
+     {
+        fn audit_module_spec() -> HostModuleSpec {
+            HostModuleSpec {
+                key: HostModuleKey {
+                    name: "intrinsic.audit".to_owned(),
+                    abi_version: 1,
+                },
+                nominal_types: Vec::new(),
+                functions: vec![HostFunctionSpec {
+                    name: "writeEvent".to_owned(),
+                    signature: ExternalFunctionSignature {
+                        parameters: vec![ExternalType::Builtin(BuiltinType::Int)],
+                        result: ExternalType::Builtin(BuiltinType::Int),
+                    },
+                }],
+            }
+        }
+
+        #[derive(Default)]
+        struct AuditHost {
+            calls: usize,
+        }
+
+        impl HostFunctions for AuditHost {
+            fn link(
+                &mut self,
+                modules: &[crate::module_graph::HostModule],
+                _types: &crate::types::TypeStore,
+            ) -> Result<(), String> {
+                if modules.len() == 1 && modules[0].spec == audit_module_spec() {
+                    Ok(())
+                } else {
+                    Err("unexpected audit host ABI".to_owned())
+                }
+            }
+
+            fn call(
+                &mut self,
+                function: ResolvedValue,
+                arguments: &[RuntimeValue],
+                _tasks: &mut HostCallContext<'_>,
+            ) -> Result<RuntimeValue, String> {
+                if !matches!(
+                    function,
+                    ResolvedValue::Module(ModuleBinding::HostFunction(id))
+                        if id.module().index() == 0 && id.ordinal() == 0
+                ) || !matches!(arguments, [RuntimeValue::Integer(1)])
+                {
+                    return Err("unexpected audit host effect".to_owned());
+                }
+                self.calls += 1;
+                Ok(RuntimeValue::Integer(1))
+            }
+        }
+
+        let package = TempPackage::new(
+            "import { record } from \"std.audit\"; func main() -> int { record(1); let callback: func(int) -> int = (value: int) => value + 1; return 2; }",
+        );
+        fs::write(
+            package.stdlib().join("audit.vj"),
+            "import { writeEvent } from \"intrinsic.audit\"; export func record(value: int) -> int { return writeEvent(value); }",
+        )
+        .expect("audit standard module writes");
+        let resolver =
+            PackageResolver::load(package.entry(), package.stdlib(), [audit_module_spec()])
+                .expect("package resolves");
+        let session = CompilationSession::load(package.entry(), &VjSourceParser, &resolver)
+            .expect("package graph loads");
+        let checked =
+            CheckedProgram::check(&session, &PreludeSymbols::default()).expect("package checks");
+        let entry_module = session.graph().entry();
+        let entry = checked.module_analysis().module_symbols[entry_module.index()]
+            .declaration("main")
+            .expect("checked entry exists");
+        let mut cfg = checked.lower_typed_cfg().expect("checked CFG lowers");
+        let entry_function = std::sync::Arc::make_mut(&mut cfg.modules)
+            .iter_mut()
+            .find(|module| module.module == entry.module)
+            .and_then(|module| {
+                module
+                    .functions
+                    .iter_mut()
+                    .find(|function| function.declaration == Some(entry))
+            })
+            .expect("entry function exists");
+        let closure_code = entry_function
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.instructions)
+            .find_map(|instruction| match &mut instruction.kind {
+                crate::cfg_ir::CfgInstructionKind::MakeClosure { code, .. } => Some(code),
+                _ => None,
+            })
+            .expect("entry creates its callback closure");
+        closure_code.span.start = usize::MAX;
+
+        let mut host = AuditHost::default();
+        let result = crate::execution_backend::execute_entry(&cfg, entry, &mut host, false);
+        assert!(
+            matches!(
+                result,
+                Err(crate::execution::RuntimeError {
+                    kind: RuntimeErrorKind::NativeBackendCompile(ref message),
+                    ..
+                }) if message.contains("closure identity exceeds function-ID range")
+            ),
+            "unexpected execution result: {result:?}"
+        );
+        assert_eq!(host.calls, 0, "callable preflight precedes host effects");
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_preflight_rejects_reachable_template_before_execution() {
+        crate::isolate_test!(
+            native_preflight_rejects_reachable_template_before_execution,
+            __isolated_body_native_preflight_rejects_reachable_template_before_execution
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_preflight_rejects_reachable_template_before_execution() {
+        fn audit_module_spec() -> HostModuleSpec {
+            HostModuleSpec {
+                key: HostModuleKey {
+                    name: "intrinsic.audit".to_owned(),
+                    abi_version: 1,
+                },
+                nominal_types: Vec::new(),
+                functions: vec![HostFunctionSpec {
+                    name: "writeEvent".to_owned(),
+                    signature: ExternalFunctionSignature {
+                        parameters: vec![ExternalType::Builtin(BuiltinType::Int)],
+                        result: ExternalType::Builtin(BuiltinType::Int),
+                    },
+                }],
+            }
+        }
+
+        #[derive(Default)]
+        struct AuditHost {
+            calls: usize,
+        }
+
+        impl HostFunctions for AuditHost {
+            fn link(
+                &mut self,
+                modules: &[crate::module_graph::HostModule],
+                _types: &crate::types::TypeStore,
+            ) -> Result<(), String> {
+                if modules.len() == 1 && modules[0].spec == audit_module_spec() {
+                    Ok(())
+                } else {
+                    Err("unexpected audit host ABI".to_owned())
+                }
+            }
+
+            fn call(
+                &mut self,
+                function: ResolvedValue,
+                arguments: &[RuntimeValue],
+                _tasks: &mut HostCallContext<'_>,
+            ) -> Result<RuntimeValue, String> {
+                if !matches!(
+                    function,
+                    ResolvedValue::Module(ModuleBinding::HostFunction(id))
+                        if id.module().index() == 0 && id.ordinal() == 0
+                ) || !matches!(arguments, [RuntimeValue::Integer(1)])
+                {
+                    return Err("unexpected audit host effect".to_owned());
+                }
+                self.calls += 1;
+                Ok(RuntimeValue::Integer(1))
+            }
+        }
+
+        let package = TempPackage::new(
+            "import { record } from \"std.audit\"; func helper() -> string { return \"value\"; } func main() -> int { record(1); let value: string = helper(); return 1; }",
+        );
+        fs::write(
+            package.stdlib().join("audit.vj"),
+            "import { writeEvent } from \"intrinsic.audit\"; export func record(value: int) -> int { return writeEvent(value); }",
+        )
+        .expect("audit standard module writes");
+        let resolver =
+            PackageResolver::load(package.entry(), package.stdlib(), [audit_module_spec()])
+                .expect("package resolves");
+        let session = CompilationSession::load(package.entry(), &VjSourceParser, &resolver)
+            .expect("package graph loads");
+        let checked =
+            CheckedProgram::check(&session, &PreludeSymbols::default()).expect("package checks");
+        let entry_module = session.graph().entry();
+        let symbols = &checked.module_analysis().module_symbols[entry_module.index()];
+        let entry = symbols.declaration("main").expect("checked entry exists");
+        let helper = symbols
+            .declaration("helper")
+            .expect("checked helper exists");
+        let mut cfg = checked.lower_typed_cfg().expect("checked CFG lowers");
+        let helper_function = std::sync::Arc::make_mut(&mut cfg.modules)
+            .iter_mut()
+            .find(|module| module.module == helper.module)
+            .and_then(|module| {
+                module
+                    .functions
+                    .iter_mut()
+                    .find(|function| function.declaration == Some(helper))
+            })
+            .expect("reachable helper exists");
+        let template_span = helper_function
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.instructions)
+            .find_map(|instruction| match &instruction.kind {
+                crate::cfg_ir::CfgInstructionKind::Literal(crate::cfg_ir::CfgLiteral::String(
+                    _,
+                )) => Some(instruction.source),
+                _ => None,
+            })
+            .expect("helper has a string literal");
+        let literal = helper_function
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.instructions)
+            .find(|instruction| {
+                matches!(
+                    instruction.kind,
+                    crate::cfg_ir::CfgInstructionKind::Literal(crate::cfg_ir::CfgLiteral::String(
+                        _
+                    ))
+                )
+            })
+            .expect("helper has a string literal");
+        literal.kind = crate::cfg_ir::CfgInstructionKind::Template(vec![
+            crate::cfg_ir::CfgTemplatePart::Text(template_span),
+        ]);
+
+        let mut host = AuditHost::default();
+        let result = crate::execution_backend::execute_entry(&cfg, entry, &mut host, false);
+        assert!(
+            matches!(
+                result,
+                Err(crate::execution::RuntimeError {
+                    kind: RuntimeErrorKind::NativeBackendCompile(ref message),
+                    ..
+                }) if message.contains("does not lower template interpolation")
+            ),
+            "unexpected execution result: {result:?}"
+        );
+        assert_eq!(host.calls, 0, "preflight runs before application effects");
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_preflight_rejects_unsupported_array_iteration_before_execution() {
+        crate::isolate_test!(
+            native_preflight_rejects_unsupported_array_iteration_before_execution,
+            __isolated_body_native_preflight_rejects_unsupported_array_iteration_before_execution
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_preflight_rejects_unsupported_array_iteration_before_execution() {
+        fn audit_module_spec() -> HostModuleSpec {
+            HostModuleSpec {
+                key: HostModuleKey {
+                    name: "intrinsic.audit".to_owned(),
+                    abi_version: 1,
+                },
+                nominal_types: Vec::new(),
+                functions: vec![HostFunctionSpec {
+                    name: "writeEvent".to_owned(),
+                    signature: ExternalFunctionSignature {
+                        parameters: vec![ExternalType::Builtin(BuiltinType::Int)],
+                        result: ExternalType::Builtin(BuiltinType::Int),
+                    },
+                }],
+            }
+        }
+
+        #[derive(Default)]
+        struct AuditHost {
+            calls: usize,
+        }
+
+        impl HostFunctions for AuditHost {
+            fn link(
+                &mut self,
+                modules: &[crate::module_graph::HostModule],
+                _types: &crate::types::TypeStore,
+            ) -> Result<(), String> {
+                if modules.len() == 1 && modules[0].spec == audit_module_spec() {
+                    Ok(())
+                } else {
+                    Err("unexpected audit host ABI".to_owned())
+                }
+            }
+
+            fn call(
+                &mut self,
+                function: ResolvedValue,
+                arguments: &[RuntimeValue],
+                _tasks: &mut HostCallContext<'_>,
+            ) -> Result<RuntimeValue, String> {
+                if !matches!(
+                    function,
+                    ResolvedValue::Module(ModuleBinding::HostFunction(id))
+                        if id.module().index() == 0 && id.ordinal() == 0
+                ) || !matches!(arguments, [RuntimeValue::Integer(1)])
+                {
+                    return Err("unexpected audit host effect".to_owned());
+                }
+                self.calls += 1;
+                Ok(RuntimeValue::Integer(1))
+            }
+        }
+
+        let package = TempPackage::new(
+            "import { record } from \"std.audit\"; func main() -> int { record(1); for item in [1] { let observed = item; } return 1; }",
+        );
+        fs::write(
+            package.stdlib().join("audit.vj"),
+            "import { writeEvent } from \"intrinsic.audit\"; export func record(value: int) -> int { return writeEvent(value); }",
+        )
+        .expect("audit standard module writes");
+        let resolver =
+            PackageResolver::load(package.entry(), package.stdlib(), [audit_module_spec()])
+                .expect("package resolves");
+        let session = CompilationSession::load(package.entry(), &VjSourceParser, &resolver)
+            .expect("package graph loads");
+        let checked =
+            CheckedProgram::check(&session, &PreludeSymbols::default()).expect("package checks");
+        let entry_module = session.graph().entry();
+        let symbols = &checked.module_analysis().module_symbols[entry_module.index()];
+        let entry = symbols.declaration("main").expect("checked entry exists");
+        let mut cfg = checked.lower_typed_cfg().expect("checked CFG lowers");
+        let scalar_type = cfg
+            .types()
+            .builtin(BuiltinType::Int)
+            .expect("integer type exists");
+        let iterable = std::sync::Arc::make_mut(&mut cfg.modules)
+            .iter_mut()
+            .flat_map(|module| &mut module.functions)
+            .flat_map(|function| &mut function.blocks)
+            .find_map(|block| match &mut block.terminator {
+                crate::cfg_ir::CfgTerminator::ForEachArray { iterable, .. } => Some(iterable),
+                _ => None,
+            })
+            .expect("entry loop exists");
+        iterable.ty = scalar_type;
+
+        let mut host = AuditHost::default();
+        let result = crate::execution_backend::execute_entry(&cfg, entry, &mut host, false);
+        assert!(
+            matches!(
+                result,
+                Err(crate::execution::RuntimeError {
+                    kind: RuntimeErrorKind::NativeBackendCompile(ref message),
+                    ..
+                }) if message.contains("native array iteration requires an array")
+            ),
+            "unexpected execution result: {result:?}"
+        );
+        assert_eq!(host.calls, 0, "preflight runs before application effects");
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_preflight_rejects_invalid_branch_before_execution() {
+        crate::isolate_test!(
+            native_preflight_rejects_invalid_branch_before_execution,
+            __isolated_body_native_preflight_rejects_invalid_branch_before_execution
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_preflight_rejects_invalid_branch_before_execution() {
+        fn audit_module_spec() -> HostModuleSpec {
+            HostModuleSpec {
+                key: HostModuleKey {
+                    name: "intrinsic.audit".to_owned(),
+                    abi_version: 1,
+                },
+                nominal_types: Vec::new(),
+                functions: vec![HostFunctionSpec {
+                    name: "writeEvent".to_owned(),
+                    signature: ExternalFunctionSignature {
+                        parameters: vec![ExternalType::Builtin(BuiltinType::Int)],
+                        result: ExternalType::Builtin(BuiltinType::Int),
+                    },
+                }],
+            }
+        }
+
+        #[derive(Default)]
+        struct AuditHost {
+            calls: usize,
+        }
+
+        impl HostFunctions for AuditHost {
+            fn link(
+                &mut self,
+                modules: &[crate::module_graph::HostModule],
+                _types: &crate::types::TypeStore,
+            ) -> Result<(), String> {
+                if modules.len() == 1 && modules[0].spec == audit_module_spec() {
+                    Ok(())
+                } else {
+                    Err("unexpected audit host ABI".to_owned())
+                }
+            }
+
+            fn call(
+                &mut self,
+                function: ResolvedValue,
+                arguments: &[RuntimeValue],
+                _tasks: &mut HostCallContext<'_>,
+            ) -> Result<RuntimeValue, String> {
+                if !matches!(
+                    function,
+                    ResolvedValue::Module(ModuleBinding::HostFunction(id))
+                        if id.module().index() == 0 && id.ordinal() == 0
+                ) || !matches!(arguments, [RuntimeValue::Integer(1)])
+                {
+                    return Err("unexpected audit host effect".to_owned());
+                }
+                self.calls += 1;
+                Ok(RuntimeValue::Integer(1))
+            }
+        }
+
+        let package = TempPackage::new(
+            "import { record } from \"std.audit\"; func main() -> int { record(1); if true { return 1; } return 0; }",
+        );
+        fs::write(
+            package.stdlib().join("audit.vj"),
+            "import { writeEvent } from \"intrinsic.audit\"; export func record(value: int) -> int { return writeEvent(value); }",
+        )
+        .expect("audit standard module writes");
+        let resolver =
+            PackageResolver::load(package.entry(), package.stdlib(), [audit_module_spec()])
+                .expect("package resolves");
+        let session = CompilationSession::load(package.entry(), &VjSourceParser, &resolver)
+            .expect("package graph loads");
+        let checked =
+            CheckedProgram::check(&session, &PreludeSymbols::default()).expect("package checks");
+        let entry_module = session.graph().entry();
+        let symbols = &checked.module_analysis().module_symbols[entry_module.index()];
+        let entry = symbols.declaration("main").expect("checked entry exists");
+        let mut cfg = checked.lower_typed_cfg().expect("checked CFG lowers");
+        let integer_type = cfg
+            .types()
+            .builtin(BuiltinType::Int)
+            .expect("integer type exists");
+        let condition = std::sync::Arc::make_mut(&mut cfg.modules)
+            .iter_mut()
+            .flat_map(|module| &mut module.functions)
+            .flat_map(|function| &mut function.blocks)
+            .find_map(|block| match &mut block.terminator {
+                crate::cfg_ir::CfgTerminator::Branch { condition, .. } => Some(condition),
+                _ => None,
+            })
+            .expect("entry branch exists");
+        condition.ty = integer_type;
+
+        let mut host = AuditHost::default();
+        let result = crate::execution_backend::execute_entry(&cfg, entry, &mut host, false);
+        assert!(
+            matches!(
+                result,
+                Err(crate::execution::RuntimeError {
+                    kind: RuntimeErrorKind::NativeBackendCompile(ref message),
+                    ..
+                }) if message.contains("native branch condition must have Bool type")
+            ),
+            "unexpected execution result: {result:?}"
+        );
+        assert_eq!(host.calls, 0, "preflight runs before application effects");
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_optional_null_comparison_respects_operand_order() {
+        crate::isolate_test!(
+            native_optional_null_comparison_respects_operand_order,
+            __isolated_body_native_optional_null_comparison_respects_operand_order
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_optional_null_comparison_respects_operand_order() {
+        let package = TempPackage::new(
+            r#"
+struct Request { label: string? }
+func main() -> int {
+    let absent = Request { label: null }
+    let present = Request { label: "value" }
+    if (null == absent.label
+        && absent.label == null
+        && null != present.label
+        && present.label != null
+        && !(null == present.label)
+        && !(present.label == null)
+        && !(null != absent.label)
+        && !(absent.label != null)) {
+        return 1
+    }
+    return 0
+}
+"#,
+        );
+        let (interpreted, native) = run_interpreter_and_native_entry(&package);
+        assert_eq!(interpreted, RuntimeValue::Integer(1));
+        assert_eq!(native, interpreted);
     }
 }

@@ -121,7 +121,7 @@ struct BlockFacts {
 
 /// Compute precise local and temporary spills at every async suspension.
 pub fn analyze_cfg_async_liveness(
-    program: &TypedCfgProgram<'_>,
+    program: &TypedCfgProgram,
 ) -> Result<Vec<CfgAsyncFunctionLiveness>, CfgLivenessError> {
     analyze_cfg_liveness(program, |function| {
         function
@@ -134,13 +134,13 @@ pub fn analyze_cfg_async_liveness(
 /// Compute precise local and SSA liveness at runtime-helper safepoints for all
 /// named functions and closure bodies in the checked CFG.
 pub fn analyze_cfg_function_liveness(
-    program: &TypedCfgProgram<'_>,
+    program: &TypedCfgProgram,
 ) -> Result<Vec<CfgFunctionLiveness>, CfgLivenessError> {
     analyze_cfg_liveness(program, |_| true)
 }
 
 fn analyze_cfg_liveness(
-    program: &TypedCfgProgram<'_>,
+    program: &TypedCfgProgram,
     mut include: impl FnMut(&TypedCfgFunction) -> bool,
 ) -> Result<Vec<CfgFunctionLiveness>, CfgLivenessError> {
     let mut output = Vec::new();
@@ -160,9 +160,7 @@ fn analyze_cfg_liveness(
 /// Attach ownership-transfer facts to CFG call operands. A value is transferred
 /// only when it is dead after the call and appears exactly once among that
 /// call's operands. The latter condition prevents moving one SSA slot twice.
-pub fn annotate_cfg_call_ownership(
-    program: &mut TypedCfgProgram<'_>,
-) -> Result<(), CfgLivenessError> {
+pub fn annotate_cfg_call_ownership(program: &mut TypedCfgProgram) -> Result<(), CfgLivenessError> {
     for module in Arc::make_mut(&mut program.modules) {
         if let Some(initializer) = &mut module.initializer {
             annotate_function_call_ownership(initializer)?;

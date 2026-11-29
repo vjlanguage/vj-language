@@ -646,7 +646,7 @@ impl HostCallContext<'_> {
 /// Execute fully checked CFG with a single owner for globals, call state,
 /// scheduler tasks, and managed closure environments.
 pub struct Interpreter<'program, 'host> {
-    program: &'program TypedCfgProgram<'program>,
+    program: &'program TypedCfgProgram,
     state: ExecutionState<'program>,
     host: &'host mut dyn HostFunctions,
     #[cfg(feature = "solution-tiered-jit")]
@@ -668,7 +668,7 @@ struct TieredCallProfile {
 /// runtime helpers without inventing a second scheduler or collector.
 pub(crate) struct ExecutionState<'program> {
     #[cfg(feature = "solution-native-baseline")]
-    program: &'program TypedCfgProgram<'program>,
+    program: &'program TypedCfgProgram,
     functions: HashMap<DeclarationId, &'program TypedCfgFunction>,
     closures: HashMap<ClosureCodeId, &'program TypedCfgFunction>,
     heap: ManagedHeap<RuntimeHeapObject>,
@@ -694,6 +694,12 @@ pub(crate) struct ExecutionState<'program> {
     recycled_frames: RefCell<RecycledFramePool>,
     #[cfg(feature = "solution-native-baseline")]
     native_task_entries: HashMap<DeclarationId, crate::native_baseline::NativeTaskEntry>,
+    #[cfg(feature = "solution-native-baseline")]
+    native_function_entries: HashMap<DeclarationId, usize>,
+    #[cfg(feature = "solution-native-baseline")]
+    native_invocation_counts: HashMap<DeclarationId, u32>,
+    #[cfg(feature = "solution-native-baseline")]
+    native_compilation_owners: Vec<crate::native_baseline::NativeCompilationOwner>,
     #[cfg(feature = "solution-native-baseline")]
     native_activation_pool: crate::native_baseline::NativeActivationPool,
     #[cfg(feature = "solution-native-baseline")]
@@ -730,6 +736,8 @@ struct ExecutionDiagnostics {
     native_task_inline_resumes: u64,
     native_task_returns: u64,
     native_task_creates: u64,
+    native_deferred_task_creates: u64,
+    native_deferred_task_create_cpu_ns: u128,
     native_task_create_boundary_ns: u128,
     native_task_argument_decode_ns: u128,
     native_task_activation_setup_ns: u128,
@@ -744,6 +752,8 @@ struct ExecutionDiagnostics {
     native_task_step_stack: Vec<NativeTaskStepTimer>,
     native_task_function_times: HashMap<CfgFunctionIdentity, NativeTaskFunctionTime>,
     native_async_call_edges: HashMap<(CfgFunctionIdentity, CfgFunctionIdentity), u64>,
+    interpreted_async_child_edges: HashMap<(CfgFunctionIdentity, CfgFunctionIdentity), u64>,
+    interpreted_async_child_setup_cpu_ns: u128,
     active_native_function: Option<CfgFunctionIdentity>,
     native_host_adapter_calls: u64,
     native_host_decode_ns: u128,
@@ -764,6 +774,18 @@ struct ExecutionDiagnostics {
     tiered_compile_rejections: u64,
     #[cfg(feature = "solution-tiered-jit")]
     tiered_native_calls: u64,
+}
+
+#[cfg(feature = "execution-diagnostics")]
+pub(crate) fn diagnostic_thread_cpu_now() -> cpu_time::ThreadTime {
+    cpu_time::ThreadTime::try_now().expect("diagnostic thread CPU clock is unavailable")
+}
+
+#[cfg(feature = "execution-diagnostics")]
+pub(crate) fn diagnostic_thread_cpu_elapsed_ns(start: cpu_time::ThreadTime) -> u128 {
+    diagnostic_thread_cpu_now()
+        .duration_since(start)
+        .as_nanos()
 }
 
 #[cfg(feature = "execution-diagnostics")]
@@ -822,10 +844,12 @@ impl Drop for Interpreter<'_, '_> {
             return;
         }
         eprintln!(
-            "[VJ_EXECUTION_DIAGNOSTICS_FINAL] callbacks={} completions={} task_advances={} native_task_advances={} native_task_steps={} native_task_initial_steps={} native_task_resume_steps={} native_task_step_ns={} native_task_initial_step_ns={} native_task_resume_step_ns={} native_code_invoke_ns={} native_task_suspensions={} native_task_inline_resumes={} native_task_returns={} native_task_creates={} native_task_create_boundary_ns={} native_task_argument_decode_ns={} native_task_activation_setup_ns={} native_task_record_insert_ns={} native_task_initial_execution_ns={} native_task_safepoint_cleanup_ns={} native_task_result_encode_ns={} native_host_adapter_calls={} native_host_decode_ns={} native_host_encode_ns={} host_calls={} host_call_ns={} native_value_sweeps={} native_value_sweep_ns={}",
+            "[VJ_EXECUTION_DIAGNOSTICS_FINAL] callbacks={} completions={} interpreted_cfg_calls={} task_advances={} task_suspensions={} native_task_advances={} native_task_steps={} native_task_initial_steps={} native_task_resume_steps={} native_task_step_ns={} native_task_initial_step_ns={} native_task_resume_step_ns={} native_code_invoke_ns={} native_task_suspensions={} native_task_inline_resumes={} native_task_returns={} native_task_creates={} native_task_create_boundary_ns={} native_task_argument_decode_ns={} native_task_activation_setup_ns={} native_task_record_insert_ns={} native_task_initial_execution_ns={} native_task_safepoint_cleanup_ns={} native_task_result_encode_ns={} native_deferred_task_creates={} native_deferred_task_create_cpu_ns={} interpreted_async_child_setup_cpu_ns={} native_host_adapter_calls={} native_host_decode_ns={} native_host_encode_ns={} host_calls={} host_call_ns={} native_value_sweeps={} native_value_sweep_ns={}",
             counters.http_callbacks,
             counters.http_completions,
+            counters.cfg_calls,
             counters.task_advances,
+            counters.task_suspensions,
             counters.native_task_advances,
             counters.native_task_steps,
             counters.native_task_initial_steps,
@@ -845,6 +869,9 @@ impl Drop for Interpreter<'_, '_> {
             counters.native_task_initial_execution_ns,
             counters.native_task_safepoint_cleanup_ns,
             counters.native_task_result_encode_ns,
+            counters.native_deferred_task_creates,
+            counters.native_deferred_task_create_cpu_ns,
+            counters.interpreted_async_child_setup_cpu_ns,
             counters.native_host_adapter_calls,
             counters.native_host_decode_ns,
             counters.native_host_encode_ns,
@@ -888,6 +915,19 @@ impl Drop for Interpreter<'_, '_> {
         for edge in edges {
             eprintln!("[VJ_NATIVE_ASYNC_CALL_EDGE_FINAL] {edge}");
         }
+        let mut interpreted_edges = counters
+            .interpreted_async_child_edges
+            .iter()
+            .map(|((caller, callee), calls)| {
+                let (caller, caller_name) = identity_label(*caller);
+                let (callee, callee_name) = identity_label(*callee);
+                format!("caller={caller} caller_name={caller_name} callee={callee} callee_name={callee_name} calls={calls}")
+            })
+            .collect::<Vec<_>>();
+        interpreted_edges.sort();
+        for edge in interpreted_edges {
+            eprintln!("[VJ_INTERPRETED_ASYNC_CALL_EDGE_FINAL] {edge}");
+        }
         let mut function_times = counters
             .native_task_function_times
             .iter()
@@ -930,7 +970,7 @@ impl<'program> ExecutionState<'program> {
     /// native backends. Keeping this constructor outside `Interpreter::new`
     /// prevents alternate execution engines from creating a second heap,
     /// scheduler, or callback registry for one checked program.
-    pub(crate) fn new(program: &'program TypedCfgProgram<'program>) -> Result<Self, RuntimeError> {
+    pub(crate) fn new(program: &'program TypedCfgProgram) -> Result<Self, RuntimeError> {
         let functions = program
             .modules
             .iter()
@@ -982,6 +1022,12 @@ impl<'program> ExecutionState<'program> {
             recycled_frames: RefCell::new(RecycledFramePool::default()),
             #[cfg(feature = "solution-native-baseline")]
             native_task_entries: HashMap::new(),
+            #[cfg(feature = "solution-native-baseline")]
+            native_function_entries: HashMap::new(),
+            #[cfg(feature = "solution-native-baseline")]
+            native_invocation_counts: HashMap::new(),
+            #[cfg(feature = "solution-native-baseline")]
+            native_compilation_owners: Vec::new(),
             #[cfg(feature = "solution-native-baseline")]
             native_activation_pool: crate::native_baseline::NativeActivationPool::default(),
             #[cfg(feature = "solution-native-baseline")]
@@ -1151,11 +1197,65 @@ impl<'program> ExecutionState<'program> {
     }
 
     #[cfg(feature = "solution-native-baseline")]
-    pub(crate) fn set_native_task_entries(
+    pub(crate) fn register_native_compilation_owner(
         &mut self,
-        entries: HashMap<DeclarationId, crate::native_baseline::NativeTaskEntry>,
+        owner: crate::native_baseline::NativeCompilationOwner,
     ) {
-        self.native_task_entries = entries;
+        if self
+            .native_compilation_owners
+            .iter()
+            .any(|registered| registered.same_owner(&owner))
+        {
+            return;
+        }
+        self.native_compilation_owners.push(owner);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn ensure_native_declaration_compiled(
+        &mut self,
+        declaration: DeclarationId,
+    ) -> Result<(), String> {
+        if self.native_function_entries.contains_key(&declaration) {
+            return Ok(());
+        }
+        for owner in &self.native_compilation_owners {
+            if let Some(dispatch) = owner.ensure_declaration_compiled(self.program, declaration)? {
+                self.native_function_entries
+                    .insert(declaration, dispatch.function_address);
+                if let Some(task_entry) = dispatch.task_entry {
+                    self.native_task_entries.insert(declaration, task_entry);
+                }
+                return Ok(());
+            }
+        }
+        if self
+            .native_compilation_owners
+            .iter()
+            .any(|owner| !owner.is_published())
+        {
+            return Ok(());
+        }
+        Err(format!(
+            "no native compilation owner contains checked function {}:{}",
+            declaration.module.index(),
+            declaration.item_index
+        ))
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn native_function_entry(&self, declaration: &DeclarationId) -> Option<usize> {
+        self.native_function_entries.get(declaration).copied()
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    fn record_native_invocation(&mut self, declaration: DeclarationId) -> u32 {
+        let count = self
+            .native_invocation_counts
+            .entry(declaration)
+            .or_default();
+        *count = count.saturating_add(1);
+        *count
     }
 
     #[cfg(feature = "solution-native-baseline")]
@@ -1203,7 +1303,7 @@ impl<'program> ExecutionState<'program> {
     #[cfg(feature = "solution-native-baseline")]
     pub(crate) fn native_optional_heap_inner_type(
         &self,
-        program: &TypedCfgProgram<'_>,
+        program: &TypedCfgProgram,
         ty: TypeId,
     ) -> Option<TypeId> {
         let Ok(TypeKind::Optional(inner)) = program.types().get(ty) else {
@@ -1220,7 +1320,7 @@ impl<'program> ExecutionState<'program> {
     #[cfg(feature = "solution-native-baseline")]
     pub(crate) fn is_native_optional_heap_value(
         &self,
-        program: &TypedCfgProgram<'_>,
+        program: &TypedCfgProgram,
         ty: TypeId,
     ) -> bool {
         self.native_optional_heap_inner_type(program, ty).is_some()
@@ -1232,7 +1332,7 @@ impl<'program> ExecutionState<'program> {
         &self,
         value: &RuntimeValue,
         ty: TypeId,
-        program: &TypedCfgProgram<'_>,
+        program: &TypedCfgProgram,
     ) -> bool {
         let types = program.types();
         if self.native_type_tag(ty).is_none() {
@@ -1276,7 +1376,7 @@ impl<'program> ExecutionState<'program> {
         &self,
         value: crate::native_abi::VjValue,
         ty: TypeId,
-        program: &TypedCfgProgram<'_>,
+        program: &TypedCfgProgram,
     ) -> bool {
         if value.is_nullable_heap_handle_sentinel() {
             return matches!(program.types().get(ty), Ok(TypeKind::Optional(_)))
@@ -1305,6 +1405,16 @@ impl<'program> ExecutionState<'program> {
         declaration: &DeclarationId,
     ) -> Option<crate::native_baseline::NativeTaskEntry> {
         self.native_task_entries.get(declaration).cloned()
+    }
+
+    #[cfg(all(test, feature = "solution-native-baseline"))]
+    pub(crate) fn native_task_entries_have_live_owner_for_test(&self) -> bool {
+        !self.native_task_entries.is_empty()
+            && self.native_task_entries.iter().all(|(declaration, entry)| {
+                self.native_compilation_owners
+                    .iter()
+                    .any(|owner| owner.owns_task_entry_for_test(*declaration, entry.step))
+            })
     }
 
     #[cfg(any(feature = "solution-native-baseline",))]
@@ -1553,7 +1663,7 @@ impl<'program> ExecutionState<'program> {
 
     pub(crate) fn load_global_value(
         &self,
-        program: &TypedCfgProgram<'_>,
+        program: &TypedCfgProgram,
         declaration: DeclarationId,
         expected_type: TypeId,
     ) -> Result<RuntimeValue, RuntimeError> {
@@ -1578,7 +1688,7 @@ impl<'program> ExecutionState<'program> {
 
     pub(crate) fn store_global_value(
         &mut self,
-        program: &TypedCfgProgram<'_>,
+        program: &TypedCfgProgram,
         declaration: DeclarationId,
         value: RuntimeValue,
         expected_type: TypeId,
@@ -1720,7 +1830,7 @@ impl<'program> ExecutionState<'program> {
         &mut self,
         value: crate::native_abi::VjValue,
         expected_code: ClosureCodeId,
-        program: &TypedCfgProgram<'_>,
+        program: &TypedCfgProgram,
     ) -> Result<std::sync::Arc<[crate::native_abi::VjValue]>, RuntimeError> {
         let RuntimeValue::Closure(handle) = self.decode_native_heap_value(value)? else {
             return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
@@ -2692,6 +2802,7 @@ impl<'program> ExecutionState<'program> {
         activation: crate::native_baseline::NativeActivation,
         entry: crate::native_abi::VjNativeStepFn,
         call_result: bool,
+        deferred_child: bool,
     ) -> Result<TaskId, RuntimeError> {
         if function.asynchronous == call_result {
             return Err(RuntimeError::at(
@@ -2739,7 +2850,9 @@ impl<'program> ExecutionState<'program> {
             cancellation_scope: self.active_cancellation_scope.clone(),
         });
         #[cfg(feature = "execution-diagnostics")]
-        self.note_native_async_call_edge(identity);
+        if deferred_child {
+            self.note_native_async_call_edge(identity);
+        }
         Ok(task)
     }
 
@@ -3022,6 +3135,8 @@ impl<'program> ExecutionState<'program> {
         &mut self,
         elapsed_ns: u128,
         phases: NativeTaskCreationTimes,
+        deferred_child: bool,
+        thread_cpu_ns: u128,
     ) {
         let counters = &mut self.diagnostics;
         counters.native_task_creates += 1;
@@ -3032,6 +3147,25 @@ impl<'program> ExecutionState<'program> {
         counters.native_task_initial_execution_ns += phases.initial_execution_ns;
         counters.native_task_safepoint_cleanup_ns += phases.safepoint_cleanup_ns;
         counters.native_task_result_encode_ns += phases.result_encode_ns;
+        if deferred_child {
+            counters.native_deferred_task_creates += 1;
+            counters.native_deferred_task_create_cpu_ns += thread_cpu_ns;
+        }
+    }
+
+    #[cfg(feature = "execution-diagnostics")]
+    fn note_interpreted_async_child_setup(
+        &mut self,
+        caller: CfgFunctionIdentity,
+        callee: CfgFunctionIdentity,
+        thread_cpu_ns: u128,
+    ) {
+        *self
+            .diagnostics
+            .interpreted_async_child_edges
+            .entry((caller, callee))
+            .or_default() += 1;
+        self.diagnostics.interpreted_async_child_setup_cpu_ns += thread_cpu_ns;
     }
 
     #[cfg(feature = "execution-diagnostics")]
@@ -3147,11 +3281,6 @@ impl<'program> ExecutionState<'program> {
         function: CfgFunctionIdentity,
     ) -> Option<CfgFunctionIdentity> {
         self.diagnostics.active_native_function.replace(function)
-    }
-
-    #[cfg(feature = "execution-diagnostics")]
-    pub(crate) fn diagnostic_active_native_function(&self) -> Option<CfgFunctionIdentity> {
-        self.diagnostics.active_native_function
     }
 
     #[cfg(feature = "execution-diagnostics")]
@@ -4285,11 +4414,45 @@ impl<'program, 'host> Interpreter<'program, 'host> {
     }
 
     #[cfg(feature = "solution-native-baseline")]
-    pub(crate) fn set_native_task_entries(
+    pub(crate) fn register_native_compilation_owner(
         &mut self,
-        entries: HashMap<DeclarationId, crate::native_baseline::NativeTaskEntry>,
+        owner: crate::native_baseline::NativeCompilationOwner,
     ) {
-        self.state.set_native_task_entries(entries);
+        self.state.register_native_compilation_owner(owner);
+    }
+
+    #[cfg(all(test, feature = "solution-native-baseline"))]
+    pub(crate) fn native_task_entry_count_for_test(&self) -> usize {
+        self.state.native_task_entries.len().max(
+            self.state
+                .native_compilation_owners
+                .iter()
+                .map(crate::native_baseline::NativeCompilationOwner::task_entry_count)
+                .sum(),
+        )
+    }
+
+    #[cfg(all(
+        test,
+        feature = "solution-native-baseline",
+        feature = "execution-diagnostics"
+    ))]
+    pub(crate) fn native_task_step_count_for_test(&self) -> u64 {
+        self.state.diagnostics.native_task_steps
+    }
+
+    #[cfg(all(
+        test,
+        feature = "solution-native-baseline",
+        feature = "execution-diagnostics"
+    ))]
+    pub(crate) fn native_task_suspension_count_for_test(&self) -> u64 {
+        self.state.diagnostics.native_task_suspensions
+    }
+
+    #[cfg(all(test, feature = "solution-native-baseline"))]
+    pub(crate) fn native_task_entries_have_live_owner_for_test(&self) -> bool {
+        self.state.native_task_entries_have_live_owner_for_test()
     }
 
     #[cfg(feature = "solution-native-baseline")]
@@ -4303,7 +4466,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
     }
 
     pub fn new(
-        program: &'program TypedCfgProgram<'program>,
+        program: &'program TypedCfgProgram,
         host: &'host mut dyn HostFunctions,
     ) -> Result<Self, RuntimeError> {
         host.link(&program.host_modules, program.types())
@@ -4511,7 +4674,9 @@ impl<'program, 'host> Interpreter<'program, 'host> {
     #[cfg(feature = "solution-native-baseline")]
     pub(crate) fn run_native_entry(
         &mut self,
-        compiled: &crate::native_baseline::NativeCompiledFunction,
+        entry_step: crate::native_abi::VjNativeStepFn,
+        entry_result_tag: u32,
+        entry_activation: crate::native_baseline::NativeActivation,
         entry: DeclarationId,
         complete_async_entry: bool,
     ) -> Result<RuntimeValue, RuntimeError> {
@@ -4538,8 +4703,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 function: Some(identity),
                 result_type,
                 continuation: Some(TaskContinuation::Native {
-                    activation: compiled.new_activation(),
-                    entry: Some(compiled.entry_step()),
+                    activation: entry_activation,
+                    entry: Some(entry_step),
                 }),
                 state: RuntimeTaskState::Runnable,
                 waiting_on: None,
@@ -4554,7 +4719,9 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         let result = crate::native_baseline::NativeBaselineBackend.execute_entry(
             self.program,
             &mut self.state,
-            compiled,
+            entry_step,
+            entry_activation,
+            entry_result_tag,
             entry,
             &mut *self.host,
             complete_async_entry,
@@ -5108,11 +5275,31 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             scope.and_then(|scope| self.state.active_cancellation_scope.replace(scope.clone()));
         let result = {
             #[cfg(feature = "solution-native-baseline")]
-            if let Some(declaration) = function.declaration.or_else(|| {
+            let native_declaration = function.declaration.or_else(|| {
                 function
                     .closure_code
                     .and_then(crate::native_baseline::synthetic_closure_declaration)
-            }) && let Some(entry) = self.state.native_task_entry(&declaration)
+            });
+            #[cfg(feature = "solution-native-baseline")]
+            if !self.state.native_compilation_owners.is_empty()
+                && let Some(declaration) = native_declaration
+            {
+                // Keep callbacks on the checked interpreter path while the
+                // component baseline compiles. Only the fully published
+                // catalog may supply native dispatch entries.
+                let invocations = self.state.record_native_invocation(declaration);
+                if invocations > crate::native_baseline::NATIVE_BASELINE_PROMOTION_THRESHOLD {
+                    for owner in &self.state.native_compilation_owners {
+                        if let Err(error) = owner.schedule_component_baseline() {
+                            eprintln!("[VJ_NATIVE_BASELINE_COMPILE_FAILED] {error}");
+                        }
+                    }
+                    let _ = self.state.ensure_native_declaration_compiled(declaration);
+                }
+            }
+            #[cfg(feature = "solution-native-baseline")]
+            if let Some(declaration) = native_declaration
+                && let Some(entry) = self.state.native_task_entry(&declaration)
             {
                 let mut native_arguments = Vec::with_capacity(arguments.len() + captures.len());
                 for (value, parameter) in arguments.iter().zip(&function.parameters) {
@@ -5151,6 +5338,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                             activation,
                             entry.step,
                             false,
+                            false,
                         )
                         .map(|task| {
                             self.advance_task(task);
@@ -5168,6 +5356,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                         activation,
                         entry.step,
                         true,
+                        false,
                     )?;
                     self.advance_task(task);
                     self.state.settled_task_result(task).unwrap_or_else(|| {
@@ -6304,6 +6493,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     // function at the call site, which may differ from the
                     // dispatcher's initial function.
                     active_function = caller_function;
+                    #[cfg(feature = "execution-diagnostics")]
+                    let child_setup_cpu_started = diagnostic_thread_cpu_now();
                     let child_setup = (|| {
                         if self.state.call_depth >= MAX_ACTIVATION_DEPTH {
                             return Err(RuntimeError::global(RuntimeErrorKind::RecursionLimit));
@@ -6359,6 +6550,17 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                             return Err(error);
                         }
                     };
+                    #[cfg(feature = "execution-diagnostics")]
+                    if let (Some(caller), Some(callee)) = (
+                        function_identity(caller_function),
+                        function_identity(child_function),
+                    ) {
+                        self.state.note_interpreted_async_child_setup(
+                            caller,
+                            callee,
+                            diagnostic_thread_cpu_elapsed_ns(child_setup_cpu_started),
+                        );
+                    }
                     let caller_frame =
                         std::mem::replace(&mut active_frame, ExecutionFrame::default());
                     self.state.active_callers.push(ActiveCaller {
@@ -7724,7 +7926,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
 
 #[cfg(feature = "solution-native-baseline")]
 pub(crate) fn start_native_task_immediately<'program>(
-    program: &'program TypedCfgProgram<'program>,
+    program: &'program TypedCfgProgram,
     state: &mut ExecutionState<'program>,
     host: &mut dyn HostFunctions,
     task: TaskId,
@@ -7763,7 +7965,7 @@ pub(crate) fn start_native_task_immediately<'program>(
 
 #[cfg(feature = "solution-native-baseline")]
 fn advance_native_task_with_owner<'program>(
-    program: &'program TypedCfgProgram<'program>,
+    program: &'program TypedCfgProgram,
     state: &mut ExecutionState<'program>,
     host: &mut dyn HostFunctions,
     task: TaskId,
@@ -7996,7 +8198,7 @@ fn take_native_task_continuation(
 
 #[cfg(feature = "solution-native-baseline")]
 fn advance_native_task_inner<'program>(
-    program: &'program TypedCfgProgram<'program>,
+    program: &'program TypedCfgProgram,
     state: &mut ExecutionState<'program>,
     host: &mut dyn HostFunctions,
     task: TaskId,
@@ -9107,7 +9309,7 @@ mod tests {
         }
     }
 
-    fn awaited_result_type(cfg: &TypedCfgProgram<'_>, function: &TypedCfgFunction) -> TypeId {
+    fn awaited_result_type(cfg: &TypedCfgProgram, function: &TypedCfgFunction) -> TypeId {
         let task_type = function.parameters[0].ty;
         match cfg.types().get(task_type).unwrap() {
             TypeKind::Task(result) => *result,

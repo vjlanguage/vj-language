@@ -30,7 +30,7 @@ pub struct CfgValue {
 }
 
 #[derive(Clone)]
-pub struct TypedCfgProgram<'types> {
+pub struct TypedCfgProgram {
     pub modules: Arc<Vec<TypedCfgModule>>,
     pub initialization_order: Arc<Vec<ModuleId>>,
     /// Host ABI declarations required by resolved host calls in this program.
@@ -44,10 +44,10 @@ pub struct TypedCfgProgram<'types> {
         Arc<Vec<TypedCfgModule>>,
         Arc<HashMap<DeclarationId, (usize, usize, bool)>>,
     )>,
-    types: &'types TypeStore,
+    types: Arc<TypeStore>,
 }
 
-impl TypedCfgProgram<'_> {
+impl TypedCfgProgram {
     pub(crate) fn function_by_declaration(
         &self,
         declaration: DeclarationId,
@@ -98,9 +98,14 @@ impl TypedCfgProgram<'_> {
         }
     }
 
-    /// Type IDs are valid only while their owning compilation session lives.
+    /// The immutable type owner remains alive with this CFG, including when
+    /// the CFG is retained independently for background compilation.
     pub fn types(&self) -> &TypeStore {
-        self.types
+        &self.types
+    }
+
+    pub(crate) fn type_owner(&self) -> &Arc<TypeStore> {
+        &self.types
     }
 
     pub fn source_text(&self, module: ModuleId, span: Span) -> Option<&str> {
@@ -148,14 +153,14 @@ impl TypedCfgProgram<'_> {
     }
 
     #[cfg(test)]
-    pub(crate) fn from_parts<'types>(
-        types: &'types TypeStore,
+    pub(crate) fn from_parts(
+        types: Arc<TypeStore>,
         modules: Vec<TypedCfgModule>,
         initialization_order: Vec<ModuleId>,
         host_modules: Vec<HostModule>,
         source_buffers: HashMap<ModuleId, Arc<str>>,
         enum_variant_payload_counts: HashMap<(DeclarationId, usize), usize>,
-    ) -> TypedCfgProgram<'types> {
+    ) -> TypedCfgProgram {
         TypedCfgProgram {
             modules: Arc::new(modules),
             initialization_order: Arc::new(initialization_order),
@@ -172,14 +177,14 @@ impl TypedCfgProgram<'_> {
         }
     }
 
-    pub(crate) fn from_shared_parts<'types>(
-        types: &'types TypeStore,
+    pub(crate) fn from_shared_parts(
+        types: Arc<TypeStore>,
         modules: Arc<Vec<TypedCfgModule>>,
         initialization_order: Arc<Vec<ModuleId>>,
         host_modules: Arc<Vec<HostModule>>,
         source_buffers: Arc<HashMap<ModuleId, Arc<str>>>,
         enum_variant_payload_counts: Arc<HashMap<(DeclarationId, usize), usize>>,
-    ) -> TypedCfgProgram<'types> {
+    ) -> TypedCfgProgram {
         TypedCfgProgram {
             modules,
             initialization_order,
@@ -490,7 +495,7 @@ impl From<TypedHirError> for CfgLoweringError {
 /// Lower fully checked HIR to explicit typed control flow.
 pub fn lower_typed_hir<'checked, 'session>(
     hir: &TypedProgram<'checked, 'session>,
-) -> Result<TypedCfgProgram<'checked>, CfgLoweringError> {
+) -> Result<TypedCfgProgram, CfgLoweringError> {
     let types = hir.types();
     let mut modules = Vec::with_capacity(hir.modules.len());
     for module in &hir.modules {
@@ -589,7 +594,7 @@ pub fn lower_typed_hir<'checked, 'session>(
         enum_variant_payload_counts: Arc::new(enum_variant_payload_counts),
         enum_payload_layouts: Arc::new(enum_payload_layouts),
         declaration_index: OnceLock::new(),
-        types,
+        types: Arc::clone(hir.type_owner()),
     })
 }
 
@@ -2497,7 +2502,7 @@ impl<'a> FunctionBuilder<'a> {
 }
 
 impl<'checked, 'session> TypedProgram<'checked, 'session> {
-    pub fn lower_to_cfg(&self) -> Result<TypedCfgProgram<'checked>, CfgLoweringError> {
+    pub fn lower_to_cfg(&self) -> Result<TypedCfgProgram, CfgLoweringError> {
         lower_typed_hir(self)
     }
 }

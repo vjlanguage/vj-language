@@ -72,9 +72,7 @@ struct RecordSchema {
 }
 
 impl NativeFrameLayoutRegistry {
-    pub(crate) fn from_program(
-        program: &TypedCfgProgram<'_>,
-    ) -> Result<Self, NativeFrameLayoutError> {
+    pub(crate) fn from_program(program: &TypedCfgProgram) -> Result<Self, NativeFrameLayoutError> {
         let mut schemas = HashMap::<TypeId, RecordSchema>::new();
         add_source_record_schemas(program.types(), &mut schemas)?;
         add_external_record_schemas(program.types(), &mut schemas)?;

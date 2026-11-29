@@ -26,8 +26,12 @@ pub struct TypedProgram<'checked, 'session> {
 }
 
 impl<'checked, 'session> TypedProgram<'checked, 'session> {
-    /// The arena reference keeps all session-local type identities valid.
+    /// The checked owner keeps all session-local type identities valid.
     pub fn types(&self) -> &'checked TypeStore {
+        &self.checked.module_analysis().types
+    }
+
+    pub(crate) fn type_owner(&self) -> &Arc<TypeStore> {
         &self.checked.module_analysis().types
     }
 

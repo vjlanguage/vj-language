@@ -16,6 +16,7 @@ use crate::type_resolver::{ModuleTypeResolution, resolve_type_names};
 use crate::types::{TypeId, TypeStore, TypeStoreError};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Successful declaration, binding, type-declaration, and signature analysis.
 ///
@@ -38,7 +39,9 @@ pub struct ModuleAnalysis<'a> {
     pub prelude_functions: HashMap<PreludeBindingId, TypeId>,
     /// Source-free host declarations lowered into this analysis session.
     pub host_functions: HashMap<HostFunctionId, TypeId>,
-    pub types: TypeStore,
+    /// Type identities become immutable checked-program input after declaration
+    /// and body analysis. The Arc is unique until body analysis completes.
+    pub types: Arc<TypeStore>,
 }
 
 /// Run declaration collection, whole-graph value/type-name resolution,
@@ -146,7 +149,7 @@ pub fn analyze_modules<'graph>(
         module_values,
         prelude_functions,
         host_functions,
-        types,
+        types: Arc::new(types),
     })
 }
 

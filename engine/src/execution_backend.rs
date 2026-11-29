@@ -33,7 +33,7 @@ pub(crate) trait ExecutionBackend {
 
     fn create_session<'program, 'host>(
         &mut self,
-        program: &'program TypedCfgProgram<'program>,
+        program: &'program TypedCfgProgram,
         host: &'host mut dyn HostFunctions,
     ) -> Result<Self::Session<'program, 'host>, RuntimeError>
     where
@@ -42,7 +42,7 @@ pub(crate) trait ExecutionBackend {
 
 #[cfg(feature = "solution-specialized-interpreter")]
 pub(crate) fn execute_entry(
-    program: &TypedCfgProgram<'_>,
+    program: &TypedCfgProgram,
     entry: DeclarationId,
     host: &mut dyn HostFunctions,
     complete_async_entry: bool,
@@ -54,7 +54,7 @@ pub(crate) fn execute_entry(
 
 #[cfg(feature = "solution-native-baseline")]
 pub(crate) fn execute_entry(
-    program: &TypedCfgProgram<'_>,
+    program: &TypedCfgProgram,
     entry: DeclarationId,
     host: &mut dyn HostFunctions,
     complete_async_entry: bool,
@@ -66,7 +66,7 @@ pub(crate) fn execute_entry(
 
 #[cfg(feature = "solution-tiered-jit")]
 pub(crate) fn execute_entry(
-    program: &TypedCfgProgram<'_>,
+    program: &TypedCfgProgram,
     entry: DeclarationId,
     host: &mut dyn HostFunctions,
     complete_async_entry: bool,
@@ -89,7 +89,7 @@ struct InterpreterSession<'program, 'host> {
 ))]
 impl<'program, 'host> InterpreterSession<'program, 'host> {
     fn new(
-        program: &'program TypedCfgProgram<'program>,
+        program: &'program TypedCfgProgram,
         host: &'host mut dyn HostFunctions,
     ) -> Result<Self, RuntimeError> {
         Ok(Self {
@@ -128,7 +128,7 @@ impl ExecutionBackend for SpecializedInterpreterBackend {
 
     fn create_session<'program, 'host>(
         &mut self,
-        program: &'program TypedCfgProgram<'program>,
+        program: &'program TypedCfgProgram,
         host: &'host mut dyn HostFunctions,
     ) -> Result<Self::Session<'program, 'host>, RuntimeError>
     where

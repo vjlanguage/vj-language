@@ -118,6 +118,15 @@ pub fn analyze_bodies(
         types,
         ..
     } = analysis;
+    let types = std::sync::Arc::get_mut(types).ok_or_else(|| {
+        vec![diagnostic(
+            graph,
+            graph.modules().first().map(|module| module.id),
+            0,
+            SemanticDiagnosticCode::InvalidSemanticInput,
+            "type graph was shared before checked-program publication",
+        )]
+    })?;
     let definitions = TypeDefinitionTable::new(graph, type_names).map_err(|error| {
         vec![diagnostic(
             graph,
@@ -1737,6 +1746,7 @@ impl FunctionBodyChecker<'_> {
         if matches!(operator, "==" | "!=") && matches!(&left.kind, ExprKind::Null) {
             let right_type = self.expression(right, None)?;
             if matches!(self.types.get(right_type), Ok(TypeKind::Optional(_))) {
+                self.expression(left, Some(right_type))?;
                 return self.builtin(BuiltinType::Bool, expression.span.start);
             }
             self.mismatch(

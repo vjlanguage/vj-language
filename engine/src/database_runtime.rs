@@ -1246,7 +1246,7 @@ mod tests {
     fn cancellation_scope() -> CancellationScope {
         let types = TypeStore::new().unwrap();
         let program = TypedCfgProgram::from_parts(
-            &types,
+            Arc::new(types),
             Vec::new(),
             Vec::new(),
             Vec::new(),
