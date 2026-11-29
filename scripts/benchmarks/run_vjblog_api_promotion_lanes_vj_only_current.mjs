@@ -37,6 +37,7 @@ const acceptedSettings = new Set(["BENCHMARK_MODE", "BENCHMARK_WORKLOAD_PROFILE"
   "BENCHMARK_EVIDENCE_REPOSITORY",
   "BENCHMARK_REQUESTS", "BENCHMARK_ROUNDS", "BENCHMARK_CONCURRENCIES", "BENCHMARK_PROMOTION_PRELOAD_MS", "BENCHMARK_LANES", "BENCHMARK_FIXTURE_MANIFEST",
   "BENCHMARK_STARTUP_TRACE_DIR", "BENCHMARK_STARTUP_TRACE_MAX_BYTES", "BENCHMARK_CPP_CODE_PROFILE_DIR", "BENCHMARK_COMPONENT_COST_PROFILE_DIR",
+  "BENCHMARK_COMPONENT_COST_SAMPLE_PERIOD",
   "BENCHMARK_COMPONENT_COUNTER_ONLY", "BENCHMARK_PROCESS_METRICS_OBSERVER", "BENCHMARK_SQLITE_DIAGNOSTICS"]);
 const now = () => process.hrtime.bigint();
 const milliseconds = (start, end = now()) => Number(end - start) / 1e6;
@@ -149,6 +150,10 @@ export function configuration(environment) {
     assert.ok(Number.isSafeInteger(value) && value > 0, `Invalid ${key}`);
     return value;
   };
+  const componentCostSamplePeriod = environment.BENCHMARK_COMPONENT_COST_SAMPLE_PERIOD === undefined
+    ? null : count("BENCHMARK_COMPONENT_COST_SAMPLE_PERIOD");
+  assert.ok(componentCostSamplePeriod === null || environment.BENCHMARK_COMPONENT_COST_PROFILE_DIR,
+    "Component cost sampling requires an owned component cost profile directory");
   assert.ok(["correctness", "performance"].includes(mode), "Acquisition mode must be correctness or performance");
   assert.ok(profiles.includes(profile), "Unknown ordinary Blog workload");
   const concurrencies = String(environment.BENCHMARK_CONCURRENCIES ?? "1,16").split(",").map(Number);
@@ -175,6 +180,7 @@ export function configuration(environment) {
     artifactRoot: resolve(environment.BENCHMARK_ARTIFACT_ROOT ?? environment.BENCHMARK_RUN_ROOT_PARENT),
     evidenceRepositoryRoot: resolve(environment.BENCHMARK_EVIDENCE_REPOSITORY ?? repoRoot),
     fixtureManifest: resolve(environment.BENCHMARK_FIXTURE_MANIFEST), expectedSqliteConnections,
+    componentCostSamplePeriod,
     startupTraceDir: environment.BENCHMARK_STARTUP_TRACE_DIR ? resolve(environment.BENCHMARK_STARTUP_TRACE_DIR) : null,
     cppCodeProfileDir: environment.BENCHMARK_CPP_CODE_PROFILE_DIR ? resolve(environment.BENCHMARK_CPP_CODE_PROFILE_DIR) : null,
     componentCostProfileDir: environment.BENCHMARK_COMPONENT_COST_PROFILE_DIR ? resolve(environment.BENCHMARK_COMPONENT_COST_PROFILE_DIR) : null,
@@ -445,7 +451,8 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
         ...(httpProfileEnabled(process.env.VJ_HTTP_PROFILE) && lane !== "node-equivalent" ? httpProfileSettings(config.requests) : {}),
         ...(diagnosticCostPath ? (config.componentCounterOnly
           ? { VJ_COMPONENT_TIER_COUNTER_ONLY: "1", VJ_COMPONENT_TIER_COUNTER_FILE: diagnosticCostPath }
-          : { VJ_COMPONENT_COST_PROFILE_FILE: diagnosticCostPath }) : {}),
+          : { VJ_COMPONENT_COST_PROFILE_FILE: diagnosticCostPath,
+            ...(config.componentCostSamplePeriod ? { VJ_COMPONENT_COST_SAMPLE_PERIOD: String(config.componentCostSamplePeriod) } : {}) }) : {}),
         ...(cppCodeProfilePath ? { VJ_CPP_CODE_PROFILE_FILE: cppCodeProfilePath } : {}),
         ...(startupTracePath ? { VJ_STARTUP_TRACE_FILE: startupTracePath,
           VJ_STARTUP_TRACE_MAX_BYTES: String(config.startupTraceMaxBytes), VJ_STARTUP_TRACE_MAX_EVENTS: "100000" } : {}),
