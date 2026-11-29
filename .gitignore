@@ -56,13 +56,22 @@ compile_commands.json
 # Compiled output
 /bin/
 lib/
-# Keep the maintained evidence owner visible without admitting generated lib files.
+# Keep maintained script libraries visible without admitting generated lib files.
 !/scripts/lib/
 /scripts/lib/*
+!/scripts/lib/artifacts/
+/scripts/lib/artifacts/*
+!/scripts/lib/artifacts/find_root.sh
+!/scripts/lib/artifacts/require_root.sh
+!/scripts/lib/artifacts/resolve_root.sh
+!/scripts/lib/artifacts/workflow_root.sh
 !/scripts/lib/maintenance/
 /scripts/lib/maintenance/*
 !/scripts/lib/maintenance/evidence_request_inputs.py
 !/scripts/lib/maintenance/bounded_acquisition.py
+!/scripts/lib/maintenance/check-links.sh
+!/scripts/lib/maintenance/check-namespaces.sh
+!/scripts/lib/maintenance/with_vj_build_lock.py
 dist/
 .e2e/
 
@@ -90,7 +99,7 @@ dist/
 tools/vj_wasm_runner/target/
 
 # Greenfield compiler/runtime build output
-/engine/target/
+/engine/target
 
 # But keep vscode-vj bin source files
 !vscode-vj/bin/
@@ -123,6 +132,7 @@ temp/
 *.tmp
 
 # Package management
+.cargo-ok
 # vendor/
 # third_party/
 
@@ -226,7 +236,15 @@ Desktop.ini
 /retry*.stderr
 
 # Local experiment metrics and storage-maintenance records.
-/docs/plan/metrics/
+/docs/plan/metrics/*
+!/docs/plan/metrics/active-correctness-admission.json
+!/docs/plan/metrics/vj-followup-granular-checkpoints-20261103.json
+!/docs/plan/metrics/vj-ga-release-readiness-inventory-20261103-rc1.json
+!/docs/plan/metrics/vj-ga-release-readiness-inventory-20261103.json
+!/docs/plan/metrics/vj-progress-observation-2026-10-22-startup-phases.json
+/docs/plan/evidence/**/archives/*.tar.zst
+/docs/plan/evidence/**/archives/*.tar.zst.partial
+/docs/plan/evidence/**/system-temporary-files.tar.zst
 /docs/completed/*cleanup-*.json
 /docs/completed/expired-experiments-*/
 /docs/completed/git-compression-*/
