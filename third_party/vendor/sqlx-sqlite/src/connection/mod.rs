@@ -66,7 +66,32 @@ pub struct SqliteConnection {
 }
 
 pub struct LockedSqliteHandle<'a> {
-    pub(crate) guard: MutexGuard<'a, ConnectionState>,
+    pub(crate) guard: LockedConnectionState<'a>,
+}
+
+pub(crate) enum LockedConnectionState<'a> {
+    Worker(MutexGuard<'a, ConnectionState>),
+    Borrowed(&'a mut ConnectionState),
+}
+
+impl std::ops::Deref for LockedConnectionState<'_> {
+    type Target = ConnectionState;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Worker(state) => state,
+            Self::Borrowed(state) => state,
+        }
+    }
+}
+
+impl std::ops::DerefMut for LockedConnectionState<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match self {
+            Self::Worker(state) => state,
+            Self::Borrowed(state) => state,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -344,7 +369,21 @@ impl SqliteConnection {
     pub async fn lock_handle(&mut self) -> Result<LockedSqliteHandle<'_>, Error> {
         let guard = self.worker.unlock_db().await?;
 
-        Ok(LockedSqliteHandle { guard })
+        Ok(LockedSqliteHandle {
+            guard: LockedConnectionState::Worker(guard),
+        })
+    }
+
+    /// Runs a synchronous SQLite operation on the connection's owning worker thread.
+    ///
+    /// Unlike [`lock_handle`](Self::lock_handle), this keeps the SQLite handle on
+    /// its owner thread while allowing SQLx-managed connection state to be used.
+    pub async fn run_on_worker<T, F>(&mut self, operation: F) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: for<'a> FnOnce(&mut LockedSqliteHandle<'a>) -> Result<T, Error> + Send + 'static,
+    {
+        self.worker.run_on_worker(operation).await
     }
 }
 

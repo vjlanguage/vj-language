@@ -16,7 +16,7 @@ use sqlx_core::Either;
 
 use crate::connection::establish::EstablishParams;
 use crate::connection::execute;
-use crate::connection::ConnectionState;
+use crate::connection::{ConnectionState, LockedConnectionState, LockedSqliteHandle};
 use crate::{SqliteArguments, SqliteQueryResult, SqliteRow, SqliteStatement};
 
 #[cfg(feature = "deserialize")]
@@ -51,6 +51,9 @@ impl WorkerSharedState {
 }
 
 enum Command {
+    RunOnWorker {
+        operation: Box<dyn for<'a> FnOnce(&mut LockedSqliteHandle<'a>) + Send + 'static>,
+    },
     Prepare {
         query: SqlStr,
         tx: oneshot::Sender<Result<SqliteStatement, Error>>,
@@ -102,6 +105,26 @@ enum Command {
 }
 
 impl ConnectionWorker {
+    pub(crate) async fn run_on_worker<T, F>(&mut self, operation: F) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: for<'a> FnOnce(&mut LockedSqliteHandle<'a>) -> Result<T, Error> + Send + 'static,
+    {
+        let (tx, rx) = oneshot::channel();
+        let callback = Box::new(move |handle: &mut LockedSqliteHandle<'_>| {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                operation(handle)
+            }))
+            .unwrap_or(Err(Error::WorkerCrashed));
+            let _ = tx.send(outcome);
+        });
+        self.command_tx
+            .send_async((Command::RunOnWorker { operation: callback }, Span::current()))
+            .await
+            .map_err(|_| Error::WorkerCrashed)?;
+        rx.await.map_err(|_| Error::WorkerCrashed)?
+    }
+
     pub(crate) async fn establish(params: EstablishParams) -> Result<Self, Error> {
         let (establish_tx, establish_rx) = oneshot::channel();
 
@@ -146,6 +169,14 @@ impl ConnectionWorker {
                 for (cmd, span) in command_rx {
                     let _guard = span.enter();
                     match cmd {
+                        Command::RunOnWorker { operation } => {
+                            let mut handle = LockedSqliteHandle {
+                                guard: LockedConnectionState::Borrowed(&mut conn),
+                            };
+                            operation(&mut handle);
+                            drop(handle);
+                            update_cached_statements_size(&conn, &shared.cached_statements_size);
+                        }
                         Command::Prepare { query, tx } => {
                             tx.send(prepare(&mut conn, query)).ok();
 

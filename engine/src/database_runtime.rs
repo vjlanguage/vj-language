@@ -183,7 +183,7 @@ pub(crate) async fn prune_transaction_admission_index(
 // burst concurrency into host-level "no available connection" failures,
 // bypassing the API's response-policy boundary. Keep this bound aligned with
 // the native database handle capacity instead of hiding a smaller limit here.
-const DEFAULT_SQLITE_MAX_CONNECTIONS: u32 = 32;
+const DEFAULT_SQLITE_MAX_CONNECTIONS: u32 = 8;
 const SQLITE_BUSY_TIMEOUT_MILLISECONDS: u32 = 5_000;
 
 pub(crate) async fn open(pools: &Pools, token: i64, url: String) -> Result<HostValue, String> {
@@ -260,103 +260,52 @@ pub(crate) async fn query_with_admission(
 ) -> Result<HostValue, String> {
     let operation = admission?;
     let pool = &operation.pool;
-    let mut connection = acquire_with_scope(&pool, scope.as_ref(), "query").await?;
-    let mut busy_handler = None;
-    if let Err(error) = clear_cancellation_handlers(&mut connection, &mut busy_handler).await {
-        let _ = connection.close().await;
-        return Err(error);
-    }
+    let connection = acquire_with_scope(pool, scope.as_ref(), "query").await?;
     let parameters = parameters
         .into_iter()
         .map(raw_query_parameter)
         .collect::<Result<Vec<_>, _>>()?;
-    if let Some(scope) = &scope {
-        if scope.is_cancelled() {
-            return Err("SQLite query was cancelled before execution".to_owned());
-        }
-        let handler = match install_cancellation_handlers(&mut connection, scope.clone()).await {
-            Ok(handler) => handler,
-            Err(error) => {
-                let _ = connection.close().await;
-                return Err(error);
-            }
-        };
-        busy_handler = Some(handler);
+    if scope
+        .as_ref()
+        .is_some_and(WeakCancellationScope::is_cancelled)
+    {
+        return Err("SQLite query was cancelled before execution".to_owned());
     }
-    let mut connection = Some(connection);
-    let mut reusable = true;
-    let query_result = async {
-        let Some(mut query_connection) = connection.take() else {
-            reusable = false;
-            return Err("SQLite query connection is unavailable".to_owned());
+    let query_scope = scope.clone();
+    tokio::spawn(async move {
+        // Keep admission and connection ownership until SQLx finishes the queued command,
+        // even if the request future stops awaiting its result.
+        let _operation = operation;
+        let mut query_connection = connection;
+        let cancellation_scope = query_scope.clone();
+        let outcome = query_connection
+            .run_on_worker(move |handle| {
+                Ok(sqlite_batch::query_with_request_lifecycle(
+                    handle,
+                    &sql,
+                    &parameters,
+                    query_scope.as_ref(),
+                ))
+            })
+            .await;
+        let (rows, reusable) = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => (Err(format!("SQLite query worker failed: {error}")), false),
         };
-        if let Err(error) = set_request_sql_authorizer(&mut query_connection, true).await {
-            reusable = false;
-            connection = Some(query_connection);
-            return Err(error);
+        if !reusable {
+            let _ = query_connection.close().await;
         }
-
-        let runtime = tokio::runtime::Handle::current();
-        let query_sql = sql.clone();
-        let query_scope = scope.clone();
-        let (returned_connection, rows) = match tokio::task::spawn_blocking(move || {
-            let query_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut handle =
-                    runtime
-                        .block_on(query_connection.lock_handle())
-                        .map_err(|error| {
-                            format!("SQLite could not lock the database handle: {error}")
-                        })?;
-                sqlite_batch::query(&mut handle, &query_sql, &parameters, query_scope.as_ref())
-            }))
-            .unwrap_or_else(|_| Err("SQLite query worker panicked".to_owned()));
-            (query_connection, query_result)
-        })
-        .await
-        {
-            Ok(result) => result,
-            Err(error) => {
-                reusable = false;
-                return Err(format!("SQLite query worker failed: {error}"));
-            }
-        };
-        query_connection = returned_connection;
-        if let Err(error) = set_request_sql_authorizer(&mut query_connection, false).await {
-            reusable = false;
-            connection = Some(query_connection);
-            return Err(error);
-        }
-        connection = Some(query_connection);
-        rows
-    }
-    .await;
-    let Some(mut connection) = connection else {
-        if scope
+        if cancellation_scope
             .as_ref()
             .is_some_and(WeakCancellationScope::is_cancelled)
-            && query_result.is_err()
+            && rows.is_err()
         {
             return Err("SQLite query was cancelled".to_owned());
         }
-        return query_result;
-    };
-    if let Err(error) = clear_cancellation_handlers(&mut connection, &mut busy_handler).await {
-        let _ = connection.close().await;
-        return Err(error);
-    }
-    if let Some(scope) = &scope {
-        if scope.is_cancelled() && query_result.is_err() {
-            if !reusable {
-                let _ = connection.close().await;
-            }
-            return Err("SQLite query was cancelled".to_owned());
-        }
-    }
-    if !reusable {
-        let _ = connection.close().await;
-        return query_result;
-    }
-    query_result
+        rows
+    })
+    .await
+    .map_err(|error| format!("SQLite query worker failed: {error}"))?
 }
 
 pub(crate) async fn query_sync(
@@ -635,6 +584,23 @@ mod sqlite_batch {
         }
     }
 
+    pub(super) fn clear_cancellation_handlers(
+        handle: &mut sqlx::sqlite::LockedSqliteHandle<'_>,
+        busy_handler: &mut Option<SqliteBusyCancellationHandler>,
+    ) -> Result<(), String> {
+        if let Some(handler) = busy_handler.as_mut() {
+            handler
+                .clear(handle)
+                .map_err(|_| "SQLite could not restore its busy timeout".to_owned())?;
+        } else {
+            restore_busy_timeout(handle)
+                .map_err(|_| "SQLite could not restore its busy timeout".to_owned())?;
+        }
+        handle.remove_progress_handler();
+        *busy_handler = None;
+        Ok(())
+    }
+
     impl SqliteCancellationHandlers {
         fn install(database: *mut sqlite::sqlite3, context: *mut c_void) -> Result<Self, ()> {
             let status =
@@ -771,19 +737,68 @@ mod sqlite_batch {
         }
     }
 
+    pub(super) fn query_with_request_lifecycle(
+        handle: &mut sqlx::sqlite::LockedSqliteHandle<'_>,
+        sql: &str,
+        parameters: &[HostValue],
+        scope: Option<&WeakCancellationScope>,
+    ) -> (Result<HostValue, String>, bool) {
+        let mut busy_handler = None;
+        if let Err(error) = clear_cancellation_handlers(handle, &mut busy_handler) {
+            return (Err(error), false);
+        }
+        if let Some(scope) = scope {
+            match SqliteBusyCancellationHandler::install(handle, scope.clone()) {
+                Ok(handler) => busy_handler = Some(handler),
+                Err(()) => {
+                    return match clear_cancellation_handlers(handle, &mut busy_handler) {
+                        Ok(()) => (
+                            Err("SQLite could not install its cancellation busy handler".to_owned()),
+                            false,
+                        ),
+                        Err(error) => (Err(error), false),
+                    };
+                }
+            }
+        }
+        if set_request_authorizer(handle, true, false).is_err() {
+            return match clear_cancellation_handlers(handle, &mut busy_handler) {
+                Ok(()) => (
+                    Err("SQLite request SQL authorizer could not be updated".to_owned()),
+                    false,
+                ),
+                Err(error) => (Err(error), false),
+            };
+        }
+        let result = query(handle, sql, parameters, scope);
+        let authorizer_reset = set_request_authorizer(handle, false, false);
+        let cancellation_reset = clear_cancellation_handlers(handle, &mut busy_handler);
+        if let Err(error) = cancellation_reset {
+            return (Err(error), false);
+        }
+        if authorizer_reset.is_err() {
+            return (
+                Err("SQLite request SQL authorizer could not be updated".to_owned()),
+                false,
+            );
+        }
+        (result, true)
+    }
+
     pub(super) fn query(
         handle: &mut sqlx::sqlite::LockedSqliteHandle<'_>,
         sql: &str,
         parameters: &[HostValue],
         scope: Option<&WeakCancellationScope>,
     ) -> Result<HostValue, String> {
+        let contract_error = "SQLite SQL must be nonempty, NUL-free, and contain one statement with valid trailing trivia";
         if sql.is_empty() || sql.as_bytes().contains(&0) {
-            return Err(sql_contract_error());
+            return Err(contract_error.to_owned());
         }
         handle
             .with_cached_statement(sql, |statement| {
                 if !statement.prepare_single()? {
-                    return Err(sqlx::Error::Protocol(sql_contract_error()));
+                    return Err(sqlx::Error::Protocol(contract_error.to_owned()));
                 }
                 let parameter_count = statement.parameter_count()?;
                 if parameter_count != parameters.len() {
@@ -792,7 +807,6 @@ mod sqlite_batch {
                         parameters.len()
                     )));
                 }
-
                 for (index, value) in parameters.iter().enumerate() {
                     let value = match value {
                         HostValue::Null => sqlx::sqlite::CachedSqliteBindValue::Null,
@@ -826,7 +840,6 @@ mod sqlite_batch {
                     };
                     statement.bind(index + 1, value)?;
                 }
-
                 let mut rows = Vec::new();
                 while statement.step()? {
                     if scope.is_some_and(WeakCancellationScope::is_cancelled) {
@@ -834,9 +847,8 @@ mod sqlite_batch {
                             "SQLite query was cancelled".to_owned(),
                         ));
                     }
-                    let column_count = statement.column_count()?;
-                    let mut values = Vec::with_capacity(column_count);
-                    for index in 0..column_count {
+                    let mut values = Vec::with_capacity(statement.column_count()?);
+                    for index in 0..statement.column_count()? {
                         let value = match statement.column_value(index)? {
                             sqlx::sqlite::CachedSqliteColumnValue::Null => {
                                 super::sql_value("Null", Vec::new())
@@ -877,11 +889,6 @@ mod sqlite_batch {
                 Ok(HostValue::Array(rows))
             })
             .map_err(|error| format!("SQLite query failed: {error}"))
-    }
-
-    fn sql_contract_error() -> String {
-        "SQLite SQL must be nonempty, NUL-free, and contain one statement with valid trailing trivia"
-            .to_owned()
     }
 
     pub(super) fn execute_result_columns_require_query(
@@ -1163,17 +1170,7 @@ async fn clear_cancellation_handlers(
         .lock_handle()
         .await
         .map_err(|error| format!("SQLite could not lock its cancellation handlers: {error}"))?;
-    if let Some(handler) = busy_handler.as_mut() {
-        handler
-            .clear(&mut handle)
-            .map_err(|_| "SQLite could not restore its busy timeout".to_owned())?;
-    } else {
-        sqlite_batch::restore_busy_timeout(&mut handle)
-            .map_err(|_| "SQLite could not restore its busy timeout".to_owned())?;
-    }
-    handle.remove_progress_handler();
-    *busy_handler = None;
-    Ok(())
+    sqlite_batch::clear_cancellation_handlers(&mut handle, busy_handler)
 }
 
 #[cfg(test)]
@@ -1414,6 +1411,68 @@ mod tests {
                 vec![HostValue::Integer(42)],
             )])]));
             get_pool(&pools, 1).await.unwrap().close().await;
+        });
+    }
+
+    #[test]
+    fn dropped_query_future_keeps_sqlite_connection_until_owner_command_finishes() {
+        crate::isolate_test!(
+            dropped_query_future_keeps_sqlite_connection_until_owner_command_finishes,
+            __isolated_body_dropped_query_future_keeps_sqlite_connection_until_owner_command_finishes
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_dropped_query_future_keeps_sqlite_connection_until_owner_command_finishes() {
+        let scope = cancellation_scope();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        runtime.block_on(async {
+            let pools = Arc::new(RwLock::new(HashMap::new()));
+            open(&pools, 1, "sqlite::memory:".to_owned())
+                .await
+                .unwrap();
+            let pool = get_pool(&pools, 1).await.unwrap();
+
+            let query_pools = pools.clone();
+            let query_scope = scope.clone();
+            let dropped_query = tokio::spawn(async move {
+                query_with_scope(
+                    &query_pools,
+                    1,
+                    "WITH RECURSIVE sequence(value) AS (VALUES(1) UNION ALL SELECT value + 1 FROM sequence WHERE value < 100000000) SELECT SUM(value) FROM sequence".to_owned(),
+                    Vec::new(),
+                    Some(query_scope.downgrade()),
+                )
+                .await
+            });
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while pool.size() != 1 || pool.num_idle() != 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("query must acquire the only pooled connection");
+
+            dropped_query.abort();
+            assert!(dropped_query.await.unwrap_err().is_cancelled());
+            assert_eq!(pool.num_idle(), 0, "in-flight owner work keeps its connection leased");
+
+            scope.cancel();
+            let recovered = query(&pools, 1, "SELECT 42".to_owned(), Vec::new())
+                .await
+                .unwrap();
+            assert_eq!(
+                recovered,
+                HostValue::Array(vec![HostValue::Array(vec![sql_value(
+                    "Integer",
+                    vec![HostValue::Integer(42)],
+                )])])
+            );
+            pool.close().await;
         });
     }
 
