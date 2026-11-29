@@ -7,11 +7,16 @@
 #![allow(dead_code)] // Generated dynamic-value lowering is still incomplete.
 
 use crate::execution::RuntimeValue;
-use crate::native_abi::{VJ_VALUE_HEAP_HANDLE, VjValue};
+use crate::native_abi::{
+    VJ_VALUE_BOOL, VJ_VALUE_FLOAT64, VJ_VALUE_FUNCTION_ID, VJ_VALUE_HEAP_HANDLE,
+    VJ_VALUE_HOST_FUNCTION_ID, VJ_VALUE_INT, VJ_VALUE_NULL, VJ_VALUE_TASK_HANDLE, VjValue,
+};
 use bytes::Bytes;
+#[cfg(feature = "execution-diagnostics")]
+use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 pub(crate) const MAX_NATIVE_INT_ARRAY_LENGTH: usize = 4096;
 const MAX_NATIVE_ARRAYS_PER_SESSION: usize = 65_536;
@@ -26,6 +31,8 @@ const MAX_NATIVE_ENUM_PAYLOADS_PER_SESSION: usize = 262_144;
 const NATIVE_VALUE_SWEEP_INTERVAL: usize = 1_024;
 
 static NEXT_NATIVE_VALUE_ARENA: AtomicU32 = AtomicU32::new(1);
+#[cfg(feature = "execution-diagnostics")]
+static NATIVE_HANDLE_FAILURE_REPORTED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum NativeValueError {
@@ -41,8 +48,52 @@ pub(crate) enum NativeValueError {
 
 struct Slot {
     generation: u32,
-    value: Option<RuntimeValue>,
+    value: Option<StoredValue>,
     retired: bool,
+}
+
+enum StoredValue {
+    Runtime(RuntimeValue),
+    NativeStruct(NativeStruct),
+    NativeArray(NativeArray),
+}
+
+#[cfg(feature = "execution-diagnostics")]
+#[derive(Debug)]
+struct DiagnosticRelease {
+    payload: u64,
+    kind: &'static str,
+    owner: Option<crate::cfg_liveness::CfgFunctionIdentity>,
+    source_start: Option<usize>,
+    edges: Vec<u64>,
+}
+
+#[cfg(feature = "execution-diagnostics")]
+#[derive(Debug)]
+struct DiagnosticAllocation {
+    payload: u64,
+    kind: &'static str,
+    owner: Option<crate::cfg_liveness::CfgFunctionIdentity>,
+    source_start: Option<usize>,
+}
+
+#[derive(Clone)]
+pub(crate) struct NativeArray {
+    pub(crate) element_type: crate::types::TypeId,
+    pub(crate) values: Vec<VjValue>,
+}
+
+#[derive(Clone)]
+pub(crate) struct NativeStructField {
+    pub(crate) name: String,
+    pub(crate) ty: crate::types::TypeId,
+    pub(crate) value: VjValue,
+}
+
+#[derive(Clone)]
+pub(crate) struct NativeStruct {
+    pub(crate) type_id: crate::types::TypeId,
+    pub(crate) fields: Vec<NativeStructField>,
 }
 
 /// Owns dynamic Rust values referenced by one native execution session.
@@ -56,6 +107,7 @@ pub(crate) struct NativeValueStore {
     free: Vec<u32>,
     live: usize,
     allocations_since_sweep: usize,
+    next_sweep_allocation_threshold: usize,
     interned_strings: HashMap<Arc<str>, VjValue>,
     array_count: usize,
     array_element_count: usize,
@@ -65,6 +117,14 @@ pub(crate) struct NativeValueStore {
     struct_field_count: usize,
     enum_count: usize,
     enum_payload_count: usize,
+    #[cfg(feature = "execution-diagnostics")]
+    diagnostic_active_function: Option<crate::cfg_liveness::CfgFunctionIdentity>,
+    #[cfg(feature = "execution-diagnostics")]
+    diagnostic_active_source_start: Option<usize>,
+    #[cfg(feature = "execution-diagnostics")]
+    diagnostic_recent_releases: VecDeque<DiagnosticRelease>,
+    #[cfg(feature = "execution-diagnostics")]
+    diagnostic_recent_allocations: VecDeque<DiagnosticAllocation>,
 }
 
 impl NativeValueStore {
@@ -80,6 +140,7 @@ impl NativeValueStore {
             free: Vec::new(),
             live: 0,
             allocations_since_sweep: 0,
+            next_sweep_allocation_threshold: NATIVE_VALUE_SWEEP_INTERVAL,
             interned_strings: HashMap::new(),
             array_count: 0,
             array_element_count: 0,
@@ -89,7 +150,28 @@ impl NativeValueStore {
             struct_field_count: 0,
             enum_count: 0,
             enum_payload_count: 0,
+            #[cfg(feature = "execution-diagnostics")]
+            diagnostic_active_function: None,
+            #[cfg(feature = "execution-diagnostics")]
+            diagnostic_active_source_start: None,
+            #[cfg(feature = "execution-diagnostics")]
+            diagnostic_recent_releases: VecDeque::new(),
+            #[cfg(feature = "execution-diagnostics")]
+            diagnostic_recent_allocations: VecDeque::new(),
         })
+    }
+
+    #[cfg(feature = "execution-diagnostics")]
+    pub(crate) fn set_diagnostic_active_function(
+        &mut self,
+        function: Option<crate::cfg_liveness::CfgFunctionIdentity>,
+    ) {
+        self.diagnostic_active_function = function;
+    }
+
+    #[cfg(feature = "execution-diagnostics")]
+    pub(crate) fn set_diagnostic_active_source_start(&mut self, source_start: Option<usize>) {
+        self.diagnostic_active_source_start = source_start;
     }
 
     pub(crate) fn arena_id(&self) -> u32 {
@@ -119,11 +201,76 @@ impl NativeValueStore {
         } else if handle.auxiliary != self.arena {
             return Err(NativeValueError::ForeignArena);
         }
-        self.get(handle)?;
+        if let Err(error) = self.slot(handle) {
+            #[cfg(feature = "execution-diagnostics")]
+            if !NATIVE_HANDLE_FAILURE_REPORTED.swap(true, Ordering::Relaxed) {
+                let slot_plus_one = handle.payload as u32;
+                let slot_index = slot_plus_one.checked_sub(1).map(|index| index as usize);
+                let current = slot_index
+                    .and_then(|index| self.slots.get(index))
+                    .map(|slot| (slot.generation, slot.value.is_some(), slot.retired));
+                eprintln!(
+                    "[VJ_NATIVE_HANDLE_VALIDATION_FAILURE] handle={handle:?} requested_generation={} slot_index={slot_index:?} current={current:?} arena={} live={} function={:?} source_start={:?} error={error:?}",
+                    (handle.payload >> 32) as u32,
+                    self.arena,
+                    self.live,
+                    self.diagnostic_active_function,
+                    self.diagnostic_active_source_start,
+                );
+                if handle.payload == 0 {
+                    eprintln!(
+                        "[VJ_NATIVE_HANDLE_VALIDATION_BACKTRACE] {}",
+                        std::backtrace::Backtrace::force_capture()
+                    );
+                }
+                if let Some(release) = self
+                    .diagnostic_recent_releases
+                    .iter()
+                    .rev()
+                    .find(|release| release.payload == handle.payload)
+                {
+                    eprintln!(
+                        "[VJ_NATIVE_STALE_HANDLE_RELEASE] payload={} kind={} owner={:?} source_start={:?} child_handles={:?}",
+                        release.payload,
+                        release.kind,
+                        release.owner,
+                        release.source_start,
+                        release.edges,
+                    );
+                } else {
+                    eprintln!(
+                        "[VJ_NATIVE_STALE_HANDLE_RELEASE] payload={} release_not_in_recent_window recent_count={}",
+                        handle.payload,
+                        self.diagnostic_recent_releases.len(),
+                    );
+                }
+                if let Some(allocation) = self
+                    .diagnostic_recent_allocations
+                    .iter()
+                    .rev()
+                    .find(|allocation| allocation.payload == handle.payload)
+                {
+                    eprintln!(
+                        "[VJ_NATIVE_STALE_HANDLE_ALLOCATION] payload={} kind={} owner={:?} source_start={:?}",
+                        allocation.payload,
+                        allocation.kind,
+                        allocation.owner,
+                        allocation.source_start,
+                    );
+                }
+            }
+            return Err(error);
+        }
         Ok(handle)
     }
 
     pub(crate) fn insert(&mut self, value: RuntimeValue) -> Result<VjValue, NativeValueError> {
+        #[cfg(feature = "execution-diagnostics")]
+        let diagnostic_kind = match &value {
+            RuntimeValue::Array(_) => "runtime-array",
+            RuntimeValue::Struct { .. } => "runtime-struct",
+            _ => "runtime-value",
+        };
         let live = self
             .live
             .checked_add(1)
@@ -132,12 +279,15 @@ impl NativeValueStore {
             let generation = {
                 let slot = &mut self.slots[slot_id as usize];
                 debug_assert!(!slot.retired && slot.value.is_none());
-                slot.value = Some(value);
+                slot.value = Some(StoredValue::Runtime(value));
                 slot.generation
             };
             self.live = live;
             self.allocations_since_sweep = self.allocations_since_sweep.saturating_add(1);
-            return Ok(self.handle(slot_id, generation));
+            let handle = self.handle(slot_id, generation);
+            #[cfg(feature = "execution-diagnostics")]
+            self.record_diagnostic_allocation(handle, diagnostic_kind);
+            return Ok(handle);
         }
 
         let slot_id = u32::try_from(self.slots.len())
@@ -150,16 +300,19 @@ impl NativeValueStore {
             .ok_or(NativeValueError::SlotIdExhausted)?;
         self.slots.push(Slot {
             generation: 0,
-            value: Some(value),
+            value: Some(StoredValue::Runtime(value)),
             retired: false,
         });
         self.live = live;
         self.allocations_since_sweep = self.allocations_since_sweep.saturating_add(1);
-        Ok(self.handle(slot_id, 0))
+        let handle = self.handle(slot_id, 0);
+        #[cfg(feature = "execution-diagnostics")]
+        self.record_diagnostic_allocation(handle, diagnostic_kind);
+        Ok(handle)
     }
 
     pub(crate) fn collection_due(&self) -> bool {
-        self.allocations_since_sweep >= NATIVE_VALUE_SWEEP_INTERVAL
+        self.allocations_since_sweep >= self.next_sweep_allocation_threshold
     }
 
     /// Store an immutable array of supported scalar/nominal/callable values behind an
@@ -199,6 +352,173 @@ impl NativeValueStore {
         self.array_count += 1;
         self.array_element_count += element_count;
         Ok(handle)
+    }
+
+    /// Store checked native ABI values without expanding them into the much
+    /// larger interpreter `RuntimeValue` representation. The checked element
+    /// type remains attached to the immutable array and is verified on reads
+    /// and copy-on-write updates.
+    pub(crate) fn insert_native_array(
+        &mut self,
+        element_type: crate::types::TypeId,
+        values: Vec<VjValue>,
+    ) -> Result<VjValue, NativeValueError> {
+        if element_type.arena_id() == 0
+            || values.len() > MAX_NATIVE_INT_ARRAY_LENGTH
+            || self.array_count >= MAX_NATIVE_ARRAYS_PER_SESSION
+            || self
+                .array_element_count
+                .checked_add(values.len())
+                .is_none_or(|total| total > MAX_NATIVE_ARRAY_ELEMENTS_PER_SESSION)
+        {
+            return Err(NativeValueError::CapacityExceeded);
+        }
+        for value in &values {
+            self.referenced_native_root(*value)?;
+        }
+        let element_count = values.len();
+        let handle = self.insert_stored(StoredValue::NativeArray(NativeArray {
+            element_type,
+            values,
+        }))?;
+        self.array_count += 1;
+        self.array_element_count += element_count;
+        Ok(handle)
+    }
+
+    pub(crate) fn native_array_type(
+        &self,
+        handle: VjValue,
+    ) -> Result<Option<crate::types::TypeId>, NativeValueError> {
+        match self.slot(handle)?.value.as_ref() {
+            Some(StoredValue::NativeArray(value)) => Ok(Some(value.element_type)),
+            Some(StoredValue::Runtime(_)) | Some(StoredValue::NativeStruct(_)) => Ok(None),
+            None => Err(NativeValueError::StaleOrInvalidHandle),
+        }
+    }
+
+    pub(crate) fn native_array_values(
+        &self,
+        handle: VjValue,
+    ) -> Result<Option<&Vec<VjValue>>, NativeValueError> {
+        match self.slot(handle)?.value.as_ref() {
+            Some(StoredValue::NativeArray(value)) => Ok(Some(&value.values)),
+            Some(StoredValue::Runtime(_)) | Some(StoredValue::NativeStruct(_)) => Ok(None),
+            None => Err(NativeValueError::StaleOrInvalidHandle),
+        }
+    }
+
+    pub(crate) fn native_array_snapshot(
+        &self,
+        handle: VjValue,
+    ) -> Result<Option<(crate::types::TypeId, &Vec<VjValue>)>, NativeValueError> {
+        match self.slot(handle)?.value.as_ref() {
+            Some(StoredValue::NativeArray(value)) => {
+                Ok(Some((value.element_type, &value.values)))
+            }
+            Some(StoredValue::Runtime(_)) | Some(StoredValue::NativeStruct(_)) => Ok(None),
+            None => Err(NativeValueError::StaleOrInvalidHandle),
+        }
+    }
+
+    pub(crate) fn native_array_element_if_typed(
+        &self,
+        handle: VjValue,
+        index: i64,
+        expected_element_type: crate::types::TypeId,
+    ) -> Result<Option<VjValue>, NativeValueError> {
+        let index = usize::try_from(index).map_err(|_| NativeValueError::InvalidIndex)?;
+        let slot = self.slot(handle)?;
+        let array = match slot.value.as_ref() {
+            Some(StoredValue::NativeArray(array)) => array,
+            Some(StoredValue::Runtime(RuntimeValue::Array(_))) => return Ok(None),
+            Some(StoredValue::Runtime(_)) | Some(StoredValue::NativeStruct(_)) => {
+                return Err(NativeValueError::InvalidValue);
+            }
+            None => return Err(NativeValueError::StaleOrInvalidHandle),
+        };
+        if array.element_type != expected_element_type {
+            return Err(NativeValueError::InvalidValue);
+        }
+        array
+            .values
+            .get(index)
+            .copied()
+            .map(Some)
+            .ok_or(NativeValueError::InvalidIndex)
+    }
+
+    pub(crate) fn append_native_array_element(
+        &mut self,
+        handle: VjValue,
+        expected_element_type: crate::types::TypeId,
+        value: VjValue,
+    ) -> Result<Option<VjValue>, NativeValueError> {
+        let (mut values, element_type) = {
+            let slot = self.slot(handle)?;
+            let array = match slot.value.as_ref() {
+                Some(StoredValue::NativeArray(array)) => array,
+                Some(StoredValue::Runtime(RuntimeValue::Array(_))) => return Ok(None),
+                Some(StoredValue::Runtime(_)) | Some(StoredValue::NativeStruct(_)) => {
+                    return Err(NativeValueError::InvalidValue);
+                }
+                None => return Err(NativeValueError::StaleOrInvalidHandle),
+            };
+            if array.element_type != expected_element_type {
+                return Err(NativeValueError::InvalidValue);
+            }
+            (array.values.clone(), array.element_type)
+        };
+        if self.array_element_count >= MAX_NATIVE_ARRAY_ELEMENTS_PER_SESSION
+            || values.len() >= MAX_NATIVE_INT_ARRAY_LENGTH
+        {
+            return Err(NativeValueError::CapacityExceeded);
+        }
+        self.referenced_native_root(value)?;
+        values.push(value);
+        self.insert_native_array(element_type, values).map(Some)
+    }
+
+    pub(crate) fn set_native_array_element(
+        &mut self,
+        handle: VjValue,
+        index: i64,
+        expected_element_type: crate::types::TypeId,
+        value: VjValue,
+    ) -> Result<Option<VjValue>, NativeValueError> {
+        let index = usize::try_from(index).map_err(|_| NativeValueError::InvalidIndex)?;
+        let (mut values, element_type) = {
+            let slot = self.slot(handle)?;
+            let array = match slot.value.as_ref() {
+                Some(StoredValue::NativeArray(array)) => array,
+                Some(StoredValue::Runtime(RuntimeValue::Array(_))) => return Ok(None),
+                Some(StoredValue::Runtime(_)) | Some(StoredValue::NativeStruct(_)) => {
+                    return Err(NativeValueError::InvalidValue);
+                }
+                None => return Err(NativeValueError::StaleOrInvalidHandle),
+            };
+            if array.element_type != expected_element_type {
+                return Err(NativeValueError::InvalidValue);
+            }
+            (array.values.clone(), array.element_type)
+        };
+        let Some(target) = values.get_mut(index) else {
+            return Err(NativeValueError::InvalidIndex);
+        };
+        self.referenced_native_root(value)?;
+        *target = value;
+        self.insert_native_array(element_type, values).map(Some)
+    }
+
+    pub(crate) fn array_len(&self, handle: VjValue) -> Result<usize, NativeValueError> {
+        match self.slot(handle)?.value.as_ref() {
+            Some(StoredValue::NativeArray(array)) => Ok(array.values.len()),
+            Some(StoredValue::Runtime(RuntimeValue::Array(array))) => Ok(array.len()),
+            Some(StoredValue::Runtime(_)) | Some(StoredValue::NativeStruct(_)) => {
+                Err(NativeValueError::InvalidValue)
+            }
+            None => Err(NativeValueError::StaleOrInvalidHandle),
+        }
     }
 
     pub(crate) fn insert_int_array(
@@ -419,31 +739,130 @@ impl NativeValueStore {
         Ok(handle)
     }
 
-    pub(crate) fn set_nominal_struct_field(
+    pub(crate) fn insert_native_struct(
         &mut self,
-        handle: VjValue,
-        declaration: crate::semantic::DeclarationId,
-        expected_type_arguments: &[crate::types::TypeId],
-        name: &str,
-        value: RuntimeValue,
+        type_id: crate::types::TypeId,
+        fields: Vec<NativeStructField>,
     ) -> Result<VjValue, NativeValueError> {
-        let RuntimeValue::Struct {
-            declaration: actual,
-            type_arguments: actual_type_arguments,
-            fields,
-        } = self.get(handle)?.clone()
-        else {
-            return Err(NativeValueError::InvalidValue);
-        };
-        if actual != declaration || actual_type_arguments.as_ref() != expected_type_arguments {
+        if fields.len() > MAX_NATIVE_STRUCT_FIELDS
+            || self.struct_count >= MAX_NATIVE_STRUCTS_PER_SESSION
+            || self
+                .struct_field_count
+                .checked_add(fields.len())
+                .is_none_or(|total| total > MAX_NATIVE_STRUCT_FIELDS_PER_SESSION)
+        {
+            return Err(NativeValueError::CapacityExceeded);
+        }
+        if type_id.arena_id() == 0 {
             return Err(NativeValueError::InvalidValue);
         }
-        let mut fields = fields.to_vec();
-        let Some((_, field)) = fields.iter_mut().find(|(field, _)| field == name) else {
-            return Err(NativeValueError::InvalidValue);
+        let mut names = HashSet::with_capacity(fields.len());
+        for field in &fields {
+            if field.name.is_empty()
+                || !names.insert(field.name.as_str())
+                || field.ty.arena_id() != type_id.arena_id()
+            {
+                return Err(NativeValueError::InvalidValue);
+            }
+            self.referenced_native_root(field.value)?;
+        }
+        let field_count = fields.len();
+        let handle =
+            self.insert_stored(StoredValue::NativeStruct(NativeStruct { type_id, fields }))?;
+        self.struct_count += 1;
+        self.struct_field_count += field_count;
+        Ok(handle)
+    }
+
+    pub(crate) fn native_struct(
+        &self,
+        handle: VjValue,
+    ) -> Result<Option<NativeStruct>, NativeValueError> {
+        self.native_struct_ref(handle).map(|value| value.cloned())
+    }
+
+    pub(crate) fn native_struct_ref(
+        &self,
+        handle: VjValue,
+    ) -> Result<Option<&NativeStruct>, NativeValueError> {
+        match self.slot(handle)?.value.as_ref() {
+            Some(StoredValue::NativeStruct(value)) => Ok(Some(value)),
+            Some(StoredValue::Runtime(_)) | Some(StoredValue::NativeArray(_)) => Ok(None),
+            None => Err(NativeValueError::StaleOrInvalidHandle),
+        }
+    }
+
+    pub(crate) fn native_struct_fields(
+        &self,
+        handle: VjValue,
+    ) -> Result<Option<&[NativeStructField]>, NativeValueError> {
+        match self.slot(handle)?.value.as_ref() {
+            Some(StoredValue::NativeStruct(value)) => Ok(Some(&value.fields)),
+            Some(StoredValue::Runtime(_)) | Some(StoredValue::NativeArray(_)) => Ok(None),
+            None => Err(NativeValueError::StaleOrInvalidHandle),
+        }
+    }
+
+    pub(crate) fn native_struct_field(
+        &self,
+        handle: VjValue,
+        type_id: crate::types::TypeId,
+        field_index: usize,
+        expected_type: crate::types::TypeId,
+    ) -> Result<Option<VjValue>, NativeValueError> {
+        let slot = self.slot(handle)?;
+        let value = match slot.value.as_ref() {
+            Some(StoredValue::NativeStruct(value)) => value,
+            Some(StoredValue::Runtime(_) | StoredValue::NativeArray(_)) => return Ok(None),
+            None => return Err(NativeValueError::StaleOrInvalidHandle),
         };
-        *field = value;
-        self.insert_nominal_struct(declaration, expected_type_arguments.to_vec(), fields)
+        if value.type_id != type_id {
+            return Err(NativeValueError::InvalidValue);
+        }
+        let field = value
+            .fields
+            .get(field_index)
+            .ok_or(NativeValueError::InvalidIndex)?;
+        if field.ty != expected_type {
+            return Err(NativeValueError::InvalidValue);
+        }
+        Ok(Some(field.value))
+    }
+
+    pub(crate) fn set_native_struct_field(
+        &mut self,
+        handle: VjValue,
+        type_id: crate::types::TypeId,
+        field_index: usize,
+        expected_type: crate::types::TypeId,
+        value: VjValue,
+    ) -> Result<Option<VjValue>, NativeValueError> {
+        let Some(mut current) = self.native_struct(handle)? else {
+            return Ok(None);
+        };
+        if current.type_id != type_id {
+            return Err(NativeValueError::InvalidValue);
+        }
+        let field = current
+            .fields
+            .get(field_index)
+            .ok_or(NativeValueError::InvalidIndex)?;
+        if field.ty != expected_type {
+            return Err(NativeValueError::InvalidValue);
+        }
+        if value.tag == VJ_VALUE_HEAP_HANDLE && !value.is_nullable_heap_handle_sentinel() {
+            let mut handle = value;
+            if handle.auxiliary == 0 {
+                handle.auxiliary = self.arena;
+            }
+            self.normalize(handle)?;
+        }
+        current.fields[field_index].value = VjValue {
+            auxiliary: 0,
+            ..value
+        };
+        self.insert_native_struct(current.type_id, current.fields)
+            .map(Some)
     }
 
     pub(crate) fn array_element(
@@ -451,10 +870,10 @@ impl NativeValueStore {
         handle: VjValue,
         index: i64,
     ) -> Result<RuntimeValue, NativeValueError> {
+        let index = usize::try_from(index).map_err(|_| NativeValueError::InvalidIndex)?;
         let RuntimeValue::Array(values) = self.get(handle)? else {
             return Err(NativeValueError::InvalidValue);
         };
-        let index = usize::try_from(index).map_err(|_| NativeValueError::InvalidIndex)?;
         values
             .get(index)
             .cloned()
@@ -463,9 +882,16 @@ impl NativeValueStore {
 
     pub(crate) fn get(&self, handle: VjValue) -> Result<&RuntimeValue, NativeValueError> {
         let slot = self.slot(handle)?;
-        slot.value
+        match slot
+            .value
             .as_ref()
-            .ok_or(NativeValueError::StaleOrInvalidHandle)
+            .ok_or(NativeValueError::StaleOrInvalidHandle)?
+        {
+            StoredValue::Runtime(value) => Ok(value),
+            StoredValue::NativeStruct(_) | StoredValue::NativeArray(_) => {
+                Err(NativeValueError::InvalidValue)
+            }
+        }
     }
 
     pub(crate) fn get_mut(
@@ -473,12 +899,25 @@ impl NativeValueStore {
         handle: VjValue,
     ) -> Result<&mut RuntimeValue, NativeValueError> {
         let slot = self.slot_mut(handle)?;
-        slot.value
+        match slot
+            .value
             .as_mut()
-            .ok_or(NativeValueError::StaleOrInvalidHandle)
+            .ok_or(NativeValueError::StaleOrInvalidHandle)?
+        {
+            StoredValue::Runtime(value) => Ok(value),
+            StoredValue::NativeStruct(_) | StoredValue::NativeArray(_) => {
+                Err(NativeValueError::InvalidValue)
+            }
+        }
     }
 
     pub(crate) fn release(&mut self, handle: VjValue) -> Result<RuntimeValue, NativeValueError> {
+        if matches!(
+            self.slot(handle)?.value.as_ref(),
+            Some(StoredValue::NativeStruct(_) | StoredValue::NativeArray(_))
+        ) {
+            return Err(NativeValueError::InvalidValue);
+        }
         let slot_id = self.decode_slot(handle)?;
         let slot = self
             .slots
@@ -493,19 +932,27 @@ impl NativeValueStore {
             .ok_or(NativeValueError::StaleOrInvalidHandle)?;
         self.live -= 1;
         match &value {
-            RuntimeValue::Array(values) => {
+            StoredValue::Runtime(RuntimeValue::Array(values)) => {
                 self.array_count -= 1;
                 self.array_element_count -= values.len();
             }
-            RuntimeValue::Bytes(value) => {
+            StoredValue::NativeArray(values) => {
+                self.array_count -= 1;
+                self.array_element_count -= values.values.len();
+            }
+            StoredValue::Runtime(RuntimeValue::Bytes(value)) => {
                 self.byte_payload_count -= 1;
                 self.byte_payload_bytes -= value.len();
             }
-            RuntimeValue::Struct { fields, .. } => {
+            StoredValue::Runtime(RuntimeValue::Struct { fields, .. }) => {
                 self.struct_count -= 1;
                 self.struct_field_count -= fields.len();
             }
-            RuntimeValue::Enum { payload, .. } => {
+            StoredValue::NativeStruct(value) => {
+                self.struct_count -= 1;
+                self.struct_field_count -= value.fields.len();
+            }
+            StoredValue::Runtime(RuntimeValue::Enum { payload, .. }) => {
                 self.enum_count -= 1;
                 self.enum_payload_count -= payload.len();
             }
@@ -517,7 +964,12 @@ impl NativeValueStore {
         } else {
             slot.retired = true;
         }
-        Ok(value)
+        match value {
+            StoredValue::Runtime(value) => Ok(value),
+            StoredValue::NativeStruct(_) | StoredValue::NativeArray(_) => {
+                Err(NativeValueError::InvalidValue)
+            }
+        }
     }
 
     pub(crate) fn live_len(&self) -> usize {
@@ -528,41 +980,190 @@ impl NativeValueStore {
     /// snapshot. Null heap-handle sentinels are not object roots. Source
     /// literals remain interned only while their owner publishes them as roots.
     pub(crate) fn sweep_unrooted(&mut self, roots: &[VjValue]) -> Result<usize, NativeValueError> {
+        #[cfg(feature = "execution-diagnostics")]
+        {
+            let payload = 180_388_626_487;
+            let target_live = self.slots.iter().enumerate().any(|(slot_id, slot)| {
+                slot.value.is_some()
+                    && ((u64::from(slot.generation) << 32) | (slot_id as u64 + 1)) == payload
+            });
+            if target_live {
+                eprintln!(
+                    "[VJ_NATIVE_TARGET_ROOT_SNAPSHOT] payload={payload} source={:?} direct_root={} roots={:?}",
+                    self.diagnostic_active_source_start,
+                    roots
+                        .iter()
+                        .any(|root| root.tag == VJ_VALUE_HEAP_HANDLE && root.payload == payload),
+                    roots
+                        .iter()
+                        .map(|root| (root.tag, root.payload))
+                        .collect::<Vec<_>>(),
+                );
+                for root in roots.iter().filter(|root| root.tag == VJ_VALUE_HEAP_HANDLE) {
+                    let Some(slot_id) = (root.payload & u64::from(u32::MAX))
+                        .checked_sub(1)
+                        .and_then(|value| usize::try_from(value).ok())
+                    else {
+                        continue;
+                    };
+                    let Some(slot) = self.slots.get(slot_id) else {
+                        continue;
+                    };
+                    let Some(value) = slot.value.as_ref() else {
+                        continue;
+                    };
+                    let description = match value {
+                        StoredValue::Runtime(RuntimeValue::Struct {
+                            declaration,
+                            fields,
+                            ..
+                        }) => format!(
+                            "runtime-struct:{declaration:?}:{:?}",
+                            fields
+                                .iter()
+                                .map(|(name, value)| (
+                                    name.as_str(),
+                                    match value {
+                                        RuntimeValue::Array(values) =>
+                                            format!("array:{}", values.len()),
+                                        RuntimeValue::Struct { declaration, .. } =>
+                                            format!("struct:{declaration:?}"),
+                                        _ => "other".to_owned(),
+                                    }
+                                ))
+                                .collect::<Vec<_>>()
+                        ),
+                        StoredValue::Runtime(RuntimeValue::Array(values)) => {
+                            format!("runtime-array:{}", values.len())
+                        }
+                        StoredValue::NativeArray(values) => {
+                            format!("native-array:{}", values.values.len())
+                        }
+                        StoredValue::Runtime(RuntimeValue::Bytes(value)) => {
+                            format!("bytes:{}", value.len())
+                        }
+                        StoredValue::NativeStruct(value) => format!(
+                            "native-struct:{:?}:{:?}",
+                            value.type_id,
+                            value
+                                .fields
+                                .iter()
+                                .map(|field| (
+                                    field.name.as_str(),
+                                    field.value.tag,
+                                    field.value.payload
+                                ))
+                                .collect::<Vec<_>>()
+                        ),
+                        StoredValue::Runtime(_) => "runtime-other".to_owned(),
+                    };
+                    eprintln!(
+                        "[VJ_NATIVE_TARGET_ROOT_KIND] payload={} {description}",
+                        root.payload
+                    );
+                }
+                for (slot_id, slot) in self.slots.iter().enumerate() {
+                    let Some(StoredValue::NativeStruct(value)) = slot.value.as_ref() else {
+                        continue;
+                    };
+                    let edges = value
+                        .fields
+                        .iter()
+                        .filter(|field| field.value.tag == VJ_VALUE_HEAP_HANDLE)
+                        .map(|field| (field.name.as_str(), field.value.payload))
+                        .collect::<Vec<_>>();
+                    if edges.iter().any(|(_, edge)| *edge == payload) {
+                        eprintln!(
+                            "[VJ_NATIVE_TARGET_PARENT] payload={} type={:?} rooted={} edges={edges:?}",
+                            (u64::from(slot.generation) << 32) | (slot_id as u64 + 1),
+                            value.type_id,
+                            roots.iter().any(|root| {
+                                root.payload
+                                    == ((u64::from(slot.generation) << 32) | (slot_id as u64 + 1))
+                            }),
+                        );
+                    }
+                }
+            }
+        }
         let mut live_handles = HashSet::with_capacity(roots.len());
+        let mut pending = Vec::with_capacity(roots.len());
         for root in roots {
-            if root.is_nullable_heap_handle_sentinel() {
+            if let Some(handle) = self.referenced_native_root(*root)? {
+                pending.push(handle);
+            }
+        }
+        while let Some(root) = pending.pop() {
+            let normalized = self.normalize(root)?;
+            if !live_handles.insert(normalized.payload) {
                 continue;
             }
-            let normalized = self.normalize(*root)?;
-            live_handles.insert(normalized.payload);
+            if let Some(fields) = self.native_struct_fields(normalized)? {
+                for field in fields {
+                    if let Some(handle) = self.referenced_native_root(field.value)? {
+                        pending.push(handle);
+                    }
+                }
+            }
+            if let Some(values) = self.native_array_values(normalized)? {
+                for value in values.iter() {
+                    if let Some(handle) = self.referenced_native_root(*value)? {
+                        pending.push(handle);
+                    }
+                }
+            }
         }
         self.interned_strings
             .retain(|_, handle| live_handles.contains(&handle.payload));
-        let dead_handles = self
-            .slots
-            .iter()
-            .enumerate()
-            .filter_map(|(slot_id, slot)| {
-                let value = slot.value.as_ref()?;
-                let payload = (u64::from(slot.generation) << 32) | (slot_id as u64 + 1);
-                if live_handles.contains(&payload) {
-                    return None;
-                }
-                Some((payload, value))
-            })
-            .map(|(payload, _)| VjValue {
+        let mut reclaimed = 0;
+        for slot_id in 0..self.slots.len() {
+            let Some(slot) = self.slots.get(slot_id) else {
+                continue;
+            };
+            if slot.value.is_none() {
+                continue;
+            }
+            let payload = (u64::from(slot.generation) << 32) | (slot_id as u64 + 1);
+            if live_handles.contains(&payload) {
+                continue;
+            }
+            self.release_any(VjValue {
                 tag: VJ_VALUE_HEAP_HANDLE,
                 auxiliary: self.arena,
                 payload,
-            })
-            .collect::<Vec<_>>();
-
-        let reclaimed = dead_handles.len();
-        for handle in dead_handles {
-            self.release(handle)?;
+            })?;
+            reclaimed += 1;
         }
         self.allocations_since_sweep = 0;
+        self.next_sweep_allocation_threshold = (self.live / 4).max(NATIVE_VALUE_SWEEP_INTERVAL);
         Ok(reclaimed)
+    }
+
+    fn referenced_native_root(&self, value: VjValue) -> Result<Option<VjValue>, NativeValueError> {
+        match value.tag {
+            VJ_VALUE_HEAP_HANDLE => {
+                if value.is_nullable_heap_handle_sentinel() {
+                    return Ok(None);
+                }
+                self.normalize(value).map(Some)
+            }
+            VJ_VALUE_FUNCTION_ID => {
+                if let Some(handle) = value.as_native_closure_handle(self.arena) {
+                    self.normalize(handle).map(Some)
+                } else if value.as_function_id().is_some() {
+                    Ok(None)
+                } else {
+                    Err(NativeValueError::InvalidTag)
+                }
+            }
+            VJ_VALUE_NULL if value == VjValue::null() => Ok(None),
+            VJ_VALUE_BOOL if value.as_boolean().is_some() => Ok(None),
+            VJ_VALUE_INT if value.as_integer().is_some() => Ok(None),
+            VJ_VALUE_FLOAT64 if value.as_float64().is_some() => Ok(None),
+            VJ_VALUE_HOST_FUNCTION_ID if value.as_host_function_id().is_some() => Ok(None),
+            VJ_VALUE_TASK_HANDLE => Ok(None),
+            _ => Err(NativeValueError::InvalidTag),
+        }
     }
 
     fn handle(&self, slot: u32, generation: u32) -> VjValue {
@@ -573,6 +1174,154 @@ impl NativeValueStore {
             // agreement with the C++ value store's index-plus-one encoding.
             payload: (u64::from(generation) << 32) | (u64::from(slot) + 1),
         }
+    }
+
+    fn insert_stored(&mut self, value: StoredValue) -> Result<VjValue, NativeValueError> {
+        #[cfg(feature = "execution-diagnostics")]
+        let diagnostic_kind = match &value {
+            StoredValue::Runtime(RuntimeValue::Array(_)) => "runtime-array",
+            StoredValue::Runtime(RuntimeValue::Struct { .. }) => "runtime-struct",
+            StoredValue::Runtime(_) => "runtime-value",
+            StoredValue::NativeArray(_) => "native-array",
+            StoredValue::NativeStruct(_) => "native-struct",
+        };
+        let live = self
+            .live
+            .checked_add(1)
+            .ok_or(NativeValueError::SlotIdExhausted)?;
+        if let Some(slot_id) = self.free.pop() {
+            let generation = {
+                let slot = &mut self.slots[slot_id as usize];
+                debug_assert!(!slot.retired && slot.value.is_none());
+                slot.value = Some(value);
+                slot.generation
+            };
+            self.live = live;
+            self.allocations_since_sweep = self.allocations_since_sweep.saturating_add(1);
+            let handle = self.handle(slot_id, generation);
+            #[cfg(feature = "execution-diagnostics")]
+            self.record_diagnostic_allocation(handle, diagnostic_kind);
+            return Ok(handle);
+        }
+        let slot_id = u32::try_from(self.slots.len())
+            .ok()
+            .filter(|slot_id| {
+                slot_id.checked_add(1).is_some_and(|next| {
+                    u64::from(next) < crate::native_abi::VJ_NATIVE_CLOSURE_REFERENCE_BIT
+                })
+            })
+            .ok_or(NativeValueError::SlotIdExhausted)?;
+        self.slots.push(Slot {
+            generation: 0,
+            value: Some(value),
+            retired: false,
+        });
+        self.live = live;
+        self.allocations_since_sweep = self.allocations_since_sweep.saturating_add(1);
+        let handle = self.handle(slot_id, 0);
+        #[cfg(feature = "execution-diagnostics")]
+        self.record_diagnostic_allocation(handle, diagnostic_kind);
+        Ok(handle)
+    }
+
+    #[cfg(feature = "execution-diagnostics")]
+    fn record_diagnostic_allocation(&mut self, handle: VjValue, kind: &'static str) {
+        self.diagnostic_recent_allocations
+            .push_back(DiagnosticAllocation {
+                payload: handle.payload,
+                kind,
+                owner: self.diagnostic_active_function,
+                source_start: self.diagnostic_active_source_start,
+            });
+        while self.diagnostic_recent_allocations.len() > 16_384 {
+            self.diagnostic_recent_allocations.pop_front();
+        }
+    }
+
+    fn release_any(&mut self, handle: VjValue) -> Result<(), NativeValueError> {
+        let slot_id = self.decode_slot(handle)?;
+        #[cfg(feature = "execution-diagnostics")]
+        if let Some(value) = self
+            .slots
+            .get(slot_id as usize)
+            .and_then(|slot| slot.value.as_ref())
+        {
+            let (kind, edges) = match value {
+                StoredValue::Runtime(RuntimeValue::Array(_)) => ("runtime-array", Vec::new()),
+                StoredValue::Runtime(RuntimeValue::Struct { .. }) => ("runtime-struct", Vec::new()),
+                StoredValue::Runtime(_) => ("runtime-value", Vec::new()),
+                StoredValue::NativeArray(array) => (
+                    "native-array",
+                    array.values.iter().map(|value| value.payload).collect(),
+                ),
+                StoredValue::NativeStruct(value) => (
+                    "native-struct",
+                    value
+                        .fields
+                        .iter()
+                        .filter(|field| field.value.tag == VJ_VALUE_HEAP_HANDLE)
+                        .map(|field| field.value.payload)
+                        .collect(),
+                ),
+            };
+            self.diagnostic_recent_releases
+                .push_back(DiagnosticRelease {
+                    payload: handle.payload,
+                    kind,
+                    owner: self.diagnostic_active_function,
+                    source_start: self.diagnostic_active_source_start,
+                    edges,
+                });
+            while self.diagnostic_recent_releases.len() > 8192 {
+                self.diagnostic_recent_releases.pop_front();
+            }
+        }
+        let slot = self
+            .slots
+            .get_mut(slot_id as usize)
+            .ok_or(NativeValueError::StaleOrInvalidHandle)?;
+        if slot.retired || slot.generation != (handle.payload >> 32) as u32 {
+            return Err(NativeValueError::StaleOrInvalidHandle);
+        }
+        let value = slot
+            .value
+            .take()
+            .ok_or(NativeValueError::StaleOrInvalidHandle)?;
+        self.live -= 1;
+        match value {
+            StoredValue::Runtime(RuntimeValue::Array(values)) => {
+                self.array_count -= 1;
+                self.array_element_count -= values.len();
+            }
+            StoredValue::NativeArray(values) => {
+                self.array_count -= 1;
+                self.array_element_count -= values.values.len();
+            }
+            StoredValue::Runtime(RuntimeValue::Bytes(value)) => {
+                self.byte_payload_count -= 1;
+                self.byte_payload_bytes -= value.len();
+            }
+            StoredValue::Runtime(RuntimeValue::Struct { fields, .. }) => {
+                self.struct_count -= 1;
+                self.struct_field_count -= fields.len();
+            }
+            StoredValue::NativeStruct(value) => {
+                self.struct_count -= 1;
+                self.struct_field_count -= value.fields.len();
+            }
+            StoredValue::Runtime(RuntimeValue::Enum { payload, .. }) => {
+                self.enum_count -= 1;
+                self.enum_payload_count -= payload.len();
+            }
+            _ => {}
+        }
+        if let Some(next_generation) = slot.generation.checked_add(1) {
+            slot.generation = next_generation;
+            self.free.push(slot_id);
+        } else {
+            slot.retired = true;
+        }
+        Ok(())
     }
 
     fn decode_slot(&self, handle: VjValue) -> Result<u32, NativeValueError> {
@@ -693,6 +1442,76 @@ mod tests {
     }
 
     #[test]
+    fn typed_native_arrays_preserve_copy_on_write_and_trace_heap_elements() {
+        crate::isolate_test!(
+            typed_native_arrays_preserve_copy_on_write_and_trace_heap_elements,
+            __isolated_body_typed_native_arrays_preserve_copy_on_write_and_trace_heap_elements
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_typed_native_arrays_preserve_copy_on_write_and_trace_heap_elements() {
+        use crate::types::{BuiltinType, TypeKind, TypeStore};
+
+        let mut types = TypeStore::new().unwrap();
+        let string_type = types
+            .intern(TypeKind::Builtin(BuiltinType::String))
+            .unwrap();
+        let mut store = NativeValueStore::new().unwrap();
+        let first = store.insert(string("first")).unwrap();
+        let second = store.insert(string("second")).unwrap();
+        let original = store
+            .insert_native_array(
+                string_type,
+                vec![VjValue {
+                    auxiliary: 0,
+                    ..first
+                }],
+            )
+            .unwrap();
+        let updated = store
+            .append_native_array_element(
+                original,
+                string_type,
+                VjValue {
+                    auxiliary: 0,
+                    ..second
+                },
+            )
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(store.array_len(original).unwrap(), 1);
+        assert_eq!(store.array_len(updated).unwrap(), 2);
+        assert_eq!(store.native_array_type(updated).unwrap(), Some(string_type));
+        assert_eq!(
+            store
+                .native_array_element_if_typed(updated, 0, string_type)
+                .unwrap()
+                .unwrap()
+                .payload,
+            first.payload
+        );
+        assert_eq!(
+            store
+                .native_array_element_if_typed(updated, 1, string_type)
+                .unwrap()
+                .unwrap()
+                .payload,
+            second.payload
+        );
+        assert_eq!(store.sweep_unrooted(&[updated]).unwrap(), 1);
+        assert_eq!(
+            store.get(original),
+            Err(NativeValueError::StaleOrInvalidHandle)
+        );
+        assert_eq!(store.get(first).unwrap(), &string("first"));
+        assert_eq!(store.get(second).unwrap(), &string("second"));
+        assert_eq!(store.array_count, 1);
+        assert_eq!(store.array_element_count, 2);
+    }
+
+    #[test]
     fn nominal_struct_handles_preserve_identity_int_and_string_fields() {
         crate::isolate_test!(
             nominal_struct_handles_preserve_identity_int_and_string_fields,
@@ -758,6 +1577,102 @@ mod tests {
             Err(NativeValueError::CapacityExceeded)
         );
         assert_eq!(owner.live_len(), 2);
+    }
+
+    #[test]
+    fn nominal_struct_owner_rejects_duplicate_field_names() {
+        crate::isolate_test!(
+            nominal_struct_owner_rejects_duplicate_field_names,
+            __isolated_body_nominal_struct_owner_rejects_duplicate_field_names
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_nominal_struct_owner_rejects_duplicate_field_names() {
+        let declaration = crate::semantic::DeclarationId {
+            module: crate::module_graph::ModuleId::from_index(3),
+            item_index: 9,
+        };
+        let mut owner = NativeValueStore::new().unwrap();
+
+        assert_eq!(
+            owner.insert_nominal_struct(
+                declaration,
+                Vec::new(),
+                vec![
+                    ("duplicate".to_owned(), RuntimeValue::Integer(1)),
+                    ("duplicate".to_owned(), RuntimeValue::Integer(2)),
+                ],
+            ),
+            Err(NativeValueError::InvalidValue)
+        );
+        assert_eq!(owner.live_len(), 0);
+    }
+
+    #[test]
+    fn native_struct_projection_preserves_child_handles_until_owner_sweep() {
+        crate::isolate_test!(
+            native_struct_projection_preserves_child_handles_until_owner_sweep,
+            __isolated_body_native_struct_projection_preserves_child_handles_until_owner_sweep
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_native_struct_projection_preserves_child_handles_until_owner_sweep() {
+        use crate::types::{BuiltinType, TypeKind, TypeStore};
+
+        let mut types = TypeStore::new().unwrap();
+        let string_type = types
+            .intern(TypeKind::Builtin(BuiltinType::String))
+            .unwrap();
+        let declaration = crate::semantic::DeclarationId {
+            module: crate::module_graph::ModuleId::from_index(3),
+            item_index: 9,
+        };
+        let int_type = types.intern(TypeKind::Builtin(BuiltinType::Int)).unwrap();
+        let string_struct_type = types
+            .intern(TypeKind::Nominal {
+                declaration,
+                arguments: vec![string_type],
+            })
+            .unwrap();
+        let int_struct_type = types
+            .intern(TypeKind::Nominal {
+                declaration,
+                arguments: vec![int_type],
+            })
+            .unwrap();
+        let mut owner = NativeValueStore::new().unwrap();
+        let child = owner.insert(string("retained child")).unwrap();
+        let child_abi = VjValue {
+            tag: VJ_VALUE_HEAP_HANDLE,
+            auxiliary: 0,
+            payload: child.payload,
+        };
+        let parent = owner
+            .insert_native_struct(
+                string_struct_type,
+                vec![NativeStructField {
+                    name: "label".to_owned(),
+                    ty: string_type,
+                    value: child_abi,
+                }],
+            )
+            .unwrap();
+
+        assert_eq!(owner.get(parent), Err(NativeValueError::InvalidValue));
+        assert_eq!(
+            owner.native_struct_field(parent, string_struct_type, 0, string_type),
+            Ok(Some(child_abi))
+        );
+        assert_eq!(
+            owner.native_struct_field(parent, int_struct_type, 0, string_type),
+            Err(NativeValueError::InvalidValue)
+        );
+        assert_eq!(owner.sweep_unrooted(&[parent]).unwrap(), 0);
+        assert_eq!(owner.get(child).unwrap(), &string("retained child"));
+        assert_eq!(owner.sweep_unrooted(&[]).unwrap(), 2);
+        assert_eq!(owner.live_len(), 0);
     }
 
     #[test]
@@ -912,6 +1827,65 @@ mod tests {
     }
 
     #[test]
+    fn native_value_sweep_budget_scales_with_retained_live_values() {
+        crate::isolate_test!(
+            native_value_sweep_budget_scales_with_retained_live_values,
+            __isolated_body_native_value_sweep_budget_scales_with_retained_live_values
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_native_value_sweep_budget_scales_with_retained_live_values() {
+        let mut store = NativeValueStore::new().unwrap();
+        let roots = (0..8_192)
+            .map(|index| store.insert(string(&index.to_string())).unwrap())
+            .collect::<Vec<_>>();
+
+        assert_eq!(store.sweep_unrooted(&roots).unwrap(), 0);
+        assert_eq!(store.live_len(), roots.len());
+        assert_eq!(store.next_sweep_allocation_threshold, roots.len() / 4);
+
+        for index in 0..NATIVE_VALUE_SWEEP_INTERVAL {
+            store.insert(string(&format!("transient-{index}"))).unwrap();
+        }
+        assert!(!store.collection_due());
+        for index in NATIVE_VALUE_SWEEP_INTERVAL..roots.len() / 4 {
+            store.insert(string(&format!("transient-{index}"))).unwrap();
+        }
+        assert!(store.collection_due());
+    }
+
+    #[test]
+    fn sweeping_marks_duplicate_roots_by_current_slot_generation() {
+        crate::isolate_test!(
+            sweeping_marks_duplicate_roots_by_current_slot_generation,
+            __isolated_body_sweeping_marks_duplicate_roots_by_current_slot_generation
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_sweeping_marks_duplicate_roots_by_current_slot_generation() {
+        let mut store = NativeValueStore::new().unwrap();
+        let stale = store.insert(string("stale generation")).unwrap();
+        assert_eq!(store.sweep_unrooted(&[]).unwrap(), 1);
+
+        let current = store.insert(string("current generation")).unwrap();
+        assert_eq!(current.payload as u32, stale.payload as u32);
+        assert_ne!(current.payload >> 32, stale.payload >> 32);
+        assert_eq!(store.sweep_unrooted(&[current, current]).unwrap(), 0);
+        assert_eq!(store.get(current).unwrap(), &string("current generation"));
+        assert_eq!(
+            store.get(stale),
+            Err(NativeValueError::StaleOrInvalidHandle)
+        );
+        assert_eq!(store.sweep_unrooted(&[]).unwrap(), 1);
+        assert_eq!(
+            store.get(current),
+            Err(NativeValueError::StaleOrInvalidHandle)
+        );
+    }
+
+    #[test]
     fn sweep_ignores_nullable_heap_handle_sentinels() {
         crate::isolate_test!(
             sweep_ignores_nullable_heap_handle_sentinels,
@@ -998,13 +1972,29 @@ mod tests {
     fn __isolated_body_sweep_rejects_invalid_roots_without_releasing_live_values() {
         let mut store = NativeValueStore::new().unwrap();
         let value = store.insert(string("kept")).unwrap();
+        let other = store
+            .insert(string("also kept until the next sweep"))
+            .unwrap();
         let invalid = VjValue { tag: 0, ..value };
 
         assert_eq!(
-            store.sweep_unrooted(&[invalid]),
+            store.sweep_unrooted(&[value, invalid]),
             Err(NativeValueError::InvalidTag)
         );
         assert_eq!(store.get(value).unwrap(), &string("kept"));
+        assert_eq!(
+            store.get(other).unwrap(),
+            &string("also kept until the next sweep")
+        );
+        assert_eq!(store.sweep_unrooted(&[]).unwrap(), 2);
+        assert_eq!(
+            store.get(value),
+            Err(NativeValueError::StaleOrInvalidHandle)
+        );
+        assert_eq!(
+            store.get(other),
+            Err(NativeValueError::StaleOrInvalidHandle)
+        );
     }
 
     #[test]

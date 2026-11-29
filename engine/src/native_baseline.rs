@@ -1,25 +1,22 @@
 //! Cranelift native baseline for the checked typed CFG.
 //!
-//! This backend is intentionally incomplete while its lowering surface is
-//! being built. It accepts no-argument Void/Int entries and reachable named
-//! helpers with non-variadic Int/Bool signatures. Async CFG can spill live
-//! Int/Bool values across suspension and create statically resolved native
-//! child tasks through the product task owner. The supported CFG subset
-//! includes integer/boolean operations,
-//! direct and host calls, branches, and scalar returns. Unsupported forms fail
-//! compilation before module initialization or application host calls; they
-//! never fall back to the interpreter.
+//! Lowering admits only supported checked-CFG behavior and rejects unsupported
+//! forms before execution. Runtime-owned activation frames retain liveness-
+//! selected values across suspensions and async-call handoffs; checked record
+//! layouts govern proven inline-frame paths. Native execution does not fall
+//! back to the interpreter.
 
 #![allow(unsafe_code)]
 
 use crate::cfg_ir::{
-    CfgBlockId, CfgInstructionKind, CfgLiteral, CfgTerminator, CfgValueId, LocalSlotId,
-    TypedCfgFunction, TypedCfgProgram,
+    CfgBlockId, CfgInstruction, CfgInstructionKind, CfgLiteral, CfgTerminator, CfgValueId,
+    LocalSlotId, TypedCfgFunction, TypedCfgProgram,
 };
 #[cfg(not(feature = "solution-native-baseline"))]
 use crate::cfg_liveness::analyze_cfg_async_liveness;
 use crate::cfg_liveness::{
-    CfgFunctionIdentity, CfgSafepointLiveness, CfgSuspensionLiveness, instruction_may_safepoint,
+    CfgCallContinuationLiveness, CfgFunctionIdentity, CfgSafepointLiveness, CfgSuspensionLiveness,
+    instruction_may_safepoint, instruction_uses, terminator_uses,
 };
 #[cfg(feature = "solution-native-baseline")]
 use crate::cfg_liveness::{CfgFunctionLiveness, analyze_cfg_function_liveness};
@@ -38,6 +35,11 @@ use crate::native_abi::{
 use crate::semantic::{DeclarationId, ModuleBinding, PreludeBindingId, ResolvedValue};
 use crate::typed_hir::ClosureCodeId;
 use crate::types::{BuiltinType, ExternalNominalLayout, TypeKind};
+#[cfg(all(
+    feature = "solution-native-baseline",
+    feature = "execution-diagnostics"
+))]
+use cranelift_codegen::binemit::Reloc;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     AbiParam, Block, BlockArg, Function, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind,
@@ -96,20 +98,18 @@ type NativeStructLiteral = unsafe extern "C" fn(
 ) -> i64;
 #[cfg(feature = "solution-native-baseline")]
 type NativeStructFieldAccess =
-    unsafe extern "C" fn(*mut NativeRuntimeContext, i64, u32, u32, u32, u32, *const u8, u32) -> i64;
+    unsafe extern "C" fn(*mut NativeRuntimeContext, i64, u32, u32, u32, u32, u32) -> i64;
 #[cfg(feature = "solution-native-baseline")]
-type NativeStructFieldSet = unsafe extern "C" fn(
+type NativeStructFieldsAccess = unsafe extern "C" fn(
     *mut NativeRuntimeContext,
     i64,
-    u32,
-    u32,
-    u32,
-    u32,
-    *const u8,
-    u32,
-    u32,
-    i64,
-) -> i64;
+    *const NativeStructFieldRead,
+    u64,
+    *mut VjValue,
+) -> i32;
+#[cfg(feature = "solution-native-baseline")]
+type NativeStructFieldSet =
+    unsafe extern "C" fn(*mut NativeRuntimeContext, i64, u32, u32, u32, u32, u32, u32, i64) -> i64;
 #[cfg(feature = "solution-native-baseline")]
 type NativeEnumConstruct = unsafe extern "C" fn(
     *mut NativeRuntimeContext,
@@ -146,11 +146,10 @@ type NativeClosureCreate = unsafe extern "C" fn(
     u32,
 ) -> i64;
 #[cfg(feature = "solution-native-baseline")]
-type NativeClosureCapture =
-    unsafe extern "C" fn(*mut NativeRuntimeContext, i64, u32, u32, u32, u32, u32) -> i64;
+type NativeClosureCaptures =
+    unsafe extern "C" fn(*mut NativeRuntimeContext, i64, u32, u32, u32, *mut u64, u32) -> i32;
 #[cfg(feature = "solution-native-baseline")]
-type NativeClosureMatches =
-    unsafe extern "C" fn(*mut NativeRuntimeContext, i64, u32, u32, u32) -> i32;
+type NativeClosureTarget = unsafe extern "C" fn(*mut NativeRuntimeContext, i64) -> i64;
 #[cfg(feature = "solution-native-baseline")]
 type NativeCellCreate = unsafe extern "C" fn(*mut NativeRuntimeContext, u32, u32, i64) -> i64;
 #[cfg(feature = "solution-native-baseline")]
@@ -164,6 +163,7 @@ const INLINE_NATIVE_ARGUMENTS: usize = 8;
 const MAX_NATIVE_STRUCT_FIELD_NAME_BYTES: usize = 1024;
 const NATIVE_LANGUAGE_THROW_STATUS: i32 = 3;
 const NATIVE_CANCELLED_STATUS: i32 = 4;
+const NATIVE_ACTIVATION_STATUS: i32 = 5;
 
 #[repr(C)]
 struct NativeRuntimeContext {
@@ -174,6 +174,10 @@ struct NativeRuntimeContext {
     safepoint_roots: *mut NativeSafepointRoots,
     pending_result_type: Option<crate::types::TypeId>,
     resume_error: Option<RuntimeError>,
+    defer_async_child: u32,
+    defer_call_result: u32,
+    pending_async_child: Option<crate::execution::TaskId>,
+    pending_call_result: u32,
 }
 
 /// Stack-linked roots to be published by generated native activations while
@@ -201,6 +205,18 @@ struct NativeStructField {
 #[cfg(feature = "solution-native-baseline")]
 #[repr(C)]
 #[derive(Clone, Copy)]
+struct NativeStructFieldRead {
+    owner_output_index: u32,
+    owner_module_index: u32,
+    owner_item_index: u32,
+    owner_type_index: u32,
+    field_index: u32,
+    field_type_index: u32,
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[repr(C)]
+#[derive(Clone, Copy)]
 struct NativeEnumPayload {
     value_tag: u32,
     value_auxiliary: u32,
@@ -222,7 +238,9 @@ struct NativeHostAdapter<'a, 'program> {
 pub(crate) struct NativeTaskEntry {
     pub(crate) step: VjNativeStepFn,
     pub(crate) continuation_slot_count: usize,
+    pub(crate) continuation_slot_tags: Arc<[u32]>,
     pub(crate) cancellation_resume_states: Arc<HashMap<u32, u32>>,
+    pub(crate) allows_sync_call: bool,
 }
 
 #[cfg(feature = "solution-native-baseline")]
@@ -240,7 +258,12 @@ pub(crate) struct NativeBaselineBackend;
 
 #[cfg(feature = "solution-native-baseline")]
 pub(crate) enum NativeStepOutcome {
-    Returned(RuntimeValue),
+    Returned {
+        value: Option<RuntimeValue>,
+        native_value: crate::native_abi::VjValue,
+    },
+    Activation(crate::execution::TaskId),
+    CallActivation(crate::execution::TaskId),
     Pending {
         dependency: crate::execution::TaskId,
         result_type: crate::types::TypeId,
@@ -266,6 +289,7 @@ impl super::execution_backend::ExecutionBackend for NativeBaselineBackend {
             program,
             interpreter: crate::execution::Interpreter::new(program, host)?,
             compiled_entries: HashMap::new(),
+            compiled_code: Vec::new(),
             task_entries: HashMap::new(),
         })
     }
@@ -279,6 +303,7 @@ pub(crate) struct NativeBaselineSession<'program, 'host> {
     // continuations store entry pointers into these modules across scheduler
     // turns; the code owner must outlive every activation that can resume it.
     compiled_entries: HashMap<DeclarationId, NativeCompiledFunction>,
+    compiled_code: Vec<NativeCompiledCode>,
     task_entries: HashMap<DeclarationId, NativeTaskEntry>,
 }
 
@@ -287,6 +312,11 @@ impl NativeBaselineSession<'_, '_> {
     #[cfg(test)]
     pub(crate) fn runtime_heap_gc_stats(&self) -> (usize, usize) {
         self.interpreter.runtime_heap_gc_stats()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn native_value_collection_due(&self) -> bool {
+        self.interpreter.native_value_collection_due()
     }
 }
 
@@ -312,9 +342,20 @@ impl super::execution_backend::ExecutionSession for NativeBaselineSession<'_, '_
                 format!("native CFG liveness analysis failed: {error:?}"),
             )
         })?;
+        let frame_layouts =
+            crate::native_frame_layout::NativeFrameLayoutRegistry::from_program(self.program)
+                .map_err(|error| {
+                    backend_error(
+                        None,
+                        None,
+                        format!("native checked frame layout failed: {error:?}"),
+                    )
+                })?;
         let mut pending = vec![(entry, NativeAggregateInputs::default())];
         while let Some((declaration, aggregate_arguments)) = pending.pop() {
-            if self.compiled_entries.contains_key(&declaration) {
+            if self.compiled_entries.contains_key(&declaration)
+                || (declaration != entry && self.task_entries.contains_key(&declaration))
+            {
                 continue;
             }
             let target = find_declaration(self.program, declaration)
@@ -323,36 +364,41 @@ impl super::execution_backend::ExecutionSession for NativeBaselineSession<'_, '_
                 self.program,
                 target,
                 &aggregate_arguments,
+                &frame_layouts,
                 Some(&program_liveness),
+                &self.compiled_code,
             )
             .map_err(|error| backend_error(Some(error.module), error.span, error.message))?;
-            pending.extend(compiled.async_dependencies.iter().map(|dependency| {
-                (
-                    *dependency,
-                    compiled
-                        .async_dependency_aggregate_targets
-                        .get(dependency)
-                        .cloned()
-                        .unwrap_or_default(),
-                )
+            pending.extend(compiled.async_dependencies.iter().filter_map(|dependency| {
+                (!self.task_entries.contains_key(dependency)).then(|| {
+                    (
+                        *dependency,
+                        compiled
+                            .async_dependency_aggregate_targets
+                            .get(dependency)
+                            .cloned()
+                            .unwrap_or_default(),
+                    )
+                })
             }));
+            self.task_entries.extend(
+                compiled
+                    .task_entries
+                    .iter()
+                    .map(|(key, value)| (*key, value.clone())),
+            );
+            self.compiled_code
+                .extend(compiled.compiled_code.iter().cloned());
             self.compiled_entries.insert(declaration, compiled);
         }
-        self.task_entries = self
-            .compiled_entries
-            .iter()
-            .filter_map(|(declaration, compiled)| {
-                find_declaration(self.program, *declaration)
-                    .map(|_| (*declaration, compiled.task_entry()))
-            })
-            .collect();
         self.interpreter
             .set_native_task_entries(self.task_entries.clone());
-        let mut native_type_tags = HashMap::new();
-        let mut native_array_kinds = HashMap::new();
-        for (ty, kind) in self.program.types().indexed_types() {
+        let types = self.program.types();
+        let mut native_type_tags = vec![None; types.len()];
+        let mut native_array_kinds = vec![None; types.len()];
+        for (ty, kind) in types.indexed_types() {
             if let Some(tag) = native_value_tag(self.program, ty) {
-                native_type_tags.insert(ty, tag);
+                native_type_tags[ty.index() as usize] = Some(tag);
             }
             if !matches!(kind, TypeKind::Array(_)) {
                 continue;
@@ -370,11 +416,14 @@ impl super::execution_backend::ExecutionSession for NativeBaselineSession<'_, '_
                 || array_kinds.structure
                 || array_kinds.generic
             {
-                native_array_kinds.insert(ty, array_kinds);
+                native_array_kinds[ty.index() as usize] = Some(array_kinds);
             }
         }
-        self.interpreter
-            .set_native_type_facts(native_type_tags, native_array_kinds);
+        self.interpreter.set_native_type_facts(
+            types.arena_id(),
+            native_type_tags,
+            native_array_kinds,
+        );
         let compiled = self.compiled_entries.get(&entry).ok_or_else(|| {
             backend_error(
                 None,
@@ -396,7 +445,10 @@ impl NativeBaselineBackend {
         entry: VjNativeStepFn,
         activation: &mut NativeActivation,
         result_type: crate::types::TypeId,
+        materialize_result: bool,
     ) -> Result<NativeStepOutcome, RuntimeError> {
+        #[cfg(feature = "execution-diagnostics")]
+        let diagnostic_active_function = state.diagnostic_active_native_function();
         let mut adapter = NativeHostAdapter {
             program,
             host,
@@ -411,14 +463,26 @@ impl NativeBaselineBackend {
             safepoint_roots: std::ptr::null_mut(),
             pending_result_type: None,
             resume_error: activation.resume_error.clone(),
+            defer_async_child: 0,
+            defer_call_result: 0,
+            pending_async_child: None,
+            pending_call_result: 0,
         };
-        let status = activation
-            .invoke(
-                entry,
-                (&mut runtime_context as *mut NativeRuntimeContext).cast(),
-                &[],
-            )
-            .ok_or_else(|| backend_error(None, None, "native task activation is invalid"))?;
+        #[cfg(feature = "execution-diagnostics")]
+        let native_invoke_started = std::time::Instant::now();
+        let status = activation.invoke(
+            entry,
+            (&mut runtime_context as *mut NativeRuntimeContext).cast(),
+            &[],
+        );
+        #[cfg(feature = "execution-diagnostics")]
+        {
+            adapter
+                .state
+                .record_native_code_invoke_time(native_invoke_started.elapsed().as_nanos());
+        }
+        let status =
+            status.ok_or_else(|| backend_error(None, None, "native task activation is invalid"))?;
         if status == VjStatus::FAILED || runtime_context.status == VjStatus::FAILED.0 {
             return Err(adapter.error.take().unwrap_or_else(|| {
                 native_failure_without_error(
@@ -433,8 +497,16 @@ impl NativeBaselineBackend {
             }));
         }
         match status {
-            VjStatus::OK => decode_native_result(program, state, activation.result, result_type)
-                .map(NativeStepOutcome::Returned),
+            VjStatus::OK => {
+                let native_value = normalize_native_result_handle(state, activation.result);
+                let value = materialize_result
+                    .then(|| decode_native_result(program, state, native_value, result_type))
+                    .transpose()?;
+                Ok(NativeStepOutcome::Returned {
+                    value,
+                    native_value,
+                })
+            }
             VjStatus::PENDING => {
                 let result_type = runtime_context.pending_result_type.ok_or_else(|| {
                     backend_error(None, None, "native pending step omitted its result type")
@@ -444,6 +516,23 @@ impl NativeBaselineBackend {
                     dependency,
                     result_type,
                 })
+            }
+            VjStatus::ACTIVATION => {
+                let child = runtime_context.pending_async_child.take().ok_or_else(|| {
+                    backend_error(None, None, "native activation omitted its child task")
+                })?;
+                match runtime_context.pending_call_result {
+                    0 => Ok(NativeStepOutcome::Activation(child)),
+                    1 => {
+                        runtime_context.pending_call_result = 0;
+                        Ok(NativeStepOutcome::CallActivation(child))
+                    }
+                    _ => Err(backend_error(
+                        None,
+                        None,
+                        "native activation returned an invalid call-result handoff",
+                    )),
+                }
             }
             _ => Err(backend_error(
                 None,
@@ -531,6 +620,10 @@ impl NativeBaselineBackend {
             safepoint_roots: std::ptr::null_mut(),
             pending_result_type: None,
             resume_error: None,
+            defer_async_child: 0,
+            defer_call_result: 0,
+            pending_async_child: None,
+            pending_call_result: 0,
         };
         let result = compiled
             .call_with_context(&mut runtime_context, &[])
@@ -579,7 +672,7 @@ impl NativeBaselineBackend {
                     backend_error(
                         Some(function.module),
                         None,
-                        "native entry returned an invalid ABI v3 value",
+                        "native entry returned an invalid ABI v4 value",
                     )
                 }),
         }
@@ -593,11 +686,108 @@ pub(crate) struct NativeCompiledFunction {
     parameter_tags: Vec<u32>,
     result_tag: u32,
     continuation_slot_count: usize,
+    continuation_slot_tags: Arc<[u32]>,
     cancellation_resume_states: Arc<HashMap<u32, u32>>,
+    #[cfg(feature = "solution-native-baseline")]
+    task_entries: HashMap<DeclarationId, NativeTaskEntry>,
     #[cfg(feature = "solution-native-baseline")]
     async_dependencies: Vec<DeclarationId>,
     #[cfg(feature = "solution-native-baseline")]
     async_dependency_aggregate_targets: HashMap<DeclarationId, NativeAggregateInputs>,
+    compiled_code: Vec<NativeCompiledCode>,
+}
+
+#[derive(Clone)]
+struct NativeCompiledCode {
+    declaration: DeclarationId,
+    callable_targets: HashMap<CfgValueId, Vec<DeclarationId>>,
+    inputs: NativeFunctionInputs,
+    frame_parameter_indices: HashSet<usize>,
+    frame_return: bool,
+    direct_callee_frame_abis: HashMap<DeclarationId, NativeCallFrameAbi>,
+    address: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct NativeCallFrameAbi {
+    parameter_indices: HashSet<usize>,
+    returns_in_frame: bool,
+}
+
+fn native_direct_callee_frame_abis(
+    function: &TypedCfgFunction,
+    declaration: DeclarationId,
+    callable_facts: &ProgramFunctionTargets,
+    frame_parameters_by_declaration: &HashMap<DeclarationId, HashSet<usize>>,
+    frame_return_declarations: &HashSet<DeclarationId>,
+) -> HashMap<DeclarationId, NativeCallFrameAbi> {
+    let Some(function_targets) = callable_facts.get(&declaration) else {
+        return HashMap::new();
+    };
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter_map(|instruction| {
+            let CfgInstructionKind::Call { callee, .. } = &instruction.kind else {
+                return None;
+            };
+            function_targets.get(&callee.id)
+        })
+        .flatten()
+        .copied()
+        .map(|callee| {
+            (
+                callee,
+                NativeCallFrameAbi {
+                    parameter_indices: frame_parameters_by_declaration
+                        .get(&callee)
+                        .cloned()
+                        .unwrap_or_default(),
+                    returns_in_frame: frame_return_declarations.contains(&callee),
+                },
+            )
+        })
+        .collect()
+}
+
+fn reusable_native_code<'code>(
+    function: &TypedCfgFunction,
+    declaration: DeclarationId,
+    callable_facts: &ProgramFunctionTargets,
+    callable_inputs: &HashMap<DeclarationId, NativeFunctionInputs>,
+    frame_parameters_by_declaration: &HashMap<DeclarationId, HashSet<usize>>,
+    frame_return_declarations: &HashSet<DeclarationId>,
+    compiled_code: &'code [NativeCompiledCode],
+) -> Option<&'code NativeCompiledCode> {
+    let targets = callable_facts
+        .get(&declaration)
+        .cloned()
+        .unwrap_or_default();
+    let inputs = callable_inputs
+        .get(&declaration)
+        .cloned()
+        .unwrap_or_default();
+    let frame_parameter_indices = frame_parameters_by_declaration
+        .get(&declaration)
+        .cloned()
+        .unwrap_or_default();
+    let frame_return = frame_return_declarations.contains(&declaration);
+    let direct_callee_frame_abis = native_direct_callee_frame_abis(
+        function,
+        declaration,
+        callable_facts,
+        frame_parameters_by_declaration,
+        frame_return_declarations,
+    );
+    compiled_code.iter().find(|compiled| {
+        compiled.declaration == declaration
+            && compiled.callable_targets == targets
+            && compiled.inputs == inputs
+            && compiled.frame_parameter_indices == frame_parameter_indices
+            && compiled.frame_return == frame_return
+            && compiled.direct_callee_frame_abis == direct_callee_frame_abis
+    })
 }
 
 /// Runtime-owned native continuation state. `VjNativeFrame` is only a
@@ -608,7 +798,9 @@ pub(crate) struct NativeActivation {
     resume_state: u32,
     cancellation_resume_states: Arc<HashMap<u32, u32>>,
     cancellation_unwinding: bool,
-    slots: Vec<VjValue>,
+    slots: Vec<u64>,
+    slot_tags: Arc<[u32]>,
+    slot_initialized: Vec<u8>,
     initial_arguments: Vec<VjValue>,
     pub(crate) awaited_task: VjValue,
     resume_value: VjValue,
@@ -623,6 +815,8 @@ impl Default for NativeActivation {
             cancellation_resume_states: Arc::new(HashMap::new()),
             cancellation_unwinding: false,
             slots: Vec::new(),
+            slot_tags: Arc::from([]),
+            slot_initialized: Vec::new(),
             initial_arguments: Vec::new(),
             awaited_task: VjValue::null(),
             resume_value: VjValue::null(),
@@ -633,9 +827,19 @@ impl Default for NativeActivation {
 }
 
 impl NativeActivation {
+    #[cfg(all(
+        feature = "solution-native-baseline",
+        feature = "execution-diagnostics"
+    ))]
+    pub(crate) fn is_resumed(&self) -> bool {
+        self.resume_state != 0
+    }
+
     fn with_slot_count(slot_count: usize) -> Self {
         Self {
-            slots: vec![VjValue::null(); slot_count],
+            slots: vec![0; slot_count],
+            slot_tags: vec![crate::native_abi::VJ_VALUE_INVALID; slot_count].into(),
+            slot_initialized: vec![0; slot_count],
             ..Self::default()
         }
     }
@@ -645,12 +849,68 @@ impl NativeActivation {
         slot_count: usize,
         arguments: Vec<VjValue>,
         cancellation_resume_states: Arc<HashMap<u32, u32>>,
+        slot_tags: Arc<[u32]>,
     ) -> Self {
+        debug_assert_eq!(slot_tags.len(), slot_count);
         Self {
             initial_arguments: arguments,
             cancellation_resume_states,
+            slot_tags,
             ..Self::with_slot_count(slot_count)
         }
+    }
+
+    fn prepare_for_native_task(
+        &mut self,
+        slot_count: usize,
+        argument_count: usize,
+        cancellation_resume_states: Arc<HashMap<u32, u32>>,
+        slot_tags: Arc<[u32]>,
+    ) {
+        debug_assert_eq!(slot_tags.len(), slot_count);
+        self.resume_state = 0;
+        self.cancellation_resume_states = cancellation_resume_states;
+        self.cancellation_unwinding = false;
+        self.slots.resize(slot_count, 0);
+        self.slots.fill(0);
+        self.slot_tags = slot_tags;
+        self.slot_initialized.resize(slot_count, 0);
+        self.slot_initialized.fill(0);
+        self.initial_arguments.clear();
+        self.initial_arguments.reserve(argument_count);
+        self.awaited_task = VjValue::null();
+        self.resume_value = VjValue::null();
+        self.resume_error = None;
+        self.result = VjValue::default();
+    }
+
+    fn retain_for_reuse(&mut self) -> usize {
+        self.resume_state = 0;
+        self.cancellation_unwinding = false;
+        self.slots.fill(0);
+        self.slot_initialized.fill(0);
+        self.initial_arguments.clear();
+        self.awaited_task = VjValue::null();
+        self.resume_value = VjValue::null();
+        self.resume_error = None;
+        self.result = VjValue::default();
+        self.slots.len()
+    }
+
+    pub(crate) fn set_initial_arguments_from_native(&mut self, arguments: &[VjValue]) {
+        self.initial_arguments.clear();
+        self.initial_arguments.reserve(arguments.len());
+        self.initial_arguments
+            .extend(arguments.iter().copied().map(|mut value| {
+                if matches!(
+                    value.tag,
+                    crate::native_abi::VJ_VALUE_HEAP_HANDLE
+                        | crate::native_abi::VJ_VALUE_TASK_HANDLE
+                ) {
+                    value.auxiliary = 0;
+                }
+                value
+            }));
     }
 
     #[cfg(feature = "solution-native-baseline")]
@@ -673,9 +933,17 @@ impl NativeActivation {
     #[cfg(all(test, feature = "solution-native-baseline"))]
     pub(crate) fn set_test_continuation_slot(&mut self, index: usize, value: VjValue) {
         if self.slots.len() <= index {
-            self.slots.resize(index + 1, VjValue::null());
+            self.slots.resize(index + 1, 0);
+            let mut tags = self.slot_tags.to_vec();
+            tags.resize(index + 1, crate::native_abi::VJ_VALUE_INVALID);
+            self.slot_tags = tags.into();
+            self.slot_initialized.resize(index + 1, 0);
         }
-        self.slots[index] = value;
+        let mut tags = self.slot_tags.to_vec();
+        tags[index] = value.tag;
+        self.slot_tags = tags.into();
+        self.slots[index] = value.payload;
+        self.slot_initialized[index] = 1;
     }
 
     #[cfg(all(test, feature = "solution-native-baseline"))]
@@ -713,21 +981,28 @@ impl NativeActivation {
     /// validated `waiting_on` edge while this activation parks.
     #[cfg(feature = "solution-native-baseline")]
     pub(crate) fn is_root_safe(&self) -> bool {
-        self.slots
-            .iter()
-            .chain(self.initial_arguments.iter())
-            .chain([&self.resume_value, &self.result])
-            .all(|value| match value.tag {
-                VJ_VALUE_TASK_HANDLE => true,
-                VJ_VALUE_FUNCTION_ID => value.auxiliary == 0,
-                crate::native_abi::VJ_VALUE_INVALID
-                | VJ_VALUE_NULL
-                | VJ_VALUE_BOOL
-                | VJ_VALUE_INT
-                | VJ_VALUE_FLOAT64
-                | VJ_VALUE_HEAP_HANDLE => true,
-                _ => false,
-            })
+        self.slots.len() == self.slot_tags.len()
+            && self.slots.len() == self.slot_initialized.len()
+            && self
+                .slots
+                .iter()
+                .zip(self.slot_tags.iter())
+                .zip(&self.slot_initialized)
+                .filter(|(_, initialized)| **initialized != 0)
+                .map(|((&payload, &tag), _)| VjValue { tag, auxiliary: 0, payload })
+                .chain(self.initial_arguments.iter().copied())
+                .chain([self.resume_value, self.result])
+                .all(|value| match value.tag {
+                    VJ_VALUE_TASK_HANDLE => true,
+                    VJ_VALUE_FUNCTION_ID => value.auxiliary == 0,
+                    crate::native_abi::VJ_VALUE_INVALID
+                    | VJ_VALUE_NULL
+                    | VJ_VALUE_BOOL
+                    | VJ_VALUE_INT
+                    | VJ_VALUE_FLOAT64
+                    | VJ_VALUE_HEAP_HANDLE => true,
+                    _ => false,
+                })
             && (self.awaited_task.tag == crate::native_abi::VJ_VALUE_TASK_HANDLE
                 || matches!(
                     self.awaited_task.tag,
@@ -746,9 +1021,12 @@ impl NativeActivation {
     ) -> impl Iterator<Item = VjValue> + '_ {
         self.slots
             .iter()
-            .chain(self.initial_arguments.iter())
-            .chain([&self.resume_value, &self.result])
-            .copied()
+            .zip(self.slot_tags.iter())
+            .zip(&self.slot_initialized)
+            .filter(|(_, initialized)| **initialized != 0)
+            .map(|((&payload, &tag), _)| VjValue { tag, auxiliary: 0, payload })
+            .chain(self.initial_arguments.iter().copied())
+            .chain([self.resume_value, self.result])
             .filter_map(move |value| {
                 if value.tag == VJ_VALUE_HEAP_HANDLE && !value.is_nullable_heap_handle_sentinel() {
                     Some(value)
@@ -762,9 +1040,12 @@ impl NativeActivation {
     pub(crate) fn runtime_task_handles(&self) -> impl Iterator<Item = VjValue> + '_ {
         self.slots
             .iter()
-            .chain(self.initial_arguments.iter())
-            .chain([&self.resume_value, &self.result])
-            .copied()
+            .zip(self.slot_tags.iter())
+            .zip(&self.slot_initialized)
+            .filter(|(_, initialized)| **initialized != 0)
+            .map(|((&payload, &tag), _)| VjValue { tag, auxiliary: 0, payload })
+            .chain(self.initial_arguments.iter().copied())
+            .chain([self.resume_value, self.result])
             .filter(|value| value.tag == VJ_VALUE_TASK_HANDLE)
     }
 
@@ -779,6 +1060,11 @@ impl NativeActivation {
         } else {
             &self.initial_arguments
         };
+        if self.slots.len() != self.slot_tags.len()
+            || self.slots.len() != self.slot_initialized.len()
+        {
+            return None;
+        }
         let slot_count = u32::try_from(self.slots.len()).ok()?;
         let argument_count = u32::try_from(arguments.len()).ok()?;
         let mut frame = VjNativeFrame {
@@ -788,6 +1074,16 @@ impl NativeActivation {
                 std::ptr::null_mut()
             } else {
                 self.slots.as_mut_ptr()
+            },
+            slot_tags: if self.slot_tags.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                self.slot_tags.as_ptr()
+            },
+            initialized: if self.slot_initialized.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                self.slot_initialized.as_mut_ptr()
             },
             argument_count,
             reserved: 0,
@@ -826,6 +1122,8 @@ impl NativeActivation {
             frame.awaited_task = VjValue::null();
         }
         self.resume_state = frame.resume_state;
+        debug_assert_eq!(self.slot_tags.len(), self.slots.len());
+        debug_assert_eq!(self.slot_initialized.len(), self.slots.len());
         self.awaited_task = frame.awaited_task;
         self.resume_value = frame.resume_value;
         self.result = frame.result;
@@ -836,10 +1134,122 @@ impl NativeActivation {
     }
 }
 
+/// Reuses one cleared task frame for each checked continuation width. An
+/// activation remains exclusively owned by its task while resumable; the pool
+/// retains at most one frame for each layout observed by this execution.
+#[cfg(feature = "solution-native-baseline")]
+#[derive(Default)]
+pub(crate) struct NativeActivationPool {
+    free_by_slot_count: HashMap<usize, NativeActivation>,
+}
+
+#[cfg(feature = "solution-native-baseline")]
+impl NativeActivationPool {
+    pub(crate) fn take(
+        &mut self,
+        slot_count: usize,
+        argument_count: usize,
+        cancellation_resume_states: Arc<HashMap<u32, u32>>,
+        slot_tags: Arc<[u32]>,
+    ) -> NativeActivation {
+        let mut activation = self
+            .free_by_slot_count
+            .remove(&slot_count)
+            .unwrap_or_default();
+        activation.prepare_for_native_task(
+            slot_count,
+            argument_count,
+            cancellation_resume_states,
+            slot_tags,
+        );
+        activation
+    }
+
+    pub(crate) fn recycle(&mut self, mut activation: NativeActivation) {
+        let slot_count = activation.retain_for_reuse();
+        if let std::collections::hash_map::Entry::Vacant(entry) =
+            self.free_by_slot_count.entry(slot_count)
+        {
+            entry.insert(activation);
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct NativeSpillSlot {
     index: usize,
     tag: u32,
+}
+
+#[derive(Clone)]
+struct NativeInlineRecordSpill {
+    fields: Box<[NativeSpillSlot]>,
+}
+
+#[derive(Default)]
+pub(crate) struct NativeInlineScalarRecordSelection {
+    pub(crate) values: HashSet<CfgValueId>,
+    pub(crate) origins: HashMap<CfgValueId, CfgValueId>,
+    pub(crate) locals: HashMap<LocalSlotId, CfgValueId>,
+    pub(crate) parameter_roots: HashMap<LocalSlotId, CfgValueId>,
+}
+
+fn native_tagged_projection_parameter_supported(
+    program: &TypedCfgProgram<'_>,
+    function: &TypedCfgFunction,
+    type_id: crate::types::TypeId,
+    layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
+    function_targets: &HashMap<CfgValueId, Vec<DeclarationId>>,
+) -> bool {
+    layouts.is_flat_projection_frame_record(type_id)
+        && layouts.record(type_id).is_some_and(|layout| {
+            layout.fields.iter().all(|field| match field.shape {
+                crate::native_frame_layout::NativeFrameValueShape::Scalar => matches!(
+                    program.types().get(field.type_id),
+                    Ok(TypeKind::Builtin(
+                        BuiltinType::Int | BuiltinType::Float | BuiltinType::Bool
+                    ))
+                ),
+                crate::native_frame_layout::NativeFrameValueShape::Reference => true,
+                crate::native_frame_layout::NativeFrameValueShape::Tagged => {
+                    is_native_optional_string(program, field.type_id)
+                }
+                crate::native_frame_layout::NativeFrameValueShape::Record(_) => false,
+            })
+        })
+        && (function.asynchronous
+            || function.blocks.iter().flat_map(|block| &block.instructions).all(|instruction| {
+                let CfgInstructionKind::Call { callee, .. } = &instruction.kind else {
+                    return true;
+                };
+                let Some(targets) = function_targets.get(&callee.id) else {
+                    return false;
+                };
+                !targets.is_empty()
+                    && targets.iter().all(|target| {
+                        find_declaration(program, *target)
+                            .is_some_and(|target| !target.asynchronous)
+                    })
+            }))
+}
+
+fn native_projection_frame_record_supported(
+    program: &TypedCfgProgram<'_>,
+    layout: &crate::native_frame_layout::NativeRecordFrameLayout,
+) -> bool {
+    layout.fields.iter().all(|field| match field.shape {
+        crate::native_frame_layout::NativeFrameValueShape::Scalar => matches!(
+            program.types().get(field.type_id),
+            Ok(TypeKind::Builtin(
+                BuiltinType::Int | BuiltinType::Float | BuiltinType::Bool
+            ))
+        ),
+        crate::native_frame_layout::NativeFrameValueShape::Reference => true,
+        crate::native_frame_layout::NativeFrameValueShape::Tagged => {
+            is_native_optional_string(program, field.type_id)
+        }
+        crate::native_frame_layout::NativeFrameValueShape::Record(_) => false,
+    })
 }
 
 fn native_shared_cell_slots(
@@ -915,26 +1325,15 @@ fn is_native_continuation_spill_tag(tag: u32) -> bool {
 fn native_continuation_spill_tag(
     program: &TypedCfgProgram<'_>,
     ty: crate::types::TypeId,
-    callable_targets: Option<&[DeclarationId]>,
+    _callable_targets: Option<&[DeclarationId]>,
 ) -> Option<u32> {
     if !is_function_type(program, ty) {
         return native_value_tag(program, ty).filter(|tag| is_native_continuation_spill_tag(*tag));
     }
-    let targets = callable_targets.filter(|targets| !targets.is_empty())?;
-    let mut representation = None;
-    for declaration in targets {
-        let function = find_declaration(program, *declaration)?;
-        let candidate = if function.captures.is_empty() {
-            VJ_VALUE_FUNCTION_ID
-        } else {
-            VJ_VALUE_HEAP_HANDLE
-        };
-        if representation.is_some_and(|existing| existing != candidate) {
-            return None;
-        }
-        representation = Some(candidate);
-    }
-    representation
+    // Native callable registers use FUNCTION_ID for both named functions and
+    // owner-managed closure references. Preserve that tag across suspension;
+    // the closure marker lives in the payload and the GC root walker decodes it.
+    Some(VJ_VALUE_FUNCTION_ID)
 }
 
 #[cfg(feature = "solution-native-baseline")]
@@ -973,9 +1372,108 @@ fn local_callable_targets(
 #[derive(Default)]
 struct NativeContinuationLayout {
     slot_count: usize,
+    slot_tags: Vec<u32>,
     locals: HashMap<LocalSlotId, NativeSpillSlot>,
     shared_cells: HashMap<LocalSlotId, NativeSpillSlot>,
     values: HashMap<CfgValueId, NativeSpillSlot>,
+    inline_records: HashMap<CfgValueId, NativeInlineRecordSpill>,
+    inline_locals: HashMap<LocalSlotId, NativeInlineRecordSpill>,
+}
+
+struct NativeFunctionFramePlan {
+    inline_records: NativeInlineScalarRecordSelection,
+    continuation: NativeContinuationLayout,
+    call_continuations: Vec<CfgCallContinuationLiveness>,
+    rematerialized_parameters: HashSet<LocalSlotId>,
+}
+
+fn reserve_inline_record_spill(
+    module: ModuleId,
+    program: &TypedCfgProgram<'_>,
+    layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
+    record: &crate::native_frame_layout::NativeRecordFrameLayout,
+    continuation: &mut NativeContinuationLayout,
+) -> Result<NativeInlineRecordSpill, NativeCompileError> {
+    let fail = |message: &str| NativeCompileError::new(module, None, message.to_owned());
+    if record.word_kinds.is_empty()
+        || record.word_kinds.iter().any(|kind| {
+            !matches!(
+                kind,
+                crate::native_frame_layout::NativeFrameWordKind::Scalar
+                    | crate::native_frame_layout::NativeFrameWordKind::Reference
+            )
+        })
+    {
+        return Err(fail("inline record has an unsupported frame word"));
+    }
+    let word_types = layouts
+        .inline_word_types(record.type_id)
+        .ok_or_else(|| fail("inline record has no flattened checked word types"))?;
+    let mut fields = Vec::with_capacity(word_types.len());
+    for (offset, type_id) in word_types.iter().copied().enumerate() {
+        let tag = native_value_tag(program, type_id)
+            .ok_or_else(|| fail("inline scalar record word has no native ABI tag"))?;
+        let index = continuation
+            .slot_count
+            .checked_add(offset)
+            .ok_or_else(|| fail("native continuation slot count overflow"))?;
+        fields.push(NativeSpillSlot { index, tag });
+        if index != continuation.slot_tags.len() {
+            return Err(fail("inline record spill layout is not contiguous"));
+        }
+        continuation.slot_tags.push(tag);
+    }
+    if fields.len() != record.word_kinds.len() {
+        return Err(fail(
+            "inline scalar record word types differ from its frame layout",
+        ));
+    }
+    continuation.slot_count = continuation
+        .slot_count
+        .checked_add(record.word_kinds.len())
+        .ok_or_else(|| fail("native continuation slot count overflow"))?;
+    Ok(NativeInlineRecordSpill {
+        fields: fields.into_boxed_slice(),
+    })
+}
+
+fn native_cancellation_resume_state(
+    module: ModuleId,
+    block_count: usize,
+    suspension_block: CfgBlockId,
+) -> Result<u32, NativeCompileError> {
+    let state = block_count
+        .checked_add(suspension_block.0)
+        .and_then(|state| state.checked_add(1))
+        .and_then(|state| u32::try_from(state).ok())
+        .ok_or_else(|| {
+            NativeCompileError::new(
+                module,
+                None,
+                "native cancellation state identity overflow".to_owned(),
+            )
+        })?;
+    Ok(state)
+}
+
+fn native_call_resume_state(
+    module: ModuleId,
+    block_count: usize,
+    call_index: usize,
+) -> Result<u32, NativeCompileError> {
+    let state = block_count
+        .checked_mul(2)
+        .and_then(|state| state.checked_add(call_index))
+        .and_then(|state| state.checked_add(1))
+        .and_then(|state| u32::try_from(state).ok())
+        .ok_or_else(|| {
+            NativeCompileError::new(
+                module,
+                None,
+                "native async-call continuation state identity overflow".to_owned(),
+            )
+        })?;
+    Ok(state)
 }
 
 struct NativeRootLayout {
@@ -990,11 +1488,23 @@ impl NativeCompiledFunction {
         program: &TypedCfgProgram<'_>,
         function: &TypedCfgFunction,
     ) -> Result<Self, NativeCompileError> {
+        let frame_layouts = crate::native_frame_layout::NativeFrameLayoutRegistry::from_program(
+            program,
+        )
+        .map_err(|error| {
+            NativeCompileError::new(
+                function.module,
+                None,
+                format!("native checked frame layout failed: {error:?}"),
+            )
+        })?;
         Self::compile_with_aggregate_inputs(
             program,
             function,
             &NativeAggregateInputs::default(),
+            &frame_layouts,
             None,
+            &[],
         )
     }
 
@@ -1002,7 +1512,9 @@ impl NativeCompiledFunction {
         program: &TypedCfgProgram<'_>,
         function: &TypedCfgFunction,
         root_aggregate_inputs: &NativeAggregateInputs,
+        frame_layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
         shared_program_liveness: Option<&[CfgFunctionLiveness]>,
+        compiled_code: &[NativeCompiledCode],
     ) -> Result<Self, NativeCompileError> {
         #[cfg(feature = "solution-native-baseline")]
         let _struct_support_scope = NativeStructSupportScope::new();
@@ -1044,7 +1556,7 @@ impl NativeCompiledFunction {
                 .flat_map(|block| &block.instructions)
             {
                 if let CfgInstructionKind::MakeStruct { fields, .. } = &instruction.kind
-                    && fields.iter().any(|(_, value)| {
+                    && fields.iter().any(|(_, _, value)| {
                         is_function_type(program, value.ty)
                             && !function_targets
                                 .and_then(|targets| targets.get(&value.id))
@@ -1081,7 +1593,15 @@ impl NativeCompiledFunction {
             }
         }
         #[cfg(feature = "solution-native-baseline")]
-        let async_dependencies = collect_async_dependencies(program, &reachable, callable_facts);
+        let native_activation_declarations =
+            collect_native_activation_declarations(program, &reachable, callable_facts);
+        #[cfg(feature = "solution-native-baseline")]
+        let async_dependencies = collect_async_dependencies(
+            program,
+            &reachable,
+            callable_facts,
+            &native_activation_declarations,
+        );
         #[cfg(feature = "solution-native-baseline")]
         let callable_inputs = Arc::new(
             callable_analysis
@@ -1131,6 +1651,7 @@ impl NativeCompiledFunction {
                 })
                 .collect::<HashMap<_, _>>(),
         );
+        #[cfg(feature = "solution-native-baseline")]
         let async_dependency_aggregate_targets = async_dependencies
             .iter()
             .map(|declaration| {
@@ -1142,6 +1663,68 @@ impl NativeCompiledFunction {
                 )
             })
             .collect();
+        let mut dynamic_call_targets = HashSet::new();
+        for reachable_function in &reachable {
+            let Some(declaration) = native_function_identity(reachable_function) else {
+                continue;
+            };
+            let Some(function_targets) = callable_facts.get(&declaration) else {
+                continue;
+            };
+            for instruction in reachable_function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.instructions)
+            {
+                let CfgInstructionKind::Call { callee, .. } = &instruction.kind else {
+                    continue;
+                };
+                if let Some(targets) = function_targets.get(&callee.id)
+                    && targets.len() > 1
+                {
+                    dynamic_call_targets.extend(targets.iter().copied());
+                }
+            }
+        }
+        let native_frame_parameter_indices = native_frame_parameter_indices(
+            program,
+            &reachable,
+            entry_declaration,
+            &dynamic_call_targets,
+            frame_layouts,
+            callable_facts,
+        );
+        let native_frame_return_declarations = native_frame_return_declarations(
+            program,
+            &reachable,
+            entry_declaration,
+            &dynamic_call_targets,
+            frame_layouts,
+            callable_facts,
+            &native_frame_parameter_indices,
+        );
+        #[cfg(feature = "solution-native-baseline")]
+        let reusable_declarations = reachable
+            .iter()
+            .filter_map(|reachable_function| {
+                let declaration = native_function_identity(reachable_function)?;
+                if native_frame_parameter_indices.contains_key(&declaration) {
+                    return None;
+                }
+                reusable_native_code(
+                    reachable_function,
+                    declaration,
+                    callable_facts,
+                    &callable_inputs,
+                    &native_frame_parameter_indices,
+                    &native_frame_return_declarations,
+                    compiled_code,
+                )
+                .map(|_| declaration)
+            })
+            .collect::<HashSet<_>>();
+        #[cfg(not(feature = "solution-native-baseline"))]
+        let reusable_declarations = HashSet::new();
         #[cfg(feature = "solution-native-baseline")]
         let computed_program_liveness;
         #[cfg(feature = "solution-native-baseline")]
@@ -1174,8 +1757,8 @@ impl NativeCompiledFunction {
         #[cfg(feature = "solution-native-baseline")]
         let mut terminator_safepoints_by_declaration =
             HashMap::<DeclarationId, Vec<CfgSafepointLiveness>>::new();
-        let mut continuation_layouts_by_declaration =
-            HashMap::<DeclarationId, NativeContinuationLayout>::new();
+        let mut frame_plans_by_declaration =
+            HashMap::<DeclarationId, NativeFunctionFramePlan>::new();
         for reachable_function in &reachable {
             let declaration = native_function_identity(reachable_function).ok_or_else(|| {
                 NativeCompileError::new(
@@ -1200,6 +1783,93 @@ impl NativeCompiledFunction {
                 .as_ref()
                 .map(|function| function.suspensions.clone())
                 .unwrap_or_default();
+            let empty_function_targets = HashMap::new();
+            let function_targets = callable_facts
+                .get(&declaration)
+                .unwrap_or(&empty_function_targets);
+            let mut call_continuations = liveness
+                .as_ref()
+                .map(|function| function.call_continuations.clone())
+                .unwrap_or_default();
+            call_continuations.retain(|continuation| {
+                let Some(block) = reachable_function
+                    .blocks
+                    .iter()
+                    .find(|block| block.id == continuation.block)
+                else {
+                    return false;
+                };
+                let Some(CfgInstruction {
+                    kind: CfgInstructionKind::Call { callee, .. },
+                    ..
+                }) = block.instructions.get(continuation.instruction_index)
+                else {
+                    return false;
+                };
+                native_function_identity(reachable_function).is_some_and(|declaration| {
+                    native_activation_declarations.contains(&declaration)
+                }) && function_targets.get(&callee.id).is_some_and(|targets| {
+                    targets
+                        .iter()
+                        .any(|target| native_activation_declarations.contains(target))
+                })
+            });
+            let frame_call_argument_uses = native_frame_call_argument_uses(
+                program,
+                reachable_function,
+                function_targets,
+                &native_frame_parameter_indices,
+            );
+            let frame_return_values = if native_frame_return_declarations.contains(&declaration) {
+                reachable_function
+                    .blocks
+                    .iter()
+                    .filter_map(|block| match &block.terminator {
+                        CfgTerminator::Return(Some(value)) => Some(value.id),
+                        _ => None,
+                    })
+                    .collect::<HashSet<_>>()
+            } else {
+                HashSet::new()
+            };
+            // Freeze this selector once so continuation spills and Cranelift
+            // lowering use the same checked ABI facts for every inline record.
+            let inline_records = inline_scalar_record_values_with_abi(
+                program,
+                reachable_function,
+                &frame_layouts,
+                &suspensions,
+                &frame_call_argument_uses,
+                function_targets,
+                &frame_return_values,
+                &native_frame_return_declarations,
+                &call_continuations,
+            );
+            let rematerialized_parameters = if reachable_function.asynchronous {
+                inline_records
+                    .parameter_roots
+                    .iter()
+                    .filter_map(|(slot, root)| {
+                        let ty = reachable_function
+                            .locals
+                            .iter()
+                            .find(|local| local.slot == *slot)
+                            .map(|local| local.ty)?;
+                        frame_layouts
+                            .record(ty)
+                            .is_some_and(|layout| {
+                                layout.fields.iter().any(|field| {
+                                    field.shape
+                                        == crate::native_frame_layout::NativeFrameValueShape::Tagged
+                                })
+                            })
+                            .then_some((*slot, *root))
+                    })
+                    .map(|(slot, _)| slot)
+                    .collect::<HashSet<_>>()
+            } else {
+                HashSet::new()
+            };
             #[cfg(feature = "solution-native-baseline")]
             safepoints_by_declaration.insert(
                 declaration,
@@ -1219,11 +1889,69 @@ impl NativeCompiledFunction {
             let mut layout = NativeContinuationLayout::default();
             let shared_cell_slots = native_shared_cell_slots(reachable_function)?;
             if let Some(liveness) = &liveness {
-                let function_values = callable_facts.get(&declaration);
                 let enum_constructors = native_enum_constructor_values(program, reachable_function);
-                for local in &liveness.local_slots {
-                    let local_targets =
-                        local_callable_targets(reachable_function, local.slot, function_values);
+                let mut continuation_locals = liveness.local_slots.clone();
+                let mut continuation_values = liveness.value_slots.clone();
+                for continuation in &call_continuations {
+                    for local in &continuation.live_slots {
+                        if !continuation_locals
+                            .iter()
+                            .any(|candidate| candidate.slot == local.slot)
+                        {
+                            continuation_locals.push(*local);
+                        }
+                    }
+                    for value in &continuation.live_values {
+                        if !continuation_values
+                            .iter()
+                            .any(|candidate| candidate.value.id == value.id)
+                        {
+                            continuation_values
+                                .push(crate::cfg_liveness::CfgValueSlot { value: *value });
+                        }
+                    }
+                }
+                continuation_locals.sort_by_key(|local| local.slot);
+                continuation_values.sort_by_key(|value| value.value.id);
+                for local in &continuation_locals {
+                    if rematerialized_parameters.contains(&local.slot) {
+                        continue;
+                    }
+                    if inline_records.locals.contains_key(&local.slot) {
+                        if suspensions
+                            .iter()
+                            .any(|suspension| suspension.live_slots.contains(&local.slot))
+                            || call_continuations.iter().any(|continuation| {
+                                continuation
+                                    .live_slots
+                                    .iter()
+                                    .any(|live| live.slot == local.slot)
+                            })
+                        {
+                            let record = frame_layouts.record(local.ty).ok_or_else(|| {
+                                NativeCompileError::new(
+                                    reachable_function.module,
+                                    None,
+                                    "suspended inline record local has no checked frame layout"
+                                        .to_owned(),
+                                )
+                            })?;
+                            let spill = reserve_inline_record_spill(
+                                reachable_function.module,
+                                program,
+                                &frame_layouts,
+                                record,
+                                &mut layout,
+                            )?;
+                            layout.inline_locals.insert(local.slot, spill);
+                        }
+                        continue;
+                    }
+                    let local_targets = local_callable_targets(
+                        reachable_function,
+                        local.slot,
+                        Some(function_targets),
+                    );
                     let Some(tag) =
                         native_continuation_spill_tag(program, local.ty, local_targets.as_deref())
                     else {
@@ -1244,6 +1972,7 @@ impl NativeCompiledFunction {
                         },
                     );
                     layout.slot_count += 1;
+                    layout.slot_tags.push(tag);
                     if shared_cell_slots.contains(&local.slot.0) {
                         layout.shared_cells.insert(
                             local.slot,
@@ -1253,18 +1982,49 @@ impl NativeCompiledFunction {
                             },
                         );
                         layout.slot_count += 1;
+                        layout.slot_tags.push(VJ_VALUE_HEAP_HANDLE);
                     }
                 }
-                for value in &liveness.value_slots {
+                for value in &continuation_values {
                     if enum_constructors.contains_key(&value.value.id) {
+                        continue;
+                    }
+                    if inline_records.values.contains(&value.value.id) {
+                        let is_suspended = suspensions.iter().any(|suspension| {
+                            suspension
+                                .live_values
+                                .iter()
+                                .any(|live| live.id == value.value.id)
+                        }) || call_continuations.iter().any(|continuation| {
+                            continuation
+                                .live_values
+                                .iter()
+                                .any(|live| live.id == value.value.id)
+                        });
+                        if is_suspended {
+                            let record = frame_layouts.record(value.value.ty).ok_or_else(|| {
+                                NativeCompileError::new(
+                                    reachable_function.module,
+                                    None,
+                                    "suspended inline record has no checked frame layout"
+                                        .to_owned(),
+                                )
+                            })?;
+                            let spill = reserve_inline_record_spill(
+                                reachable_function.module,
+                                program,
+                                &frame_layouts,
+                                record,
+                                &mut layout,
+                            )?;
+                            layout.inline_records.insert(value.value.id, spill);
+                        }
                         continue;
                     }
                     let Some(tag) = native_continuation_spill_tag(
                         program,
                         value.value.ty,
-                        function_values
-                            .and_then(|values| values.get(&value.value.id))
-                            .map(Vec::as_slice),
+                        function_targets.get(&value.value.id).map(Vec::as_slice),
                     ) else {
                         let producer = reachable_function
                             .blocks
@@ -1287,7 +2047,7 @@ impl NativeCompiledFunction {
                                 "native continuation CFG value {:?} in {:?} from `{source_expression}` has no supported spill representation (callable targets: {:?}): {:?}",
                                 value.value.id,
                                 declaration,
-                                function_values.and_then(|values| values.get(&value.value.id)),
+                                function_targets.get(&value.value.id),
                                 program.types().get(value.value.ty),
                             ),
                         ));
@@ -1300,6 +2060,7 @@ impl NativeCompiledFunction {
                         },
                     );
                     layout.slot_count += 1;
+                    layout.slot_tags.push(tag);
                 }
             }
             for suspension in &suspensions {
@@ -1314,12 +2075,27 @@ impl NativeCompiledFunction {
                     ));
                 }
             }
+            if layout.slot_tags.len() != layout.slot_count {
+                return Err(NativeCompileError::new(
+                    reachable_function.module,
+                    None,
+                    "native continuation payload and checked tag layouts differ".to_owned(),
+                ));
+            }
             suspensions_by_declaration.insert(declaration, suspensions);
-            continuation_layouts_by_declaration.insert(declaration, layout);
+            frame_plans_by_declaration.insert(
+                declaration,
+                NativeFunctionFramePlan {
+                    inline_records,
+                    continuation: layout,
+                    call_continuations,
+                    rematerialized_parameters,
+                },
+            );
         }
         let mut settings_builder = cranelift_codegen::settings::builder();
         settings_builder
-            .set("opt_level", "none")
+        .set("opt_level", "speed")
             .map_err(|error| NativeCompileError::new(function.module, None, error.to_string()))?;
         let flags = cranelift_codegen::settings::Flags::new(settings_builder);
         let isa_builder = cranelift_native::builder()
@@ -1399,6 +2175,8 @@ impl NativeCompiledFunction {
         #[cfg(feature = "solution-native-baseline")]
         jit_builder.symbol("vj_native_struct_field", native_struct_field as *const u8);
         #[cfg(feature = "solution-native-baseline")]
+        jit_builder.symbol("vj_native_struct_fields", native_struct_fields as *const u8);
+        #[cfg(feature = "solution-native-baseline")]
         jit_builder.symbol("vj_native_struct_set", native_struct_set as *const u8);
         #[cfg(feature = "solution-native-baseline")]
         jit_builder.symbol(
@@ -1428,12 +2206,12 @@ impl NativeCompiledFunction {
             native_closure_create as *const u8,
         );
         jit_builder.symbol(
-            "vj_native_closure_capture",
-            native_closure_capture as *const u8,
+            "vj_native_closure_captures",
+            native_closure_captures as *const u8,
         );
         jit_builder.symbol(
-            "vj_native_closure_matches",
-            native_closure_matches as *const u8,
+            "vj_native_closure_target",
+            native_closure_target as *const u8,
         );
         #[cfg(feature = "solution-native-baseline")]
         jit_builder.symbol("vj_native_cell_create", native_cell_create as *const u8);
@@ -1450,7 +2228,32 @@ impl NativeCompiledFunction {
         jit_builder.symbol("vj_native_suspend", native_suspend as *const u8);
         jit_builder.symbol("vj_native_resume_value", native_resume_value as *const u8);
         jit_builder.symbol("vj_native_create_task", native_create_task as *const u8);
+        #[cfg(feature = "solution-native-baseline")]
+        for (index, reachable_function) in reachable.iter().enumerate() {
+            let Some(declaration) = native_function_identity(reachable_function) else {
+                continue;
+            };
+            if let Some(reused) = reusable_native_code(
+                reachable_function,
+                declaration,
+                callable_facts,
+                &callable_inputs,
+                &native_frame_parameter_indices,
+                &native_frame_return_declarations,
+                compiled_code,
+            ) {
+                jit_builder.symbol(
+                    format!("vj_native_function_{index}"),
+                    reused.address as *const u8,
+                );
+            }
+        }
         let mut module = JITModule::new(jit_builder);
+        #[cfg(all(
+            feature = "solution-native-baseline",
+            feature = "execution-diagnostics"
+        ))]
+        let mut diagnostic_jit_functions = Vec::new();
         let frontend_config = module.isa().frontend_config();
         let pointer_type = module.isa().pointer_type();
         let mut host_call_signature = module.make_signature();
@@ -1789,9 +2592,6 @@ impl NativeCompiledFunction {
             .push(AbiParam::new(types::I32));
         struct_field_signature
             .params
-            .push(AbiParam::new(pointer_type));
-        struct_field_signature
-            .params
             .push(AbiParam::new(types::I32));
         struct_field_signature
             .returns
@@ -1803,6 +2603,32 @@ impl NativeCompiledFunction {
                 &struct_field_signature,
             )
             .map_err(|error| NativeCompileError::new(function.module, None, error.to_string()))?;
+        let mut struct_fields_signature = module.make_signature();
+        struct_fields_signature
+            .params
+            .push(AbiParam::new(pointer_type));
+        struct_fields_signature
+            .params
+            .push(AbiParam::new(types::I64));
+        struct_fields_signature
+            .params
+            .push(AbiParam::new(pointer_type));
+        struct_fields_signature
+            .params
+            .push(AbiParam::new(types::I64));
+        struct_fields_signature
+            .params
+            .push(AbiParam::new(pointer_type));
+        struct_fields_signature
+            .returns
+            .push(AbiParam::new(types::I32));
+        let struct_fields_id = module
+            .declare_function(
+                "vj_native_struct_fields",
+                Linkage::Import,
+                &struct_fields_signature,
+            )
+            .map_err(|error| NativeCompileError::new(function.module, None, error.to_string()))?;
         let mut struct_set_signature = module.make_signature();
         struct_set_signature
             .params
@@ -1811,9 +2637,6 @@ impl NativeCompiledFunction {
         for _ in 0..4 {
             struct_set_signature.params.push(AbiParam::new(types::I32));
         }
-        struct_set_signature
-            .params
-            .push(AbiParam::new(pointer_type));
         struct_set_signature.params.push(AbiParam::new(types::I32));
         struct_set_signature.params.push(AbiParam::new(types::I32));
         struct_set_signature.params.push(AbiParam::new(types::I64));
@@ -2003,48 +2826,49 @@ impl NativeCompiledFunction {
                 &closure_create_signature,
             )
             .map_err(|error| NativeCompileError::new(function.module, None, error.to_string()))?;
-        let mut closure_capture_signature = module.make_signature();
-        closure_capture_signature
+        let mut closure_captures_signature = module.make_signature();
+        closure_captures_signature
             .params
             .push(AbiParam::new(pointer_type));
-        closure_capture_signature
-            .params
-            .push(AbiParam::new(types::I64));
-        for _ in 0..5 {
-            closure_capture_signature
-                .params
-                .push(AbiParam::new(types::I32));
-        }
-        closure_capture_signature
-            .returns
-            .push(AbiParam::new(types::I64));
-        let closure_capture_id = module
-            .declare_function(
-                "vj_native_closure_capture",
-                Linkage::Import,
-                &closure_capture_signature,
-            )
-            .map_err(|error| NativeCompileError::new(function.module, None, error.to_string()))?;
-        let mut closure_matches_signature = module.make_signature();
-        closure_matches_signature
-            .params
-            .push(AbiParam::new(pointer_type));
-        closure_matches_signature
+        closure_captures_signature
             .params
             .push(AbiParam::new(types::I64));
         for _ in 0..3 {
-            closure_matches_signature
+            closure_captures_signature
                 .params
                 .push(AbiParam::new(types::I32));
         }
-        closure_matches_signature
+        closure_captures_signature
+            .params
+            .push(AbiParam::new(pointer_type));
+        closure_captures_signature
+            .params
+            .push(AbiParam::new(types::I32));
+        closure_captures_signature
             .returns
             .push(AbiParam::new(types::I32));
-        let closure_matches_id = module
+        let closure_captures_id = module
             .declare_function(
-                "vj_native_closure_matches",
+                "vj_native_closure_captures",
                 Linkage::Import,
-                &closure_matches_signature,
+                &closure_captures_signature,
+            )
+            .map_err(|error| NativeCompileError::new(function.module, None, error.to_string()))?;
+        let mut closure_target_signature = module.make_signature();
+        closure_target_signature
+            .params
+            .push(AbiParam::new(pointer_type));
+        closure_target_signature
+            .params
+            .push(AbiParam::new(types::I64));
+        closure_target_signature
+            .returns
+            .push(AbiParam::new(types::I64));
+        let closure_target_id = module
+            .declare_function(
+                "vj_native_closure_target",
+                Linkage::Import,
+                &closure_target_signature,
             )
             .map_err(|error| NativeCompileError::new(function.module, None, error.to_string()))?;
         let mut cell_create_signature = module.make_signature();
@@ -2224,12 +3048,33 @@ impl NativeCompiledFunction {
             signature
                 .params
                 .push(AbiParam::new(module.isa().pointer_type()));
-            signature.params.resize(
-                1 + reachable_function.parameters.len() + reachable_function.captures.len(),
-                AbiParam::new(types::I64),
-            );
+            if native_frame_return_declarations.contains(&declaration) {
+                signature
+                    .params
+                    .push(AbiParam::new(module.isa().pointer_type()));
+            }
+            for (parameter_index, _) in reachable_function.parameters.iter().enumerate() {
+                signature.params.push(AbiParam::new(
+                    if native_frame_parameter_indices
+                        .get(&declaration)
+                        .is_some_and(|indices| indices.contains(&parameter_index))
+                    {
+                        module.isa().pointer_type()
+                    } else {
+                        types::I64
+                    },
+                ));
+            }
+            let parameter_count = signature.params.len() + reachable_function.captures.len();
+            signature
+                .params
+                .resize(parameter_count, AbiParam::new(types::I64));
             signature.returns.push(AbiParam::new(types::I64));
-            let linkage = Linkage::Local;
+            let linkage = if reusable_declarations.contains(&declaration) {
+                Linkage::Import
+            } else {
+                Linkage::Local
+            };
             let name = format!("vj_native_function_{index}");
             let function_id = module
                 .declare_function(&name, linkage, &signature)
@@ -2242,10 +3087,16 @@ impl NativeCompiledFunction {
         for reachable_function in &reachable {
             let declaration = native_function_identity(reachable_function)
                 .expect("reachable native callable has a synthetic or named identity");
+            if reusable_declarations.contains(&declaration) {
+                continue;
+            }
             let suspensions = suspensions_by_declaration
                 .get(&declaration)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
+            let call_continuations = frame_plans_by_declaration[&declaration]
+                .call_continuations
+                .as_slice();
             #[cfg(feature = "solution-native-baseline")]
             let safepoints = safepoints_by_declaration
                 .get(&declaration)
@@ -2268,18 +3119,45 @@ impl NativeCompiledFunction {
                 .signature
                 .params
                 .push(AbiParam::new(module.isa().pointer_type()));
-            context.func.signature.params.resize(
-                1 + reachable_function.parameters.len() + reachable_function.captures.len(),
-                AbiParam::new(types::I64),
-            );
+            if native_frame_return_declarations.contains(&declaration) {
+                context
+                    .func
+                    .signature
+                    .params
+                    .push(AbiParam::new(module.isa().pointer_type()));
+            }
+            for (parameter_index, _) in reachable_function.parameters.iter().enumerate() {
+                context.func.signature.params.push(AbiParam::new(
+                    if native_frame_parameter_indices
+                        .get(&declaration)
+                        .is_some_and(|indices| indices.contains(&parameter_index))
+                    {
+                        module.isa().pointer_type()
+                    } else {
+                        types::I64
+                    },
+                ));
+            }
+            let parameter_count =
+                context.func.signature.params.len() + reachable_function.captures.len();
+            context
+                .func
+                .signature
+                .params
+                .resize(parameter_count, AbiParam::new(types::I64));
             context
                 .func
                 .signature
                 .returns
                 .push(AbiParam::new(types::I64));
             let mut builder_context = FunctionBuilderContext::new();
+            let native_frame_params = native_frame_parameter_indices
+                .get(&declaration)
+                .cloned()
+                .unwrap_or_default();
             lower_function(
                 program,
+                frame_layouts,
                 reachable_function,
                 &mut context.func,
                 &mut builder_context,
@@ -2303,6 +3181,7 @@ impl NativeCompiledFunction {
                 value_array_index_id,
                 struct_literal_id,
                 struct_field_id,
+                struct_fields_id,
                 struct_set_id,
                 enum_construct_id,
                 enum_tag_id,
@@ -2312,8 +3191,8 @@ impl NativeCompiledFunction {
                 array_append_id,
                 array_set_id,
                 closure_create_id,
-                closure_capture_id,
-                closure_matches_id,
+                closure_captures_id,
+                closure_target_id,
                 cell_create_id,
                 cell_load_id,
                 cell_store_id,
@@ -2325,519 +3204,814 @@ impl NativeCompiledFunction {
                 resume_value_id,
                 create_task_id,
                 suspensions,
+                call_continuations,
                 safepoints,
                 terminator_safepoints,
-                continuation_layouts_by_declaration
+                frame_plans_by_declaration
                     .get(&declaration)
-                    .expect("reachable declaration has continuation layout"),
+                    .expect("reachable declaration has a checked frame plan"),
                 callable_facts
                     .get(&declaration)
                     .expect("compiled declaration has callable analysis"),
+                &native_frame_params,
+                &native_frame_parameter_indices,
+                &native_frame_return_declarations,
+                &native_activation_declarations,
             )?;
             module
                 .define_function(function_id, &mut context)
                 .map_err(|error| {
-                    NativeCompileError::new(reachable_function.module, None, error.to_string())
+                    NativeCompileError::new(
+                        reachable_function.module,
+                        None,
+                        format!("native function {function_id:?} failed verification: {error:?}"),
+                    )
                 })?;
+            #[cfg(all(
+                feature = "solution-native-baseline",
+                feature = "execution-diagnostics"
+            ))]
+            let (code_size, arm64_call_relocations) = context
+                .compiled_code()
+                .map(|compiled| {
+                    (
+                        compiled.code_buffer().len(),
+                        compiled
+                            .buffer
+                            .relocs()
+                            .iter()
+                            .filter(|relocation| relocation.kind == Reloc::Arm64Call)
+                            .count(),
+                    )
+                })
+                .unwrap_or((0, 0));
+            #[cfg(all(
+                feature = "solution-native-baseline",
+                feature = "execution-diagnostics"
+            ))]
+            diagnostic_jit_functions.push((
+                declaration,
+                function_id,
+                code_size,
+                arm64_call_relocations,
+            ));
             module.clear_context(&mut context);
         }
 
         let entry_declaration =
             native_function_identity(function).expect("native entry has a stable identity");
-        let entry_id = function_ids[&entry_declaration];
-        let entry_suspensions = suspensions_by_declaration
-            .get(&entry_declaration)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        let mut entry_signature = module.make_signature();
-        entry_signature
-            .params
-            .push(AbiParam::new(module.isa().pointer_type()));
-        entry_signature
-            .params
-            .push(AbiParam::new(module.isa().pointer_type()));
-        entry_signature.returns.push(AbiParam::new(types::I32));
-        let entry_wrapper_id = module
-            .declare_function("vj_native_entry_abi_v2", Linkage::Export, &entry_signature)
-            .map_err(|error| NativeCompileError::new(function.module, None, error.to_string()))?;
-        let mut wrapper_context = module.make_context();
-        wrapper_context.func.signature = entry_signature;
-        let mut wrapper_builder_context = FunctionBuilderContext::new();
-        let mut wrapper =
-            FunctionBuilder::new(&mut wrapper_context.func, &mut wrapper_builder_context);
-        let wrapper_block = wrapper.create_block();
-        wrapper.append_block_params_for_function_params(wrapper_block);
-        wrapper.switch_to_block(wrapper_block);
-        let runtime_context = wrapper.block_params(wrapper_block)[0];
-        let frame_pointer = wrapper.block_params(wrapper_block)[1];
-        let failed_status = wrapper
-            .ins()
-            .iconst(types::I32, i64::from(VjStatus::FAILED.0));
-        let success_status = wrapper.ins().iconst(types::I32, i64::from(VjStatus::OK.0));
-        let pending_status = wrapper
-            .ins()
-            .iconst(types::I32, i64::from(VjStatus::PENDING.0));
-        let failed_block = wrapper.create_block();
-        let frame_state_offset = i32::try_from(std::mem::offset_of!(VjNativeFrame, resume_state))
-            .map_err(|_| {
-            NativeCompileError::new(
-                function.module,
-                None,
-                "native frame state offset exceeds Cranelift range".to_owned(),
-            )
-        })?;
-        let frame_state = wrapper.ins().load(
-            types::I32,
-            MemFlagsData::trusted(),
-            frame_pointer,
-            frame_state_offset,
+        let mut wrapper_declarations = vec![entry_declaration];
+        #[cfg(feature = "solution-native-baseline")]
+        wrapper_declarations.reserve(async_dependencies.len());
+        #[cfg(feature = "solution-native-baseline")]
+        wrapper_declarations.extend(
+            async_dependencies
+                .iter()
+                .copied()
+                .filter(|declaration| function_ids.contains_key(declaration)),
         );
-        let frame_valid_block = wrapper.create_block();
-        if entry_suspensions.is_empty() {
-            let is_initial_entry = wrapper.ins().icmp_imm_s(IntCC::Equal, frame_state, 0);
-            wrapper
-                .ins()
-                .brif(is_initial_entry, frame_valid_block, &[], failed_block, &[]);
-        } else {
-            wrapper.ins().jump(frame_valid_block, &[]);
-        }
-        wrapper.switch_to_block(frame_valid_block);
-
-        let slot_count_offset = i32::try_from(std::mem::offset_of!(VjNativeFrame, slot_count))
-            .map_err(|_| {
-                NativeCompileError::new(
-                    function.module,
-                    None,
-                    "native frame slot-count offset exceeds Cranelift range".to_owned(),
-                )
-            })?;
-        let slot_count = wrapper.ins().load(
-            types::I32,
-            MemFlagsData::trusted(),
-            frame_pointer,
-            slot_count_offset,
-        );
-        let values_offset =
-            i32::try_from(std::mem::offset_of!(VjNativeFrame, values)).map_err(|_| {
-                NativeCompileError::new(
-                    function.module,
-                    None,
-                    "native frame values offset exceeds Cranelift range".to_owned(),
-                )
-            })?;
-        let values_pointer = wrapper.ins().load(
-            pointer_type,
-            MemFlagsData::trusted(),
-            frame_pointer,
-            values_offset,
-        );
-        let no_value_slots = wrapper.ins().icmp_imm_s(IntCC::Equal, slot_count, 0);
-        let has_value_slots = wrapper.ins().icmp_imm_s(IntCC::NotEqual, values_pointer, 0);
-        let expected_slot_count =
-            i32::try_from(continuation_layouts_by_declaration[&entry_declaration].slot_count)
-                .map_err(|_| {
-                    NativeCompileError::new(
-                        function.module,
-                        None,
-                        "native continuation slot count exceeds Cranelift range".to_owned(),
-                    )
-                })?;
-        let slot_count_matches =
-            wrapper
-                .ins()
-                .icmp_imm_s(IntCC::Equal, slot_count, i64::from(expected_slot_count));
-        let storage_valid = wrapper.ins().bor(no_value_slots, has_value_slots);
-        let slots_valid = wrapper.ins().band(storage_valid, slot_count_matches);
-        let slots_valid_block = wrapper.create_block();
-        wrapper
-            .ins()
-            .brif(slots_valid, slots_valid_block, &[], failed_block, &[]);
-        wrapper.switch_to_block(slots_valid_block);
-
-        let argument_count_offset =
-            i32::try_from(std::mem::offset_of!(VjNativeFrame, argument_count)).map_err(|_| {
-                NativeCompileError::new(
-                    function.module,
-                    None,
-                    "native frame argument-count offset exceeds Cranelift range".to_owned(),
-                )
-            })?;
-        let argument_count = wrapper.ins().load(
-            types::I32,
-            MemFlagsData::trusted(),
-            frame_pointer,
-            argument_count_offset,
-        );
-        let expected_argument_count =
-            i32::try_from(function.parameters.len() + function.captures.len()).map_err(|_| {
-                NativeCompileError::new(
-                    function.module,
-                    None,
-                    "native argument count exceeds Cranelift range".to_owned(),
-                )
-            })?;
-        let argument_count_matches = wrapper.ins().icmp_imm_s(
-            IntCC::Equal,
-            argument_count,
-            i64::from(expected_argument_count),
-        );
-        let argument_count_valid_block = wrapper.create_block();
-        wrapper.ins().brif(
-            argument_count_matches,
-            argument_count_valid_block,
-            &[],
-            failed_block,
-            &[],
-        );
-        wrapper.switch_to_block(argument_count_valid_block);
-
-        let arguments_offset = i32::try_from(std::mem::offset_of!(VjNativeFrame, arguments))
-            .map_err(|_| {
-                NativeCompileError::new(
-                    function.module,
-                    None,
-                    "native frame arguments offset exceeds Cranelift range".to_owned(),
-                )
-            })?;
-        let arguments_pointer = wrapper.ins().load(
-            pointer_type,
-            MemFlagsData::trusted(),
-            frame_pointer,
-            arguments_offset,
-        );
-        if !function.parameters.is_empty() {
-            let arguments_pointer_valid =
-                wrapper
-                    .ins()
-                    .icmp_imm_s(IntCC::NotEqual, arguments_pointer, 0);
-            let arguments_valid_block = wrapper.create_block();
-            wrapper.ins().brif(
-                arguments_pointer_valid,
-                arguments_valid_block,
-                &[],
-                failed_block,
-                &[],
+        wrapper_declarations.sort_unstable_by_key(|declaration| {
+            (declaration.module.index(), declaration.item_index)
+        });
+        wrapper_declarations.dedup();
+        let mut entry_wrapper_ids = HashMap::with_capacity(wrapper_declarations.len());
+        for wrapper_declaration in wrapper_declarations {
+            let wrapper_function =
+                functions
+                    .get(&wrapper_declaration)
+                    .copied()
+                    .ok_or_else(|| {
+                        NativeCompileError::new(
+                            wrapper_declaration.module,
+                            None,
+                            "native activation has no checked function body".to_owned(),
+                        )
+                    })?;
+            let entry_id = function_ids[&wrapper_declaration];
+            let entry_suspensions = suspensions_by_declaration
+                .get(&wrapper_declaration)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let mut entry_signature = module.make_signature();
+            entry_signature
+                .params
+                .push(AbiParam::new(module.isa().pointer_type()));
+            entry_signature
+                .params
+                .push(AbiParam::new(module.isa().pointer_type()));
+            entry_signature.returns.push(AbiParam::new(types::I32));
+            let wrapper_name = format!(
+                "vj_native_entry_abi_v2_{}_{}",
+                wrapper_declaration.module.index(),
+                wrapper_declaration.item_index
             );
-            wrapper.switch_to_block(arguments_valid_block);
-        }
-
-        let mut native_arguments = Vec::with_capacity(function.parameters.len());
-        for (index, parameter) in function.parameters.iter().enumerate() {
-            let byte_offset = index
-                .checked_mul(std::mem::size_of::<VjValue>())
-                .ok_or_else(|| {
+            let entry_wrapper_id = module
+                .declare_function(&wrapper_name, Linkage::Local, &entry_signature)
+                .map_err(|error| {
+                    NativeCompileError::new(wrapper_function.module, None, error.to_string())
+                })?;
+            let mut wrapper_context = module.make_context();
+            wrapper_context.func.signature = entry_signature;
+            let mut wrapper_builder_context = FunctionBuilderContext::new();
+            let mut wrapper =
+                FunctionBuilder::new(&mut wrapper_context.func, &mut wrapper_builder_context);
+            let wrapper_block = wrapper.create_block();
+            wrapper.append_block_params_for_function_params(wrapper_block);
+            wrapper.switch_to_block(wrapper_block);
+            let runtime_context = wrapper.block_params(wrapper_block)[0];
+            let frame_pointer = wrapper.block_params(wrapper_block)[1];
+            let failed_status = wrapper
+                .ins()
+                .iconst(types::I32, i64::from(VjStatus::FAILED.0));
+            let success_status = wrapper.ins().iconst(types::I32, i64::from(VjStatus::OK.0));
+            let pending_status = wrapper
+                .ins()
+                .iconst(types::I32, i64::from(VjStatus::PENDING.0));
+            let activation_status = wrapper
+                .ins()
+                .iconst(types::I32, i64::from(VjStatus::ACTIVATION.0));
+            let failed_block = wrapper.create_block();
+            let frame_state_offset =
+                i32::try_from(std::mem::offset_of!(VjNativeFrame, resume_state)).map_err(|_| {
                     NativeCompileError::new(
-                        function.module,
+                        wrapper_function.module,
                         None,
-                        "native argument offset overflow".to_owned(),
+                        "native frame state offset exceeds Cranelift range".to_owned(),
                     )
                 })?;
-            let offset = i32::try_from(byte_offset).map_err(|_| {
-                NativeCompileError::new(
-                    function.module,
-                    None,
-                    "native argument offset exceeds Cranelift range".to_owned(),
-                )
-            })?;
-            let value_pointer = wrapper
-                .ins()
-                .iadd_imm_s(arguments_pointer, i64::from(offset));
-            let expected_tag = native_value_tag(program, parameter.ty).ok_or_else(|| {
-                NativeCompileError::new(
-                    function.module,
-                    None,
-                    "native entry parameter has an unsupported value type".to_owned(),
-                )
-            })?;
-            let tag_offset = i32::try_from(std::mem::offset_of!(VjValue, tag)).map_err(|_| {
-                NativeCompileError::new(
-                    function.module,
-                    None,
-                    "native value tag offset exceeds Cranelift range".to_owned(),
-                )
-            })?;
-            let tag = wrapper.ins().load(
+            let frame_state = wrapper.ins().load(
                 types::I32,
                 MemFlagsData::trusted(),
-                value_pointer,
-                tag_offset,
+                frame_pointer,
+                frame_state_offset,
             );
-            let tag_matches = if is_function_type(program, parameter.ty) {
-                let direct =
-                    wrapper
-                        .ins()
-                        .icmp_imm_s(IntCC::Equal, tag, i64::from(VJ_VALUE_FUNCTION_ID));
-                let closure =
-                    wrapper
-                        .ins()
-                        .icmp_imm_s(IntCC::Equal, tag, i64::from(VJ_VALUE_HEAP_HANDLE));
-                wrapper.ins().bor(direct, closure)
+            let frame_valid_block = wrapper.create_block();
+            if entry_suspensions.is_empty()
+                && frame_plans_by_declaration[&wrapper_declaration]
+                    .call_continuations
+                    .is_empty()
+            {
+                let is_initial_entry = wrapper.ins().icmp_imm_s(IntCC::Equal, frame_state, 0);
+                wrapper
+                    .ins()
+                    .brif(is_initial_entry, frame_valid_block, &[], failed_block, &[]);
             } else {
-                wrapper
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, tag, i64::from(expected_tag))
-            };
-            let tag_valid_block = wrapper.create_block();
-            wrapper
-                .ins()
-                .brif(tag_matches, tag_valid_block, &[], failed_block, &[]);
-            wrapper.switch_to_block(tag_valid_block);
-
-            let auxiliary_offset = i32::try_from(std::mem::offset_of!(VjValue, auxiliary))
-                .map_err(|_| {
-                    NativeCompileError::new(
-                        function.module,
-                        None,
-                        "native value auxiliary offset exceeds Cranelift range".to_owned(),
-                    )
-                })?;
-            let auxiliary = wrapper.ins().load(
-                types::I32,
-                MemFlagsData::trusted(),
-                value_pointer,
-                auxiliary_offset,
-            );
-            let auxiliary_is_zero = wrapper.ins().icmp_imm_s(IntCC::Equal, auxiliary, 0);
-            let auxiliary_valid_block = wrapper.create_block();
-            wrapper.ins().brif(
-                auxiliary_is_zero,
-                auxiliary_valid_block,
-                &[],
-                failed_block,
-                &[],
-            );
-            wrapper.switch_to_block(auxiliary_valid_block);
-
-            let payload_offset =
-                i32::try_from(std::mem::offset_of!(VjValue, payload)).map_err(|_| {
-                    NativeCompileError::new(
-                        function.module,
-                        None,
-                        "native value payload offset exceeds Cranelift range".to_owned(),
-                    )
-                })?;
-            let payload = wrapper.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                value_pointer,
-                payload_offset,
-            );
-            if expected_tag == VJ_VALUE_BOOL {
-                let is_canonical_bool =
-                    wrapper
-                        .ins()
-                        .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, payload, 1);
-                let bool_valid_block = wrapper.create_block();
-                wrapper
-                    .ins()
-                    .brif(is_canonical_bool, bool_valid_block, &[], failed_block, &[]);
-                wrapper.switch_to_block(bool_valid_block);
+                wrapper.ins().jump(frame_valid_block, &[]);
             }
-            native_arguments.push(payload);
-        }
-        for (capture_index, capture) in function.captures.iter().enumerate() {
-            let index = function.parameters.len() + capture_index;
-            let byte_offset = index
-                .checked_mul(std::mem::size_of::<VjValue>())
-                .ok_or_else(|| {
-                    NativeCompileError::new(
-                        function.module,
-                        None,
-                        "native capture offset overflow".to_owned(),
-                    )
-                })?;
-            let offset = i32::try_from(byte_offset).map_err(|_| {
-                NativeCompileError::new(
-                    function.module,
-                    None,
-                    "native capture offset exceeds Cranelift range".to_owned(),
-                )
-            })?;
-            let value_pointer = wrapper
-                .ins()
-                .iadd_imm_s(arguments_pointer, i64::from(offset));
-            let expected_tag = if capture.mode == crate::typed_hir::CaptureMode::SharedCell {
-                VJ_VALUE_HEAP_HANDLE
-            } else {
-                native_value_tag(program, capture.ty).ok_or_else(|| {
-                    NativeCompileError::new(
-                        function.module,
-                        None,
-                        "native closure capture has an unsupported value type".to_owned(),
-                    )
-                })?
-            };
-            let tag_offset = i32::try_from(std::mem::offset_of!(VjValue, tag)).map_err(|_| {
-                NativeCompileError::new(
-                    function.module,
-                    None,
-                    "native capture tag offset exceeds Cranelift range".to_owned(),
-                )
-            })?;
-            let tag = wrapper.ins().load(
-                types::I32,
-                MemFlagsData::trusted(),
-                value_pointer,
-                tag_offset,
-            );
-            let tag_matches = if is_function_type(program, capture.ty) {
-                let direct =
-                    wrapper
-                        .ins()
-                        .icmp_imm_s(IntCC::Equal, tag, i64::from(VJ_VALUE_FUNCTION_ID));
-                let closure =
-                    wrapper
-                        .ins()
-                        .icmp_imm_s(IntCC::Equal, tag, i64::from(VJ_VALUE_HEAP_HANDLE));
-                wrapper.ins().bor(direct, closure)
-            } else {
-                wrapper
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, tag, i64::from(expected_tag))
-            };
-            let tag_valid_block = wrapper.create_block();
-            wrapper
-                .ins()
-                .brif(tag_matches, tag_valid_block, &[], failed_block, &[]);
-            wrapper.switch_to_block(tag_valid_block);
-            let auxiliary_offset = i32::try_from(std::mem::offset_of!(VjValue, auxiliary))
+            wrapper.switch_to_block(frame_valid_block);
+
+            let slot_count_offset = i32::try_from(std::mem::offset_of!(VjNativeFrame, slot_count))
                 .map_err(|_| {
                     NativeCompileError::new(
-                        function.module,
+                        wrapper_function.module,
                         None,
-                        "native capture auxiliary offset exceeds Cranelift range".to_owned(),
+                        "native frame slot-count offset exceeds Cranelift range".to_owned(),
                     )
                 })?;
-            let auxiliary = wrapper.ins().load(
+            let slot_count = wrapper.ins().load(
                 types::I32,
                 MemFlagsData::trusted(),
-                value_pointer,
-                auxiliary_offset,
+                frame_pointer,
+                slot_count_offset,
             );
-            let auxiliary_is_zero = wrapper.ins().icmp_imm_s(IntCC::Equal, auxiliary, 0);
-            let auxiliary_valid_block = wrapper.create_block();
+            let values_offset = i32::try_from(std::mem::offset_of!(VjNativeFrame, values))
+                .map_err(|_| {
+                    NativeCompileError::new(
+                        wrapper_function.module,
+                        None,
+                        "native frame values offset exceeds Cranelift range".to_owned(),
+                    )
+                })?;
+            let values_pointer = wrapper.ins().load(
+                pointer_type,
+                MemFlagsData::trusted(),
+                frame_pointer,
+                values_offset,
+            );
+            let slot_tags_offset =
+                i32::try_from(std::mem::offset_of!(VjNativeFrame, slot_tags)).map_err(|_| {
+                    NativeCompileError::new(
+                        wrapper_function.module,
+                        None,
+                        "native frame slot-tags offset exceeds Cranelift range".to_owned(),
+                    )
+                })?;
+            let slot_tags_pointer = wrapper.ins().load(
+                pointer_type,
+                MemFlagsData::trusted(),
+                frame_pointer,
+                slot_tags_offset,
+            );
+            let initialized_offset =
+                i32::try_from(std::mem::offset_of!(VjNativeFrame, initialized)).map_err(|_| {
+                    NativeCompileError::new(
+                        wrapper_function.module,
+                        None,
+                        "native frame initialized offset exceeds Cranelift range".to_owned(),
+                    )
+                })?;
+            let initialized_pointer = wrapper.ins().load(
+                pointer_type,
+                MemFlagsData::trusted(),
+                frame_pointer,
+                initialized_offset,
+            );
+            let no_value_slots = wrapper.ins().icmp_imm_s(IntCC::Equal, slot_count, 0);
+            let has_value_slots = wrapper.ins().icmp_imm_s(IntCC::NotEqual, values_pointer, 0);
+            let has_slot_tags =
+                wrapper
+                    .ins()
+                    .icmp_imm_s(IntCC::NotEqual, slot_tags_pointer, 0);
+            let has_initialized =
+                wrapper
+                    .ins()
+                    .icmp_imm_s(IntCC::NotEqual, initialized_pointer, 0);
+            let expected_slot_count = i32::try_from(
+                frame_plans_by_declaration[&wrapper_declaration]
+                    .continuation
+                    .slot_count,
+            )
+            .map_err(|_| {
+                NativeCompileError::new(
+                    wrapper_function.module,
+                    None,
+                    "native continuation slot count exceeds Cranelift range".to_owned(),
+                )
+            })?;
+            let slot_count_matches =
+                wrapper
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, slot_count, i64::from(expected_slot_count));
+            let values_and_tags = wrapper.ins().band(has_value_slots, has_slot_tags);
+            let all_storage = wrapper.ins().band(values_and_tags, has_initialized);
+            let storage_valid = wrapper.ins().bor(no_value_slots, all_storage);
+            let slots_valid = wrapper.ins().band(storage_valid, slot_count_matches);
+            let slots_valid_block = wrapper.create_block();
+            wrapper
+                .ins()
+                .brif(slots_valid, slots_valid_block, &[], failed_block, &[]);
+            wrapper.switch_to_block(slots_valid_block);
+
+            let argument_count_offset =
+                i32::try_from(std::mem::offset_of!(VjNativeFrame, argument_count)).map_err(
+                    |_| {
+                        NativeCompileError::new(
+                            wrapper_function.module,
+                            None,
+                            "native frame argument-count offset exceeds Cranelift range".to_owned(),
+                        )
+                    },
+                )?;
+            let argument_count = wrapper.ins().load(
+                types::I32,
+                MemFlagsData::trusted(),
+                frame_pointer,
+                argument_count_offset,
+            );
+            let expected_argument_count =
+                i32::try_from(wrapper_function.parameters.len() + wrapper_function.captures.len())
+                    .map_err(|_| {
+                        NativeCompileError::new(
+                            wrapper_function.module,
+                            None,
+                            "native argument count exceeds Cranelift range".to_owned(),
+                        )
+                    })?;
+            let argument_count_matches = wrapper.ins().icmp_imm_s(
+                IntCC::Equal,
+                argument_count,
+                i64::from(expected_argument_count),
+            );
+            let argument_count_valid_block = wrapper.create_block();
             wrapper.ins().brif(
-                auxiliary_is_zero,
-                auxiliary_valid_block,
+                argument_count_matches,
+                argument_count_valid_block,
                 &[],
                 failed_block,
                 &[],
             );
-            wrapper.switch_to_block(auxiliary_valid_block);
-            let payload_offset =
-                i32::try_from(std::mem::offset_of!(VjValue, payload)).map_err(|_| {
+            wrapper.switch_to_block(argument_count_valid_block);
+
+            let arguments_offset = i32::try_from(std::mem::offset_of!(VjNativeFrame, arguments))
+                .map_err(|_| {
                     NativeCompileError::new(
-                        function.module,
+                        wrapper_function.module,
                         None,
-                        "native capture payload offset exceeds Cranelift range".to_owned(),
+                        "native frame arguments offset exceeds Cranelift range".to_owned(),
                     )
                 })?;
-            let payload = wrapper.ins().load(
-                types::I64,
+            let arguments_pointer = wrapper.ins().load(
+                pointer_type,
                 MemFlagsData::trusted(),
-                value_pointer,
-                payload_offset,
+                frame_pointer,
+                arguments_offset,
             );
-            if expected_tag == VJ_VALUE_BOOL {
-                let is_canonical_bool =
+            if !wrapper_function.parameters.is_empty() {
+                let arguments_pointer_valid =
                     wrapper
                         .ins()
-                        .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, payload, 1);
-                let bool_valid_block = wrapper.create_block();
+                        .icmp_imm_s(IntCC::NotEqual, arguments_pointer, 0);
+                let arguments_valid_block = wrapper.create_block();
+                wrapper.ins().brif(
+                    arguments_pointer_valid,
+                    arguments_valid_block,
+                    &[],
+                    failed_block,
+                    &[],
+                );
+                wrapper.switch_to_block(arguments_valid_block);
+            }
+
+            let mut native_arguments = Vec::with_capacity(wrapper_function.parameters.len());
+            for (index, parameter) in wrapper_function.parameters.iter().enumerate() {
+                let byte_offset = index
+                    .checked_mul(std::mem::size_of::<VjValue>())
+                    .ok_or_else(|| {
+                        NativeCompileError::new(
+                            wrapper_function.module,
+                            None,
+                            "native argument offset overflow".to_owned(),
+                        )
+                    })?;
+                let offset = i32::try_from(byte_offset).map_err(|_| {
+                    NativeCompileError::new(
+                        wrapper_function.module,
+                        None,
+                        "native argument offset exceeds Cranelift range".to_owned(),
+                    )
+                })?;
+                let value_pointer = wrapper
+                    .ins()
+                    .iadd_imm_s(arguments_pointer, i64::from(offset));
+                let expected_tag = native_value_tag(program, parameter.ty).ok_or_else(|| {
+                    NativeCompileError::new(
+                        wrapper_function.module,
+                        None,
+                        "native entry parameter has an unsupported value type".to_owned(),
+                    )
+                })?;
+                let tag_offset =
+                    i32::try_from(std::mem::offset_of!(VjValue, tag)).map_err(|_| {
+                        NativeCompileError::new(
+                            wrapper_function.module,
+                            None,
+                            "native value tag offset exceeds Cranelift range".to_owned(),
+                        )
+                    })?;
+                let tag = wrapper.ins().load(
+                    types::I32,
+                    MemFlagsData::trusted(),
+                    value_pointer,
+                    tag_offset,
+                );
+                let tag_matches = if is_function_type(program, parameter.ty) {
+                    let direct = wrapper.ins().icmp_imm_s(
+                        IntCC::Equal,
+                        tag,
+                        i64::from(VJ_VALUE_FUNCTION_ID),
+                    );
+                    let closure = wrapper.ins().icmp_imm_s(
+                        IntCC::Equal,
+                        tag,
+                        i64::from(VJ_VALUE_HEAP_HANDLE),
+                    );
+                    wrapper.ins().bor(direct, closure)
+                } else {
+                    wrapper
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, tag, i64::from(expected_tag))
+                };
+                let tag_valid_block = wrapper.create_block();
                 wrapper
                     .ins()
-                    .brif(is_canonical_bool, bool_valid_block, &[], failed_block, &[]);
-                wrapper.switch_to_block(bool_valid_block);
+                    .brif(tag_matches, tag_valid_block, &[], failed_block, &[]);
+                wrapper.switch_to_block(tag_valid_block);
+                let auxiliary_offset = i32::try_from(std::mem::offset_of!(VjValue, auxiliary))
+                    .map_err(|_| {
+                        NativeCompileError::new(
+                            wrapper_function.module,
+                            None,
+                            "native value auxiliary offset exceeds Cranelift range".to_owned(),
+                        )
+                    })?;
+                let auxiliary = wrapper.ins().load(
+                    types::I32,
+                    MemFlagsData::trusted(),
+                    value_pointer,
+                    auxiliary_offset,
+                );
+                let auxiliary_is_zero = wrapper.ins().icmp_imm_s(IntCC::Equal, auxiliary, 0);
+                let auxiliary_valid_block = wrapper.create_block();
+                wrapper.ins().brif(
+                    auxiliary_is_zero,
+                    auxiliary_valid_block,
+                    &[],
+                    failed_block,
+                    &[],
+                );
+                wrapper.switch_to_block(auxiliary_valid_block);
+                let payload_offset = i32::try_from(std::mem::offset_of!(VjValue, payload))
+                    .map_err(|_| {
+                        NativeCompileError::new(
+                            wrapper_function.module,
+                            None,
+                            "native value payload offset exceeds Cranelift range".to_owned(),
+                        )
+                    })?;
+                let payload = wrapper.ins().load(
+                    types::I64,
+                    MemFlagsData::trusted(),
+                    value_pointer,
+                    payload_offset,
+                );
+                if expected_tag == VJ_VALUE_BOOL {
+                    let is_canonical_bool =
+                        wrapper
+                            .ins()
+                            .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, payload, 1);
+                    let bool_valid_block = wrapper.create_block();
+                    wrapper
+                        .ins()
+                        .brif(is_canonical_bool, bool_valid_block, &[], failed_block, &[]);
+                    wrapper.switch_to_block(bool_valid_block);
+                }
+                native_arguments.push(payload);
             }
-            native_arguments.push(payload);
-        }
-        let entry_reference = module.declare_func_in_func(entry_id, wrapper.func);
-        native_arguments.insert(0, runtime_context);
-        let entry_call = wrapper.ins().call(entry_reference, &native_arguments);
-        let result = wrapper.inst_results(entry_call)[0];
-        let result_tag = native_result_tag(program, function.result).ok_or_else(|| {
-            NativeCompileError::new(
-                function.module,
-                None,
-                "native entry result has an unsupported value type".to_owned(),
-            )
-        })?;
-        let context_status_offset =
-            i32::try_from(std::mem::offset_of!(NativeRuntimeContext, status)).map_err(|_| {
-                NativeCompileError::new(
-                    function.module,
-                    None,
-                    "native context status offset exceeds Cranelift range".to_owned(),
-                )
-            })?;
-        let runtime_status = wrapper.ins().load(
-            types::I32,
-            MemFlagsData::trusted(),
-            runtime_context,
-            context_status_offset,
-        );
-        let context_is_ok = wrapper.ins().icmp_imm_s(IntCC::Equal, runtime_status, 0);
-        let write_result_block = wrapper.create_block();
-        let check_pending_block = wrapper.create_block();
-        wrapper.ins().brif(
-            context_is_ok,
-            write_result_block,
-            &[],
-            check_pending_block,
-            &[],
-        );
-        wrapper.switch_to_block(check_pending_block);
-        let context_is_pending =
+            for (capture_index, capture) in wrapper_function.captures.iter().enumerate() {
+                let index = wrapper_function.parameters.len() + capture_index;
+                let byte_offset = index
+                    .checked_mul(std::mem::size_of::<VjValue>())
+                    .ok_or_else(|| {
+                        NativeCompileError::new(
+                            wrapper_function.module,
+                            None,
+                            "native capture offset overflow".to_owned(),
+                        )
+                    })?;
+                let offset = i32::try_from(byte_offset).map_err(|_| {
+                    NativeCompileError::new(
+                        wrapper_function.module,
+                        None,
+                        "native capture offset exceeds Cranelift range".to_owned(),
+                    )
+                })?;
+                let value_pointer = wrapper
+                    .ins()
+                    .iadd_imm_s(arguments_pointer, i64::from(offset));
+                let expected_tag = if capture.mode == crate::typed_hir::CaptureMode::SharedCell {
+                    VJ_VALUE_HEAP_HANDLE
+                } else {
+                    native_value_tag(program, capture.ty).ok_or_else(|| {
+                        NativeCompileError::new(
+                            wrapper_function.module,
+                            None,
+                            "native closure capture has an unsupported value type".to_owned(),
+                        )
+                    })?
+                };
+                let tag_offset =
+                    i32::try_from(std::mem::offset_of!(VjValue, tag)).map_err(|_| {
+                        NativeCompileError::new(
+                            wrapper_function.module,
+                            None,
+                            "native capture tag offset exceeds Cranelift range".to_owned(),
+                        )
+                    })?;
+                let tag = wrapper.ins().load(
+                    types::I32,
+                    MemFlagsData::trusted(),
+                    value_pointer,
+                    tag_offset,
+                );
+                let tag_matches = if is_function_type(program, capture.ty) {
+                    let direct = wrapper.ins().icmp_imm_s(
+                        IntCC::Equal,
+                        tag,
+                        i64::from(VJ_VALUE_FUNCTION_ID),
+                    );
+                    let closure = wrapper.ins().icmp_imm_s(
+                        IntCC::Equal,
+                        tag,
+                        i64::from(VJ_VALUE_HEAP_HANDLE),
+                    );
+                    wrapper.ins().bor(direct, closure)
+                } else {
+                    wrapper
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, tag, i64::from(expected_tag))
+                };
+                let tag_valid_block = wrapper.create_block();
+                wrapper
+                    .ins()
+                    .brif(tag_matches, tag_valid_block, &[], failed_block, &[]);
+                wrapper.switch_to_block(tag_valid_block);
+                let auxiliary_offset = i32::try_from(std::mem::offset_of!(VjValue, auxiliary))
+                    .map_err(|_| {
+                        NativeCompileError::new(
+                            wrapper_function.module,
+                            None,
+                            "native capture auxiliary offset exceeds Cranelift range".to_owned(),
+                        )
+                    })?;
+                let auxiliary = wrapper.ins().load(
+                    types::I32,
+                    MemFlagsData::trusted(),
+                    value_pointer,
+                    auxiliary_offset,
+                );
+                let auxiliary_is_zero = wrapper.ins().icmp_imm_s(IntCC::Equal, auxiliary, 0);
+                let auxiliary_valid_block = wrapper.create_block();
+                wrapper.ins().brif(
+                    auxiliary_is_zero,
+                    auxiliary_valid_block,
+                    &[],
+                    failed_block,
+                    &[],
+                );
+                wrapper.switch_to_block(auxiliary_valid_block);
+                let payload_offset = i32::try_from(std::mem::offset_of!(VjValue, payload))
+                    .map_err(|_| {
+                        NativeCompileError::new(
+                            wrapper_function.module,
+                            None,
+                            "native capture payload offset exceeds Cranelift range".to_owned(),
+                        )
+                    })?;
+                let payload = wrapper.ins().load(
+                    types::I64,
+                    MemFlagsData::trusted(),
+                    value_pointer,
+                    payload_offset,
+                );
+                if expected_tag == VJ_VALUE_BOOL {
+                    let is_canonical_bool =
+                        wrapper
+                            .ins()
+                            .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, payload, 1);
+                    let bool_valid_block = wrapper.create_block();
+                    wrapper
+                        .ins()
+                        .brif(is_canonical_bool, bool_valid_block, &[], failed_block, &[]);
+                    wrapper.switch_to_block(bool_valid_block);
+                }
+                native_arguments.push(payload);
+            }
+            let entry_reference = module.declare_func_in_func(entry_id, wrapper.func);
+            native_arguments.insert(0, runtime_context);
+            let entry_call = wrapper.ins().call(entry_reference, &native_arguments);
+            let result = wrapper.inst_results(entry_call)[0];
+            let result_tag =
+                native_result_tag(program, wrapper_function.result).ok_or_else(|| {
+                    NativeCompileError::new(
+                        wrapper_function.module,
+                        None,
+                        "native entry result has an unsupported value type".to_owned(),
+                    )
+                })?;
+            let context_status_offset =
+                i32::try_from(std::mem::offset_of!(NativeRuntimeContext, status)).map_err(
+                    |_| {
+                        NativeCompileError::new(
+                            wrapper_function.module,
+                            None,
+                            "native context status offset exceeds Cranelift range".to_owned(),
+                        )
+                    },
+                )?;
+            let runtime_status = wrapper.ins().load(
+                types::I32,
+                MemFlagsData::trusted(),
+                runtime_context,
+                context_status_offset,
+            );
+            let context_is_ok = wrapper.ins().icmp_imm_s(IntCC::Equal, runtime_status, 0);
+            let write_result_block = wrapper.create_block();
+            let check_pending_block = wrapper.create_block();
+            wrapper.ins().brif(
+                context_is_ok,
+                write_result_block,
+                &[],
+                check_pending_block,
+                &[],
+            );
+            wrapper.switch_to_block(check_pending_block);
+            let context_is_pending = wrapper.ins().icmp_imm_s(
+                IntCC::Equal,
+                runtime_status,
+                i64::from(VjStatus::PENDING.0),
+            );
+            let pending_block = wrapper.create_block();
+            let check_activation_block = wrapper.create_block();
+            wrapper.ins().brif(
+                context_is_pending,
+                pending_block,
+                &[],
+                check_activation_block,
+                &[],
+            );
+            wrapper.switch_to_block(pending_block);
+            wrapper.ins().return_(&[pending_status]);
+            wrapper.switch_to_block(check_activation_block);
+            let context_is_activation = wrapper.ins().icmp_imm_s(
+                IntCC::Equal,
+                runtime_status,
+                i64::from(NATIVE_ACTIVATION_STATUS),
+            );
+            let activation_block = wrapper.create_block();
+            wrapper.ins().brif(
+                context_is_activation,
+                activation_block,
+                &[],
+                failed_block,
+                &[],
+            );
+            wrapper.switch_to_block(activation_block);
+            wrapper.ins().return_(&[activation_status]);
+            wrapper.switch_to_block(write_result_block);
+            let result_offset = i32::try_from(std::mem::offset_of!(VjNativeFrame, result))
+                .map_err(|_| {
+                    NativeCompileError::new(
+                        wrapper_function.module,
+                        None,
+                        "native frame result offset exceeds Cranelift range".to_owned(),
+                    )
+                })?;
+            let result_pointer = wrapper
+                .ins()
+                .iadd_imm_s(frame_pointer, i64::from(result_offset));
+            let result_tag_value = wrapper.ins().iconst(types::I32, i64::from(result_tag));
+            let zero_auxiliary = wrapper.ins().iconst(types::I32, 0);
             wrapper
                 .ins()
-                .icmp_imm_s(IntCC::Equal, runtime_status, i64::from(VjStatus::PENDING.0));
-        let pending_block = wrapper.create_block();
-        wrapper
-            .ins()
-            .brif(context_is_pending, pending_block, &[], failed_block, &[]);
-        wrapper.switch_to_block(pending_block);
-        wrapper.ins().return_(&[pending_status]);
-        wrapper.switch_to_block(write_result_block);
-        let result_offset =
-            i32::try_from(std::mem::offset_of!(VjNativeFrame, result)).map_err(|_| {
-                NativeCompileError::new(
-                    function.module,
-                    None,
-                    "native frame result offset exceeds Cranelift range".to_owned(),
-                )
-            })?;
-        let result_pointer = wrapper
-            .ins()
-            .iadd_imm_s(frame_pointer, i64::from(result_offset));
-        let result_tag_value = wrapper.ins().iconst(types::I32, i64::from(result_tag));
-        let zero_auxiliary = wrapper.ins().iconst(types::I32, 0);
-        wrapper
-            .ins()
-            .store(MemFlagsData::trusted(), result_tag_value, result_pointer, 0);
-        wrapper
-            .ins()
-            .store(MemFlagsData::trusted(), zero_auxiliary, result_pointer, 4);
-        wrapper
-            .ins()
-            .store(MemFlagsData::trusted(), result, result_pointer, 8);
-        wrapper.ins().return_(&[success_status]);
-        wrapper.switch_to_block(failed_block);
-        wrapper.ins().return_(&[failed_status]);
-        wrapper.seal_all_blocks();
-        wrapper.finalize(frontend_config);
-        module
-            .define_function(entry_wrapper_id, &mut wrapper_context)
-            .map_err(|error| NativeCompileError::new(function.module, None, error.to_string()))?;
-        module.clear_context(&mut wrapper_context);
+                .store(MemFlagsData::trusted(), result_tag_value, result_pointer, 0);
+            wrapper
+                .ins()
+                .store(MemFlagsData::trusted(), zero_auxiliary, result_pointer, 4);
+            wrapper
+                .ins()
+                .store(MemFlagsData::trusted(), result, result_pointer, 8);
+            wrapper.ins().return_(&[success_status]);
+            wrapper.switch_to_block(failed_block);
+            wrapper.ins().return_(&[failed_status]);
+            wrapper.seal_all_blocks();
+            wrapper.finalize(frontend_config);
+            module
+                .define_function(entry_wrapper_id, &mut wrapper_context)
+                .map_err(|error| {
+                    NativeCompileError::new(wrapper_function.module, None, error.to_string())
+                })?;
+            #[cfg(all(
+                feature = "solution-native-baseline",
+                feature = "execution-diagnostics"
+            ))]
+            let (entry_wrapper_code_size, entry_wrapper_arm64_call_relocations) = wrapper_context
+                .compiled_code()
+                .map(|compiled| {
+                    (
+                        compiled.code_buffer().len(),
+                        compiled
+                            .buffer
+                            .relocs()
+                            .iter()
+                            .filter(|relocation| relocation.kind == Reloc::Arm64Call)
+                            .count(),
+                    )
+                })
+                .unwrap_or((0, 0));
+            module.clear_context(&mut wrapper_context);
+            #[cfg(all(
+                feature = "solution-native-baseline",
+                feature = "execution-diagnostics"
+            ))]
+            {
+                eprintln!(
+                    "[VJ_CRANELIFT_FUNCTION_MAP] module={} declaration={}:{} name=entry-wrapper code_size={} arm64_call_relocations={} reserved_veneer_bytes={}",
+                    wrapper_declaration.module.index(),
+                    wrapper_declaration.item_index,
+                    entry_wrapper_code_size,
+                    entry_wrapper_arm64_call_relocations,
+                    entry_wrapper_arm64_call_relocations * 24,
+                );
+            }
+
+            entry_wrapper_ids.insert(wrapper_declaration, entry_wrapper_id);
+        }
         module
             .finalize_definitions()
             .map_err(|error| NativeCompileError::new(function.module, None, error.to_string()))?;
+        #[cfg(all(
+            feature = "solution-native-baseline",
+            feature = "execution-diagnostics"
+        ))]
+        for (declaration, function_id, code_size, arm64_call_relocations) in
+            &diagnostic_jit_functions
+        {
+            let address = module.get_finalized_function(*function_id) as usize;
+            let name = program
+                .diagnostic_function_name(*declaration)
+                .unwrap_or("<synthetic>");
+            eprintln!(
+                "[VJ_CRANELIFT_FUNCTION_MAP] module={} declaration={} name={} address=0x{address:x} code_size={code_size} arm64_call_relocations={arm64_call_relocations} reserved_veneer_bytes={}",
+                declaration.module.index(),
+                declaration.item_index,
+                name,
+                arm64_call_relocations * 24,
+            );
+        }
 
-        let address = module.get_finalized_function(entry_wrapper_id);
-        // SAFETY: Cranelift emitted this function from the exact C ABI signature
-        // declared by VjNativeStepFn. `module` stays alive for the lifetime of
-        // the typed function pointer and owns its executable code.
-        let entry = unsafe { std::mem::transmute::<*const u8, VjNativeStepFn>(address) };
+        let entry_steps = entry_wrapper_ids
+            .into_iter()
+            .map(|(declaration, wrapper_id)| {
+                let address = module.get_finalized_function(wrapper_id);
+                // SAFETY: The wrapper was emitted for the checked function's
+                // exact VjNativeStepFn ABI and the owning JIT module is retained.
+                let step = unsafe { std::mem::transmute::<*const u8, VjNativeStepFn>(address) };
+                (declaration, step)
+            })
+            .collect::<HashMap<_, _>>();
+        let entry = entry_steps[&entry_declaration];
+        #[cfg(feature = "solution-native-baseline")]
+        let task_entries = entry_steps
+            .into_iter()
+            .map(|(declaration, step)| {
+                let wrapped_function = functions[&declaration];
+                let mut cancellation_resume_states = HashMap::new();
+                for block in &wrapped_function.blocks {
+                    if matches!(&block.terminator, CfgTerminator::Suspend { .. }) {
+                        let resume_state = u32::try_from(block.id.0)
+                            .ok()
+                            .and_then(|state| state.checked_add(1))
+                            .ok_or_else(|| {
+                                NativeCompileError::new(
+                                    wrapped_function.module,
+                                    None,
+                                    "native cancellation state identity overflow".to_owned(),
+                                )
+                            })?;
+                        let cancel_state = native_cancellation_resume_state(
+                            wrapped_function.module,
+                            wrapped_function.blocks.len(),
+                            block.id,
+                        )?;
+                        cancellation_resume_states.insert(resume_state, cancel_state);
+                    }
+                }
+                Ok((
+                    declaration,
+                    NativeTaskEntry {
+                        step,
+                        continuation_slot_count: frame_plans_by_declaration
+                            .get(&declaration)
+                            .map_or(0, |plan| plan.continuation.slot_count),
+                        continuation_slot_tags: frame_plans_by_declaration
+                            .get(&declaration)
+                            .map(|plan| Arc::from(plan.continuation.slot_tags.clone()))
+                            .unwrap_or_else(|| Arc::from([])),
+                        cancellation_resume_states: Arc::new(cancellation_resume_states),
+                        allows_sync_call: !wrapped_function.asynchronous
+                            && native_activation_declarations.contains(&declaration),
+                    },
+                ))
+            })
+            .collect::<Result<HashMap<_, _>, NativeCompileError>>()?;
+        #[cfg(feature = "solution-native-baseline")]
+        let compiled_code: Vec<NativeCompiledCode> = reachable
+            .iter()
+            .enumerate()
+            .filter_map(|(_, reachable_function)| {
+                let declaration = native_function_identity(reachable_function)
+                    .expect("reachable function has a stable identity");
+                if reusable_declarations.contains(&declaration) {
+                    return None;
+                }
+                Some(NativeCompiledCode {
+                    declaration,
+                    callable_targets: callable_facts
+                        .get(&declaration)
+                        .cloned()
+                        .unwrap_or_default(),
+                    inputs: callable_inputs
+                        .get(&declaration)
+                        .cloned()
+                        .unwrap_or_default(),
+                    frame_parameter_indices: native_frame_parameter_indices
+                        .get(&declaration)
+                        .cloned()
+                        .unwrap_or_default(),
+                    frame_return: native_frame_return_declarations.contains(&declaration),
+                    direct_callee_frame_abis: native_direct_callee_frame_abis(
+                        reachable_function,
+                        declaration,
+                        callable_facts,
+                        &native_frame_parameter_indices,
+                        &native_frame_return_declarations,
+                    ),
+                    address: module.get_finalized_function(function_ids[&declaration]) as usize,
+                })
+            })
+            .collect();
+        #[cfg(not(feature = "solution-native-baseline"))]
+        let compiled_code = Vec::new();
         let parameter_tags = function
             .parameters
             .iter()
@@ -2860,7 +4034,7 @@ impl NativeCompiledFunction {
         })?;
         let mut cancellation_resume_states = HashMap::new();
         for block in &function.blocks {
-            if let CfgTerminator::Suspend { cancel, .. } = &block.terminator {
+            if matches!(&block.terminator, CfgTerminator::Suspend { .. }) {
                 let resume_state = u32::try_from(block.id.0)
                     .ok()
                     .and_then(|state| state.checked_add(1))
@@ -2871,16 +4045,11 @@ impl NativeCompiledFunction {
                             "native cancellation state identity overflow".to_owned(),
                         )
                     })?;
-                let cancel_state = u32::try_from(cancel.0)
-                    .ok()
-                    .and_then(|state| state.checked_add(1))
-                    .ok_or_else(|| {
-                        NativeCompileError::new(
-                            function.module,
-                            None,
-                            "native cancellation target identity overflow".to_owned(),
-                        )
-                    })?;
+                let cancel_state = native_cancellation_resume_state(
+                    function.module,
+                    function.blocks.len(),
+                    block.id,
+                )?;
                 cancellation_resume_states.insert(resume_state, cancel_state);
             }
         }
@@ -2889,14 +4058,21 @@ impl NativeCompiledFunction {
             entry,
             parameter_tags,
             result_tag,
-            continuation_slot_count: continuation_layouts_by_declaration
+            continuation_slot_count: frame_plans_by_declaration
                 .get(&entry_declaration)
-                .map_or(0, |layout| layout.slot_count),
+                .map_or(0, |plan| plan.continuation.slot_count),
+            continuation_slot_tags: frame_plans_by_declaration
+                .get(&entry_declaration)
+                .map(|plan| Arc::from(plan.continuation.slot_tags.clone()))
+                .unwrap_or_else(|| Arc::from([])),
             cancellation_resume_states: Arc::new(cancellation_resume_states),
+            #[cfg(feature = "solution-native-baseline")]
+            task_entries,
             #[cfg(feature = "solution-native-baseline")]
             async_dependencies,
             #[cfg(feature = "solution-native-baseline")]
             async_dependency_aggregate_targets,
+            compiled_code,
         })
     }
 
@@ -2909,16 +4085,8 @@ impl NativeCompiledFunction {
     pub(crate) fn new_activation(&self) -> NativeActivation {
         NativeActivation {
             cancellation_resume_states: self.cancellation_resume_states.clone(),
+            slot_tags: Arc::clone(&self.continuation_slot_tags),
             ..NativeActivation::with_slot_count(self.continuation_slot_count)
-        }
-    }
-
-    #[cfg(feature = "solution-native-baseline")]
-    fn task_entry(&self) -> NativeTaskEntry {
-        NativeTaskEntry {
-            step: self.entry,
-            continuation_slot_count: self.continuation_slot_count,
-            cancellation_resume_states: self.cancellation_resume_states.clone(),
         }
     }
 
@@ -2932,6 +4100,10 @@ impl NativeCompiledFunction {
             safepoint_roots: std::ptr::null_mut(),
             pending_result_type: None,
             resume_error: None,
+            defer_async_child: 0,
+            defer_call_result: 0,
+            pending_async_child: None,
+            pending_call_result: 0,
         };
         let result = self.call_with_context(&mut context, arguments)?;
         (context.status == 0).then_some(result)
@@ -3223,7 +4395,8 @@ fn lower_native_task_call(
     module: &mut JITModule,
     create_task_id: FuncId,
     native_context: cranelift_codegen::ir::Value,
-    error_block: cranelift_codegen::ir::Block,
+    defer_child: bool,
+    call_result: bool,
     builder: &mut FunctionBuilder<'_>,
 ) -> Result<cranelift_codegen::ir::Value, NativeCompileError> {
     let fail =
@@ -3310,6 +4483,30 @@ fn lower_native_task_call(
     let argument_count = builder
         .ins()
         .iconst(types::I64, argument_values.len() as i64);
+    let defer_offset = i32::try_from(std::mem::offset_of!(
+        NativeRuntimeContext,
+        defer_async_child
+    ))
+    .map_err(|_| fail("native child-handoff flag offset exceeds Cranelift range"))?;
+    let defer_value = builder.ins().iconst(types::I32, i64::from(defer_child));
+    builder.ins().store(
+        MemFlagsData::trusted(),
+        defer_value,
+        native_context,
+        defer_offset,
+    );
+    let call_result_offset = i32::try_from(std::mem::offset_of!(
+        NativeRuntimeContext,
+        defer_call_result
+    ))
+    .map_err(|_| fail("native call-result handoff flag offset exceeds Cranelift range"))?;
+    let call_result_value = builder.ins().iconst(types::I32, i64::from(call_result));
+    builder.ins().store(
+        MemFlagsData::trusted(),
+        call_result_value,
+        native_context,
+        call_result_offset,
+    );
     let call = builder.ins().call(
         helper,
         &[
@@ -3324,7 +4521,6 @@ fn lower_native_task_call(
     if builder.inst_results(call).is_empty() {
         return Err(fail("native task-creation helper returned no status"));
     }
-    guard_native_status(builder, native_context, error_block);
     let payload_offset = i32::try_from(std::mem::offset_of!(VjValue, payload))
         .map_err(|_| fail("native value payload offset exceeds Cranelift range"))?;
     Ok(builder.ins().load(
@@ -3333,6 +4529,107 @@ fn lower_native_task_call(
         result_pointer,
         payload_offset,
     ))
+}
+
+fn lower_native_closure_captures(
+    program: &TypedCfgProgram<'_>,
+    function: &TypedCfgFunction,
+    source: crate::syntax::Span,
+    target: &TypedCfgFunction,
+    closure: cranelift_codegen::ir::Value,
+    native_context: cranelift_codegen::ir::Value,
+    pointer_type: types::Type,
+    module: &mut JITModule,
+    helper_id: FuncId,
+    error_block: cranelift_codegen::ir::Block,
+    builder: &mut FunctionBuilder<'_>,
+) -> Result<Vec<(cranelift_codegen::ir::Value, u32, bool)>, NativeCompileError> {
+    let fail =
+        |message: &str| NativeCompileError::new(function.module, Some(source), message.to_owned());
+    let code = target
+        .closure_code
+        .ok_or_else(|| fail("captured native target has no checked closure identity"))?;
+    let capture_count = u32::try_from(target.captures.len())
+        .ok()
+        .filter(|count| *count > 0 && *count <= 1024)
+        .ok_or_else(|| fail("native closure capture count exceeds the checked ABI limit"))?;
+    let byte_size = target
+        .captures
+        .len()
+        .checked_mul(std::mem::size_of::<u64>())
+        .and_then(|size| u32::try_from(size).ok())
+        .ok_or_else(|| fail("native closure capture frame exceeds ABI range"))?;
+    let capture_frame = builder.create_sized_stack_slot(StackSlotData::new(
+        StackSlotKind::ExplicitSlot,
+        byte_size,
+        3,
+    ));
+    let output = builder.ins().stack_addr(pointer_type, capture_frame, 0);
+    let module_index = u32::try_from(code.module.index())
+        .map_err(|_| fail("native closure module index exceeds ABI range"))?;
+    let span_start = u32::try_from(code.span.start)
+        .map_err(|_| fail("native closure span start exceeds ABI range"))?;
+    let span_end = u32::try_from(code.span.end)
+        .map_err(|_| fail("native closure span end exceeds ABI range"))?;
+    let helper = module.declare_func_in_func(helper_id, builder.func);
+    let module_value = builder.ins().iconst(types::I32, i64::from(module_index));
+    let span_start_value = builder.ins().iconst(types::I32, i64::from(span_start));
+    let span_end_value = builder.ins().iconst(types::I32, i64::from(span_end));
+    let count_value = builder.ins().iconst(types::I32, i64::from(capture_count));
+    let call = builder.ins().call(
+        helper,
+        &[
+            native_context,
+            closure,
+            module_value,
+            span_start_value,
+            span_end_value,
+            output,
+            count_value,
+        ],
+    );
+    if builder.inst_results(call).is_empty() {
+        return Err(fail("native closure capture batch returned no status"));
+    }
+    guard_native_status(builder, native_context, error_block);
+
+    target
+        .captures
+        .iter()
+        .enumerate()
+        .map(|(index, capture)| {
+            let shared = capture.mode == crate::typed_hir::CaptureMode::SharedCell;
+            let tag = if shared {
+                Some(VJ_VALUE_HEAP_HANDLE)
+            } else {
+                native_closure_capture_value_tag(program, capture.ty)
+            }
+            .filter(|tag| {
+                matches!(
+                    *tag,
+                    VJ_VALUE_INT
+                        | VJ_VALUE_BOOL
+                        | VJ_VALUE_FLOAT64
+                        | VJ_VALUE_HEAP_HANDLE
+                        | VJ_VALUE_TASK_HANDLE
+                        | VJ_VALUE_FUNCTION_ID
+                )
+            })
+            .ok_or_else(|| {
+                fail(&format!(
+                    "native closure target capture {index} has no supported checked ABI type"
+                ))
+            })?;
+            let offset = index
+                .checked_mul(std::mem::size_of::<u64>())
+                .and_then(|offset| i32::try_from(offset).ok())
+                .ok_or_else(|| fail("native closure capture offset exceeds ABI range"))?;
+            let payload = builder
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), output, offset);
+            Ok((payload, tag, shared))
+        })
+        .collect()
 }
 
 fn lower_native_dynamic_function_call(
@@ -3344,17 +4641,19 @@ fn lower_native_dynamic_function_call(
     arguments: &[crate::cfg_ir::CfgCallArgument],
     result: crate::cfg_ir::CfgValue,
     value_variables: &[Variable],
+    owner_arguments: &[Option<cranelift_codegen::ir::Value>],
     function_ids: &HashMap<DeclarationId, FuncId>,
     pointer_type: types::Type,
     module: &mut JITModule,
     native_context: cranelift_codegen::ir::Value,
-    closure_capture_id: FuncId,
-    closure_matches_id: FuncId,
+    closure_captures_id: FuncId,
+    closure_target_id: FuncId,
     frame_enter_id: FuncId,
     frame_leave_id: FuncId,
     create_task_id: FuncId,
     error_block: cranelift_codegen::ir::Block,
     function_target_values: &HashMap<CfgValueId, Vec<DeclarationId>>,
+    native_activation_declarations: &HashSet<DeclarationId>,
     root_layout: Option<&NativeRootLayout>,
     safepoint_root_count: usize,
     builder: &mut FunctionBuilder<'_>,
@@ -3471,6 +4770,9 @@ fn lower_native_dynamic_function_call(
                 .map_err(|message| fail(&message))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if owner_arguments.len() != native_arguments.len() {
+        return Err(fail("native dynamic-call owner argument layout is inconsistent"));
+    }
     let native_argument_tags = arguments
         .iter()
         .map(|argument| {
@@ -3500,6 +4802,19 @@ fn lower_native_dynamic_function_call(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let dispatch_identity = if targets.iter().any(|target| {
+        find_declaration(program, *target).is_some_and(|function| function.closure_code.is_some())
+    }) {
+        let helper = module.declare_func_in_func(closure_target_id, builder.func);
+        let call = builder.ins().call(helper, &[native_context, callee_value]);
+        guard_native_status(builder, native_context, error_block);
+        *builder
+            .inst_results(call)
+            .first()
+            .ok_or_else(|| fail("native closure target helper returned no identity"))?
+    } else {
+        callee_value
+    };
     let dispatch_result = builder.declare_var(types::I64);
     let dispatch_block = builder.create_block();
     let merge_block = builder.create_block();
@@ -3515,47 +4830,24 @@ fn lower_native_dynamic_function_call(
             .map_err(|_| fail("native function declaration index exceeds ABI range"))?;
         let target_function = find_declaration(program, *target)
             .ok_or_else(|| fail("native dynamic-call target disappeared during lowering"))?;
-        let matches_target = if target_function.closure_code.is_some() {
-            let code = target_function
-                .closure_code
-                .ok_or_else(|| fail("captured native target has no closure code identity"))?;
-            let code_module = u32::try_from(code.module.index())
-                .map_err(|_| fail("native closure module index exceeds ABI range"))?;
-            let span_start = u32::try_from(code.span.start)
-                .map_err(|_| fail("native closure span start exceeds ABI range"))?;
-            let span_end = u32::try_from(code.span.end)
-                .map_err(|_| fail("native closure span end exceeds ABI range"))?;
-            let helper = module.declare_func_in_func(closure_matches_id, builder.func);
-            let code_module_value = builder.ins().iconst(types::I32, i64::from(code_module));
-            let span_start_value = builder.ins().iconst(types::I32, i64::from(span_start));
-            let span_end_value = builder.ins().iconst(types::I32, i64::from(span_end));
-            let call = builder.ins().call(
-                helper,
-                &[
-                    native_context,
-                    callee_value,
-                    code_module_value,
-                    span_start_value,
-                    span_end_value,
-                ],
-            );
-            guard_native_status(builder, native_context, error_block);
-            let Some(matched) = builder.inst_results(call).first().copied() else {
-                return Err(fail("native closure identity helper returned no result"));
-            };
-            builder.ins().icmp_imm_s(IntCC::NotEqual, matched, 0)
-        } else {
-            let target_id = VjValue::function_id(module_index, declaration_index);
+        let target_id = VjValue::function_id(module_index, declaration_index);
+        let matches_target =
             builder
                 .ins()
-                .icmp_imm_s(IntCC::Equal, callee_value, target_id.payload as i64)
-        };
+                .icmp_imm_s(IntCC::Equal, dispatch_identity, target_id.payload as i64);
         builder
             .ins()
             .brif(matches_target, target_block, &[], fallthrough, &[]);
 
         builder.switch_to_block(target_block);
         let mut target_arguments = native_arguments.clone();
+        if target_function.asynchronous || native_activation_declarations.contains(target) {
+            for (argument, owner) in target_arguments.iter_mut().zip(owner_arguments) {
+                if let Some(owner) = owner {
+                    *argument = *owner;
+                }
+            }
+        }
         let mut target_argument_types = arguments
             .iter()
             .map(|argument| argument.value.ty)
@@ -3564,57 +4856,22 @@ fn lower_native_dynamic_function_call(
         let mut target_shared_cell_arguments = vec![false; target_arguments.len()];
         let mut captured_root_count = 0;
         if !target_function.captures.is_empty() {
-            let code = target_function
-                .closure_code
-                .ok_or_else(|| fail("captured native target has no closure code identity"))?;
-            for (capture_index, capture) in target_function.captures.iter().enumerate() {
-                let capture_index = u32::try_from(capture_index)
-                    .map_err(|_| fail("native closure capture index exceeds ABI range"))?;
-                let capture_type_index = u32::try_from(capture.ty.index())
-                    .map_err(|_| fail("native closure capture type index exceeds ABI range"))?;
-                let code_module = u32::try_from(code.module.index())
-                    .map_err(|_| fail("native closure module index exceeds ABI range"))?;
-                let span_start = u32::try_from(code.span.start)
-                    .map_err(|_| fail("native closure span start exceeds ABI range"))?;
-                let span_end = u32::try_from(code.span.end)
-                    .map_err(|_| fail("native closure span end exceeds ABI range"))?;
-                let helper = module.declare_func_in_func(closure_capture_id, builder.func);
-                let code_module_value = builder.ins().iconst(types::I32, i64::from(code_module));
-                let span_start_value = builder.ins().iconst(types::I32, i64::from(span_start));
-                let span_end_value = builder.ins().iconst(types::I32, i64::from(span_end));
-                let capture_index_value =
-                    builder.ins().iconst(types::I32, i64::from(capture_index));
-                let capture_type_value = builder
-                    .ins()
-                    .iconst(types::I32, i64::from(capture_type_index));
-                let capture_value = builder.ins().call(
-                    helper,
-                    &[
-                        native_context,
-                        callee_value,
-                        code_module_value,
-                        span_start_value,
-                        span_end_value,
-                        capture_index_value,
-                        capture_type_value,
-                    ],
-                );
-                guard_native_status(builder, native_context, error_block);
-                let Some(value) = builder.inst_results(capture_value).first().copied() else {
-                    return Err(fail("native closure capture helper returned no value"));
-                };
-                let capture_tag = if capture.mode == crate::typed_hir::CaptureMode::SharedCell {
-                    Some(VJ_VALUE_HEAP_HANDLE)
-                } else {
-                    native_closure_capture_value_tag(program, capture.ty)
-                }
-                .ok_or_else(|| {
-                    fail(&format!(
-                        "native dynamic closure target {target:?} capture {capture_index} has unsupported ABI type {:?} in mode {:?}",
-                        program.types().get(capture.ty),
-                        capture.mode,
-                    ))
-                })?;
+            let captures = lower_native_closure_captures(
+                program,
+                caller,
+                source,
+                target_function,
+                callee_value,
+                native_context,
+                pointer_type,
+                module,
+                closure_captures_id,
+                error_block,
+                builder,
+            )?;
+            for (capture, (value, capture_tag, shared)) in
+                target_function.captures.iter().zip(captures)
+            {
                 append_native_safepoint_root(
                     caller,
                     source,
@@ -3628,8 +4885,7 @@ fn lower_native_dynamic_function_call(
                 target_arguments.push(value);
                 target_argument_types.push(capture.ty);
                 target_argument_tags.push(capture_tag);
-                target_shared_cell_arguments
-                    .push(capture.mode == crate::typed_hir::CaptureMode::SharedCell);
+                target_shared_cell_arguments.push(shared);
             }
         }
         let value = if target_function.asynchronous {
@@ -3646,7 +4902,34 @@ fn lower_native_dynamic_function_call(
                 module,
                 create_task_id,
                 native_context,
-                error_block,
+                native_function_identity(caller).is_some_and(|declaration| {
+                    native_activation_declarations.contains(&declaration)
+                }),
+                false,
+                builder,
+            )?
+        } else if native_activation_declarations.contains(target) {
+            // A synchronous callable that can hand off to async work needs
+            // its own activation frame. Calling it directly would let its
+            // function-local resume state overwrite the caller's frame state
+            // and resume the parent CFG at an unrelated program counter.
+            lower_native_task_call(
+                program,
+                caller,
+                source,
+                *target,
+                &target_argument_types,
+                &target_arguments,
+                &target_argument_tags,
+                &target_shared_cell_arguments,
+                pointer_type,
+                module,
+                create_task_id,
+                native_context,
+                native_function_identity(caller).is_some_and(|declaration| {
+                    native_activation_declarations.contains(&declaration)
+                }),
+                true,
                 builder,
             )?
         } else {
@@ -3714,7 +4997,7 @@ fn native_frame_spill_pointer(
         .ins()
         .load(pointer_type, MemFlagsData::trusted(), frame, values_offset);
     let byte_offset = spill_index
-        .checked_mul(std::mem::size_of::<VjValue>())
+        .checked_mul(std::mem::size_of::<u64>())
         .and_then(|offset| i32::try_from(offset).ok())
         .ok_or_else(|| fail("native spill offset exceeds Cranelift range"))?;
     Ok(builder.ins().iadd_imm_s(values, i64::from(byte_offset)))
@@ -3729,83 +5012,567 @@ fn native_frame_spill_load(
 ) -> Result<cranelift_codegen::ir::Value, NativeCompileError> {
     let pointer =
         native_frame_spill_pointer(native_context, pointer_type, spill_index, function, builder)?;
-    let payload_offset = i32::try_from(std::mem::offset_of!(VjValue, payload)).map_err(|_| {
-        NativeCompileError::new(
-            function.module,
-            None,
-            "native value payload offset exceeds Cranelift range".to_owned(),
-        )
-    })?;
     Ok(builder
         .ins()
-        .load(types::I64, MemFlagsData::trusted(), pointer, payload_offset))
+        .load(types::I64, MemFlagsData::trusted(), pointer, 0))
 }
 
-fn native_frame_spill_load_tag(
+fn native_frame_spill_is_initialized(
     native_context: cranelift_codegen::ir::Value,
     pointer_type: types::Type,
     spill_index: usize,
     function: &TypedCfgFunction,
     builder: &mut FunctionBuilder<'_>,
 ) -> Result<cranelift_codegen::ir::Value, NativeCompileError> {
-    let pointer =
-        native_frame_spill_pointer(native_context, pointer_type, spill_index, function, builder)?;
-    let tag_offset = i32::try_from(std::mem::offset_of!(VjValue, tag)).map_err(|_| {
-        NativeCompileError::new(
-            function.module,
-            None,
-            "native value tag offset exceeds Cranelift range".to_owned(),
-        )
-    })?;
+    let fail = |message: &str| NativeCompileError::new(function.module, None, message.to_owned());
+    let frame_offset = i32::try_from(std::mem::offset_of!(NativeRuntimeContext, frame))
+        .map_err(|_| fail("native context frame offset exceeds Cranelift range"))?;
+    let frame = builder.ins().load(
+        pointer_type,
+        MemFlagsData::trusted(),
+        native_context,
+        frame_offset,
+    );
+    let initialized_offset = i32::try_from(std::mem::offset_of!(VjNativeFrame, initialized))
+        .map_err(|_| fail("native frame initialization offset exceeds Cranelift range"))?;
+    let initialized_base = builder
+        .ins()
+        .load(pointer_type, MemFlagsData::trusted(), frame, initialized_offset);
+    let byte_offset = i32::try_from(spill_index)
+        .map_err(|_| fail("native spill initialization offset exceeds Cranelift range"))?;
+    let pointer = builder
+        .ins()
+        .iadd_imm_s(initialized_base, i64::from(byte_offset));
+    let initialized = builder
+        .ins()
+        .load(types::I8, MemFlagsData::trusted(), pointer, 0);
     Ok(builder
         .ins()
-        .load(types::I32, MemFlagsData::trusted(), pointer, tag_offset))
+        .icmp_imm_s(IntCC::NotEqual, initialized, 0))
 }
 
 fn native_frame_spill_store(
     native_context: cranelift_codegen::ir::Value,
     pointer_type: types::Type,
     spill_index: usize,
-    tag: cranelift_codegen::ir::Value,
     payload: cranelift_codegen::ir::Value,
+    initialized: cranelift_codegen::ir::Value,
     function: &TypedCfgFunction,
     builder: &mut FunctionBuilder<'_>,
 ) -> Result<(), NativeCompileError> {
     let pointer =
         native_frame_spill_pointer(native_context, pointer_type, spill_index, function, builder)?;
-    let tag_offset = i32::try_from(std::mem::offset_of!(VjValue, tag)).map_err(|_| {
-        NativeCompileError::new(
-            function.module,
-            None,
-            "native value tag offset exceeds Cranelift range".to_owned(),
-        )
-    })?;
-    let auxiliary_offset =
-        i32::try_from(std::mem::offset_of!(VjValue, auxiliary)).map_err(|_| {
+    let fail = |message: &str| NativeCompileError::new(function.module, None, message.to_owned());
+    let frame_offset = i32::try_from(std::mem::offset_of!(NativeRuntimeContext, frame))
+        .map_err(|_| fail("native context frame offset exceeds Cranelift range"))?;
+    let frame = builder.ins().load(
+        pointer_type,
+        MemFlagsData::trusted(),
+        native_context,
+        frame_offset,
+    );
+    let initialized_offset = i32::try_from(std::mem::offset_of!(VjNativeFrame, initialized))
+        .map_err(|_| fail("native frame initialization offset exceeds Cranelift range"))?;
+    let initialized_base = builder
+        .ins()
+        .load(pointer_type, MemFlagsData::trusted(), frame, initialized_offset);
+    let byte_offset = i32::try_from(spill_index)
+        .map_err(|_| fail("native spill initialization offset exceeds Cranelift range"))?;
+    let initialized_pointer = builder
+        .ins()
+        .iadd_imm_s(initialized_base, i64::from(byte_offset));
+    builder
+        .ins()
+        .store(MemFlagsData::trusted(), payload, pointer, 0);
+    builder
+        .ins()
+        .store(MemFlagsData::trusted(), initialized, initialized_pointer, 0);
+    Ok(())
+}
+
+fn native_inline_record_byte_offset(
+    field: &crate::native_frame_layout::NativeFrameFieldLayout,
+    function: &TypedCfgFunction,
+) -> Result<i32, NativeCompileError> {
+    usize::try_from(field.offset_words)
+        .ok()
+        .and_then(|words| words.checked_mul(std::mem::size_of::<u64>()))
+        .and_then(|bytes| i32::try_from(bytes).ok())
+        .ok_or_else(|| {
             NativeCompileError::new(
                 function.module,
                 None,
-                "native value auxiliary offset exceeds Cranelift range".to_owned(),
+                "inline record field offset exceeds Cranelift range".to_owned(),
             )
-        })?;
-    let payload_offset = i32::try_from(std::mem::offset_of!(VjValue, payload)).map_err(|_| {
-        NativeCompileError::new(
-            function.module,
-            None,
-            "native value payload offset exceeds Cranelift range".to_owned(),
-        )
-    })?;
-    let zero = builder.ins().iconst(types::I32, 0);
-    builder
-        .ins()
-        .store(MemFlagsData::trusted(), tag, pointer, tag_offset);
-    builder
-        .ins()
-        .store(MemFlagsData::trusted(), zero, pointer, auxiliary_offset);
-    builder
-        .ins()
-        .store(MemFlagsData::trusted(), payload, pointer, payload_offset);
+        })
+}
+
+struct NativeOwnerRecordLeaf {
+    output_index: usize,
+    destination_word: usize,
+    tagged: bool,
+}
+
+fn collect_native_owner_record_reads(
+    program: &TypedCfgProgram<'_>,
+    function: &TypedCfgFunction,
+    source: crate::syntax::Span,
+    type_id: crate::types::TypeId,
+    owner_output_index: Option<u32>,
+    base_word: usize,
+    layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
+    reads: &mut Vec<NativeStructFieldRead>,
+    leaves: &mut Vec<NativeOwnerRecordLeaf>,
+) -> Result<(), NativeCompileError> {
+    let fail =
+        |message: &str| NativeCompileError::new(function.module, Some(source), message.into());
+    let layout = layouts
+        .record(type_id)
+        .filter(|_| layouts.is_flat_projection_frame_record(type_id))
+        .ok_or_else(|| fail("owner-form record has no checked flat projection-frame layout"))?;
+    let Some(TypeKind::Nominal { declaration, .. }) = program.types().get(type_id).ok() else {
+        return Err(fail("owner-form frame source is not a nominal record"));
+    };
+    let owner_module_index = u32::try_from(declaration.module.index())
+        .map_err(|_| fail("native struct module index exceeds ABI range"))?;
+    let owner_item_index = u32::try_from(declaration.item_index)
+        .map_err(|_| fail("native struct declaration index exceeds ABI range"))?;
+    let owner_type_index = u32::try_from(type_id.index())
+        .map_err(|_| fail("native struct type index exceeds ABI range"))?;
+    for field in layout.fields.iter() {
+        let field_type_index = u32::try_from(field.type_id.index())
+            .map_err(|_| fail("native struct field type exceeds ABI range"))?;
+        let field_index = u32::try_from(field.index)
+            .map_err(|_| fail("native struct field index exceeds ABI range"))?;
+        let output_index = u32::try_from(reads.len())
+            .map_err(|_| fail("native struct field output index exceeds ABI range"))?;
+        reads.push(NativeStructFieldRead {
+            owner_output_index: owner_output_index.unwrap_or(u32::MAX),
+            owner_module_index,
+            owner_item_index,
+            owner_type_index,
+            field_index,
+            field_type_index,
+        });
+        let destination_word = base_word
+            .checked_add(
+                usize::try_from(field.offset_words)
+                    .map_err(|_| fail("native nested frame offset is out of range"))?,
+            )
+            .ok_or_else(|| fail("native nested frame offset overflow"))?;
+        match field.shape {
+            crate::native_frame_layout::NativeFrameValueShape::Scalar
+                if field.width_words == 1
+                    && matches!(
+                        program.types().get(field.type_id),
+                        Ok(TypeKind::Builtin(
+                            BuiltinType::Int | BuiltinType::Float | BuiltinType::Bool
+                        ))
+                    ) =>
+            {
+                leaves.push(NativeOwnerRecordLeaf {
+                    output_index: usize::try_from(output_index)
+                        .map_err(|_| fail("native record output index is out of range"))?,
+                    destination_word,
+                    tagged: false,
+                });
+            }
+            crate::native_frame_layout::NativeFrameValueShape::Reference
+                if field.width_words == 1
+                    && native_value_tag(program, field.type_id) == Some(VJ_VALUE_HEAP_HANDLE) =>
+            {
+                leaves.push(NativeOwnerRecordLeaf {
+                    output_index: usize::try_from(output_index)
+                        .map_err(|_| fail("native record output index is out of range"))?,
+                    destination_word,
+                    tagged: false,
+                });
+            }
+            crate::native_frame_layout::NativeFrameValueShape::Tagged
+                if field.width_words == 2
+                    && is_native_optional_string(program, field.type_id) =>
+            {
+                leaves.push(NativeOwnerRecordLeaf {
+                    output_index: usize::try_from(output_index)
+                        .map_err(|_| fail("native record output index is out of range"))?,
+                    destination_word,
+                    tagged: true,
+                });
+            }
+            crate::native_frame_layout::NativeFrameValueShape::Record(nested)
+                if nested == field.type_id
+                    && layouts.is_inline_word_record(nested)
+                    && layouts
+                        .inline_word_types(nested)
+                        .is_some_and(|words| words.len() == field.width_words as usize) =>
+            {
+                collect_native_owner_record_reads(
+                    program,
+                    function,
+                    source,
+                    nested,
+                    Some(output_index),
+                    destination_word,
+                    layouts,
+                    reads,
+                    leaves,
+                )?;
+            }
+            _ => {
+                return Err(fail(
+                    "owner-form frame materialization encountered a non-scalar field",
+                ));
+            }
+        }
+    }
     Ok(())
+}
+
+fn lower_native_owner_record_into_frame(
+    program: &TypedCfgProgram<'_>,
+    function: &TypedCfgFunction,
+    source: crate::syntax::Span,
+    type_id: crate::types::TypeId,
+    owner: cranelift_codegen::ir::Value,
+    base_word: usize,
+    destination: cranelift_codegen::ir::StackSlot,
+    layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
+    pointer_type: types::Type,
+    module: &mut JITModule,
+    struct_fields_id: FuncId,
+    native_context: cranelift_codegen::ir::Value,
+    error_block: cranelift_codegen::ir::Block,
+    builder: &mut FunctionBuilder<'_>,
+) -> Result<(), NativeCompileError> {
+    let fail =
+        |message: &str| NativeCompileError::new(function.module, Some(source), message.into());
+    if !layouts.record(type_id).is_some_and(|layout| {
+        layouts.is_flat_projection_frame_record(type_id)
+            && native_projection_frame_record_supported(program, layout)
+    }) {
+        return Err(fail(
+            "owner-form record has no supported checked projection-frame layout",
+        ));
+    }
+    let mut reads = Vec::new();
+    let mut leaves = Vec::new();
+    collect_native_owner_record_reads(
+        program,
+        function,
+        source,
+        type_id,
+        None,
+        base_word,
+        layouts,
+        &mut reads,
+        &mut leaves,
+    )?;
+    let field_count = u32::try_from(reads.len())
+        .ok()
+        .filter(|count| *count > 0 && *count <= 1024)
+        .ok_or_else(|| fail("native record field count exceeds the checked ABI limit"))?;
+    let descriptors_size = reads
+        .len()
+        .checked_mul(std::mem::size_of::<NativeStructFieldRead>())
+        .and_then(|size| u32::try_from(size).ok())
+        .ok_or_else(|| fail("native record field descriptors exceed ABI range"))?;
+    let output_size = reads
+        .len()
+        .checked_mul(std::mem::size_of::<VjValue>())
+        .and_then(|size| u32::try_from(size).ok())
+        .ok_or_else(|| fail("native record field output exceeds ABI range"))?;
+    let descriptors_slot = builder.create_sized_stack_slot(StackSlotData::new(
+        StackSlotKind::ExplicitSlot,
+        descriptors_size,
+        2,
+    ));
+    let output_slot = builder.create_sized_stack_slot(StackSlotData::new(
+        StackSlotKind::ExplicitSlot,
+        output_size,
+        3,
+    ));
+    let descriptors = builder.ins().stack_addr(pointer_type, descriptors_slot, 0);
+    let output = builder.ins().stack_addr(pointer_type, output_slot, 0);
+    for (descriptor_index, descriptor) in reads.iter().enumerate() {
+        let descriptor_offset = descriptor_index
+            .checked_mul(std::mem::size_of::<NativeStructFieldRead>())
+            .and_then(|offset| i32::try_from(offset).ok())
+            .ok_or_else(|| fail("native struct descriptor offset exceeds ABI range"))?;
+        let descriptor_pointer =
+            builder
+                .ins()
+                .stack_addr(pointer_type, descriptors_slot, descriptor_offset);
+        let words = [
+            descriptor.owner_output_index,
+            descriptor.owner_module_index,
+            descriptor.owner_item_index,
+            descriptor.owner_type_index,
+            descriptor.field_index,
+            descriptor.field_type_index,
+        ];
+        for (word_index, word) in words.into_iter().enumerate() {
+            let offset = word_index
+                .checked_mul(std::mem::size_of::<u32>())
+                .and_then(|offset| i32::try_from(offset).ok())
+                .ok_or_else(|| fail("native struct descriptor word offset exceeds ABI range"))?;
+            let target = builder
+                .ins()
+                .iadd_imm_s(descriptor_pointer, i64::from(offset));
+            let value = builder.ins().iconst(types::I32, i64::from(word));
+            builder
+                .ins()
+                .store(MemFlagsData::trusted(), value, target, 0);
+        }
+    }
+    let helper = module.declare_func_in_func(struct_fields_id, builder.func);
+    let count_value = builder.ins().iconst(types::I64, i64::from(field_count));
+    let call = builder.ins().call(
+        helper,
+        &[native_context, owner, descriptors, count_value, output],
+    );
+    if builder.inst_results(call).is_empty() {
+        return Err(fail("native struct fields helper returned no status"));
+    }
+    guard_native_status(builder, native_context, error_block);
+    for leaf in leaves {
+        let output_base = leaf
+            .output_index
+            .checked_mul(std::mem::size_of::<VjValue>())
+            .ok_or_else(|| fail("native struct field output offset overflows"))?;
+        if leaf.tagged {
+            let tag_offset = output_base
+                .checked_add(std::mem::offset_of!(VjValue, tag))
+                .and_then(|offset| i32::try_from(offset).ok())
+                .ok_or_else(|| fail("native tagged field tag offset exceeds ABI range"))?;
+            let auxiliary_offset = output_base
+                .checked_add(std::mem::offset_of!(VjValue, auxiliary))
+                .and_then(|offset| i32::try_from(offset).ok())
+                .ok_or_else(|| fail("native tagged field auxiliary offset exceeds ABI range"))?;
+            let tag = builder
+                .ins()
+                .load(types::I32, MemFlagsData::trusted(), output, tag_offset);
+            let auxiliary = builder.ins().load(
+                types::I32,
+                MemFlagsData::trusted(),
+                output,
+                auxiliary_offset,
+            );
+            let tag = builder.ins().uextend(types::I64, tag);
+            let auxiliary = builder.ins().uextend(types::I64, auxiliary);
+            let auxiliary = builder.ins().ishl_imm_u(auxiliary, 32);
+            let header = builder.ins().bor(tag, auxiliary);
+            let header_offset = leaf
+                .destination_word
+                .checked_mul(std::mem::size_of::<u64>())
+                .and_then(|offset| i32::try_from(offset).ok())
+                .ok_or_else(|| fail("native tagged frame offset exceeds Cranelift range"))?;
+            let header_target = builder
+                .ins()
+                .stack_addr(pointer_type, destination, header_offset);
+            builder
+                .ins()
+                .store(MemFlagsData::trusted(), header, header_target, 0);
+        }
+        let payload_offset = output_base
+            .checked_add(std::mem::offset_of!(VjValue, payload))
+            .and_then(|offset| i32::try_from(offset).ok())
+            .ok_or_else(|| fail("native struct field output offset exceeds ABI range"))?;
+        let payload =
+            builder
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), output, payload_offset);
+        let byte_offset = leaf
+            .destination_word
+            .checked_add(usize::from(leaf.tagged))
+            .and_then(|word| word.checked_mul(std::mem::size_of::<u64>()))
+            .and_then(|offset| i32::try_from(offset).ok())
+            .ok_or_else(|| fail("native nested frame byte offset exceeds Cranelift range"))?;
+        let target = builder
+            .ins()
+            .stack_addr(pointer_type, destination, byte_offset);
+        builder
+            .ins()
+            .store(MemFlagsData::trusted(), payload, target, 0);
+    }
+    Ok(())
+}
+
+fn lower_native_record_frame_argument(
+    program: &TypedCfgProgram<'_>,
+    function: &TypedCfgFunction,
+    source: crate::syntax::Span,
+    value: &crate::cfg_ir::CfgValue,
+    inline_scalar_records: &HashSet<CfgValueId>,
+    value_variables: &[Variable],
+    frame_layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
+    pointer_type: types::Type,
+    module: &mut JITModule,
+    struct_fields_id: FuncId,
+    native_context: cranelift_codegen::ir::Value,
+    error_block: cranelift_codegen::ir::Block,
+    builder: &mut FunctionBuilder<'_>,
+) -> Result<cranelift_codegen::ir::Value, NativeCompileError> {
+    let fail =
+        |message: &str| NativeCompileError::new(function.module, Some(source), message.into());
+    let layout = frame_layouts
+        .record(value.ty)
+        .ok_or_else(|| fail("typed direct-call record argument has no checked frame layout"))?;
+    if !frame_layouts.is_flat_projection_frame_record(value.ty)
+        || !native_projection_frame_record_supported(program, layout)
+    {
+        return Err(fail(
+            "typed direct-call record argument requires a supported flat checked layout",
+        ));
+    }
+    let value_payload = use_value(builder, value_variables, value.id, function)
+        .map_err(|message| fail(&message))?;
+    if inline_scalar_records.contains(&value.id) {
+        return Ok(if pointer_type == types::I64 {
+            value_payload
+        } else {
+            builder.ins().ireduce(pointer_type, value_payload)
+        });
+    }
+    let byte_size = layout
+        .word_kinds
+        .len()
+        .checked_mul(std::mem::size_of::<u64>())
+        .and_then(|size| u32::try_from(size).ok())
+        .filter(|size| *size != 0)
+        .ok_or_else(|| fail("typed direct-call frame exceeds the Cranelift stack-slot range"))?;
+    let stack_slot = builder.create_sized_stack_slot(StackSlotData::new(
+        StackSlotKind::ExplicitSlot,
+        byte_size,
+        3,
+    ));
+    lower_native_owner_record_into_frame(
+        program,
+        function,
+        source,
+        value.ty,
+        value_payload,
+        0,
+        stack_slot,
+        frame_layouts,
+        pointer_type,
+        module,
+        struct_fields_id,
+        native_context,
+        error_block,
+        builder,
+    )?;
+    Ok(builder.ins().stack_addr(pointer_type, stack_slot, 0))
+}
+
+fn spill_native_inline_record(
+    program: &TypedCfgProgram<'_>,
+    layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
+    function: &TypedCfgFunction,
+    record: &crate::native_frame_layout::NativeRecordFrameLayout,
+    spill: &NativeInlineRecordSpill,
+    stack_slot: cranelift_codegen::ir::StackSlot,
+    native_context: cranelift_codegen::ir::Value,
+    pointer_type: types::Type,
+    builder: &mut FunctionBuilder<'_>,
+) -> Result<(), NativeCompileError> {
+    let fail = |message: &str| NativeCompileError::new(function.module, None, message.to_owned());
+    let word_types = layouts
+        .inline_word_types(record.type_id)
+        .ok_or_else(|| fail("inline record has no flattened checked word types"))?;
+    if spill.fields.len() != word_types.len() || word_types.len() != record.word_kinds.len() {
+        return Err(fail(
+            "inline record spill differs from its checked frame layout",
+        ));
+    }
+    for (word, (type_id, field_spill)) in word_types.iter().zip(spill.fields.iter()).enumerate() {
+        let expected_tag = native_value_tag(program, *type_id)
+            .ok_or_else(|| fail("inline record word has no native ABI tag"))?;
+        if field_spill.tag != expected_tag {
+            return Err(fail("inline record word differs from its typed spill slot"));
+        }
+        let offset = word
+            .checked_mul(std::mem::size_of::<u64>())
+            .and_then(|bytes| i32::try_from(bytes).ok())
+            .ok_or_else(|| fail("inline record spill offset exceeds Cranelift range"))?;
+        let address = builder.ins().stack_addr(pointer_type, stack_slot, offset);
+        let payload = builder
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), address, 0);
+        let initialized = builder.ins().iconst(types::I8, 1);
+        native_frame_spill_store(
+            native_context,
+            pointer_type,
+            field_spill.index,
+            payload,
+            initialized,
+            function,
+            builder,
+        )?;
+    }
+    Ok(())
+}
+
+fn restore_native_inline_record(
+    program: &TypedCfgProgram<'_>,
+    layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
+    function: &TypedCfgFunction,
+    record: &crate::native_frame_layout::NativeRecordFrameLayout,
+    spill: &NativeInlineRecordSpill,
+    stack_slot: cranelift_codegen::ir::StackSlot,
+    native_context: cranelift_codegen::ir::Value,
+    pointer_type: types::Type,
+    error_block: cranelift_codegen::ir::Block,
+    builder: &mut FunctionBuilder<'_>,
+) -> Result<cranelift_codegen::ir::Value, NativeCompileError> {
+    let fail = |message: &str| NativeCompileError::new(function.module, None, message.to_owned());
+    let word_types = layouts
+        .inline_word_types(record.type_id)
+        .ok_or_else(|| fail("inline record has no flattened checked word types"))?;
+    if spill.fields.len() != word_types.len() || word_types.len() != record.word_kinds.len() {
+        return Err(fail(
+            "inline record spill differs from its checked frame layout",
+        ));
+    }
+    for (word, (type_id, field_spill)) in word_types.iter().zip(spill.fields.iter()).enumerate() {
+        let expected_tag = native_value_tag(program, *type_id)
+            .ok_or_else(|| fail("inline record word has no native ABI tag"))?;
+        if field_spill.tag != expected_tag {
+            return Err(fail("inline record word differs from its typed spill slot"));
+        }
+        let initialized = native_frame_spill_is_initialized(
+            native_context,
+            pointer_type,
+            field_spill.index,
+            function,
+            builder,
+        )?;
+        let field_restore = builder.create_block();
+        builder
+            .ins()
+            .brif(initialized, field_restore, &[], error_block, &[]);
+        builder.switch_to_block(field_restore);
+        let payload = native_frame_spill_load(
+            native_context,
+            pointer_type,
+            field_spill.index,
+            function,
+            builder,
+        )?;
+        let offset = word
+            .checked_mul(std::mem::size_of::<u64>())
+            .and_then(|bytes| i32::try_from(bytes).ok())
+            .ok_or_else(|| fail("inline record restore offset exceeds Cranelift range"))?;
+        let address = builder.ins().stack_addr(pointer_type, stack_slot, offset);
+        builder
+            .ins()
+            .store(MemFlagsData::trusted(), payload, address, 0);
+    }
+    let address = builder.ins().stack_addr(pointer_type, stack_slot, 0);
+    Ok(if pointer_type == types::I64 {
+        address
+    } else {
+        builder.ins().uextend(types::I64, address)
+    })
 }
 
 fn guard_native_status(
@@ -3873,6 +5640,12 @@ unsafe extern "C" fn native_host_call_thunk(
     } else {
         unsafe { std::slice::from_raw_parts(arguments, argument_count) }
     };
+    #[cfg(feature = "execution-diagnostics")]
+    adapter
+        .state
+        .set_diagnostic_native_safepoint_source(unsafe {
+            native_safepoint_source_start(runtime_context.safepoint_roots)
+        });
     #[cfg(feature = "solution-native-baseline")]
     let native_roots_active = if adapter.state.native_safepoint_collection_due(0) {
         let native_roots = match unsafe {
@@ -3891,6 +5664,12 @@ unsafe extern "C" fn native_host_call_thunk(
                 return VjStatus::FAILED;
             }
         };
+        #[cfg(feature = "execution-diagnostics")]
+        adapter
+            .state
+            .set_diagnostic_native_safepoint_source(unsafe {
+                native_safepoint_source_start(runtime_context.safepoint_roots)
+            });
         adapter.state.begin_native_safepoint(native_roots);
         true
     } else {
@@ -4688,9 +6467,9 @@ unsafe extern "C" fn native_value_array_literal(
                             "native value-array element does not match its checked type",
                         ));
                     }
-                    values.push(value);
+                    values.push(*descriptor);
                 }
-                state.create_native_array(values)
+                state.create_native_value_array(*element_type, values)
             },
         )
     })) {
@@ -4767,6 +6546,11 @@ unsafe extern "C" fn native_value_array_index(
             &[handle],
             "panic while indexing a native value array",
             |state| {
+                if let Some(value) =
+                    state.native_value_array_element_if_typed(handle, index, *element_type)?
+                {
+                    return Ok(value);
+                }
                 let value = state.native_array_element(handle, index)?;
                 if !state.native_value_matches_type(&value, *element_type, adapter.program.types())
                 {
@@ -4877,7 +6661,10 @@ unsafe extern "C" fn native_array_append(
                         "native appended value does not match its checked element type",
                     ));
                 }
-                state.append_native_array_value(array_handle, decoded)
+                match state.append_native_value_array_element(array_handle, *element_type, value)? {
+                    Some(updated) => Ok(updated),
+                    None => state.append_native_array_value(array_handle, decoded),
+                }
             },
         )
     }));
@@ -4954,15 +6741,18 @@ unsafe extern "C" fn native_array_set(
         },
         payload: value_payload as u64,
     };
-    let mut roots = vec![array_handle];
-    if value.tag == VJ_VALUE_HEAP_HANDLE {
-        roots.push(value);
-    }
+    let mut roots = [array_handle; 2];
+    let root_count = if value.tag == VJ_VALUE_HEAP_HANDLE {
+        roots[1] = value;
+        2
+    } else {
+        1
+    };
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         with_native_helper_roots(
             runtime_context,
             adapter.state,
-            &roots,
+            &roots[..root_count],
             "panic while assigning a native array element",
             |state| {
                 let decoded =
@@ -4977,7 +6767,15 @@ unsafe extern "C" fn native_array_set(
                         "native assigned value does not match its checked element type",
                     ));
                 }
-                state.set_native_array_element(array_handle, index, decoded)
+                match state.set_native_value_array_element(
+                    array_handle,
+                    index,
+                    *element_type,
+                    value,
+                )? {
+                    Some(updated) => Ok(updated),
+                    None => state.set_native_array_element(array_handle, index, decoded),
+                }
             },
         )
     }));
@@ -5001,7 +6799,7 @@ fn with_native_helper_roots<T>(
     runtime_context: &mut NativeRuntimeContext,
     state: &mut ExecutionState<'_>,
     arguments: &[VjValue],
-    panic_message: &str,
+    panic_message: &'static str,
     operation: impl FnOnce(&mut ExecutionState<'_>) -> Result<T, RuntimeError>,
 ) -> Result<T, RuntimeError> {
     with_native_helper_roots_with_heap_allocation(
@@ -5020,9 +6818,13 @@ fn with_native_helper_roots_with_heap_allocation<T>(
     state: &mut ExecutionState<'_>,
     arguments: &[VjValue],
     pending_heap_allocations: usize,
-    panic_message: &str,
+    panic_message: &'static str,
     operation: impl FnOnce(&mut ExecutionState<'_>) -> Result<T, RuntimeError>,
 ) -> Result<T, RuntimeError> {
+    #[cfg(feature = "execution-diagnostics")]
+    state.set_diagnostic_native_safepoint_source(unsafe {
+        native_safepoint_source_start(runtime_context.safepoint_roots)
+    });
     let roots_active = state.native_safepoint_collection_due(pending_heap_allocations);
     if roots_active {
         let roots = unsafe {
@@ -5034,8 +6836,16 @@ fn with_native_helper_roots_with_heap_allocation<T>(
                 state.native_task_arena_id(),
             )
         }?;
+        #[cfg(feature = "execution-diagnostics")]
+        state.set_diagnostic_native_safepoint_source(unsafe {
+            native_safepoint_source_start(runtime_context.safepoint_roots)
+        });
         state.begin_native_safepoint(roots);
     }
+    #[cfg(feature = "execution-diagnostics")]
+    let sample_helper_time = state.begin_native_runtime_helper_sample(panic_message);
+    #[cfg(feature = "execution-diagnostics")]
+    let helper_started = sample_helper_time.then(std::time::Instant::now);
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let collected =
             state.maybe_collect_runtime_at_native_safepoint(pending_heap_allocations)?;
@@ -5044,6 +6854,20 @@ fn with_native_helper_roots_with_heap_allocation<T>(
         }
         operation(state)
     }));
+    #[cfg(feature = "execution-diagnostics")]
+    if let Ok(Err(error)) = &outcome {
+        eprintln!(
+            "[VJ_NATIVE_HELPER_FAILURE] helper={panic_message:?} arena={} error={error:?}",
+            state.native_value_arena_id(),
+        );
+    }
+    #[cfg(feature = "execution-diagnostics")]
+    if let Some(helper_started) = helper_started {
+        state.record_native_runtime_helper_sample(
+            panic_message,
+            helper_started.elapsed().as_nanos(),
+        );
+    }
     if roots_active {
         state.end_native_safepoint()?;
     }
@@ -5060,8 +6884,13 @@ fn native_struct_declaration(
     module_index: u32,
     item_index: u32,
 ) -> Result<DeclarationId, RuntimeError> {
-    native_struct_type_identity(program, type_index, module_index, item_index)
-        .map(|(declaration, _)| declaration)
+    let type_id = native_struct_type_identity(program, type_index, module_index, item_index)?;
+    match program.types().get(type_id) {
+        Ok(TypeKind::Nominal { declaration, .. }) => Ok(*declaration),
+        _ => Err(native_abi_error(
+            "native Int struct type identity is invalid",
+        )),
+    }
 }
 
 #[cfg(feature = "solution-native-baseline")]
@@ -5070,7 +6899,7 @@ fn native_struct_type_identity(
     type_index: u32,
     module_index: u32,
     item_index: u32,
-) -> Result<(DeclarationId, Vec<crate::types::TypeId>), RuntimeError> {
+) -> Result<crate::types::TypeId, RuntimeError> {
     let Some(type_id) = program.types().type_id_at_index(type_index) else {
         return Err(native_abi_error(
             "native Int struct type identity is invalid",
@@ -5081,13 +6910,11 @@ fn native_struct_type_identity(
     let expected_item = usize::try_from(item_index)
         .map_err(|_| native_abi_error("native Int struct item index is invalid"))?;
     match program.types().get(type_id) {
-        Ok(TypeKind::Nominal {
-            declaration,
-            arguments,
-        }) if declaration.module.index() == expected_module
-            && declaration.item_index == expected_item =>
+        Ok(TypeKind::Nominal { declaration, .. })
+            if declaration.module.index() == expected_module
+                && declaration.item_index == expected_item =>
         {
-            Ok((*declaration, arguments.clone()))
+            Ok(type_id)
         }
         _ => Err(native_abi_error(
             "native Int struct declaration does not match its checked type",
@@ -5119,9 +6946,9 @@ unsafe extern "C" fn native_struct_literal(
             .user_data
             .cast::<NativeHostAdapter<'_, '_>>()
     };
-    let (declaration, type_arguments) =
+    let type_id =
         match native_struct_type_identity(adapter.program, type_index, module_index, item_index) {
-            Ok(declaration) => declaration,
+            Ok(type_id) => type_id,
             Err(error) => {
                 adapter.error = Some(error);
                 runtime_context.status = VjStatus::FAILED.0;
@@ -5149,9 +6976,10 @@ unsafe extern "C" fn native_struct_literal(
         unsafe { std::slice::from_raw_parts(fields, field_count) }
     };
     let program = adapter.program;
-    let mut function_declarations = Vec::with_capacity(field_count);
-    let mut field_types = Vec::with_capacity(field_count);
-    for field in fields {
+    let value_arena_id = adapter.state.native_value_arena_id();
+    let mut native_fields = Vec::with_capacity(field_count);
+    let mut input_handles = Vec::with_capacity(field_count);
+    for (field_index, field) in fields.iter().enumerate() {
         let Some(field_type) = program.types().type_id_at_index(field.value_type_index) else {
             adapter.error = Some(native_abi_error(
                 "native struct field type index is invalid",
@@ -5159,214 +6987,92 @@ unsafe extern "C" fn native_struct_literal(
             runtime_context.status = VjStatus::FAILED.0;
             return 0;
         };
-        let field_kind = program.types().get(field_type);
         let field_value = VjValue {
             tag: field.value_tag,
             auxiliary: field.value_auxiliary,
             payload: field.value_payload,
         };
-        let declaration = if field.value_tag == VJ_VALUE_FUNCTION_ID
-            && field.value_auxiliary == 0
-            && matches!(field_kind, Ok(TypeKind::Function { .. }))
-        {
-            if field_value
-                .as_native_closure_handle(adapter.state.native_value_arena_id())
-                .is_some()
-            {
-                None
-            } else if let Some((module_index, item_index)) = field_value.as_function_id() {
-                let declaration = DeclarationId {
-                    module: ModuleId::from_index(module_index),
-                    item_index: item_index as usize,
-                };
-                if !native_function_type_matches(program, field_type, declaration) {
-                    adapter.error = Some(native_abi_error(
-                        "native struct function field target does not match a supported direct function type",
-                    ));
-                    runtime_context.status = VjStatus::FAILED.0;
-                    return 0;
+        if !native_abi_value_matches_field_type(adapter.state, program, field_value, field_type) {
+            let actual_kind = if field_value.tag == VJ_VALUE_HEAP_HANDLE {
+                match adapter.state.decode_native_heap_value(field_value) {
+                    Ok(RuntimeValue::String(_)) => "string",
+                    Ok(RuntimeValue::Bytes(_)) => "bytes",
+                    Ok(RuntimeValue::Array(_)) => "array",
+                    Ok(RuntimeValue::Struct { .. }) => "struct",
+                    Ok(RuntimeValue::HttpRouteIndex(_)) => "HTTP route index",
+                    Ok(RuntimeValue::Enum { .. }) => "enum",
+                    Ok(RuntimeValue::Closure(_)) => "closure",
+                    Ok(RuntimeValue::Integer(_)) => "integer",
+                    Ok(RuntimeValue::Float(_)) => "float",
+                    Ok(RuntimeValue::Boolean(_)) => "boolean",
+                    Ok(RuntimeValue::Null) => "null",
+                    Ok(RuntimeValue::Function(_)) => "function",
+                    Ok(RuntimeValue::Task(_)) => "task",
+                    Ok(RuntimeValue::Object(_)) => "object",
+                    Ok(RuntimeValue::EnumConstructor { .. }) => "enum constructor",
+                    Ok(RuntimeValue::Cell(_)) => "cell",
+                    Ok(RuntimeValue::HostCallable(_)) => "host callable",
+                    Err(_) => "invalid or stale heap handle",
                 }
-                Some(declaration)
             } else {
-                adapter.error = Some(native_abi_error(
-                    "native struct function field identity is malformed",
-                ));
+                "non-heap ABI value"
+            };
+            adapter.error = Some(native_abi_error(&format!(
+                "native struct field {field_index} (checked type {:?}, ABI tag {}, auxiliary {}, actual value kind {actual_kind}) does not match its checked type",
+                program.types().get(field_type),
+                field_value.tag,
+                field_value.auxiliary,
+            )));
+            runtime_context.status = VjStatus::FAILED.0;
+            return 0;
+        }
+        let name_length = usize::try_from(field.name_length)
+            .ok()
+            .filter(|length| *length > 0 && *length <= MAX_NATIVE_STRUCT_FIELD_NAME_BYTES)
+            .ok_or_else(|| native_abi_error("native struct field name length is invalid"));
+        let name_length = match name_length {
+            Ok(length) => length,
+            Err(error) => {
+                adapter.error = Some(error);
                 runtime_context.status = VjStatus::FAILED.0;
                 return 0;
             }
-        } else if field.value_tag == VJ_VALUE_HEAP_HANDLE
-            && field.value_auxiliary == 0
-            && matches!(field_kind, Ok(TypeKind::Function { .. }))
-        {
-            None
-        } else if field.value_tag == VJ_VALUE_INT
-            && field.value_auxiliary == 0
-            && (matches!(field_kind, Ok(TypeKind::Builtin(BuiltinType::Int)))
-                || is_native_unit_enum(program, field_type))
-        {
-            None
-        } else if field.value_tag == VJ_VALUE_BOOL
-            && field.value_auxiliary == 0
-            && matches!(field_kind, Ok(TypeKind::Builtin(BuiltinType::Bool)))
-        {
-            None
-        } else if field.value_tag == VJ_VALUE_NULL
-            && field.value_auxiliary == 0
-            && native_struct_null_field_type_supported(program, field_type)
-        {
-            None
-        } else if field.value_tag == VJ_VALUE_HEAP_HANDLE
-            && field.value_auxiliary == 0
-            && native_struct_heap_field_type_supported(program, field_type)
-        {
-            None
-        } else {
+        };
+        if field.name.is_null() {
             adapter.error = Some(native_abi_error(
-                "native nominal struct field tag does not match its checked field type",
+                "native struct field descriptor is invalid",
             ));
             runtime_context.status = VjStatus::FAILED.0;
             return 0;
-        };
-        function_declarations.push(declaration);
-        field_types.push(field_type);
-    }
-    let input_handles = fields
-        .iter()
-        .filter_map(|field| {
-            let value = VjValue {
-                tag: field.value_tag,
-                auxiliary: field.value_auxiliary,
-                payload: field.value_payload,
-            };
-            if value.tag == VJ_VALUE_HEAP_HANDLE {
-                Some(value)
-            } else {
-                value.as_native_closure_handle(adapter.state.native_value_arena_id())
+        }
+        // SAFETY: the descriptor points to a generated stack slot that
+        // remains live through this helper call.
+        let name_bytes = unsafe { std::slice::from_raw_parts(field.name, name_length) };
+        let name = match std::str::from_utf8(name_bytes) {
+            Ok(name) => name,
+            Err(_) => {
+                adapter.error = Some(native_abi_error("native struct field name is not UTF-8"));
+                runtime_context.status = VjStatus::FAILED.0;
+                return 0;
             }
-        })
-        .collect::<Vec<_>>();
-    let value_arena_id = adapter.state.native_value_arena_id();
+        };
+        native_fields.push(crate::native_values::NativeStructField {
+            name: name.to_owned(),
+            ty: field_type,
+            value: field_value,
+        });
+        if field_value.tag == VJ_VALUE_HEAP_HANDLE {
+            input_handles.push(field_value);
+        } else if let Some(handle) = field_value.as_native_closure_handle(value_arena_id) {
+            input_handles.push(handle);
+        }
+    }
     match with_native_helper_roots(
         runtime_context,
         adapter.state,
         &input_handles,
         "panic while creating a native nominal struct",
-        |state| {
-            let mut decoded_fields = Vec::with_capacity(field_count);
-            let mut field_names = std::collections::HashSet::with_capacity(field_count);
-            for ((field, function_declaration), field_type) in
-                fields.iter().zip(&function_declarations).zip(&field_types)
-            {
-                let name_length = usize::try_from(field.name_length)
-                    .ok()
-                    .filter(|length| *length > 0 && *length <= MAX_NATIVE_STRUCT_FIELD_NAME_BYTES)
-                    .ok_or_else(|| {
-                        native_abi_error("native struct field name length is invalid")
-                    })?;
-                if field.name.is_null() {
-                    return Err(native_abi_error(
-                        "native struct field descriptor is invalid",
-                    ));
-                }
-                // SAFETY: the descriptor points to a generated stack slot that
-                // remains live through this helper call.
-                let name_bytes = unsafe { std::slice::from_raw_parts(field.name, name_length) };
-                let name = std::str::from_utf8(name_bytes)
-                    .map_err(|_| native_abi_error("native struct field name is not UTF-8"))?;
-                if !field_names.insert(name.to_owned()) {
-                    return Err(native_abi_error("native struct has duplicate field names"));
-                }
-                let value = match field.value_tag {
-                    VJ_VALUE_INT if field.value_auxiliary == 0 => decode_native_typed_value(
-                        VjValue {
-                            tag: field.value_tag,
-                            auxiliary: field.value_auxiliary,
-                            payload: field.value_payload,
-                        },
-                        *field_type,
-                        state,
-                        program,
-                    )?,
-                    VJ_VALUE_BOOL
-                        if field.value_auxiliary == 0
-                            && matches!(
-                                program.types().get(*field_type),
-                                Ok(TypeKind::Builtin(BuiltinType::Bool))
-                            ) =>
-                    {
-                        RuntimeValue::Boolean(field.value_payload != 0)
-                    }
-                    VJ_VALUE_NULL
-                        if field.value_auxiliary == 0
-                            && native_struct_null_field_type_supported(program, *field_type) =>
-                    {
-                        RuntimeValue::Null
-                    }
-                    VJ_VALUE_HEAP_HANDLE if field.value_auxiliary == 0 => {
-                        let value = state.decode_native_heap_value(VjValue {
-                            tag: field.value_tag,
-                            auxiliary: field.value_auxiliary,
-                            payload: field.value_payload,
-                        })?;
-                        if !native_runtime_value_matches_field_type(
-                            state,
-                            program,
-                            &value,
-                            *field_type,
-                        ) {
-                            return Err(native_abi_error(
-                                "native struct heap field value does not match its checked type",
-                            ));
-                        }
-                        value
-                    }
-                    VJ_VALUE_FUNCTION_ID
-                        if field.value_auxiliary == 0
-                            && matches!(
-                                program.types().get(*field_type),
-                                Ok(TypeKind::Function { .. })
-                            ) =>
-                    {
-                        let field_value = VjValue {
-                            tag: field.value_tag,
-                            auxiliary: field.value_auxiliary,
-                            payload: field.value_payload,
-                        };
-                        let value = if let Some(closure) =
-                            field_value.as_native_closure_handle(value_arena_id)
-                        {
-                            state.decode_native_heap_value(closure)?
-                        } else {
-                            function_declaration
-                                .map(RuntimeValue::Function)
-                                .ok_or_else(|| {
-                                    native_abi_error(
-                                        "native struct function field target is invalid",
-                                    )
-                                })?
-                        };
-                        if !native_runtime_value_matches_field_type(
-                            state,
-                            program,
-                            &value,
-                            *field_type,
-                        ) {
-                            return Err(native_abi_error(
-                                "native struct function field value does not match its checked type",
-                            ));
-                        }
-                        value
-                    }
-                    _ => {
-                        return Err(native_abi_error(
-                            "native struct field value tag is unsupported",
-                        ));
-                    }
-                };
-                decoded_fields.push((name.to_owned(), value));
-            }
-            state.create_native_struct(declaration, type_arguments, decoded_fields)
-        },
+        |state| state.create_native_struct_from_abi(type_id, native_fields),
     ) {
         Ok(handle) => handle.payload as i64,
         Err(error) => {
@@ -5506,23 +7212,12 @@ unsafe extern "C" fn native_closure_create(
         |state| {
             let values = captures
                 .iter()
-                .zip(&function.captures)
-                .map(|(field, capture)| {
-                    let value = VjValue {
-                        tag: field.value_tag,
-                        auxiliary: field.value_auxiliary,
-                        payload: field.value_payload,
-                    };
-                    match capture.mode {
-                        crate::typed_hir::CaptureMode::Value => {
-                            decode_native_typed_value(value, capture.ty, state, adapter.program)
-                        }
-                        crate::typed_hir::CaptureMode::SharedCell => {
-                            state.native_cell_reference(value, capture.ty, adapter.program.types())
-                        }
-                    }
+                .map(|field| VjValue {
+                    tag: field.value_tag,
+                    auxiliary: field.value_auxiliary,
+                    payload: field.value_payload,
                 })
-                .collect::<Result<Vec<_>, _>>()?;
+                .collect::<Vec<_>>();
             state.create_native_closure(
                 adapter.program.types(),
                 code,
@@ -5550,14 +7245,119 @@ unsafe extern "C" fn native_closure_create(
 }
 
 #[cfg(feature = "solution-native-baseline")]
-unsafe extern "C" fn native_closure_capture(
+unsafe extern "C" fn native_closure_captures(
     context: *mut NativeRuntimeContext,
     closure_payload: i64,
     module_index: u32,
     span_start: u32,
     span_end: u32,
-    capture_index: u32,
-    capture_type_index: u32,
+    output_payloads: *mut u64,
+    output_count: u32,
+) -> i32 {
+    if context.is_null() {
+        return 1;
+    }
+    // SAFETY: generated code passes the invocation-local context.
+    let runtime_context = unsafe { &mut *context };
+    if runtime_context.user_data.is_null() {
+        runtime_context.status = VjStatus::FAILED.0;
+        return 1;
+    }
+    // SAFETY: user_data points to the adapter paired with this context.
+    let adapter = unsafe {
+        &mut *runtime_context
+            .user_data
+            .cast::<NativeHostAdapter<'_, '_>>()
+    };
+    let code = ClosureCodeId {
+        module: ModuleId::from_index(module_index),
+        span: crate::syntax::Span {
+            start: span_start as usize,
+            end: span_end as usize,
+        },
+    };
+    let output_count = output_count as usize;
+    if output_count == 0 || output_count > 1024 || output_payloads.is_null() {
+        adapter.error = Some(native_abi_error(
+            "native closure capture output range is invalid",
+        ));
+        runtime_context.status = VjStatus::FAILED.0;
+        return 1;
+    }
+    let Some(declaration) = synthetic_closure_declaration(code) else {
+        adapter.error = Some(native_abi_error(
+            "native closure capture identity exceeds function-ID range",
+        ));
+        runtime_context.status = VjStatus::FAILED.0;
+        return 1;
+    };
+    let Some(function) = find_declaration(adapter.program, declaration) else {
+        adapter.error = Some(native_abi_error(
+            "native closure capture target is not present in the checked program",
+        ));
+        runtime_context.status = VjStatus::FAILED.0;
+        return 1;
+    };
+    if function.closure_code != Some(code) || function.captures.len() != output_count {
+        adapter.error = Some(native_abi_error(
+            "native closure capture count or code identity differs from its checked target",
+        ));
+        runtime_context.status = VjStatus::FAILED.0;
+        return 1;
+    }
+    let closure = VjValue {
+        tag: VJ_VALUE_FUNCTION_ID,
+        auxiliary: 0,
+        payload: closure_payload as u64,
+    }
+    .as_native_closure_handle(adapter.state.native_value_arena_id());
+    let Some(closure) = closure else {
+        adapter.error = Some(native_abi_error(
+            "native dynamic callable is not an encoded closure reference",
+        ));
+        runtime_context.status = VjStatus::FAILED.0;
+        return 1;
+    };
+    match with_native_helper_roots(
+        runtime_context,
+        adapter.state,
+        &[closure],
+        "panic while reading a native closure capture",
+        |state| state.native_closure_captures(closure, code, adapter.program),
+    ) {
+        Ok(values) => {
+            if values.len() != output_count {
+                adapter.error = Some(native_abi_error(
+                    "native closure capture batch differs from its checked output shape",
+                ));
+                runtime_context.status = VjStatus::FAILED.0;
+                return 1;
+            }
+            // SAFETY: generated code supplies a stack slot sized from the same
+            // checked capture list and keeps it live through this helper call.
+            unsafe {
+                let output = std::slice::from_raw_parts_mut(output_payloads, output_count);
+                for (destination, value) in output.iter_mut().zip(values.iter()) {
+                    *destination = value.payload;
+                }
+            }
+            0
+        }
+        Err(error) => {
+            adapter.error = Some(error);
+            runtime_context.status = VjStatus::FAILED.0;
+            1
+        }
+    }
+}
+
+#[cfg(feature = "solution-native-baseline")]
+const _: NativeClosureCaptures = native_closure_captures;
+
+#[cfg(feature = "solution-native-baseline")]
+unsafe extern "C" fn native_closure_target(
+    context: *mut NativeRuntimeContext,
+    callable_payload: i64,
 ) -> i64 {
     if context.is_null() {
         return 0;
@@ -5574,151 +7374,35 @@ unsafe extern "C" fn native_closure_capture(
             .user_data
             .cast::<NativeHostAdapter<'_, '_>>()
     };
-    let code = ClosureCodeId {
-        module: ModuleId::from_index(module_index),
-        span: crate::syntax::Span {
-            start: span_start as usize,
-            end: span_end as usize,
-        },
-    };
-    let Some(declaration) = synthetic_closure_declaration(code) else {
-        adapter.error = Some(native_abi_error(
-            "native closure capture identity exceeds function-ID range",
-        ));
-        runtime_context.status = VjStatus::FAILED.0;
-        return 0;
-    };
-    let Some(function) = find_declaration(adapter.program, declaration) else {
-        adapter.error = Some(native_abi_error(
-            "native closure capture target is not present in the checked program",
-        ));
-        runtime_context.status = VjStatus::FAILED.0;
-        return 0;
-    };
-    let capture_index = capture_index as usize;
-    let Some(capture) = function.captures.get(capture_index) else {
-        adapter.error = Some(native_abi_error(
-            "native closure capture index is outside its checked environment",
-        ));
-        runtime_context.status = VjStatus::FAILED.0;
-        return 0;
-    };
-    let Some(capture_type) = adapter.program.types().type_id_at_index(capture_type_index) else {
-        adapter.error = Some(native_abi_error(
-            "native closure capture type identity is invalid",
-        ));
-        runtime_context.status = VjStatus::FAILED.0;
-        return 0;
-    };
-    if function.closure_code != Some(code) {
-        adapter.error = Some(native_abi_error(
-            "native closure capture code identity does not match its checked target",
-        ));
-        runtime_context.status = VjStatus::FAILED.0;
-        return 0;
-    }
-    if capture.ty != capture_type {
-        adapter.error = Some(native_abi_error(
-            "native closure capture type identity does not match its checked target",
-        ));
-        runtime_context.status = VjStatus::FAILED.0;
-        return 0;
-    }
-    if !is_function_type(adapter.program, capture.ty)
-        && adapter.state.native_type_tag(capture.ty).is_none_or(|tag| {
-            !matches!(
-                tag,
-                VJ_VALUE_INT
-                    | VJ_VALUE_BOOL
-                    | VJ_VALUE_FLOAT64
-                    | VJ_VALUE_HEAP_HANDLE
-                    | VJ_VALUE_TASK_HANDLE
-            )
-        })
-    {
-        adapter.error = Some(native_abi_error(
-            "native closure capture has no supported checked ABI value type",
-        ));
-        runtime_context.status = VjStatus::FAILED.0;
-        return 0;
-    }
-    let closure = VjValue {
+    let callable = VjValue {
         tag: VJ_VALUE_FUNCTION_ID,
         auxiliary: 0,
-        payload: closure_payload as u64,
+        payload: callable_payload as u64,
+    };
+    if callable.as_function_id().is_some() {
+        return callable_payload;
     }
-    .as_native_closure_handle(adapter.state.native_value_arena_id());
-    let Some(closure) = closure else {
+    let Some(closure) = callable.as_native_closure_handle(adapter.state.native_value_arena_id())
+    else {
         adapter.error = Some(native_abi_error(
-            "native dynamic callable is not an encoded closure reference",
+            "native dynamic callable identity is malformed",
         ));
         runtime_context.status = VjStatus::FAILED.0;
         return 0;
     };
-    match with_native_helper_roots(
+    let code = match with_native_helper_roots(
         runtime_context,
         adapter.state,
         &[closure],
-        "panic while reading a native closure capture",
-        |state| {
-            let value = state.native_closure_capture(
-                closure,
-                code,
-                capture_index,
-                capture.ty,
-                adapter.program.types(),
-            )?;
-            match capture.mode {
-                crate::typed_hir::CaptureMode::Value => {
-                    encode_native_resume_value(state, value, capture.ty, adapter.program)
-                }
-                crate::typed_hir::CaptureMode::SharedCell => {
-                    state.encode_native_cell_reference(value, capture.ty, adapter.program.types())
-                }
-            }
-        },
+        "panic while resolving a native closure target",
+        |state| state.native_closure_target(closure),
     ) {
-        Ok(value) => value.payload as i64,
+        Ok(code) => code,
         Err(error) => {
             adapter.error = Some(error);
             runtime_context.status = VjStatus::FAILED.0;
-            0
+            return 0;
         }
-    }
-}
-
-#[cfg(feature = "solution-native-baseline")]
-const _: NativeClosureCapture = native_closure_capture;
-
-#[cfg(feature = "solution-native-baseline")]
-unsafe extern "C" fn native_closure_matches(
-    context: *mut NativeRuntimeContext,
-    closure_payload: i64,
-    module_index: u32,
-    span_start: u32,
-    span_end: u32,
-) -> i32 {
-    if context.is_null() {
-        return 0;
-    }
-    // SAFETY: generated code passes the invocation-local context.
-    let runtime_context = unsafe { &mut *context };
-    if runtime_context.user_data.is_null() {
-        runtime_context.status = VjStatus::FAILED.0;
-        return 0;
-    }
-    // SAFETY: user_data points to the adapter paired with this context.
-    let adapter = unsafe {
-        &mut *runtime_context
-            .user_data
-            .cast::<NativeHostAdapter<'_, '_>>()
-    };
-    let code = ClosureCodeId {
-        module: ModuleId::from_index(module_index),
-        span: crate::syntax::Span {
-            start: span_start as usize,
-            end: span_end as usize,
-        },
     };
     let Some(declaration) = synthetic_closure_declaration(code) else {
         adapter.error = Some(native_abi_error(
@@ -5736,41 +7420,21 @@ unsafe extern "C" fn native_closure_matches(
         runtime_context.status = VjStatus::FAILED.0;
         return 0;
     }
-    let closure = VjValue {
-        tag: VJ_VALUE_FUNCTION_ID,
-        auxiliary: 0,
-        payload: closure_payload as u64,
-    }
-    .as_native_closure_handle(adapter.state.native_value_arena_id());
-    let Some(closure) = closure else {
+    let (Ok(module_index), Ok(declaration_index)) = (
+        u32::try_from(declaration.module.index()),
+        u32::try_from(declaration.item_index),
+    ) else {
         adapter.error = Some(native_abi_error(
-            "native dynamic callable is not an encoded closure reference",
+            "native closure identity exceeds function-ID range",
         ));
         runtime_context.status = VjStatus::FAILED.0;
         return 0;
     };
-    match with_native_helper_roots(
-        runtime_context,
-        adapter.state,
-        &[closure],
-        "panic while matching a native closure target",
-        |state| {
-            let matches = state.native_closure_matches(closure, code)?;
-            Ok(matches)
-        },
-    ) {
-        Ok(true) => 1,
-        Ok(false) => 0,
-        Err(error) => {
-            adapter.error = Some(error);
-            runtime_context.status = VjStatus::FAILED.0;
-            0
-        }
-    }
+    VjValue::function_id(module_index, declaration_index).payload as i64
 }
 
 #[cfg(feature = "solution-native-baseline")]
-const _: NativeClosureMatches = native_closure_matches;
+const _: NativeClosureTarget = native_closure_target;
 
 #[cfg(feature = "solution-native-baseline")]
 unsafe extern "C" fn native_cell_create(
@@ -6140,8 +7804,7 @@ unsafe extern "C" fn native_struct_field(
     item_index: u32,
     type_index: u32,
     field_type_index: u32,
-    name: *const u8,
-    name_length: u32,
+    field_index: u32,
 ) -> i64 {
     if context.is_null() {
         return 0;
@@ -6158,37 +7821,19 @@ unsafe extern "C" fn native_struct_field(
             .user_data
             .cast::<NativeHostAdapter<'_, '_>>()
     };
-    let (declaration, type_arguments) =
+    let type_id =
         match native_struct_type_identity(adapter.program, type_index, module_index, item_index) {
-            Ok(declaration) => declaration,
+            Ok(type_id) => type_id,
             Err(error) => {
                 adapter.error = Some(error);
                 runtime_context.status = VjStatus::FAILED.0;
                 return 0;
             }
         };
-    let name_length = match usize::try_from(name_length) {
-        Ok(length) if length > 0 && length <= MAX_NATIVE_STRUCT_FIELD_NAME_BYTES => length,
-        _ => {
-            adapter.error = Some(native_abi_error(
-                "native struct field name length is invalid",
-            ));
-            runtime_context.status = VjStatus::FAILED.0;
-            return 0;
-        }
-    };
-    if name.is_null() {
-        adapter.error = Some(native_abi_error("native struct field name pointer is null"));
-        runtime_context.status = VjStatus::FAILED.0;
-        return 0;
-    }
-    // SAFETY: generated code passes `name_length` bytes in a stack slot that
-    // remains live through this helper call.
-    let name_bytes = unsafe { std::slice::from_raw_parts(name, name_length) };
-    let name = match std::str::from_utf8(name_bytes) {
-        Ok(name) => name,
+    let field_index = match usize::try_from(field_index) {
+        Ok(index) => index,
         Err(_) => {
-            adapter.error = Some(native_abi_error("native struct field name is not UTF-8"));
+            adapter.error = Some(native_abi_error("native struct field index is invalid"));
             runtime_context.status = VjStatus::FAILED.0;
             return 0;
         }
@@ -6205,7 +7850,7 @@ unsafe extern "C" fn native_struct_field(
         runtime_context.status = VjStatus::FAILED.0;
         return 0;
     };
-    let field_kind = match adapter.program.types().get(field_type) {
+    let _field_kind = match adapter.program.types().get(field_type) {
         Ok(TypeKind::Builtin(BuiltinType::Int)) => 0,
         Ok(TypeKind::Builtin(BuiltinType::String)) => 1,
         Ok(TypeKind::Function { .. }) => 2,
@@ -6220,57 +7865,15 @@ unsafe extern "C" fn native_struct_field(
             return 0;
         }
     };
-    let program = adapter.program;
     match with_native_helper_roots(
         runtime_context,
         adapter.state,
         &[handle],
         "panic while reading a native nominal struct field",
-        |state| match state.native_struct_field(handle, declaration, &type_arguments, name)? {
-            RuntimeValue::Integer(value) if field_kind == 0 => Ok(value),
-            RuntimeValue::Boolean(value) if field_kind == 3 => Ok(i64::from(value)),
-            value if field_kind == 5 => native_unit_enum_discriminant(program, &value, field_type),
-            RuntimeValue::String(value) if field_kind == 1 => state
-                .intern_native_string(value)
-                .map(|string| string.payload as i64),
-            RuntimeValue::Function(target)
-                if field_kind == 2 && native_function_type_matches(program, field_type, target) =>
-            {
-                let module = u32::try_from(target.module.index())
-                    .map_err(|_| native_abi_error("native function module index is invalid"))?;
-                let item = u32::try_from(target.item_index)
-                    .map_err(|_| native_abi_error("native function item index is invalid"))?;
-                Ok(VjValue::function_id(module, item).payload as i64)
-            }
-            RuntimeValue::Closure(handle)
-                if field_kind == 2
-                    && state.native_closure_matches_function_type(handle, field_type) =>
-            {
-                state
-                    .encode_native_closure_reference(handle)
-                    .and_then(|value| {
-                        VjValue::native_closure_reference(value).ok_or_else(|| {
-                        native_abi_error(
-                            "struct closure handle cannot be represented as a callable identity",
-                        )
-                    })
-                    })
-                    .map(|value| value.payload as i64)
-            }
-            value
-                if field_kind == 4
-                    && native_runtime_value_matches_field_type(
-                        state, program, &value, field_type,
-                    ) =>
-            {
-                encode_native_resume_value(state, value, field_type, program)
-                    .map(|value| value.payload as i64)
-            }
-            _ => Err(RuntimeError {
-                module: None,
-                span: None,
-                kind: RuntimeErrorKind::InvalidStructValue,
-            }),
+        |state| {
+            state
+                .native_struct_field(handle, type_id, field_index, field_type)
+                .map(|value| value.payload as i64)
         },
     ) {
         Ok(value) => value,
@@ -6283,6 +7886,162 @@ unsafe extern "C" fn native_struct_field(
 }
 
 #[cfg(feature = "solution-native-baseline")]
+unsafe extern "C" fn native_struct_fields(
+    context: *mut NativeRuntimeContext,
+    struct_payload: i64,
+    field_reads: *const NativeStructFieldRead,
+    field_count: u64,
+    output_values: *mut VjValue,
+) -> i32 {
+    if context.is_null() {
+        return 1;
+    }
+    // SAFETY: generated code passes the active invocation context.
+    let runtime_context = unsafe { &mut *context };
+    if runtime_context.user_data.is_null() {
+        runtime_context.status = VjStatus::FAILED.0;
+        return 1;
+    }
+    // SAFETY: user_data points to the adapter paired with this invocation.
+    let adapter = unsafe {
+        &mut *runtime_context
+            .user_data
+            .cast::<NativeHostAdapter<'_, '_>>()
+    };
+    let mut failure = |adapter: &mut NativeHostAdapter<'_, '_>, message: &'static str| {
+        adapter.error = Some(native_abi_error(message));
+        runtime_context.status = VjStatus::FAILED.0;
+        1
+    };
+    let count = match usize::try_from(field_count) {
+        Ok(count) if count > 0 && count <= 1024 => count,
+        _ => return failure(adapter, "native struct field count is invalid"),
+    };
+    if field_reads.is_null() || output_values.is_null() {
+        return failure(adapter, "native struct field buffers are invalid");
+    }
+    // SAFETY: generated code passes a stack array with exactly field_count
+    // initialized descriptors; it remains live for this synchronous helper.
+    let reads = unsafe { std::slice::from_raw_parts(field_reads, count) };
+    let mut schemas = HashMap::new();
+    let mut fields = Vec::with_capacity(count);
+    for (output_index, read) in reads.iter().enumerate() {
+        let owner_type = match native_struct_type_identity(
+            adapter.program,
+            read.owner_type_index,
+            read.owner_module_index,
+            read.owner_item_index,
+        ) {
+            Ok(type_id) => type_id,
+            Err(error) => {
+                adapter.error = Some(error);
+                runtime_context.status = VjStatus::FAILED.0;
+                return 1;
+            }
+        };
+        let Some(field_type) = adapter
+            .program
+            .types()
+            .type_id_at_index(read.field_type_index)
+        else {
+            return failure(adapter, "native struct field result type is invalid");
+        };
+        let owner_output_index = if read.owner_output_index == u32::MAX {
+            None
+        } else {
+            match usize::try_from(read.owner_output_index) {
+                Ok(index) if index < output_index => Some(index),
+                _ => return failure(adapter, "native struct nested owner order is invalid"),
+            }
+        };
+        let checked_fields = match schemas.entry(owner_type) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let Some(checked) = native_nominal_struct_fields(adapter.program, owner_type)
+                else {
+                    return failure(adapter, "native struct has no checked field layout");
+                };
+                entry.insert(checked)
+            }
+        };
+        let field_index = match usize::try_from(read.field_index) {
+            Ok(index) => index,
+            Err(_) => return failure(adapter, "native struct field index is invalid"),
+        };
+        if checked_fields
+            .get(field_index)
+            .is_none_or(|checked| checked.ty != field_type)
+        {
+            return failure(
+                adapter,
+                "native struct field descriptor differs from its checked layout",
+            );
+        }
+        let supported = matches!(
+            adapter.program.types().get(field_type),
+            Ok(TypeKind::Builtin(
+                BuiltinType::Int | BuiltinType::Float | BuiltinType::String | BuiltinType::Bool
+            )) | Ok(TypeKind::Function { .. })
+        ) || is_native_unit_enum(adapter.program, field_type)
+            || native_struct_heap_field_type_supported(adapter.program, field_type);
+        if !supported {
+            return failure(adapter, "native struct field result type is unsupported");
+        }
+        fields.push((owner_output_index, owner_type, field_index, field_type));
+    }
+    let handle = VjValue {
+        tag: VJ_VALUE_HEAP_HANDLE,
+        auxiliary: 0,
+        payload: struct_payload as u64,
+    };
+    let values = match with_native_helper_roots(
+        runtime_context,
+        adapter.state,
+        &[handle],
+        "panic while reading checked native nominal struct fields",
+        |state| {
+            let mut values = Vec::<VjValue>::with_capacity(fields.len());
+            for (owner_index, owner_type, field_index, field_type) in &fields {
+                let owner = match owner_index {
+                    Some(index) => {
+                        let value = values.get(*index).copied().ok_or_else(|| {
+                            native_abi_error("native struct nested owner result is missing")
+                        })?;
+                        if value.tag != VJ_VALUE_HEAP_HANDLE {
+                            return Err(native_abi_error(
+                                "native struct nested owner is not a heap handle",
+                            ));
+                        }
+                        value
+                    }
+                    None => handle,
+                };
+                let value =
+                    state.native_struct_field(owner, *owner_type, *field_index, *field_type)?;
+                if !native_value_tag_matches_type(adapter.program, *field_type, value.tag) {
+                    return Err(native_abi_error(
+                        "native struct field value does not match its checked type",
+                    ));
+                }
+                values.push(value);
+            }
+            Ok(values)
+        },
+    ) {
+        Ok(values) => values,
+        Err(error) => {
+            adapter.error = Some(error);
+            runtime_context.status = VjStatus::FAILED.0;
+            return 1;
+        }
+    };
+    // SAFETY: output_values points to the generated frame's field_count-value
+    // output slot, disjoint from the descriptor slot.
+    unsafe { std::ptr::copy_nonoverlapping(values.as_ptr(), output_values, values.len()) };
+    0
+}
+
+#[cfg(feature = "solution-native-baseline")]
 unsafe extern "C" fn native_struct_set(
     context: *mut NativeRuntimeContext,
     struct_payload: i64,
@@ -6290,8 +8049,7 @@ unsafe extern "C" fn native_struct_set(
     item_index: u32,
     type_index: u32,
     field_type_index: u32,
-    name: *const u8,
-    name_length: u32,
+    field_index: u32,
     value_tag: u32,
     value_payload: i64,
 ) -> i64 {
@@ -6310,38 +8068,20 @@ unsafe extern "C" fn native_struct_set(
             .user_data
             .cast::<NativeHostAdapter<'_, '_>>()
     };
-    let (declaration, type_arguments) =
+    let type_id =
         match native_struct_type_identity(adapter.program, type_index, module_index, item_index) {
-            Ok(declaration) => declaration,
+            Ok(type_id) => type_id,
             Err(error) => {
                 adapter.error = Some(error);
                 runtime_context.status = VjStatus::FAILED.0;
                 return 0;
             }
         };
-    let name_length = match usize::try_from(name_length) {
-        Ok(length) if length > 0 && length <= MAX_NATIVE_STRUCT_FIELD_NAME_BYTES => length,
-        _ => {
-            adapter.error = Some(native_abi_error(
-                "native struct assignment field name length is invalid",
-            ));
-            runtime_context.status = VjStatus::FAILED.0;
-            return 0;
-        }
-    };
-    if name.is_null() {
-        adapter.error = Some(native_abi_error(
-            "native struct assignment field name pointer is null",
-        ));
-        runtime_context.status = VjStatus::FAILED.0;
-        return 0;
-    }
-    // SAFETY: generated code keeps this stack-backed name live through the call.
-    let name = match std::str::from_utf8(unsafe { std::slice::from_raw_parts(name, name_length) }) {
-        Ok(name) => name,
+    let field_index = match usize::try_from(field_index) {
+        Ok(index) => index,
         Err(_) => {
             adapter.error = Some(native_abi_error(
-                "native struct assignment field name is not UTF-8",
+                "native struct assignment field index is invalid",
             ));
             runtime_context.status = VjStatus::FAILED.0;
             return 0;
@@ -6379,25 +8119,41 @@ unsafe extern "C" fn native_struct_set(
         },
         payload: value_payload as u64,
     };
-    let mut roots = vec![struct_handle];
-    if value.tag == VJ_VALUE_HEAP_HANDLE {
-        roots.push(value);
-    }
+    let mut roots = [struct_handle; 2];
+    let root_count = if value.tag == VJ_VALUE_HEAP_HANDLE {
+        roots[1] = value;
+        2
+    } else if let Some(closure) = value.as_native_closure_handle(value_arena_id) {
+        roots[1] = closure;
+        2
+    } else {
+        1
+    };
     match with_native_helper_roots_with_heap_allocation(
         runtime_context,
         adapter.state,
-        &roots,
+        &roots[..root_count],
         1,
         "panic while assigning a native nominal struct field",
         |state| {
-            let value = decode_native_typed_value(value, field_type, state, adapter.program)?;
-            if !native_runtime_value_matches_field_type(state, adapter.program, &value, field_type)
-            {
+            let decoded = decode_native_typed_value(value, field_type, state, adapter.program)?;
+            if !native_runtime_value_matches_field_type(
+                state,
+                adapter.program,
+                &decoded,
+                field_type,
+            ) {
                 return Err(native_abi_error(
                     "native struct assignment value does not match its checked field type",
                 ));
             }
-            state.set_native_struct_field(struct_handle, declaration, &type_arguments, name, value)
+            state.set_native_struct_field_abi(
+                struct_handle,
+                type_id,
+                field_index,
+                field_type,
+                value,
+            )
         },
     ) {
         Ok(updated) => updated.payload as i64,
@@ -6602,17 +8358,10 @@ unsafe extern "C" fn native_enum_tag(
         &[handle],
         "panic while reading a native enum tag",
         |state| {
-            let RuntimeValue::Enum {
-                declaration: actual,
-                variant,
-                payload,
-            } = state.decode_native_heap_value(handle)?
-            else {
-                return Err(native_abi_error("native enum tag requires an enum value"));
-            };
+            let (actual, variant, payload_count) = state.native_enum_details(handle)?;
             if actual != declaration
                 || adapter.program.enum_variant_payload_count(actual, variant)
-                    != Some(payload.len())
+                    != Some(payload_count)
             {
                 return Err(native_abi_error(
                     "native enum value does not match its checked schema",
@@ -6883,12 +8632,12 @@ unsafe extern "C" fn native_struct_array_index(
         runtime_context.status = VjStatus::FAILED.0;
         return 0;
     };
-    let declaration = match adapter.program.types().get(array_type) {
+    let (element_type, declaration) = match adapter.program.types().get(array_type) {
         Ok(TypeKind::Array(element_type)) => match adapter.program.types().get(*element_type) {
             Ok(TypeKind::Nominal {
                 declaration,
                 arguments,
-            }) if arguments.is_empty() => *declaration,
+            }) if arguments.is_empty() => (*element_type, *declaration),
             _ => {
                 adapter.error = Some(native_abi_error(
                     "native struct-array element type is not supported",
@@ -6915,7 +8664,7 @@ unsafe extern "C" fn native_struct_array_index(
         adapter.state,
         &[handle],
         "panic while indexing a native nominal struct array",
-        |state| state.native_nominal_struct_array_index(handle, index, declaration),
+        |state| state.native_nominal_struct_array_index(handle, index, declaration, element_type),
     ) {
         Ok(value) => value.payload as i64,
         Err(error) => {
@@ -6957,6 +8706,8 @@ const _: NativeValueArrayIndex = native_value_array_index;
 const _: NativeStructLiteral = native_struct_literal;
 #[cfg(feature = "solution-native-baseline")]
 const _: NativeStructFieldAccess = native_struct_field;
+#[cfg(feature = "solution-native-baseline")]
+const _: NativeStructFieldsAccess = native_struct_fields;
 #[cfg(feature = "solution-native-baseline")]
 const _: NativeEnumConstruct = native_enum_construct;
 #[cfg(feature = "solution-native-baseline")]
@@ -7004,6 +8755,8 @@ unsafe fn native_safepoint_values(
         }
     }
     let mut roots = Vec::new();
+    #[cfg(feature = "execution-diagnostics")]
+    let mut diagnostic_source_hit = false;
     for argument in arguments {
         push_heap_handle(&mut roots, *argument, value_arena_id);
         push_task_handle(&mut roots, *argument, task_arena_id);
@@ -7019,10 +8772,16 @@ unsafe fn native_safepoint_values(
         // SAFETY: each published node is a generated stack record linked only
         // while its activation is live on this owner thread.
         let root_frame = unsafe { &*safepoint_roots };
+        #[cfg(feature = "execution-diagnostics")]
+        let diagnostic_root_start = roots.len();
         let value_count = usize::try_from(root_frame.value_count)
             .ok()
             .filter(|count| *count <= MAX_NATIVE_ROOT_SLOTS)
             .ok_or_else(|| native_abi_error("native safepoint root count is invalid"))?;
+        #[cfg(not(all(
+            feature = "solution-native-baseline",
+            feature = "execution-diagnostics"
+        )))]
         if root_frame.reserved != 0 {
             return Err(native_abi_error(
                 "native safepoint root reserved field is nonzero",
@@ -7039,6 +8798,44 @@ unsafe fn native_safepoint_values(
             for value in unsafe { std::slice::from_raw_parts(root_frame.values, value_count) } {
                 push_heap_handle(&mut roots, *value, value_arena_id);
                 push_task_handle(&mut roots, *value, task_arena_id);
+            }
+        }
+        #[cfg(feature = "execution-diagnostics")]
+        if root_frame.reserved == 12_631 {
+            diagnostic_source_hit = true;
+            eprintln!(
+                "[VJ_NATIVE_SAFETYPOINT_RUNTIME_ROOTS] count={} roots={:?}",
+                roots.len() - diagnostic_root_start,
+                roots[diagnostic_root_start..]
+                    .iter()
+                    .map(|root| (root.tag, root.auxiliary, root.payload))
+                    .collect::<Vec<_>>(),
+            );
+            let mut frame = safepoint_roots;
+            while !frame.is_null() {
+                // SAFETY: this diagnostic walks the same live activation chain
+                // validated above and does not retain its stack-backed nodes.
+                let current = unsafe { &*frame };
+                let source = current.reserved.checked_sub(1).map(|value| value as usize);
+                if let Some(source) =
+                    source.filter(|source| (5_000..=8_200).contains(source) || *source == 12_630)
+                {
+                    let count = usize::try_from(current.value_count).unwrap_or(0);
+                    let values = if count == 0 || current.values.is_null() {
+                        Vec::new()
+                    } else {
+                        // SAFETY: value_count and the stack-backed values range
+                        // were validated for this root node above.
+                        unsafe { std::slice::from_raw_parts(current.values, count) }
+                            .iter()
+                            .map(|value| (value.tag, value.auxiliary, value.payload))
+                            .collect()
+                    };
+                    eprintln!(
+                        "[VJ_NATIVE_SAFETYPOINT_FRAME_ROOTS] source={source} values={values:?}"
+                    );
+                }
+                frame = current.previous;
             }
         }
         safepoint_roots = root_frame.previous;
@@ -7059,6 +8856,16 @@ unsafe fn native_safepoint_values(
     if slot_count > 0 && frame.values.is_null() {
         return Err(native_abi_error("native safepoint slot pointer is null"));
     }
+    if slot_count > 0 && frame.slot_tags.is_null() {
+        return Err(native_abi_error(
+            "native safepoint slot-tag pointer is null",
+        ));
+    }
+    if slot_count > 0 && frame.initialized.is_null() {
+        return Err(native_abi_error(
+            "native safepoint initialization pointer is null",
+        ));
+    }
     if argument_count > 0 && frame.arguments.is_null() {
         return Err(native_abi_error(
             "native safepoint argument pointer is null",
@@ -7067,9 +8874,22 @@ unsafe fn native_safepoint_values(
     // SAFETY: the frame ABI counts and pointers are created together by
     // NativeActivation::invoke and remain live for the complete helper call.
     if slot_count > 0 {
-        for value in unsafe { std::slice::from_raw_parts(frame.values, slot_count) } {
-            push_heap_handle(&mut roots, *value, value_arena_id);
-            push_task_handle(&mut roots, *value, task_arena_id);
+        let payloads = unsafe { std::slice::from_raw_parts(frame.values, slot_count) };
+        let tags = unsafe { std::slice::from_raw_parts(frame.slot_tags, slot_count) };
+        let initialized = unsafe { std::slice::from_raw_parts(frame.initialized, slot_count) };
+        for ((&payload, &tag), &is_initialized) in
+            payloads.iter().zip(tags).zip(initialized)
+        {
+            if is_initialized == 0 {
+                continue;
+            }
+            let value = VjValue {
+                tag,
+                auxiliary: 0,
+                payload,
+            };
+            push_heap_handle(&mut roots, value, value_arena_id);
+            push_task_handle(&mut roots, value, task_arena_id);
         }
     }
     if argument_count > 0 {
@@ -7082,7 +8902,37 @@ unsafe fn native_safepoint_values(
     push_task_handle(&mut roots, frame.resume_value, task_arena_id);
     push_heap_handle(&mut roots, frame.result, value_arena_id);
     push_task_handle(&mut roots, frame.result, task_arena_id);
+    #[cfg(feature = "execution-diagnostics")]
+    if diagnostic_source_hit {
+        eprintln!(
+            "[VJ_NATIVE_SAFETYPOINT_COMPLETE_ROOTS] count={} roots={:?}",
+            roots.len(),
+            roots
+                .iter()
+                .map(|root| (root.tag, root.auxiliary, root.payload))
+                .collect::<Vec<_>>(),
+        );
+    }
     Ok(roots)
+}
+
+#[cfg(all(
+    feature = "solution-native-baseline",
+    feature = "execution-diagnostics"
+))]
+unsafe fn native_safepoint_source_start(
+    safepoint_roots: *mut NativeSafepointRoots,
+) -> Option<usize> {
+    if safepoint_roots.is_null() {
+        return None;
+    }
+    // SAFETY: published root nodes remain linked only while their generated
+    // activation is live on this owner thread.
+    let root_frame = unsafe { &*safepoint_roots };
+    root_frame
+        .reserved
+        .checked_sub(1)
+        .map(|source_start| source_start as usize)
 }
 
 #[cfg(feature = "solution-native-baseline")]
@@ -7138,9 +8988,11 @@ unsafe extern "C" fn native_create_task(
         return 1;
     };
     let Some(entry) = adapter.state.native_task_entry(&declaration) else {
-        adapter.error = Some(native_abi_error(
-            "native async-call target was not compiled",
-        ));
+        adapter.error = Some(native_abi_error(&format!(
+            "native async-call target {}:{} was not compiled",
+            declaration.module.index(),
+            declaration.item_index
+        )));
         runtime_context.status = VjStatus::FAILED.0;
         return 1;
     };
@@ -7148,28 +9000,41 @@ unsafe extern "C" fn native_create_task(
         .parameters
         .len()
         .checked_add(function.captures.len());
-    if !function.asynchronous || expected_argument_count != Some(argument_count) {
-        adapter.error = Some(native_abi_error(
-            "native async-call signature is inconsistent",
-        ));
+    let defer_child = runtime_context.defer_async_child == 1;
+    let call_result = runtime_context.defer_call_result == 1;
+    runtime_context.defer_async_child = 0;
+    runtime_context.defer_call_result = 0;
+    let valid_activation_kind = if function.asynchronous {
+        !call_result
+    } else {
+        call_result && defer_child && entry.allows_sync_call
+    };
+    if !valid_activation_kind || expected_argument_count != Some(argument_count) {
+        adapter.error = Some(native_abi_error(&format!(
+            "native activation signature is inconsistent for {}:{} (async={}, args={argument_count}, expected={expected_argument_count:?}, defer_child={defer_child}, call_result={call_result}, sync_activation={})",
+            declaration.module.index(),
+            declaration.item_index,
+            function.asynchronous,
+            entry.allows_sync_call,
+        )));
         runtime_context.status = VjStatus::FAILED.0;
         return 1;
     }
+    #[cfg(feature = "execution-diagnostics")]
+    let task_creation_started = std::time::Instant::now();
     let task_arena_id = adapter.state.native_task_arena_id();
     let value_arena_id = adapter.state.native_value_arena_id();
-    let mut normalized_native_arguments = native_arguments.to_vec();
-    for native in &mut normalized_native_arguments {
+    let normalize_native_argument = |mut native: VjValue| {
         if native.tag == VJ_VALUE_TASK_HANDLE && native.auxiliary == 0 {
             native.auxiliary = task_arena_id;
         } else if native.tag == VJ_VALUE_HEAP_HANDLE && native.auxiliary == 0 {
             native.auxiliary = value_arena_id;
         }
-    }
-    let mut decoded_arguments = Vec::with_capacity(function.parameters.len());
-    let mut decoded_captures = Vec::with_capacity(function.captures.len());
+        native
+    };
     for (index, parameter) in function.parameters.iter().enumerate() {
-        match decode_native_task_argument(
-            normalized_native_arguments[index],
+        match validate_native_task_argument(
+            normalize_native_argument(native_arguments[index]),
             parameter.ty,
             adapter.state,
             adapter.program,
@@ -7177,7 +9042,7 @@ unsafe extern "C" fn native_create_task(
             task_arena_id,
             value_arena_id,
         ) {
-            Ok(value) => decoded_arguments.push(value),
+            Ok(()) => {}
             Err(error) => {
                 adapter.error = Some(error);
                 runtime_context.status = VjStatus::FAILED.0;
@@ -7187,9 +9052,9 @@ unsafe extern "C" fn native_create_task(
     }
     for (index, capture) in function.captures.iter().enumerate() {
         let argument_index = function.parameters.len() + index;
-        let decoded = match capture.mode {
-            crate::typed_hir::CaptureMode::Value => decode_native_task_argument(
-                normalized_native_arguments[argument_index],
+        let validated = match capture.mode {
+            crate::typed_hir::CaptureMode::Value => validate_native_task_argument(
+                normalize_native_argument(native_arguments[argument_index]),
                 capture.ty,
                 adapter.state,
                 adapter.program,
@@ -7198,7 +9063,7 @@ unsafe extern "C" fn native_create_task(
                 value_arena_id,
             ),
             crate::typed_hir::CaptureMode::SharedCell => {
-                let native = normalized_native_arguments[argument_index];
+                let native = normalize_native_argument(native_arguments[argument_index]);
                 if native.tag != VJ_VALUE_HEAP_HANDLE || native.auxiliary != value_arena_id {
                     Err(RuntimeError {
                         module: Some(function.module),
@@ -7209,11 +9074,12 @@ unsafe extern "C" fn native_create_task(
                     adapter
                         .state
                         .native_cell_reference(native, capture.ty, adapter.program.types())
+                        .map(|_| ())
                 }
             }
         };
-        match decoded {
-            Ok(value) => decoded_captures.push(value),
+        match validated {
+            Ok(()) => {}
             Err(error) => {
                 adapter.error = Some(error);
                 runtime_context.status = VjStatus::FAILED.0;
@@ -7221,35 +9087,113 @@ unsafe extern "C" fn native_create_task(
             }
         }
     }
-    let mut activation_arguments = normalized_native_arguments;
-    for native in &mut activation_arguments {
-        if matches!(native.tag, VJ_VALUE_HEAP_HANDLE | VJ_VALUE_TASK_HANDLE) {
-            // Generated entries use payload-only ABI arguments. Runtime root
-            // traversal restores and validates the owning arena before use.
-            native.auxiliary = 0;
-        }
-    }
-    let activation = NativeActivation::for_native_task(
+    #[cfg(feature = "execution-diagnostics")]
+    let native_task_argument_decode_ns = task_creation_started.elapsed().as_nanos();
+    #[cfg(feature = "execution-diagnostics")]
+    let activation_setup_started = std::time::Instant::now();
+    let mut activation = adapter.state.take_native_activation(
         entry.continuation_slot_count,
-        activation_arguments,
+        native_arguments.len(),
         entry.cancellation_resume_states.clone(),
+        entry.continuation_slot_tags.clone(),
     );
-    let task = match adapter.state.create_native_task(
-        function,
-        decoded_arguments,
-        decoded_captures,
-        activation,
-        entry.step,
-        adapter.program.types(),
-    ) {
-        Ok(task) => task,
+    activation.set_initial_arguments_from_native(native_arguments);
+    let native_roots = match unsafe {
+        native_safepoint_values(
+            std::ptr::null_mut(),
+            &[],
+            runtime_context.safepoint_roots,
+            value_arena_id,
+            task_arena_id,
+        )
+    } {
+        Ok(roots) => roots,
         Err(error) => {
+            adapter.state.recycle_native_activation(activation);
             adapter.error = Some(error);
             runtime_context.status = VjStatus::FAILED.0;
             return 1;
         }
     };
-    match adapter.state.encode_native_task(task) {
+    #[cfg(feature = "execution-diagnostics")]
+    adapter
+        .state
+        .set_diagnostic_native_safepoint_source(unsafe {
+            native_safepoint_source_start(runtime_context.safepoint_roots)
+        });
+    adapter.state.begin_native_safepoint(native_roots);
+    #[cfg(feature = "execution-diagnostics")]
+    let native_task_activation_setup_ns = activation_setup_started.elapsed().as_nanos();
+    #[cfg(feature = "execution-diagnostics")]
+    let record_insert_started = std::time::Instant::now();
+    let task = match adapter.state.create_native_task(
+        function,
+        function.parameters.len(),
+        function.captures.len(),
+        activation,
+        entry.step,
+        call_result,
+    ) {
+        Ok(task) => task,
+        Err(error) => {
+            let root_scope = adapter.state.end_native_safepoint();
+            adapter.error = Some(error);
+            if root_scope.is_err() {
+                adapter.error = Some(RuntimeError::global(RuntimeErrorKind::InvalidControlFlow));
+            }
+            runtime_context.status = VjStatus::FAILED.0;
+            return 1;
+        }
+    };
+    #[cfg(feature = "execution-diagnostics")]
+    let native_task_record_insert_ns = record_insert_started.elapsed().as_nanos();
+    #[cfg(feature = "execution-diagnostics")]
+    let initial_execution_started = std::time::Instant::now();
+    if defer_child {
+        if runtime_context.pending_async_child.replace(task).is_some() {
+            adapter.error = Some(RuntimeError::global(RuntimeErrorKind::InvalidControlFlow));
+            runtime_context.status = VjStatus::FAILED.0;
+            return 1;
+        }
+        runtime_context.pending_call_result = u32::from(call_result);
+        runtime_context.status = NATIVE_ACTIVATION_STATUS;
+    } else {
+        crate::execution::start_native_task_immediately(
+            adapter.program,
+            adapter.state,
+            adapter.host,
+            task,
+        );
+    }
+    #[cfg(feature = "execution-diagnostics")]
+    let native_task_initial_execution_ns = initial_execution_started.elapsed().as_nanos();
+    #[cfg(feature = "execution-diagnostics")]
+    let safepoint_cleanup_started = std::time::Instant::now();
+    if adapter.state.end_native_safepoint().is_err() {
+        adapter.error = Some(RuntimeError::global(RuntimeErrorKind::InvalidControlFlow));
+        runtime_context.status = VjStatus::FAILED.0;
+        return 1;
+    }
+    #[cfg(feature = "execution-diagnostics")]
+    let native_task_safepoint_cleanup_ns = safepoint_cleanup_started.elapsed().as_nanos();
+    #[cfg(feature = "execution-diagnostics")]
+    let native_task_create_boundary_ns = task_creation_started.elapsed().as_nanos();
+    #[cfg(feature = "execution-diagnostics")]
+    let result_encode_started = std::time::Instant::now();
+    let encoded_task = adapter.state.encode_native_task(task);
+    #[cfg(feature = "execution-diagnostics")]
+    adapter.state.note_native_task_creation(
+        native_task_create_boundary_ns,
+        crate::execution::NativeTaskCreationTimes {
+            argument_decode_ns: native_task_argument_decode_ns,
+            activation_setup_ns: native_task_activation_setup_ns,
+            record_insert_ns: native_task_record_insert_ns,
+            initial_execution_ns: native_task_initial_execution_ns,
+            safepoint_cleanup_ns: native_task_safepoint_cleanup_ns,
+            result_encode_ns: result_encode_started.elapsed().as_nanos(),
+        },
+    );
+    match encoded_task {
         Ok(value) => {
             // SAFETY: result points to the generated call's writable ABI slot.
             unsafe { *result = value };
@@ -7415,6 +9359,10 @@ unsafe extern "C" fn native_resume_value(
                     .map(|_| value.payload as i64)
             })
         }
+        VJ_VALUE_TASK_HANDLE => expected_type
+            .filter(|ty| matches!(adapter.program.types().get(*ty), Ok(TypeKind::Task(_))))
+            .and_then(|_| adapter.state.decode_native_task(value).ok())
+            .map(|_| value.payload as i64),
         _ => None,
     };
     let Some(value_payload) = valid else {
@@ -7440,14 +9388,23 @@ impl NativeHostAdapter<'_, '_> {
         expected_result_type_index: u32,
         arguments: &[VjValue],
     ) -> Result<VjValue, RuntimeError> {
+        #[cfg(feature = "execution-diagnostics")]
+        {
+            self.state.note_native_host_adapter_call();
+        }
         let ordinal = usize::try_from(ordinal)
             .map_err(|_| native_abi_error("native host function ordinal is invalid"))?;
         const PRELUDE_MODULE_INDEX: u32 = u32::MAX;
+        #[cfg(feature = "execution-diagnostics")]
+        let decode_started = std::time::Instant::now();
         let runtime_arguments = arguments
             .iter()
             .copied()
             .map(|value| decode_host_argument(value, self.state, self.program))
             .collect::<Result<Vec<_>, _>>()?;
+        #[cfg(feature = "execution-diagnostics")]
+        self.state
+            .note_native_host_decode(decode_started.elapsed().as_nanos());
         let result_type = self
             .program
             .types()
@@ -7490,7 +9447,12 @@ impl NativeHostAdapter<'_, '_> {
                 span: None,
                 kind: RuntimeErrorKind::HostFailure(message),
             })?;
+        #[cfg(feature = "execution-diagnostics")]
+        let encode_started = std::time::Instant::now();
         let encoded = encode_host_result(value, self.state, self.program, result_type)?;
+        #[cfg(feature = "execution-diagnostics")]
+        self.state
+            .note_native_host_encode(encode_started.elapsed().as_nanos());
         let nullable_heap_value = self
             .state
             .is_native_optional_heap_value(self.program, result_type)
@@ -7529,15 +9491,15 @@ fn decode_native_value(value: VjValue) -> Result<RuntimeValue, RuntimeError> {
 }
 
 #[cfg(feature = "solution-native-baseline")]
-fn decode_native_task_argument(
+fn validate_native_task_argument(
     native: VjValue,
     ty: crate::types::TypeId,
-    state: &mut ExecutionState<'_>,
+    state: &ExecutionState<'_>,
     program: &TypedCfgProgram<'_>,
     module: ModuleId,
     task_arena_id: u32,
     value_arena_id: u32,
-) -> Result<RuntimeValue, RuntimeError> {
+) -> Result<(), RuntimeError> {
     let mismatch = || RuntimeError {
         module: Some(module),
         span: Some(crate::syntax::Span { start: 0, end: 0 }),
@@ -7551,7 +9513,64 @@ fn decode_native_task_argument(
     {
         return Err(mismatch());
     }
-    decode_native_typed_value(native, ty, state, program).map_err(|_| mismatch())
+    if is_function_type(program, ty) {
+        let closure_handle = native
+            .as_native_closure_handle(value_arena_id)
+            .or_else(|| (native.tag == VJ_VALUE_HEAP_HANDLE).then_some(native));
+        if let Some(closure_handle) = closure_handle {
+            let Ok(RuntimeValue::Closure(closure)) = state.decode_native_heap_value(closure_handle)
+            else {
+                return Err(mismatch());
+            };
+            return state
+                .native_closure_matches_function_type(closure, ty)
+                .then_some(())
+                .ok_or_else(mismatch);
+        }
+        if let Some((module_index, item_index)) = native.as_function_id() {
+            let declaration = DeclarationId {
+                module: ModuleId::from_index(module_index),
+                item_index: item_index as usize,
+            };
+            return native_function_type_matches(program, ty, declaration)
+                .then_some(())
+                .ok_or_else(mismatch);
+        }
+        return Err(mismatch());
+    }
+    if native.tag == VJ_VALUE_TASK_HANDLE {
+        let Ok(TypeKind::Task(result_type)) = program.types().get(ty) else {
+            return Err(mismatch());
+        };
+        return state
+            .validate_native_await(native, *result_type)
+            .map(|_| ())
+            .map_err(|_| mismatch());
+    }
+    if native.tag == VJ_VALUE_HEAP_HANDLE {
+        return state
+            .native_heap_value_matches_prevalidated_type(native, ty, program)
+            .then_some(())
+            .ok_or_else(mismatch);
+    }
+    if native.tag == VJ_VALUE_FUNCTION_ID {
+        return Err(mismatch());
+    }
+    if is_native_unit_enum(program, ty) {
+        let Some(discriminant) = native.as_integer() else {
+            return Err(mismatch());
+        };
+        return usize::try_from(discriminant)
+            .ok()
+            .filter(|variant| native_unit_enum_variant_is_valid(program, ty, *variant))
+            .map(|_| ())
+            .ok_or_else(mismatch);
+    }
+    let decoded = decode_native_typed_value(native, ty, state, program).map_err(|_| mismatch())?;
+    state
+        .native_value_matches_prevalidated_type(&decoded, ty, program)
+        .then_some(())
+        .ok_or_else(mismatch)
 }
 
 fn decode_host_argument(
@@ -7598,7 +9617,7 @@ fn decode_host_argument(
 }
 
 #[cfg(feature = "solution-native-baseline")]
-fn decode_native_typed_value(
+pub(crate) fn decode_native_typed_value(
     value: VjValue,
     expected_type: crate::types::TypeId,
     state: &ExecutionState<'_>,
@@ -7640,7 +9659,7 @@ fn decode_native_typed_value(
 }
 
 #[cfg(feature = "solution-native-baseline")]
-fn encode_native_typed_value(
+pub(crate) fn encode_native_typed_value(
     value: RuntimeValue,
     expected_type: crate::types::TypeId,
     state: &mut ExecutionState<'_>,
@@ -7706,6 +9725,29 @@ fn native_unit_enum_discriminant(
     }
     i64::try_from(*variant)
         .map_err(|_| native_abi_error("native unit-enum discriminant exceeds ABI range"))
+}
+
+#[cfg(feature = "solution-native-baseline")]
+fn native_nominal_struct_fields(
+    program: &TypedCfgProgram<'_>,
+    ty: crate::types::TypeId,
+) -> Option<Vec<crate::types::ExternalStructFieldLayout>> {
+    program
+        .types()
+        .source_nominal_layouts()
+        .find_map(|(layout_type, _, fields)| (layout_type == ty).then(|| fields.to_vec()))
+        .or_else(|| {
+            program
+                .types()
+                .external_nominal_layouts()
+                .find_map(|(layout_type, layout)| match layout_type == ty {
+                    true => match layout {
+                        crate::types::ExternalNominalLayout::Struct(fields) => Some(fields.clone()),
+                        crate::types::ExternalNominalLayout::Enum(_) => None,
+                    },
+                    false => None,
+                })
+        })
 }
 
 fn encode_host_result(
@@ -7810,7 +9852,22 @@ fn encode_host_result(
                     payload_type,
                 ) =>
         {
-            state.create_native_array(values.as_ref().clone())
+            let Ok(TypeKind::Array(element_type)) = program.types().get(payload_type) else {
+                unreachable!("array result type was checked above")
+            };
+            let element_type = *element_type;
+            if is_native_struct_array(program, payload_type)
+                && state.native_type_tag(element_type).is_some()
+            {
+                let encoded = values
+                    .iter()
+                    .cloned()
+                    .map(|value| encode_host_result(value, state, program, element_type))
+                    .collect::<Result<Vec<_>, _>>()?;
+                state.create_native_value_array(element_type, encoded)
+            } else {
+                state.create_native_array(values.as_ref().clone())
+            }
         }
         RuntimeValue::Struct {
             declaration,
@@ -7827,11 +9884,30 @@ fn encode_host_result(
             payload_type,
         ) =>
         {
-            state.create_native_struct(
-                declaration,
-                type_arguments.iter().copied().collect(),
-                fields.iter().cloned().collect(),
-            )
+            let field_layout = native_nominal_struct_fields(program, payload_type);
+            if let Some(field_layout) = field_layout.filter(|layout| layout.len() == fields.len()) {
+                let mut native_fields = Vec::with_capacity(field_layout.len());
+                for layout in field_layout {
+                    let Some((_, value)) = fields.iter().find(|(name, _)| *name == layout.name)
+                    else {
+                        return Err(native_abi_error(
+                            "native host struct fields do not match their checked layout",
+                        ));
+                    };
+                    native_fields.push(crate::native_values::NativeStructField {
+                        name: layout.name,
+                        ty: layout.ty,
+                        value: encode_host_result(value.clone(), state, program, layout.ty)?,
+                    });
+                }
+                state.create_native_struct_from_abi(payload_type, native_fields)
+            } else {
+                state.create_native_struct(
+                    declaration,
+                    type_arguments.iter().copied().collect(),
+                    fields.iter().cloned().collect(),
+                )
+            }
         }
         RuntimeValue::Enum {
             declaration,
@@ -7974,8 +10050,1212 @@ impl NativeCompileError {
     }
 }
 
+/// Select checked records whose complete recursive layout contains only scalar
+/// and managed-reference words and whose uses stay within proven typed-frame
+/// boundaries. Ownership-bearing, tagged, or escaping values remain in the
+/// runtime value store until their frame, root, and lifetime contracts are
+/// implemented.
+pub(crate) fn inline_scalar_record_values(
+    program: &TypedCfgProgram<'_>,
+    function: &TypedCfgFunction,
+    layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
+    suspensions: &[CfgSuspensionLiveness],
+) -> NativeInlineScalarRecordSelection {
+    inline_scalar_record_values_with_calls(program, function, layouts, suspensions, &HashSet::new())
+}
+
+pub(crate) fn inline_scalar_record_values_with_calls(
+    program: &TypedCfgProgram<'_>,
+    function: &TypedCfgFunction,
+    layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
+    suspensions: &[CfgSuspensionLiveness],
+    frame_call_argument_uses: &HashSet<(CfgBlockId, usize, CfgValueId)>,
+) -> NativeInlineScalarRecordSelection {
+    inline_scalar_record_values_with_abi(
+        program,
+        function,
+        layouts,
+        suspensions,
+        frame_call_argument_uses,
+        &HashMap::new(),
+        &HashSet::new(),
+        &HashSet::new(),
+        &[],
+    )
+}
+
+fn inline_scalar_record_values_with_abi(
+    program: &TypedCfgProgram<'_>,
+    function: &TypedCfgFunction,
+    layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
+    suspensions: &[CfgSuspensionLiveness],
+    frame_call_argument_uses: &HashSet<(CfgBlockId, usize, CfgValueId)>,
+    function_target_values: &HashMap<CfgValueId, Vec<DeclarationId>>,
+    frame_return_values: &HashSet<CfgValueId>,
+    frame_return_declarations: &HashSet<DeclarationId>,
+    call_continuations: &[CfgCallContinuationLiveness],
+) -> NativeInlineScalarRecordSelection {
+    let mut record_roots = HashMap::new();
+    let mut value_types = HashMap::new();
+    let mut local_loads = HashMap::<CfgValueId, (LocalSlotId, CfgBlockId, usize)>::new();
+    let mut local_stores = HashMap::<LocalSlotId, Vec<(CfgValueId, CfgBlockId, usize)>>::new();
+    let mut projections = HashMap::<CfgValueId, Vec<(String, usize, crate::types::TypeId)>>::new();
+    let mut struct_updates = Vec::new();
+    let mut nested_constructor_values = Vec::<(CfgValueId, CfgValueId)>::new();
+    let mut nested_projection_values = Vec::<(CfgValueId, CfgValueId)>::new();
+    for block in &function.blocks {
+        for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+            if let Some(result) = instruction.result {
+                value_types.insert(result.id, result.ty);
+            }
+            if let (Some(result), CfgInstructionKind::MakeStruct { fields, .. }) =
+                (instruction.result, &instruction.kind)
+            {
+                record_roots.insert(result.id, result.ty);
+                if let Some(layout) = layouts.record(result.ty) {
+                    for (_, index, value) in fields {
+                        if layout.fields.get(*index).is_some_and(|field| {
+                            field.type_id == value.ty
+                                && matches!(
+                                    field.shape,
+                                    crate::native_frame_layout::NativeFrameValueShape::Record(_)
+                                )
+                                && layouts.is_inline_word_record(field.type_id)
+                        }) {
+                            nested_constructor_values.push((value.id, result.id));
+                        }
+                    }
+                }
+            }
+            if let (
+                Some(result),
+                CfgInstructionKind::StructField {
+                    receiver,
+                    field_index,
+                    ..
+                },
+            ) = (instruction.result, &instruction.kind)
+                && layouts
+                    .record(receiver.ty)
+                    .and_then(|layout| layout.fields.get(*field_index))
+                    .is_some_and(|field| {
+                        field.type_id == result.ty
+                            && matches!(
+                                field.shape,
+                                crate::native_frame_layout::NativeFrameValueShape::Record(_)
+                            )
+                            && layouts.is_inline_word_record(field.type_id)
+                    })
+            {
+                record_roots.insert(result.id, result.ty);
+                nested_projection_values.push((result.id, receiver.id));
+            }
+            if let (Some(result), CfgInstructionKind::Call { callee, .. }) =
+                (instruction.result, &instruction.kind)
+                && let Some([declaration]) =
+                    function_target_values.get(&callee.id).map(Vec::as_slice)
+                && frame_return_declarations.contains(declaration)
+                && find_declaration(program, *declaration)
+                    .is_some_and(|target| target.result == Some(result.ty) && !target.asynchronous)
+            {
+                record_roots.insert(result.id, result.ty);
+            }
+            if let (
+                Some(result),
+                CfgInstructionKind::StructReplace {
+                    receiver,
+                    name,
+                    field_index,
+                    field_type,
+                    value,
+                },
+            ) = (instruction.result, &instruction.kind)
+            {
+                record_roots.insert(result.id, result.ty);
+                if layouts
+                    .record(receiver.ty)
+                    .and_then(|layout| layout.fields.get(*field_index))
+                    .is_some_and(|field| {
+                        field.type_id == value.ty
+                            && matches!(
+                                field.shape,
+                                crate::native_frame_layout::NativeFrameValueShape::Record(type_id)
+                                    if type_id == value.ty
+                                        && layouts.is_inline_word_record(type_id)
+                            )
+                    })
+                {
+                    nested_constructor_values.push((value.id, result.id));
+                }
+                struct_updates.push((
+                    result.id,
+                    receiver.id,
+                    receiver.ty,
+                    result.ty,
+                    name.clone(),
+                    *field_index,
+                    *field_type,
+                    value.ty,
+                    value.id,
+                ));
+            }
+            if let (Some(result), CfgInstructionKind::LoadLocal(slot)) =
+                (instruction.result, &instruction.kind)
+            {
+                local_loads.insert(result.id, (*slot, block.id, instruction_index));
+            }
+            if let CfgInstructionKind::StoreLocal { slot, value } = &instruction.kind {
+                local_stores.entry(*slot).or_default().push((
+                    value.id,
+                    block.id,
+                    instruction_index,
+                ));
+            }
+        }
+    }
+
+    let Some(entry_block) = function
+        .blocks
+        .iter()
+        .find(|block| block.id == function.entry)
+    else {
+        return NativeInlineScalarRecordSelection::default();
+    };
+    let is_scalar_record = |type_id| layouts.is_scalar_record(type_id);
+    let mut parameter_roots = HashMap::<LocalSlotId, CfgValueId>::new();
+    for parameter in &function.parameters {
+        let Some(slot) = function.slot_for_binding(parameter.binding) else {
+            continue;
+        };
+        let tagged_projection_parameter = native_tagged_projection_parameter_supported(
+            program,
+            function,
+            parameter.ty,
+            layouts,
+            function_target_values,
+        );
+        if tagged_projection_parameter
+            && function.asynchronous
+            && local_stores.get(&slot).is_some_and(|stores| !stores.is_empty())
+        {
+            continue;
+        }
+        if !is_scalar_record(parameter.ty)
+            && !layouts.is_flat_inline_record(parameter.ty)
+            && !tagged_projection_parameter
+        {
+            continue;
+        }
+        // A parameter's first use may be after a branch or loop, so do not
+        // require its load to live in the entry block. Async parameters use
+        // the same checked inline frame; continuation liveness spills each
+        // reference word before suspension and restores it on resume.
+        let Some(root) = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .find_map(|instruction| {
+                let (Some(result), CfgInstructionKind::LoadLocal(load_slot)) =
+                    (instruction.result, &instruction.kind)
+                else {
+                    return None;
+                };
+                (*load_slot == slot && result.ty == parameter.ty).then_some(result.id)
+            })
+        else {
+            continue;
+        };
+        record_roots.insert(root, parameter.ty);
+        parameter_roots.insert(slot, root);
+    }
+
+    let mut local_candidates = HashSet::<LocalSlotId>::new();
+    let candidate_slots = local_stores
+        .keys()
+        .copied()
+        .chain(parameter_roots.keys().copied())
+        .collect::<HashSet<_>>();
+    for slot in candidate_slots {
+        let stores = local_stores.get(&slot).map(Vec::as_slice).unwrap_or(&[]);
+        let is_parameter = parameter_roots.contains_key(&slot);
+        if (stores.is_empty() && !is_parameter)
+            || stores
+                .iter()
+                .any(|(_, store_block, _)| *store_block != function.entry)
+        {
+            continue;
+        }
+        let Some(local) = function.locals.iter().find(|local| local.slot == slot) else {
+            continue;
+        };
+        if layouts.record(local.ty).is_none()
+            || stores
+                .iter()
+                .any(|(value, _, _)| value_types.get(value) != Some(&local.ty))
+        {
+            continue;
+        }
+        let first_store_index = stores.iter().map(|(_, _, index)| *index).min();
+        let loads_are_dominated = local_loads.values().all(|(loaded_slot, block, index)| {
+            loaded_slot != &slot
+                || is_parameter
+                || first_store_index.is_some_and(|first_store_index| {
+                    (*block == function.entry && *index > first_store_index)
+                        // Every non-entry store was rejected above. All stores
+                        // in the entry block execute before control can enter
+                        // another block, so an off-entry load observes the
+                        // final assignment generation even when projected
+                        // updates emitted more than one entry-block store.
+                        || *block != function.entry
+                })
+        });
+        if loads_are_dominated {
+            local_candidates.insert(slot);
+        }
+    }
+
+    let mut local_records = HashMap::<LocalSlotId, CfgValueId>::new();
+    let mut origins = record_roots
+        .keys()
+        .copied()
+        .map(|value| (value, value))
+        .collect::<HashMap<_, _>>();
+    let mut current_local_roots = parameter_roots.clone();
+    let mut local_slot_roots = parameter_roots
+        .iter()
+        .map(|(slot, root)| (*slot, HashSet::from([*root])))
+        .collect::<HashMap<_, _>>();
+    let mut invalid_local_slots = HashSet::<LocalSlotId>::new();
+    for (instruction_index, instruction) in entry_block.instructions.iter().enumerate() {
+        if let (Some(result), CfgInstructionKind::LoadLocal(slot)) =
+            (instruction.result, &instruction.kind)
+            && local_candidates.contains(slot)
+        {
+            if let Some(root) = current_local_roots.get(slot).copied() {
+                origins.insert(result.id, root);
+                local_slot_roots.entry(*slot).or_default().insert(root);
+            } else {
+                invalid_local_slots.insert(*slot);
+            }
+        }
+        if let CfgInstructionKind::StoreLocal { slot, value } = &instruction.kind
+            && local_candidates.contains(slot)
+        {
+            if let Some(root) = origins.get(&value.id).copied() {
+                current_local_roots.insert(*slot, root);
+                local_records.insert(*slot, root);
+                local_slot_roots.entry(*slot).or_default().insert(root);
+            } else {
+                invalid_local_slots.insert(*slot);
+            }
+        }
+        let _ = instruction_index;
+    }
+    for (value, (slot, block, _)) in &local_loads {
+        if *block != function.entry
+            && local_candidates.contains(slot)
+            && let Some(root) = current_local_roots.get(slot).copied()
+        {
+            origins.insert(*value, root);
+            local_slot_roots.entry(*slot).or_default().insert(root);
+        }
+    }
+    let mut local_slot_edges = Vec::new();
+    for roots in local_slot_roots.values() {
+        if let Some(first) = roots.iter().next().copied() {
+            local_slot_edges.extend(
+                roots
+                    .iter()
+                    .copied()
+                    .filter(|root| *root != first)
+                    .map(|root| (first, root)),
+            );
+        }
+    }
+
+    let phi_nodes = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter_map(
+            |instruction| match (&instruction.result, &instruction.kind) {
+                (Some(result), CfgInstructionKind::Phi(inputs)) => {
+                    Some((result.id, result.ty, inputs))
+                }
+                _ => None,
+            },
+        )
+        .collect::<Vec<_>>();
+    let mut phi_origins = HashMap::<CfgValueId, HashSet<CfgValueId>>::new();
+    loop {
+        let mut changed = false;
+        for (result, result_type, inputs) in &phi_nodes {
+            if inputs.is_empty() {
+                continue;
+            }
+            let mut roots = HashSet::new();
+            let all_inputs_are_inline_records = inputs.iter().all(|input| {
+                if input.value.ty != *result_type {
+                    return false;
+                }
+                if let Some(input_roots) = phi_origins.get(&input.value.id) {
+                    roots.extend(input_roots.iter().copied());
+                    true
+                } else if let Some(root) = origins.get(&input.value.id) {
+                    roots.insert(*root);
+                    true
+                } else {
+                    false
+                }
+            });
+            if all_inputs_are_inline_records && !roots.is_empty() {
+                let entry = phi_origins.entry(*result).or_default();
+                let previous_len = entry.len();
+                entry.extend(roots);
+                changed |= entry.len() != previous_len;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let roots_for_value = |value: CfgValueId| {
+        phi_origins.get(&value).cloned().or_else(|| {
+            origins
+                .get(&value)
+                .copied()
+                .map(|root| HashSet::from([root]))
+        })
+    };
+    let parameter_owner_roots = parameter_roots
+        .iter()
+        .filter_map(|(slot, root)| {
+            let ty = function
+                .parameters
+                .iter()
+                .find(|parameter| function.slot_for_binding(parameter.binding) == Some(*slot))?
+                .ty;
+            Some((*root, (*slot, ty)))
+        })
+        .collect::<HashMap<_, _>>();
+    let mut nested_record_edges = Vec::new();
+    let mut nested_frame_roots = HashSet::new();
+    let mut nested_frame_parents = HashMap::<CfgValueId, HashSet<CfgValueId>>::new();
+    for (nested, parent) in nested_constructor_values
+        .iter()
+        .chain(nested_projection_values.iter())
+    {
+        let nested_roots = roots_for_value(*nested).unwrap_or_default();
+        let parent_roots = roots_for_value(*parent).unwrap_or_default();
+        nested_frame_roots.extend(nested_roots.iter().copied());
+        for nested_root in nested_roots {
+            nested_frame_parents
+                .entry(nested_root)
+                .or_default()
+                .extend(parent_roots.iter().copied());
+            for parent_root in &parent_roots {
+                nested_record_edges.push((nested_root, *parent_root));
+            }
+        }
+    }
+    let frame_argument_roots = frame_call_argument_uses
+        .iter()
+        .filter_map(|(_, _, value)| roots_for_value(*value))
+        .flatten()
+        .collect::<HashSet<_>>();
+    let frame_return_roots = frame_return_values
+        .iter()
+        .filter_map(|value| roots_for_value(*value))
+        .flatten()
+        .collect::<HashSet<_>>();
+
+    let mut invalid_uses = HashSet::new();
+    for slot in &invalid_local_slots {
+        if let Some(roots) = local_slot_roots.get(slot) {
+            invalid_uses.extend(roots.iter().copied());
+        }
+    }
+    let mut update_edges = Vec::new();
+    for (
+        result,
+        receiver,
+        receiver_type,
+        result_type,
+        name,
+        index,
+        field_type,
+        value_type,
+        replacement,
+    ) in &struct_updates
+    {
+        let receiver_roots = roots_for_value(*receiver);
+        let inline_layout_is_flat = layouts.is_inline_word_record(*receiver_type);
+        let field_matches_layout = layouts
+            .record(*receiver_type)
+            .and_then(|layout| layout.fields.get(*index))
+            .is_some_and(|field| {
+                field.name == *name
+                    && field.index == *index
+                    && field.type_id == *field_type
+                    && *value_type == *field_type
+                    && match field.shape {
+                        crate::native_frame_layout::NativeFrameValueShape::Scalar => matches!(
+                            program.types().get(*field_type),
+                            Ok(TypeKind::Builtin(
+                                BuiltinType::Int | BuiltinType::Float | BuiltinType::Bool
+                            ))
+                        ),
+                        crate::native_frame_layout::NativeFrameValueShape::Reference => true,
+                        crate::native_frame_layout::NativeFrameValueShape::Record(type_id) => {
+                            type_id == *field_type
+                                && layouts.is_inline_word_record(type_id)
+                                && roots_for_value(*replacement).is_some()
+                        }
+                        _ => false,
+                    }
+            });
+        let valid_update = receiver_type == result_type
+            && record_roots.contains_key(result)
+            && inline_layout_is_flat
+            && field_matches_layout;
+        match receiver_roots {
+            Some(roots) if valid_update && roots.len() == 1 => {
+                update_edges.push((
+                    roots.iter().next().copied().expect("single record origin"),
+                    *result,
+                ));
+            }
+            Some(roots) => {
+                invalid_uses.extend(roots);
+                invalid_uses.insert(*result);
+            }
+            None => {
+                invalid_uses.insert(*result);
+            }
+        }
+    }
+
+    let mut struct_set_ops =
+        HashMap::<LocalSlotId, Vec<(CfgBlockId, usize, String, usize, crate::types::TypeId)>>::new(
+        );
+    for block in &function.blocks {
+        for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+            if let CfgInstructionKind::StructSet {
+                slot,
+                name,
+                field_index,
+                value,
+            } = &instruction.kind
+            {
+                struct_set_ops.entry(*slot).or_default().push((
+                    block.id,
+                    instruction_index,
+                    name.clone(),
+                    *field_index,
+                    value.ty,
+                ));
+            }
+        }
+    }
+    let mut inline_struct_set_slots = HashSet::new();
+    for (slot, updates) in &struct_set_ops {
+        let stores = local_stores.get(slot).map(Vec::as_slice).unwrap_or(&[]);
+        let Some(root) = local_records.get(slot).copied() else {
+            continue;
+        };
+        let Some(local) = function.locals.iter().find(|local| local.slot == *slot) else {
+            continue;
+        };
+        let shared_capture = function.captures.iter().any(|capture| {
+            capture.mode == crate::typed_hir::CaptureMode::SharedCell
+                && function.slot_for_binding(capture.binding) == Some(*slot)
+        });
+        let owned_only_by_slot = local_slot_roots
+            .iter()
+            .filter(|(other_slot, roots)| *other_slot != slot && roots.contains(&root))
+            .next()
+            .is_none();
+        let Some(first_update_index) = updates
+            .iter()
+            .filter(|(block, _, _, _, _)| *block == function.entry)
+            .map(|(_, index, _, _, _)| *index)
+            .min()
+        else {
+            continue;
+        };
+        let loads_follow_update = local_loads.values().all(|(loaded_slot, block, index)| {
+            loaded_slot != slot
+                || (*block == function.entry && *index > first_update_index)
+                || *block != function.entry
+        });
+        let layout_is_flat = layouts.is_flat_inline_record(local.ty);
+        let update_contracts_match =
+            updates
+                .iter()
+                .all(|(block, _, name, field_index, value_type)| {
+                    *block == function.entry
+                        && layouts.record(local.ty).is_some_and(|layout| {
+                            layout.fields.get(*field_index).is_some_and(|field| {
+                                field.name == *name
+                            && field.index == *field_index
+                            && field.type_id == *value_type
+                            && match field.shape {
+                                crate::native_frame_layout::NativeFrameValueShape::Scalar => {
+                                    matches!(
+                                        program.types().get(*value_type),
+                                        Ok(TypeKind::Builtin(
+                                            BuiltinType::Int
+                                                | BuiltinType::Float
+                                                | BuiltinType::Bool
+                                        ))
+                                    )
+                                }
+                                crate::native_frame_layout::NativeFrameValueShape::Reference => {
+                                    true
+                                }
+                                _ => false,
+                            }
+                            })
+                        })
+                });
+        if !shared_capture
+            && owned_only_by_slot
+            && stores.len() == 1
+            && stores[0].1 == function.entry
+            && root == stores[0].0
+            && layout_is_flat
+            && loads_follow_update
+            && update_contracts_match
+        {
+            inline_struct_set_slots.insert(*slot);
+        }
+    }
+
+    for block in &function.blocks {
+        for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+            if let CfgInstructionKind::Phi(inputs) = &instruction.kind {
+                let phi_is_inline = instruction
+                    .result
+                    .is_some_and(|result| phi_origins.contains_key(&result.id));
+                if !phi_is_inline {
+                    for input in inputs {
+                        if let Some(roots) = roots_for_value(input.value.id) {
+                            invalid_uses.extend(roots);
+                        }
+                    }
+                }
+                continue;
+            }
+            if matches!(&instruction.kind, CfgInstructionKind::StructReplace { .. }) {
+                continue;
+            }
+            let (_, used_values) = instruction_uses(&instruction.kind);
+            for value in used_values {
+                let allowed_local_store = matches!(
+                    &instruction.kind,
+                    CfgInstructionKind::StoreLocal { slot, value: stored }
+                        if stored.id == value.id
+                            && local_candidates.contains(slot)
+                            && origins.contains_key(&value.id)
+                );
+                let allowed_frame_call =
+                    frame_call_argument_uses.contains(&(block.id, instruction_index, value.id));
+                let allowed_owner_call = match &instruction.kind {
+                    CfgInstructionKind::Call { callee, arguments } => {
+                        let targets_are_async = function_target_values
+                            .get(&callee.id)
+                            .is_some_and(|targets| {
+                                !targets.is_empty()
+                                    && targets.iter().all(|target| {
+                                        find_declaration(program, *target)
+                                            .is_some_and(|target| target.asynchronous)
+                                    })
+                            });
+                        let is_argument = arguments
+                            .iter()
+                            .any(|argument| argument.value.id == value.id);
+                        function.asynchronous
+                            && targets_are_async
+                            && is_argument
+                            && roots_for_value(value.id).is_some_and(|roots| {
+                                roots.len() == 1
+                                    && roots.iter().next().is_some_and(|root| {
+                                        parameter_owner_roots
+                                            .get(root)
+                                            .is_some_and(|(slot, ty)| {
+                                                value_types.get(&value.id) == Some(ty)
+                                                    && local_stores
+                                                        .get(slot)
+                                                        .is_none_or(Vec::is_empty)
+                                            })
+                                    })
+                            })
+                    }
+                    _ => false,
+                };
+                let allowed_nested_constructor =
+                    matches!(&instruction.kind, CfgInstructionKind::MakeStruct { .. })
+                        && instruction.result.is_some_and(|parent| {
+                            nested_constructor_values
+                                .iter()
+                                .any(|(nested, nested_parent)| {
+                                    *nested == value.id && *nested_parent == parent.id
+                                })
+                        });
+                if let CfgInstructionKind::StructField {
+                    receiver,
+                    name,
+                    field_index,
+                } = &instruction.kind
+                    && receiver.id == value.id
+                {
+                    if let Some(roots) = roots_for_value(value.id) {
+                        for root in roots {
+                            projections.entry(root).or_default().push((
+                                name.clone(),
+                                *field_index,
+                                instruction.result.map_or(value.ty, |result| result.ty),
+                            ));
+                        }
+                    }
+                } else if !allowed_local_store
+                    && !allowed_frame_call
+                    && !allowed_owner_call
+                    && !allowed_nested_constructor
+                {
+                    if let Some(roots) = roots_for_value(value.id) {
+                        invalid_uses.extend(roots);
+                    }
+                }
+            }
+        }
+        let allowed_frame_return = matches!(
+            &block.terminator,
+            CfgTerminator::Return(Some(value)) if frame_return_values.contains(&value.id)
+        );
+        let (_, used_values) = terminator_uses(&block.terminator);
+        if !allowed_frame_return {
+            invalid_uses.extend(
+                used_values
+                    .into_iter()
+                    .filter_map(|value| roots_for_value(value.id))
+                    .flatten(),
+            );
+        }
+        for instruction in &block.instructions {
+            let mutated_slot = match &instruction.kind {
+                CfgInstructionKind::ArrayAppend { slot, .. }
+                | CfgInstructionKind::ArraySet { slot, .. }
+                | CfgInstructionKind::StructSet { slot, .. } => Some(*slot),
+                _ => None,
+            };
+            if let Some(origin) = mutated_slot.and_then(|slot| local_records.get(&slot)) {
+                let inline_frame_update = matches!(
+                    &instruction.kind,
+                    CfgInstructionKind::StructSet { slot, .. }
+                        if inline_struct_set_slots.contains(slot)
+                );
+                if !inline_frame_update {
+                    invalid_uses.insert(*origin);
+                }
+            }
+            if let Some(roots) = mutated_slot.and_then(|slot| local_slot_roots.get(&slot)) {
+                let inline_frame_update = matches!(
+                    &instruction.kind,
+                    CfgInstructionKind::StructSet { slot, .. }
+                        if inline_struct_set_slots.contains(slot)
+                );
+                if !inline_frame_update {
+                    invalid_uses.extend(roots.iter().copied());
+                }
+            }
+            if let CfgInstructionKind::MakeClosure { captures, .. } = &instruction.kind {
+                invalid_uses.extend(
+                    captures
+                        .iter()
+                        .filter_map(|capture| local_slot_roots.get(&capture.slot))
+                        .flat_map(|roots| roots.iter().copied()),
+                );
+            }
+        }
+    }
+
+    for suspension in suspensions {
+        for value in &suspension.live_values {
+            if let Some(roots) = phi_origins.get(&value.id)
+                && roots.len() > 1
+            {
+                invalid_uses.extend(roots.iter().copied());
+            }
+        }
+        for slot in &suspension.live_slots {
+            if let Some(roots) = local_slot_roots.get(slot)
+                && roots.len() > 1
+            {
+                invalid_uses.extend(roots.iter().copied());
+            }
+        }
+    }
+    for continuation in call_continuations {
+        for value in &continuation.live_values {
+            if let Some(roots) = phi_origins.get(&value.id)
+                && roots.len() > 1
+            {
+                invalid_uses.extend(roots.iter().copied());
+            }
+        }
+        for local in &continuation.live_slots {
+            if let Some(roots) = local_slot_roots.get(&local.slot)
+                && roots.len() > 1
+            {
+                invalid_uses.extend(roots.iter().copied());
+            }
+        }
+    }
+
+    loop {
+        let mut changed = false;
+        for roots in phi_origins.values() {
+            if roots.iter().any(|root| invalid_uses.contains(root)) {
+                for root in roots {
+                    changed |= invalid_uses.insert(*root);
+                }
+            }
+        }
+        for (source, result) in &update_edges {
+            if invalid_uses.contains(source) {
+                changed |= invalid_uses.insert(*result);
+            }
+            if invalid_uses.contains(result) {
+                changed |= invalid_uses.insert(*source);
+            }
+        }
+        for (left, right) in &local_slot_edges {
+            if invalid_uses.contains(left) {
+                changed |= invalid_uses.insert(*right);
+            }
+            if invalid_uses.contains(right) {
+                changed |= invalid_uses.insert(*left);
+            }
+        }
+        for (nested, parent) in &nested_record_edges {
+            if invalid_uses.contains(nested) {
+                changed |= invalid_uses.insert(*parent);
+            }
+            if invalid_uses.contains(parent) {
+                changed |= invalid_uses.insert(*nested);
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let mut selected_roots = record_roots
+        .into_iter()
+        .filter_map(|(value_id, type_id)| {
+            if invalid_uses.contains(&value_id) {
+                return None;
+            }
+            let layout = layouts.record(type_id)?;
+            let projected_fields = projections.get(&value_id).map(Vec::as_slice).unwrap_or(&[]);
+            let is_frame_parameter = parameter_roots.values().any(|root| *root == value_id);
+            let tagged_projection_parameter = is_frame_parameter
+                && native_tagged_projection_parameter_supported(
+                    program,
+                    function,
+                    type_id,
+                    layouts,
+                    function_target_values,
+                );
+            let is_reference_record = !layouts.is_scalar_record(type_id);
+            if (projected_fields.is_empty()
+                && !frame_argument_roots.contains(&value_id)
+                && !frame_return_roots.contains(&value_id))
+                || layout.word_kinds.is_empty()
+                || (is_reference_record
+                    && !layouts.is_inline_word_record(type_id)
+                    && !tagged_projection_parameter)
+                || layout.word_kinds.iter().any(|kind| {
+                    !matches!(
+                        kind,
+                        crate::native_frame_layout::NativeFrameWordKind::Scalar
+                            | crate::native_frame_layout::NativeFrameWordKind::Reference
+                            | crate::native_frame_layout::NativeFrameWordKind::TaggedHeader
+                            | crate::native_frame_layout::NativeFrameWordKind::TaggedPayload
+                    )
+                })
+                || layout.fields.iter().any(|field| match field.shape {
+                    crate::native_frame_layout::NativeFrameValueShape::Scalar => !matches!(
+                        program.types().get(field.type_id),
+                        Ok(TypeKind::Builtin(
+                            BuiltinType::Int | BuiltinType::Float | BuiltinType::Bool
+                        ))
+                    ),
+                    crate::native_frame_layout::NativeFrameValueShape::Reference => false,
+                    crate::native_frame_layout::NativeFrameValueShape::Tagged => {
+                        !tagged_projection_parameter
+                            || !is_native_optional_string(program, field.type_id)
+                    }
+                    crate::native_frame_layout::NativeFrameValueShape::Record(type_id) => {
+                        type_id != field.type_id || !layouts.is_inline_word_record(type_id)
+                    }
+                })
+                || projected_fields
+                    .iter()
+                    .any(|(name, index, projected_type)| {
+                        layout.fields.get(*index).is_none_or(|field| {
+                            field.name != *name
+                                || field.index != *index
+                                || field.type_id != *projected_type
+                                || !(matches!(
+                                    field.shape,
+                                    crate::native_frame_layout::NativeFrameValueShape::Scalar
+                                ) && matches!(
+                                    program.types().get(*projected_type),
+                                    Ok(TypeKind::Builtin(
+                                        BuiltinType::Int | BuiltinType::Float | BuiltinType::Bool
+                                    ))
+                                ) || matches!(
+                                    field.shape,
+                                    crate::native_frame_layout::NativeFrameValueShape::Reference
+                                ) || matches!(
+                                    field.shape,
+                                    crate::native_frame_layout::NativeFrameValueShape::Record(
+                                        type_id
+                                    ) if type_id == *projected_type
+                                        && layouts.is_inline_word_record(type_id)
+                                ) || (tagged_projection_parameter
+                                    && matches!(
+                                        field.shape,
+                                        crate::native_frame_layout::NativeFrameValueShape::Tagged
+                                    )
+                                    && is_native_optional_string(program, *projected_type)))
+                        })
+                    })
+            {
+                return None;
+            }
+            Some(value_id)
+        })
+        .collect::<HashSet<_>>();
+    loop {
+        let mut changed = false;
+        for (source, result) in &update_edges {
+            if selected_roots.contains(source) {
+                changed |= selected_roots.insert(*result);
+            }
+            if selected_roots.contains(result) {
+                changed |= selected_roots.insert(*source);
+            }
+        }
+        for (nested, parent) in &nested_record_edges {
+            let parents = nested_frame_parents.get(nested);
+            if parents.is_some_and(|parents| {
+                !parents.is_empty() && parents.iter().all(|parent| selected_roots.contains(parent))
+            }) && !invalid_uses.contains(nested)
+                && selected_roots.contains(parent)
+            {
+                changed |= selected_roots.insert(*nested);
+            }
+        }
+        for nested in &nested_frame_roots {
+            let parents = nested_frame_parents.get(nested);
+            if selected_roots.contains(nested)
+                && !parents.is_some_and(|parents| {
+                    !parents.is_empty()
+                        && parents.iter().all(|parent| selected_roots.contains(parent))
+                })
+            {
+                changed |= selected_roots.remove(nested);
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut locals = local_records
+        .into_iter()
+        .filter(|(_, origin)| selected_roots.contains(origin))
+        .collect::<HashMap<_, _>>();
+    locals.extend(
+        parameter_roots
+            .iter()
+            .filter(|(_, root)| selected_roots.contains(root))
+            .map(|(slot, root)| (*slot, *root)),
+    );
+    let mut selected_values = selected_roots.clone();
+    let mut selected_origins = selected_roots
+        .iter()
+        .copied()
+        .map(|value| (value, value))
+        .collect::<HashMap<_, _>>();
+    for (value, (slot, _, _)) in local_loads {
+        if let Some(origin) = origins.get(&value).copied()
+            && selected_roots.contains(&origin)
+            && local_candidates.contains(&slot)
+        {
+            selected_values.insert(value);
+            selected_origins.insert(value, origin);
+        }
+    }
+    for (value, roots) in phi_origins {
+        if !roots.is_empty() && roots.iter().all(|root| selected_roots.contains(root)) {
+            selected_values.insert(value);
+            if roots.len() == 1
+                && let Some(root) = roots.iter().next().copied()
+            {
+                selected_origins.insert(value, root);
+            }
+        }
+    }
+    NativeInlineScalarRecordSelection {
+        values: selected_values,
+        origins: selected_origins,
+        locals,
+        parameter_roots: parameter_roots
+            .into_iter()
+            .filter(|(_, root)| selected_roots.contains(root))
+            .collect(),
+    }
+}
+
+pub(crate) fn native_frame_parameter_indices(
+    program: &TypedCfgProgram<'_>,
+    reachable: &[&TypedCfgFunction],
+    entry_declaration: DeclarationId,
+    dynamic_call_targets: &HashSet<DeclarationId>,
+    layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
+    function_targets_by_declaration: &HashMap<
+        DeclarationId,
+        HashMap<CfgValueId, Vec<DeclarationId>>,
+    >,
+) -> HashMap<DeclarationId, HashSet<usize>> {
+    let mut result = HashMap::new();
+    for function in reachable {
+        let Some(declaration) = native_function_identity(function) else {
+            continue;
+        };
+        if declaration == entry_declaration
+            || function.asynchronous
+            || dynamic_call_targets.contains(&declaration)
+        {
+            continue;
+        }
+        let selection = inline_scalar_record_values(program, function, layouts, &[]);
+        let parameter_indices = function
+            .parameters
+            .iter()
+            .enumerate()
+            .filter_map(|(index, parameter)| {
+                function
+                    .slot_for_binding(parameter.binding)
+                    .filter(|slot| selection.parameter_roots.contains_key(slot))
+                    .map(|_| index)
+            })
+            .collect::<HashSet<_>>();
+        if !parameter_indices.is_empty() {
+            result.insert(declaration, parameter_indices);
+        }
+    }
+    loop {
+        let mut changed = false;
+        for function in reachable {
+            let Some(declaration) = native_function_identity(function) else {
+                continue;
+            };
+            if declaration == entry_declaration
+                || function.asynchronous
+                || dynamic_call_targets.contains(&declaration)
+            {
+                continue;
+            }
+            let empty_targets = HashMap::new();
+            let function_targets = function_targets_by_declaration
+                .get(&declaration)
+                .unwrap_or(&empty_targets);
+            let call_argument_uses =
+                native_frame_call_argument_uses(program, function, function_targets, &result);
+            let selection = inline_scalar_record_values_with_calls(
+                program,
+                function,
+                layouts,
+                &[],
+                &call_argument_uses,
+            );
+            let parameter_indices = function
+                .parameters
+                .iter()
+                .enumerate()
+                .filter_map(|(index, parameter)| {
+                    function
+                        .slot_for_binding(parameter.binding)
+                        .filter(|slot| selection.parameter_roots.contains_key(slot))
+                        .map(|_| index)
+                })
+                .collect::<HashSet<_>>();
+            if !parameter_indices.is_empty() {
+                let entry = result.entry(declaration).or_default();
+                let previous_len = entry.len();
+                entry.extend(parameter_indices);
+                changed |= entry.len() != previous_len;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    result
+}
+
+pub(crate) fn native_frame_return_declarations(
+    program: &TypedCfgProgram<'_>,
+    reachable: &[&TypedCfgFunction],
+    entry_declaration: DeclarationId,
+    dynamic_call_targets: &HashSet<DeclarationId>,
+    layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
+    callable_facts: &ProgramFunctionTargets,
+    frame_parameters_by_declaration: &HashMap<DeclarationId, HashSet<usize>>,
+) -> HashSet<DeclarationId> {
+    let has_inline_frame_layout = |type_id| layouts.is_inline_word_record(type_id);
+    let mut candidates = reachable
+        .iter()
+        .filter_map(|function| {
+            let declaration = native_function_identity(function)?;
+            let result_type = function.result?;
+            let has_return = function
+                .blocks
+                .iter()
+                .any(|block| matches!(&block.terminator, CfgTerminator::Return(Some(_))));
+            let returns_match = function.blocks.iter().all(|block| match &block.terminator {
+                CfgTerminator::Return(Some(value)) => value.ty == result_type,
+                CfgTerminator::Return(None) => false,
+                _ => true,
+            });
+            (!function.asynchronous
+                && declaration != entry_declaration
+                && !dynamic_call_targets.contains(&declaration)
+                && has_return
+                && returns_match
+                && has_inline_frame_layout(result_type))
+            .then_some(declaration)
+        })
+        .collect::<HashSet<_>>();
+
+    loop {
+        let mut rejected = HashSet::new();
+        for function in reachable {
+            let Some(declaration) = native_function_identity(function) else {
+                continue;
+            };
+            let empty_targets = HashMap::new();
+            let function_targets = callable_facts.get(&declaration).unwrap_or(&empty_targets);
+            let frame_call_uses = native_frame_call_argument_uses(
+                program,
+                function,
+                function_targets,
+                frame_parameters_by_declaration,
+            );
+            let frame_return_values = if candidates.contains(&declaration) {
+                function
+                    .blocks
+                    .iter()
+                    .filter_map(|block| match &block.terminator {
+                        CfgTerminator::Return(Some(value)) => Some(value.id),
+                        _ => None,
+                    })
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+            let selection = inline_scalar_record_values_with_abi(
+                program,
+                function,
+                layouts,
+                &[],
+                &frame_call_uses,
+                function_targets,
+                &frame_return_values,
+                &candidates,
+                &[],
+            );
+            if candidates.contains(&declaration)
+                && !frame_return_values
+                    .iter()
+                    .all(|value| selection.values.contains(value))
+            {
+                rejected.insert(declaration);
+            }
+            for block in &function.blocks {
+                for instruction in &block.instructions {
+                    let (Some(result), CfgInstructionKind::Call { callee, .. }) =
+                        (instruction.result, &instruction.kind)
+                    else {
+                        continue;
+                    };
+                    let Some([target]) = function_targets.get(&callee.id).map(Vec::as_slice) else {
+                        continue;
+                    };
+                    if candidates.contains(target) && !selection.values.contains(&result.id) {
+                        rejected.insert(*target);
+                    }
+                }
+            }
+        }
+        if rejected.is_empty() {
+            break;
+        }
+        candidates.retain(|declaration| !rejected.contains(declaration));
+    }
+    candidates
+}
+
+pub(crate) fn native_frame_call_argument_uses(
+    program: &TypedCfgProgram<'_>,
+    function: &TypedCfgFunction,
+    function_targets: &HashMap<CfgValueId, Vec<DeclarationId>>,
+    frame_parameters_by_declaration: &HashMap<DeclarationId, HashSet<usize>>,
+) -> HashSet<(CfgBlockId, usize, CfgValueId)> {
+    let mut uses = HashSet::new();
+    for block in &function.blocks {
+        for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+            let CfgInstructionKind::Call { callee, arguments } = &instruction.kind else {
+                continue;
+            };
+            let Some([declaration]) = function_targets.get(&callee.id).map(Vec::as_slice) else {
+                continue;
+            };
+            let Some(indices) = frame_parameters_by_declaration.get(declaration) else {
+                continue;
+            };
+            let Some(target) = find_declaration(program, *declaration) else {
+                continue;
+            };
+            if target.asynchronous {
+                continue;
+            }
+            let frame_argument_positions = indices
+                .iter()
+                .filter_map(|index| {
+                    let (Some(argument), Some(parameter)) =
+                        (arguments.get(*index), target.parameters.get(*index))
+                    else {
+                        return None;
+                    };
+                    (argument.value.ty == parameter.ty).then_some(*index)
+                })
+                .collect::<HashSet<_>>();
+            for index in &frame_argument_positions {
+                uses.insert((block.id, instruction_index, arguments[*index].value.id));
+            }
+        }
+    }
+    uses
+}
+
 fn lower_function(
     program: &TypedCfgProgram<'_>,
+    frame_layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
     function: &TypedCfgFunction,
     output: &mut Function,
     builder_context: &mut FunctionBuilderContext,
@@ -7999,6 +11279,7 @@ fn lower_function(
     value_array_index_id: FuncId,
     struct_literal_id: FuncId,
     struct_field_id: FuncId,
+    struct_fields_id: FuncId,
     struct_set_id: FuncId,
     enum_construct_id: FuncId,
     enum_tag_id: FuncId,
@@ -8008,8 +11289,8 @@ fn lower_function(
     array_append_id: FuncId,
     array_set_id: FuncId,
     closure_create_id: FuncId,
-    closure_capture_id: FuncId,
-    closure_matches_id: FuncId,
+    closure_captures_id: FuncId,
+    closure_target_id: FuncId,
     cell_create_id: FuncId,
     cell_load_id: FuncId,
     cell_store_id: FuncId,
@@ -8021,11 +11302,19 @@ fn lower_function(
     resume_value_id: FuncId,
     create_task_id: FuncId,
     suspensions: &[CfgSuspensionLiveness],
+    call_continuations: &[CfgCallContinuationLiveness],
     safepoints: &[CfgSafepointLiveness],
     terminator_safepoints: &[CfgSafepointLiveness],
-    continuation_layout: &NativeContinuationLayout,
+    frame_plan: &NativeFunctionFramePlan,
     function_target_values: &HashMap<CfgValueId, Vec<DeclarationId>>,
+    native_frame_parameter_indices: &HashSet<usize>,
+    native_frame_parameters_by_declaration: &HashMap<DeclarationId, HashSet<usize>>,
+    native_frame_return_declarations: &HashSet<DeclarationId>,
+    native_activation_declarations: &HashSet<DeclarationId>,
 ) -> Result<(), NativeCompileError> {
+    let inline_record_selection = &frame_plan.inline_records;
+    let continuation_layout = &frame_plan.continuation;
+    let rematerialized_parameters = &frame_plan.rematerialized_parameters;
     #[cfg(not(feature = "solution-native-baseline"))]
     let _ = (
         string_literal_id,
@@ -8041,10 +11330,12 @@ fn lower_function(
     );
     let fail =
         |span, message: &str| NativeCompileError::new(function.module, span, message.to_owned());
+    let native_frame_return = native_function_identity(function)
+        .is_some_and(|declaration| native_frame_return_declarations.contains(&declaration));
     for block in &function.blocks {
         for instruction in &block.instructions {
             if let CfgInstructionKind::MakeStruct { fields, .. } = &instruction.kind
-                && fields.iter().any(|(_, value)| {
+                && fields.iter().any(|(_, _, value)| {
                     is_function_type(program, value.ty)
                         && !function_target_values
                             .get(&value.id)
@@ -8073,6 +11364,80 @@ fn lower_function(
     let mut blocks = HashMap::with_capacity(function.blocks.len());
     for cfg_block in &function.blocks {
         blocks.insert(cfg_block.id, builder.create_block());
+    }
+    let call_resume_blocks = call_continuations
+        .iter()
+        .map(|continuation| {
+            (
+                (continuation.block, continuation.instruction_index),
+                builder.create_block(),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+
+    let inline_scalar_records = &inline_record_selection.values;
+    let mut inline_scalar_record_slots = HashMap::with_capacity(inline_scalar_records.len());
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            let Some(result) = instruction.result else {
+                continue;
+            };
+            let is_parameter_root = matches!(
+                &instruction.kind,
+                CfgInstructionKind::LoadLocal(slot)
+                    if inline_record_selection.parameter_roots.get(slot) == Some(&result.id)
+            );
+            let is_frame_parameter = is_parameter_root
+                && function.parameters.iter().enumerate().any(|(index, parameter)| {
+                    function
+                        .slot_for_binding(parameter.binding)
+                        .is_some_and(|slot| {
+                            matches!(&instruction.kind, CfgInstructionKind::LoadLocal(root_slot) if *root_slot == slot)
+                                && native_frame_parameter_indices.contains(&index)
+                        })
+                });
+            if is_frame_parameter {
+                continue;
+            }
+            if !is_parameter_root
+                && !matches!(
+                    &instruction.kind,
+                    CfgInstructionKind::MakeStruct { .. }
+                        | CfgInstructionKind::StructField { .. }
+                        | CfgInstructionKind::StructReplace { .. }
+                        | CfgInstructionKind::Call { .. }
+                )
+            {
+                continue;
+            }
+            if !inline_scalar_records.contains(&result.id) {
+                continue;
+            }
+            let layout = frame_layouts.record(result.ty).ok_or_else(|| {
+                fail(
+                    Some(instruction.source),
+                    "inline scalar record has no checked frame layout",
+                )
+            })?;
+            let byte_size = layout
+                .word_kinds
+                .len()
+                .checked_mul(std::mem::size_of::<u64>())
+                .and_then(|size| u32::try_from(size).ok())
+                .filter(|size| *size != 0)
+                .ok_or_else(|| {
+                    fail(
+                        Some(instruction.source),
+                        "inline scalar record exceeds the Cranelift stack-slot range",
+                    )
+                })?;
+            let slot = builder.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                byte_size,
+                3,
+            ));
+            inline_scalar_record_slots.insert(result.id, slot);
+        }
     }
 
     let mut value_variables = Vec::with_capacity(function.value_count);
@@ -8128,13 +11493,17 @@ fn lower_function(
     let error_block = builder.create_block();
     builder.append_block_params_for_function_params(prologue);
     let entry_parameters = builder.block_params(prologue).to_vec();
-    if entry_parameters.len() != function.parameters.len() + function.captures.len() + 1 {
+    let hidden_parameters = 1 + usize::from(native_frame_return);
+    if entry_parameters.len()
+        != function.parameters.len() + function.captures.len() + hidden_parameters
+    {
         return Err(fail(
             None,
             "native function hidden context layout is inconsistent",
         ));
     }
     let native_context = entry_parameters[0];
+    let native_frame_return_buffer = native_frame_return.then(|| entry_parameters[1]);
     builder.switch_to_block(prologue);
     let zero_iteration = builder.ins().iconst(types::I64, 0);
     for variable in array_iteration_variables.values().copied() {
@@ -8146,10 +11515,13 @@ fn lower_function(
         builder.def_var(shared_cell_handles[slot], zero_cell);
         builder.def_var(shared_cell_initialized[slot], zero_flag);
     }
-    for (parameter, value) in function
+    let mut parameter_frame_slots = HashMap::new();
+    let mut parameter_owner_variables = HashMap::new();
+    for (parameter_index, (parameter, value)) in function
         .parameters
         .iter()
-        .zip(entry_parameters.iter().copied().skip(1))
+        .zip(entry_parameters.iter().copied().skip(hidden_parameters))
+        .enumerate()
     {
         let slot = function
             .slot_for_binding(parameter.binding)
@@ -8158,13 +11530,41 @@ fn lower_function(
             .get(slot.0)
             .copied()
             .ok_or_else(|| fail(None, "function parameter local slot is invalid"))?;
+        if function.asynchronous && inline_record_selection.parameter_roots.contains_key(&slot) {
+            let owner_variable = builder.declare_var(types::I64);
+            builder.def_var(owner_variable, value);
+            parameter_owner_variables.insert(slot, owner_variable);
+        }
+        if native_frame_parameter_indices.contains(&parameter_index) {
+            let frame_address = if pointer_type == types::I64 {
+                value
+            } else {
+                builder.ins().uextend(types::I64, value)
+            };
+            builder.def_var(variable, frame_address);
+            continue;
+        }
+        // Keep the incoming owner handle available on the checked error edge
+        // while a local typed frame is being materialized.
         builder.def_var(variable, value);
+        if let Some(root) = inline_record_selection.parameter_roots.get(&slot) {
+            let stack_slot = inline_scalar_record_slots
+                .get(root)
+                .copied()
+                .ok_or_else(|| {
+                    fail(
+                        None,
+                        "inline scalar record parameter has no checked stack frame",
+                    )
+                })?;
+            parameter_frame_slots.insert(slot, (stack_slot, parameter.ty));
+        }
     }
     for (capture, value) in function.captures.iter().zip(
         entry_parameters
             .iter()
             .copied()
-            .skip(1 + function.parameters.len()),
+            .skip(hidden_parameters + function.parameters.len()),
     ) {
         let slot = function
             .slot_for_binding(capture.binding)
@@ -8183,7 +11583,52 @@ fn lower_function(
             builder.def_var(variable, value);
         }
     }
+    let owner_parameter_by_value = inline_record_selection
+        .origins
+        .iter()
+        .filter_map(|(value, origin)| {
+            inline_record_selection
+                .parameter_roots
+                .iter()
+                .find_map(|(slot, root)| (root == origin).then_some((*value, *slot)))
+        })
+        .collect::<HashMap<_, _>>();
     let root_count = |point: &CfgSafepointLiveness| {
+        let inline_record_roots = point
+            .live_slots
+            .iter()
+            .filter(|local| inline_record_selection.locals.contains_key(&local.slot))
+            .filter_map(|local| frame_layouts.record(local.ty))
+            .map(|layout| {
+                layout.reference_word_offsets.len()
+                    + layout
+                        .fields
+                        .iter()
+                        .filter(|field| {
+                            field.shape
+                                == crate::native_frame_layout::NativeFrameValueShape::Tagged
+                        })
+                        .count()
+            })
+            .chain(
+                point
+                    .live_values
+                    .iter()
+                    .filter(|value| inline_scalar_records.contains(&value.id))
+                    .filter_map(|value| frame_layouts.record(value.ty))
+                    .map(|layout| {
+                        layout.reference_word_offsets.len()
+                            + layout
+                                .fields
+                                .iter()
+                                .filter(|field| {
+                                    field.shape
+                                        == crate::native_frame_layout::NativeFrameValueShape::Tagged
+                                })
+                                .count()
+                    }),
+            )
+            .sum::<usize>();
         point
             .live_slots
             .len()
@@ -8195,6 +11640,7 @@ fn lower_function(
                     .count(),
             )
             .saturating_add(point.live_values.len())
+            .saturating_add(inline_record_roots)
     };
     let mut root_capacity = safepoints
         .iter()
@@ -8309,8 +11755,53 @@ fn lower_function(
             capacity: root_capacity,
         })
     };
+    for slot in rematerialized_parameters {
+        let (stack_slot, parameter_type) = parameter_frame_slots.get(slot).copied().ok_or_else(|| {
+            fail(None, "rematerialized async parameter has no checked stack frame")
+        })?;
+        let owner_variable = parameter_owner_variables.get(slot).copied().ok_or_else(|| {
+            fail(None, "rematerialized async parameter has no owner argument")
+        })?;
+        let owner = builder.use_var(owner_variable);
+        let source = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .find(|instruction| {
+                matches!(&instruction.kind, CfgInstructionKind::LoadLocal(load_slot) if *load_slot == *slot)
+            })
+            .map(|instruction| instruction.source)
+            .ok_or_else(|| fail(None, "rematerialized async parameter has no checked load"))?;
+        lower_native_owner_record_into_frame(
+            program,
+            function,
+            source,
+            parameter_type,
+            owner,
+            0,
+            stack_slot,
+            frame_layouts,
+            pointer_type,
+            module,
+            struct_fields_id,
+            native_context,
+            error_block,
+            &mut builder,
+        )?;
+        let address = builder.ins().stack_addr(pointer_type, stack_slot, 0);
+        let frame_address = if pointer_type == types::I64 {
+            address
+        } else {
+            builder.ins().uextend(types::I64, address)
+        };
+        let variable = local_variables
+            .get(slot.0)
+            .copied()
+            .ok_or_else(|| fail(None, "rematerialized async local slot is invalid"))?;
+        builder.def_var(variable, frame_address);
+    }
     let mut phi_edges = Vec::<(Block, CfgBlockId, CfgBlockId)>::new();
-    if suspensions.is_empty() {
+    if suspensions.is_empty() && call_continuations.is_empty() {
         builder.ins().jump(blocks[&function.entry], &[]);
     } else {
         let frame_offset = i32::try_from(std::mem::offset_of!(NativeRuntimeContext, frame))
@@ -8354,10 +11845,12 @@ fn lower_function(
                 .ok()
                 .and_then(|block| block.checked_add(1))
                 .ok_or_else(|| fail(None, "native resume-state identity overflow"))?;
-            let cancel_state = u32::try_from(suspension.cancel.0)
-                .ok()
-                .and_then(|block| block.checked_add(1))
-                .ok_or_else(|| fail(None, "native cancellation-state identity overflow"))?;
+            let cancel_state = native_cancellation_resume_state(
+                function.module,
+                function.blocks.len(),
+                suspension.block,
+            )
+            .map_err(|error| fail(None, &error.message))?;
             let matches_resume_state =
                 builder
                     .ins()
@@ -8384,14 +11877,51 @@ fn lower_function(
                 .brif(matches_state, restore_block, &[], next_dispatch, &[]);
             builder.switch_to_block(restore_block);
             for slot in &suspension.live_slots {
-                let spill = continuation_layout
-                    .locals
-                    .get(slot)
-                    .ok_or_else(|| fail(None, "live local has no native continuation slot"))?;
+                if rematerialized_parameters.contains(slot) {
+                    continue;
+                }
                 let variable = local_variables
                     .get(slot.0)
                     .copied()
                     .ok_or_else(|| fail(None, "live local slot is outside the function"))?;
+                if let Some(record_spill) = continuation_layout.inline_locals.get(slot) {
+                    let root = inline_record_selection
+                        .locals
+                        .get(slot)
+                        .copied()
+                        .ok_or_else(|| fail(None, "inline record local has no SSA owner"))?;
+                    let stack_slot = inline_scalar_record_slots
+                        .get(&root)
+                        .copied()
+                        .ok_or_else(|| fail(None, "inline record local has no stack slot"))?;
+                    let local_type = function
+                        .locals
+                        .iter()
+                        .find(|local| local.slot == *slot)
+                        .map(|local| local.ty)
+                        .ok_or_else(|| fail(None, "inline record local has no checked type"))?;
+                    let record = frame_layouts
+                        .record(local_type)
+                        .ok_or_else(|| fail(None, "inline record local has no checked layout"))?;
+                    let address = restore_native_inline_record(
+                        program,
+                        &frame_layouts,
+                        function,
+                        record,
+                        record_spill,
+                        stack_slot,
+                        native_context,
+                        pointer_type,
+                        error_block,
+                        &mut builder,
+                    )?;
+                    builder.def_var(variable, address);
+                    continue;
+                }
+                let spill = continuation_layout
+                    .locals
+                    .get(slot)
+                    .ok_or_else(|| fail(None, "live local has no native continuation slot"))?;
                 let payload = native_frame_spill_load(
                     native_context,
                     pointer_type,
@@ -8408,18 +11938,13 @@ fn lower_function(
                         function,
                         &mut builder,
                     )?;
-                    let tag = native_frame_spill_load_tag(
+                    let is_initialized = native_frame_spill_is_initialized(
                         native_context,
                         pointer_type,
                         cell_spill.index,
                         function,
                         &mut builder,
                     )?;
-                    let is_initialized = builder.ins().icmp_imm_s(
-                        IntCC::Equal,
-                        tag,
-                        i64::from(VJ_VALUE_HEAP_HANDLE),
-                    );
                     let initialized = builder.ins().uextend(types::I32, is_initialized);
                     builder.def_var(shared_cell_handles[&slot.0], cell);
                     builder.def_var(shared_cell_initialized[&slot.0], initialized);
@@ -8429,14 +11954,44 @@ fn lower_function(
                 if enum_constructor_values.contains_key(&value.id) {
                     continue;
                 }
-                let spill = continuation_layout
-                    .values
-                    .get(&value.id)
-                    .ok_or_else(|| fail(None, "live CFG value has no native continuation slot"))?;
                 let variable = value_variables
                     .get(value.id.0)
                     .copied()
                     .ok_or_else(|| fail(None, "live CFG value identity is outside the function"))?;
+                if let Some(record_spill) = continuation_layout.inline_records.get(&value.id) {
+                    let record = frame_layouts.record(value.ty).ok_or_else(|| {
+                        fail(None, "resumed inline record has no checked frame layout")
+                    })?;
+                    let root = inline_record_selection
+                        .origins
+                        .get(&value.id)
+                        .copied()
+                        .ok_or_else(|| fail(None, "inline record value has no stack owner"))?;
+                    let slot = inline_scalar_record_slots
+                        .get(&root)
+                        .copied()
+                        .ok_or_else(|| {
+                            fail(None, "resumed inline record has no invocation stack slot")
+                        })?;
+                    let address = restore_native_inline_record(
+                        program,
+                        &frame_layouts,
+                        function,
+                        record,
+                        record_spill,
+                        slot,
+                        native_context,
+                        pointer_type,
+                        error_block,
+                        &mut builder,
+                    )?;
+                    builder.def_var(variable, address);
+                    continue;
+                }
+                let spill = continuation_layout
+                    .values
+                    .get(&value.id)
+                    .ok_or_else(|| fail(None, "live CFG value has no native continuation slot"))?;
                 let payload = native_frame_spill_load(
                     native_context,
                     pointer_type,
@@ -8455,6 +12010,216 @@ fn lower_function(
                 .brif(route_cancel, cancel_block, &[], resume_block, &[]);
             dispatch_block = next_dispatch;
         }
+        for (call_index, continuation) in call_continuations.iter().enumerate() {
+            builder.switch_to_block(dispatch_block);
+            let state =
+                native_call_resume_state(function.module, function.blocks.len(), call_index)
+                    .map_err(|error| fail(None, &error.message))?;
+            let matches_state =
+                builder
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, resume_state, i64::from(state));
+            let next_dispatch = builder.create_block();
+            let restore_block = builder.create_block();
+            builder
+                .ins()
+                .brif(matches_state, restore_block, &[], next_dispatch, &[]);
+            builder.switch_to_block(restore_block);
+            for local in &continuation.live_slots {
+                let slot = local.slot;
+                if rematerialized_parameters.contains(&slot) {
+                    continue;
+                }
+                let variable = local_variables
+                    .get(slot.0)
+                    .copied()
+                    .ok_or_else(|| fail(None, "async-call live local is outside the function"))?;
+                if let Some(record_spill) = continuation_layout.inline_locals.get(&slot) {
+                    let root = inline_record_selection
+                        .locals
+                        .get(&slot)
+                        .copied()
+                        .ok_or_else(|| fail(None, "async-call inline local has no SSA owner"))?;
+                    let stack_slot = inline_scalar_record_slots
+                        .get(&root)
+                        .copied()
+                        .ok_or_else(|| fail(None, "async-call inline local has no stack slot"))?;
+                    let record = frame_layouts.record(local.ty).ok_or_else(|| {
+                        fail(None, "async-call inline local has no checked layout")
+                    })?;
+                    let address = restore_native_inline_record(
+                        program,
+                        &frame_layouts,
+                        function,
+                        record,
+                        record_spill,
+                        stack_slot,
+                        native_context,
+                        pointer_type,
+                        error_block,
+                        &mut builder,
+                    )?;
+                    builder.def_var(variable, address);
+                    continue;
+                }
+                let spill = continuation_layout
+                    .locals
+                    .get(&slot)
+                    .ok_or_else(|| fail(None, "async-call live local has no spill slot"))?;
+                let payload = native_frame_spill_load(
+                    native_context,
+                    pointer_type,
+                    spill.index,
+                    function,
+                    &mut builder,
+                )?;
+                builder.def_var(variable, payload);
+                if let Some(cell_spill) = continuation_layout.shared_cells.get(&slot) {
+                    let cell = native_frame_spill_load(
+                        native_context,
+                        pointer_type,
+                        cell_spill.index,
+                        function,
+                        &mut builder,
+                    )?;
+                    let is_initialized = native_frame_spill_is_initialized(
+                        native_context,
+                        pointer_type,
+                        cell_spill.index,
+                        function,
+                        &mut builder,
+                    )?;
+                    let initialized = builder.ins().uextend(types::I32, is_initialized);
+                    builder.def_var(shared_cell_handles[&slot.0], cell);
+                    builder.def_var(shared_cell_initialized[&slot.0], initialized);
+                }
+            }
+            for value in &continuation.live_values {
+                if enum_constructor_values.contains_key(&value.id) {
+                    continue;
+                }
+                let variable = value_variables
+                    .get(value.id.0)
+                    .copied()
+                    .ok_or_else(|| fail(None, "async-call live value is outside the function"))?;
+                if let Some(record_spill) = continuation_layout.inline_records.get(&value.id) {
+                    let record = frame_layouts.record(value.ty).ok_or_else(|| {
+                        fail(None, "async-call inline value has no checked layout")
+                    })?;
+                    let root = inline_record_selection
+                        .origins
+                        .get(&value.id)
+                        .copied()
+                        .ok_or_else(|| fail(None, "async-call inline value has no stack owner"))?;
+                    let stack_slot = inline_scalar_record_slots
+                        .get(&root)
+                        .copied()
+                        .ok_or_else(|| fail(None, "async-call inline value has no stack slot"))?;
+                    let address = restore_native_inline_record(
+                        program,
+                        &frame_layouts,
+                        function,
+                        record,
+                        record_spill,
+                        stack_slot,
+                        native_context,
+                        pointer_type,
+                        error_block,
+                        &mut builder,
+                    )?;
+                    builder.def_var(variable, address);
+                    continue;
+                }
+                let spill = continuation_layout
+                    .values
+                    .get(&value.id)
+                    .ok_or_else(|| fail(None, "async-call live value has no spill slot"))?;
+                let payload = native_frame_spill_load(
+                    native_context,
+                    pointer_type,
+                    spill.index,
+                    function,
+                    &mut builder,
+                )?;
+                builder.def_var(variable, payload);
+            }
+            let call_instruction = function
+                .blocks
+                .iter()
+                .find(|block| block.id == continuation.block)
+                .and_then(|block| block.instructions.get(continuation.instruction_index))
+                .ok_or_else(|| fail(None, "async-call continuation has no source instruction"))?;
+            let call_result_type = match (&call_instruction.kind, call_instruction.result) {
+                (CfgInstructionKind::Call { callee, .. }, Some(result)) => {
+                    let is_native_sync_activation = function_target_values
+                        .get(&callee.id)
+                        .is_some_and(|targets| {
+                            !targets.is_empty()
+                                && targets.iter().all(|target| {
+                                    find_declaration(program, *target).is_some_and(|target| {
+                                        !target.asynchronous
+                                            && native_function_identity(target).is_some_and(
+                                                |identity| {
+                                                    native_activation_declarations
+                                                        .contains(&identity)
+                                                },
+                                            )
+                                    })
+                                })
+                        });
+                    is_native_sync_activation.then_some(result)
+                }
+                _ => None,
+            };
+            if let Some(result) = call_result_type {
+                let expected_tag = native_value_tag(program, result.ty).ok_or_else(|| {
+                    fail(None, "synchronous activation result has no native ABI tag")
+                })?;
+                if !matches!(
+                    expected_tag,
+                    VJ_VALUE_INT
+                        | VJ_VALUE_BOOL
+                        | VJ_VALUE_FLOAT64
+                        | VJ_VALUE_NULL
+                        | VJ_VALUE_HEAP_HANDLE
+                        | VJ_VALUE_TASK_HANDLE
+                ) {
+                    return Err(fail(
+                        None,
+                        "synchronous activation result has no supported ABI representation",
+                    ));
+                }
+                let helper = module.declare_func_in_func(resume_value_id, builder.func);
+                let expected_tag = builder.ins().iconst(types::I32, i64::from(expected_tag));
+                let expected_type = builder
+                    .ins()
+                    .iconst(types::I32, i64::from(result.ty.index()));
+                let resumed = builder
+                    .ins()
+                    .call(helper, &[native_context, expected_tag, expected_type]);
+                guard_native_status(&mut builder, native_context, error_block);
+                let payload = builder
+                    .inst_results(resumed)
+                    .first()
+                    .copied()
+                    .ok_or_else(|| {
+                        fail(
+                            None,
+                            "synchronous activation resume helper returned no value",
+                        )
+                    })?;
+                let variable = value_variables.get(result.id.0).copied().ok_or_else(|| {
+                    fail(None, "synchronous activation result is not a CFG value")
+                })?;
+                builder.def_var(variable, payload);
+            }
+            let resume = call_resume_blocks
+                .get(&(continuation.block, continuation.instruction_index))
+                .copied()
+                .ok_or_else(|| fail(None, "async-call continuation block is missing"))?;
+            builder.ins().jump(resume, &[]);
+            dispatch_block = next_dispatch;
+        }
         builder.switch_to_block(dispatch_block);
         builder.ins().jump(error_block, &[]);
     }
@@ -8464,7 +12229,92 @@ fn lower_function(
             return Err(fail(None, "CFG block identity is not dense and valid"));
         };
         builder.switch_to_block(block);
+        if cfg_block.id == function.entry {
+            for (slot, (stack_slot, parameter_type)) in &parameter_frame_slots {
+                if rematerialized_parameters.contains(slot) {
+                    continue;
+                }
+                let variable = local_variables
+                    .get(slot.0)
+                    .copied()
+                    .ok_or_else(|| fail(None, "inline parameter frame slot is invalid"))?;
+                let incoming_handle = builder.use_var(variable);
+                let layout = frame_layouts.record(*parameter_type).ok_or_else(|| {
+                    fail(
+                        None,
+                        "inline scalar record parameter has no checked frame layout",
+                    )
+                })?;
+                let Some(TypeKind::Nominal { declaration, .. }) =
+                    program.types().get(*parameter_type).ok()
+                else {
+                    return Err(fail(None, "inline scalar record parameter is not nominal"));
+                };
+                let module_index = u32::try_from(declaration.module.index())
+                    .map_err(|_| fail(None, "native struct module index exceeds ABI range"))?;
+                let item_index = u32::try_from(declaration.item_index)
+                    .map_err(|_| fail(None, "native struct declaration index exceeds ABI range"))?;
+                let type_index = u32::try_from(parameter_type.index())
+                    .map_err(|_| fail(None, "native struct type index exceeds ABI range"))?;
+                let helper = module.declare_func_in_func(struct_field_id, builder.func);
+                for field in layout.fields.iter() {
+                    let field_type_index = u32::try_from(field.type_id.index())
+                        .map_err(|_| fail(None, "native struct field type exceeds ABI range"))?;
+                    let field_index = u32::try_from(field.index)
+                        .map_err(|_| fail(None, "native struct field index exceeds ABI range"))?;
+                    let module_index_value =
+                        builder.ins().iconst(types::I32, i64::from(module_index));
+                    let item_index_value = builder.ins().iconst(types::I32, i64::from(item_index));
+                    let type_index_value = builder.ins().iconst(types::I32, i64::from(type_index));
+                    let field_type_index_value = builder
+                        .ins()
+                        .iconst(types::I32, i64::from(field_type_index));
+                    let field_index_value =
+                        builder.ins().iconst(types::I32, i64::from(field_index));
+                    let call = builder.ins().call(
+                        helper,
+                        &[
+                            native_context,
+                            incoming_handle,
+                            module_index_value,
+                            item_index_value,
+                            type_index_value,
+                            field_type_index_value,
+                            field_index_value,
+                        ],
+                    );
+                    let payload = *builder.inst_results(call).first().ok_or_else(|| {
+                        fail(None, "native struct field helper returned no value")
+                    })?;
+                    let offset = native_inline_record_byte_offset(field, function)?;
+                    let address = builder.ins().stack_addr(pointer_type, *stack_slot, offset);
+                    builder
+                        .ins()
+                        .store(MemFlagsData::trusted(), payload, address, 0);
+                    guard_native_status(&mut builder, native_context, error_block);
+                }
+                let frame_address = builder.ins().stack_addr(pointer_type, *stack_slot, 0);
+                let frame_value = if pointer_type == types::I64 {
+                    frame_address
+                } else {
+                    builder.ins().uextend(types::I64, frame_address)
+                };
+                builder.def_var(variable, frame_value);
+            }
+        }
         for (instruction_index, instruction) in cfg_block.instructions.iter().enumerate() {
+            let async_call_continuation = native_function_identity(function)
+                .is_some_and(|declaration| native_activation_declarations.contains(&declaration))
+                && match &instruction.kind {
+                    CfgInstructionKind::Call { callee, .. } => function_target_values
+                        .get(&callee.id)
+                        .is_some_and(|targets| {
+                            targets
+                                .iter()
+                                .any(|target| native_activation_declarations.contains(target))
+                        }),
+                    _ => false,
+                };
             if let CfgInstructionKind::ClearArrayIteration(header) = &instruction.kind {
                 if instruction.result.is_some() {
                     return Err(fail(
@@ -8686,12 +12536,16 @@ fn lower_function(
                 safepoint_root_count = store_native_safepoint_roots(
                     program,
                     function,
+                    frame_layouts,
+                    pointer_type,
                     instruction.source,
                     point,
                     function_target_values,
                     &host_function_values,
                     &value_variables,
                     &enum_constructor_values,
+                    inline_scalar_records,
+                    &inline_record_selection.locals,
                     &local_variables,
                     &shared_cell_slots,
                     &shared_cell_handles,
@@ -9229,6 +13083,29 @@ fn lower_function(
                     declaration,
                     fields,
                 } => {
+                    let frame_layout = frame_layouts.record(result.ty).ok_or_else(|| {
+                        fail(
+                            Some(instruction.source),
+                            "native struct constructor has no checked frame layout",
+                        )
+                    })?;
+                    let mut checked_fields = fields.iter().collect::<Vec<_>>();
+                    checked_fields.sort_unstable_by_key(|(_, field_index, _)| *field_index);
+                    if frame_layout.declaration != *declaration
+                        || frame_layout.fields.len() != checked_fields.len()
+                        || frame_layout.fields.iter().zip(checked_fields.iter()).any(
+                            |(layout, (name, field_index, value))| {
+                                layout.name != *name
+                                    || layout.index != *field_index
+                                    || layout.type_id != value.ty
+                            },
+                        )
+                    {
+                        return Err(fail(
+                            Some(instruction.source),
+                            "native struct constructor does not match its checked frame layout",
+                        ));
+                    }
                     let Some(TypeKind::Nominal {
                         declaration: result_declaration,
                         arguments: _,
@@ -9242,7 +13119,7 @@ fn lower_function(
                     if !result_is_native_supported_struct
                         || result_declaration != declaration
                         || fields.len() > crate::native_values::MAX_NATIVE_STRUCT_FIELDS
-                        || fields.iter().any(|(_, value)| {
+                        || fields.iter().any(|(_, _, value)| {
                             !native_struct_field_value_supported(program, function, value)
                         })
                     {
@@ -9251,100 +13128,248 @@ fn lower_function(
                             "native baseline struct construction requires supported fields and at most 64 fields",
                         ));
                     }
-                    let module_index = u32::try_from(declaration.module.index()).map_err(|_| {
-                        fail(
+                    let mut ordered_fields = fields.iter().collect::<Vec<_>>();
+                    ordered_fields.sort_unstable_by_key(|(_, field_index, _)| *field_index);
+                    if ordered_fields
+                        .iter()
+                        .enumerate()
+                        .any(|(expected, (_, field_index, _))| expected != *field_index)
+                    {
+                        return Err(fail(
                             Some(instruction.source),
-                            "native struct module index exceeds ABI range",
-                        )
-                    })?;
-                    let item_index = u32::try_from(declaration.item_index).map_err(|_| {
-                        fail(
-                            Some(instruction.source),
-                            "native struct declaration index exceeds ABI range",
-                        )
-                    })?;
-                    let field_count = i64::try_from(fields.len()).map_err(|_| {
-                        fail(
-                            Some(instruction.source),
-                            "native struct field count exceeds ABI range",
-                        )
-                    })?;
-                    let field_pointer = if fields.is_empty() {
-                        builder.ins().iconst(pointer_type, 0)
-                    } else {
-                        let byte_size = fields
-                            .len()
-                            .checked_mul(std::mem::size_of::<NativeStructField>())
-                            .and_then(|size| u32::try_from(size).ok())
-                            .ok_or_else(|| {
-                                fail(
-                                    Some(instruction.source),
-                                    "native struct field buffer exceeds ABI range",
-                                )
-                            })?;
-                        let descriptor_slot = builder.create_sized_stack_slot(StackSlotData::new(
-                            StackSlotKind::ExplicitSlot,
-                            byte_size,
-                            3,
+                            "native struct field indices do not match the declared layout",
                         ));
-                        for (index, (name, value)) in fields.iter().enumerate() {
-                            let name_length = u32::try_from(name.len()).map_err(|_| {
-                                fail(
-                                    Some(instruction.source),
-                                    "native struct field name exceeds ABI range",
-                                )
-                            })?;
-                            if name.is_empty() || name.len() > MAX_NATIVE_STRUCT_FIELD_NAME_BYTES {
+                    }
+                    if let Some(slot) = inline_scalar_record_slots.get(&result.id).copied() {
+                        let layout = frame_layouts.record(result.ty).ok_or_else(|| {
+                            fail(
+                                Some(instruction.source),
+                                "inline scalar record has no checked frame layout",
+                            )
+                        })?;
+                        for (name, field_index, field_value) in ordered_fields.iter().copied() {
+                            let field_layout =
+                                layout.fields.get(*field_index).ok_or_else(|| {
+                                    fail(
+                                        Some(instruction.source),
+                                        "inline scalar record field is outside its checked layout",
+                                    )
+                                })?;
+                            if field_layout.name != *name || field_layout.type_id != field_value.ty
+                            {
                                 return Err(fail(
                                     Some(instruction.source),
-                                    "native struct field name length is invalid",
+                                    "inline scalar record field differs from its checked layout",
                                 ));
                             }
-                            let name_byte_size = u32::try_from(name.len()).map_err(|_| {
+                            let offset = usize::try_from(field_layout.offset_words)
+                                .ok()
+                                .and_then(|words| words.checked_mul(std::mem::size_of::<u64>()))
+                                .and_then(|bytes| i32::try_from(bytes).ok())
+                                .ok_or_else(|| {
+                                    fail(
+                                        Some(instruction.source),
+                                        "inline scalar record field offset exceeds Cranelift range",
+                                    )
+                                })?;
+                            let address = builder.ins().stack_addr(pointer_type, slot, offset);
+                            let payload =
+                                use_value(&mut builder, &value_variables, field_value.id, function)
+                                    .map_err(|message| fail(Some(instruction.source), &message))?;
+                            match field_layout.shape {
+                                crate::native_frame_layout::NativeFrameValueShape::Scalar
+                                | crate::native_frame_layout::NativeFrameValueShape::Reference => {
+                                    builder.ins().store(
+                                        MemFlagsData::trusted(),
+                                        payload,
+                                        address,
+                                        0,
+                                    );
+                                }
+                                crate::native_frame_layout::NativeFrameValueShape::Record(
+                                    nested_type,
+                                ) if nested_type == field_value.ty
+                                    && frame_layouts.is_inline_word_record(nested_type)
+                                    && frame_layouts
+                                        .inline_word_types(nested_type)
+                                        .is_some_and(|words| {
+                                            words.len() == field_layout.width_words as usize
+                                        }) =>
+                                {
+                                    if inline_scalar_records.contains(&field_value.id) {
+                                        let source = if pointer_type == types::I64 {
+                                            payload
+                                        } else {
+                                            builder.ins().ireduce(pointer_type, payload)
+                                        };
+                                        for word in 0..field_layout.width_words {
+                                            let word_offset = i32::try_from(word)
+                                                .ok()
+                                                .and_then(|word| {
+                                                    word.checked_mul(
+                                                        std::mem::size_of::<u64>() as i32,
+                                                    )
+                                                })
+                                                .ok_or_else(|| {
+                                                    fail(
+                                                        Some(instruction.source),
+                                                        "nested inline record width exceeds Cranelift range",
+                                                    )
+                                                })?;
+                                            let source_word = builder
+                                                .ins()
+                                                .iadd_imm_s(source, i64::from(word_offset));
+                                            let value = builder.ins().load(
+                                                types::I64,
+                                                MemFlagsData::trusted(),
+                                                source_word,
+                                                0,
+                                            );
+                                            let destination_word = builder
+                                                .ins()
+                                                .iadd_imm_s(address, i64::from(word_offset));
+                                            builder.ins().store(
+                                                MemFlagsData::trusted(),
+                                                value,
+                                                destination_word,
+                                                0,
+                                            );
+                                        }
+                                    } else {
+                                        lower_native_owner_record_into_frame(
+                                            program,
+                                            function,
+                                            instruction.source,
+                                            nested_type,
+                                            payload,
+                                            field_layout.offset_words as usize,
+                                            slot,
+                                            frame_layouts,
+                                            pointer_type,
+                                            module,
+                                            struct_fields_id,
+                                            native_context,
+                                            error_block,
+                                            &mut builder,
+                                        )?;
+                                    }
+                                }
+                                _ => {
+                                    return Err(fail(
+                                        Some(instruction.source),
+                                        "inline record constructor requires checked scalar/reference fields or nested records",
+                                    ));
+                                }
+                            }
+                        }
+                        let address = builder.ins().stack_addr(pointer_type, slot, 0);
+                        if pointer_type == types::I64 {
+                            address
+                        } else {
+                            builder.ins().uextend(types::I64, address)
+                        }
+                    } else {
+                        let module_index =
+                            u32::try_from(declaration.module.index()).map_err(|_| {
                                 fail(
                                     Some(instruction.source),
-                                    "native struct field name exceeds Cranelift range",
+                                    "native struct module index exceeds ABI range",
                                 )
                             })?;
-                            let name_slot = builder.create_sized_stack_slot(StackSlotData::new(
-                                StackSlotKind::ExplicitSlot,
-                                name_byte_size,
-                                0,
-                            ));
-                            for (byte_index, byte) in name.bytes().enumerate() {
-                                let offset = i32::try_from(byte_index).map_err(|_| {
+                        let item_index = u32::try_from(declaration.item_index).map_err(|_| {
+                            fail(
+                                Some(instruction.source),
+                                "native struct declaration index exceeds ABI range",
+                            )
+                        })?;
+                        let field_count = i64::try_from(fields.len()).map_err(|_| {
+                            fail(
+                                Some(instruction.source),
+                                "native struct field count exceeds ABI range",
+                            )
+                        })?;
+                        let field_pointer = if fields.is_empty() {
+                            builder.ins().iconst(pointer_type, 0)
+                        } else {
+                            let byte_size = fields
+                                .len()
+                                .checked_mul(std::mem::size_of::<NativeStructField>())
+                                .and_then(|size| u32::try_from(size).ok())
+                                .ok_or_else(|| {
+                                    fail(
+                                        Some(instruction.source),
+                                        "native struct field buffer exceeds ABI range",
+                                    )
+                                })?;
+                            let descriptor_slot = builder.create_sized_stack_slot(
+                                StackSlotData::new(StackSlotKind::ExplicitSlot, byte_size, 3),
+                            );
+                            for (index, (name, _, value)) in ordered_fields.iter().enumerate() {
+                                let name_length = u32::try_from(name.len()).map_err(|_| {
+                                    fail(
+                                        Some(instruction.source),
+                                        "native struct field name exceeds ABI range",
+                                    )
+                                })?;
+                                if name.is_empty()
+                                    || name.len() > MAX_NATIVE_STRUCT_FIELD_NAME_BYTES
+                                {
+                                    return Err(fail(
+                                        Some(instruction.source),
+                                        "native struct field name length is invalid",
+                                    ));
+                                }
+                                let name_byte_size = u32::try_from(name.len()).map_err(|_| {
+                                    fail(
+                                        Some(instruction.source),
+                                        "native struct field name exceeds Cranelift range",
+                                    )
+                                })?;
+                                let name_slot =
+                                    builder.create_sized_stack_slot(StackSlotData::new(
+                                        StackSlotKind::ExplicitSlot,
+                                        name_byte_size,
+                                        0,
+                                    ));
+                                for (byte_index, byte) in name.bytes().enumerate() {
+                                    let offset = i32::try_from(byte_index).map_err(|_| {
                                     fail(
                                         Some(instruction.source),
                                         "native struct field name offset exceeds Cranelift range",
                                     )
                                 })?;
-                                let pointer =
-                                    builder.ins().stack_addr(pointer_type, name_slot, offset);
-                                let byte = builder.ins().iconst(types::I8, i64::from(byte));
-                                builder
-                                    .ins()
-                                    .store(MemFlagsData::trusted(), byte, pointer, 0);
-                            }
-                            let name_pointer = builder.ins().stack_addr(pointer_type, name_slot, 0);
-                            let field_type_id = value.ty.index();
-                            let field_tag = native_value_tag_with_targets(
-                                program,
-                                function,
-                                value,
-                                function_target_values,
-                            )
-                            .ok_or_else(|| {
-                                fail(
-                                    Some(instruction.source),
-                                    "native struct field has no supported ABI value tag",
+                                    let pointer =
+                                        builder.ins().stack_addr(pointer_type, name_slot, offset);
+                                    let byte = builder.ins().iconst(types::I8, i64::from(byte));
+                                    builder
+                                        .ins()
+                                        .store(MemFlagsData::trusted(), byte, pointer, 0);
+                                }
+                                let name_pointer =
+                                    builder.ins().stack_addr(pointer_type, name_slot, 0);
+                                let field_type_id = value.ty.index();
+                                let field_tag = native_value_tag_with_targets(
+                                    program,
+                                    function,
+                                    value,
+                                    function_target_values,
                                 )
-                            })?;
-                            let value =
-                                use_value(&mut builder, &value_variables, value.id, function)
-                                    .map_err(|message| fail(Some(instruction.source), &message))?;
-                            let field_type_index =
-                                builder.ins().iconst(types::I32, i64::from(field_type_id));
-                            let base = index
+                                .ok_or_else(|| {
+                                    fail(
+                                        Some(instruction.source),
+                                        "native struct field has no supported ABI value tag",
+                                    )
+                                })?;
+                                let value = use_value(
+                                    &mut builder,
+                                    &value_variables,
+                                    value.id,
+                                    function,
+                                )
+                                .map_err(|message| fail(Some(instruction.source), &message))?;
+                                let field_type_index =
+                                    builder.ins().iconst(types::I32, i64::from(field_type_id));
+                                let base = index
                                 .checked_mul(std::mem::size_of::<NativeStructField>())
                                 .and_then(|offset| i32::try_from(offset).ok())
                                 .ok_or_else(|| {
@@ -9353,70 +13378,76 @@ fn lower_function(
                                         "native struct descriptor offset exceeds Cranelift range",
                                     )
                                 })?;
-                            let descriptor =
+                                let descriptor =
+                                    builder
+                                        .ins()
+                                        .stack_addr(pointer_type, descriptor_slot, base);
+                                let name_length_value =
+                                    builder.ins().iconst(types::I32, i64::from(name_length));
+                                let value_tag =
+                                    builder.ins().iconst(types::I32, i64::from(field_tag));
+                                let zero = builder.ins().iconst(types::I32, 0);
+                                builder.ins().store(
+                                    MemFlagsData::trusted(),
+                                    name_pointer,
+                                    descriptor,
+                                    0,
+                                );
+                                builder.ins().store(
+                                    MemFlagsData::trusted(),
+                                    name_length_value,
+                                    descriptor,
+                                    8,
+                                );
+                                builder.ins().store(
+                                    MemFlagsData::trusted(),
+                                    value_tag,
+                                    descriptor,
+                                    12,
+                                );
                                 builder
                                     .ins()
-                                    .stack_addr(pointer_type, descriptor_slot, base);
-                            let name_length_value =
-                                builder.ins().iconst(types::I32, i64::from(name_length));
-                            let value_tag = builder.ins().iconst(types::I32, i64::from(field_tag));
-                            let zero = builder.ins().iconst(types::I32, 0);
-                            builder.ins().store(
-                                MemFlagsData::trusted(),
-                                name_pointer,
-                                descriptor,
-                                0,
-                            );
-                            builder.ins().store(
-                                MemFlagsData::trusted(),
-                                name_length_value,
-                                descriptor,
-                                8,
-                            );
-                            builder
-                                .ins()
-                                .store(MemFlagsData::trusted(), value_tag, descriptor, 12);
-                            builder
-                                .ins()
-                                .store(MemFlagsData::trusted(), zero, descriptor, 16);
-                            builder.ins().store(
-                                MemFlagsData::trusted(),
-                                field_type_index,
-                                descriptor,
-                                20,
-                            );
-                            builder
-                                .ins()
-                                .store(MemFlagsData::trusted(), value, descriptor, 24);
-                        }
-                        builder.ins().stack_addr(pointer_type, descriptor_slot, 0)
-                    };
-                    let helper = module.declare_func_in_func(struct_literal_id, builder.func);
-                    let module_index_value =
-                        builder.ins().iconst(types::I32, i64::from(module_index));
-                    let item_index_value = builder.ins().iconst(types::I32, i64::from(item_index));
-                    let type_index = builder
-                        .ins()
-                        .iconst(types::I32, i64::from(result.ty.index()));
-                    let field_count_value = builder.ins().iconst(types::I64, field_count);
-                    let call = builder.ins().call(
-                        helper,
-                        &[
-                            native_context,
-                            module_index_value,
-                            item_index_value,
-                            type_index,
-                            field_pointer,
-                            field_count_value,
-                        ],
-                    );
-                    guard_native_status(&mut builder, native_context, error_block);
-                    *builder.inst_results(call).first().ok_or_else(|| {
-                        fail(
-                            Some(instruction.source),
-                            "native Int struct helper returned no handle",
-                        )
-                    })?
+                                    .store(MemFlagsData::trusted(), zero, descriptor, 16);
+                                builder.ins().store(
+                                    MemFlagsData::trusted(),
+                                    field_type_index,
+                                    descriptor,
+                                    20,
+                                );
+                                builder
+                                    .ins()
+                                    .store(MemFlagsData::trusted(), value, descriptor, 24);
+                            }
+                            builder.ins().stack_addr(pointer_type, descriptor_slot, 0)
+                        };
+                        let helper = module.declare_func_in_func(struct_literal_id, builder.func);
+                        let module_index_value =
+                            builder.ins().iconst(types::I32, i64::from(module_index));
+                        let item_index_value =
+                            builder.ins().iconst(types::I32, i64::from(item_index));
+                        let type_index = builder
+                            .ins()
+                            .iconst(types::I32, i64::from(result.ty.index()));
+                        let field_count_value = builder.ins().iconst(types::I64, field_count);
+                        let call = builder.ins().call(
+                            helper,
+                            &[
+                                native_context,
+                                module_index_value,
+                                item_index_value,
+                                type_index,
+                                field_pointer,
+                                field_count_value,
+                            ],
+                        );
+                        guard_native_status(&mut builder, native_context, error_block);
+                        *builder.inst_results(call).first().ok_or_else(|| {
+                            fail(
+                                Some(instruction.source),
+                                "native Int struct helper returned no handle",
+                            )
+                        })?
+                    }
                 }
                 CfgInstructionKind::MakeArray(elements) => {
                     let value = if is_native_generic_array(program, result.ty) {
@@ -9890,7 +13921,23 @@ fn lower_function(
                         )
                     })?
                 }
-                CfgInstructionKind::StructField { receiver, name } => {
+                CfgInstructionKind::StructField {
+                    receiver,
+                    name,
+                    field_index,
+                } => {
+                    if let Some(frame_layout) = frame_layouts.record(receiver.ty) {
+                        if frame_layout.fields.get(*field_index).is_none_or(|layout| {
+                            layout.name != *name
+                                || layout.index != *field_index
+                                || layout.type_id != result.ty
+                        }) {
+                            return Err(fail(
+                                Some(instruction.source),
+                                "native struct projection does not match its checked frame layout",
+                            ));
+                        }
+                    }
                     let function_result_has_static_targets = !is_function_type(program, result.ty)
                         || function_target_values
                             .get(&result.id)
@@ -9904,102 +13951,212 @@ fn lower_function(
                             "native baseline field access requires a supported value or a statically known function-target set",
                         ));
                     }
-                    let receiver_type_index = receiver.ty.index();
-                    let Some(TypeKind::Nominal {
-                        declaration,
-                        arguments: _,
-                    }) = program.types().get(receiver.ty).ok()
-                    else {
-                        return Err(fail(
-                            Some(instruction.source),
-                            "native struct field receiver is not nominal",
-                        ));
-                    };
-                    if name.is_empty() || name.len() > MAX_NATIVE_STRUCT_FIELD_NAME_BYTES {
-                        return Err(fail(
-                            Some(instruction.source),
-                            "native struct field identity is invalid",
-                        ));
-                    }
-                    let module_index = u32::try_from(declaration.module.index()).map_err(|_| {
-                        fail(
-                            Some(instruction.source),
-                            "native struct module index exceeds ABI range",
-                        )
-                    })?;
-                    let item_index = u32::try_from(declaration.item_index).map_err(|_| {
-                        fail(
-                            Some(instruction.source),
-                            "native struct declaration index exceeds ABI range",
-                        )
-                    })?;
-                    let name_length = u32::try_from(name.len()).map_err(|_| {
-                        fail(
-                            Some(instruction.source),
-                            "native struct field name exceeds ABI range",
-                        )
-                    })?;
-                    let name_size = u32::try_from(name.len()).map_err(|_| {
-                        fail(
-                            Some(instruction.source),
-                            "native struct field name exceeds Cranelift range",
-                        )
-                    })?;
-                    let name_slot = builder.create_sized_stack_slot(StackSlotData::new(
-                        StackSlotKind::ExplicitSlot,
-                        name_size,
-                        0,
-                    ));
-                    for (byte_index, byte) in name.bytes().enumerate() {
-                        let offset = i32::try_from(byte_index).map_err(|_| {
+                    if inline_scalar_records.contains(&receiver.id) {
+                        let layout = frame_layouts.record(receiver.ty).ok_or_else(|| {
                             fail(
                                 Some(instruction.source),
-                                "native struct field name offset exceeds Cranelift range",
+                                "inline scalar record projection has no checked frame layout",
                             )
                         })?;
-                        let pointer = builder.ins().stack_addr(pointer_type, name_slot, offset);
-                        let byte = builder.ins().iconst(types::I8, i64::from(byte));
-                        builder
+                        let field_layout = layout.fields.get(*field_index).ok_or_else(|| {
+                            fail(
+                                Some(instruction.source),
+                                "inline scalar record projection is outside its checked layout",
+                            )
+                        })?;
+                        if field_layout.name != *name || field_layout.type_id != result.ty {
+                            return Err(fail(
+                                Some(instruction.source),
+                                "inline scalar record projection differs from its checked layout",
+                            ));
+                        }
+                        let offset = usize::try_from(field_layout.offset_words)
+                            .ok()
+                            .and_then(|words| words.checked_mul(std::mem::size_of::<u64>()))
+                            .and_then(|bytes| i32::try_from(bytes).ok())
+                            .ok_or_else(|| {
+                                fail(
+                                    Some(instruction.source),
+                                    "inline scalar record field offset exceeds Cranelift range",
+                                )
+                            })?;
+                        let receiver =
+                            use_value(&mut builder, &value_variables, receiver.id, function)
+                                .map_err(|message| fail(Some(instruction.source), &message))?;
+                        let address = if pointer_type == types::I64 {
+                            receiver
+                        } else {
+                            builder.ins().ireduce(pointer_type, receiver)
+                        };
+                        let address = builder.ins().iadd_imm_s(address, i64::from(offset));
+                        match field_layout.shape {
+                            crate::native_frame_layout::NativeFrameValueShape::Record(type_id)
+                                if type_id == result.ty
+                                    && frame_layouts.is_inline_word_record(type_id) =>
+                            {
+                                let slot = inline_scalar_record_slots
+                                    .get(&result.id)
+                                    .copied()
+                                    .ok_or_else(|| {
+                                        fail(
+                                            Some(instruction.source),
+                                            "nested inline record projection has no checked stack frame",
+                                        )
+                                    })?;
+                                let child_layout =
+                                    frame_layouts.record(result.ty).ok_or_else(|| {
+                                        fail(
+                                            Some(instruction.source),
+                                            "nested inline record projection has no checked layout",
+                                        )
+                                    })?;
+                                if !frame_layouts.is_inline_word_record(result.ty)
+                                    || child_layout.word_types.len()
+                                        != child_layout.word_kinds.len()
+                                {
+                                    return Err(fail(
+                                        Some(instruction.source),
+                                        "nested inline record projection has an unsupported word shape",
+                                    ));
+                                }
+                                let destination = builder.ins().stack_addr(pointer_type, slot, 0);
+                                for word_index in 0..child_layout.word_kinds.len() {
+                                    let offset = word_index
+                                        .checked_mul(std::mem::size_of::<u64>())
+                                        .and_then(|bytes| i32::try_from(bytes).ok())
+                                        .ok_or_else(|| {
+                                            fail(
+                                                Some(instruction.source),
+                                                "nested inline record projection exceeds Cranelift range",
+                                            )
+                                        })?;
+                                    let word = builder.ins().load(
+                                        types::I64,
+                                        MemFlagsData::trusted(),
+                                        address,
+                                        offset,
+                                    );
+                                    builder.ins().store(
+                                        MemFlagsData::trusted(),
+                                        word,
+                                        destination,
+                                        offset,
+                                    );
+                                }
+                                let destination = if pointer_type == types::I64 {
+                                    destination
+                                } else {
+                                    builder.ins().uextend(types::I64, destination)
+                                };
+                                destination
+                            }
+                            crate::native_frame_layout::NativeFrameValueShape::Scalar
+                            | crate::native_frame_layout::NativeFrameValueShape::Reference => {
+                                builder
+                                    .ins()
+                                    .load(types::I64, MemFlagsData::trusted(), address, 0)
+                            }
+                            crate::native_frame_layout::NativeFrameValueShape::Tagged
+                                if field_layout.width_words == 2
+                                    && is_native_optional_string(program, result.ty) =>
+                            {
+                                let payload_address = builder.ins().iadd_imm_s(
+                                    address,
+                                    i64::try_from(std::mem::size_of::<u64>()).map_err(|_| {
+                                        fail(
+                                            Some(instruction.source),
+                                            "tagged field payload offset exceeds Cranelift range",
+                                        )
+                                    })?,
+                                );
+                                builder.ins().load(
+                                    types::I64,
+                                    MemFlagsData::trusted(),
+                                    payload_address,
+                                    0,
+                                )
+                            }
+                            _ => {
+                                return Err(fail(
+                                    Some(instruction.source),
+                                    "inline record projection has a non-scalar checked frame shape",
+                                ));
+                            }
+                        }
+                    } else {
+                        let receiver_type_index = receiver.ty.index();
+                        let Some(TypeKind::Nominal {
+                            declaration,
+                            arguments: _,
+                        }) = program.types().get(receiver.ty).ok()
+                        else {
+                            return Err(fail(
+                                Some(instruction.source),
+                                "native struct field receiver is not nominal",
+                            ));
+                        };
+                        let module_index =
+                            u32::try_from(declaration.module.index()).map_err(|_| {
+                                fail(
+                                    Some(instruction.source),
+                                    "native struct module index exceeds ABI range",
+                                )
+                            })?;
+                        let item_index = u32::try_from(declaration.item_index).map_err(|_| {
+                            fail(
+                                Some(instruction.source),
+                                "native struct declaration index exceeds ABI range",
+                            )
+                        })?;
+                        let field_index_abi = u32::try_from(*field_index).map_err(|_| {
+                            fail(
+                                Some(instruction.source),
+                                "native struct field index exceeds ABI range",
+                            )
+                        })?;
+                        let receiver =
+                            use_value(&mut builder, &value_variables, receiver.id, function)
+                                .map_err(|message| fail(Some(instruction.source), &message))?;
+                        let helper = module.declare_func_in_func(struct_field_id, builder.func);
+                        let module_index_value =
+                            builder.ins().iconst(types::I32, i64::from(module_index));
+                        let item_index_value =
+                            builder.ins().iconst(types::I32, i64::from(item_index));
+                        let type_index = builder
                             .ins()
-                            .store(MemFlagsData::trusted(), byte, pointer, 0);
+                            .iconst(types::I32, i64::from(receiver_type_index));
+                        let field_type_index = builder
+                            .ins()
+                            .iconst(types::I32, i64::from(result.ty.index()));
+                        let field_index =
+                            builder.ins().iconst(types::I32, i64::from(field_index_abi));
+                        let call = builder.ins().call(
+                            helper,
+                            &[
+                                native_context,
+                                receiver,
+                                module_index_value,
+                                item_index_value,
+                                type_index,
+                                field_type_index,
+                                field_index,
+                            ],
+                        );
+                        guard_native_status(&mut builder, native_context, error_block);
+                        *builder.inst_results(call).first().ok_or_else(|| {
+                            fail(
+                                Some(instruction.source),
+                                "native struct field helper returned no value",
+                            )
+                        })?
                     }
-                    let receiver = use_value(&mut builder, &value_variables, receiver.id, function)
-                        .map_err(|message| fail(Some(instruction.source), &message))?;
-                    let helper = module.declare_func_in_func(struct_field_id, builder.func);
-                    let module_index_value =
-                        builder.ins().iconst(types::I32, i64::from(module_index));
-                    let item_index_value = builder.ins().iconst(types::I32, i64::from(item_index));
-                    let type_index = builder
-                        .ins()
-                        .iconst(types::I32, i64::from(receiver_type_index));
-                    let field_type_index = builder
-                        .ins()
-                        .iconst(types::I32, i64::from(result.ty.index()));
-                    let name_pointer = builder.ins().stack_addr(pointer_type, name_slot, 0);
-                    let name_length_value =
-                        builder.ins().iconst(types::I32, i64::from(name_length));
-                    let call = builder.ins().call(
-                        helper,
-                        &[
-                            native_context,
-                            receiver,
-                            module_index_value,
-                            item_index_value,
-                            type_index,
-                            field_type_index,
-                            name_pointer,
-                            name_length_value,
-                        ],
-                    );
-                    guard_native_status(&mut builder, native_context, error_block);
-                    *builder.inst_results(call).first().ok_or_else(|| {
-                        fail(
-                            Some(instruction.source),
-                            "native struct field helper returned no value",
-                        )
-                    })?
                 }
-                CfgInstructionKind::StructSet { slot, name, value } => {
+                CfgInstructionKind::StructSet {
+                    slot,
+                    name,
+                    field_index,
+                    value,
+                } => {
                     #[cfg(not(feature = "solution-native-baseline"))]
                     return Err(fail(
                         Some(instruction.source),
@@ -10055,36 +14212,13 @@ fn lower_function(
                                 "native struct declaration index exceeds ABI range",
                             )
                         })?;
-                        let name_length = u32::try_from(name.len()).map_err(|_| {
+                        let field_index_usize = *field_index;
+                        let field_index = u32::try_from(field_index_usize).map_err(|_| {
                             fail(
                                 Some(instruction.source),
-                                "native struct field name exceeds ABI range",
+                                "native struct field index exceeds ABI range",
                             )
                         })?;
-                        let name_size = u32::try_from(name.len()).map_err(|_| {
-                            fail(
-                                Some(instruction.source),
-                                "native struct field name exceeds Cranelift range",
-                            )
-                        })?;
-                        let name_slot = builder.create_sized_stack_slot(StackSlotData::new(
-                            StackSlotKind::ExplicitSlot,
-                            name_size,
-                            0,
-                        ));
-                        for (byte_index, byte) in name.bytes().enumerate() {
-                            let offset = i32::try_from(byte_index).map_err(|_| {
-                                fail(
-                                    Some(instruction.source),
-                                    "native struct field name offset exceeds Cranelift range",
-                                )
-                            })?;
-                            let pointer = builder.ins().stack_addr(pointer_type, name_slot, offset);
-                            let byte = builder.ins().iconst(types::I8, i64::from(byte));
-                            builder
-                                .ins()
-                                .store(MemFlagsData::trusted(), byte, pointer, 0);
-                        }
                         let struct_variable =
                             local_variables.get(slot.0).copied().ok_or_else(|| {
                                 fail(
@@ -10092,140 +14226,201 @@ fn lower_function(
                                     "native struct assignment local slot is invalid",
                                 )
                             })?;
-                        let struct_payload = if shared_cell_slots.contains(&slot.0) {
-                            let initialized = builder.use_var(shared_cell_initialized[&slot.0]);
-                            let has_cell =
-                                builder.ins().icmp_imm_s(IntCC::NotEqual, initialized, 0);
-                            let cell_block = builder.create_block();
-                            let local_block = builder.create_block();
-                            let merge_block = builder.create_block();
-                            builder.append_block_param(merge_block, types::I64);
+                        if inline_record_selection.locals.contains_key(slot) {
+                            if shared_cell_slots.contains(&slot.0) {
+                                return Err(fail(
+                                    Some(instruction.source),
+                                    "shared-cell struct locals cannot use an inline frame",
+                                ));
+                            }
+                            let layout = frame_layouts.record(local.ty).ok_or_else(|| {
+                                fail(
+                                    Some(instruction.source),
+                                    "inline struct assignment has no checked frame layout",
+                                )
+                            })?;
+                            let field = layout.fields.get(field_index_usize).ok_or_else(|| {
+                                fail(
+                                    Some(instruction.source),
+                                    "inline struct assignment field is outside its layout",
+                                )
+                            })?;
+                            if !frame_layouts.is_flat_inline_record(local.ty)
+                                || field.name != *name
+                                || field.index != field_index_usize
+                                || field.type_id != value.ty
+                            {
+                                return Err(fail(
+                                    Some(instruction.source),
+                                    "inline struct assignment differs from its checked frame contract",
+                                ));
+                            }
+                            let offset = usize::try_from(field.offset_words)
+                                .ok()
+                                .and_then(|words| words.checked_mul(std::mem::size_of::<u64>()))
+                                .and_then(|bytes| i32::try_from(bytes).ok())
+                                .ok_or_else(|| {
+                                    fail(
+                                        Some(instruction.source),
+                                        "inline struct field offset exceeds Cranelift range",
+                                    )
+                                })?;
+                            let frame = builder.use_var(struct_variable);
+                            let frame = if pointer_type == types::I64 {
+                                frame
+                            } else {
+                                builder.ins().ireduce(pointer_type, frame)
+                            };
+                            let address = builder.ins().iadd_imm_s(frame, i64::from(offset));
+                            let replacement =
+                                use_value(&mut builder, &value_variables, value.id, function)
+                                    .map_err(|message| fail(Some(instruction.source), &message))?;
                             builder
                                 .ins()
-                                .brif(has_cell, cell_block, &[], local_block, &[]);
+                                .store(MemFlagsData::trusted(), replacement, address, 0);
+                            replacement
+                        } else {
+                            let struct_payload =
+                                if shared_cell_slots.contains(&slot.0) {
+                                    let initialized =
+                                        builder.use_var(shared_cell_initialized[&slot.0]);
+                                    let has_cell =
+                                        builder.ins().icmp_imm_s(IntCC::NotEqual, initialized, 0);
+                                    let cell_block = builder.create_block();
+                                    let local_block = builder.create_block();
+                                    let merge_block = builder.create_block();
+                                    builder.append_block_param(merge_block, types::I64);
+                                    builder
+                                        .ins()
+                                        .brif(has_cell, cell_block, &[], local_block, &[]);
 
-                            builder.switch_to_block(cell_block);
-                            let cell = builder.use_var(shared_cell_handles[&slot.0]);
-                            let type_index = builder
-                                .ins()
-                                .iconst(types::I32, i64::from(local.ty.index()));
-                            let helper = module.declare_func_in_func(cell_load_id, builder.func);
-                            let call = builder
-                                .ins()
-                                .call(helper, &[native_context, cell, type_index]);
-                            guard_native_status(&mut builder, native_context, error_block);
-                            let cell_value =
+                                    builder.switch_to_block(cell_block);
+                                    let cell = builder.use_var(shared_cell_handles[&slot.0]);
+                                    let type_index = builder
+                                        .ins()
+                                        .iconst(types::I32, i64::from(local.ty.index()));
+                                    let helper =
+                                        module.declare_func_in_func(cell_load_id, builder.func);
+                                    let call = builder
+                                        .ins()
+                                        .call(helper, &[native_context, cell, type_index]);
+                                    guard_native_status(&mut builder, native_context, error_block);
+                                    let cell_value =
                                 builder.inst_results(call).first().copied().ok_or_else(|| {
                                     fail(
                                         Some(instruction.source),
                                         "native struct assignment cell load returned no value",
                                     )
                                 })?;
-                            builder
-                                .ins()
-                                .jump(merge_block, &[BlockArg::Value(cell_value)]);
+                                    builder
+                                        .ins()
+                                        .jump(merge_block, &[BlockArg::Value(cell_value)]);
 
-                            builder.switch_to_block(local_block);
-                            let local_value = builder.use_var(struct_variable);
-                            builder
-                                .ins()
-                                .jump(merge_block, &[BlockArg::Value(local_value)]);
+                                    builder.switch_to_block(local_block);
+                                    let local_value = builder.use_var(struct_variable);
+                                    builder
+                                        .ins()
+                                        .jump(merge_block, &[BlockArg::Value(local_value)]);
 
-                            builder.switch_to_block(merge_block);
-                            builder.block_params(merge_block)[0]
-                        } else {
-                            builder.use_var(struct_variable)
-                        };
-                        let value_payload =
-                            use_value(&mut builder, &value_variables, value.id, function)
-                                .map_err(|message| fail(Some(instruction.source), &message))?;
-                        let helper = module.declare_func_in_func(struct_set_id, builder.func);
-                        let module_index =
-                            builder.ins().iconst(types::I32, i64::from(module_index));
-                        let item_index = builder.ins().iconst(types::I32, i64::from(item_index));
-                        let type_index = builder
-                            .ins()
-                            .iconst(types::I32, i64::from(local.ty.index()));
-                        let field_type_index = builder
-                            .ins()
-                            .iconst(types::I32, i64::from(value.ty.index()));
-                        let name_pointer = builder.ins().stack_addr(pointer_type, name_slot, 0);
-                        let name_length = builder.ins().iconst(types::I32, i64::from(name_length));
-                        let value_tag = builder.ins().iconst(types::I32, i64::from(value_tag));
-                        let call = builder.ins().call(
-                            helper,
-                            &[
-                                native_context,
-                                struct_payload,
-                                module_index,
-                                item_index,
-                                type_index,
-                                field_type_index,
-                                name_pointer,
-                                name_length,
-                                value_tag,
-                                value_payload,
-                            ],
-                        );
-                        guard_native_status(&mut builder, native_context, error_block);
-                        let updated_struct =
+                                    builder.switch_to_block(merge_block);
+                                    builder.block_params(merge_block)[0]
+                                } else {
+                                    builder.use_var(struct_variable)
+                                };
+                            let value_payload =
+                                use_value(&mut builder, &value_variables, value.id, function)
+                                    .map_err(|message| fail(Some(instruction.source), &message))?;
+                            let helper = module.declare_func_in_func(struct_set_id, builder.func);
+                            let module_index =
+                                builder.ins().iconst(types::I32, i64::from(module_index));
+                            let item_index =
+                                builder.ins().iconst(types::I32, i64::from(item_index));
+                            let type_index = builder
+                                .ins()
+                                .iconst(types::I32, i64::from(local.ty.index()));
+                            let field_type_index = builder
+                                .ins()
+                                .iconst(types::I32, i64::from(value.ty.index()));
+                            let field_index =
+                                builder.ins().iconst(types::I32, i64::from(field_index));
+                            let value_tag = builder.ins().iconst(types::I32, i64::from(value_tag));
+                            let call = builder.ins().call(
+                                helper,
+                                &[
+                                    native_context,
+                                    struct_payload,
+                                    module_index,
+                                    item_index,
+                                    type_index,
+                                    field_type_index,
+                                    field_index,
+                                    value_tag,
+                                    value_payload,
+                                ],
+                            );
+                            guard_native_status(&mut builder, native_context, error_block);
+                            let updated_struct =
                             builder.inst_results(call).first().copied().ok_or_else(|| {
                                 fail(
                                     Some(instruction.source),
                                     "native struct assignment helper returned no updated struct",
                                 )
                             })?;
-                        if shared_cell_slots.contains(&slot.0) {
-                            let value_tag =
+                            if shared_cell_slots.contains(&slot.0) {
+                                let value_tag =
                                 native_value_tag(program, local.ty).ok_or_else(|| {
                                     fail(
                                         Some(instruction.source),
                                         "native shared struct assignment has no supported ABI tag",
                                     )
                                 })?;
-                            let initialized = builder.use_var(shared_cell_initialized[&slot.0]);
-                            let has_cell =
-                                builder.ins().icmp_imm_s(IntCC::NotEqual, initialized, 0);
-                            let cell_block = builder.create_block();
-                            let local_block = builder.create_block();
-                            let merge_block = builder.create_block();
-                            builder
-                                .ins()
-                                .brif(has_cell, cell_block, &[], local_block, &[]);
+                                let initialized = builder.use_var(shared_cell_initialized[&slot.0]);
+                                let has_cell =
+                                    builder.ins().icmp_imm_s(IntCC::NotEqual, initialized, 0);
+                                let cell_block = builder.create_block();
+                                let local_block = builder.create_block();
+                                let merge_block = builder.create_block();
+                                builder
+                                    .ins()
+                                    .brif(has_cell, cell_block, &[], local_block, &[]);
 
-                            builder.switch_to_block(cell_block);
-                            let cell = builder.use_var(shared_cell_handles[&slot.0]);
-                            let type_index = builder
-                                .ins()
-                                .iconst(types::I32, i64::from(local.ty.index()));
-                            let value_tag = builder.ins().iconst(types::I32, i64::from(value_tag));
-                            let helper = module.declare_func_in_func(cell_store_id, builder.func);
-                            let call = builder.ins().call(
-                                helper,
-                                &[native_context, cell, type_index, value_tag, updated_struct],
-                            );
-                            guard_native_status(&mut builder, native_context, error_block);
-                            if builder.inst_results(call).is_empty() {
-                                return Err(fail(
-                                    Some(instruction.source),
-                                    "native shared struct assignment store returned no status",
-                                ));
+                                builder.switch_to_block(cell_block);
+                                let cell = builder.use_var(shared_cell_handles[&slot.0]);
+                                let type_index = builder
+                                    .ins()
+                                    .iconst(types::I32, i64::from(local.ty.index()));
+                                let value_tag =
+                                    builder.ins().iconst(types::I32, i64::from(value_tag));
+                                let helper =
+                                    module.declare_func_in_func(cell_store_id, builder.func);
+                                let call = builder.ins().call(
+                                    helper,
+                                    &[native_context, cell, type_index, value_tag, updated_struct],
+                                );
+                                guard_native_status(&mut builder, native_context, error_block);
+                                if builder.inst_results(call).is_empty() {
+                                    return Err(fail(
+                                        Some(instruction.source),
+                                        "native shared struct assignment store returned no status",
+                                    ));
+                                }
+                                builder.ins().jump(merge_block, &[]);
+
+                                builder.switch_to_block(local_block);
+                                builder.def_var(struct_variable, updated_struct);
+                                builder.ins().jump(merge_block, &[]);
+                                builder.switch_to_block(merge_block);
+                            } else {
+                                builder.def_var(struct_variable, updated_struct);
                             }
-                            builder.ins().jump(merge_block, &[]);
-
-                            builder.switch_to_block(local_block);
-                            builder.def_var(struct_variable, updated_struct);
-                            builder.ins().jump(merge_block, &[]);
-                            builder.switch_to_block(merge_block);
-                        } else {
-                            builder.def_var(struct_variable, updated_struct);
+                            value_payload
                         }
-                        value_payload
                     }
                 }
                 CfgInstructionKind::StructReplace {
                     receiver,
                     name,
+                    field_index,
                     field_type,
                     value,
                 } => {
@@ -10258,100 +14453,240 @@ fn lower_function(
                                 "native struct replacement receiver is not nominal",
                             ));
                         };
-                        let value_tag =
-                            native_value_tag(program, *field_type).ok_or_else(|| {
+                        if let Some(destination_slot) =
+                            inline_scalar_record_slots.get(&result.id).copied()
+                        {
+                            if !frame_layouts.is_inline_word_record(receiver.ty) {
+                                return Err(fail(
+                                    Some(instruction.source),
+                                    "inline record replacement requires a checked word frame layout",
+                                ));
+                            }
+                            let layout = frame_layouts.record(receiver.ty).ok_or_else(|| {
                                 fail(
                                     Some(instruction.source),
-                                    "native struct replacement value has no supported ABI tag",
+                                    "inline record replacement has no checked frame layout",
                                 )
                             })?;
-                        let module_index =
-                            u32::try_from(declaration.module.index()).map_err(|_| {
+                            let field = layout.fields.get(*field_index).ok_or_else(|| {
                                 fail(
                                     Some(instruction.source),
-                                    "native struct module index exceeds ABI range",
+                                    "inline record replacement field is outside its layout",
                                 )
                             })?;
-                        let item_index = u32::try_from(declaration.item_index).map_err(|_| {
-                            fail(
-                                Some(instruction.source),
-                                "native struct declaration index exceeds ABI range",
-                            )
-                        })?;
-                        let name_length = u32::try_from(name.len()).map_err(|_| {
-                            fail(
-                                Some(instruction.source),
-                                "native struct field name exceeds ABI range",
-                            )
-                        })?;
-                        let name_size = u32::try_from(name.len()).map_err(|_| {
-                            fail(
-                                Some(instruction.source),
-                                "native struct field name exceeds Cranelift range",
-                            )
-                        })?;
-                        let name_slot = builder.create_sized_stack_slot(StackSlotData::new(
-                            StackSlotKind::ExplicitSlot,
-                            name_size,
-                            0,
-                        ));
-                        for (byte_index, byte) in name.bytes().enumerate() {
-                            let offset = i32::try_from(byte_index).map_err(|_| {
+                            let field_end = field.offset_words.checked_add(field.width_words);
+                            let Some(field_end_words) = field_end else {
+                                return Err(fail(
+                                    Some(instruction.source),
+                                    "inline record replacement field range overflows",
+                                ));
+                            };
+                            let replacement_shape_valid = match field.shape {
+                                crate::native_frame_layout::NativeFrameValueShape::Scalar
+                                | crate::native_frame_layout::NativeFrameValueShape::Reference => {
+                                    field.width_words == 1
+                                }
+                                crate::native_frame_layout::NativeFrameValueShape::Record(
+                                    type_id,
+                                ) => {
+                                    type_id == *field_type
+                                        && frame_layouts.is_inline_word_record(type_id)
+                                        && frame_layouts.record(type_id).is_some_and(|nested| {
+                                            usize::try_from(field.width_words).ok()
+                                                == Some(nested.word_kinds.len())
+                                        })
+                                }
+                                crate::native_frame_layout::NativeFrameValueShape::Tagged => false,
+                            };
+                            if layout.word_types.len() != layout.word_kinds.len()
+                                || field.name != *name
+                                || field.index != *field_index
+                                || field.type_id != *field_type
+                                || *field_type != value.ty
+                                || !replacement_shape_valid
+                                || usize::try_from(field_end_words)
+                                    .map_or(true, |end| end > layout.word_kinds.len())
+                                || layout.word_kinds.iter().any(|kind| {
+                                    !matches!(
+                                        kind,
+                                        crate::native_frame_layout::NativeFrameWordKind::Scalar
+                                            | crate::native_frame_layout::NativeFrameWordKind::Reference
+                                    )
+                                })
+                            {
+                                return Err(fail(
+                                    Some(instruction.source),
+                                    "inline record replacement differs from its checked field contract",
+                                ));
+                            }
+                            let source_payload =
+                                use_value(&mut builder, &value_variables, receiver.id, function)
+                                    .map_err(|message| fail(Some(instruction.source), &message))?;
+                            let source_address = if pointer_type == types::I64 {
+                                source_payload
+                            } else {
+                                builder.ins().ireduce(pointer_type, source_payload)
+                            };
+                            let replacement =
+                                use_value(&mut builder, &value_variables, value.id, function)
+                                    .map_err(|message| fail(Some(instruction.source), &message))?;
+                            let replacement_address = if matches!(
+                                field.shape,
+                                crate::native_frame_layout::NativeFrameValueShape::Record(_)
+                            ) {
+                                Some(if pointer_type == types::I64 {
+                                    replacement
+                                } else {
+                                    builder.ins().ireduce(pointer_type, replacement)
+                                })
+                            } else {
+                                None
+                            };
+                            let field_start =
+                                usize::try_from(field.offset_words).map_err(|_| {
+                                    fail(
+                                        Some(instruction.source),
+                                        "inline record field offset exceeds host range",
+                                    )
+                                })?;
+                            let field_end = usize::try_from(field_end_words).map_err(|_| {
                                 fail(
                                     Some(instruction.source),
-                                    "native struct field name offset exceeds Cranelift range",
+                                    "inline record field range exceeds host range",
                                 )
                             })?;
-                            let pointer = builder.ins().stack_addr(pointer_type, name_slot, offset);
-                            let byte = builder.ins().iconst(types::I8, i64::from(byte));
-                            builder
+                            for word_index in 0..layout.word_kinds.len() {
+                                let offset = word_index
+                                    .checked_mul(std::mem::size_of::<u64>())
+                                    .and_then(|bytes| i32::try_from(bytes).ok())
+                                    .ok_or_else(|| {
+                                        fail(
+                                            Some(instruction.source),
+                                            "inline record word offset exceeds Cranelift range",
+                                        )
+                                    })?;
+                                let in_replacement = (field_start..field_end).contains(&word_index);
+                                let payload = if in_replacement && replacement_address.is_none() {
+                                    replacement
+                                } else if let (true, Some(replacement_address)) =
+                                    (in_replacement, replacement_address)
+                                {
+                                    let relative_word = word_index - field_start;
+                                    let nested_offset = relative_word
+                                        .checked_mul(std::mem::size_of::<u64>())
+                                        .and_then(|bytes| i32::try_from(bytes).ok())
+                                        .ok_or_else(|| {
+                                            fail(
+                                                Some(instruction.source),
+                                                "nested replacement offset exceeds Cranelift range",
+                                            )
+                                        })?;
+                                    let nested_address = builder
+                                        .ins()
+                                        .iadd_imm_s(replacement_address, i64::from(nested_offset));
+                                    builder.ins().load(
+                                        types::I64,
+                                        MemFlagsData::trusted(),
+                                        nested_address,
+                                        0,
+                                    )
+                                } else {
+                                    let address =
+                                        builder.ins().iadd_imm_s(source_address, i64::from(offset));
+                                    builder.ins().load(
+                                        types::I64,
+                                        MemFlagsData::trusted(),
+                                        address,
+                                        0,
+                                    )
+                                };
+                                let target = builder.ins().stack_addr(
+                                    pointer_type,
+                                    destination_slot,
+                                    offset,
+                                );
+                                builder
+                                    .ins()
+                                    .store(MemFlagsData::trusted(), payload, target, 0);
+                            }
+                            let address =
+                                builder.ins().stack_addr(pointer_type, destination_slot, 0);
+                            if pointer_type == types::I64 {
+                                address
+                            } else {
+                                builder.ins().uextend(types::I64, address)
+                            }
+                        } else {
+                            let value_tag =
+                                native_value_tag(program, *field_type).ok_or_else(|| {
+                                    fail(
+                                        Some(instruction.source),
+                                        "native struct replacement value has no supported ABI tag",
+                                    )
+                                })?;
+                            let module_index =
+                                u32::try_from(declaration.module.index()).map_err(|_| {
+                                    fail(
+                                        Some(instruction.source),
+                                        "native struct module index exceeds ABI range",
+                                    )
+                                })?;
+                            let item_index =
+                                u32::try_from(declaration.item_index).map_err(|_| {
+                                    fail(
+                                        Some(instruction.source),
+                                        "native struct declaration index exceeds ABI range",
+                                    )
+                                })?;
+                            let field_index = u32::try_from(*field_index).map_err(|_| {
+                                fail(
+                                    Some(instruction.source),
+                                    "native struct field index exceeds ABI range",
+                                )
+                            })?;
+                            let receiver_payload =
+                                use_value(&mut builder, &value_variables, receiver.id, function)
+                                    .map_err(|message| fail(Some(instruction.source), &message))?;
+                            let value_payload =
+                                use_value(&mut builder, &value_variables, value.id, function)
+                                    .map_err(|message| fail(Some(instruction.source), &message))?;
+                            let helper = module.declare_func_in_func(struct_set_id, builder.func);
+                            let module_index_value =
+                                builder.ins().iconst(types::I32, i64::from(module_index));
+                            let item_index_value =
+                                builder.ins().iconst(types::I32, i64::from(item_index));
+                            let type_index = builder
                                 .ins()
-                                .store(MemFlagsData::trusted(), byte, pointer, 0);
+                                .iconst(types::I32, i64::from(receiver.ty.index()));
+                            let field_type_index = builder
+                                .ins()
+                                .iconst(types::I32, i64::from(field_type.index()));
+                            let field_index =
+                                builder.ins().iconst(types::I32, i64::from(field_index));
+                            let value_tag_value =
+                                builder.ins().iconst(types::I32, i64::from(value_tag));
+                            let call = builder.ins().call(
+                                helper,
+                                &[
+                                    native_context,
+                                    receiver_payload,
+                                    module_index_value,
+                                    item_index_value,
+                                    type_index,
+                                    field_type_index,
+                                    field_index,
+                                    value_tag_value,
+                                    value_payload,
+                                ],
+                            );
+                            guard_native_status(&mut builder, native_context, error_block);
+                            *builder.inst_results(call).first().ok_or_else(|| {
+                                fail(
+                                    Some(instruction.source),
+                                    "native struct replacement helper returned no value",
+                                )
+                            })?
                         }
-                        let receiver_payload =
-                            use_value(&mut builder, &value_variables, receiver.id, function)
-                                .map_err(|message| fail(Some(instruction.source), &message))?;
-                        let value_payload =
-                            use_value(&mut builder, &value_variables, value.id, function)
-                                .map_err(|message| fail(Some(instruction.source), &message))?;
-                        let helper = module.declare_func_in_func(struct_set_id, builder.func);
-                        let module_index_value =
-                            builder.ins().iconst(types::I32, i64::from(module_index));
-                        let item_index_value =
-                            builder.ins().iconst(types::I32, i64::from(item_index));
-                        let type_index = builder
-                            .ins()
-                            .iconst(types::I32, i64::from(receiver.ty.index()));
-                        let field_type_index = builder
-                            .ins()
-                            .iconst(types::I32, i64::from(field_type.index()));
-                        let name_pointer = builder.ins().stack_addr(pointer_type, name_slot, 0);
-                        let name_length_value =
-                            builder.ins().iconst(types::I32, i64::from(name_length));
-                        let value_tag_value =
-                            builder.ins().iconst(types::I32, i64::from(value_tag));
-                        let call = builder.ins().call(
-                            helper,
-                            &[
-                                native_context,
-                                receiver_payload,
-                                module_index_value,
-                                item_index_value,
-                                type_index,
-                                field_type_index,
-                                name_pointer,
-                                name_length_value,
-                                value_tag_value,
-                                value_payload,
-                            ],
-                        );
-                        guard_native_status(&mut builder, native_context, error_block);
-                        *builder.inst_results(call).first().ok_or_else(|| {
-                            fail(
-                                Some(instruction.source),
-                                "native struct replacement helper returned no value",
-                            )
-                        })?
                     }
                 }
                 CfgInstructionKind::ArrayLength(receiver) => {
@@ -11549,8 +15884,10 @@ fn lower_function(
                                 "native direct-call argument count does not match its target",
                             ));
                         }
-                        if target.asynchronous {
-                            if !result_is_task {
+                        if target.asynchronous
+                            || native_activation_declarations.contains(&declaration)
+                        {
+                            if target.asynchronous && !result_is_task {
                                 return Err(fail(
                                     Some(instruction.source),
                                     "native async calls must produce a Task handle",
@@ -11604,15 +15941,22 @@ fn lower_function(
                                         ),
                                     ));
                                 }
-                                native_arguments.push(
-                                    use_value(
-                                        &mut builder,
-                                        &value_variables,
-                                        argument.value.id,
-                                        function,
-                                    )
-                                    .map_err(|message| fail(Some(instruction.source), &message))?,
-                                );
+                                let argument_value =
+                                    if let Some(owner_variable) = owner_parameter_by_value
+                                        .get(&argument.value.id)
+                                        .and_then(|slot| parameter_owner_variables.get(slot))
+                                    {
+                                        builder.use_var(*owner_variable)
+                                    } else {
+                                        use_value(
+                                            &mut builder,
+                                            &value_variables,
+                                            argument.value.id,
+                                            function,
+                                        )
+                                        .map_err(|message| fail(Some(instruction.source), &message))?
+                                    };
+                                native_arguments.push(argument_value);
                                 native_argument_types.push(parameter.ty);
                                 native_argument_tags.push(argument_tag.ok_or_else(|| {
                                     fail(
@@ -11622,12 +15966,6 @@ fn lower_function(
                                 })?);
                             }
                             if !target.captures.is_empty() {
-                                let code = target.closure_code.ok_or_else(|| {
-                                    fail(
-                                        Some(instruction.source),
-                                        "captured native async target has no checked closure identity",
-                                    )
-                                })?;
                                 if !native_closure_signature_matches(program, callee.ty, target) {
                                     return Err(fail(
                                         Some(instruction.source),
@@ -11639,103 +15977,22 @@ fn lower_function(
                                         .map_err(|message| {
                                             fail(Some(instruction.source), &message)
                                         })?;
-                                for (capture_index, capture) in target.captures.iter().enumerate() {
-                                    let capture_tag = if capture.mode
-                                        == crate::typed_hir::CaptureMode::SharedCell
-                                    {
-                                        Some(VJ_VALUE_HEAP_HANDLE)
-                                    } else {
-                                        native_closure_capture_value_tag(program, capture.ty)
-                                    };
-                                    if capture_tag.is_none_or(|tag| {
-                                        !matches!(
-                                            tag,
-                                            VJ_VALUE_INT
-                                                | VJ_VALUE_BOOL
-                                                | VJ_VALUE_FLOAT64
-                                                | VJ_VALUE_HEAP_HANDLE
-                                                | VJ_VALUE_TASK_HANDLE
-                                                | VJ_VALUE_FUNCTION_ID
-                                        )
-                                    }) {
-                                        return Err(fail(
-                                            Some(instruction.source),
-                                            "native async closure calls require supported typed captures",
-                                        ));
-                                    }
-                                    let code_module = u32::try_from(code.module.index())
-                                        .map_err(|_| {
-                                            fail(
-                                                Some(instruction.source),
-                                                "native async closure module index exceeds ABI range",
-                                            )
-                                        })?;
-                                    let span_start =
-                                        u32::try_from(code.span.start).map_err(|_| {
-                                            fail(
-                                                Some(instruction.source),
-                                                "native async closure span start exceeds ABI range",
-                                            )
-                                        })?;
-                                    let span_end = u32::try_from(code.span.end).map_err(|_| {
-                                        fail(
-                                            Some(instruction.source),
-                                            "native async closure span end exceeds ABI range",
-                                        )
-                                    })?;
-                                    let capture_index =
-                                        u32::try_from(capture_index).map_err(|_| {
-                                            fail(
-                                                Some(instruction.source),
-                                                "native async closure capture index exceeds ABI range",
-                                            )
-                                        })?;
-                                    let capture_type =
-                                        u32::try_from(capture.ty.index()).map_err(|_| {
-                                            fail(
-                                                Some(instruction.source),
-                                                "native async closure capture type index exceeds ABI range",
-                                            )
-                                        })?;
-                                    let helper = module
-                                        .declare_func_in_func(closure_capture_id, builder.func);
-                                    let code_module_value =
-                                        builder.ins().iconst(types::I32, i64::from(code_module));
-                                    let span_start_value =
-                                        builder.ins().iconst(types::I32, i64::from(span_start));
-                                    let span_end_value =
-                                        builder.ins().iconst(types::I32, i64::from(span_end));
-                                    let capture_index_value =
-                                        builder.ins().iconst(types::I32, i64::from(capture_index));
-                                    let capture_type_value =
-                                        builder.ins().iconst(types::I32, i64::from(capture_type));
-                                    let capture_value = builder.ins().call(
-                                        helper,
-                                        &[
-                                            native_context,
-                                            closure_value,
-                                            code_module_value,
-                                            span_start_value,
-                                            span_end_value,
-                                            capture_index_value,
-                                            capture_type_value,
-                                        ],
-                                    );
-                                    guard_native_status(&mut builder, native_context, error_block);
-                                    let Some(value) =
-                                        builder.inst_results(capture_value).first().copied()
-                                    else {
-                                        return Err(fail(
-                                            Some(instruction.source),
-                                            "native async closure capture helper returned no value",
-                                        ));
-                                    };
-                                    let capture_tag = capture_tag.ok_or_else(|| {
-                                        fail(
-                                            Some(instruction.source),
-                                            "native async capture lost its validated ABI tag",
-                                        )
-                                    })?;
+                                let captures = lower_native_closure_captures(
+                                    program,
+                                    function,
+                                    instruction.source,
+                                    target,
+                                    closure_value,
+                                    native_context,
+                                    pointer_type,
+                                    module,
+                                    closure_captures_id,
+                                    error_block,
+                                    &mut builder,
+                                )?;
+                                for (capture, (value, capture_tag, shared)) in
+                                    target.captures.iter().zip(captures)
+                                {
                                     append_native_safepoint_root(
                                         function,
                                         instruction.source,
@@ -11749,9 +16006,7 @@ fn lower_function(
                                     native_arguments.push(value);
                                     native_argument_types.push(capture.ty);
                                     native_argument_tags.push(capture_tag);
-                                    native_shared_cell_arguments.push(
-                                        capture.mode == crate::typed_hir::CaptureMode::SharedCell,
-                                    );
+                                    native_shared_cell_arguments.push(shared);
                                 }
                             }
                             lower_native_task_call(
@@ -11767,7 +16022,10 @@ fn lower_function(
                                 module,
                                 create_task_id,
                                 native_context,
-                                error_block,
+                                native_function_identity(function).is_some_and(|caller| {
+                                    native_activation_declarations.contains(&caller)
+                                }),
+                                !target.asynchronous,
                                 &mut builder,
                             )?
                         } else {
@@ -11777,8 +16035,28 @@ fn lower_function(
                                     "native direct-call target is outside the compiled function set",
                                 ));
                             };
+                            let returns_in_frame =
+                                native_frame_return_declarations.contains(&declaration);
                             let mut native_arguments = vec![native_context];
-                            for (argument, parameter) in arguments.iter().zip(&target.parameters) {
+                            let frame_result = if returns_in_frame {
+                                let stack_slot = inline_scalar_record_slots
+                                    .get(&result.id)
+                                    .copied()
+                                    .ok_or_else(|| {
+                                        fail(
+                                            Some(instruction.source),
+                                            "typed direct-call result has no caller-owned frame",
+                                        )
+                                    })?;
+                                let buffer = builder.ins().stack_addr(pointer_type, stack_slot, 0);
+                                native_arguments.push(buffer);
+                                Some(buffer)
+                            } else {
+                                None
+                            };
+                            for (parameter_index, (argument, parameter)) in
+                                arguments.iter().zip(&target.parameters).enumerate()
+                            {
                                 let compatible =
                                     if is_builtin(program, Some(parameter.ty), BuiltinType::Any) {
                                         is_builtin(
@@ -11798,24 +16076,38 @@ fn lower_function(
                                         "native direct calls require matching supported parameter types",
                                     ));
                                 }
-                                native_arguments.push(
+                                let argument_value = if native_frame_parameters_by_declaration
+                                    .get(&declaration)
+                                    .is_some_and(|indices| indices.contains(&parameter_index))
+                                {
+                                    lower_native_record_frame_argument(
+                                        program,
+                                        function,
+                                        instruction.source,
+                                        &argument.value,
+                                        inline_scalar_records,
+                                        &value_variables,
+                                        frame_layouts,
+                                        pointer_type,
+                                        module,
+                                        struct_fields_id,
+                                        native_context,
+                                        error_block,
+                                        &mut builder,
+                                    )?
+                                } else {
                                     use_value(
                                         &mut builder,
                                         &value_variables,
                                         argument.value.id,
                                         function,
                                     )
-                                    .map_err(|message| fail(Some(instruction.source), &message))?,
-                                );
+                                    .map_err(|message| fail(Some(instruction.source), &message))?
+                                };
+                                native_arguments.push(argument_value);
                             }
                             let mut captured_root_count = 0;
                             if !target.captures.is_empty() {
-                                let Some(code) = target.closure_code else {
-                                    return Err(fail(
-                                        Some(instruction.source),
-                                        "captured native call target has no checked closure identity",
-                                    ));
-                                };
                                 if !native_closure_signature_matches(program, callee.ty, target) {
                                     return Err(fail(
                                         Some(instruction.source),
@@ -11827,104 +16119,20 @@ fn lower_function(
                                         .map_err(|message| {
                                             fail(Some(instruction.source), &message)
                                         })?;
-                                for (capture_index, capture) in target.captures.iter().enumerate() {
-                                    let capture_tag = if capture.mode
-                                        == crate::typed_hir::CaptureMode::SharedCell
-                                    {
-                                        Some(VJ_VALUE_HEAP_HANDLE)
-                                    } else {
-                                        native_value_tag(program, capture.ty)
-                                    };
-                                    if capture_tag.is_none_or(|tag| {
-                                        !matches!(
-                                            tag,
-                                            VJ_VALUE_INT
-                                                | VJ_VALUE_BOOL
-                                                | VJ_VALUE_FLOAT64
-                                                | VJ_VALUE_HEAP_HANDLE
-                                                | VJ_VALUE_TASK_HANDLE
-                                                | VJ_VALUE_FUNCTION_ID
-                                        )
-                                    }) {
-                                        return Err(fail(
-                                            Some(instruction.source),
-                                            "native direct closure calls require supported typed captures",
-                                        ));
-                                    }
-                                    let module_index =
-                                        u32::try_from(code.module.index()).map_err(|_| {
-                                            fail(
-                                                Some(instruction.source),
-                                                "native closure module index exceeds ABI range",
-                                            )
-                                        })?;
-                                    let span_start =
-                                        u32::try_from(code.span.start).map_err(|_| {
-                                            fail(
-                                                Some(instruction.source),
-                                                "native closure span start exceeds ABI range",
-                                            )
-                                        })?;
-                                    let span_end = u32::try_from(code.span.end).map_err(|_| {
-                                        fail(
-                                            Some(instruction.source),
-                                            "native closure span end exceeds ABI range",
-                                        )
-                                    })?;
-                                    let capture_index =
-                                        u32::try_from(capture_index).map_err(|_| {
-                                            fail(
-                                                Some(instruction.source),
-                                                "native closure capture index exceeds ABI range",
-                                            )
-                                        })?;
-                                    let capture_type_index = u32::try_from(capture.ty.index())
-                                        .map_err(|_| {
-                                            fail(
-                                                Some(instruction.source),
-                                                "native closure capture type index exceeds ABI range",
-                                            )
-                                        })?;
-                                    let helper = module
-                                        .declare_func_in_func(closure_capture_id, builder.func);
-                                    let module_value =
-                                        builder.ins().iconst(types::I32, i64::from(module_index));
-                                    let span_start_value =
-                                        builder.ins().iconst(types::I32, i64::from(span_start));
-                                    let span_end_value =
-                                        builder.ins().iconst(types::I32, i64::from(span_end));
-                                    let capture_index_value =
-                                        builder.ins().iconst(types::I32, i64::from(capture_index));
-                                    let capture_type_value = builder
-                                        .ins()
-                                        .iconst(types::I32, i64::from(capture_type_index));
-                                    let call = builder.ins().call(
-                                        helper,
-                                        &[
-                                            native_context,
-                                            closure_value,
-                                            module_value,
-                                            span_start_value,
-                                            span_end_value,
-                                            capture_index_value,
-                                            capture_type_value,
-                                        ],
-                                    );
-                                    guard_native_status(&mut builder, native_context, error_block);
-                                    let Some(capture_value) =
-                                        builder.inst_results(call).first().copied()
-                                    else {
-                                        return Err(fail(
-                                            Some(instruction.source),
-                                            "native closure capture helper returned no value",
-                                        ));
-                                    };
-                                    let capture_tag = capture_tag.ok_or_else(|| {
-                                        fail(
-                                            Some(instruction.source),
-                                            "native closure capture lost its validated ABI tag",
-                                        )
-                                    })?;
+                                let captures = lower_native_closure_captures(
+                                    program,
+                                    function,
+                                    instruction.source,
+                                    target,
+                                    closure_value,
+                                    native_context,
+                                    pointer_type,
+                                    module,
+                                    closure_captures_id,
+                                    error_block,
+                                    &mut builder,
+                                )?;
+                                for (capture_value, capture_tag, _shared) in captures {
                                     append_native_safepoint_root(
                                         function,
                                         instruction.source,
@@ -11954,13 +16162,22 @@ fn lower_function(
                                 module.declare_func_in_func(frame_leave_id, builder.func);
                             builder.ins().call(frame_leave_ref, &[native_context]);
                             guard_native_status(&mut builder, native_context, error_block);
-                            let Some(value) = builder.inst_results(call).first().copied() else {
-                                return Err(fail(
-                                    Some(instruction.source),
-                                    "native direct call did not produce a result",
-                                ));
-                            };
-                            value
+                            if let Some(frame_result) = frame_result {
+                                if pointer_type == types::I64 {
+                                    frame_result
+                                } else {
+                                    builder.ins().uextend(types::I64, frame_result)
+                                }
+                            } else {
+                                let Some(value) = builder.inst_results(call).first().copied()
+                                else {
+                                    return Err(fail(
+                                        Some(instruction.source),
+                                        "native direct call did not produce a result",
+                                    ));
+                                };
+                                value
+                            }
                         }
                     } else if let Some(targets) = function_target_values.get(&callee.id) {
                         if targets.is_empty() {
@@ -11992,6 +16209,16 @@ fn lower_function(
                                     "native callable target analysis produced an empty target set",
                                 ));
                             }
+                            let owner_arguments = arguments
+                                .iter()
+                                .map(|argument| {
+                                    owner_parameter_by_value
+                                        .get(&argument.value.id)
+                                        .and_then(|slot| parameter_owner_variables.get(slot))
+                                        .copied()
+                                        .map(|variable| builder.use_var(variable))
+                                })
+                                .collect::<Vec<_>>();
                             lower_native_dynamic_function_call(
                                 program,
                                 function,
@@ -12001,17 +16228,19 @@ fn lower_function(
                                 arguments,
                                 result,
                                 &value_variables,
+                                &owner_arguments,
                                 &function_ids,
                                 pointer_type,
                                 module,
                                 native_context,
-                                closure_capture_id,
-                                closure_matches_id,
+                                closure_captures_id,
+                                closure_target_id,
                                 frame_enter_id,
                                 frame_leave_id,
                                 create_task_id,
                                 error_block,
                                 function_target_values,
+                                native_activation_declarations,
                                 native_roots.as_ref(),
                                 safepoint_root_count,
                                 &mut builder,
@@ -12085,6 +16314,241 @@ fn lower_function(
                     native_roots.as_ref().unwrap(),
                     &mut builder,
                 )?;
+            }
+            if async_call_continuation {
+                let continuation_index = call_continuations
+                    .iter()
+                    .position(|continuation| {
+                        continuation.block == cfg_block.id
+                            && continuation.instruction_index == instruction_index
+                    })
+                    .ok_or_else(|| {
+                        fail(
+                            Some(instruction.source),
+                            "native async call has no continuation liveness facts",
+                        )
+                    })?;
+                let continuation = &call_continuations[continuation_index];
+                let state = native_call_resume_state(
+                    function.module,
+                    function.blocks.len(),
+                    continuation_index,
+                )
+                .map_err(|error| fail(Some(instruction.source), &error.message))?;
+                let status_offset =
+                    i32::try_from(std::mem::offset_of!(NativeRuntimeContext, status)).map_err(
+                        |_| {
+                            fail(
+                                Some(instruction.source),
+                                "native context status offset exceeds Cranelift range",
+                            )
+                        },
+                    )?;
+                let status = builder.ins().load(
+                    types::I32,
+                    MemFlagsData::trusted(),
+                    native_context,
+                    status_offset,
+                );
+                let activation_requested = builder.ins().icmp_imm_s(
+                    IntCC::Equal,
+                    status,
+                    i64::from(NATIVE_ACTIVATION_STATUS),
+                );
+                let activation_block = builder.create_block();
+                builder.ins().brif(
+                    activation_requested,
+                    activation_block,
+                    &[],
+                    error_block,
+                    &[],
+                );
+                builder.switch_to_block(activation_block);
+                for local in &continuation.live_slots {
+                    let slot = local.slot;
+                    if rematerialized_parameters.contains(&slot) {
+                        continue;
+                    }
+                    if let Some(record_spill) = continuation_layout.inline_locals.get(&slot) {
+                        let root = inline_record_selection
+                            .locals
+                            .get(&slot)
+                            .copied()
+                            .ok_or_else(|| {
+                                fail(Some(instruction.source), "inline local has no SSA owner")
+                            })?;
+                        let stack_slot = inline_scalar_record_slots
+                            .get(&root)
+                            .copied()
+                            .ok_or_else(|| {
+                                fail(Some(instruction.source), "inline local has no stack slot")
+                            })?;
+                        let record = frame_layouts.record(local.ty).ok_or_else(|| {
+                            fail(
+                                Some(instruction.source),
+                                "inline local has no checked layout",
+                            )
+                        })?;
+                        spill_native_inline_record(
+                            program,
+                            &frame_layouts,
+                            function,
+                            record,
+                            record_spill,
+                            stack_slot,
+                            native_context,
+                            pointer_type,
+                            &mut builder,
+                        )?;
+                        continue;
+                    }
+                    let spill = continuation_layout.locals.get(&slot).ok_or_else(|| {
+                        fail(Some(instruction.source), "live local has no spill slot")
+                    })?;
+                    let variable = local_variables.get(slot.0).copied().ok_or_else(|| {
+                        fail(
+                            Some(instruction.source),
+                            "live local slot is outside the function",
+                        )
+                    })?;
+                    let mut payload = builder.use_var(variable);
+                    if let Some(cell_spill) = continuation_layout.shared_cells.get(&slot) {
+                        let initialized = builder.use_var(shared_cell_initialized[&slot.0]);
+                        let cell = builder.use_var(shared_cell_handles[&slot.0]);
+                        let zero = builder.ins().iconst(types::I64, 0);
+                        let initialized_value = builder.ins().iconst(types::I8, 1);
+                        let uninitialized_value = builder.ins().iconst(types::I8, 0);
+                        let is_initialized =
+                            builder.ins().icmp_imm_s(IntCC::NotEqual, initialized, 0);
+                        let raw_value = builder.ins().select(is_initialized, zero, payload);
+                        let cell_payload = builder.ins().select(is_initialized, cell, zero);
+                        let slot_initialized = builder.ins().select(
+                            is_initialized,
+                            initialized_value,
+                            uninitialized_value,
+                        );
+                        payload = raw_value;
+                        native_frame_spill_store(
+                            native_context,
+                            pointer_type,
+                            cell_spill.index,
+                            cell_payload,
+                            slot_initialized,
+                            function,
+                            &mut builder,
+                        )?;
+                    }
+                    let initialized = builder.ins().iconst(types::I8, 1);
+                    native_frame_spill_store(
+                        native_context,
+                        pointer_type,
+                        spill.index,
+                        payload,
+                        initialized,
+                        function,
+                        &mut builder,
+                    )?;
+                }
+                for live in &continuation.live_values {
+                    if enum_constructor_values.contains_key(&live.id) {
+                        continue;
+                    }
+                    if let Some(record_spill) = continuation_layout.inline_records.get(&live.id) {
+                        let record = frame_layouts.record(live.ty).ok_or_else(|| {
+                            fail(
+                                Some(instruction.source),
+                                "inline value has no checked layout",
+                            )
+                        })?;
+                        let root = inline_record_selection
+                            .origins
+                            .get(&live.id)
+                            .copied()
+                            .ok_or_else(|| {
+                                fail(Some(instruction.source), "inline value has no stack owner")
+                            })?;
+                        let stack_slot = inline_scalar_record_slots
+                            .get(&root)
+                            .copied()
+                            .ok_or_else(|| {
+                                fail(Some(instruction.source), "inline value has no stack slot")
+                            })?;
+                        spill_native_inline_record(
+                            program,
+                            &frame_layouts,
+                            function,
+                            record,
+                            record_spill,
+                            stack_slot,
+                            native_context,
+                            pointer_type,
+                            &mut builder,
+                        )?;
+                        continue;
+                    }
+                    let spill = continuation_layout.values.get(&live.id).ok_or_else(|| {
+                        fail(Some(instruction.source), "live value has no spill slot")
+                    })?;
+                    let payload = use_value(&mut builder, &value_variables, live.id, function)
+                        .map_err(|message| fail(Some(instruction.source), &message))?;
+                    let initialized = builder.ins().iconst(types::I8, 1);
+                    native_frame_spill_store(
+                        native_context,
+                        pointer_type,
+                        spill.index,
+                        payload,
+                        initialized,
+                        function,
+                        &mut builder,
+                    )?;
+                }
+                let frame_offset = i32::try_from(std::mem::offset_of!(NativeRuntimeContext, frame))
+                    .map_err(|_| {
+                        fail(
+                            Some(instruction.source),
+                            "native context frame offset exceeds Cranelift range",
+                        )
+                    })?;
+                let frame_pointer = builder.ins().load(
+                    pointer_type,
+                    MemFlagsData::trusted(),
+                    native_context,
+                    frame_offset,
+                );
+                let state_offset = i32::try_from(std::mem::offset_of!(VjNativeFrame, resume_state))
+                    .map_err(|_| {
+                        fail(
+                            Some(instruction.source),
+                            "native frame state offset exceeds Cranelift range",
+                        )
+                    })?;
+                let state_value = builder.ins().iconst(types::I32, i64::from(state));
+                builder.ins().store(
+                    MemFlagsData::trusted(),
+                    state_value,
+                    frame_pointer,
+                    state_offset,
+                );
+                if let Some(root_layout) = &native_roots {
+                    unlink_native_safepoint_roots(
+                        function,
+                        native_context,
+                        root_layout,
+                        &mut builder,
+                    )?;
+                }
+                let zero = builder.ins().iconst(types::I64, 0);
+                builder.ins().return_(&[zero]);
+                let resume_block = call_resume_blocks
+                    .get(&(cfg_block.id, instruction_index))
+                    .copied()
+                    .ok_or_else(|| {
+                        fail(
+                            Some(instruction.source),
+                            "native async call has no generated resume block",
+                        )
+                    })?;
+                builder.switch_to_block(resume_block);
             }
         }
 
@@ -12190,12 +16654,16 @@ fn lower_function(
                     let roots_published = store_native_safepoint_roots(
                         program,
                         function,
+                        frame_layouts,
+                        pointer_type,
                         root_source,
                         root_point,
                         function_target_values,
                         &host_function_values,
                         &value_variables,
                         &enum_constructor_values,
+                        inline_scalar_records,
+                        &inline_record_selection.locals,
                         &local_variables,
                         &shared_cell_slots,
                         &shared_cell_handles,
@@ -12329,12 +16797,16 @@ fn lower_function(
                 let roots_published = store_native_safepoint_roots(
                     program,
                     function,
+                    frame_layouts,
+                    pointer_type,
                     root_source,
                     root_point,
                     function_target_values,
                     &host_function_values,
                     &value_variables,
                     &enum_constructor_values,
+                    inline_scalar_records,
+                    &inline_record_selection.locals,
                     &local_variables,
                     &shared_cell_slots,
                     &shared_cell_handles,
@@ -12383,12 +16855,16 @@ fn lower_function(
                 let roots_published = store_native_safepoint_roots(
                     program,
                     function,
+                    frame_layouts,
+                    pointer_type,
                     root_source,
                     root_point,
                     function_target_values,
                     &host_function_values,
                     &value_variables,
                     &enum_constructor_values,
+                    inline_scalar_records,
+                    &inline_record_selection.locals,
                     &local_variables,
                     &shared_cell_slots,
                     &shared_cell_handles,
@@ -12475,6 +16951,41 @@ fn lower_function(
                     .find(|suspension| suspension.block == cfg_block.id)
                     .ok_or_else(|| fail(None, "native suspension is missing liveness facts"))?;
                 for slot in &suspension.live_slots {
+                    if rematerialized_parameters.contains(slot) {
+                        continue;
+                    }
+                    if let Some(record_spill) = continuation_layout.inline_locals.get(slot) {
+                        let root = inline_record_selection
+                            .locals
+                            .get(slot)
+                            .copied()
+                            .ok_or_else(|| fail(None, "inline record local has no SSA owner"))?;
+                        let stack_slot = inline_scalar_record_slots
+                            .get(&root)
+                            .copied()
+                            .ok_or_else(|| fail(None, "inline record local has no stack slot"))?;
+                        let local_type = function
+                            .locals
+                            .iter()
+                            .find(|local| local.slot == *slot)
+                            .map(|local| local.ty)
+                            .ok_or_else(|| fail(None, "inline record local has no checked type"))?;
+                        let record = frame_layouts.record(local_type).ok_or_else(|| {
+                            fail(None, "inline record local has no checked layout")
+                        })?;
+                        spill_native_inline_record(
+                            program,
+                            &frame_layouts,
+                            function,
+                            record,
+                            record_spill,
+                            stack_slot,
+                            native_context,
+                            pointer_type,
+                            &mut builder,
+                        )?;
+                        continue;
+                    }
                     let spill = continuation_layout
                         .locals
                         .get(slot)
@@ -12488,34 +16999,35 @@ fn lower_function(
                         let initialized = builder.use_var(shared_cell_initialized[&slot.0]);
                         let cell = builder.use_var(shared_cell_handles[&slot.0]);
                         let zero = builder.ins().iconst(types::I64, 0);
-                        let cell_tag = builder
-                            .ins()
-                            .iconst(types::I32, i64::from(VJ_VALUE_HEAP_HANDLE));
-                        let null_tag = builder.ins().iconst(types::I32, i64::from(VJ_VALUE_NULL));
+                        let initialized_value = builder.ins().iconst(types::I8, 1);
+                        let uninitialized_value = builder.ins().iconst(types::I8, 0);
                         let is_initialized =
                             builder.ins().icmp_imm_s(IntCC::NotEqual, initialized, 0);
                         let raw_value = builder.ins().select(is_initialized, zero, payload);
-                        let cell_tag_value =
-                            builder.ins().select(is_initialized, cell_tag, null_tag);
                         let cell_payload = builder.ins().select(is_initialized, cell, zero);
+                        let slot_initialized = builder.ins().select(
+                            is_initialized,
+                            initialized_value,
+                            uninitialized_value,
+                        );
                         payload = raw_value;
                         native_frame_spill_store(
                             native_context,
                             pointer_type,
                             cell_spill.index,
-                            cell_tag_value,
                             cell_payload,
+                            slot_initialized,
                             function,
                             &mut builder,
                         )?;
                     }
-                    let tag = builder.ins().iconst(types::I32, i64::from(spill.tag));
+                    let initialized = builder.ins().iconst(types::I8, 1);
                     native_frame_spill_store(
                         native_context,
                         pointer_type,
                         spill.index,
-                        tag,
                         payload,
+                        initialized,
                         function,
                         &mut builder,
                     )?;
@@ -12524,18 +17036,50 @@ fn lower_function(
                     if enum_constructor_values.contains_key(&value.id) {
                         continue;
                     }
+                    if let Some(record_spill) = continuation_layout.inline_records.get(&value.id) {
+                        let record = frame_layouts.record(value.ty).ok_or_else(|| {
+                            fail(None, "suspended inline record has no checked frame layout")
+                        })?;
+                        let root = inline_record_selection
+                            .origins
+                            .get(&value.id)
+                            .copied()
+                            .ok_or_else(|| fail(None, "inline record value has no stack owner"))?;
+                        let slot =
+                            inline_scalar_record_slots
+                                .get(&root)
+                                .copied()
+                                .ok_or_else(|| {
+                                    fail(
+                                        None,
+                                        "suspended inline record has no invocation stack slot",
+                                    )
+                                })?;
+                        spill_native_inline_record(
+                            program,
+                            &frame_layouts,
+                            function,
+                            record,
+                            record_spill,
+                            slot,
+                            native_context,
+                            pointer_type,
+                            &mut builder,
+                        )?;
+                        continue;
+                    }
                     let spill = continuation_layout.values.get(&value.id).ok_or_else(|| {
                         fail(None, "live CFG value has no native continuation slot")
                     })?;
                     let payload = use_value(&mut builder, &value_variables, value.id, function)
                         .map_err(|message| fail(None, &message))?;
-                    let tag = builder.ins().iconst(types::I32, i64::from(spill.tag));
+                    let initialized = builder.ins().iconst(types::I8, 1);
                     native_frame_spill_store(
                         native_context,
                         pointer_type,
                         spill.index,
-                        tag,
                         payload,
+                        initialized,
                         function,
                         &mut builder,
                     )?;
@@ -12570,26 +17114,91 @@ fn lower_function(
                 let zero = builder.ins().iconst(types::I64, 0);
                 builder.ins().return_(&[zero]);
             }
-            CfgTerminator::Return(Some(value)) => {
-                if native_value_tag_with_targets(program, function, value, function_target_values)
-                    .is_none()
+            CfgTerminator::Return(Some(returned)) => {
+                if native_value_tag_with_targets(
+                    program,
+                    function,
+                    returned,
+                    function_target_values,
+                )
+                .is_none()
                 {
                     return Err(fail(
                         None,
                         "native baseline return type has no supported native ABI value tag",
                     ));
                 }
-                let value = use_value(&mut builder, &value_variables, value.id, function)
+                let value = use_value(&mut builder, &value_variables, returned.id, function)
                     .map_err(|message| fail(None, &message))?;
-                if let Some(root_layout) = &native_roots {
-                    unlink_native_safepoint_roots(
-                        function,
-                        native_context,
-                        root_layout,
-                        &mut builder,
-                    )?;
+                if native_frame_return {
+                    if !inline_scalar_records.contains(&returned.id) {
+                        return Err(fail(None, "typed return is not an inline scalar record"));
+                    }
+                    let layout = frame_layouts.record(returned.ty).ok_or_else(|| {
+                        fail(None, "typed return has no checked scalar frame layout")
+                    })?;
+                    if layout.word_kinds.is_empty()
+                        || layout.word_kinds.iter().any(|kind| {
+                            !matches!(
+                                kind,
+                                crate::native_frame_layout::NativeFrameWordKind::Scalar
+                                    | crate::native_frame_layout::NativeFrameWordKind::Reference
+                            )
+                        })
+                        || !frame_layouts.is_inline_word_record(returned.ty)
+                    {
+                        return Err(fail(
+                            None,
+                            "typed return contains an unsupported checked frame word",
+                        ));
+                    }
+                    let source = if pointer_type == types::I64 {
+                        value
+                    } else {
+                        builder.ins().ireduce(pointer_type, value)
+                    };
+                    let destination = native_frame_return_buffer.ok_or_else(|| {
+                        fail(None, "typed return has no caller-owned frame buffer")
+                    })?;
+                    for word in 0..layout.word_kinds.len() {
+                        let offset = word
+                            .checked_mul(std::mem::size_of::<u64>())
+                            .and_then(|bytes| i32::try_from(bytes).ok())
+                            .ok_or_else(|| {
+                                fail(None, "typed return word offset exceeds Cranelift range")
+                            })?;
+                        let source_word = builder.ins().iadd_imm_s(source, i64::from(offset));
+                        let payload =
+                            builder
+                                .ins()
+                                .load(types::I64, MemFlagsData::trusted(), source_word, 0);
+                        let destination_word =
+                            builder.ins().iadd_imm_s(destination, i64::from(offset));
+                        builder
+                            .ins()
+                            .store(MemFlagsData::trusted(), payload, destination_word, 0);
+                    }
+                    let zero = builder.ins().iconst(types::I64, 0);
+                    if let Some(root_layout) = &native_roots {
+                        unlink_native_safepoint_roots(
+                            function,
+                            native_context,
+                            root_layout,
+                            &mut builder,
+                        )?;
+                    }
+                    builder.ins().return_(&[zero]);
+                } else {
+                    if let Some(root_layout) = &native_roots {
+                        unlink_native_safepoint_roots(
+                            function,
+                            native_context,
+                            root_layout,
+                            &mut builder,
+                        )?;
+                    }
+                    builder.ins().return_(&[value]);
                 }
-                builder.ins().return_(&[value]);
             }
             CfgTerminator::Return(None)
                 if function.result.is_none()
@@ -12725,6 +17334,38 @@ fn lower_function(
     }
 
     builder.switch_to_block(error_block);
+    // Every generated error edge must be observable as a failed activation.
+    // Several edges are reached for locally detected invalid control flow
+    // (for example an unrecognized resume state) and do not pass through a
+    // helper that has already set `NativeRuntimeContext::status`. Leaving the
+    // status at OK made the entry wrapper publish the zero return payload as
+    // a successful language value.
+    let status_offset = i32::try_from(std::mem::offset_of!(NativeRuntimeContext, status))
+        .map_err(|_| fail(None, "native context status offset exceeds Cranelift range"))?;
+    let status = builder.ins().load(
+        types::I32,
+        MemFlagsData::trusted(),
+        native_context,
+        status_offset,
+    );
+    let status_is_ok = builder.ins().icmp_imm_s(IntCC::Equal, status, 0);
+    let mark_failed = builder.create_block();
+    let preserve_status = builder.create_block();
+    builder
+        .ins()
+        .brif(status_is_ok, mark_failed, &[], preserve_status, &[]);
+    builder.switch_to_block(mark_failed);
+    let failed_status = builder
+        .ins()
+        .iconst(types::I32, i64::from(VjStatus::FAILED.0));
+    builder.ins().store(
+        MemFlagsData::trusted(),
+        failed_status,
+        native_context,
+        status_offset,
+    );
+    builder.ins().jump(preserve_status, &[]);
+    builder.switch_to_block(preserve_status);
     if let Some(root_layout) = &native_roots {
         unlink_native_safepoint_roots(function, native_context, root_layout, &mut builder)?;
     }
@@ -12736,15 +17377,113 @@ fn lower_function(
     Ok(())
 }
 
+fn append_native_inline_record_roots(
+    program: &TypedCfgProgram<'_>,
+    function: &TypedCfgFunction,
+    source: crate::syntax::Span,
+    layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
+    pointer_type: types::Type,
+    record_type: crate::types::TypeId,
+    record_pointer: cranelift_codegen::ir::Value,
+    roots: &mut Vec<(
+        cranelift_codegen::ir::Value,
+        cranelift_codegen::ir::Value,
+        cranelift_codegen::ir::Value,
+    )>,
+    builder: &mut FunctionBuilder<'_>,
+) -> Result<(), NativeCompileError> {
+    let fail =
+        |message: &str| NativeCompileError::new(function.module, Some(source), message.into());
+    let layout = layouts
+        .record(record_type)
+        .ok_or_else(|| fail("live inline record has no checked frame layout"))?;
+    if layout.word_types.len() != layout.word_kinds.len() {
+        return Err(fail("live inline record word metadata is inconsistent"));
+    }
+    let base = if pointer_type == types::I64 {
+        record_pointer
+    } else {
+        builder.ins().ireduce(pointer_type, record_pointer)
+    };
+    for (index, (kind, type_id)) in layout
+        .word_kinds
+        .iter()
+        .zip(layout.word_types.iter())
+        .enumerate()
+    {
+        let byte_offset = index
+            .checked_mul(std::mem::size_of::<u64>())
+            .and_then(|offset| i32::try_from(offset).ok())
+            .ok_or_else(|| fail("inline record word offset exceeds Cranelift range"))?;
+        let address = builder.ins().iadd_imm_s(base, i64::from(byte_offset));
+        match kind {
+            crate::native_frame_layout::NativeFrameWordKind::Scalar => {}
+            crate::native_frame_layout::NativeFrameWordKind::Reference => {
+                if native_value_tag(program, *type_id) != Some(VJ_VALUE_HEAP_HANDLE) {
+                    return Err(fail("inline reference field has no managed-handle ABI tag"));
+                }
+                let payload = builder
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), address, 0);
+                let tag = builder
+                    .ins()
+                    .iconst(types::I32, i64::from(VJ_VALUE_HEAP_HANDLE));
+                let auxiliary = builder.ins().iconst(types::I32, 0);
+                roots.push((tag, auxiliary, payload));
+            }
+            crate::native_frame_layout::NativeFrameWordKind::TaggedHeader
+                if is_native_optional_string(program, *type_id)
+                    && layout.word_kinds.get(index + 1)
+                        == Some(&crate::native_frame_layout::NativeFrameWordKind::TaggedPayload)
+                    && layout.word_types.get(index + 1) == Some(type_id) =>
+            {
+                let header = builder
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), address, 0);
+                let tag = builder.ins().ireduce(types::I32, header);
+                let auxiliary_word = builder.ins().ushr_imm_u(header, 32);
+                let auxiliary = builder.ins().ireduce(types::I32, auxiliary_word);
+                let payload_address = builder.ins().iadd_imm_s(
+                    address,
+                    i64::try_from(std::mem::size_of::<u64>())
+                        .map_err(|_| fail("tagged payload offset exceeds Cranelift range"))?,
+                );
+                let payload = builder.ins().load(
+                    types::I64,
+                    MemFlagsData::trusted(),
+                    payload_address,
+                    0,
+                );
+                roots.push((tag, auxiliary, payload));
+            }
+            crate::native_frame_layout::NativeFrameWordKind::TaggedPayload => {
+                if index == 0
+                    || layout.word_kinds.get(index - 1)
+                        != Some(&crate::native_frame_layout::NativeFrameWordKind::TaggedHeader)
+                    || layout.word_types.get(index - 1) != Some(type_id)
+                {
+                    return Err(fail("tagged inline record payload has no matching header"));
+                }
+            }
+            _ => return Err(fail("live inline record has an unsupported root-bearing field")),
+        }
+    }
+    Ok(())
+}
+
 fn store_native_safepoint_roots(
     program: &TypedCfgProgram<'_>,
     function: &TypedCfgFunction,
+    layouts: &crate::native_frame_layout::NativeFrameLayoutRegistry,
+    pointer_type: types::Type,
     source: crate::syntax::Span,
     point: &CfgSafepointLiveness,
     function_target_values: &HashMap<CfgValueId, Vec<DeclarationId>>,
     host_function_values: &HashMap<CfgValueId, ResolvedValue>,
     value_variables: &[Variable],
     enum_constructor_values: &HashMap<CfgValueId, (DeclarationId, usize)>,
+    inline_scalar_records: &HashSet<CfgValueId>,
+    inline_scalar_record_locals: &HashMap<LocalSlotId, CfgValueId>,
     local_variables: &[Variable],
     shared_cell_slots: &HashSet<usize>,
     shared_cell_handles: &HashMap<usize, Variable>,
@@ -12754,6 +17493,67 @@ fn store_native_safepoint_roots(
 ) -> Result<usize, NativeCompileError> {
     let fail =
         |message: &str| NativeCompileError::new(function.module, Some(source), message.into());
+    #[cfg(feature = "execution-diagnostics")]
+    if function.module.index() == 12 && (5_500..8_000).contains(&source.start) {
+        eprintln!(
+            "[VJ_NATIVE_WITH_POLICIES_ROOT_LAYOUT] function={:?} source={} block={} instruction={} live_slots={:?} live_values={:?}",
+            function.declaration,
+            source.start,
+            point.block.0,
+            point.instruction_index,
+            point
+                .live_slots
+                .iter()
+                .map(|local| (local.slot.0, local.binding, program.types().get(local.ty)))
+                .collect::<Vec<_>>(),
+            point
+                .live_values
+                .iter()
+                .map(|value| (value.id, program.types().get(value.ty)))
+                .collect::<Vec<_>>(),
+        );
+    }
+    #[cfg(feature = "execution-diagnostics")]
+    if source.start == 12_630
+        && function.module.index() == 12
+        && function
+            .declaration
+            .is_some_and(|declaration| declaration.item_index == 21)
+    {
+        eprintln!(
+            "[VJ_NATIVE_SAFETYPOINT_CFG_ROOT_LAYOUT] block={} instruction={} live_slots={:?} live_values={:?} inline_locals={:?} inline_values={:?}",
+            point.block.0,
+            point.instruction_index,
+            point
+                .live_slots
+                .iter()
+                .map(|local| (local.slot.0, local.binding, program.types().get(local.ty)))
+                .collect::<Vec<_>>(),
+            point
+                .live_values
+                .iter()
+                .map(|value| (value.id, program.types().get(value.ty)))
+                .collect::<Vec<_>>(),
+            point
+                .live_slots
+                .iter()
+                .map(|local| (
+                    local.slot.0,
+                    inline_scalar_record_locals.contains_key(&local.slot),
+                    layouts.reference_word_offsets(local.ty)
+                ))
+                .collect::<Vec<_>>(),
+            point
+                .live_values
+                .iter()
+                .map(|value| (
+                    value.id,
+                    inline_scalar_records.contains(&value.id),
+                    layouts.reference_word_offsets(value.ty)
+                ))
+                .collect::<Vec<_>>(),
+        );
+    }
     let extra_cell_roots = point
         .live_slots
         .iter()
@@ -12762,6 +17562,24 @@ fn store_native_safepoint_roots(
     let mut roots =
         Vec::with_capacity(point.live_slots.len() + extra_cell_roots + point.live_values.len());
     for local in &point.live_slots {
+        if inline_scalar_record_locals.contains_key(&local.slot) {
+            let variable = local_variables
+                .get(local.slot.0)
+                .copied()
+                .ok_or_else(|| fail("live inline record local is outside the native function"))?;
+            append_native_inline_record_roots(
+                program,
+                function,
+                source,
+                layouts,
+                pointer_type,
+                local.ty,
+                builder.use_var(variable),
+                &mut roots,
+                builder,
+            )?;
+            continue;
+        }
         let tag = if is_builtin(program, Some(local.ty), BuiltinType::Any) {
             let targets =
                 local_callable_targets(function, local.slot, Some(function_target_values));
@@ -12793,17 +17611,38 @@ fn store_native_safepoint_roots(
                 .iconst(types::I32, i64::from(VJ_VALUE_HEAP_HANDLE));
             roots.push((
                 builder.ins().select(initialized, null_tag, value_tag),
+                builder.ins().iconst(types::I32, 0),
                 payload,
             ));
             roots.push((
                 builder.ins().select(initialized, cell_tag, null_tag),
+                builder.ins().iconst(types::I32, 0),
                 builder.use_var(handle),
             ));
         } else {
-            roots.push((builder.ins().iconst(types::I32, i64::from(tag)), payload));
+            roots.push((
+                builder.ins().iconst(types::I32, i64::from(tag)),
+                builder.ins().iconst(types::I32, 0),
+                payload,
+            ));
         }
     }
     for value in &point.live_values {
+        if inline_scalar_records.contains(&value.id) {
+            append_native_inline_record_roots(
+                program,
+                function,
+                source,
+                layouts,
+                pointer_type,
+                value.ty,
+                use_value(builder, value_variables, value.id, function)
+                    .map_err(|message| fail(&message))?,
+                &mut roots,
+                builder,
+            )?;
+            continue;
+        }
         if enum_constructor_values.contains_key(&value.id) {
             continue;
         }
@@ -12827,7 +17666,11 @@ fn store_native_safepoint_roots(
         };
         let payload = use_value(builder, value_variables, value.id, function)
             .map_err(|message| fail(&message))?;
-        roots.push((builder.ins().iconst(types::I32, i64::from(tag)), payload));
+        roots.push((
+            builder.ins().iconst(types::I32, i64::from(tag)),
+            builder.ins().iconst(types::I32, 0),
+            payload,
+        ));
     }
     if roots.len() > root_layout.capacity {
         return Err(fail(
@@ -12836,7 +17679,7 @@ fn store_native_safepoint_roots(
     }
     let count_offset = i32::try_from(std::mem::offset_of!(NativeSafepointRoots, value_count))
         .map_err(|_| fail("native root count offset exceeds ABI range"))?;
-    for (index, (tag, payload)) in roots.iter().copied().enumerate() {
+    for (index, (tag, auxiliary, payload)) in roots.iter().copied().enumerate() {
         let base = index
             .checked_mul(std::mem::size_of::<VjValue>())
             .and_then(|offset| i32::try_from(offset).ok())
@@ -12844,11 +17687,10 @@ fn store_native_safepoint_roots(
         let record = builder
             .ins()
             .iadd_imm_s(root_layout.values_pointer, i64::from(base));
-        let zero = builder.ins().iconst(types::I32, 0);
         builder.ins().store(MemFlagsData::trusted(), tag, record, 0);
         builder
             .ins()
-            .store(MemFlagsData::trusted(), zero, record, 4);
+            .store(MemFlagsData::trusted(), auxiliary, record, 4);
         builder
             .ins()
             .store(MemFlagsData::trusted(), payload, record, 8);
@@ -12862,6 +17704,22 @@ fn store_native_safepoint_roots(
         root_layout.node_pointer,
         count_offset,
     );
+    #[cfg(feature = "execution-diagnostics")]
+    {
+        let source_marker = u32::try_from(source.start)
+            .ok()
+            .and_then(|start| start.checked_add(1))
+            .ok_or_else(|| fail("native safepoint source offset exceeds diagnostic ABI range"))?;
+        let source_marker = builder.ins().iconst(types::I32, i64::from(source_marker));
+        let source_offset = i32::try_from(std::mem::offset_of!(NativeSafepointRoots, reserved))
+            .map_err(|_| fail("native root source offset exceeds ABI range"))?;
+        builder.ins().store(
+            MemFlagsData::trusted(),
+            source_marker,
+            root_layout.node_pointer,
+            source_offset,
+        );
+    }
     Ok(roots.len())
 }
 
@@ -13650,7 +18508,7 @@ fn is_native_supported_struct_inner(
                 if result.ty == ty
                     && made_declaration == declaration
                     && fields.len() <= crate::native_values::MAX_NATIVE_STRUCT_FIELDS
-                    && fields.iter().all(|(_, value)| {
+                    && fields.iter().all(|(_, _, value)| {
                         native_struct_field_value_supported(program, function, value)
                     })
                 {
@@ -13788,7 +18646,7 @@ fn native_supported_array_element_struct_uncached(
                         result.ty == ty
                             && made_declaration == declaration
                             && fields.len() <= crate::native_values::MAX_NATIVE_STRUCT_FIELDS
-                            && fields.iter().all(|(_, value)| {
+                            && fields.iter().all(|(_, _, value)| {
                                 native_leaf_struct_field_value_supported(program, function, value)
                             })
                     })
@@ -13922,12 +18780,14 @@ fn native_closure_capture_value_tag(
 }
 
 #[cfg(feature = "solution-native-baseline")]
-fn native_value_tag_matches_type(
+pub(crate) fn native_value_tag_matches_type(
     program: &TypedCfgProgram<'_>,
     ty: crate::types::TypeId,
     tag: u32,
 ) -> bool {
-    if is_function_type(program, ty) {
+    if tag == VJ_VALUE_NULL && is_native_optional_heap_value(program, ty) {
+        true
+    } else if is_function_type(program, ty) {
         matches!(tag, VJ_VALUE_FUNCTION_ID | VJ_VALUE_HEAP_HANDLE)
     } else {
         native_value_tag(program, ty) == Some(tag)
@@ -14011,6 +18871,63 @@ fn native_runtime_value_matches_field_type(
     state.native_value_matches_prevalidated_type(value, ty, program)
 }
 
+#[cfg(feature = "solution-native-baseline")]
+fn native_abi_value_matches_field_type(
+    state: &ExecutionState<'_>,
+    program: &TypedCfgProgram<'_>,
+    value: VjValue,
+    ty: crate::types::TypeId,
+) -> bool {
+    if is_function_type(program, ty) {
+        let arena = state.native_value_arena_id();
+        if let Some(closure) = value.as_native_closure_handle(arena) {
+            return state
+                .decode_native_heap_value(closure)
+                .is_ok_and(|decoded| {
+                    native_runtime_value_matches_function_type(program, state, &decoded, ty)
+                });
+        }
+        if let Some((module_index, item_index)) = value.as_function_id() {
+            return native_function_type_matches(
+                program,
+                ty,
+                DeclarationId {
+                    module: ModuleId::from_index(module_index),
+                    item_index: item_index as usize,
+                },
+            );
+        }
+        if value.tag == VJ_VALUE_HEAP_HANDLE {
+            return state.decode_native_heap_value(value).is_ok_and(|decoded| {
+                native_runtime_value_matches_function_type(program, state, &decoded, ty)
+            });
+        }
+        return false;
+    }
+
+    if let Some(integer) = value.as_integer() {
+        if is_builtin(program, Some(ty), BuiltinType::Int) {
+            return true;
+        }
+        return usize::try_from(integer)
+            .ok()
+            .is_some_and(|variant| native_unit_enum_variant_is_valid(program, ty, variant));
+    }
+    if value.as_boolean().is_some() {
+        return is_builtin(program, Some(ty), BuiltinType::Bool);
+    }
+    if value.as_float64().is_some() {
+        return is_builtin(program, Some(ty), BuiltinType::Float);
+    }
+    if value.tag == VJ_VALUE_NULL && value.auxiliary == 0 {
+        return native_struct_null_field_type_supported(program, ty);
+    }
+    if value.tag == VJ_VALUE_HEAP_HANDLE && native_struct_heap_field_type_supported(program, ty) {
+        return state.native_heap_value_matches_prevalidated_type(value, ty, program);
+    }
+    false
+}
+
 #[cfg(not(feature = "solution-native-baseline"))]
 fn native_struct_field_value_supported(
     _program: &TypedCfgProgram<'_>,
@@ -14054,6 +18971,20 @@ fn is_task_type(program: &TypedCfgProgram<'_>, ty: crate::types::TypeId) -> bool
     matches!(program.types().get(ty), Ok(TypeKind::Task(_)))
 }
 
+#[cfg(feature = "solution-native-baseline")]
+fn normalize_native_result_handle(state: &ExecutionState<'_>, mut value: VjValue) -> VjValue {
+    match value.tag {
+        VJ_VALUE_TASK_HANDLE if value.auxiliary == 0 => {
+            value.auxiliary = state.native_task_arena_id();
+        }
+        VJ_VALUE_HEAP_HANDLE if value.auxiliary == 0 && value.payload != 0 => {
+            value.auxiliary = state.native_value_arena_id();
+        }
+        _ => {}
+    }
+    value
+}
+
 fn native_result_tag(
     program: &TypedCfgProgram<'_>,
     result: Option<crate::types::TypeId>,
@@ -14068,7 +18999,7 @@ fn native_result_tag(
 }
 
 #[cfg(feature = "solution-native-baseline")]
-fn decode_native_result(
+pub(crate) fn decode_native_result(
     program: &TypedCfgProgram<'_>,
     state: &ExecutionState<'_>,
     mut value: VjValue,
@@ -14474,7 +19405,7 @@ struct NativeAggregateInputs {
     functions: Arc<HashMap<DeclarationId, NativeFunctionInputs>>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct NativeFunctionInputs {
     parameters: Vec<AggregateHandlerTargets>,
     captures: Vec<AggregateHandlerTargets>,
@@ -14643,7 +19574,7 @@ fn resolve_function_target_sets(
                         result.id,
                         fields
                             .iter()
-                            .map(|(name, value)| (name.clone(), value.id))
+                            .map(|(name, _, value)| (name.clone(), value.id))
                             .collect(),
                     );
                 }
@@ -14691,7 +19622,7 @@ fn resolve_function_target_sets(
                     function_array_replacements.push((result.id, receiver.id, value.id));
                     function_arrays.entry(result.id).or_default();
                 }
-                (Some(result), CfgInstructionKind::StructField { receiver, name }) => {
+                (Some(result), CfgInstructionKind::StructField { receiver, name, .. }) => {
                     nominal_struct_field_reads.push((result.id, receiver.id, name.clone()));
                     if is_native_function_array(program, result.ty) {
                         function_array_field_reads.push((result.id, receiver.id, name.clone()));
@@ -14708,7 +19639,10 @@ fn resolve_function_target_sets(
                     .or_default()
                     .push(value.id);
             }
-            if let CfgInstructionKind::StructSet { slot, name, value } = &instruction.kind {
+            if let CfgInstructionKind::StructSet {
+                slot, name, value, ..
+            } = &instruction.kind
+            {
                 struct_field_writes.push((*slot, name.clone(), value.id));
             }
             if let CfgInstructionKind::ArraySet { slot, value, .. } = &instruction.kind
@@ -15768,8 +20702,10 @@ fn collect_async_dependencies(
     program: &TypedCfgProgram<'_>,
     functions: &[&TypedCfgFunction],
     callable_facts: &ProgramFunctionTargets,
+    native_activation_declarations: &HashSet<DeclarationId>,
 ) -> Vec<DeclarationId> {
     let mut dependencies = std::collections::HashSet::new();
+    dependencies.extend(native_activation_declarations.iter().copied());
     for function in functions {
         let Some(declaration) = native_function_identity(function) else {
             continue;
@@ -15783,10 +20719,12 @@ fn collect_async_dependencies(
                     continue;
                 };
                 if let Some(targets) = declarations.get(&callee.id) {
-                    dependencies.extend(targets.iter().copied().filter(|declaration| {
-                        find_declaration(program, *declaration)
-                            .is_some_and(|target| target.asynchronous)
-                    }));
+                    dependencies.extend(
+                        targets
+                            .iter()
+                            .copied()
+                            .filter(|target| native_activation_declarations.contains(target)),
+                    );
                     continue;
                 }
                 let Some(ResolvedValue::Module(ModuleBinding::HostFunction(host_function))) =
@@ -15829,6 +20767,71 @@ fn collect_async_dependencies(
     let mut dependencies = dependencies.into_iter().collect::<Vec<_>>();
     dependencies.sort_by_key(|declaration| (declaration.module.index(), declaration.item_index));
     dependencies
+}
+
+#[cfg(feature = "solution-native-baseline")]
+fn collect_native_activation_declarations(
+    _program: &TypedCfgProgram<'_>,
+    functions: &[&TypedCfgFunction],
+    callable_facts: &ProgramFunctionTargets,
+) -> HashSet<DeclarationId> {
+    let mut declarations = functions
+        .iter()
+        .filter(|function| function.asynchronous)
+        .filter_map(|function| native_function_identity(function))
+        .collect::<HashSet<_>>();
+    for function in functions {
+        let Some(declaration) = native_function_identity(function) else {
+            continue;
+        };
+        let Some(targets_by_value) = callable_facts.get(&declaration) else {
+            continue;
+        };
+        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+            let CfgInstructionKind::Call { callee, .. } = &instruction.kind else {
+                continue;
+            };
+            if let Some(targets) = targets_by_value.get(&callee.id) {
+                declarations.extend(targets.iter().copied().filter(|target| {
+                    find_declaration(_program, *target)
+                        .is_some_and(|function| function.asynchronous)
+                }));
+            }
+        }
+    }
+    loop {
+        let mut changed = false;
+        for function in functions.iter().filter(|function| !function.asynchronous) {
+            let Some(declaration) = native_function_identity(function) else {
+                continue;
+            };
+            if declarations.contains(&declaration) {
+                continue;
+            }
+            let has_activation_call =
+                callable_facts
+                    .get(&declaration)
+                    .is_some_and(|targets_by_value| {
+                        function.blocks.iter().any(|block| {
+                            block.instructions.iter().any(|instruction| {
+                                let CfgInstructionKind::Call { callee, .. } = &instruction.kind
+                                else {
+                                    return false;
+                                };
+                                targets_by_value.get(&callee.id).is_some_and(|targets| {
+                                    targets.iter().any(|target| declarations.contains(target))
+                                })
+                            })
+                        })
+                    });
+            if has_activation_call {
+                changed |= declarations.insert(declaration);
+            }
+        }
+        if !changed {
+            return declarations;
+        }
+    }
 }
 
 fn find_declaration<'program>(
@@ -16080,13 +21083,14 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     use super::native_safepoint_values;
     use super::{
-        NativeActivation, NativeBaselineBackend, NativeCompiledFunction, NativeHostAdapter,
-        NativeRuntimeContext, NativeSafepointRoots, decode_native_result,
-        decode_native_task_result, find_entry,
+        NativeActivation, NativeBaselineBackend, NativeCallFrameAbi, NativeCompiledCode,
+        NativeCompiledFunction, NativeHostAdapter, NativeRuntimeContext, NativeSafepointRoots,
+        decode_native_result, decode_native_task_result, find_entry,
     };
     use crate::cfg_ir::{
-        CfgBasicBlock, CfgBlockId, CfgCallArgument, CfgInstruction, CfgInstructionKind, CfgLiteral,
-        CfgTerminator, CfgValue, CfgValueId, TypedCfgFunction, TypedCfgModule, TypedCfgProgram,
+        CfgBasicBlock, CfgBlockId, CfgCallArgument, CfgCapture, CfgInstruction, CfgInstructionKind,
+        CfgLiteral, CfgLocal, CfgPhiInput, CfgTerminator, CfgValue, CfgValueId, LocalSlotId,
+        TypedCfgFunction, TypedCfgModule, TypedCfgProgram,
     };
     use crate::execution::{
         ExecutionState, HostFunctions, RuntimeError, RuntimeErrorKind, RuntimeValue,
@@ -16097,14 +21101,592 @@ mod tests {
         ModuleId,
     };
     use crate::native_abi::{
-        VJ_VALUE_HEAP_HANDLE, VJ_VALUE_TASK_HANDLE, VjNativeFrame, VjStatus, VjValue,
+        VJ_VALUE_HEAP_HANDLE, VJ_VALUE_NULL, VJ_VALUE_TASK_HANDLE, VjNativeFrame, VjStatus, VjValue,
     };
-    use crate::semantic::{DeclarationId, ModuleBinding, ResolvedValue};
+    use crate::semantic::{DeclarationId, LocalBindingId, ModuleBinding, ResolvedValue};
+    use crate::typed_hir::CaptureMode;
     use crate::types::{
         BuiltinType, ExternalFunctionSignature, ExternalType, TypeKind, TypeStore, TypeVariableId,
     };
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::sync::Arc;
+
+    #[test]
+    fn optional_heap_fields_accept_the_native_null_sentinel() {
+        crate::isolated_test_process::run(
+            "native_baseline::tests::optional_heap_fields_accept_the_native_null_sentinel",
+            "native_baseline::tests::optional_heap_fields_accept_the_native_null_sentinel",
+            || {
+                let mut types = TypeStore::new().expect("type store starts");
+                let string_type = types
+                    .intern(TypeKind::Builtin(BuiltinType::String))
+                    .expect("string type interns");
+                let optional_string_type = types
+                    .intern(TypeKind::Optional(string_type))
+                    .expect("optional string type interns");
+                let required_string_type = types
+                    .intern(TypeKind::Builtin(BuiltinType::String))
+                    .expect("required string type interns");
+                let program = TypedCfgProgram::from_parts(
+                    &types,
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    HashMap::new(),
+                    HashMap::new(),
+                );
+
+                assert!(super::native_value_tag_matches_type(
+                    &program,
+                    optional_string_type,
+                    VJ_VALUE_NULL
+                ));
+                assert!(super::native_value_tag_matches_type(
+                    &program,
+                    optional_string_type,
+                    VJ_VALUE_HEAP_HANDLE
+                ));
+                assert!(!super::native_value_tag_matches_type(
+                    &program,
+                    required_string_type,
+                    VJ_VALUE_NULL
+                ));
+            },
+        );
+    }
+
+    #[test]
+    fn native_code_reuse_checks_direct_callee_frame_abi() {
+        crate::isolated_test_process::run(
+            "native_code_reuse_checks_direct_callee_frame_abi",
+            "native_baseline::tests::native_code_reuse_checks_direct_callee_frame_abi",
+            || {
+                let module = ModuleId::from_index(0);
+                let caller = DeclarationId {
+                    module,
+                    item_index: 0,
+                };
+                let callee = DeclarationId {
+                    module,
+                    item_index: 1,
+                };
+                let mut types = TypeStore::new().expect("type store starts");
+                let int_type = types
+                    .intern(TypeKind::Builtin(BuiltinType::Int))
+                    .expect("integer type interns");
+                let callee_value = CfgValue {
+                    id: CfgValueId(0),
+                    ty: int_type,
+                };
+                let caller_function = TypedCfgFunction {
+                    module,
+                    declaration: Some(caller),
+                    closure_code: None,
+                    asynchronous: false,
+                    parameters: Vec::new(),
+                    captures: Vec::new(),
+                    result: None,
+                    entry: CfgBlockId(0),
+                    locals: Vec::new(),
+                    local_count: 0,
+                    value_count: 1,
+                    blocks: vec![CfgBasicBlock {
+                        id: CfgBlockId(0),
+                        instructions: vec![CfgInstruction {
+                            source: crate::syntax::Span { start: 0, end: 0 },
+                            result: None,
+                            kind: CfgInstructionKind::Call {
+                                callee: callee_value,
+                                arguments: Vec::new(),
+                            },
+                        }],
+                        terminator: CfgTerminator::Return(None),
+                    }],
+                };
+                let callable_targets =
+                    HashMap::from([(caller, HashMap::from([(callee_value.id, vec![callee])]))]);
+                let callable_inputs =
+                    HashMap::from([(caller, super::NativeFunctionInputs::default())]);
+                let frame_parameters = HashMap::from([(callee, HashSet::from([0]))]);
+                let frame_returns = HashSet::new();
+                let cached = NativeCompiledCode {
+                    declaration: caller,
+                    callable_targets: callable_targets[&caller].clone(),
+                    inputs: super::NativeFunctionInputs::default(),
+                    frame_parameter_indices: HashSet::new(),
+                    frame_return: false,
+                    direct_callee_frame_abis: HashMap::from([(
+                        callee,
+                        NativeCallFrameAbi {
+                            parameter_indices: HashSet::from([0]),
+                            returns_in_frame: false,
+                        },
+                    )]),
+                    address: 1,
+                };
+                let cached_code = [cached];
+                assert!(
+                    super::reusable_native_code(
+                        &caller_function,
+                        caller,
+                        &callable_targets,
+                        &callable_inputs,
+                        &frame_parameters,
+                        &frame_returns,
+                        &cached_code,
+                    )
+                    .is_some()
+                );
+
+                let changed_parameters = HashMap::new();
+                assert!(
+                    super::reusable_native_code(
+                        &caller_function,
+                        caller,
+                        &callable_targets,
+                        &callable_inputs,
+                        &changed_parameters,
+                        &frame_returns,
+                        &cached_code,
+                    )
+                    .is_none()
+                );
+
+                let changed_return = HashSet::from([callee]);
+                assert!(
+                    super::reusable_native_code(
+                        &caller_function,
+                        caller,
+                        &callable_targets,
+                        &callable_inputs,
+                        &frame_parameters,
+                        &changed_return,
+                        &cached_code,
+                    )
+                    .is_none()
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn native_cancellation_resume_states_are_unique_per_suspend_site() {
+        crate::isolated_test_process::run(
+            "native_cancellation_resume_states",
+            "native_baseline::tests::native_cancellation_resume_states_are_unique_per_suspend_site",
+            || {
+                let module = ModuleId::from_index(0);
+                let block_count = 5;
+                let first =
+                    super::native_cancellation_resume_state(module, block_count, CfgBlockId(1))
+                        .unwrap_or_else(|_| panic!("first suspension state is representable"));
+                let second =
+                    super::native_cancellation_resume_state(module, block_count, CfgBlockId(3))
+                        .unwrap_or_else(|_| panic!("second suspension state is representable"));
+                assert!(first > block_count as u32);
+                assert!(second > block_count as u32);
+                assert_ne!(first, second);
+            },
+        );
+    }
+
+    #[test]
+    fn tagged_request_frame_parameter_is_sync_and_projection_only() {
+        crate::isolated_test_process::run(
+            "native_baseline::tests::tagged_request_frame_parameter_is_sync_and_projection_only",
+            "native_baseline::tests::tagged_request_frame_parameter_is_sync_and_projection_only",
+            || {
+                let mut types = TypeStore::new().expect("type store starts");
+                let string_type = types
+                    .intern(TypeKind::Builtin(BuiltinType::String))
+                    .expect("string type interns");
+                let optional_string_type = types
+                    .intern(TypeKind::Optional(string_type))
+                    .expect("optional string type interns");
+                let module = ModuleId::from_index(0);
+                let request_declaration = DeclarationId {
+                    module,
+                    item_index: 3,
+                };
+                let request_type = types
+                    .intern(TypeKind::Nominal {
+                        declaration: request_declaration,
+                        arguments: Vec::new(),
+                    })
+                    .expect("request type interns");
+                types
+                    .bind_external_nominal(
+                        crate::types::ExternalNominalType {
+                            module: "std.httpTypes".to_owned(),
+                            name: "Request".to_owned(),
+                        },
+                        request_type,
+                        crate::types::ExternalNominalLayout::Struct(vec![
+                            crate::types::ExternalStructFieldLayout {
+                                name: "multipartError".to_owned(),
+                                ty: optional_string_type,
+                            },
+                        ]),
+                    )
+                    .expect("request schema binds");
+                let handler_declaration = DeclarationId {
+                    module,
+                    item_index: 4,
+                };
+                let binding = LocalBindingId { module, ordinal: 0 };
+                let source = crate::syntax::Span { start: 0, end: 0 };
+                let request = CfgValue {
+                    id: CfgValueId(0),
+                    ty: request_type,
+                };
+                let multipart_error = CfgValue {
+                    id: CfgValueId(1),
+                    ty: optional_string_type,
+                };
+                let function = TypedCfgFunction {
+                    module,
+                    declaration: Some(handler_declaration),
+                    closure_code: None,
+                    asynchronous: false,
+                    parameters: vec![crate::typed_hir::TypedParameter {
+                        binding,
+                        ty: request_type,
+                        mutable: false,
+                        variadic: false,
+                    }],
+                    captures: Vec::new(),
+                    result: Some(optional_string_type),
+                    entry: CfgBlockId(0),
+                    locals: vec![CfgLocal {
+                        binding,
+                        slot: LocalSlotId(0),
+                        ty: request_type,
+                    }],
+                    local_count: 1,
+                    value_count: 2,
+                    blocks: vec![CfgBasicBlock {
+                        id: CfgBlockId(0),
+                        instructions: vec![
+                            CfgInstruction {
+                                source,
+                                result: Some(request),
+                                kind: CfgInstructionKind::LoadLocal(LocalSlotId(0)),
+                            },
+                            CfgInstruction {
+                                source,
+                                result: Some(multipart_error),
+                                kind: CfgInstructionKind::StructField {
+                                    receiver: request,
+                                    name: "multipartError".to_owned(),
+                                    field_index: 0,
+                                },
+                            },
+                        ],
+                        terminator: CfgTerminator::Return(Some(multipart_error)),
+                    }],
+                };
+                let program = TypedCfgProgram::from_parts(
+                    &types,
+                    vec![TypedCfgModule {
+                        module,
+                        constants: Vec::new(),
+                        globals: Vec::new(),
+                        initializer: None,
+                        functions: vec![function.clone()],
+                        closures: Vec::new(),
+                    }],
+                    Vec::new(),
+                    Vec::new(),
+                    HashMap::new(),
+                    HashMap::new(),
+                );
+                let layouts = crate::native_frame_layout::NativeFrameLayoutRegistry::from_program(
+                    &program,
+                )
+                .expect("request frame layout is checked");
+                assert!(layouts.is_flat_projection_frame_record(request_type));
+                assert!(!layouts.is_flat_inline_record(request_type));
+                let selected = super::inline_scalar_record_values(
+                    &program,
+                    &function,
+                    &layouts,
+                    &[],
+                );
+                assert_eq!(selected.values, HashSet::from([CfgValueId(0)]));
+                let frame_parameters = super::native_frame_parameter_indices(
+                    &program,
+                    &[&function],
+                    DeclarationId {
+                        module,
+                        item_index: 99,
+                    },
+                    &HashSet::new(),
+                    &layouts,
+                    &HashMap::new(),
+                );
+                assert_eq!(frame_parameters.get(&handler_declaration), Some(&HashSet::from([0])));
+
+                let mut asynchronous = function;
+                asynchronous.asynchronous = true;
+                assert!(super::native_tagged_projection_parameter_supported(
+                    &program,
+                    &asynchronous,
+                    request_type,
+                    &layouts,
+                    &HashMap::new(),
+                ) == false);
+            },
+        );
+    }
+
+    #[test]
+    fn inline_scalar_record_selection_rejects_escape_and_phi() {
+        crate::isolated_test_process::run(
+            "inline_scalar_record_selection",
+            "native_baseline::tests::inline_scalar_record_selection_rejects_escape_and_phi",
+            || {
+                let mut types = TypeStore::new().unwrap();
+                let int_type = types.intern(TypeKind::Builtin(BuiltinType::Int)).unwrap();
+                let module = ModuleId::from_index(0);
+                let declaration = DeclarationId {
+                    module,
+                    item_index: 0,
+                };
+                let pair_type = types
+                    .intern(TypeKind::Nominal {
+                        declaration,
+                        arguments: Vec::new(),
+                    })
+                    .unwrap();
+                let value = |index, ty| CfgValue {
+                    id: CfgValueId(index),
+                    ty,
+                };
+                let source = crate::syntax::Span { start: 0, end: 0 };
+                let function = TypedCfgFunction {
+                    module,
+                    declaration: Some(declaration),
+                    closure_code: None,
+                    asynchronous: false,
+                    parameters: Vec::new(),
+                    captures: Vec::new(),
+                    result: Some(int_type),
+                    entry: CfgBlockId(0),
+                    locals: Vec::new(),
+                    local_count: 0,
+                    value_count: 7,
+                    blocks: vec![CfgBasicBlock {
+                        id: CfgBlockId(0),
+                        instructions: vec![
+                            CfgInstruction {
+                                source,
+                                result: Some(value(0, int_type)),
+                                kind: CfgInstructionKind::Literal(CfgLiteral::Integer(
+                                    "19".to_owned(),
+                                )),
+                            },
+                            CfgInstruction {
+                                source,
+                                result: Some(value(1, int_type)),
+                                kind: CfgInstructionKind::Literal(CfgLiteral::Integer(
+                                    "23".to_owned(),
+                                )),
+                            },
+                            CfgInstruction {
+                                source,
+                                result: Some(value(2, pair_type)),
+                                kind: CfgInstructionKind::MakeStruct {
+                                    declaration,
+                                    fields: vec![
+                                        ("left".to_owned(), 0, value(0, int_type)),
+                                        ("right".to_owned(), 1, value(1, int_type)),
+                                    ],
+                                },
+                            },
+                            CfgInstruction {
+                                source,
+                                result: Some(value(3, int_type)),
+                                kind: CfgInstructionKind::StructField {
+                                    receiver: value(2, pair_type),
+                                    name: "left".to_owned(),
+                                    field_index: 0,
+                                },
+                            },
+                            CfgInstruction {
+                                source,
+                                result: Some(value(4, int_type)),
+                                kind: CfgInstructionKind::StructField {
+                                    receiver: value(2, pair_type),
+                                    name: "right".to_owned(),
+                                    field_index: 1,
+                                },
+                            },
+                            CfgInstruction {
+                                source,
+                                result: Some(value(5, int_type)),
+                                kind: CfgInstructionKind::Binary {
+                                    operator: "+".to_owned(),
+                                    left: value(3, int_type),
+                                    right: value(4, int_type),
+                                },
+                            },
+                        ],
+                        terminator: CfgTerminator::Return(Some(value(5, int_type))),
+                    }],
+                };
+                let program = TypedCfgProgram::from_parts(
+                    &types,
+                    vec![TypedCfgModule {
+                        module,
+                        constants: Vec::new(),
+                        globals: Vec::new(),
+                        initializer: None,
+                        functions: vec![function.clone()],
+                        closures: Vec::new(),
+                    }],
+                    Vec::new(),
+                    Vec::new(),
+                    HashMap::new(),
+                    HashMap::new(),
+                );
+                let layouts =
+                    crate::native_frame_layout::NativeFrameLayoutRegistry::from_program(&program)
+                        .unwrap();
+                let selected =
+                    super::inline_scalar_record_values(&program, &function, &layouts, &[]);
+                assert_eq!(selected.values, HashSet::from([CfgValueId(2)]));
+                assert!(selected.locals.is_empty());
+
+                let mut escaping = function.clone();
+                escaping.blocks[0].instructions.push(CfgInstruction {
+                    source,
+                    result: None,
+                    kind: CfgInstructionKind::StoreLocal {
+                        slot: LocalSlotId(0),
+                        value: value(2, pair_type),
+                    },
+                });
+                let selected =
+                    super::inline_scalar_record_values(&program, &escaping, &layouts, &[]);
+                assert!(selected.values.is_empty());
+                assert!(selected.locals.is_empty());
+
+                let mut phi_escape = function.clone();
+                phi_escape.blocks[0].instructions.push(CfgInstruction {
+                    source,
+                    result: Some(value(6, pair_type)),
+                    kind: CfgInstructionKind::Phi(vec![CfgPhiInput {
+                        predecessor: CfgBlockId(0),
+                        value: value(2, pair_type),
+                    }]),
+                });
+                phi_escape.result = Some(pair_type);
+                phi_escape.blocks[0].terminator = CfgTerminator::Return(Some(value(6, pair_type)));
+                let selected =
+                    super::inline_scalar_record_values(&program, &phi_escape, &layouts, &[]);
+                assert!(selected.values.is_empty());
+
+                let mut local_record = function.clone();
+                local_record.locals = vec![
+                    CfgLocal {
+                        binding: LocalBindingId { module, ordinal: 0 },
+                        slot: LocalSlotId(1),
+                        ty: int_type,
+                    },
+                    CfgLocal {
+                        binding: LocalBindingId { module, ordinal: 1 },
+                        slot: LocalSlotId(0),
+                        ty: pair_type,
+                    },
+                ];
+                local_record.local_count = 2;
+                local_record.value_count = 8;
+                local_record.blocks[0].instructions.extend([
+                    CfgInstruction {
+                        source,
+                        result: None,
+                        kind: CfgInstructionKind::StoreLocal {
+                            slot: LocalSlotId(0),
+                            value: value(2, pair_type),
+                        },
+                    },
+                    CfgInstruction {
+                        source,
+                        result: Some(value(6, pair_type)),
+                        kind: CfgInstructionKind::LoadLocal(LocalSlotId(0)),
+                    },
+                    CfgInstruction {
+                        source,
+                        result: Some(value(7, int_type)),
+                        kind: CfgInstructionKind::StructField {
+                            receiver: value(6, pair_type),
+                            name: "left".to_owned(),
+                            field_index: 0,
+                        },
+                    },
+                ]);
+                local_record.blocks[0].terminator = CfgTerminator::Return(Some(value(7, int_type)));
+                let selected =
+                    super::inline_scalar_record_values(&program, &local_record, &layouts, &[]);
+                assert_eq!(
+                    selected.locals,
+                    HashMap::from([(LocalSlotId(0), CfgValueId(2))])
+                );
+                assert!(selected.values.contains(&CfgValueId(6)));
+                assert_eq!(selected.origins.get(&CfgValueId(6)), Some(&CfgValueId(2)));
+
+                let mut uninitialized_path = local_record.clone();
+                uninitialized_path.blocks[0].instructions.splice(
+                    0..0,
+                    [
+                        CfgInstruction {
+                            source,
+                            result: Some(value(8, pair_type)),
+                            kind: CfgInstructionKind::LoadLocal(LocalSlotId(0)),
+                        },
+                        CfgInstruction {
+                            source,
+                            result: Some(value(9, int_type)),
+                            kind: CfgInstructionKind::StructField {
+                                receiver: value(8, pair_type),
+                                name: "left".to_owned(),
+                                field_index: 0,
+                            },
+                        },
+                    ],
+                );
+                uninitialized_path.value_count = 10;
+                let selected = super::inline_scalar_record_values(
+                    &program,
+                    &uninitialized_path,
+                    &layouts,
+                    &[],
+                );
+                assert!(selected.locals.is_empty());
+
+                let mut captured_local = local_record;
+                captured_local.blocks[0].instructions.push(CfgInstruction {
+                    source,
+                    result: Some(value(8, int_type)),
+                    kind: CfgInstructionKind::MakeClosure {
+                        code: crate::typed_hir::ClosureCodeId {
+                            module,
+                            span: source,
+                        },
+                        captures: vec![CfgCapture {
+                            slot: LocalSlotId(0),
+                            mode: CaptureMode::Value,
+                            ty: pair_type,
+                        }],
+                    },
+                });
+                captured_local.value_count = 9;
+                let selected =
+                    super::inline_scalar_record_values(&program, &captured_local, &layouts, &[]);
+                assert!(selected.locals.is_empty());
+            },
+        );
+    }
 
     #[test]
     fn native_type_closure_rejects_nested_unresolved_variables() {
@@ -16188,6 +21770,106 @@ mod tests {
     }
 
     #[test]
+    fn native_abi_struct_field_validation_preserves_tag_and_nominal_checks() {
+        crate::isolated_test_process::run(
+            "native_abi_struct_field_validation",
+            "native_baseline::tests::native_abi_struct_field_validation_preserves_tag_and_nominal_checks",
+            || {
+                let mut types = TypeStore::new().unwrap();
+                let int_type = types.intern(TypeKind::Builtin(BuiltinType::Int)).unwrap();
+                let bool_type = types.intern(TypeKind::Builtin(BuiltinType::Bool)).unwrap();
+                let expected = DeclarationId {
+                    module: ModuleId::from_index(0),
+                    item_index: 0,
+                };
+                let other = DeclarationId {
+                    module: ModuleId::from_index(0),
+                    item_index: 1,
+                };
+                let expected_type = types
+                    .intern(TypeKind::Nominal {
+                        declaration: expected,
+                        arguments: Vec::new(),
+                    })
+                    .unwrap();
+                let other_type = types
+                    .intern(TypeKind::Nominal {
+                        declaration: other,
+                        arguments: Vec::new(),
+                    })
+                    .unwrap();
+                let unit_enum = DeclarationId {
+                    module: ModuleId::from_index(0),
+                    item_index: 2,
+                };
+                let unit_enum_type = types
+                    .intern(TypeKind::Nominal {
+                        declaration: unit_enum,
+                        arguments: Vec::new(),
+                    })
+                    .unwrap();
+                let program = TypedCfgProgram::from_parts(
+                    &types,
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    HashMap::new(),
+                    HashMap::from([((unit_enum, 0), 0), ((unit_enum, 1), 0)]),
+                );
+                let mut state = ExecutionState::new(&program).unwrap();
+                let nominal = state
+                    .create_native_struct_from_abi(expected_type, Vec::new())
+                    .unwrap();
+
+                assert!(super::native_abi_value_matches_field_type(
+                    &state,
+                    &program,
+                    VjValue::integer(7),
+                    int_type,
+                ));
+                assert!(super::native_abi_value_matches_field_type(
+                    &state,
+                    &program,
+                    VjValue::boolean(true),
+                    bool_type,
+                ));
+                assert!(!super::native_abi_value_matches_field_type(
+                    &state,
+                    &program,
+                    VjValue {
+                        tag: crate::native_abi::VJ_VALUE_BOOL,
+                        auxiliary: 0,
+                        payload: 2,
+                    },
+                    bool_type,
+                ));
+                assert!(super::native_abi_value_matches_field_type(
+                    &state,
+                    &program,
+                    VjValue::integer(1),
+                    unit_enum_type,
+                ));
+                assert!(!super::native_abi_value_matches_field_type(
+                    &state,
+                    &program,
+                    VjValue::integer(2),
+                    unit_enum_type,
+                ));
+                assert!(state.native_heap_value_matches_prevalidated_type(
+                    nominal,
+                    expected_type,
+                    &program,
+                ));
+                assert!(!state.native_heap_value_matches_prevalidated_type(
+                    nominal,
+                    other_type,
+                    &program,
+                ));
+            },
+        );
+    }
+
+    #[test]
     fn native_task_result_rejects_wrong_inner_type() {
         crate::isolated_test_process::run(
             "native_task_result_type",
@@ -16228,6 +21910,14 @@ mod tests {
                     HashMap::new(),
                 );
                 let mut state = ExecutionState::new(&program).unwrap();
+                let mut native_type_tags = vec![None; program.types().len()];
+                native_type_tags[task_int.index() as usize] = Some(VJ_VALUE_TASK_HANDLE);
+                native_type_tags[task_string.index() as usize] = Some(VJ_VALUE_TASK_HANDLE);
+                state.set_native_type_facts(
+                    program.types().arena_id(),
+                    native_type_tags,
+                    vec![None; program.types().len()],
+                );
                 let mut host = TaskCreatingHost::default();
                 let mut adapter = NativeHostAdapter {
                     program: &program,
@@ -16305,6 +21995,11 @@ mod tests {
             payload: (8_u64 << 32) | 23,
         };
         let scalar_root = VjValue::integer(99);
+        let unpublished_root = VjValue {
+            tag: VJ_VALUE_HEAP_HANDLE,
+            auxiliary: 9,
+            payload: (9_u64 << 32) | 24,
+        };
         let generated_values = [generated_register_root, scalar_root, nullable_sentinel];
         let parent_values = [parent_root];
         let parent_frame = NativeSafepointRoots {
@@ -16319,18 +22014,22 @@ mod tests {
             reserved: 0,
             values: generated_values.as_ptr(),
         };
-        let mut slots = [frame_root];
+        let mut slots = [frame_root.payload, unpublished_root.payload];
+        let slot_tags = [frame_root.tag, unpublished_root.tag];
+        let mut slot_initialized = [1, 0];
         let frame_arguments = [VjValue::integer(4)];
         let frame = VjNativeFrame {
             resume_state: 0,
             slot_count: slots.len() as u32,
             values: slots.as_mut_ptr(),
+            slot_tags: slot_tags.as_ptr(),
             argument_count: frame_arguments.len() as u32,
             reserved: 0,
             arguments: frame_arguments.as_ptr(),
             awaited_task: VjValue::null(),
             resume_value: VjValue::null(),
             result: VjValue::null(),
+            initialized: slot_initialized.as_mut_ptr(),
         };
         let call_arguments = [root];
 
@@ -16347,6 +22046,7 @@ mod tests {
 
         assert!(roots.contains(&root));
         assert!(roots.contains(&frame_root));
+        assert!(!roots.contains(&unpublished_root));
         assert!(roots.contains(&generated_root));
         assert!(roots.contains(&parent_root));
         assert!(!roots.contains(&VjValue::integer(4)));
@@ -16429,15 +22129,26 @@ mod tests {
             payload: (3_u64 << 32) | 5,
         };
         let closure_reference = VjValue::native_closure_reference(closure_handle).unwrap();
-        activation
-            .slots
-            .extend([handle, nullable_sentinel, closure_reference]);
+        for (index, value) in [handle, nullable_sentinel, closure_reference]
+            .into_iter()
+            .enumerate()
+        {
+            activation.set_test_continuation_slot(index, value);
+        }
         assert!(activation.is_root_safe());
         assert_eq!(
             activation.runtime_value_handles(7).collect::<Vec<_>>(),
-            [handle, closure_handle]
+            [
+                VjValue {
+                    auxiliary: 0,
+                    ..handle
+                },
+                closure_handle,
+            ]
         );
         activation.slots.clear();
+        activation.slot_tags = Arc::from([]);
+        activation.slot_initialized.clear();
         activation.awaited_task = VjValue {
             tag: VJ_VALUE_TASK_HANDLE,
             auxiliary: 1,
@@ -16446,16 +22157,19 @@ mod tests {
         assert!(activation.is_root_safe());
         assert_eq!(activation.runtime_task_handles().collect::<Vec<_>>(), []);
         activation.awaited_task = VjValue::null();
-        activation.slots.push(VjValue {
-            tag: VJ_VALUE_TASK_HANDLE,
-            auxiliary: 1,
-            payload: 2,
-        });
+        activation.set_test_continuation_slot(
+            0,
+            VjValue {
+                tag: VJ_VALUE_TASK_HANDLE,
+                auxiliary: 1,
+                payload: 2,
+            },
+        );
         assert_eq!(
             activation.runtime_task_handles().collect::<Vec<_>>(),
             [VjValue {
                 tag: VJ_VALUE_TASK_HANDLE,
-                auxiliary: 1,
+                auxiliary: 0,
                 payload: 2,
             }]
         );
@@ -16507,12 +22221,17 @@ mod tests {
             0 if frame.slot_count == 1
                 && frame.argument_count == 1
                 && !frame.values.is_null()
+                && !frame.slot_tags.is_null()
+                && !frame.initialized.is_null()
                 && !frame.arguments.is_null() =>
             {
                 // SAFETY: pointer/count validation above confirms each record
                 // is present in the invocation-owned backing storage.
                 let argument = unsafe { *frame.arguments };
-                unsafe { *frame.values = argument };
+                unsafe {
+                    *frame.values = argument.payload;
+                    *frame.initialized = 1;
+                }
                 frame.awaited_task = VjValue {
                     tag: VJ_VALUE_TASK_HANDLE,
                     auxiliary: 1,
@@ -16524,12 +22243,20 @@ mod tests {
             7 if frame.slot_count == 1
                 && frame.argument_count == 0
                 && !frame.values.is_null()
+                && !frame.slot_tags.is_null()
+                && !frame.initialized.is_null()
                 && frame.arguments.is_null()
                 && frame.awaited_task == VjValue::null()
                 && frame.resume_value == VjValue::integer(17) =>
             {
                 // SAFETY: the owned activation still supplies one slot.
-                let spilled = unsafe { *frame.values };
+                let spilled = unsafe {
+                    VjValue {
+                        tag: *frame.slot_tags,
+                        auxiliary: 0,
+                        payload: *frame.values,
+                    }
+                };
                 if spilled != frame.resume_value {
                     return VjStatus::FAILED;
                 }
@@ -16552,8 +22279,8 @@ mod tests {
     #[allow(dead_code)]
     fn __isolated_body_native_activation_keeps_continuation_slots_separate_from_call_arguments() {
         let mut activation = NativeActivation {
-            slots: vec![VjValue::default()],
-            ..NativeActivation::default()
+            slot_tags: Arc::from([crate::native_abi::VJ_VALUE_INT]),
+            ..NativeActivation::with_slot_count(1)
         };
         let arguments = [VjValue::integer(17)];
         assert_eq!(
@@ -16561,7 +22288,9 @@ mod tests {
             Some(VjStatus::PENDING)
         );
         assert_eq!(activation.resume_state, 7);
-        assert_eq!(activation.slots, arguments);
+        assert_eq!(activation.slots, [arguments[0].payload]);
+        assert_eq!(activation.slot_tags.as_ref(), [arguments[0].tag]);
+        assert_eq!(activation.slot_initialized, [1]);
         assert_eq!(activation.awaited_task.tag, VJ_VALUE_TASK_HANDLE);
 
         activation.awaited_task = VjValue::null();
@@ -16572,6 +22301,86 @@ mod tests {
         );
         assert_eq!(activation.resume_state, 0);
         assert_eq!(activation.result, VjValue::integer(17));
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_activation_pool_reuses_cleared_frame_buffers() {
+        crate::isolate_test!(
+            native_activation_pool_reuses_cleared_frame_buffers,
+            __isolated_body_native_activation_pool_reuses_cleared_frame_buffers
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_activation_pool_reuses_cleared_frame_buffers() {
+        let mut pool = super::NativeActivationPool::default();
+        let cancellation_resume_states = Arc::new(HashMap::from([(0, 1)]));
+        let slot_tags: Arc<[u32]> = Arc::from([
+            crate::native_abi::VJ_VALUE_INT,
+            crate::native_abi::VJ_VALUE_HEAP_HANDLE,
+            VJ_VALUE_TASK_HANDLE,
+        ]);
+        let mut activation = pool.take(3, 2, cancellation_resume_states.clone(), slot_tags.clone());
+        activation.resume_state = 7;
+        activation.cancellation_unwinding = true;
+        activation.slots.copy_from_slice(&[11, 22, 33]);
+        activation.slot_initialized.copy_from_slice(&[1, 1, 1]);
+        activation.set_initial_arguments_from_native(&[
+            VjValue::integer(5),
+            VjValue {
+                tag: crate::native_abi::VJ_VALUE_HEAP_HANDLE,
+                auxiliary: 42,
+                payload: 9,
+            },
+        ]);
+        activation.awaited_task = VjValue {
+            tag: VJ_VALUE_TASK_HANDLE,
+            auxiliary: 43,
+            payload: 10,
+        };
+        activation.resume_value = VjValue::integer(12);
+        activation.resume_error = Some(RuntimeError::global(RuntimeErrorKind::Cancelled));
+        activation.result = VjValue::integer(13);
+        let slot_buffer = activation.slots.as_ptr();
+        let tag_buffer = activation.slot_tags.as_ptr();
+        let argument_buffer = activation.initial_arguments.as_ptr();
+
+        pool.recycle(activation);
+
+        let mut reused = pool.take(3, 1, Arc::new(HashMap::new()), slot_tags.clone());
+        assert_eq!(reused.slots.as_ptr(), slot_buffer);
+        assert_eq!(reused.slot_tags.as_ptr(), tag_buffer);
+        assert_eq!(reused.initial_arguments.as_ptr(), argument_buffer);
+        assert_eq!(reused.slots, [0, 0, 0]);
+        assert_eq!(reused.slot_tags.as_ref(), slot_tags.as_ref());
+        assert_eq!(reused.slot_initialized, [0, 0, 0]);
+        assert_eq!(reused.resume_state, 0);
+        assert!(!reused.cancellation_unwinding);
+        assert_eq!(reused.awaited_task, VjValue::null());
+        assert_eq!(reused.resume_value, VjValue::null());
+        assert_eq!(reused.resume_error, None);
+        assert_eq!(reused.result, VjValue::default());
+
+        reused.set_initial_arguments_from_native(&[VjValue {
+            tag: crate::native_abi::VJ_VALUE_HEAP_HANDLE,
+            auxiliary: 99,
+            payload: 17,
+        }]);
+        assert_eq!(
+            reused.initial_arguments,
+            [VjValue {
+                auxiliary: 0,
+                tag: crate::native_abi::VJ_VALUE_HEAP_HANDLE,
+                payload: 17,
+            }]
+        );
+        assert!(pool.free_by_slot_count.is_empty());
+        assert!(!Arc::ptr_eq(
+            &reused.cancellation_resume_states,
+            &cancellation_resume_states
+        ));
     }
 
     struct NoHost;
@@ -16664,6 +22473,13 @@ mod tests {
             HashMap::new(),
         );
         let mut state = ExecutionState::new(&program).unwrap();
+        let mut native_type_tags = vec![None; program.types().len()];
+        native_type_tags[task_int.index() as usize] = Some(VJ_VALUE_TASK_HANDLE);
+        state.set_native_type_facts(
+            program.types().arena_id(),
+            native_type_tags,
+            vec![None; program.types().len()],
+        );
         let mut host = TaskCreatingHost::default();
         let mut adapter = NativeHostAdapter {
             program: &program,
@@ -16847,6 +22663,13 @@ mod tests {
             HashMap::new(),
         );
         let mut state = ExecutionState::new(&program).unwrap();
+        let mut native_type_tags = vec![None; program.types().len()];
+        native_type_tags[task_int.index() as usize] = Some(VJ_VALUE_TASK_HANDLE);
+        state.set_native_type_facts(
+            program.types().arena_id(),
+            native_type_tags,
+            vec![None; program.types().len()],
+        );
         let function = find_entry(&program, entry).unwrap();
         let compiled = NativeCompiledFunction::compile(&program, function)
             .unwrap_or_else(|error| panic!("native await lowering failed: {}", error.message));
@@ -16867,6 +22690,10 @@ mod tests {
             safepoint_roots: std::ptr::null_mut(),
             pending_result_type: None,
             resume_error: None,
+            defer_async_child: 0,
+            defer_call_result: 0,
+            pending_async_child: None,
+            pending_call_result: 0,
         };
         let status = activation
             .invoke(
@@ -16879,7 +22706,15 @@ mod tests {
         assert!(runtime_context.safepoint_roots.is_null());
         assert_eq!(runtime_context.pending_result_type, Some(int));
         assert_eq!(adapter.error, None);
-        assert_eq!(activation.slots[0].as_integer(), Some(10));
+        assert_eq!(
+            VjValue {
+                tag: activation.slot_tags[0],
+                auxiliary: 0,
+                payload: activation.slots[0],
+            }
+            .as_integer(),
+            Some(10)
+        );
         drop(adapter);
         let task = host.task.expect("generated host call should create a task");
         let encoded = state.encode_native_task(task).unwrap();
@@ -16901,6 +22736,10 @@ mod tests {
             safepoint_roots: std::ptr::null_mut(),
             pending_result_type: None,
             resume_error: None,
+            defer_async_child: 0,
+            defer_call_result: 0,
+            pending_async_child: None,
+            pending_call_result: 0,
         };
         let resumed = activation
             .invoke(

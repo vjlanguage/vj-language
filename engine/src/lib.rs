@@ -44,6 +44,8 @@ pub(crate) mod native_abi;
 #[cfg(any(feature = "solution-native-baseline", feature = "solution-tiered-jit"))]
 pub(crate) mod native_baseline;
 #[cfg(feature = "solution-native-baseline")]
+mod native_frame_layout;
+#[cfg(feature = "solution-native-baseline")]
 pub(crate) mod native_values;
 pub mod resolver;
 pub mod semantic;

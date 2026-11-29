@@ -6,7 +6,7 @@
 //! HIR and must not consult source names or repeat type checking.
 
 use crate::checked_program::CheckedProgram;
-use crate::module_graph::{HostModule, ModuleId};
+use crate::module_graph::{HostModule, ModuleGraph, ModuleId};
 use crate::semantic::{
     DeclarationId, LocalBindingId, ModuleBinding, ModuleNameResolution, ResolvedValue,
 };
@@ -49,6 +49,32 @@ impl<'checked, 'session> TypedProgram<'checked, 'session> {
             .iter()
             .map(|module| (module.id, Arc::clone(&module.syntax.source)))
             .collect()
+    }
+
+    #[cfg(feature = "execution-diagnostics")]
+    pub(crate) fn diagnostic_function_names(&self) -> HashMap<DeclarationId, String> {
+        let mut names = HashMap::new();
+        for module in self.checked.graph().modules() {
+            for (item_index, item) in module.syntax.items.iter().enumerate() {
+                let ItemKind::Function(function) = &item.kind else {
+                    continue;
+                };
+                if let Some(name) = module
+                    .syntax
+                    .source
+                    .get(function.name.span.start..function.name.span.end)
+                {
+                    names.insert(
+                        DeclarationId {
+                            module: module.id,
+                            item_index,
+                        },
+                        name.to_owned(),
+                    );
+                }
+            }
+        }
+        names
     }
 
     pub(crate) fn host_modules(&self) -> Vec<HostModule> {
@@ -261,6 +287,7 @@ pub enum TypedPlaceProjection {
     },
     StructField {
         name: String,
+        field_index: usize,
         owner_type: TypeId,
         value_type: TypeId,
     },
@@ -281,7 +308,7 @@ pub enum TypedExprKind {
     Object(Vec<(String, TypedExpr)>),
     MakeStruct {
         declaration: DeclarationId,
-        fields: Vec<(String, TypedExpr)>,
+        fields: Vec<(String, usize, TypedExpr)>,
     },
     Unary {
         operator: String,
@@ -314,6 +341,7 @@ pub enum TypedExprKind {
     StructPostfixUpdate {
         binding: LocalBindingId,
         name: String,
+        field_index: usize,
         operator: String,
     },
     ProjectedAssign {
@@ -340,6 +368,7 @@ pub enum TypedExprKind {
         binding: LocalBindingId,
         operator: String,
         name: String,
+        field_index: usize,
         value: Box<TypedExpr>,
     },
     Call {
@@ -359,6 +388,7 @@ pub enum TypedExprKind {
     StructField {
         receiver: Box<TypedExpr>,
         name: String,
+        field_index: usize,
     },
     Await(Box<TypedExpr>),
     Conditional {
@@ -410,6 +440,7 @@ pub fn lower_checked_program<'checked, 'session>(
             .ok_or(TypedHirError::MissingModuleFacts)?;
         let mut lowerer = Lowerer {
             module: module.id,
+            graph: checked.graph(),
             source: &module.syntax.source,
             names,
             body,
@@ -522,6 +553,7 @@ pub fn lower_checked_program<'checked, 'session>(
 
 struct Lowerer<'a> {
     module: ModuleId,
+    graph: &'a ModuleGraph,
     source: &'a str,
     names: &'a ModuleNameResolution,
     body: &'a crate::body_analysis::ModuleBodyAnalysis,
@@ -530,6 +562,39 @@ struct Lowerer<'a> {
 }
 
 impl Lowerer<'_> {
+    fn struct_field_index(&self, owner_type: TypeId, name: &str) -> Result<usize, TypedHirError> {
+        let TypeKind::Nominal { declaration, .. } = self
+            .types
+            .get(owner_type)
+            .map_err(|_| TypedHirError::UnsupportedCheckedForm)?
+        else {
+            return Err(TypedHirError::UnsupportedCheckedForm);
+        };
+        let module = self
+            .graph
+            .module(declaration.module)
+            .ok_or(TypedHirError::UnsupportedCheckedForm)?;
+        let Some(ItemKind::Struct(definition)) = module
+            .syntax
+            .items
+            .get(declaration.item_index)
+            .map(|item| &item.kind)
+        else {
+            return Err(TypedHirError::UnsupportedCheckedForm);
+        };
+        definition
+            .fields
+            .iter()
+            .position(|field| {
+                module
+                    .syntax
+                    .source
+                    .get(field.name.span.start..field.name.span.end)
+                    == Some(name)
+            })
+            .ok_or(TypedHirError::UnsupportedCheckedForm)
+    }
+
     fn place_path(&mut self, expression: &Expr) -> Result<Option<TypedPlacePath>, TypedHirError> {
         fn collect<'a>(expression: &'a Expr, projections: &mut Vec<&'a Expr>) -> bool {
             match &expression.kind {
@@ -628,6 +693,7 @@ impl Lowerer<'_> {
                         .ok_or(TypedHirError::UnsupportedCheckedForm)?
                         .to_owned();
                     projections.push(TypedPlaceProjection::StructField {
+                        field_index: self.struct_field_index(owner_type, &field_name)?,
                         name: field_name,
                         owner_type,
                         value_type,
@@ -1055,7 +1121,14 @@ impl Lowerer<'_> {
                                 .get(name.span.start..name.span.end)
                                 .ok_or(TypedHirError::UnsupportedCheckedForm)?
                                 .to_owned();
-                            (binding, None, Some(member))
+                            let owner_type = self
+                                .body
+                                .expression_types
+                                .get(&receiver.span)
+                                .copied()
+                                .ok_or(TypedHirError::MissingExpressionType)?;
+                            let field_index = self.struct_field_index(owner_type, &member)?;
+                            (binding, None, Some((member, field_index)))
                         }
                         _ => return Err(TypedHirError::UnsupportedCheckedForm),
                     };
@@ -1084,11 +1157,12 @@ impl Lowerer<'_> {
                                     kind: one,
                                 }),
                             }
-                        } else if let Some(name) = member {
+                        } else if let Some((name, field_index)) = member {
                             TypedExprKind::StructSet {
                                 binding,
                                 operator: if operator == "++" { "+=" } else { "-=" }.to_owned(),
                                 name,
+                                field_index,
                                 value: Box::new(TypedExpr {
                                     span: operand.span,
                                     ty,
@@ -1113,10 +1187,11 @@ impl Lowerer<'_> {
                                 index: Box::new(index),
                                 operator: operator.clone(),
                             }
-                        } else if let Some(name) = member {
+                        } else if let Some((name, field_index)) = member {
                             TypedExprKind::StructPostfixUpdate {
                                 binding,
                                 name,
+                                field_index,
                                 operator: operator.clone(),
                             }
                         } else {
@@ -1199,6 +1274,13 @@ impl Lowerer<'_> {
                         .get(name.span.start..name.span.end)
                         .ok_or(TypedHirError::UnsupportedCheckedForm)?
                         .to_owned();
+                    let owner_type = self
+                        .body
+                        .expression_types
+                        .get(&receiver.span)
+                        .copied()
+                        .ok_or(TypedHirError::MissingExpressionType)?;
+                    let field_index = self.struct_field_index(owner_type, &field_name)?;
                     return Ok(TypedExpr {
                         span: expression.span,
                         ty,
@@ -1206,6 +1288,7 @@ impl Lowerer<'_> {
                             binding,
                             operator: operator.clone(),
                             name: field_name,
+                            field_index,
                             value: Box::new(self.expression(value)?),
                         },
                     });
@@ -1283,6 +1366,16 @@ impl Lowerer<'_> {
                             .get(name.span.start..name.span.end)
                             .ok_or(TypedHirError::UnsupportedCheckedForm)?
                             .to_owned(),
+                        field_index: self.struct_field_index(
+                            self.body
+                                .expression_types
+                                .get(&receiver.span)
+                                .copied()
+                                .ok_or(TypedHirError::MissingExpressionType)?,
+                            self.source
+                                .get(name.span.start..name.span.end)
+                                .ok_or(TypedHirError::UnsupportedCheckedForm)?,
+                        )?,
                     }
                 }
             }
@@ -1325,7 +1418,8 @@ impl Lowerer<'_> {
                                 .get(name.span.start..name.span.end)
                                 .ok_or(TypedHirError::UnsupportedCheckedForm)?
                                 .to_owned();
-                            Ok((name, value))
+                            let field_index = self.struct_field_index(ty, &name)?;
+                            Ok((name, field_index, value))
                         })
                         .collect::<Result<_, TypedHirError>>()?,
                 }

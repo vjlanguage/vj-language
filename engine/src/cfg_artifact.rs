@@ -12,14 +12,15 @@ use crate::module_graph::{HostModule, ModuleId};
 use crate::resolver::PackageResolver;
 use crate::semantic::{DeclarationId, PreludeSymbols};
 use crate::types::{
-    PortableExternalNominalBinding, PortableTypeError, PortableTypeKind, TypeId, TypeStore,
+    PortableExternalNominalBinding, PortableSourceNominalLayout, PortableTypeError,
+    PortableTypeKind, TypeId, TypeStore,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 8;
+pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 10;
 const MAX_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -31,6 +32,8 @@ pub struct PortableCfgArtifact {
     entry_declaration: DeclarationId,
     types: Vec<PortableTypeKind>,
     external_nominals: Vec<PortableExternalNominalBinding>,
+    #[serde(default)]
+    source_nominal_layouts: Vec<PortableSourceNominalLayout>,
     modules: Vec<TypedCfgModule>,
     initialization_order: Vec<ModuleId>,
     host_modules: Vec<HostModule>,
@@ -93,6 +96,10 @@ impl TypedCfgProgram<'_> {
             .types()
             .portable_external_nominals()
             .map_err(CfgArtifactError::InvalidTypeGraph)?;
+        let source_nominal_layouts = self
+            .types()
+            .portable_source_nominal_layouts()
+            .map_err(CfgArtifactError::InvalidTypeGraph)?;
         let mut source_buffers = self
             .source_buffers()
             .iter()
@@ -115,6 +122,7 @@ impl TypedCfgProgram<'_> {
             entry_declaration,
             types,
             external_nominals,
+            source_nominal_layouts,
             modules: self.modules.as_ref().clone(),
             initialization_order: self.initialization_order.as_ref().clone(),
             host_modules: self.host_modules.as_ref().clone(),
@@ -194,9 +202,10 @@ impl PortableCfgArtifact {
 
     pub fn restore(self) -> Result<RestoredCfgParts, CfgArtifactError> {
         self.validate_shape()?;
-        let (types, type_remap) = TypeStore::from_portable_types_with_external_nominals(
+        let (types, type_remap) = TypeStore::from_portable_types_with_nominal_layouts(
             &self.types,
             &self.external_nominals,
+            &self.source_nominal_layouts,
         )
         .map_err(CfgArtifactError::InvalidTypeGraph)?;
         let mut modules = self.modules;
@@ -282,6 +291,23 @@ impl PortableCfgArtifact {
                     self.modules.len(),
                     self.source_type_arena,
                 )?;
+            }
+        }
+        let mut source_layout_ids = std::collections::HashSet::new();
+        for layout in &self.source_nominal_layouts {
+            let Some(PortableTypeKind::Nominal { declaration, .. }) =
+                self.types.get(layout.type_index as usize)
+            else {
+                return Err(CfgArtifactError::InvalidStructure);
+            };
+            if !source_layout_ids.insert(layout.type_index)
+                || *declaration != layout.declaration
+                || layout
+                    .fields
+                    .iter()
+                    .any(|field| field.ty as usize >= self.types.len())
+            {
+                return Err(CfgArtifactError::InvalidStructure);
             }
         }
         if self
@@ -413,8 +439,13 @@ fn remap_instruction_types(
                 remap(value)?;
             }
         }
-        Kind::MakeObject(fields) | Kind::MakeStruct { fields, .. } => {
+        Kind::MakeObject(fields) => {
             for (_, value) in fields {
+                remap(value)?;
+            }
+        }
+        Kind::MakeStruct { fields, .. } => {
+            for (_, _, value) in fields {
                 remap(value)?;
             }
         }
@@ -617,9 +648,18 @@ fn validate_function(
                 }
                 CfgInstructionKind::MakeStruct { fields, .. } => {
                     let mut names = std::collections::HashSet::new();
+                    let mut indices = fields
+                        .iter()
+                        .map(|(_, index, _)| *index)
+                        .collect::<Vec<_>>();
+                    indices.sort_unstable();
                     fields
                         .iter()
-                        .all(|(name, value)| names.insert(name) && value_valid(*value))
+                        .all(|(name, _, value)| names.insert(name) && value_valid(*value))
+                        && indices
+                            .iter()
+                            .enumerate()
+                            .all(|(expected, actual)| expected == *actual)
                 }
                 CfgInstructionKind::Template(parts) => parts.iter().all(|part| match part {
                     crate::cfg_ir::CfgTemplatePart::Text(_) => true,
@@ -815,6 +855,131 @@ mod tests {
             typed_cfg_artifact_restores_fresh_type_ids_and_executes,
             __isolated_body_typed_cfg_artifact_restores_fresh_type_ids_and_executes
         );
+    }
+
+    #[test]
+    fn typed_cfg_artifact_preserves_nominal_field_indices() {
+        crate::isolate_test!(
+            typed_cfg_artifact_preserves_nominal_field_indices,
+            __isolated_body_typed_cfg_artifact_preserves_nominal_field_indices
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn typed_cfg_artifact_restores_source_frame_layout_without_constructor() {
+        crate::isolate_test!(
+            typed_cfg_artifact_restores_source_frame_layout_without_constructor,
+            __isolated_body_typed_cfg_artifact_restores_source_frame_layout_without_constructor
+        );
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_typed_cfg_artifact_restores_source_frame_layout_without_constructor() {
+        let package = TempPackage::new(
+            "struct Request { score: int, label: string } func read(request: Request) -> int { return request.score; } func main() -> int { return 0; }",
+        );
+        let resolver = package.resolver();
+        let identity = manifest(&package, &resolver);
+        let session =
+            CompilationSession::load(package.entry(), &VjSourceParser, &resolver).unwrap();
+        let checked =
+            crate::checked_program::CheckedProgram::check(&session, &PreludeSymbols::default())
+                .unwrap();
+        let entry_module = session.graph().entry();
+        let entry = checked.module_analysis().module_symbols[entry_module.index()]
+            .declaration("main")
+            .unwrap();
+        let reader = checked.module_analysis().module_symbols[entry_module.index()]
+            .declaration("read")
+            .unwrap();
+        let cfg = checked.lower_typed_cfg().unwrap();
+        let bytes = cfg
+            .to_portable_artifact(identity, entry)
+            .unwrap()
+            .encode()
+            .unwrap();
+        let artifact = PortableCfgArtifact::decode_validated(
+            &bytes,
+            &package.entry(),
+            &resolver,
+            &PreludeSymbols::default(),
+        )
+        .unwrap();
+        let restored = artifact.restore().unwrap();
+        let restored_program = restored.program();
+        let function = restored_program
+            .function_by_declaration(reader)
+            .expect("restored reader CFG exists");
+        let record_type = function.parameters[0].ty;
+        let layouts =
+            crate::native_frame_layout::NativeFrameLayoutRegistry::from_program(&restored_program)
+                .expect("restored checked source schema builds native frame layout");
+        let layout = layouts
+            .record(record_type)
+            .expect("source frame layout survives portable artifact roundtrip");
+        assert_eq!(layout.fields.len(), 2);
+        assert_eq!(layout.fields[0].name, "score");
+        assert_eq!(layout.fields[1].name, "label");
+        assert_eq!(
+            layout.fields[1].shape,
+            crate::native_frame_layout::NativeFrameValueShape::Reference
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_typed_cfg_artifact_preserves_nominal_field_indices() {
+        let package = TempPackage::new(
+            "struct Pair { first: int, second: int } func main() -> int { let pair = Pair { second: 2, first: 1 }; return pair.first + pair.second; }",
+        );
+        let resolver = package.resolver();
+        let session =
+            CompilationSession::load(package.entry(), &VjSourceParser, &resolver).unwrap();
+        let identity = CompilationInputManifest::from_graph(session.graph(), &resolver).unwrap();
+        let checked =
+            crate::checked_program::CheckedProgram::check(&session, &PreludeSymbols::default())
+                .unwrap();
+        let entry_module = session.graph().entry();
+        let entry = checked.module_analysis().module_symbols[entry_module.index()]
+            .declaration("main")
+            .unwrap();
+        let cfg = checked.lower_typed_cfg().unwrap();
+        let artifact = cfg.to_portable_artifact(identity, entry).unwrap();
+        let bytes = artifact.encode().unwrap();
+        let decoded = PortableCfgArtifact::decode_validated(
+            &bytes,
+            &package.entry(),
+            &resolver,
+            &PreludeSymbols::default(),
+        )
+        .unwrap();
+        let restored = decoded.restore().unwrap();
+        let restored_program = restored.program();
+        let function = restored_program.modules[entry_module.index()]
+            .functions
+            .iter()
+            .find(|function| function.declaration == Some(entry))
+            .unwrap();
+        let (mut constructed_fields, mut read_indices) = (None, Vec::new());
+        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+            match &instruction.kind {
+                CfgInstructionKind::MakeStruct { fields, .. } => {
+                    constructed_fields = Some(
+                        fields
+                            .iter()
+                            .map(|(name, index, _)| (name.as_str(), *index))
+                            .collect::<Vec<_>>(),
+                    );
+                }
+                CfgInstructionKind::StructField { field_index, .. } => {
+                    read_indices.push(*field_index);
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(constructed_fields, Some(vec![("second", 1), ("first", 0)]));
+        assert_eq!(read_indices, vec![0, 1]);
     }
 
     #[allow(dead_code)]

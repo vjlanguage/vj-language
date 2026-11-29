@@ -167,7 +167,9 @@ fn resource_diagnostic(
             }
             TypeStoreError::ForeignTypeId
             | TypeStoreError::ExternalNominalRequiresGraphResolution
-            | TypeStoreError::ConflictingExternalNominalBinding => {
+            | TypeStoreError::ConflictingExternalNominalBinding
+            | TypeStoreError::SourceNominalLayoutRequiresDeclaration
+            | TypeStoreError::ConflictingSourceNominalLayout => {
                 SemanticDiagnosticCode::InvalidSemanticInput
             }
         },

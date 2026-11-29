@@ -36,6 +36,8 @@ pub struct TypedCfgProgram<'types> {
     /// Host ABI declarations required by resolved host calls in this program.
     pub host_modules: Arc<Vec<HostModule>>,
     source_buffers: Arc<HashMap<ModuleId, Arc<str>>>,
+    #[cfg(feature = "execution-diagnostics")]
+    diagnostic_function_names: Arc<HashMap<DeclarationId, String>>,
     enum_variant_payload_counts: Arc<HashMap<(DeclarationId, usize), usize>>,
     enum_payload_layouts: Arc<HashMap<DeclarationId, Arc<[usize]>>>,
     declaration_index: OnceLock<(
@@ -128,6 +130,13 @@ impl TypedCfgProgram<'_> {
         &self.source_buffers
     }
 
+    #[cfg(feature = "execution-diagnostics")]
+    pub(crate) fn diagnostic_function_name(&self, declaration: DeclarationId) -> Option<&str> {
+        self.diagnostic_function_names
+            .get(&declaration)
+            .map(String::as_str)
+    }
+
     pub(crate) fn enum_variant_payload_counts(&self) -> &HashMap<(DeclarationId, usize), usize> {
         &self.enum_variant_payload_counts
     }
@@ -152,6 +161,8 @@ impl TypedCfgProgram<'_> {
             initialization_order: Arc::new(initialization_order),
             host_modules: Arc::new(host_modules),
             source_buffers: Arc::new(source_buffers),
+            #[cfg(feature = "execution-diagnostics")]
+            diagnostic_function_names: Arc::new(HashMap::new()),
             enum_payload_layouts: Arc::new(index_enum_payload_layouts(
                 &enum_variant_payload_counts,
             )),
@@ -174,6 +185,8 @@ impl TypedCfgProgram<'_> {
             initialization_order,
             host_modules,
             source_buffers,
+            #[cfg(feature = "execution-diagnostics")]
+            diagnostic_function_names: Arc::new(HashMap::new()),
             enum_payload_layouts: Arc::new(index_enum_payload_layouts(
                 &enum_variant_payload_counts,
             )),
@@ -341,7 +354,7 @@ pub enum CfgInstructionKind {
     MakeObject(Vec<(String, CfgValue)>),
     MakeStruct {
         declaration: DeclarationId,
-        fields: Vec<(String, CfgValue)>,
+        fields: Vec<(String, usize, CfgValue)>,
     },
     Template(Vec<CfgTemplatePart>),
     Index {
@@ -351,6 +364,7 @@ pub enum CfgInstructionKind {
     StructField {
         receiver: CfgValue,
         name: String,
+        field_index: usize,
     },
     EnumPayload {
         value: CfgValue,
@@ -372,6 +386,7 @@ pub enum CfgInstructionKind {
     StructSet {
         slot: LocalSlotId,
         name: String,
+        field_index: usize,
         value: CfgValue,
     },
     ArrayReplace {
@@ -382,6 +397,7 @@ pub enum CfgInstructionKind {
     StructReplace {
         receiver: CfgValue,
         name: String,
+        field_index: usize,
         field_type: TypeId,
         value: CfgValue,
     },
@@ -568,6 +584,8 @@ pub fn lower_typed_hir<'checked, 'session>(
         initialization_order: Arc::new(hir.initialization_order.clone()),
         host_modules: Arc::new(hir.host_modules()),
         source_buffers: Arc::new(hir.source_buffers()),
+        #[cfg(feature = "execution-diagnostics")]
+        diagnostic_function_names: Arc::new(hir.diagnostic_function_names()),
         enum_variant_payload_counts: Arc::new(enum_variant_payload_counts),
         enum_payload_layouts: Arc::new(enum_payload_layouts),
         declaration_index: OnceLock::new(),
@@ -651,6 +669,7 @@ enum LoweredPlaceProjection {
     StructField {
         receiver: Option<CfgValue>,
         name: String,
+        field_index: usize,
         owner_type: TypeId,
         value_type: TypeId,
     },
@@ -787,11 +806,13 @@ impl<'a> FunctionBuilder<'a> {
                 },
                 TypedPlaceProjection::StructField {
                     name,
+                    field_index,
                     owner_type,
                     value_type,
                 } => LoweredPlaceProjection::StructField {
                     receiver: None,
                     name: name.clone(),
+                    field_index: *field_index,
                     owner_type: *owner_type,
                     value_type: *value_type,
                 },
@@ -851,6 +872,7 @@ impl<'a> FunctionBuilder<'a> {
                 LoweredPlaceProjection::StructField {
                     receiver: parent_slot,
                     name,
+                    field_index,
                     value_type,
                     ..
                 } => {
@@ -861,6 +883,7 @@ impl<'a> FunctionBuilder<'a> {
                         CfgInstructionKind::StructField {
                             receiver: parent,
                             name: name.clone(),
+                            field_index: *field_index,
                         },
                     )?
                     .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?
@@ -911,6 +934,7 @@ impl<'a> FunctionBuilder<'a> {
                 LoweredPlaceProjection::StructField {
                     receiver,
                     name,
+                    field_index,
                     owner_type,
                     value_type,
                 } => self
@@ -921,6 +945,7 @@ impl<'a> FunctionBuilder<'a> {
                             receiver: receiver
                                 .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?,
                             name: name.clone(),
+                            field_index: *field_index,
                             field_type: *value_type,
                             value,
                         },
@@ -1505,7 +1530,9 @@ impl<'a> FunctionBuilder<'a> {
             } => {
                 let values = fields
                     .iter()
-                    .map(|(name, value)| Ok((name.clone(), self.expression(value)?)))
+                    .map(|(name, field_index, value)| {
+                        Ok((name.clone(), *field_index, self.expression(value)?))
+                    })
                     .collect::<Result<_, CfgLoweringError>>()?;
                 self.emit(
                     expression.span,
@@ -1784,6 +1811,7 @@ impl<'a> FunctionBuilder<'a> {
             TypedExprKind::StructPostfixUpdate {
                 binding,
                 name,
+                field_index,
                 operator,
             } => {
                 let struct_type = self
@@ -1806,6 +1834,7 @@ impl<'a> FunctionBuilder<'a> {
                         CfgInstructionKind::StructField {
                             receiver,
                             name: name.clone(),
+                            field_index: *field_index,
                         },
                     )?
                     .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
@@ -1846,6 +1875,7 @@ impl<'a> FunctionBuilder<'a> {
                     CfgInstructionKind::StructSet {
                         slot,
                         name: name.clone(),
+                        field_index: *field_index,
                         value: updated,
                     },
                 )?;
@@ -2032,6 +2062,7 @@ impl<'a> FunctionBuilder<'a> {
                 binding,
                 operator,
                 name,
+                field_index,
                 value,
             } => {
                 let value = self.expression(value)?;
@@ -2066,6 +2097,7 @@ impl<'a> FunctionBuilder<'a> {
                             CfgInstructionKind::StructField {
                                 receiver,
                                 name: name.clone(),
+                                field_index: *field_index,
                             },
                         )?
                         .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
@@ -2086,6 +2118,7 @@ impl<'a> FunctionBuilder<'a> {
                     CfgInstructionKind::StructSet {
                         slot,
                         name: name.clone(),
+                        field_index: *field_index,
                         value,
                     },
                 )?
@@ -2156,7 +2189,11 @@ impl<'a> FunctionBuilder<'a> {
                 )?
                 .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
             }
-            TypedExprKind::StructField { receiver, name } => {
+            TypedExprKind::StructField {
+                receiver,
+                name,
+                field_index,
+            } => {
                 let receiver = self.expression(receiver)?;
                 self.emit(
                     expression.span,
@@ -2164,6 +2201,7 @@ impl<'a> FunctionBuilder<'a> {
                     CfgInstructionKind::StructField {
                         receiver,
                         name: name.clone(),
+                        field_index: *field_index,
                     },
                 )?
                 .ok_or(CfgLoweringError::InvalidCheckedControlFlow)

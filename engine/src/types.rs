@@ -7,7 +7,7 @@
 
 use crate::semantic::DeclarationId;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, hash_map::RandomState};
+use std::collections::{HashMap, HashSet, hash_map::RandomState};
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -39,6 +39,10 @@ pub struct TypeId {
 }
 
 impl TypeId {
+    pub(crate) const fn arena_id(self) -> u64 {
+        self.arena
+    }
+
     pub(crate) const fn index(self) -> u32 {
         self.index
     }
@@ -159,6 +163,13 @@ pub struct PortableExternalNominalBinding {
     pub layout: PortableExternalNominalLayout,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PortableSourceNominalLayout {
+    pub type_index: u32,
+    pub declaration: DeclarationId,
+    pub fields: Vec<PortableExternalStructFieldLayout>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ExternalNominalBinding {
     type_id: TypeId,
@@ -213,6 +224,7 @@ pub enum PortableTypeError {
     InvalidChildIndex,
     InvalidPortableId,
     InvalidExternalNominalBinding,
+    InvalidSourceNominalLayout,
     TypeStore(TypeStoreError),
 }
 
@@ -223,6 +235,8 @@ pub enum TypeStoreError {
     ForeignTypeId,
     ExternalNominalRequiresGraphResolution,
     ConflictingExternalNominalBinding,
+    SourceNominalLayoutRequiresDeclaration,
+    ConflictingSourceNominalLayout,
 }
 
 /// A compilation-session owner for semantic types.
@@ -236,7 +250,14 @@ pub struct TypeStore {
     types: Vec<TypeKind>,
     interned: HashMap<u64, Vec<TypeId>>,
     external_nominals: HashMap<ExternalNominalType, ExternalNominalBinding>,
+    source_nominal_layouts: HashMap<TypeId, SourceNominalLayout>,
     hash_builder: RandomState,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct SourceNominalLayout {
+    declaration: DeclarationId,
+    fields: Vec<ExternalStructFieldLayout>,
 }
 
 impl TypeStore {
@@ -251,6 +272,7 @@ impl TypeStore {
             types: Vec::new(),
             interned: HashMap::new(),
             external_nominals: HashMap::new(),
+            source_nominal_layouts: HashMap::new(),
             hash_builder: RandomState::new(),
         })
     }
@@ -333,6 +355,11 @@ impl TypeStore {
         for child in layout.type_ids() {
             self.validate(child)?;
         }
+        if self.source_nominal_layouts.get(&id).is_some_and(|source| {
+            !matches!(&layout, ExternalNominalLayout::Struct(fields) if fields == &source.fields)
+        }) {
+            return Err(TypeStoreError::ConflictingExternalNominalBinding);
+        }
         self.external_nominals.insert(
             key,
             ExternalNominalBinding {
@@ -360,6 +387,108 @@ impl TypeStore {
         key: &ExternalNominalType,
     ) -> Option<&ExternalNominalLayout> {
         Some(&self.external_nominals.get(key)?.layout)
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn external_nominal_layouts(
+        &self,
+    ) -> impl Iterator<Item = (TypeId, &ExternalNominalLayout)> + '_ {
+        self.external_nominals
+            .values()
+            .map(|binding| (binding.type_id, &binding.layout))
+    }
+
+    pub(crate) fn bind_source_nominal_layout(
+        &mut self,
+        id: TypeId,
+        declaration: DeclarationId,
+        fields: Vec<ExternalStructFieldLayout>,
+    ) -> Result<(), TypeStoreError> {
+        self.validate(id)?;
+        if !matches!(
+            self.types[id.index as usize],
+            TypeKind::Nominal {
+                declaration: actual,
+                ..
+            } if actual == declaration
+        ) {
+            return Err(TypeStoreError::SourceNominalLayoutRequiresDeclaration);
+        }
+        for field in &fields {
+            self.validate(field.ty)?;
+        }
+        let layout = SourceNominalLayout {
+            declaration,
+            fields,
+        };
+        if self.external_nominals.values().any(|existing| {
+            if existing.type_id != id {
+                return false;
+            }
+            match &existing.layout {
+                ExternalNominalLayout::Struct(fields) => fields != &layout.fields,
+                ExternalNominalLayout::Enum(_) => true,
+            }
+        }) {
+            return Err(TypeStoreError::ConflictingSourceNominalLayout);
+        }
+        if self
+            .source_nominal_layouts
+            .get(&id)
+            .is_some_and(|existing| existing != &layout)
+        {
+            return Err(TypeStoreError::ConflictingSourceNominalLayout);
+        }
+        self.source_nominal_layouts.insert(id, layout);
+        Ok(())
+    }
+
+    pub(crate) fn source_nominal_layouts(
+        &self,
+    ) -> impl Iterator<Item = (TypeId, DeclarationId, &[ExternalStructFieldLayout])> + '_ {
+        self.source_nominal_layouts
+            .iter()
+            .map(|(id, layout)| (*id, layout.declaration, layout.fields.as_slice()))
+    }
+
+    pub fn portable_source_nominal_layouts(
+        &self,
+    ) -> Result<Vec<PortableSourceNominalLayout>, PortableTypeError> {
+        let mut layouts = self
+            .source_nominal_layouts()
+            .map(|(type_id, declaration, fields)| {
+                self.validate(type_id)
+                    .map_err(PortableTypeError::TypeStore)?;
+                let TypeKind::Nominal {
+                    declaration: actual,
+                    ..
+                } = self.get(type_id).map_err(PortableTypeError::TypeStore)?
+                else {
+                    return Err(PortableTypeError::InvalidSourceNominalLayout);
+                };
+                if *actual != declaration {
+                    return Err(PortableTypeError::InvalidSourceNominalLayout);
+                }
+                let fields = fields
+                    .iter()
+                    .map(|field| {
+                        self.validate(field.ty)
+                            .map_err(PortableTypeError::TypeStore)?;
+                        Ok(PortableExternalStructFieldLayout {
+                            name: field.name.clone(),
+                            ty: field.ty.index,
+                        })
+                    })
+                    .collect::<Result<_, PortableTypeError>>()?;
+                Ok(PortableSourceNominalLayout {
+                    type_index: type_id.index,
+                    declaration,
+                    fields,
+                })
+            })
+            .collect::<Result<Vec<_>, PortableTypeError>>()?;
+        layouts.sort_by_key(|layout| layout.type_index);
+        Ok(layouts)
     }
 
     pub fn portable_external_nominals(
@@ -444,6 +573,14 @@ impl TypeStore {
         portable: &[PortableTypeKind],
         external_nominals: &[PortableExternalNominalBinding],
     ) -> Result<(Self, Vec<TypeId>), PortableTypeError> {
+        Self::from_portable_types_with_nominal_layouts(portable, external_nominals, &[])
+    }
+
+    pub fn from_portable_types_with_nominal_layouts(
+        portable: &[PortableTypeKind],
+        external_nominals: &[PortableExternalNominalBinding],
+        source_nominal_layouts: &[PortableSourceNominalLayout],
+    ) -> Result<(Self, Vec<TypeId>), PortableTypeError> {
         let mut store = Self::new().map_err(PortableTypeError::TypeStore)?;
         let mut remap = Vec::with_capacity(portable.len());
         for kind in portable {
@@ -496,6 +633,33 @@ impl TypeStore {
             store
                 .bind_external_nominal(binding.key.clone(), id, layout)
                 .map_err(|_| PortableTypeError::InvalidExternalNominalBinding)?;
+        }
+        let mut seen_source_layouts = HashSet::new();
+        for layout in source_nominal_layouts {
+            if !seen_source_layouts.insert(layout.type_index) {
+                return Err(PortableTypeError::InvalidSourceNominalLayout);
+            }
+            let id = remap
+                .get(layout.type_index as usize)
+                .copied()
+                .ok_or(PortableTypeError::InvalidSourceNominalLayout)?;
+            let fields = layout
+                .fields
+                .iter()
+                .map(|field| {
+                    let ty = remap
+                        .get(field.ty as usize)
+                        .copied()
+                        .ok_or(PortableTypeError::InvalidSourceNominalLayout)?;
+                    Ok(ExternalStructFieldLayout {
+                        name: field.name.clone(),
+                        ty,
+                    })
+                })
+                .collect::<Result<Vec<_>, PortableTypeError>>()?;
+            store
+                .bind_source_nominal_layout(id, layout.declaration, fields)
+                .map_err(|_| PortableTypeError::InvalidSourceNominalLayout)?;
         }
         Ok((store, remap))
     }
@@ -858,6 +1022,125 @@ mod tests {
         crate::isolate_test!(
             keeps_distinct_nominal_declarations_distinct,
             __isolated_body_keeps_distinct_nominal_declarations_distinct
+        );
+    }
+
+    #[test]
+    fn source_nominal_layout_is_bound_to_its_checked_instantiation() {
+        crate::isolate_test!(
+            source_nominal_layout_is_bound_to_its_checked_instantiation,
+            __isolated_body_source_nominal_layout_is_bound_to_its_checked_instantiation
+        );
+    }
+
+    #[test]
+    fn source_and_external_nominal_layout_conflicts_are_order_independent() {
+        crate::isolate_test!(
+            source_and_external_nominal_layout_conflicts_are_order_independent,
+            __isolated_body_source_and_external_nominal_layout_conflicts_are_order_independent
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_source_and_external_nominal_layout_conflicts_are_order_independent() {
+        fn fixture() -> (TypeStore, TypeId, DeclarationId, TypeId, TypeId) {
+            let mut types = TypeStore::new().unwrap();
+            let integer = types.intern(TypeKind::Builtin(BuiltinType::Int)).unwrap();
+            let boolean = types.intern(TypeKind::Builtin(BuiltinType::Bool)).unwrap();
+            let declaration = DeclarationId {
+                module: ModuleId::from_index(8),
+                item_index: 2,
+            };
+            let record = types
+                .intern(TypeKind::Nominal {
+                    declaration,
+                    arguments: Vec::new(),
+                })
+                .unwrap();
+            (types, record, declaration, integer, boolean)
+        }
+
+        let source_field = |ty| ExternalStructFieldLayout {
+            name: "value".to_owned(),
+            ty,
+        };
+        let (mut source_first, record, declaration, integer, boolean) = fixture();
+        source_first
+            .bind_source_nominal_layout(record, declaration, vec![source_field(integer)])
+            .unwrap();
+        assert_eq!(
+            source_first.bind_external_nominal(
+                ExternalNominalType {
+                    module: "test.sourceFirst".to_owned(),
+                    name: "Record".to_owned(),
+                },
+                record,
+                ExternalNominalLayout::Struct(vec![source_field(boolean)]),
+            ),
+            Err(TypeStoreError::ConflictingExternalNominalBinding)
+        );
+
+        let (mut external_first, record, declaration, integer, boolean) = fixture();
+        external_first
+            .bind_external_nominal(
+                ExternalNominalType {
+                    module: "test.externalFirst".to_owned(),
+                    name: "Record".to_owned(),
+                },
+                record,
+                ExternalNominalLayout::Struct(vec![source_field(boolean)]),
+            )
+            .unwrap();
+        assert_eq!(
+            external_first.bind_source_nominal_layout(
+                record,
+                declaration,
+                vec![source_field(integer)],
+            ),
+            Err(TypeStoreError::ConflictingSourceNominalLayout)
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_source_nominal_layout_is_bound_to_its_checked_instantiation() {
+        let mut types = TypeStore::new().unwrap();
+        let integer = types.intern(TypeKind::Builtin(BuiltinType::Int)).unwrap();
+        let declaration = DeclarationId {
+            module: ModuleId::from_index(3),
+            item_index: 7,
+        };
+        let record = types
+            .intern(TypeKind::Nominal {
+                declaration,
+                arguments: Vec::new(),
+            })
+            .unwrap();
+        let fields = vec![ExternalStructFieldLayout {
+            name: "value".to_owned(),
+            ty: integer,
+        }];
+
+        types
+            .bind_source_nominal_layout(record, declaration, fields.clone())
+            .unwrap();
+        assert!(types.source_nominal_layouts().any(
+            |(actual, actual_declaration, actual_fields)| {
+                actual == record
+                    && actual_declaration == declaration
+                    && actual_fields == fields.as_slice()
+            }
+        ));
+        let boolean = types.intern(TypeKind::Builtin(BuiltinType::Bool)).unwrap();
+        assert_eq!(
+            types.bind_source_nominal_layout(
+                record,
+                declaration,
+                vec![ExternalStructFieldLayout {
+                    name: "value".to_owned(),
+                    ty: boolean,
+                }],
+            ),
+            Err(TypeStoreError::ConflictingSourceNominalLayout)
         );
     }
 

@@ -10,7 +10,7 @@
 
 use std::ffi::c_void;
 
-pub const VJ_NATIVE_ABI_VERSION: u32 = 3;
+pub const VJ_NATIVE_ABI_VERSION: u32 = 6;
 
 pub const VJ_VALUE_INVALID: u32 = 0;
 pub const VJ_VALUE_NULL: u32 = 1;
@@ -52,11 +52,13 @@ pub struct VjValue {
 
 /// Runtime-owned storage for one resumable native activation.
 ///
-/// `values` points to `slot_count` runtime-owned continuation slots; the owner
-/// rebinds this pointer on each entry/resume, and generated code must never
-/// retain it. `arguments` points to the activation's immutable argument values
+/// `values` points to runtime-owned continuation payload words. `slot_tags`
+/// points to the immutable checked type layout, and `initialized` tracks the
+/// words published for this activation. The owner rebinds these pointers on
+/// each entry/resume, and generated code must never retain them. `arguments`
+/// points to the activation's immutable argument values
 /// and is rebound by the owner on every step; the pointer is valid only for
-/// that call. Both pointers are null when their count is zero.
+/// that call. Each pointer is null when its corresponding count is zero.
 /// `resume_state == 0` means first entry. A pending step writes a
 /// nonzero resume state and a task handle to `awaited_task`; the scheduler
 /// validates and parks the frame. Before resuming, the owner clears
@@ -67,21 +69,24 @@ pub struct VjValue {
 pub struct VjNativeFrame {
     pub resume_state: u32,
     pub slot_count: u32,
-    pub values: *mut VjValue,
+    pub values: *mut u64,
+    pub slot_tags: *const u32,
     pub argument_count: u32,
     pub reserved: u32,
     pub arguments: *const VjValue,
     pub awaited_task: VjValue,
     pub resume_value: VjValue,
     pub result: VjValue,
+    pub initialized: *mut u8,
 }
 
 /// Entry point for a generated resumable native function.
 ///
-/// The scheduler invokes this only on the execution owner thread. `frame` and
-/// its `values` array remain exclusively borrowed for the duration of the
-/// call. `PENDING` requires the frame to contain a nonzero resume state and a
-/// valid task handle; `OK` requires a valid result value.
+/// The scheduler invokes this only on the execution owner thread. `frame`, its
+/// mutable payload and initialization arrays, and its immutable checked
+/// slot-tag layout remain borrowed for the duration of the call. `PENDING`
+/// requires the frame to contain a nonzero
+/// resume state and a valid task handle; `OK` requires a valid result value.
 pub type VjNativeStepFn =
     unsafe extern "C" fn(context: *mut c_void, frame: *mut VjNativeFrame) -> VjStatus;
 
@@ -227,10 +232,11 @@ impl VjStatus {
     pub const OK: Self = Self(0);
     pub const FAILED: Self = Self(1);
     pub const PENDING: Self = Self(2);
+    pub const ACTIVATION: Self = Self(3);
 }
 
 /// A source byte range. The module index is resolved through the active
-/// checked program; `reserved` must be zero in ABI version 3.
+/// checked program; `reserved` must be zero in ABI version 5.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct VjSourceSpan {
@@ -278,32 +284,39 @@ mod tests {
     use std::mem::{align_of, offset_of, size_of};
 
     #[test]
-    fn native_abi_v3_layout_matches_the_c_header() {
+    fn native_abi_v6_layout_matches_the_c_header() {
         crate::isolate_test!(
-            native_abi_v3_layout_matches_the_c_header,
-            __isolated_body_native_abi_v3_layout_matches_the_c_header
+            native_abi_v6_layout_matches_the_c_header,
+            __isolated_body_native_abi_v6_layout_matches_the_c_header
         );
     }
 
     #[allow(dead_code)]
-    fn __isolated_body_native_abi_v3_layout_matches_the_c_header() {
+    fn __isolated_body_native_abi_v6_layout_matches_the_c_header() {
+        assert_eq!(VJ_NATIVE_ABI_VERSION, 6);
+        assert_eq!(VjStatus::OK.0, 0);
+        assert_eq!(VjStatus::FAILED.0, 1);
+        assert_eq!(VjStatus::PENDING.0, 2);
+        assert_eq!(VjStatus::ACTIVATION.0, 3);
         assert_eq!(size_of::<VjValue>(), 16);
         assert_eq!(align_of::<VjValue>(), 8);
         assert_eq!(offset_of!(VjValue, tag), 0);
         assert_eq!(offset_of!(VjValue, auxiliary), 4);
         assert_eq!(offset_of!(VjValue, payload), 8);
 
-        assert_eq!(size_of::<VjNativeFrame>(), 80);
+        assert_eq!(size_of::<VjNativeFrame>(), 96);
         assert_eq!(align_of::<VjNativeFrame>(), 8);
         assert_eq!(offset_of!(VjNativeFrame, resume_state), 0);
         assert_eq!(offset_of!(VjNativeFrame, slot_count), 4);
         assert_eq!(offset_of!(VjNativeFrame, values), 8);
-        assert_eq!(offset_of!(VjNativeFrame, argument_count), 16);
-        assert_eq!(offset_of!(VjNativeFrame, reserved), 20);
-        assert_eq!(offset_of!(VjNativeFrame, arguments), 24);
-        assert_eq!(offset_of!(VjNativeFrame, awaited_task), 32);
-        assert_eq!(offset_of!(VjNativeFrame, resume_value), 48);
-        assert_eq!(offset_of!(VjNativeFrame, result), 64);
+        assert_eq!(offset_of!(VjNativeFrame, slot_tags), 16);
+        assert_eq!(offset_of!(VjNativeFrame, argument_count), 24);
+        assert_eq!(offset_of!(VjNativeFrame, reserved), 28);
+        assert_eq!(offset_of!(VjNativeFrame, arguments), 32);
+        assert_eq!(offset_of!(VjNativeFrame, awaited_task), 40);
+        assert_eq!(offset_of!(VjNativeFrame, resume_value), 56);
+        assert_eq!(offset_of!(VjNativeFrame, result), 72);
+        assert_eq!(offset_of!(VjNativeFrame, initialized), 88);
 
         assert_eq!(size_of::<VjStatus>(), 4);
         assert_eq!(align_of::<VjStatus>(), 4);

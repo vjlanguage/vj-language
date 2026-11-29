@@ -230,7 +230,7 @@ impl<'a> TypeDefinitionTable<'a> {
             .into_iter()
             .zip(arguments)
             .collect::<HashMap<_, _>>();
-        definition
+        let fields = definition
             .fields
             .iter()
             .map(|field| {
@@ -253,7 +253,19 @@ impl<'a> TypeDefinitionTable<'a> {
                     )
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>, _>>()?;
+        store.bind_source_nominal_layout(
+            nominal,
+            declaration,
+            fields
+                .iter()
+                .map(|(name, ty, _)| crate::types::ExternalStructFieldLayout {
+                    name: name.clone(),
+                    ty: *ty,
+                })
+                .collect(),
+        )?;
+        Ok(fields)
     }
 
     pub(crate) fn enum_variant_payloads(
@@ -546,7 +558,9 @@ impl TypeDefinitionError {
             Self::TypeStore(
                 TypeStoreError::ForeignTypeId
                 | TypeStoreError::ExternalNominalRequiresGraphResolution
-                | TypeStoreError::ConflictingExternalNominalBinding,
+                | TypeStoreError::ConflictingExternalNominalBinding
+                | TypeStoreError::SourceNominalLayoutRequiresDeclaration
+                | TypeStoreError::ConflictingSourceNominalLayout,
             ) => SemanticDiagnosticCode::InvalidSemanticInput,
             Self::TypeStore(
                 TypeStoreError::ArenaIdExhausted | TypeStoreError::TypeIndexExhausted,

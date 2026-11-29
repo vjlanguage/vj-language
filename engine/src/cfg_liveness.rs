@@ -17,10 +17,22 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 pub struct CfgFunctionLiveness {
     pub function: CfgFunctionIdentity,
     pub suspensions: Vec<CfgSuspensionLiveness>,
+    /// Values and locals that must survive a native async-call handoff. The
+    /// call result is included when it is live after the call, so resumed code
+    /// can continue after the call site without executing it a second time.
+    pub call_continuations: Vec<CfgCallContinuationLiveness>,
     pub local_slots: Vec<CfgLocalSlot>,
     pub value_slots: Vec<CfgValueSlot>,
     pub safepoints: Vec<CfgSafepointLiveness>,
     pub terminator_safepoints: Vec<CfgSafepointLiveness>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CfgCallContinuationLiveness {
+    pub block: CfgBlockId,
+    pub instruction_index: usize,
+    pub live_slots: Vec<CfgLocalSlot>,
+    pub live_values: Vec<CfgValue>,
 }
 
 /// Backwards-compatible name for consumers that only inspect suspension data.
@@ -455,6 +467,7 @@ fn analyze_function(
     }
 
     let mut suspensions = Vec::new();
+    let mut call_continuations = Vec::new();
     let mut all_live_locals = BTreeSet::new();
     let mut all_live_values = BTreeSet::new();
     for (index, block) in function.blocks.iter().enumerate() {
@@ -555,6 +568,44 @@ fn analyze_function(
             });
         }
         for (instruction_index, instruction) in block.instructions.iter().enumerate().rev() {
+            if matches!(&instruction.kind, CfgInstructionKind::Call { .. }) {
+                let mut live_slots = live.locals.iter().copied().collect::<Vec<_>>();
+                live_slots.sort_unstable();
+                let live_slots = live_slots
+                    .iter()
+                    .map(|slot| {
+                        function
+                            .locals
+                            .iter()
+                            .find(|local| local.slot == *slot)
+                            .map(|local| CfgLocalSlot {
+                                binding: local.binding,
+                                slot: *slot,
+                                ty: local.ty,
+                            })
+                            .ok_or(CfgLivenessError::MissingLocalType)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut live_values = live
+                    .values
+                    .iter()
+                    .copied()
+                    .map(|id| {
+                        value_types
+                            .get(&id)
+                            .copied()
+                            .map(|ty| CfgValue { id, ty })
+                            .ok_or(CfgLivenessError::MissingValueType)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                live_values.sort_by_key(|value| value.id);
+                call_continuations.push(CfgCallContinuationLiveness {
+                    block: CfgBlockId(block_index),
+                    instruction_index,
+                    live_slots,
+                    live_values,
+                });
+            }
             if let Some(result) = instruction.result {
                 live.values.remove(&result.id);
             }
@@ -622,6 +673,7 @@ fn analyze_function(
     }
     safepoints.sort_by_key(|point| (point.block, point.instruction_index));
     suspensions.sort_by_key(|suspension| suspension.block);
+    call_continuations.sort_by_key(|point| (point.block, point.instruction_index));
     let local_slots = all_live_locals
         .into_iter()
         .map(|slot| {
@@ -652,6 +704,7 @@ fn analyze_function(
     Ok(CfgFunctionLiveness {
         function: identity,
         suspensions,
+        call_continuations,
         local_slots,
         value_slots,
         safepoints,
@@ -710,7 +763,7 @@ fn record_uses(
     }
 }
 
-fn instruction_uses(kind: &CfgInstructionKind) -> (Vec<LocalSlotId>, Vec<CfgValue>) {
+pub(crate) fn instruction_uses(kind: &CfgInstructionKind) -> (Vec<LocalSlotId>, Vec<CfgValue>) {
     let locals = match kind {
         CfgInstructionKind::MakeClosure { captures, .. } => {
             captures.iter().map(|capture| capture.slot).collect()
@@ -753,7 +806,7 @@ fn instruction_uses(kind: &CfgInstructionKind) -> (Vec<LocalSlotId>, Vec<CfgValu
             properties.iter().map(|(_, value)| *value).collect()
         }
         CfgInstructionKind::MakeStruct { fields, .. } => {
-            fields.iter().map(|(_, value)| *value).collect()
+            fields.iter().map(|(_, _, value)| *value).collect()
         }
         CfgInstructionKind::Template(parts) => parts
             .iter()
@@ -767,7 +820,7 @@ fn instruction_uses(kind: &CfgInstructionKind) -> (Vec<LocalSlotId>, Vec<CfgValu
     (locals, values)
 }
 
-fn terminator_uses(terminator: &CfgTerminator) -> (Vec<LocalSlotId>, Vec<CfgValue>) {
+pub(crate) fn terminator_uses(terminator: &CfgTerminator) -> (Vec<LocalSlotId>, Vec<CfgValue>) {
     let values = match terminator {
         CfgTerminator::Branch { condition, .. } => vec![*condition],
         CfgTerminator::Return(value) => value.iter().copied().collect(),
@@ -922,6 +975,65 @@ mod ownership_tests {
         assert_eq!(
             expected_call_argument_transfers(&function).unwrap()[0][0],
             Some(vec![false])
+        );
+    }
+
+    #[test]
+    fn call_continuation_records_only_live_out_values() {
+        crate::isolate_test!(
+            call_continuation_records_only_live_out_values,
+            __isolated_body_call_continuation_records_only_live_out_values
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_call_continuation_records_only_live_out_values() {
+        let function = function(
+            vec![block(
+                0,
+                vec![
+                    instruction(
+                        Some(value(0)),
+                        CfgInstructionKind::Literal(CfgLiteral::Integer("0".to_owned())),
+                    ),
+                    instruction(
+                        Some(value(1)),
+                        CfgInstructionKind::Literal(CfgLiteral::Integer("1".to_owned())),
+                    ),
+                    call(&[], 3),
+                    instruction(
+                        Some(value(4)),
+                        CfgInstructionKind::Unary {
+                            operator: "-".to_owned(),
+                            operand: value(3),
+                        },
+                    ),
+                    instruction(
+                        Some(value(5)),
+                        CfgInstructionKind::Binary {
+                            operator: "+".to_owned(),
+                            left: value(1),
+                            right: value(4),
+                        },
+                    ),
+                ],
+                CfgTerminator::Return(Some(value(5))),
+            )],
+            6,
+        );
+        let facts = analyze_function(&function).unwrap();
+        assert!(facts.local_slots.is_empty());
+        assert!(facts.value_slots.is_empty());
+        assert_eq!(facts.call_continuations.len(), 1);
+        assert_eq!(facts.call_continuations[0].block, CfgBlockId(0));
+        assert_eq!(facts.call_continuations[0].instruction_index, 2);
+        assert_eq!(
+            facts.call_continuations[0]
+                .live_values
+                .iter()
+                .map(|value| value.id)
+                .collect::<Vec<_>>(),
+            vec![CfgValueId(1), CfgValueId(3)]
         );
     }
 
