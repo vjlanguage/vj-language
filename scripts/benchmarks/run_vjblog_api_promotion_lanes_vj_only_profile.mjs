@@ -455,6 +455,29 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
         if (Buffer.byteLength(stdout) + Buffer.byteLength(stderr) + bytes.length > 1048576) { logOverflow = true; child.kill("SIGTERM"); return; }
         if (capture) stdout += bytes; else stderr += bytes;
       });
+      if (process.env.VJ_RUNTIME_SAMPLE_DIR && process.env.VJ_RUNTIME_SAMPLE_PHASE === "startup") {
+        await pause(Number(process.env.VJ_RUNTIME_SAMPLE_START_DELAY_MS ?? "100"));
+        const sampleLabel = process.env.VJ_RUNTIME_SAMPLE_LABEL ?? lane;
+        const samplePath = resolve(process.env.VJ_RUNTIME_SAMPLE_DIR,
+          `${sampleLabel}-startup.sample.txt`);
+        const sampleLogPath = `${samplePath}.stderr.log`;
+        let sampleStderr = "";
+        runtimeSample = spawn("/usr/bin/sample", [String(child.pid),
+          String(process.env.VJ_RUNTIME_SAMPLE_SECONDS ?? "2"), "1", "-mayDie", "-fullPaths",
+          "-file", samplePath], { stdio: ["ignore", "ignore", "pipe"] });
+        runtimeSample.stderr.setEncoding("utf8").on("data", value => { sampleStderr += value; });
+        runtimeSampleExit = new Promise((resolvePromise, rejectPromise) => {
+          runtimeSample.once("error", rejectPromise);
+          runtimeSample.once("close", async (code, signal) => {
+            try {
+              await writeFile(sampleLogPath, sampleStderr);
+              resolvePromise({ code, signal, samplePath, sampleLogPath, phase: "startup" });
+            } catch (error) {
+              rejectPromise(error);
+            }
+          });
+        });
+      }
       agent = new http.Agent({ keepAlive: true, maxSockets: concurrency });
       const readiness = await ready(port, child, started, agent, runtimeRoot);
       const readyMemory = config.mode === "performance" ? memory(child.pid, config, processResourceSnapshots) : null;
@@ -521,7 +544,7 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
         }
       }
       const loadTasks = Array.from({ length: concurrency }, (_, client) => worker(client));
-      if (process.env.VJ_RUNTIME_SAMPLE_DIR) {
+      if (process.env.VJ_RUNTIME_SAMPLE_DIR && process.env.VJ_RUNTIME_SAMPLE_PHASE !== "startup") {
         // Start sampling only after validated measured requests are in flight.
         // Keep each producer's profile in its own path to prevent overwrites.
         await pause(Number(process.env.VJ_RUNTIME_SAMPLE_START_DELAY_MS ?? "150"));

@@ -37,7 +37,7 @@ const acceptedSettings = new Set(["BENCHMARK_MODE", "BENCHMARK_WORKLOAD_PROFILE"
   "BENCHMARK_EVIDENCE_REPOSITORY",
   "BENCHMARK_REQUESTS", "BENCHMARK_ROUNDS", "BENCHMARK_CONCURRENCIES", "BENCHMARK_PROMOTION_PRELOAD_MS", "BENCHMARK_LANES", "BENCHMARK_FIXTURE_MANIFEST",
   "BENCHMARK_STARTUP_TRACE_DIR", "BENCHMARK_STARTUP_TRACE_MAX_BYTES", "BENCHMARK_CPP_CODE_PROFILE_DIR", "BENCHMARK_COMPONENT_COST_PROFILE_DIR",
-  "BENCHMARK_PROCESS_METRICS_OBSERVER", "BENCHMARK_SQLITE_DIAGNOSTICS"]);
+  "BENCHMARK_COMPONENT_COUNTER_ONLY", "BENCHMARK_PROCESS_METRICS_OBSERVER", "BENCHMARK_SQLITE_DIAGNOSTICS"]);
 const now = () => process.hrtime.bigint();
 const milliseconds = (start, end = now()) => Number(end - start) / 1e6;
 const pause = duration => new Promise(done => setTimeout(done, duration));
@@ -139,6 +139,8 @@ export function configuration(environment) {
   const profile = environment.BENCHMARK_WORKLOAD_PROFILE ?? "public-read";
   const selectedLanes = String(environment.BENCHMARK_LANES ?? lanes.join(",")).split(",");
   const sqliteDiagnostics = environment.BENCHMARK_SQLITE_DIAGNOSTICS ?? "required";
+  const componentCounterOnly = environment.BENCHMARK_COMPONENT_COUNTER_ONLY ?? "0";
+  assert.ok(["0", "1"].includes(componentCounterOnly), "Invalid component counter-only mode");
   assert.ok(selectedLanes.length > 0 && new Set(selectedLanes).size === selectedLanes.length &&
     selectedLanes.every(lane => lanes.includes(lane)), "Invalid promotion lane selection");
   assert.ok(["required", "optional"].includes(sqliteDiagnostics), "Invalid SQLite diagnostic policy");
@@ -176,6 +178,7 @@ export function configuration(environment) {
     startupTraceDir: environment.BENCHMARK_STARTUP_TRACE_DIR ? resolve(environment.BENCHMARK_STARTUP_TRACE_DIR) : null,
     cppCodeProfileDir: environment.BENCHMARK_CPP_CODE_PROFILE_DIR ? resolve(environment.BENCHMARK_CPP_CODE_PROFILE_DIR) : null,
     componentCostProfileDir: environment.BENCHMARK_COMPONENT_COST_PROFILE_DIR ? resolve(environment.BENCHMARK_COMPONENT_COST_PROFILE_DIR) : null,
+    componentCounterOnly: componentCounterOnly === "1",
     processResourceObserver, processResourceObserverSha256,
     startupTraceMaxBytes: count("BENCHMARK_STARTUP_TRACE_MAX_BYTES", 16777216) };
 }
@@ -440,7 +443,9 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
         VJBLOG_PORT: String(port), VJBLOG_CORS_ORIGIN: "", VJBLOG_REQUEST_LOG: "0", VJBLOG_SQLITE_PROFILE: "rollback-full",
         VJBLOG_SQLITE_DIAGNOSTIC: "1", VJBLOG_RATE_LIMIT_MAX_REQUESTS: String(Math.max(config.requests * 2 + 256, 100)),
         ...(httpProfileEnabled(process.env.VJ_HTTP_PROFILE) && lane !== "node-equivalent" ? httpProfileSettings(config.requests) : {}),
-        ...(diagnosticCostPath ? { VJ_COMPONENT_COST_PROFILE_FILE: diagnosticCostPath } : {}),
+        ...(diagnosticCostPath ? (config.componentCounterOnly
+          ? { VJ_COMPONENT_TIER_COUNTER_ONLY: "1", VJ_COMPONENT_TIER_COUNTER_FILE: diagnosticCostPath }
+          : { VJ_COMPONENT_COST_PROFILE_FILE: diagnosticCostPath }) : {}),
         ...(cppCodeProfilePath ? { VJ_CPP_CODE_PROFILE_FILE: cppCodeProfilePath } : {}),
         ...(startupTracePath ? { VJ_STARTUP_TRACE_FILE: startupTracePath,
           VJ_STARTUP_TRACE_MAX_BYTES: String(config.startupTraceMaxBytes), VJ_STARTUP_TRACE_MAX_EVENTS: "100000" } : {}),
