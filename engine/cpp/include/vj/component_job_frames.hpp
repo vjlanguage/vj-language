@@ -5034,7 +5034,10 @@ public:
                                     if (context.profile) context.profile->record_native_direct_completion(context.direct_target);
                                 } else if(status==ComponentNativeHelperStatus::Activation){
                                     context.cursor.instruction=instruction+1;
-                                    if(context.profile)context.profile->record_async_fused_entry();
+                                    if(context.profile){
+                                        context.profile->record_async_fused_entry();
+                                        context.profile->record_async_fused_target(context.direct_target);
+                                    }
                                 } else if(status==ComponentNativeHelperStatus::CallActivation){
                                     if (context.profile) context.profile->record_native_managed_frame_activation(context.direct_target);
                                 } else if(status==ComponentNativeHelperStatus::Handoff){
