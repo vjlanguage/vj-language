@@ -1,7 +1,7 @@
 # Runtime Backend Validation Reset
 
 Date: 2026-11-23
-Status: Active validation plan; architecture selection is provisional.
+Status: Active validation plan; R245 freezes the performance method and execution architecture, and R246 completes the current-source ARM64 parity baseline. R247 is invalid for causal attribution; R248/R249 complete a three-triplet task-creation screen that rejects child Task/frame preparation as the primary CPU-gap cause. R250 tested source-level CPU attribution but its Cranelift phase coverage invalidated the triplet. R251 identifies repeated native-value sweep/hash cost as a causal candidate; R252's slot-epoch candidate passed its three-pair causal retention screen. R253 completed the unchanged formal ten-triplet ARM64 gate: both Rust producers remain below C++ on required bounds. R254's C++ JIT PCs remained unmapped because its existing code-range sink was not enabled; its raw traces were purged after sensitive inherited environment data was found in metadata. R255 freezes owner attribution using the existing sink, bounded steady/wall clock alignment, and an explicit process environment. R256 completed three valid profiles and found distributed ownership. R257's 32,768-allocation cadence candidate passed three isolated correctness modules, but its frozen four-arm ARM64 causal screen rejected it on the peak-RSS bound; the candidate was removed from the current implementation. V3-05 remains unpassed and the sole ledger remains unchanged.
 Owner: Runtime implementation maintainers.
 
 ## Purpose
@@ -69,7 +69,7 @@ its ARM64 result records a Cranelift regression against the Rust interpreter,
 not a Rust-versus-C++ comparison. The user has now made Rust performance at
 least equal to C++ an explicit requirement. The current scope therefore adds
 two atomic modules: one freezes the real-workload comparison protocol, and one
-requires both Rust execution solutions to meet that protocol. The latest
+requires both Rust execution solutions to meet that protocol. An earlier
 complete formal current-source ARM64 comparison, R159, completed all ten paired
 triplets. Both Rust backends have higher throughput and lower interpreter p95
 and peak RSS than C++; interpreter CPU/response is 1.433x C++, Cranelift
@@ -92,17 +92,774 @@ the R29 acquisition records interpreter throughput at 62.04% of C++ and
 Cranelift throughput at 56.19%. R37 and R38 three-pair SQL-validation-cache
 screens also failed: both Rust solutions measured about 39% of C++ throughput
 and 16.9–18.1x CPU per response, so the cache was removed. These diagnostic
-screens add no modules. Current progress remains **28/29 modules
-(96.55%)**. V3-05 remains the only pending module; Rust/C++ parity is not
-claimed until it passes.
+screens add no modules. R234 is the latest complete formal ten-pair ARM64
+comparison of the current producers after R231/R232 cold-entry and owner
+lifecycle changes. A post-acquisition source audit found that Rust's
+background worker only changes owner state; it does not prepare the compilation
+catalog as the C++ worker does. R234 is therefore not a post-alignment
+comparison. Its interpreter ratios are throughput 1.4021 [1.3631, 1.4386],
+startup 0.8865 [0.8505, 0.9087], p95 0.7734 [0.5028, 0.8317], CPU/response
+1.3779 [1.3123, 1.4275], and peak RSS 0.4233 [0.4229, 0.4283]. Cranelift
+ratios are throughput 0.1495 [0.1475, 0.1588], startup 1.7553 [1.7370,
+1.8473], p95 6.6872 [3.7967, 6.9091], CPU/response 6.1073 [5.7234, 6.2299],
+and peak RSS 0.6079 [0.6056, 0.6482]. The interpreter fails only CPU/response;
+Cranelift fails all five metrics. R234 establishes the current producer gap,
+not the outcome of a fully C++-aligned Rust owner-preparation strategy.
+Rust/C++ parity remains unestablished.
+Current progress remains **28/29 modules (96.55%)**. V3-05 is the only pending
+module; no performance claim is accepted until both Rust producers pass every
+frozen bound on current source.
+
+R231 changed Rust Cranelift cold-entry execution to the checked interpreter
+and added native promotion after eight callback invocations. R232 demonstrated
+that the initial Rust implementation still compiled declarations synchronously
+from the callback, unlike C++'s background component catalog publication.
+R233 retained a failed acquisition in which a scoped publication worker blocked
+shutdown. R234 follows the corrected shutdown lifecycle and on-demand
+declaration compilation path; it passed route, async-continuation, pre-effect,
+response, database, and shutdown checks, but still fails the performance gate.
+A later source audit found that its background thread only changes owner state
+and does not perform C++-equivalent catalog preparation. See R232–R234 below.
 
 | Workstream | Accepted / target | Progress | Remaining boundary |
 |---|---:|---:|---|
 | V0 — bounded same-CFG feasibility | 1 / 1 | 100% | None within the scalar smoke contract. |
 | V1 — selected correctness and failure-boundary modules | 22 / 22 | 100% | V1-22 `std.gc` contract and standard-library intrinsic registration audit passed. |
 | V2 — backend-owner decision | 1 / 1 | 100% | Bounded Rust Cranelift viability is recorded; ordinary product ownership is unchanged. |
-| V3 — performance qualification | 4 / 5 | 80% | The C++ comparison is measured; both Rust backends fail throughput and other bounds, so root-cause work and parity re-acquisition remain. |
+| V3 — performance qualification | 4 / 5 | 80% | R246 current-source baseline: interpreter misses CPU/response; Cranelift misses throughput, startup, p95, and CPU/response. Phase 2 causal confirmation remains. |
 | **Total** | **28 / 29** | **96.55%** | **One new parity module is pending; 27/27 remains the completed original scope.** |
+
+### V3-05 Rust/C++ comparison and strategy correction (R233–R234)
+
+R233 is an incomplete acquisition, not a performance result. Its first triplet
+ended because a scoped component-compilation worker blocked normal Cranelift
+shutdown; the collector forced that process to exit. It produced no paired
+ratios and no performance decision. The lifecycle was corrected before the
+next acquisition. See the [R233 failure receipt]
+(evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261129-r233/result.md).
+
+R234 completed all ten isolated ARM64 triplets. Both Rust producers passed the
+response replay, unchanged-database, and clean-shutdown checks. The paired
+candidate/C++ medians and 95% bootstrap intervals are:
+
+| Metric | Rust interpreter / C++ | Rust Cranelift / C++ | Required bound |
+|---|---:|---:|---:|
+| Validated throughput | 1.4021 [1.3631, 1.4386] | 0.1495 [0.1475, 0.1588] | lower bound >= 1.00 |
+| Startup | 0.8865 [0.8505, 0.9087] | 1.7553 [1.7370, 1.8473] | upper bound <= 1.00 |
+| p95 latency | 0.7734 [0.5028, 0.8317] | 6.6872 [3.7967, 6.9091] | upper bound <= 1.00 |
+| CPU per response | 1.3779 [1.3123, 1.4275] | 6.1073 [5.7234, 6.2299] | upper bound <= 1.00 |
+| Peak RSS | 0.4233 [0.4229, 0.4283] | 0.6079 [0.6056, 0.6482] | upper bound <= 1.00 |
+
+The interpreter fails CPU/response; Cranelift fails all five bounds. The
+R234 shows both Rust candidates still miss parity, but it was not a
+post-alignment experiment: Rust's worker only changes lifecycle state, while
+C++ prepares and publishes a real component catalog in the background. Keep
+R234 as current-producer evidence and do not attribute its result to full
+strategy alignment. V3-05 remains **0/1**, and the sole ledger remains **28/29
+(96.55%)**. No metric or point is inferred from R233. See the
+[R234 result](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261129-r234/result.md),
+[R234 correction](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261129-r234/amendment-01.md),
+[frozen protocol](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261129-r234/acquisition-plan.md),
+and [raw paired summary](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261129-r234/raw/summary.json).
+
+### V3-05 array-iteration capability preflight (R235)
+
+The reachable-code preflight now checks `ForEachArray` terminators with the
+same array-type predicate used by Cranelift lowering. An unsupported or
+non-array iterable is rejected before application effects rather than being
+discovered only when its function body is lowered. The isolated regression
+mutates a checked loop to an integer iterable after a host-effect call and
+proves the host call count remains zero:
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=engine/target/solutions/rust/aarch64-apple-darwin-rust-1.98.1-release-native-baseline cargo test --manifest-path engine/Cargo.toml --no-default-features --features solution-native-baseline --lib native_preflight_rejects_unsupported_array_iteration_before_execution
+```
+
+The test passed on native ARM64. R235 closes this one terminator capability
+gap only. Reachable-code preflight is not yet complete, and Rust still prepares
+its Cranelift catalog synchronously; this is not C++ strategy alignment and
+does not authorize another performance comparison. Keep the sole ledger at
+**28/29 (96.55%)**, with V3-05 **0/1**.
+
+### V3-05 branch-condition pre-effect preflight (R236)
+
+The reachable-code terminator preflight now checks the same `Bool` condition
+contract used by Cranelift branch lowering. The isolated ARM64 regression
+corrupts a checked branch condition to `Int` after compiling a program whose
+entry first calls a host effect; native execution rejects the CFG with
+`native branch condition must have Bool type`, and the host call count remains
+zero. The module passed with:
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=engine/target/solutions/rust/aarch64-apple-darwin-rust-1.98.1-release-native-baseline cargo test --manifest-path engine/Cargo.toml --no-default-features --features solution-native-baseline --lib native_preflight_rejects_invalid_branch_before_execution
+```
+
+R236 adds pre-effect coverage for this branch contract only. It does not
+complete reachable-code preflight or align Rust's synchronous compilation
+catalog preparation with the C++ background publication strategy. It adds no
+ledger point: the sole ledger remains **28/29 (96.55%)**, and V3-05 remains
+**0/1**.
+
+### V3-05 compiler-owner strategy research and architecture decision (R237)
+
+Primary-source research of Wasmtime, V8, and Cranelift supports separating
+checked program preparation, background-safe compiler work, executable-code
+publication, and runtime-owned mutable state. Wasmtime validates and creates a
+module environment before compiling functions independently into inert
+artifacts, then installs executable code into a retained compiled-module owner
+([Wasmtime architecture](https://docs.wasmtime.dev/contributing-architecture.html)).
+V8's background compiler avoids accessing mutable runtime-heap objects and
+defers heap-dependent finalization; it also keeps inner-function compilation
+lazy where that is appropriate ([V8 background compilation](https://v8.dev/blog/background-compilation),
+[V8 WebAssembly pipeline](https://v8.dev/docs/wasm-compilation-pipeline)).
+Cranelift's `JITModule` is `Send` but not `Sync`; function definition and
+finalization mutate it, and returned entry pointers remain valid only while
+the module's code memory remains alive ([Cranelift JITModule API](https://docs.rs/cranelift-jit/latest/cranelift_jit/struct.JITModule.html)).
+
+The current VJ ownership boundary is the constraint to fix: `ModuleAnalysis`
+owns a mutable `TypeStore`, then typed HIR and CFG borrow it; Rust
+`run_application` synchronously constructs `NativeCompiledFunction`; and
+`NativeCompilationOwner::schedule_component_baseline` currently launches a
+thread that changes lifecycle state without preparing a compiler catalog.
+By comparison, C++ `ComponentBaselineCode::compile(..., eager=false)` prepares
+the retained catalog and per-function slots without emitting machine code;
+the tier worker publishes that owner, and `ensure_compiled` emits a function
+when first used.
+
+The VJ adaptation is an immutable checked-compilation owner rather than a
+copy of another engine's compiler:
+
+1. After body checking completes, make the checked type graph and CFG metadata
+   share an immutable `Arc` owner. Keep type interning mutable only during
+   checking; do not deep-clone the type graph, forge `'static` references, or
+   let the worker access interpreter, host, Task, closure, or GC state.
+2. Complete reachable-callable and terminator preflight synchronously before
+   any user-visible or host effect. The worker may prepare compiler metadata,
+   but must not discover an unsupported reachable CFG after execution starts.
+3. Start in the checked interpreter. At the existing promotion threshold,
+   schedule one deduplicated component-catalog preparation on a worker that
+   owns the immutable checked input. Publish the catalog only after preparation
+   succeeds; interpreter execution remains the fallback while it is pending.
+4. Keep one mutable `JITModule` owner. Compile each reached declaration lazily
+   under that owner, finalize its definitions before publishing its entry, and
+   retain the owner until no native activation, callback, or continuation can
+   use its pointers. Worker retirement must settle before those inputs or code
+   are reclaimed.
+5. Independently verify pre-effect rejection, cold interpreter fallback,
+   single catalog publication, per-function publication, async Task/capture/GC
+   lifetime, and shutdown. Then reacquire the frozen ten-pair ARM64 comparison
+   for interpreter and Cranelift across all five V3-05 metrics.
+
+This is an architecture direction, not implemented strategy alignment or a
+performance result. The specific implementation work is to change checked
+type/CFG ownership so a worker can safely retain the immutable input without
+copying it, then make the published native owner perform real catalog setup.
+R237 adds no module or score; the sole ledger remains **28/29 (96.55%)** and
+V3-05 remains **0/1**.
+
+### V3-05 frozen implementation methodology and execution plan (R238)
+
+R238 freezes the implementation approach before further source changes. The
+objective is Rust/C++ strategy parity for the existing VJBlog service workload,
+not a new backend, a benchmark-only path, or a revised acceptance target. The
+current R234 result remains the pre-alignment baseline. The V3-05 gates and
+ten-pair ARM64 protocol in R234 are unchanged: validated throughput lower
+95% confidence bound at least 1.00; startup, p95 latency, CPU per response,
+and peak RSS upper 95% confidence bounds at most 1.00, for **both** Rust
+execution solutions against C++. Correctness replay, unchanged database, and
+clean shutdown remain prerequisites.
+
+#### Selected architecture
+
+Use a checked-program-owned immutable compilation input and a real, retained
+component compiler owner, matching the observable C++ tier lifecycle while
+keeping Rust's checked CFG and Cranelift implementation. Freeze the type graph
+only after body analysis finishes; the owner carries shared `Arc` ownership of
+the frozen type graph and existing immutable CFG/catalog data. CFG execution
+and compilation obtain short-lived borrowed views from that owner. Do not deep
+clone the type graph, extend references beyond their owner, introduce unsafe
+lifetimes, or expose interpreter/host/Task/closure/GC state to compilation
+workers. Mutable type interning ends before publication; after that boundary,
+all readers see the same immutable graph and type IDs.
+
+Keep admission separate from code generation. Before application or host
+effects, synchronously validate every reachable callable target and terminator
+that can make the selected checked program unsupported. Represent the result
+as immutable prepared metadata owned with the checked program. This preserves
+fail-closed behavior and prevents a background worker from discovering a
+semantic rejection after effects have begun. It does not eagerly emit native
+machine code.
+
+At the existing promotion threshold, schedule exactly one deduplicated worker
+for the checked-program owner. The worker prepares the real declaration
+catalog and Cranelift compilation context from immutable input; interpreter
+execution continues while preparation is pending or has failed. One owner
+serializes mutation of its `JITModule` because Cranelift marks it `Send` but
+not `Sync`. A declaration becomes dispatchable only after its definition is
+finalized. Retain the catalog/JIT owner until all activations, callbacks, and
+continuations holding its entry pointers have ended; shutdown joins or settles
+the worker before reclaiming either code memory or its checked input. A failed
+worker publishes no partial catalog or function pointer and leaves the
+validated interpreter path available.
+
+This is the selected fit, rather than a wholesale Wasmtime or V8 port:
+Wasmtime's separation of validation, parallel compilation artifacts, and
+executable installation informs the ownership boundary; V8's rule that
+background compilation must not access mutable runtime heap informs the worker
+boundary; Cranelift's actual `JITModule` mutability and pointer-lifetime
+contract determines serialization and retention. The C++ implementation is
+the strategy comparator, while the checked-program contract remains the
+correctness authority.
+
+#### Fixed execution sequence and acceptance gates
+
+| Step | Bounded change | Isolated acceptance before proceeding |
+|---|---|---|
+| 1. Freeze checked input | Move the completed type graph into shared immutable ownership; make CFG/catalog access retain that owner without deep-copying or unsafe lifetime extension. | Build the relevant Rust configurations; one isolated lifetime/identity module proves owner retention and stable `TypeId` lookup after the checking session returns. Existing interpreter differential modules remain unchanged. |
+| 2. Freeze preflight | Separate reachable-callable/terminator admission from native compilation preparation and return immutable prepared facts. | Atomic invalid-callable and invalid-terminator modules each prove rejection before a host-effect counter changes; supported CFG still produces the same interpreter result. |
+| 3. Publish a real catalog | Replace the state-only thread with one deduplicated worker that builds the retained component catalog from the immutable prepared input. | Atomic lifecycle module proves one job per owner, interpreter fallback while pending, one complete publication on success, and no partial publication on failure. |
+| 4. Publish code safely | Serialize per-declaration mutation, finalize before dispatch publication, and retain the JIT owner across active Task/callback/continuation use. | Separate atomic modules prove first-use compilation, async continuation/callback validity, and clean shutdown with no stale entry pointer. |
+| 5. Qualify performance | Make no further strategy changes during acquisition; run the frozen ten paired ARM64 triplets for C++, Rust interpreter, and Rust Cranelift. | Both Rust candidates pass all five R234 confidence-bound gates and all three correctness/shutdown prerequisites. Only then V3-05 changes from 0/1 to 1/1. |
+
+If an isolated gate fails, stop at its owning boundary and use that module's
+failure evidence to repair the root cause; do not run later gates or broaden
+the denominator. If strategy alignment passes correctness but either Rust
+candidate misses a frozen metric, preserve V3-05 at 0/1 and use one
+module-isolated ARM64 trace to identify the dominant measured phase before
+selecting a causal change. Do not repeat unchanged broad suites or tune from
+noise. Reacquire all five metrics only after the selected causal change passes
+its owning correctness modules. Intel remains limited to basic Docker
+correctness and supplies no performance evidence.
+
+R238 freezes the method and architecture. Its first implementation result is
+recorded in R239; the architecture decision adds no score. The sole ledger
+remains **28/29 (96.55%)**, and V3-05 remains **0/1**.
+
+### V3-05 immutable checked type owner and detached CFG lifetime (R239)
+
+The successful `CheckedProgram` now publishes its type graph as shared
+immutable `Arc<TypeStore>` ownership. Module and body analysis retain the sole
+mutable owner while interning and contextual typing are in progress; body
+analysis requires unique Arc access. Typed CFG lowering then clones that same
+Arc into `TypedCfgProgram`, whose immutable module, host, and source metadata
+were already Arc-owned. The CFG no longer borrows the checking session, so a
+future compiler worker can own the checked CFG without copying the type graph
+or extending a reference lifetime. Portable CFG restoration follows the same
+owner contract.
+
+The isolated ARM64
+`typed_cfg_retains_shared_type_owner_after_checked_session_drop` module passed.
+It proves the checked program and CFG share the identical Arc, then drops both
+the checked program and compilation session and verifies that the CFG still
+resolves the same `TypeId` to `Int`. The native-baseline library check and
+format check passed. No unsafe lifetime, deep type-graph copy, semantic
+behavior change, or C++ change was introduced in this ownership slice.
+
+This completes R238 step 1's owner-retention acceptance only. Synchronous
+reachable-code preflight, real background catalog preparation, safe function
+publication, async runtime lifetime, and the frozen performance gate remain
+open. R239 adds no ledger row or score: the sole ledger remains **28/29
+(96.55%)**, and V3-05 remains **0/1**. The ARM64 module command was:
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=engine/target/solutions/rust/aarch64-apple-darwin-rust-1.98.1-release-native-baseline cargo test --manifest-path engine/Cargo.toml --no-default-features --features solution-native-baseline,execution-diagnostics --lib typed_cfg_retains_shared_type_owner_after_checked_session_drop
+```
+
+### V3-05 owned native preflight result (R240)
+
+Native admission now returns an owned `NativePreparedProgram`: it retains an
+`Arc<TypedCfgProgram>`, the entry identity, reachable declaration identities,
+and immutable callable-target analysis. The preflight itself still runs
+synchronously before the native entry can execute. Compilation reconstructs
+short-lived function borrows from the retained checked CFG, so the prepared
+result does not retain references into a checking session or a caller-owned
+program. Existing direct-call and task-entry ABIs are unchanged.
+
+The isolated ARM64
+`native_preflight_rejects_invalid_branch_before_execution` and
+`native_preflight_rejects_invalid_reachable_closure_identity_before_execution`
+modules passed; both invalid programs are rejected before their counted host
+effect occurs. The supported
+`native_compound_integer_assignments_match_the_interpreter` differential also
+passed. Native-baseline `cargo check`, `cargo fmt --check`, and
+`git diff --check` passed. The checks use the target-specific ARM64 Cargo cache;
+each module runs in its own test process.
+
+This completes the owned-result implementation slice for R238 step 2, not the
+entire admission proof: all remaining lowering-time rejection classes still
+need classification and pre-effect coverage before background preparation can
+be relied on. No worker, catalog publication, performance claim, ledger row,
+or score is added. R240 adds no ledger row or score; the sole ledger remains
+**28/29 (96.55%)**, and V3-05 remains **0/1**. The isolated module commands
+were:
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=engine/target/solutions/rust/aarch64-apple-darwin-rust-1.98.1-release-native-baseline cargo test --manifest-path engine/Cargo.toml --no-default-features --features solution-native-baseline,execution-diagnostics --lib native_preflight_rejects_invalid_branch_before_execution
+CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=engine/target/solutions/rust/aarch64-apple-darwin-rust-1.98.1-release-native-baseline cargo test --manifest-path engine/Cargo.toml --no-default-features --features solution-native-baseline,execution-diagnostics --lib native_preflight_rejects_invalid_reachable_closure_identity_before_execution
+CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=engine/target/solutions/rust/aarch64-apple-darwin-rust-1.98.1-release-native-baseline cargo test --manifest-path engine/Cargo.toml --no-default-features --features solution-native-baseline,execution-diagnostics --lib native_compound_integer_assignments_match_the_interpreter
+```
+
+### V3-05 real background catalog worker (R241)
+
+Entry setup now completes and retains the owned native preflight before user or
+host effects, but no longer builds the Cranelift catalog synchronously. After
+the existing promotion threshold, one owner-deduplicated worker prepares the
+real `NativeCompiledFunction` catalog from the owned checked CFG, frame
+layouts, liveness, and callable facts. It publishes the complete compiler owner
+under one state transition. Pending and failed states expose no function
+pointer, so interpreter execution remains available. Session retirement marks
+the owner unavailable and joins its worker before the session releases its
+compiler state.
+
+The isolated ARM64
+`native_compilation_owner_publishes_complete_catalog_atomically` module passed.
+It proves interpreter execution before scheduling, `None` dispatch while
+pending, idempotent scheduling (one worker per owner), complete catalog
+publication with no function pointer published prematurely, first-use entry
+compilation, and a controlled failed-result transition that publishes no
+catalog. The existing checked integer compiler, invalid-branch and invalid
+closure preflight modules, async shared-cell regression, and VJBlog HTTP
+callback regression also passed independently. The HTTP regression's
+diagnostics recorded zero native task steps, so it proves the fallback route
+path and does not qualify native callback execution. Native-baseline
+`cargo check`, formatting, and `git diff --check` passed on ARM64.
+
+R241 completes R238 step 3's catalog lifecycle slice, not safe native-code
+publication or async runtime lifetime. First-use code publication is still
+serialized by the owner lock but has not yet passed the separate R238 step 4
+pointer-lifetime and callback acceptance. No performance comparison was run;
+the frozen ARM64 gate remains after step 4. R241 adds no ledger row or score:
+the sole ledger remains **28/29 (96.55%)**, and V3-05 remains **0/1**. The
+atomic worker-module command was:
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=engine/target/solutions/rust/aarch64-apple-darwin-rust-1.98.1-release-native-baseline cargo test --manifest-path engine/Cargo.toml --no-default-features --features solution-native-baseline,execution-diagnostics --lib native_compilation_owner_publishes_complete_catalog_atomically
+```
+
+### V3-05 compiler-owner architecture review (R242)
+
+The implementation sequence was reviewed against primary-source designs from
+V8, SpiderMonkey, Wasmtime, LLVM ORC, and the current C++ component owner. The
+common boundary is explicit ownership transfer: background work consumes
+owned or immutable compiler inputs; runtime-owned mutable state stays with its
+execution context; generated code is not callable until a serialized
+finalization/publication step makes both the entry and its code owner visible;
+shutdown settles in-flight jobs before releasing their inputs or code.
+
+The upstream mechanisms are not interchangeable. V8 prepares a compilation
+job and its dependency information on the runtime thread, runs constrained
+optimization in the background, then validates dependencies and installs code
+on the owning thread ([V8 concurrent compilation job API](https://chromium.googlesource.com/v8/v8/+/216bcf9fb3cd1e24e06d594c5f6a2ebfdcf37d1c/src/compiler.h),
+[background compilation design](https://chromium.googlesource.com/v8/v8/+show/d6a92ca4858786aef57a8cf49b359742ea1194aa/docs/compiler/concurrency-and-background-compilation.md)).
+SpiderMonkey's ref-counted, realm-independent `Stencil` is an owned frontend
+artifact that may be produced off-thread and later instantiated in a runtime
+realm ([SpiderMonkey JSStencil API](https://raw.githubusercontent.com/mozilla-firefox/firefox/main/js/public/experimental/JSStencil.h)).
+Wasmtime separates a shareable compilation `Engine` and compiled `Module` from
+the short-lived, single-threaded `Store` that owns instances and host state
+([Wasmtime architecture](https://docs.wasmtime.dev/contributing-architecture.html),
+[Engine API](https://docs.wasmtime.dev/api/wasmtime/struct.Engine.html),
+[Store API](https://docs.wasmtime.dev/api/wasmtime/struct.Store.html)).
+LLVM ORC transfers a materialization unit's program representation into the
+compiler call and resolves lookups only when definitions are safely
+materialized; its dependency tracking prevents releasing code still needed by
+other definitions ([ORCv2 design](https://llvm.org/docs/ORCv2.html)).
+
+For this VJ path, the C++ `ComponentBaselineCode` is the direct lifecycle
+comparator: it retains the immutable checked program, initializes a stable
+per-function catalog in the background, serializes first-use function
+compilation, installs each allocation before a release-store of its entry,
+and retains the catalog for the checked generation. Rust must match those
+observable lifecycle properties, not copy V8's heap broker, SpiderMonkey's
+GC-specific stencil, Wasmtime's Wasm `Store`, or ORC's linker architecture.
+The checked CFG and Rust runtime are the semantic and ownership authorities.
+
+#### Frozen VJ ownership model
+
+1. **Checked generation:** one immutable, reference-counted owner contains the
+   checked CFG, frozen type graph, callable facts, and preflight result. Type
+   interning ends before this owner is published. Compiler jobs retain this
+   owner directly and carry stable declaration identities; they never borrow
+   from a checking session or access interpreter, host, Task, closure, or GC
+   state.
+2. **Catalog worker:** the promotion threshold schedules at most one job for
+   the generation. It builds the complete Cranelift catalog from the immutable
+   input. `Pending`, `Ready`, `Failed`, and `Retired` are generation states;
+   no partially prepared catalog or callable entry is observable. Runtime
+   execution keeps using the interpreter while the catalog is pending or
+   failed.
+3. **First-use code installation:** one retained compiler owner exclusively
+   serializes mutation of its `JITModule`. For a declaration, lowering,
+   definition, relocation/finalization, and entry lookup complete before the
+   dispatch record becomes visible. The entry and the code-memory owner form
+   one lifetime unit: every execution state that can resume or invoke that
+   entry retains that unit. Do not expose a bare address beyond the owning
+   session/generation or rely on a caller to keep an unrelated map alive.
+4. **Runtime and callbacks:** a runtime session owns mutable host bindings,
+   task queues, activations, and callback delivery. Compilation workers do
+   not invoke host callbacks. A callback enters the same session that owns
+   its task state; async suspension/resumption retains the compiled-code
+   lifetime unit until settlement or cancellation.
+5. **Retirement:** closing a generation prevents new scheduling and
+   publication, joins its compiler worker, settles or cancels its in-session
+   tasks, and only then releases dispatch records and JIT code memory. A
+   retired generation cannot publish or resume an entry.
+
+This retains R238's selected C++-aligned strategy while making code-pointer
+ownership an explicit invariant rather than an inference from the session
+map. At R242, step 4 had not demonstrated native Task/callback execution or
+the lifetime unit through resumption; the HTTP route test's native Task-step
+count was zero. R243 adds the native callback route and host-event
+suspend/resume evidence. R242 itself changed no source behavior and added no
+acceptance point.
+
+#### Implementation and acceptance order
+
+| Order | Work | Required isolated evidence |
+|---|---|---|
+| A | Preserve pre-effect whole-reachable-program admission and immutable generation ownership. | Existing R239–R240 owner-retention, invalid-branch, invalid-closure, and supported-CFG modules remain the evidence. |
+| B | Keep one generation-scoped catalog worker with all-or-nothing publication and interpreter fallback. | Existing R241 atomic catalog lifecycle module remains the evidence. |
+| C | Make code entry publication retain its code-generation lifetime unit across a real native Task and host callback. | R243 passes on ARM64: the real route callback suspends on pending host Tasks (`native_task_suspensions=7`), both backends complete all 20 host Task events and match the response, and the owner remains live through callback completion. |
+| D | Prove retirement with both pending and completed work. | Passed: R244 holds a successfully compiled catalog before publication, starts retirement, proves retirement waits for worker exit, then proves the retired owner did not publish and cannot dispatch. R243 proves completed callbacks/Tasks precede session retirement and stale dispatch is rejected after close. |
+| E | Reacquire the frozen V3-05 performance protocol. | Only after A–D pass, run the existing ten paired ARM64 triplets and require both Rust solutions to meet all five frozen confidence-bound limits. |
+
+Do not use sleeps or callback-count luck to make C deterministic. Use
+test-owned synchronization points around catalog readiness or first-use
+publication and a controlled host event for suspension, leaving production
+scheduling and callback semantics unchanged. If inspection shows that the
+current session already supplies the required lifetime unit, test that
+ownership directly; otherwise change the owner representation before
+accepting C. A failure is fixed in the owning publication or runtime-lifetime
+boundary, then only its dependent atomic module and direct regression are
+rerun.
+
+R242 records architecture research and the revised implementation order only.
+R243 completes the callback/suspended-Task portion of order C. R244 completes
+the pending-publication portion of order D together with R243's completed-task
+retirement checks. No denominator or score changes: the sole ledger remains
+**28/29 (96.55%)**, and V3-05 remains **0/1**. Correctness orders A–D now pass;
+the next step is the frozen ARM64 performance qualification.
+
+### V3-05 real route callback with native Task ownership checks (R243)
+
+The isolated `native_backend_serves_vjblog_posts_route_through_http_callback`
+module now checks the real `/api/posts` route on both the interpreter and
+Cranelift. It verifies matching HTTP 200 responses, the page-size-10 empty
+result, the `nosniff` header, matching query traces, and the callback lifecycle.
+The test host holds each database Task pending and resolves it only through
+the next explicit host completion event. The native session asserts that
+published Task entries have a live compilation owner, session close retires
+that owner, and the retired owner refuses new dispatch.
+
+On native ARM64, the isolated test passed in both the parent and fresh child
+test processes. Each backend completed ten callbacks and twenty database Task
+completion events. Cranelift diagnostics recorded nine Task creations, 26
+native Task steps (10 initial and 16 resume steps), 17 advances, and seven
+native Task suspensions. The response and query-trace contracts passed, and
+the code owner remained live until session retirement. This completes R238
+step 4's active callback/suspend-resume ownership subcase. The independent
+pending-worker retirement subcase remains in step 4. No performance data was
+collected and no ledger point was added. The sole ledger remains **28/29
+(96.55%)**, with V3-05 **0/1**. See the [R243 module plan](evidence/runtime-backend-validation/native-task-callback-owner-arm64-20261129-r243/module-plan.md)
+and [receipt](evidence/runtime-backend-validation/native-task-callback-owner-arm64-20261129-r243/receipt.json).
+
+The ARM64 module command was:
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=engine/target/solutions/rust/aarch64-apple-darwin-rust-1.98.1-release-native-baseline cargo test --manifest-path engine/Cargo.toml --no-default-features --features solution-native-baseline,execution-diagnostics --lib native_backend_serves_vjblog_posts_route_through_http_callback
+```
+
+### V3-05 catalog retirement before publication (R244)
+
+The isolated
+`native_compilation_owner_retirement_blocks_pending_publication` module uses a
+test-owned condition-variable gate immediately before the catalog worker's
+publication transition. The worker first compiles the real catalog
+successfully, then waits at the gate. The test starts owner retirement and
+observes the `Retired` lifecycle before releasing the worker; retirement must
+still be waiting because it joins the worker. Once released, the worker's
+publication compare-exchange cannot transition `Retired` to `Published`.
+The module then verifies that no dispatch is available and the owner state is
+not `Ready`. The gate exists only under `cfg(test)` and does not change
+production scheduling.
+
+The ARM64 module passed in the parent and its isolated child process. It proves
+pending-publication shutdown ordering directly, rather than inferring it from
+the worker counter or a timing delay. Together with R243's completed
+Task/callback retirement case, this completes R238 order D. It adds no ledger
+point; the sole ledger remains **28/29 (96.55%)**, with V3-05 **0/1**. No
+performance data was collected in this correctness module. See the [R244
+module plan](evidence/runtime-backend-validation/native-catalog-retirement-arm64-20261129-r244/module-plan.md)
+and [receipt](evidence/runtime-backend-validation/native-catalog-retirement-arm64-20261129-r244/receipt.json).
+
+The exact ARM64 module command was:
+
+```sh
+CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=engine/target/solutions/rust/aarch64-apple-darwin-rust-1.98.1-release-native-baseline cargo test --manifest-path engine/Cargo.toml --no-default-features --features solution-native-baseline,execution-diagnostics --lib native_compilation_owner_retirement_blocks_pending_publication
+```
+
+### V3-05 performance architecture and causal-method freeze (R245)
+
+R245 freezes the method and target architecture before the next production-code
+change. It does not add an acceptance module, change the V3-05 denominator, or
+revise its performance limits. R238's checked-generation, compiler-owner,
+publication, callback-lifetime, and retirement decisions remain valid; R239–R244
+have passed their isolated gates. Those decisions solve safe ownership and cold
+preparation, but do not by themselves explain or close the measured steady-state
+CPU and latency gap. Do not treat completion of R238 orders A–D as performance
+strategy alignment.
+
+#### Evidence-bounded root cause
+
+R234 is a pre-alignment comparison, not a current-source result. It recorded
+Rust interpreter CPU/response at 1.3779 [1.3123, 1.4275] times C++, and Rust
+Cranelift at 6.1073 [5.7234, 6.2299] times C++; Cranelift throughput was
+0.1495 [0.1475, 0.1588] times C++. The source manifest differs from the current
+worktree, so these values quantify the historical gap only. They must not be
+used as the current baseline or credited to R239–R244. R246 rebuilt and pinned
+all three producers from the current worktree and completed the frozen ten-pair
+ARM64 protocol; its numbers below supersede R234 for current-source comparison.
+
+The strongest root-cause evidence is the execution path, not the catalog worker:
+
+* R70 attributes 7.700 s of 7.710 s inclusive native task-step time to generated
+  Cranelift entry invocations (99.863%); adapter work outside those entries is
+  about 81 ns per request. Host bodies and native-value sweeps are nested within
+  generated invocation time and cannot be added to it.
+* R73 rejected runnable-child queue reordering: the paired CPU/response ratio
+  regressed to 1.0177 [1.0045, 1.0191], and source tracing showed that the
+  change did not remove generated-entry re-entry. Its evidence attributes the
+  structural difference to C++ admitting eligible awaited calls into an
+  existing component frame while Rust creates and advances a separate child
+  Task/native activation.
+* Current Rust source represents native outcomes as `Returned`, `Pending`,
+  `Activation`, and `CallActivation`, and executes them through
+  `execute_task_step`/`advance_native_task`. C++ runs a compiled function through
+  `ComponentBaselineCode::run` inside its existing component-frame scheduler.
+  This is a concrete, source-localized candidate cause; current-source dynamic
+  counts must confirm it before code is changed.
+
+The evidence does not show that Cranelift machine-code generation itself is
+the root, nor that every async call can be fused. The selected hypothesis is
+the per-call activation/continuation protocol on eligible awaited native calls.
+Treat it as falsifiable: if current-source counters show that those calls do not
+account for a material share of native entry transitions or time, do not
+implement fusion; return to the measured owning path. Amdahl's-law lower bounds
+from R234 are historical prioritization only: interpreter CPU/response would
+need about 27.5% less Rust CPU to reach parity, while Cranelift would need about
+83.6% less CPU and 6.69x its measured throughput. These calculations motivate a
+structural hypothesis rather than another isolated helper tweak; they are not
+current acceptance data.
+
+#### Selected execution architecture
+
+Keep Cranelift as the native code generator and retain the R238 immutable
+checked-generation and code-owner model. Rebuild the Rust native execution
+protocol around a generation-owned native call/continuation stack, rather than
+extending the current one-Task/one-activation-per-async-call protocol:
+
+1. **Checked generation:** retain one immutable `Arc<TypedCfgProgram>` with
+   admission facts and stable declaration identities. Whole-reachable-program
+   validation still completes before user or host effects. The compiler may
+   retain this data, but never mutable interpreter, host, Task, closure, or GC
+   state.
+2. **Compiled generation:** one owner serializes `JITModule` mutation and owns
+   all finalized code, per-declaration publication state, and code-pointer
+   lifetime. The existing background worker prepares immutable compiler
+   metadata; it does not touch runtime state. A function is callable only after
+   finalization and atomic publication. Existing owner retirement behavior is
+   preserved.
+3. **Execution session:** each request/session exclusively owns mutable host
+   bindings, heap and GC roots, callback delivery, cancellation, and externally
+   observable Task identities. It retains the compiled-generation owner while
+   any native frame or continuation can resume into its code.
+4. **Native call/continuation stack:** lower statically proven, directly
+   awaited native calls into the parent's compiled activation/frame stack.
+   Continue through completed internal calls without allocating and scheduling
+   a separate child Task or returning to the outer Rust scheduler at each call.
+   Suspend only when the awaited operation is genuinely pending outside the
+   native call chain (for example, a host completion); resume from an owned
+   typed continuation frame. Preserve ordinary Task creation when Task identity
+   escapes, the target is dynamic, or existing semantics require independent
+   scheduling. Do not fuse an edge whose observable behavior is unproven.
+5. **Runtime helpers:** generated code uses the narrow existing checked runtime
+   ABI for host effects, heap access, and GC safepoints. Root slots and
+   cancellation/defer state remain owned by the session's continuation stack;
+   do not bypass these semantics for a benchmark path.
+
+This is a VJ-specific adaptation, not a port of Wasmtime, V8, or LLVM ORC.
+Wasmtime's immutable compiled `Module` versus isolated mutable `Store`, V8's
+rule against background access to mutable runtime-heap objects, and ORC's
+materialization/lifetime tracking support the ownership seams. Cranelift's
+`JITModule` API requires mutable definition/finalization and states that code
+pointers remain valid only while their module-owned memory lives. Those sources
+support the safety model, not the performance hypothesis. The C++ component
+engine supplies the observable call/continuation behavior to match; its machine
+code emitter is not copied wholesale, and C++ is modified only if a concrete
+contract defect is found.
+
+#### Fixed method and implementation order
+
+| Phase | Work | Exit condition before the next phase |
+|---|---|---|
+| 0. Design freeze | Preserve R238–R244 ownership decisions; adopt the falsifiable awaited-call hypothesis and the architecture above. | This R245 record is the controlling design. No source edit is made to improve performance before the next two evidence gates. |
+| 1. Current-source baseline | Rebuild C++, Rust interpreter, and Rust Cranelift from one frozen source state on native ARM64. Record source manifests, target/configuration identities, executable identities, and exact commands. Run the already-frozen ten paired triplets; do not alter workload, metrics, resampling, or parity limits. | A complete current-source baseline with response replay, database immutability, clean shutdown, and all five metrics. If acquisition is invalid, repair only its acquisition cause and retain the failed evidence. |
+| 2. Causal confirmation | In a separate fresh-process diagnostic module using the same route mix and correctness checks, record per completed response: native entry invocations, child Task creations, activation/call transitions, true external pending suspensions/resumes, and time by these transitions. Correlate the counts with the C++ component-frame path. Keep diagnostic binaries and evidence separate from the baseline. | The awaited-call/activation path must account for a measured opportunity large enough to address the failed current-source CPU and latency bounds. If not, stop this design branch and identify the actual dominant measured phase. |
+| 3. Minimal structural refactor | Implement the native call/continuation stack for only the proven statically awaited edges. Do not combine it with helper, allocator, GC, array, or codegen tuning. | Independent ARM64 modules prove same-CFG values and effect order, awaited completion, true host suspension/resume, escaping Task identity fallback, cancellation/defer cleanup, closure roots, GC during suspension, reentrancy, and generation retirement. Each module owns its process, mutable state, temp/output/evidence, and cache identity. |
+| 4. Causal screen | Compare exact parent and candidate producers on the same ARM64 service input with paired processes. Use the already-defined throughput, startup, p95, CPU/response, and RSS formulas; label the screen diagnostic only and retain every run. | Continue only if correctness passes and the predicted transition count falls while the CPU/response direction improves without a clear p95/RSS regression. A neutral or contrary result rejects this intervention; do not repeat the same hypothesis. |
+| 5. V3-05 acceptance | Freeze the selected producer and run the existing formal ten-pair protocol unchanged. | Both Rust interpreter and Rust Cranelift must pass all five existing 95% confidence-bound limits against C++, plus response replay, unchanged database, and clean shutdown. Only then update the one canonical ledger from 28/29 to 29/29. |
+
+All tests and diagnostics remain atomic modules with independent processes,
+mutable state, environment, scratch/output/evidence roots, and target-specific
+cache identities. Performance collection is ARM64 native only; x86 is limited
+to Docker basic correctness and is not used here. A candidate that fails its
+own correctness or predicts the wrong causal signature is reverted at its
+owning Rust execution seam. A candidate that is correct but misses the formal
+parity bounds remains unaccepted; continue from a newly measured dominant cause
+without changing the frozen acceptance target. Do not increase the ledger
+denominator for diagnostic work.
+
+R245 froze design and methodology only; it changed no runtime source and added
+no ledger point. Phase 1 is complete in R246. The new baseline confirms a
+material current-source gap but does not establish its cause: the interpreter
+misses CPU/response parity, while Cranelift misses throughput, startup, p95,
+and CPU/response; both pass the RSS bound. V3-05 remains **0/1**, and the sole
+ledger remains **28/29 (96.55%)**. Phase 2 must now test the causal hypothesis
+with isolated runtime counters before implementation.
+
+R246's producer identities, raw per-process reports, ten-pair ratios, and
+confidence intervals are recorded in the [R246 acquisition plan]
+(evidence/runtime-backend-validation/vjblog-rust-cpp-current-source-arm64-20261129-r246/acquisition-plan.md).
+R234 remains historical and its Rust producer hashes are not used for the new
+baseline. The next authorized work is Phase 2: collect and analyze only the
+transition/time counters needed to confirm or reject the awaited-call
+activation hypothesis; no production refactor starts before that result.
+
+### V3-05 current-source Rust/C++ ARM64 baseline (R246)
+
+R246 rebuilt and hash-pinned C++, Rust interpreter, and Rust Cranelift from the
+same current worktree, then completed all ten frozen ARM64 triplets. All 30
+producer processes exited normally without timeout, replay-validated 4,096
+measured responses apiece, preserved their database row counts across shutdown,
+and archived a readback-verified database matching the immutable seed hash.
+The exact binaries, environment, source manifest, reports, and raw paired
+statistics are retained in the [R246 evidence directory]
+(evidence/runtime-backend-validation/vjblog-rust-cpp-current-source-arm64-20261129-r246/).
+
+| Metric | Rust interpreter / C++ | Rust Cranelift / C++ | Required 95% bound |
+|---|---:|---:|---:|
+| Validated throughput | 1.4205 [1.3759, 1.4469] | 0.1498 [0.1443, 0.1548] | lower bound >= 1.00 |
+| Startup | 0.8624 [0.8437, 0.8948] | 1.4687 [1.4069, 1.5001] | upper bound <= 1.00 |
+| p95 latency | 0.7832 [0.7202, 0.7981] | 6.7187 [6.3487, 7.0706] | upper bound <= 1.00 |
+| CPU per response | 1.4046 [1.3039, 1.4686] | 6.1640 [5.7738, 6.3177] | upper bound <= 1.00 |
+| Peak RSS | 0.4260 [0.4235, 0.4272] | 0.6272 [0.6214, 0.6322] | upper bound <= 1.00 |
+
+The interpreter passes four bounds and fails CPU/response. Cranelift passes only
+RSS and fails the other four. These ratios establish the current-source
+performance gap, not its cause. R246 adds no acceptance module or point: the
+sole ledger remains **28/29 (96.55%)**, and V3-05 remains **0/1**. R247's first
+triplet is retained but invalid for causal attribution: the C++ runner rejected
+the sampling setting before launch, and the Rust collector looked for diagnostic
+logs at a fixed path instead of the reported random work root. The Rust services
+themselves completed the correctness workload and emitted diagnostics. The
+corrected [R248 causal diagnostic]
+(evidence/runtime-backend-validation/vjblog-rust-execution-causal-arm64-20261129-r248/acquisition-plan.md)
+preserves the frozen workload and stop rule while fixing those two runner
+boundaries. The combined [R248/R249 screen]
+(evidence/runtime-backend-validation/vjblog-rust-execution-causal-arm64-20261129-r249/acquisition/combined-diagnostic-summary.json)
+measures interpreter child setup at 1,995–2,129 ns/completion against an
+18,052 ns half-gap line, and Cranelift deferred child creation at
+4,940–5,028 ns/completion against a 231,109 ns line. Neither boundary reaches
+the predeclared causal-selection line in any of three triplets, so direct-
+await Task/frame fusion is rejected as the primary performance fix. R249 also
+shows that 99.76% of Cranelift task-step wall time is inside generated-entry
+invocation, but this is nested wall time and cannot identify CPU ownership.
+Therefore no production runtime architecture change is selected from R248/R249.
+
+R250 froze the architecture-selection method: profile the exact unpadded R246
+producers on the same ARM64 service workload, attribute exclusive running CPU
+samples to generated VJ code, runtime helpers, host/database work, and
+system/runtime owners, then compare normalized owner cost per validated
+response. Its fixed four-second cap passed C++ (56.97% coverage) and Rust
+interpreter (64.37%) but failed Cranelift (12.82% of a 36.063-second measured
+phase), so no three-triplet architecture selection can be made. The failure is
+retained at
+[R250](evidence/runtime-backend-validation/vjblog-rust-execution-cpu-ownership-arm64-20261129-r250/result.md).
+
+R251 keeps the same frozen owner map, CPU-gap half-lines, workload and semantic
+boundaries. It fixes only the capture-duration defect, setting per-producer
+caps to 75% of the R250 pilot phase duration (7 seconds C++, 6 seconds
+interpreter, 28 seconds Cranelift), rounded upward. Passing C++ and interpreter
+triplet-1 profiles are reused; the failed Cranelift profile is preserved and
+replaced only by a new isolated capture. R251's pre-acquisition protocol is at
+[the R251 plan](evidence/runtime-backend-validation/vjblog-rust-execution-cpu-ownership-arm64-20261129-r251/acquisition-plan.md).
+Only a repeated, mapped owner that clears the half-gap line can select the next
+design boundary; causal performance proof still requires the unchanged
+ten-triplet V3-05 gate. The diagnostic changes neither V3-05 nor the sole
+ledger.
+
+### V3-05 NativeValueStore collection architecture (R252)
+
+R251 identifies hash-table insertion and SipHash under the native-value store's
+per-collection `HashSet<u64>` as a repeated exclusive Cranelift CPU owner. The
+candidate is limited to that owner: reuse the store's generational slot index
+for a parallel per-slot `u32` collection epoch table and a store-owned reusable
+`Vec<u32>` of pending slot indices. Normalize and validate each root/edge through the
+existing handle boundary, mark a slot before following its child edges, and
+release nothing until the entire reachable graph validates. This removes the
+hash set without changing handle encoding, safepoint publication, collector
+cadence, TaskArena/ManagedHeap marks, resource accounting, or other runtime
+owners. The mark table stays length-aligned with the slot vector and epoch wrap
+clears the table before reusing epoch 1. The full rationale,
+invariants, and fixed order of work are in the
+[R252 architecture and acceptance plan](evidence/runtime-backend-validation/vjblog-native-value-slot-marking-arm64-20261129-r252/architecture-plan.md).
+
+R252 was diagnostic/candidate work and added no module or point. Before its
+production edit, the complete current worktree was built and the pre-change
+producer identities were frozen. The three paired ARM64 sets then
+measure that binary beside the one-change candidate under the fixed R201
+protocol and independent process roots. The candidate is rejected unless CPU/response
+median is at most 0.95 with paired 95% upper bound below 1.00, throughput
+median is at least 0.95, and startup, p95, and peak RSS upper bounds are each
+at most 1.05. Only a screen pass permits the unchanged formal ten-triplet
+V3-05 gate. V3-05 remains **0/1** and the sole ledger remains **28/29
+(96.55%)** until both Rust producers meet every formal bound.
+
+R252 completed the required isolated checks and all three causal pairs. The
+candidate replaced the native-value sweep's per-collection `HashSet<u64>` with
+the planned generation-validated slot-index epoch table and reusable worklist.
+Eight independent native-value correctness modules passed, including epoch
+wrap, native-array child tracing, native-struct child retention, duplicate
+roots after slot reuse, nullable sentinels, invalid-root recovery, interned
+literal retention, and resource-budget release. The diagnostics-enabled ARM64
+library check also passed.
+
+| Causal metric, candidate / pre-change Cranelift | Median ratio [paired 95% interval] | Frozen R252 retention rule | Result |
+|---|---:|---:|---|
+| CPU per response | 0.7413 [0.7305, 0.7417] | median <= 0.95; upper < 1.00 | Pass |
+| Validated throughput | 1.3696 [1.3615, 1.3745] | median >= 0.95 | Pass |
+| Startup | 0.9962 [0.9727, 1.0289] | upper <= 1.05 | Pass |
+| p95 latency | 0.7594 [0.6948, 0.7914] | upper <= 1.05 | Pass |
+| Peak RSS | 1.0176 [0.9488, 1.0278] | upper <= 1.05 | Pass |
+
+All 12 producer runs passed response replay, database immutability, clean
+shutdown, and metric validation. The 138,923,555-byte archive is below the
+536,870,912-byte acquisition budget. The causal screen therefore retains this
+candidate for the formal gate; it does not change the sole score of **28/29
+(96.55%)** or V3-05 **0/1**.
+
+The three-pair candidate/C++ figures remain diagnostic context, not formal
+acceptance: Cranelift throughput is 0.2968 [0.2958, 0.2968], startup 1.5731
+[1.5727, 1.6397], p95 2.9684 [2.8494, 3.1101], CPU/response 4.7876 [4.7545,
+4.8097], and peak RSS 0.6069 [0.6051, 0.6078]. Thus this root-cause change
+materially reduces Cranelift CPU per response while substantial Rust/C++ parity
+gaps remain. The unchanged formal ten-pair V3-05 gate is the next acceptance
+step. The frozen method, producer identities, individual run evidence, and
+results are in the [R252 acquisition](evidence/runtime-backend-validation/vjblog-native-value-slot-marking-arm64-20261129-r252/result.md).
+
+Primary references: [Wasmtime architecture](https://docs.wasmtime.dev/contributing-architecture.html),
+[V8 background compilation](https://v8.dev/blog/background-compilation),
+[LLVM ORC design](https://llvm.org/docs/ORCv2.html), and
+[Cranelift `JITModule`](https://docs.rs/cranelift-jit/latest/cranelift_jit/struct.JITModule.html).
 
 ### Frozen acceptance-module register
 
@@ -9377,6 +10134,250 @@ R196 adds no module or point: the sole ledger remains **28/29 (96.55%)** and
 V3-05 remains **0/1**. See the [R196 result](evidence/runtime-backend-validation/vjblog-rust-native-batched-record-fields-arm64-20261129-r196/result.md)
 and its frozen acquisition plan and raw profiles.
 
+### V3-05 formal Rust/C++ ARM64 parity acquisition (R253)
+
+The unchanged formal ten-triplet workload completed on native ARM64 for the
+C++ component runtime, Rust specialized interpreter, and retained R252 Rust
+Cranelift candidate. All 30 isolated producer runs passed response replay,
+seed-database immutability, graceful shutdown, and producer identity checks.
+The 196,185,588-byte archive is below the 536,870,912-byte limit.
+
+| Rust producer | Throughput ratio [95% CI] | Startup ratio [95% CI] | p95 ratio [95% CI] | CPU/response ratio [95% CI] | Peak RSS ratio [95% CI] | Gate |
+|---|---:|---:|---:|---:|---:|---|
+| Specialized interpreter | 1.37486 [1.35632, 1.41089] | 0.92282 [0.83642, 0.97439] | 0.80785 [0.71678, 0.82230] | 1.41174 [1.30255, 1.44364] | 0.41160 [0.40897, 0.41642] | Fail: CPU/response |
+| Cranelift | 0.19796 [0.19426, 0.20766] | 1.55669 [1.40379, 1.59300] | 5.00052 [4.66014, 5.35931] | 4.82211 [4.49910, 4.84668] | 0.60899 [0.60328, 0.61292] | Fail: throughput, startup, p95, CPU/response |
+
+The gate demands all five bounds for both Rust producers. It remains
+**unpassed**: V3-05 **0/1** and the sole ledger **28/29 (96.55%)**. R253 shows
+the R252 change was not the full cause: the remaining Cranelift CPU cost is
+4.82x C++, with p95 5.00x and throughput 0.198x. R251's current-owner profile
+predates R252; it cannot select the next source change. Capture fresh isolated
+ARM64 profiles against the exact R252 binary and pinned C++/interpreter controls
+before deciding the next implementation architecture. See the [R253 result]
+(evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261129-r253/result.md),
+[frozen acquisition plan](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261129-r253/acquisition-plan.md),
+and [raw acquisition summary](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261129-r253/raw/summary.json).
+
+### V3-05 owner-attribution method correction (R254–R255)
+
+R254 completed one isolated ARM64 diagnostic triplet with request replay,
+database immutability, and clean-shutdown checks, but did not identify a
+comparable CPU owner: C++ generated-code samples remained unresolved because
+the producer's existing JIT code-range profile sink was not enabled. R254 also
+copied the host environment into the profiler process; the trace metadata
+captured sensitive inherited environment data. The raw trace bundles were
+purged, the metadata environment sections were removed, and only value-free
+purge receipts and nonsensitive derived evidence remain. R254 is invalid for
+owner selection and adds no ledger point.
+
+R255 completed three fresh rotating triplets under that frozen method. The
+conservative bounds selected Rust Cranelift generated execution in all three
+triplets: its excess lower bounds were 277,035.1, 277,064.7, and 278,216.6
+ns/response against the 169,773.9 ns/response half-gap line; each exceeded
+the largest competing owner upper bound (27,855.0–28,505.5 ns/response).
+Rust interpreter execution was not selected. This establishes the broad
+Cranelift execution owner but does not identify a particular generated
+function. The retained TOCs have their environment sections removed and raw
+trace bundles are absent. No production optimization has been selected or
+implemented. R254 and R255 add no module or score: the sole ledger remains
+**28/29 (96.55%)**, and V3-05 remains **0/1**. See the [R254 result]
+(evidence/runtime-backend-validation/vjblog-rust-execution-cpu-ownership-arm64-20261129-r254/result.md),
+[R255 architecture](evidence/runtime-backend-validation/vjblog-rust-execution-cpu-ownership-arm64-20261129-r255/architecture-plan.md),
+the [R255 acquisition contract](evidence/runtime-backend-validation/vjblog-rust-execution-cpu-ownership-arm64-20261129-r255/acquisition-plan.md),
+and [R255 quantitative result](evidence/runtime-backend-validation/vjblog-rust-execution-cpu-ownership-arm64-20261129-r255/result.md).
+
+### V3-05 exact Cranelift function-owner attribution (R256)
+
+R256 records exact Cranelift JIT function-body intervals from finalized
+function pointers and their compiled code-buffer lengths, bound to checked CFG
+declaration identities. The isolated ARM64 exact-range unit test and release
+build pass. Its first service capture passed response replay, database
+immutability, graceful shutdown, clock, and redaction checks, but showed that
+only 127 ms of 17.297 s (0.7342%) of Cranelift task-step leaf-PC weight falls
+inside exact JIT bodies. The remaining samples include native Rust helpers and
+symbolized code outside the JIT, so a JIT-only coverage requirement cannot
+answer the ownership question. R256 froze a three-profile method that
+classifies exact JIT bodies, the exact producer `__TEXT` image, symbolized
+outside-owned PCs, and unresolved weight without nearest-address guesses. All
+three revised isolated profiles passed workload replay, database immutability,
+clean shutdown, clock alignment, redaction, identity-set agreement, phase
+coverage, and weight conservation. Candidate attribution coverage was 100%
+in each profile; no PC was unresolved or ambiguously mapped. The same exact
+JIT declaration or producer function did not exceed 50% of complete candidate
+weight across all profiles, so R256 found distributed ownership and selected
+no single root function. Exact JIT bodies accounted for 0.603–0.687%;
+producer-image symbols 73.437–74.332%; unsymbolized producer-image PCs
+9.373–10.067%; and symbolized PCs outside owned code 15.608–16.185%. The
+largest repeatable exact producer symbols were `SipHasher::write`-family code
+(16.02–16.25% per profile) and `hashbrown::HashMap::insert`
+(9.84–10.16%). Source and stack attribution independently tie the latter to
+`ExecutionState::mark_runtime_graph`; this is a measured cost location, not
+proof of end-to-end savings from changing it. R256 is diagnostic only; the
+sole ledger remains **28/29 (96.55%)**, V3-05 **0/1**. See the
+[R256 quantitative result](evidence/runtime-backend-validation/vjblog-rust-cranelift-function-owner-arm64-20261129-r256/result.md),
+[R256 architecture](evidence/runtime-backend-validation/vjblog-rust-cranelift-function-owner-arm64-20261129-r256/architecture-plan.md),
+[R256 acquisition contract](evidence/runtime-backend-validation/vjblog-rust-cranelift-function-owner-arm64-20261129-r256/acquisition-plan.md),
+and [R255 quantitative result](evidence/runtime-backend-validation/vjblog-rust-execution-cpu-ownership-arm64-20261129-r255/result.md).
+
+### V3-05 native-value collection cadence (R257)
+
+R256 passed attribution, but its distributed call tree still assigns
+3.06–3.31% of complete Cranelift task-step candidate weight directly to
+`NativeValueStore::sweep_unrooted`; the sweep invokes the full runtime-graph
+root walk before it can reclaim native values. The source comparison shows a
+policy mismatch: Rust's native-value minimum interval is 1,024 allocations,
+while the current C++ product `ComponentHeap` has 262,144 entries and requests
+a joint collection at `max(1,024, entries / 8)`, or 32,768 heap allocations.
+The per-store adaptive Rust live-count term remains in place. R257 tested one
+causal candidate: raise only the native-value minimum interval to the directly
+corresponding C++ 32,768-allocation debt window. It does not change mark
+algorithms, TaskArena/ManagedHeap policies, root enumeration, handle
+validation, the collection ABI, or reclamation semantics. The exact bounds,
+memory-risk handling, correctness modules, and causal stop rule are in the
+[R257 architecture plan](evidence/runtime-backend-validation/vjblog-rust-native-value-collection-cadence-arm64-20261129-r257/architecture-plan.md)
+and [R257 acquisition contract](evidence/runtime-backend-validation/vjblog-rust-native-value-collection-cadence-arm64-20261129-r257/acquisition-plan.md).
+R201/R202 already rejected Task/Heap visited-set replacement and direct
+heap-sweep reuse; R257 does not repeat either. The candidate passed all three
+isolated correctness modules, but failed the R252 three-pair causal retention
+screen: CPU per response improved by **39.5%** (candidate/control median
+**0.6050**, 95% CI **[0.5715, 0.6095]**), throughput rose **76.2%** (median
+**1.7621**, **[1.6715, 1.7742]**), and p95 fell **24.3%** (median **0.7572**,
+**[0.6455, 0.8924]**). Peak RSS rose **6.2%** (median **1.0615**,
+**[1.0118, 1.0672]**), exceeding the frozen **1.05** upper-bound limit. The
+failure matches the policy tradeoff: delaying sweeps retains more uncollected
+allocations. The rejected candidate is not retained; Rust's minimum interval
+remains **1,024**. The frozen stop rule prohibits retuning this candidate or
+proceeding to the unchanged ten-pair R253 V3-05 gate. R257 adds no ledger
+point: the sole ledger remains **28/29 (96.55%)**, V3-05 **0/1**. See the
+[R257 result](evidence/runtime-backend-validation/vjblog-rust-native-value-collection-cadence-arm64-20261129-r257/result.md),
+[architecture plan](evidence/runtime-backend-validation/vjblog-rust-native-value-collection-cadence-arm64-20261129-r257/architecture-plan.md),
+and [acquisition contract](evidence/runtime-backend-validation/vjblog-rust-native-value-collection-cadence-arm64-20261129-r257/acquisition-plan.md).
+
+### V3-05 Rust/C++ ARM64 re-acquisition after cold-entry strategy change (R232)
+
+The frozen ten-triplet public-read acquisition completed on native
+`aarch64-apple-darwin`. All 30 producer processes exited successfully, each
+replayed and validated 4,096 measured responses, preserved the seeded database
+state, and completed graceful shutdown. The five paired candidate/C++ median
+ratios and 95% bootstrap intervals were:
+
+| Metric | Rust interpreter / C++ | Rust Cranelift / C++ | Required bound |
+|---|---:|---:|---:|
+| Validated throughput | 1.3964 [1.3593, 1.4340] | 0.1487 [0.1469, 0.1501] | lower bound >= 1.00 |
+| Startup | 0.8682 [0.8308, 0.9103] | 1.8260 [1.7232, 2.0553] | upper bound <= 1.00 |
+| p95 latency | 0.8048 [0.7638, 0.8348] | 6.9266 [6.6608, 7.1594] | upper bound <= 1.00 |
+| CPU per response | 1.4152 [1.3999, 1.4597] | 6.2125 [6.0040, 6.2530] | upper bound <= 1.00 |
+| Peak RSS | 0.4235 [0.4227, 0.4251] | 0.6114 [0.6079, 0.6271] | upper bound <= 1.00 |
+
+Absolute per-producer medians were: C++ 13,686 requests/s, 127.03 ms startup,
+1.469 ms p95, 0.08947 CPU ms/response, and 237,371,392 peak RSS bytes; Rust
+interpreter 19,089 requests/s, 110.23 ms, 1.186 ms, 0.12726 CPU ms/response,
+and 100,638,720 bytes; Rust Cranelift 2,042 requests/s, 228.49 ms, 10.223 ms,
+0.55497 CPU ms/response, and 145,752,064 bytes. The ratios, rather than these
+unpaired absolute medians, determine acceptance.
+
+The interpreter passes throughput, startup, p95, and peak RSS, but fails CPU
+per response; Cranelift fails all five bounds. V3-05 remains **0/1**, and the
+sole ledger remains **28/29 (96.55%)**. The result does not pass performance
+acceptance.
+
+Source comparison found the material strategy mismatch at baseline publication.
+C++ crosses the native-promotion threshold, schedules compilation of a single
+component-wide catalog in the background, and atomically publishes it while
+the checked interpreter continues. Rust's R231 path instead invokes
+`ensure_native_declaration_compiled` synchronously for one declaration from the
+request callback after the same threshold; each additional cold declaration
+can enter that per-function compilation path independently. Matching the
+threshold alone did not match the execution tier's availability or publication
+contract. The next implementation target is the Rust runtime owner's
+component-wide background compile and safe atomic publication boundary, with
+checked execution retained while compilation is pending. Preserve the R232
+failure and do not rerun performance until that boundary has independent
+correctness evidence and a new acquisition contract is frozen.
+
+See the [R232 result](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261129-r232/result.md),
+[frozen acquisition plan](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261129-r232/acquisition-plan.md),
+and [raw paired summary](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261129-r232/raw/summary.json).
+
+### V3-05 C++-aligned cold-entry and native promotion strategy (R231)
+
+The Rust native-baseline session now performs the complete reachable native
+preflight and creates its retained Cranelift compilation owner before
+application effects, then starts the cold application through the checked
+interpreter. It no longer emits the entry wrapper and entry machine code on the
+readiness path. Each native callback declaration accumulates its own invocation
+count; the first eight invocations remain interpreted, and later invocations
+may compile and publish that declaration before the callback body begins. A
+failed or unavailable compilation therefore leaves the current callback on the
+interpreter path without replaying effects. The existing Cranelift task,
+closure-capture, and continuation ABIs remain in use after promotion.
+
+The isolated VJBlog `/api/posts` module sends nine independent requests through
+the real route and callback path. It passed response equivalence, database
+observations, callback release, and server completion; the ninth hot callback
+produced a native task entry. The isolated async shared-cell continuation
+module and reachable-Template pre-effect rejection module also passed. The
+solution-native-baseline library check passed. This is a strategy and
+correctness subcheck only: startup improvement and all five V3-04 performance
+metrics remain unmeasured on this source, so R231 adds no ledger point. The sole
+ledger remains **28/29 (96.55%)**, and V3-05 remains **0/1**.
+
+### V3-05 static literal preflight and backend compilation-boundary audit (R229)
+
+The reachable native preflight now validates static literal facts before any
+native effect: String type and addressable length, integer parse/type, float
+parse/type, Bool type, and supported Optional heap type for null. The same
+shared unary/binary capability predicates remain authoritative for both
+preflight and lowering. The native-baseline library check and the isolated
+template-before-host-effect, optional-null operand-order, and String-literal
+differentials passed. `git diff --check` passed.
+
+The ARM64 strategy comparison confirms that C++ baseline creates an
+allocation-only owner and emits each function on its first `run()`, whereas
+Rust currently defers non-entry functions but lowers and publishes the entry
+before execution. This timing difference remains material to startup and
+first-request comparisons; R222 is still the last complete formal baseline,
+not a measurement of the current source. The remaining pre-effect rejection
+surface includes checked operand/type shapes, call targets, frame layout,
+helper ABI, terminators, and machine-code publication. No performance data was
+collected for R229. It adds no ledger row or point; the sole ledger remains
+**28/29 (96.55%)**, and V3-05 remains **0/1**.
+
+### V3-05 exhaustive checked-CFG instruction preflight (R230)
+
+The reachable instruction preflight now explicitly handles every current
+`CfgInstructionKind` variant. Unsupported `MakeObject` and `Template`
+instructions and unsupported literal/operator shapes retain their rejection
+branches; currently supported variants have explicit acceptance branches.
+There is no wildcard acceptance, so adding a CFG instruction now requires an
+explicit native preflight decision at compile time.
+
+The native-baseline library check passed, and the isolated
+`native_preflight_rejects_reachable_template_before_execution` test confirmed
+the unsupported reachable instruction is rejected before its preceding host
+effect. `git diff --check` and `cargo fmt --check` passed. This closes the
+instruction-kind default-acceptance gap only; function-wide lowering,
+publication, and Rust/C++ scheduling remain unaligned. R230 adds no ledger row
+or point; the sole ledger remains **28/29 (96.55%)**, and V3-05 remains **0/1**.
+
+### V3-05 stable direct-call dispatch prerequisite (R215)
+
+The Rust baseline backend now resolves checked synchronous direct-call targets
+through a declaration-keyed runtime entry table and invokes them with the
+callee's checked native ABI. Five isolated ARM64 differentials pass: scalar
+direct calls, nominal-record frame calls, async child-task delivery, mixed
+named-function/captured-closure dispatch, and multiple captured-closure
+targets. Interpreter and Cranelift return identical expected values in every
+case. These checks cover dispatch and frame ABI correctness only. The current
+table contains functions already emitted by the existing eager compile path.
+It does not yet implement C++-style first-entry compilation or separate
+complete fail-closed preflight from code generation. Startup, throughput, p95,
+CPU/response, and RSS were not measured.
+R215 adds no V3-05 point and no ledger row: the sole ledger remains **28/29
+(96.55%)**, with V3-05 **0/1**. See the [R215 result]
+(evidence/runtime-backend-validation/vjblog-rust-native-direct-call-dispatch-arm64-20261129-r215/result.md)
+and its isolated acquisition contract.
+
 ### V3-05 Cranelift compilation-level ARM64 screen (R208)
 
 R208 tested whether replacing Cranelift `opt_level=speed` with `none` could
@@ -9453,6 +10454,276 @@ V3-05 **0/1**. See the [R213 result]
 (evidence/runtime-backend-validation/vjblog-rust-cpp-current-hotpath-arm64-20261129-r213/result.md),
 [frozen acquisition plan](evidence/runtime-backend-validation/vjblog-rust-cpp-current-hotpath-arm64-20261129-r213/acquisition-plan.md),
 and [ARM64 profile](evidence/runtime-backend-validation/vjblog-rust-cpp-current-hotpath-arm64-20261129-r213/acquisition/profile-01/summary.json).
+
+### V3-05 current-source formal ARM64 re-acquisition (R214)
+
+R214 completed all ten isolated current-source ARM64 triplets. All responses,
+database immutability, producer identities, resource observations, and graceful
+shutdown checks passed. Interpreter/C++ ratios (95% intervals) were throughput
+**1.31367 [1.12111, 1.37965]**, startup **0.89786 [0.88235, 0.90813]**, p95
+**0.80641 [0.65892, 0.91311]**, CPU/response **1.41862 [1.24002, 1.52469]**,
+and peak RSS **0.42232 [0.41527, 0.42274]**. Cranelift/C++ ratios were throughput
+**0.90731 [0.71186, 1.01679]**, startup **19.73099 [19.06891, 20.09848]**,
+p95 **1.11828 [0.61586, 1.51443]**, CPU/response **1.70171 [1.45296, 1.97236]**,
+and peak RSS **0.92615 [0.92113, 0.93437]**. Both Rust producers remain below
+C++ under the frozen V3-05 gate: interpreter fails CPU/response; Cranelift fails
+startup, CPU/response, and throughput lower bound. R214 confirms the eager
+Cranelift code-generation path remains the largest measured startup opportunity;
+R48 had attributed it to pre-ready code generation and AArch64 lowering/register
+allocation. Source comparison confirms a compiler-strategy mismatch: C++
+`ComponentBaselineCode::compile` defaults to `eager=false`, and runtime
+`run()` calls `ensure_compiled(function)` only when that function is entered;
+Rust `NativeBaselineSession::run_application` compiles the entry's reachable
+functions and asynchronous dependencies before invoking the entry, and each
+`NativeCompiledFunction` defines those functions and finalizes its JIT module.
+This is not a missing one-for-one helper: Rust couples whole-program
+fail-closed analysis to eager machine-code emission. Any redesign must retain
+complete rejection checks before effects, compile reusable functions on demand,
+and measure first-request latency as well as readiness so work is not hidden by
+the warm-up window. Rust currently binds direct calls to function IDs in the
+same JIT module, while `NativeCompiledFunction` owns that module for native
+continuations. Therefore lazy emission also needs stable per-function call
+resolution and code-owner lifetime across suspended tasks; merely moving the
+existing compile loop would leave unresolved calls or dangling entry pointers.
+Cranelift JIT finalization requires every referenced local definition to exist,
+so unresolved same-module calls cannot serve as lazy entries; calls need stable
+per-function dispatch. The selected boundary is a typed `call_indirect` whose
+target is returned by a runtime `ensure_compiled` helper. The helper resolves
+the checked declaration, compiles it on first entry, and publishes its function
+pointer. Async task creation resolves the task-step entry through the same
+registry. The registry is session-owned and shared with `ExecutionState`, so
+runtime adapters can resolve calls without borrowing the active module; it
+retains every JIT owner until tasks, closures, and continuations release their
+entries. Preflight must build and verify every reachable function plan before
+effects, independently of machine-code emission. Resource failure at a call
+boundary must hand off to checked execution without replaying caller effects.
+The existing `solution-tiered-jit` call path is not that boundary: it admits
+only synchronous, uncaptured Int-returning functions with integer arguments
+and invokes them through the standalone `NativeCompiledFunction::call` ABI;
+it cannot own VJBlog async tasks, closure captures, or native continuations.
+The redesign must still satisfy the full p95 and CPU gates. R214 adds no point:
+the sole ledger remains **28/29 (96.55%)**, V3-05 **0/1**.
+See the [R214 result](evidence/runtime-backend-validation/vjblog-rust-cpp-current-source-arm64-20261129-r214/result.md),
+[frozen acquisition plan](evidence/runtime-backend-validation/vjblog-rust-cpp-current-source-arm64-20261129-r214/acquisition-plan.md),
+and [ten-pair summary](evidence/runtime-backend-validation/vjblog-rust-cpp-current-source-arm64-20261129-r214/acquisition/formal-01/summary.json).
+
+### V3-05 per-function lazy Cranelift compilation ARM64 re-acquisition (R216)
+
+R216 aligned Rust native-baseline compilation policy with C++ `ensure_compiled`:
+reachable checked functions are preflighted, while native bodies are emitted
+and published on first runtime dispatch. Direct calls, nominal struct calls,
+async child task arguments, mixed function/closure dispatch, multiple closure
+targets, and the VJBlog `/api/posts` callback each passed their isolated ARM64
+correctness module. The formal ten-pair VJBlog comparison passed response replay,
+response equivalence, database immutability, resource observation, and graceful
+shutdown for all three producers.
+
+Cranelift/C++ median ratios (95% intervals) were throughput **1.28540
+[1.27121, 1.30526]**, startup **2.43766 [2.40872, 2.47558]**, p95 **0.86225
+[0.82446, 0.87503]**, CPU/response **1.46408 [1.44899, 1.47346]**, and peak RSS
+**0.49874 [0.49771, 0.49990]**. Interpreter/C++ ratios were throughput
+**1.35176 [1.34217, 1.36121]**, startup **0.92843 [0.88599, 0.94095]**, p95
+**0.81830 [0.79089, 0.83043]**, CPU/response **1.44646 [1.43834, 1.46002]**, and
+peak RSS **0.41899 [0.41084, 0.41904]**. Relative to R214, Cranelift startup
+median fell from 19.73099x to 2.43766x; CPU/response remains about 45–46% above
+C++ for both Rust producers. The frozen V3-05 gate therefore still fails on
+Cranelift startup and CPU/response for both producers. R216 adds no point; the
+sole ledger remains **28/29 (96.55%)**, V3-05 **0/1**. See the [R216 result]
+(evidence/runtime-backend-validation/vjblog-rust-cpp-lazy-native-function-arm64-20261129-r216/result.md),
+[frozen acquisition contract](evidence/runtime-backend-validation/vjblog-rust-cpp-lazy-native-function-arm64-20261129-r216/acquisition-plan.md),
+and [ten-pair summary](evidence/runtime-backend-validation/vjblog-rust-cpp-lazy-native-function-arm64-20261129-r216/acquisition/formal-01/summary.json).
+
+### V3-05 host callback reachability and ARM64 re-acquisition (R219)
+
+R218 had shown that actual VJBlog callback tasks were still interpreted: the
+first-entry compiler existed, but the native compilation owner's pending-body
+catalog omitted callbacks retained as arguments by `intrinsic.http.serveHttp`.
+R219 adds the statically proven handler argument to checked-CFG reachability and
+shares that host-call identification with async-dependency collection. It keeps
+pre-effect native eligibility checks and Cranelift per-function first-entry
+code generation. The isolated `/api/posts` callback differential passes and
+asserts the live execution state has native task entries beyond `main` and
+`schemaReady`, so interpreter fallback cannot satisfy the regression test. A
+separate function-level diagnostic records native task steps for `handlePosts`,
+`dispatch`, `applyApiPolicies`, and `queryPage`.
+
+The ten-pair ARM64 VJBlog acquisition passes response replay/equivalence,
+database immutability, resource observation, producer identity, and graceful
+shutdown for every producer. Interpreter/C++ ratios (95% intervals) are
+throughput **1.35970 [1.33757, 1.37203]**, startup **0.91477 [0.90435,
+0.93322]**, p95 **0.80970 [0.78203, 0.83311]**, CPU/response **1.42752
+[1.39661, 1.45040]**, and peak RSS **0.41656 [0.41627, 0.41902]**. Cranelift/C++
+ratios are throughput **0.89353 [0.88964, 0.90514]**, startup **5.08004
+[5.05216, 5.15078]**, p95 **1.17859 [1.14222, 1.21304]**, CPU/response
+**1.72949 [1.71765, 1.74242]**, and peak RSS **1.18468 [1.18256, 1.18982]**.
+The interpreter fails CPU/response; Cranelift fails all five frozen metrics.
+R219 adds no ledger point: the sole ledger remains **28/29 (96.55%)**, V3-05
+**0/1**. See the [R219 result]
+(evidence/runtime-backend-validation/vjblog-rust-cpp-host-callback-reachability-arm64-20261129-r219/result.md),
+[frozen acquisition contract](evidence/runtime-backend-validation/vjblog-rust-cpp-host-callback-reachability-arm64-20261129-r219/acquisition-plan.md),
+and [ten-pair summary](evidence/runtime-backend-validation/vjblog-rust-cpp-host-callback-reachability-arm64-20261129-r219/acquisition/formal-01/summary.json).
+
+### V3-05 callback diagnostic and compilation-boundary audit (R220)
+
+R220 is an incomplete diagnostic acquisition and adds no module point. The
+instrumented Cranelift process closed before its profile sample completed; the
+collector recorded `ECONNREFUSED` after 28,595 callbacks. Its partial C++ and
+interpreter samples cannot be compared with a missing Cranelift sample, and
+the execution-diagnostics build is not performance evidence.
+
+The source audit found that Rust's current path is only lazy at machine-code
+emission. `compile_with_aggregate_inputs` still visits every reachable body,
+calls `lower_function`, constructs and verifies Cranelift IR, and retains each
+pending `Context` before the application entry starts. `ensure_declaration_compiled`
+later calls `define_function` for that already-lowered context. C++
+`ComponentBaselineCode::ensure_compiled` obtains the checked function plan and
+performs baseline code generation when that function is entered. Therefore the
+Rust implementation still does whole-reachable-graph Cranelift lowering at
+startup; calling it per-function lazy compilation overstates the alignment.
+R219's callback expansion makes this boundary especially relevant, but R216
+and R219 are not a controlled single-variable comparison, so their startup
+difference does not establish the size of this cause.
+
+The next implementation boundary is to keep complete checked-CFG capability
+preflight before effects while moving Cranelift-specific body lowering and
+verification to first entry. The preflight must be independent of `lower_function`
+and must preserve the existing rejection contract for direct calls, closures,
+host callbacks, task entries, frames, safepoints, and resume states. The entry
+and callback compilation owner must retain every published code allocation
+through task suspension and resumption. A source-level audit alone cannot pass
+V3-05: verify the pre-effect rejection and native callback path in isolated
+modules, then run the frozen ARM64 comparison against C++ for both Rust
+producers. The sole ledger remains **28/29 (96.55%)**, with V3-05 **0/1**.
+See the [R220 acquisition plan]
+(evidence/runtime-backend-validation/vjblog-rust-cpp-native-callback-profile-arm64-20261129-r220/acquisition-plan.md)
+and [incomplete profile summary]
+(evidence/runtime-backend-validation/vjblog-rust-cpp-native-callback-profile-arm64-20261129-r220/acquisition/profile-01/summary.json).
+
+### V3-05 Cranelift verification timing and service re-acquisition (R221–R222)
+
+R221 measured the same isolated VJBlog callback test before and after moving
+Cranelift IR verification from startup to first function code generation. The
+pre-change diagnostic reported 220 reachable/lowered functions, 367,847,249 ns
+lowering, 512,488,627 ns verifier time, and 1,107,466,834 ns total compile
+time. The candidate still lowered all 220 functions, but enabled Cranelift's
+verifier and reported `verification=on-demand`; total diagnostic compile time
+was 612,141,500 ns. The candidate also passed the isolated real VJBlog HTTP
+callback module and `native_any_callable_parameters_reject_mixed_known_and_unknown_inputs`.
+These are debug/test-process attribution and correctness results, not release
+startup or service-performance acceptance.
+
+R222 completed all ten ARM64 triplets against the same pinned C++ producer and
+the same source workload, response contract, seed, sample count, concurrency,
+bootstrap method, and V3-05 thresholds as R219. The current-source Rust
+producer hashes and full source manifest are captured in R222. All 30 producer
+runs replayed 4,096 measured responses, preserved database state, and exited
+gracefully. Interpreter ratios (median [95% CI]) were throughput 1.32045
+[1.21177, 1.36666], startup 0.93988 [0.90298, 0.95578], p95 0.79643
+[0.75581, 0.84353], CPU/response 1.43033 [1.38115, 1.47131], and peak RSS
+0.41671 [0.41235, 0.42174]; CPU/response is the only interpreter failure.
+Cranelift ratios were throughput 0.90350 [0.83197, 0.91382], startup 3.94096
+[3.83361, 4.00027], p95 1.08946 [1.06560, 1.18170], CPU/response 1.70269
+[1.66734, 1.80577], and peak RSS 1.20756 [1.20669, 1.21118]; all five
+Cranelift metrics fail. R219 and R222 are different source snapshots (three
+Rust engine files changed after R219), so the lower Cranelift startup ratio is
+descriptive and not a controlled causal delta.
+
+R222 confirms that first-entry machine-code generation and verification do not
+close V3-05. Startup remains 3.94x C++; the isolated compiler diagnostic still
+reports lowering all 220 reachable CFG bodies before entry. The next root
+boundary is separating a side-effect-free native capability preflight from
+Cranelift IR lowering, while retaining rejection of unsupported reachable
+code before application effects. Keep V3-05 at **0/1** until both Rust
+producers pass every frozen metric. R221/R222 add no ledger rows or points;
+the sole ledger remains **28/29 (96.55%)**.
+
+See the [R221 diagnostic summary]
+(evidence/runtime-backend-validation/vjblog-rust-native-compile-phases-arm64-20261129-r221/summary.json),
+[R221 real callback correctness result]
+(evidence/runtime-backend-validation/vjblog-rust-native-compile-phases-arm64-20261129-r221/candidate-correctness/native_backend_serves_vjblog_posts_route_through_http_callback/summary.json),
+[R221 callable preflight correctness result]
+(evidence/runtime-backend-validation/vjblog-rust-native-compile-phases-arm64-20261129-r221/candidate-correctness/native_any_callable_parameters_reject_mixed_known_and_unknown_inputs/summary.json),
+and the [R222 acquisition contract]
+(evidence/runtime-backend-validation/vjblog-rust-cpp-native-compile-verifier-arm64-20261129-r222/acquisition-plan.md),
+and [R222 result]
+(evidence/runtime-backend-validation/vjblog-rust-cpp-native-compile-verifier-arm64-20261129-r222/result.md).
+
+### V3-05 current Cranelift runtime attribution (R223)
+
+R223 sampled the exact R222 Cranelift release producer on native ARM64 with
+65,536 validated warmup requests, a two-second settle, and 65,536 measured
+VJBlog public-read requests at concurrency 16. All response bodies and headers
+replayed, database state remained unchanged, and shutdown was graceful. The
+five-second sample completed; the isolated acquisition retained 20,969,122
+bytes under its 512 MiB budget. Its descriptive single-run results were 7,642.57
+requests/s, 5.849 ms p95, 0.138924 CPU ms/response, 290,881,536 peak RSS bytes,
+and 457.65 ms application-ready time. These are profile context, not paired
+gate evidence.
+
+The Rust sample repeatedly traverses `NativeActivation::invoke`, native heap
+value decode/encode, string intern, root-graph marking, and native-value sweep.
+The archived R220 sample of the pinned C++ producer follows its component
+machine-code call and checked job-frame path. This identifies the Rust runtime
+value/ownership path for the next causal investigation; sample counts do not
+prove an exclusive or causal cost. R222 remains the paired comparison before
+the planned preflight/lowering separation. V3-05 remains **0/1**, and the sole
+ledger remains **28/29 (96.55%)**.
+
+Source inspection narrows the required dispatch change. Under the native
+baseline feature, ordinary direct calls already go through
+`native_resolve_function`, which asks the owning execution state to compile
+the checked declaration on demand. The entry wrapper is the bootstrap edge
+that directly references a function ID; its entry body and wrapper must remain
+available together before execution starts. Deferred lowering can retain these
+existing call and task-entry contracts without introducing a second function
+call ABI. The remaining implementation boundary is to replace the retained
+Cranelift `Context` for every reachable body with per-function lowering inputs,
+while an independent checked-CFG capability preflight rejects every
+unsupported reachable body before application effects. See
+`engine/src/native_baseline.rs::native_resolve_function` and
+`NativeCompiledFunction::ensure_declaration_compiled`.
+
+See the [R223 acquisition contract]
+(evidence/runtime-backend-validation/vjblog-rust-cpp-cranelift-current-profile-arm64-20261129-r223/acquisition-plan.md),
+[R223 result]
+(evidence/runtime-backend-validation/vjblog-rust-cpp-cranelift-current-profile-arm64-20261129-r223/result.md),
+and [raw ARM64 sample]
+(evidence/runtime-backend-validation/vjblog-rust-cpp-cranelift-current-profile-arm64-20261129-r223/acquisition/profile-01/samples/rust-cranelift-source-c16-r1.sample.txt).
+
+### V3-05 callable-target preflight boundary extraction (R224)
+
+The existing reachable-function analysis now returns `NativeCallablePreflight`
+before Cranelift lowering. It validates empty CFGs, dense block identities,
+entry-block identity, result-value bounds, and local-slot bounds across local
+tables, parameter and capture bindings, slot-bearing instructions, closure
+captures, and `ForEachArray` terminators. It also validates function-valued
+nominal-struct targets and callable-narrowing signatures. The corresponding
+redundant block/local/value rejection branches were removed from
+`lower_function`; the duplicated nominal-struct target rejection was already
+removed there. Isolated malformed-CFG modules prove invalid local and missing
+reachable-parameter slots are rejected by preflight, and the compileRoute-shaped
+handler-target regression still passes. The isolated mixed-known/unknown
+callable-parameter rejection, mismatched callable-narrowing rejection, and real
+VJBlog HTTP callback modules also remain passing. The native-baseline library
+passes `cargo check` with existing warnings.
+
+This is a partial extraction of CFG identity and callable checks. The remaining
+native capability checks are still coupled to `lower_function`; no claim is
+made that full preflight/lowering separation or function-lazy lowering is
+implemented. R224 adds no ledger row or point. V3-05 remains **0/1**, and the
+sole ledger remains **28/29 (96.55%)**.
+
+The ARM64 startup gap has a concrete strategy mismatch: C++ baseline
+`ComponentBaselineCode::ensure_compiled` emits a function when execution first
+reaches it, while Rust `NativeCompiledFunction::compile_with_aggregate_inputs`
+currently runs `lower_function` for every reachable function before storing
+pending Cranelift contexts. Rust defers machine-code definition, not body
+lowering. This R224 structural extraction does not change that strategy and
+has no performance claim. The next strategy change must first move every
+reachable-function capability rejection needed for pre-effect safety into an
+independent preflight; only then can Rust defer body lowering to first use
+without allowing an unsupported reachable body to fail after application
+effects. Re-run the frozen ARM64 paired metric gate only after that change.
 
 ### V3-05 typed continuation slot ARM64 screen (R203)
 
@@ -9644,6 +10915,102 @@ boundaries and both remain open. R197 adds no module or point: the sole ledger
 remains **28/29 (96.55%)**, V3-05 **0/1**. See the [R197 result]
 (evidence/runtime-backend-validation/vjblog-rust-native-typed-closure-captures-arm64-20261129-r197/result.md)
 and its frozen acquisition contract and raw profiles.
+
+### V3-05 deferred lowering ownership boundary (R225)
+
+The current runtime call path already supplies the checked program at the lazy
+dispatch boundary: `ExecutionState::ensure_native_declaration_compiled` is
+reached through the active `NativeHostAdapter`, while each
+`NativeCompiledFunction` owns the JIT module and its declaration catalog. A
+deferred lowering record can therefore retain an owned declaration and its
+immutable lowering metadata, then resolve that declaration's checked CFG from
+the active program when `native_resolve_function` is called. The compiler owner
+does not need to acquire a new program lifetime.
+
+The required split remains: preflight native support for the complete reachable
+checked-CFG graph before application effects; lower and define the entry body
+before entry execution; retain only per-function lowering inputs for other
+declarations; and lower, define, and publish each deferred function at first
+use. The existing Cranelift Task, closure-capture, and continuation ABIs remain
+the execution contract. Async task wrappers must be published with their body
+before the task is scheduled.
+
+R225 is an implementation-boundary finding, not a correctness or performance
+acceptance. It adds no ledger row or point: the sole ledger remains **28/29
+(96.55%)**, and V3-05 remains **0/1**. The frozen ARM64 gate remains pending
+until independent reachable-code preflight is complete.
+
+### V3-05 deferred lowering implementation slice (R226)
+
+Rust now retains a declaration-keyed lowering plan for every non-reused
+reachable function. The plan shares the JIT imports, function catalog, frame
+layouts, and immutable native analysis; it resolves the checked function body
+from the active `TypedCfgProgram` when `native_resolve_function` first requests
+that declaration. The entry body is still lowered before entry execution, and
+an async function's wrapper is defined and published together with its body.
+The Cranelift Task, closure, and continuation ABIs are unchanged.
+
+The isolated direct-call, async shared-cell continuation, and malformed
+reachable-closure preflight regressions passed with these isolated commands:
+
+- `cargo test --manifest-path engine/Cargo.toml --no-default-features --features solution-native-baseline --lib native_static_direct_call_uses_runtime_entry_resolution`
+- `cargo test --manifest-path engine/Cargo.toml --no-default-features --features solution-native-baseline --lib native_async_continuation_preserves_shared_cell_closure_state`
+- `cargo test --manifest-path engine/Cargo.toml --no-default-features --features solution-native-baseline --lib native_preflight_rejects_invalid_reachable_closure_identity_before_execution`
+
+`cargo check --manifest-path engine/Cargo.toml --no-default-features --features solution-native-baseline,execution-diagnostics --lib` and
+`cargo fmt --manifest-path engine/Cargo.toml --all -- --check` also passed. A
+no-feature library check remains unavailable because the existing `driver.rs`
+entrypoint requires one of the execution backend features; this is unrelated to
+deferred lowering.
+
+R226 proves these specific call and async paths, not complete pre-effect native
+support preflight. Other lowering-time rejection branches still need to be
+classified and covered by the independent reachable-code preflight before the
+frozen ARM64 performance gate is rerun. R226 adds no ledger row or point: the
+sole ledger remains **28/29 (96.55%)**, and V3-05 remains **0/1**.
+
+### V3-05 reachable instruction capability preflight slice (R227)
+
+The reachable-CFG preflight now rejects dynamic object construction and
+template interpolation before machine-code emission because neither instruction
+has a native lowering. Unary and binary operation support is checked through
+shared predicates used by both preflight and lowering, so an unsupported
+operator/type combination is rejected consistently at the reachable-code
+boundary. The preflight also checks whether each instruction's result presence
+matches its CFG instruction kind.
+
+The isolated `native_preflight_rejects_reachable_template_before_execution`
+regression passed. The native-baseline library check, async shared-cell
+continuation regression, formatting, and `git diff --check` passed. These checks
+do not prove the remaining type, call-target, frame-layout, helper-ABI, and
+terminator constraints are all rejected before effects; those lowering-time
+branches remain the next preflight work. No ARM64 performance comparison was
+run for R227, which adds no ledger row or point. The sole ledger remains
+**28/29 (96.55%)**, and V3-05 remains **0/1**.
+
+### V3-05 optional-null semantics and observable preflight ordering (R228)
+
+The reverse-order optional comparison exposed two owned-boundary defects.
+Semantic analysis accepted `null == optional` without assigning the null
+expression its contextual Optional type, so checked-HIR-to-CFG lowering failed
+with `InvalidCheckedControlFlow`. After that was fixed, native lowering also
+selected the left operand merely because its checked type was Optional; a
+left-hand null therefore compared the null payload instead of the optional
+value. Body analysis now records the contextual type, and native lowering
+selects the operand using its checked native null tag.
+
+The isolated
+`native_optional_null_comparison_respects_operand_order` differential passes
+for `==` and `!=`, both source operand orders, and null and present optional
+values. The template-preflight test now performs a counted host effect before
+calling a reachable helper whose CFG contains an unsupported Template; native
+preflight rejects it and the host effect count remains zero. The direct-call,
+async shared-cell continuation, and optional-global regressions also pass.
+These results establish the named source and preflight cases only; the other
+lowering-time type, call-target, frame-layout, helper-ABI, and terminator
+rejections remain to be moved or proven at the pre-effect boundary. No ARM64
+performance comparison was run. R228 adds no ledger row or point; the sole
+ledger remains **28/29 (96.55%)**, and V3-05 remains **0/1**.
 
 ### V3-05 flattened owner-record materialization ARM64 screen (R196)
 
