@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { replayResponses } from "./run_vjblog_api_promotion_lanes_vj_only_current.mjs";
+import { withComparisonLock } from "./comparison_lock.mjs";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const collector = join(repository, "scripts/benchmarks/run_vjblog_api_promotion_lanes_vj_only_current.mjs");
@@ -43,6 +44,7 @@ const sourceRoots = [
   "build.zig", "build.zig.zon", "src", "include/vj", "engine/cpp", "engine/src", "engine/stdlib",
   "engine/build.rs", "engine/Cargo.toml", "engine/Cargo.lock", "vjblog/api.vj", "vjblog/vj.json",
   "vjblog/src", "vjblog/migrate.vj", "scripts/benchmarks/bench_vjblog_rust_cpp_parity.mjs",
+  "scripts/benchmarks/comparison_lock.mjs",
   "scripts/benchmarks/bench_vjblog_rust_cpp_parity.test.mjs",
   "scripts/benchmarks/run_vjblog_api_promotion_lanes_vj_only_current.mjs",
   "scripts/benchmarks/vjblog_response_contract.mjs", "scripts/benchmarks/sqlite_profile_contract.mjs",
@@ -315,7 +317,7 @@ function pairedMetrics(pairs, candidateName) {
     }))]));
 }
 
-async function main() {
+async function main(comparisonLock) {
   assert.equal(process.arch, "arm64", "Performance comparison is restricted to native ARM64");
   assert.equal(await commandOutput("uname", ["-s"]), "Darwin");
   const { seed, output, observer } = argumentsMap(process.argv);
@@ -356,6 +358,7 @@ async function main() {
     rustc: await commandOutput("rustc", ["--version"]),
     node: process.version,
     target,
+    comparisonLock,
     seedSha256: await sha256(inputPath),
     observer: { path: observer, sha256: observerSha256 },
     candidates: candidates.map(({ name, binary, buildInfo: info, binarySha256: hash }) => ({
@@ -423,7 +426,7 @@ async function main() {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch(async error => {
+  withComparisonLock("rust-cpp-parity", comparisonLock => main(comparisonLock)).catch(async error => {
     const args = new Map();
     for (let index = 2; index + 1 < process.argv.length; index += 2) args.set(process.argv[index], process.argv[index + 1]);
     const output = args.get("--output");
