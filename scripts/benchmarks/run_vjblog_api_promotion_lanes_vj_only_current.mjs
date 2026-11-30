@@ -10,8 +10,8 @@ import { gzip, gunzip } from "node:zlib";
 import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
-import os from "node:os";
 import { nativeServerPortPlan, withServerPortLease } from "./server_port_plan.mjs";
+import { externalBusyCpuCapacityShare, hostDelta, hostSnapshot } from "./host_metrics.mjs";
 import { prepareProcessResourceObserver, readProcessCpuTimeMs, readProcessResourceSnapshot, summarizeProcessCpu,
   validateProcessResourceSequence } from "./process_metrics.mjs";
 import { requireCollectorExecution, requireNodeExecution } from "./node_execution_contract.mjs";
@@ -35,7 +35,7 @@ const maxHostProcessRows = 256;
 const acceptedSettings = new Set(["BENCHMARK_MODE", "BENCHMARK_WORKLOAD_PROFILE", "BENCHMARK_OUTPUT", "BENCHMARK_RUN_ROOT_PARENT", "BENCHMARK_ARTIFACT_ROOT", "BENCHMARK_SOURCE_ROOT",
   "BENCHMARK_WORKING_DIRECTORY",
   "BENCHMARK_EVIDENCE_REPOSITORY",
-  "BENCHMARK_REQUESTS", "BENCHMARK_ROUNDS", "BENCHMARK_CONCURRENCIES", "BENCHMARK_PROMOTION_PRELOAD_MS", "BENCHMARK_LANES", "BENCHMARK_FIXTURE_MANIFEST",
+  "BENCHMARK_REQUESTS", "BENCHMARK_WARMUP_REQUESTS", "BENCHMARK_ROUNDS", "BENCHMARK_CONCURRENCIES", "BENCHMARK_PROMOTION_PRELOAD_MS", "BENCHMARK_LANES", "BENCHMARK_FIXTURE_MANIFEST",
   "BENCHMARK_STARTUP_TRACE_DIR", "BENCHMARK_STARTUP_TRACE_MAX_BYTES", "BENCHMARK_CPP_CODE_PROFILE_DIR", "BENCHMARK_COMPONENT_COST_PROFILE_DIR",
   "BENCHMARK_COMPONENT_COST_SAMPLE_PERIOD",
   "BENCHMARK_COMPONENT_COUNTER_ONLY", "BENCHMARK_PROCESS_METRICS_OBSERVER", "BENCHMARK_SQLITE_DIAGNOSTICS"]);
@@ -44,24 +44,6 @@ const milliseconds = (start, end = now()) => Number(end - start) / 1e6;
 const pause = duration => new Promise(done => setTimeout(done, duration));
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const persist = (path, value) => writeFile(path, `${JSON.stringify(value)}\n`, { flag: "wx" });
-
-function hostSnapshot() {
-  const cpuTimes = { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 };
-  for (const cpu of os.cpus()) for (const key of Object.keys(cpuTimes)) cpuTimes[key] += cpu.times[key];
-  return { capturedAtUtc: new Date().toISOString(), loadAverage: os.loadavg(), freeMemoryBytes: os.freemem(),
-    totalMemoryBytes: os.totalmem(), cpuTimesMs: cpuTimes };
-}
-
-function hostDelta(before, after) {
-  const cpuDeltaMs = Object.fromEntries(Object.keys(before.cpuTimesMs).map(key =>
-    [key, after.cpuTimesMs[key] - before.cpuTimesMs[key]]));
-  const elapsedCpuMs = Object.values(cpuDeltaMs).reduce((sum, value) => sum + value, 0);
-  const idlePercent = elapsedCpuMs > 0 ? cpuDeltaMs.idle / elapsedCpuMs * 100 : null;
-  return { intervalStartUtc: before.capturedAtUtc, intervalEndUtc: after.capturedAtUtc,
-    loadAverageStart: before.loadAverage, loadAverageEnd: after.loadAverage,
-    freeMemoryStartBytes: before.freeMemoryBytes, freeMemoryEndBytes: after.freeMemoryBytes,
-    cpuDeltaMs, aggregateBusyPercent: idlePercent === null ? null : 100 - idlePercent };
-}
 
 function parsePsCpuTime(value) {
   const fields = String(value).split(":");
@@ -163,6 +145,7 @@ export function configuration(environment) {
   assert.ok(environment.VJ_BINARY && environment.BENCHMARK_OUTPUT && environment.BENCHMARK_RUN_ROOT_PARENT && environment.BENCHMARK_FIXTURE_MANIFEST,
     "Explicit producer, fixed fixture and owned output roots are required");
   assert.ok(count("BENCHMARK_REQUESTS", mode === "performance" ? 8192 : 32) >= Math.max(...concurrencies), "Every client must perform measured work");
+  const warmupRequests = count("BENCHMARK_WARMUP_REQUESTS", count("BENCHMARK_REQUESTS", mode === "performance" ? 8192 : 32));
   const expectedSqliteConnections = environment.VJBLOG_DB_CONNECTIONS === undefined
     ? null : count("VJBLOG_DB_CONNECTIONS");
   const processResourceObserver = environment.BENCHMARK_PROCESS_METRICS_OBSERVER
@@ -172,7 +155,8 @@ export function configuration(environment) {
   assert.ok(process.platform !== "darwin" || mode !== "performance" || processResourceObserver,
     "Darwin performance acquisition requires a pinned process resource observer");
   return { mode, profile, sqliteDiagnostics, rounds: count("BENCHMARK_ROUNDS", mode === "performance" ? 10 : 1),
-    requests: count("BENCHMARK_REQUESTS", mode === "performance" ? 8192 : 32), concurrencies, lanes: selectedLanes, preloadMs,
+    requests: count("BENCHMARK_REQUESTS", mode === "performance" ? 8192 : 32), warmupRequests,
+    concurrencies, lanes: selectedLanes, preloadMs,
     phase: preloadMs === 0 ? "initial-load" : "post-warmup", binary: resolve(environment.VJ_BINARY),
     sourceRoot: resolve(environment.BENCHMARK_SOURCE_ROOT ?? repoRoot),
     application: resolve(environment.BENCHMARK_SOURCE_ROOT ?? repoRoot, "vjblog/api.vj"),
@@ -440,6 +424,13 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
     let started;
     let retired = false;
     let termination = null;
+    let runHostBefore = null;
+    let runHostAfter = null;
+    let runServerCpuStartMs = null;
+    let runServerCpuEndMs = null;
+    let runCollectorCpuStart = null;
+    let runCollectorCpuMs = null;
+    let runHostAttribution = null;
     let stdout = ""; let stderr = ""; let logOverflow = false; let spawnError;
     const writeProfile = ["category-edit", "post-edit"].includes(config.profile);
     const authenticated = config.profile !== "public-read" && config.profile !== "public-search";
@@ -447,7 +438,7 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
     try {
       const environment = { ...process.env, VJ_ENV: "development", VJBLOG_ROOT: runtimeRoot, VJBLOG_PACKAGE_ROOT: resolve(config.sourceRoot, "vjblog"),
         VJBLOG_PORT: String(port), VJBLOG_CORS_ORIGIN: "", VJBLOG_REQUEST_LOG: "0", VJBLOG_SQLITE_PROFILE: "rollback-full",
-        VJBLOG_SQLITE_DIAGNOSTIC: "1", VJBLOG_RATE_LIMIT_MAX_REQUESTS: String(Math.max(config.requests * 2 + 256, 100)),
+        VJBLOG_SQLITE_DIAGNOSTIC: "1", VJBLOG_RATE_LIMIT_MAX_REQUESTS: String(Math.max(Math.max(config.requests, config.warmupRequests) * 2 + 256, 100)),
         ...(httpProfileEnabled(process.env.VJ_HTTP_PROFILE) && lane !== "node-equivalent" ? httpProfileSettings(config.requests) : {}),
         ...(diagnosticCostPath ? (config.componentCounterOnly
           ? { VJ_COMPONENT_TIER_COUNTER_ONLY: "1", VJ_COMPONENT_TIER_COUNTER_FILE: diagnosticCostPath }
@@ -458,9 +449,13 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
           VJ_STARTUP_TRACE_MAX_BYTES: String(config.startupTraceMaxBytes), VJ_STARTUP_TRACE_MAX_EVENTS: "100000" } : {}),
         ...(lane === "source" ? { VJ_RUN_USE_ADJACENT_ARTIFACT: "0" } : {}) };
       if (!startupTracePath) delete environment.VJ_STARTUP_TRACE_FILE;
+      runHostBefore = config.mode === "performance" ? hostSnapshot() : null;
+      runCollectorCpuStart = config.mode === "performance" ? process.cpuUsage() : null;
       started = now();
       child = spawn(command, arguments_, { cwd: childWorkingDirectory, env: environment, stdio: ["ignore", "pipe", "pipe"] });
       child.once("error", error => { spawnError = error; });
+      runServerCpuStartMs = config.mode === "performance" && Number.isSafeInteger(child.pid)
+        ? readProcessCpuTimeMs(child.pid) : null;
       for (const [stream, capture] of [[child.stdout, true], [child.stderr, false]]) stream.on("data", bytes => {
         if (Buffer.byteLength(stdout) + Buffer.byteLength(stderr) + bytes.length > 1048576) { logOverflow = true; child.kill("SIGTERM"); return; }
         if (capture) stdout += bytes; else stderr += bytes;
@@ -495,7 +490,7 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
         // 8192-request workloads.  Keep warmup responses fully validated and
         // separate from measured samples; this is a measurement boundary, not
         // a runtime tier selector.
-        const preloadRequests = Math.max(config.requests, qualificationCount);
+        const preloadRequests = Math.max(config.warmupRequests, qualificationCount);
         for (let index = 0; index < preloadRequests; index++) {
           const spec = descriptor(config.profile, index, index % concurrency, 0);
           validateResponse(config.profile, spec, await request(port, spec, agent, authorization), fixedFixture.metadataContract, fixedFixture.publicResponseContract); warmupRequests++;
@@ -556,6 +551,15 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
         assert.equal(processResourceSnapshots.length, 4, "Expected readiness, load-start, load-end and pre-shutdown resource samples");
         validateProcessResourceSequence(processResourceSnapshots);
       }
+      runServerCpuEndMs = config.mode === "performance" ? readProcessCpuTimeMs(child.pid) : null;
+      runHostAfter = config.mode === "performance" ? hostSnapshot() : null;
+      const runCollectorCpu = config.mode === "performance" ? process.cpuUsage(runCollectorCpuStart) : null;
+      const runServerCpuMs = runServerCpuStartMs === null || runServerCpuEndMs === null
+        ? null : runServerCpuEndMs - runServerCpuStartMs;
+      runCollectorCpuMs = runCollectorCpu === null
+        ? null : (runCollectorCpu.user + runCollectorCpu.system) / 1000;
+      runHostAttribution = config.mode !== "performance" ? null : externalBusyCpuCapacityShare(
+        hostDelta(runHostBefore, runHostAfter), runServerCpuMs, runCollectorCpuMs);
       const shutdown = termination = await stop(child); retired = true; requireCleanShutdown(shutdown);
       let httpSpanEvidence = null;
       if (httpProfileEnabled(process.env.VJ_HTTP_PROFILE) && lane !== "node-equivalent") {
@@ -625,7 +629,11 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
             measuredPhaseStartUtc: loadStartedAtUtc, measuredPhaseEndUtc: loadEndedAtUtc,
             start: hostLoadBefore, end: hostLoadAfter, delta: hostDelta(hostLoadBefore, hostLoadAfter),
             processStart: hostProcessesBefore, processEnd: hostProcessesAfter,
-            processCpuDelta: compareHostProcessSnapshots(hostProcessesBefore, hostProcessesAfter) },
+            processCpuDelta: compareHostProcessSnapshots(hostProcessesBefore, hostProcessesAfter),
+            wholeRunAttribution: { intervalStartUtc: runHostBefore.capturedAtUtc, intervalEndUtc: runHostAfter.capturedAtUtc,
+              serverCpuMs: runServerCpuStartMs === null || runServerCpuEndMs === null
+                ? null : runServerCpuEndMs - runServerCpuStartMs,
+              collectorCpuMs: runCollectorCpuMs, ...runHostAttribution } },
           cpuObservations: { startProcessMs: cpuStart, endProcessMs: cpuEnd }, cpuProcessTimeMs: cpu.processTimeMs,
           cpuMsPerValidatedResponse: cpu.processTimeMs === null ? null : cpu.processTimeMs / samples.length,
           throughputRequestsPerSecond: samples.length * 1000 / loadDurationMs,
@@ -635,7 +643,16 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
       return result;
     } catch (error) {
       const shutdown = termination ?? (retired || !child ? null : await stop(child)); retired = true;
-      await persist(resolve(caseRoot, "failure.json"), { message: error.message, port, shutdown, stdout, stderr, logOverflow });
+      await persist(resolve(caseRoot, "failure.json"), { message: error.message, port, shutdown, stdout, stderr, logOverflow,
+        hostCpuSnapshots: runHostBefore || runHostAfter ? { start: runHostBefore, end: runHostAfter } : null,
+        performanceHostAttribution: runHostAttribution ? {
+          intervalStartUtc: runHostBefore?.capturedAtUtc ?? null,
+          intervalEndUtc: runHostAfter?.capturedAtUtc ?? null,
+          serverCpuStartMs: runServerCpuStartMs,
+          serverCpuEndMs: runServerCpuEndMs,
+          collectorCpuMs: runCollectorCpuMs,
+          attribution: runHostAttribution,
+        } : null });
       throw error;
     } finally {
       try { if (child && !retired) await stop(child); }

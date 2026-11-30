@@ -58,6 +58,10 @@ export function externalBusyCpuCapacityShare(hostCpuDeltaMs, applicationCpuMs, c
     throw new Error("invalid host-quality interval or CPU count");
   }
   const cpu = hostCpuDeltaMs.cpuDeltaMs;
+  if (!cpu || !["user", "nice", "sys", "irq", "idle"].every(key =>
+    Number.isFinite(cpu[key]) && cpu[key] >= 0)) {
+    return { complete: false, reason: "host CPU counters are missing or invalid" };
+  }
   const busyCpuMs = cpu.user + cpu.nice + cpu.sys + cpu.irq;
   const externalBusyCpuMs = busyCpuMs - applicationCpuMs - collectorCpuMs;
   if (externalBusyCpuMs < 0) {

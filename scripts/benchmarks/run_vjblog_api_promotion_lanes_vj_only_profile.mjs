@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, readSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import http from "node:http";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzip, gunzip } from "node:zlib";
 import { promisify } from "node:util";
@@ -36,8 +36,17 @@ const acceptedSettings = new Set(["BENCHMARK_MODE", "BENCHMARK_WORKLOAD_PROFILE"
   "BENCHMARK_WORKING_DIRECTORY",
   "BENCHMARK_EVIDENCE_REPOSITORY",
   "BENCHMARK_REQUESTS", "BENCHMARK_ROUNDS", "BENCHMARK_CONCURRENCIES", "BENCHMARK_PROMOTION_PRELOAD_MS", "BENCHMARK_LANES", "BENCHMARK_FIXTURE_MANIFEST",
-  "BENCHMARK_STARTUP_TRACE_DIR", "BENCHMARK_STARTUP_TRACE_MAX_BYTES", "BENCHMARK_CPP_CODE_PROFILE_DIR", "BENCHMARK_COMPONENT_COST_PROFILE_DIR",
+  "BENCHMARK_STARTUP_TRACE_DIR", "BENCHMARK_STARTUP_TRACE_MAX_BYTES", "BENCHMARK_STARTUP_TRACE_MAX_EVENTS", "BENCHMARK_CPP_CODE_PROFILE_DIR", "BENCHMARK_COMPONENT_COST_PROFILE_DIR",
   "BENCHMARK_PROCESS_METRICS_OBSERVER", "BENCHMARK_SQLITE_DIAGNOSTICS"]);
+
+function isModuleOwnedRunCache(key, environment) {
+  if (key !== "VJ_RUN_CACHE_DIR" || !environment.BENCHMARK_OUTPUT ||
+      !isAbsolute(environment.BENCHMARK_OUTPUT) || !isAbsolute(environment[key])) return false;
+  const acquisitionRoot = resolve(dirname(environment.BENCHMARK_OUTPUT));
+  const cachePath = resolve(environment[key]);
+  const pathFromRoot = relative(acquisitionRoot, cachePath);
+  return pathFromRoot === "" || (pathFromRoot !== ".." && !pathFromRoot.startsWith(`..${sep}`) && !isAbsolute(pathFromRoot));
+}
 const now = () => process.hrtime.bigint();
 const milliseconds = (start, end = now()) => Number(end - start) / 1e6;
 const pause = duration => new Promise(done => setTimeout(done, duration));
@@ -129,13 +138,17 @@ function hostProcessSnapshot(requiredPids) {
 }
 
 export function configuration(environment) {
+  const mode = environment.BENCHMARK_MODE ?? "correctness";
   for (const key of Object.keys(environment)) {
     assert.ok(!key.startsWith("BENCHMARK_") || acceptedSettings.has(key), `Unsupported acquisition setting: ${key}`);
     // Startup tracing is observational only: it cannot select a tier or alter
-    // the workload, and is allowed for bounded root-cause acquisitions.
-    assert.ok(!/^VJ_(?:VM_|NATIVE_|COMPONENT_|CPP_|RUN_)/.test(key), `Nonordinary runtime setting: ${key}`);
+    // the workload, and is allowed for bounded root-cause acquisitions. The
+    // aggregate sweep summary is limited to correctness-only diagnosis.
+    const nativeSweepSummary = key === "VJ_NATIVE_SWEEP_SUMMARY" && environment[key] === "1" && mode === "correctness";
+    const moduleOwnedRunCache = isModuleOwnedRunCache(key, environment);
+    assert.ok(nativeSweepSummary || moduleOwnedRunCache || !/^VJ_(?:VM_|NATIVE_|COMPONENT_|CPP_|RUN_)/.test(key),
+      `Nonordinary runtime setting: ${key}`);
   }
-  const mode = environment.BENCHMARK_MODE ?? "correctness";
   const profile = environment.BENCHMARK_WORKLOAD_PROFILE ?? "public-read";
   const selectedLanes = String(environment.BENCHMARK_LANES ?? lanes.join(",")).split(",");
   const sqliteDiagnostics = environment.BENCHMARK_SQLITE_DIAGNOSTICS ?? "required";
@@ -177,7 +190,8 @@ export function configuration(environment) {
     cppCodeProfileDir: environment.BENCHMARK_CPP_CODE_PROFILE_DIR ? resolve(environment.BENCHMARK_CPP_CODE_PROFILE_DIR) : null,
     componentCostProfileDir: environment.BENCHMARK_COMPONENT_COST_PROFILE_DIR ? resolve(environment.BENCHMARK_COMPONENT_COST_PROFILE_DIR) : null,
     processResourceObserver, processResourceObserverSha256,
-    startupTraceMaxBytes: count("BENCHMARK_STARTUP_TRACE_MAX_BYTES", 16777216) };
+    startupTraceMaxBytes: count("BENCHMARK_STARTUP_TRACE_MAX_BYTES", 16777216),
+    startupTraceMaxEvents: count("BENCHMARK_STARTUP_TRACE_MAX_EVENTS", 100000) };
 }
 
 export function validateFixtureManifest(value, profile, seedBytes) {
@@ -445,7 +459,8 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
         ...(diagnosticCostPath ? { VJ_COMPONENT_COST_PROFILE_FILE: diagnosticCostPath } : {}),
         ...(cppCodeProfilePath ? { VJ_CPP_CODE_PROFILE_FILE: cppCodeProfilePath } : {}),
         ...(startupTracePath ? { VJ_STARTUP_TRACE_FILE: startupTracePath,
-          VJ_STARTUP_TRACE_MAX_BYTES: String(config.startupTraceMaxBytes), VJ_STARTUP_TRACE_MAX_EVENTS: "100000" } : {}),
+          VJ_STARTUP_TRACE_MAX_BYTES: String(config.startupTraceMaxBytes),
+          VJ_STARTUP_TRACE_MAX_EVENTS: String(config.startupTraceMaxEvents) } : {}),
         ...(lane === "source" ? { VJ_RUN_USE_ADJACENT_ARTIFACT: "0" } : {}) };
       if (!startupTracePath) delete environment.VJ_STARTUP_TRACE_FILE;
       started = now();
