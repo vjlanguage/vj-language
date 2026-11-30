@@ -119,6 +119,7 @@ mod tests {
                     }
                 );
                 assert!(table.consume("api", "127.0.0.1", 1_010, 1_000, 2).allowed);
+                assert_eq!(table.windows.len(), 1);
             },
         );
     }
@@ -140,6 +141,36 @@ mod tests {
     }
 
     #[test]
+    fn expired_window_cleanup_preserves_key_capacity() {
+        crate::isolated_test_process::run(
+            "http-rate-limit-expired_window_cleanup_preserves_key_capacity",
+            "http_rate_limit::tests::expired_window_cleanup_preserves_key_capacity",
+            || {
+                let mut table = RateLimitTable::default();
+                let _ = table.consume("api", "expired", 0, 1, 1);
+                for index in 0..254 {
+                    let _ = table.consume("api", &format!("live-{index}"), 1_000, 10_000, 1);
+                }
+                assert_eq!(table.windows.len(), 255);
+
+                let _ = table.consume("api", "new", 1_000, 10_000, 1);
+
+                assert_eq!(table.windows.len(), 255);
+                assert!(
+                    !table
+                        .windows
+                        .contains_key(&("api".to_owned(), "expired".to_owned()))
+                );
+                assert!(
+                    table
+                        .windows
+                        .contains_key(&("api".to_owned(), "new".to_owned()))
+                );
+            },
+        );
+    }
+
+    #[test]
     fn key_storage_never_exceeds_its_process_bound() {
         crate::isolated_test_process::run(
             "http-rate-limit-key_storage_never_exceeds_its_process_bound",
@@ -147,13 +178,19 @@ mod tests {
             || {
                 let mut table = RateLimitTable::default();
                 for index in 0..=MAX_KEYS {
-                    let _ = table.consume("api", &format!("client-{index}"), 1, 60_000, 1);
+                    let _ =
+                        table.consume("api", &format!("client-{index}"), index as u64, 60_000, 1);
                 }
                 assert_eq!(table.windows.len(), MAX_KEYS);
                 assert!(
                     table
                         .windows
                         .contains_key(&("api".to_owned(), format!("client-{MAX_KEYS}")))
+                );
+                assert!(
+                    !table
+                        .windows
+                        .contains_key(&("api".to_owned(), "client-0".to_owned()))
                 );
             },
         );
