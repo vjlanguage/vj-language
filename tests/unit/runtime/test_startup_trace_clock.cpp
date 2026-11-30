@@ -42,10 +42,14 @@ int main(int argc, char** argv) {
     const auto trace_path_text = trace_path.string();
     set_environment("VJ_STARTUP_TRACE_FILE", enabled ? trace_path_text.c_str() : empty ? "" : nullptr);
     set_environment("VJ_STARTUP_TRACE_PRESERVE", nullptr);
+    set_environment("VJ_STARTUP_TRACE_MAX_BYTES", "268435456");
+    set_environment("VJ_STARTUP_TRACE_MAX_EVENTS", "2000000");
     vj::runtime::startup_trace_mark_process_entry();
     vj::runtime::StartupTraceState parent;
     vj::runtime::startup_trace_init(&parent);
     assert((parent.output != nullptr) == enabled);
+    assert(parent.max_bytes == vj::runtime::kStartupTraceHardMaxBytes);
+    assert(parent.max_events == vj::runtime::kStartupTraceHardMaxEvents);
     vj::runtime::startup_trace_event(&parent, "parent.before", 0.0);
     if (enabled) {
         // A later observation must not replace the original main-entry anchor.

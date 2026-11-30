@@ -12,8 +12,10 @@ namespace vj::runtime {
 // ceiling so an accidental or stale environment setting cannot turn a
 // long-lived service into a disk-filling JSONL producer.  Callers may choose
 // a smaller limit for a narrower experiment, but cannot raise this bound.
-inline constexpr std::uint64_t kStartupTraceHardMaxBytes = 16ULL * 1024ULL * 1024ULL;
-inline constexpr std::uint64_t kStartupTraceHardMaxEvents = 100000ULL;
+inline constexpr std::uint64_t kStartupTraceDefaultMaxBytes = 16ULL * 1024ULL * 1024ULL;
+inline constexpr std::uint64_t kStartupTraceDefaultMaxEvents = 100000ULL;
+inline constexpr std::uint64_t kStartupTraceHardMaxBytes = 256ULL * 1024ULL * 1024ULL;
+inline constexpr std::uint64_t kStartupTraceHardMaxEvents = 2000000ULL;
 inline constexpr std::uint64_t kStartupTraceTruncationReserveBytes = 512ULL;
 
 inline constexpr std::array kStartupTraceDurationPhases = {
@@ -71,8 +73,8 @@ struct StartupTraceState {
     std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
     StartupTraceState* parent = nullptr;
     bool owns_output = false;
-    std::uint64_t max_bytes = kStartupTraceHardMaxBytes;
-    std::uint64_t max_events = kStartupTraceHardMaxEvents;
+    std::uint64_t max_bytes = kStartupTraceDefaultMaxBytes;
+    std::uint64_t max_events = kStartupTraceDefaultMaxEvents;
     std::uint64_t bytes_written = 0;
     std::uint64_t events_written = 0;
     bool truncated = false;
