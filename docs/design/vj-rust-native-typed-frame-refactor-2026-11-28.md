@@ -7,14 +7,15 @@ performance-qualified.
 ## Finding
 
 The current Rust Cranelift backend generates machine code from checked CFG, but
-its internal aggregate representation remains handle-oriented. `NativeActivation`
-stores continuation slots as `VjValue`; nominal structs are placed in
-`NativeValueStore`; generated field and aggregate operations call back into Rust
-to resolve those handles and repeat type, owner, and shape work. R167 and R173
-show that the cost is distributed across task-step and aggregate/string
-operations. R178 rejected duplicate slot/generation validation as a useful
-standalone cause. No single helper has been shown to explain the full measured
-CPU gap.
+some nominal-record construction, projection, replacement, call, and return
+paths still round-trip through owner-managed values and Rust helpers. The
+continuation slot store has already moved from full `VjValue` entries to typed
+payload words with checked tags and activation-owned initialization state; that
+change does not eliminate the remaining aggregate owner boundary. R167 and
+R173 show that the service cost is distributed across task-step and
+aggregate/string operations. R178 rejected duplicate slot/generation
+validation as a useful standalone cause. No single helper has been shown to
+explain the full measured CPU gap.
 
 The C++ component path provides the structural reference for this refactor:
 checked layouts assign typed word ranges to values, and
@@ -23,16 +24,70 @@ reference publication. Port those ownership and value-operation semantics at
 the Rust backend boundary; keep Rust ABI and runtime-specific details where
 they differ.
 
-The R185 ARM64 profile also establishes a separate scheduler mismatch. In the
-Rust native path, `native_create_task` starts an async child before returning to
-the generated caller, recursively entering `advance_native_task_with_owner`.
-The C++ path publishes the child Task and appends its typed frame to the active
-`ComponentJobFrames`; the job driver advances the deepest frame and resumes
-the caller iteratively. The Rust call protocol must become an explicit checked
-continuation boundary with exact live-value spills, a child-activation event,
-and ordered parent resumption. It must preserve eager async semantics: run the
-child through its first suspension or settlement before allowing the parent
-past the async call. A plain deferred-task queue would change observable order.
+R185 also identified nested task creation in the Rust service profile, but that
+profile predates R186's iterative owner-loop change. The current source has a
+`callers` owner loop and `CallActivation`; R258's audit treats the earlier
+recursive-entry observation as historical until a current-path defect is
+reproduced. The C++ path publishes a child Task into `ComponentJobFrames`,
+advances the deepest frame, and resumes its parent iteratively. Preserve the
+observable eager-child order in either implementation: an async child runs
+through its first suspension or settlement before its parent continues. A
+deferred queue that resumes the parent early would change language semantics.
+
+## Cross-runtime architecture check
+
+The C++ audit for the checked record-update contract found no defect: its
+`publish_record_update` validates source and replacement shapes against the
+checked layout, stages a distinct source copy, writes the replacement field
+span, validates the resulting roots, and only then publishes the frame. Rust
+uses its inline typed-frame path only for shapes admitted by its checked layout;
+tagged or otherwise unproven replacements remain on the owner-managed path.
+That is an incomplete optimization boundary, not evidence of semantic
+misbehavior. Do not change C++ or broaden Rust admission without a failing
+contract test or a measured causal result.
+
+The callable-field audit reaches the same conclusion for C++ ownership. Its
+checked value layout treats function values as reference-bearing words;
+`ComponentValueAccess` reconstructs them with the owning value arena, and
+`ComponentCollection` distinguishes closure references from code roots. A
+closure root is resolved by the joint environment owner and its captures are
+walked using their checked layouts. Rust uses a different internal ABI: a
+function tag with zero auxiliary data and a closure-reference marker in the
+payload, which its safepoint decoder converts back to an owner handle. This is
+compatible at the observable lifetime boundary. R261-01 admits a bounded
+synchronous local record with a callable field, carrying the exact function tag
+and payload through construction, projection, and safepoint tracing. R261-02
+extends that representation through one async continuation spill/restore and
+collection while the record remains live. R261-03 covers one unique
+synchronous local callable-field update with the checked function tag and
+closure payload. R262-01 proves one statically resolved synchronous
+callable-record parameter through the direct typed-frame ABI, including closure
+survival across managed-heap collection; the checked selector retains its
+async restrictions. R263-01 proves the corresponding flat synchronous
+callable-record return through the caller-owned typed frame and safepoint root
+publication. R264-01 verifies a two-level nested record return with a callable
+leaf through the same checked frame and root-publication contract. Async/shared-
+cell updates and Task values remain owner-managed until their respective
+representation and lifetime contracts are proven. No C++ defect was found in
+this audit, so changing its representation would add risk without fixing the
+remaining Rust boundaries.
+
+Mature-runtime references support these boundaries, not a wholesale port. Rust
+futures represent suspended computation as explicit state and are advanced by
+polling; the executor owns when to poll and arrange resumption. Wasmtime's async
+Wasm additionally uses a separate native stack when async host calls suspend.
+Those models establish explicit continuation ownership and resumable state, but
+their lazy polling and stack-switching semantics are not VJ's eager async-call
+contract. Wasmtime's Cranelift GC design also makes live references explicit at
+safepoints through spills/reloads and precise stack maps. VJ currently uses
+stable owner-managed handles and its own checked typed-frame/root-map ABI, so the
+transferable invariant is exact liveness and root publication—not adopting a
+moving collector or claiming compatibility with Cranelift's stack-map API.
+
+References: [Rust async futures](https://tokio.rs/tokio/tutorial/async),
+[Wasmtime async execution](https://docs.wasmtime.dev/api/wasmtime/), and
+[Wasmtime/Cranelift stack maps](https://bytecodealliance.org/articles/new-stack-maps-for-wasmtime),
+and [LLVM GC safepoints and statepoints](https://llvm.org/docs/Statepoints.html).
 
 ## Refactor direction
 
@@ -115,8 +170,12 @@ synchronous callees. Parameter-root selection finds the parameter slot's load
 across the entire checked CFG, so an initial branch or loop does not silently
 disable the ABI. Nested reference records also use caller-owned output frames
 for statically resolved synchronous returns when their recursively flattened
-words are scalars or managed references. Async nested-reference spills and
-tagged records remain owner-backed.
+words are scalars or managed references. Async nested-reference spills remain
+owner-backed. Flat optional-string tagged records now have bounded local,
+update, direct-parameter, and direct-return support in R258-10 through R258-13.
+R259-01 and R260-01 extend only the nested optional-string async parameter and
+in-function local spill/root paths; other nested tagged layouts and unproven
+operations remain owner-backed.
 
 The first runtime-storage slice changed native continuations from arrays of
 full `VjValue` records to payload words with an immutable checked slot-tag
@@ -147,14 +206,15 @@ decision propagates to every root in the group so the join never mixes a stack
 address with an owner handle. A checked scalar or recursively flattened
 scalar/reference `StructReplace` copies its source words into a distinct result
 frame and overwrites the validated field span, preserving value semantics
-when assigned back to a mutable local. A unique flat scalar/reference record
-local may use an entry-block `StructSet`
-only when selection proves that one local owns the origin, initialization
-dominates every load, and no shared-cell capture or competing local aliases
-that origin. Aliased or otherwise unproven `StructSet`, escaping records,
-closure captures, and records with tagged fields remain owner-managed. The
-unique `StructSet` path mutates only that local's frame; it does not implement
-general alias-aware mutation. `StructReplace` supports only checked
+when assigned back to a mutable local. A selected flat record local may use an
+entry-block `StructSet` only when selection proves the checked store origin and
+field layout, initialization dominates every load, and the slot is not a
+shared-cell capture. Each selected local owns its checked frame words:
+`StoreLocal` copies the full word range, so an ordinary value copy can be
+updated without mutating its source local. Shared-cell/captured aliases,
+escaping records, and otherwise unproven `StructSet` operations remain
+owner-managed. This is per-local value copy-on-write, not general alias-aware
+mutation. `StructReplace` supports only checked
 scalar/reference word ranges; tagged or otherwise unproven replacements remain
 owner-managed.
 Safepoint root publication skips the non-heap stack address. Flat records whose
@@ -163,7 +223,49 @@ reference word as an individual heap root. Their async continuation slots use
 the source field's ABI tag and validate that tag before restoring the payload
 into a fresh frame. Nested records with tagged fields, unproven
 reference-bearing updates, and general reference-bearing copy-on-write remain
-owner-managed. Isolated interpreter/native tests cover
+owner-managed. R258-10 adds one bounded exception: flat source-local records
+with scalar, managed-reference, and optional-string fields can be constructed,
+projected, and spilled/restored across one pending await; tagged headers and
+nullable payloads use the checked two-word layout and pass allocation-pressure
+root validation. R258-11 adds the unique-local tagged field update, R258-12 adds
+flat optional-string direct returns, and R258-13 adds flat optional-string
+direct parameters. R258-14 adds copy-on-write for copied flat records by
+propagating checked SSA origins through local stores and assigning each
+selected local independent frame storage. C++'s corresponding record update
+authenticates shape and word count, stages a source copy, and replaces the
+checked field span; no defect was found in that bounded contract. Nested
+tagged layouts, shared-cell/captured alias updates, and unsupported
+reference-bearing field combinations remain owner-managed. R258-15 confirms
+that array fields retain VJ copy-on-write value semantics
+through copied local frames and allocation pressure; Rust `Arc::make_mut` and
+C++ `ValueStore::array_set` both replace only the updated binding. This does
+not establish identity semantics for closure or shared-cell references.
+R259-01 adds a separate bounded nested-tagged case: a recursively flattened
+`Request { score: int, note: Note }` parameter with `Note { message: string? }`
+stays live across one async suspension, survives actual managed-heap collection,
+and returns the same value under the checked-CFG interpreter and Cranelift.
+Both producers performed 2 collections and reclaimed 2,043 objects. The Rust
+selector admits this layout only when each nested field's checked width and
+type identity match its immutable flattened frame layout and every leaf fits
+the supported scalar/reference/optional-string representation. R260-01 proves
+the corresponding in-function local origin, liveness, spill, and collection
+path. R261-01 adds a synchronous local record with a captured callable field;
+the selector is asserted and interpreter/Cranelift each collect twice, reclaim
+2,042 objects, and return 42. R261-02 keeps a captured callable record live
+across exactly one async suspension and 2,200 closure allocations; both
+producers wait once, collect twice, reclaim 2,042 objects, and return 45.
+R261-03 replaces a captured callable field in one unique local before 2,200
+closure allocations; both producers collect twice, reclaim 2,041 objects, and
+return 45. Shared-cell and async callable-field updates, plus direct callable
+parameter/return boundaries, remain owner-backed. Other nested tagged layouts
+and unproven operations also remain owner-backed. This follows the
+precise-root principle used by mature JIT runtimes: checked liveness identifies
+live references at safepoints, while tagged metadata is not itself treated as
+a managed root. The design reference is the Bytecode Alliance's [Cranelift and
+Wasmtime stack-map overview](https://bytecodealliance.org/articles/new-stack-maps-for-wasmtime);
+VJ uses its own checked typed-frame/root-map contract here and does not claim to
+use Cranelift's stack-map API.
+Isolated interpreter/native tests cover
 reference-root survival under allocation pressure, reference spill/restore,
 second-suspension cancellation, branch/Phi projection, and existing ownership
 regressions, plus scalar and nested-reference `StructReplace` value-copy
@@ -192,7 +294,8 @@ statically known direct callee's typed parameter indices and return-frame mode,
 so callers are recompiled when call-graph context changes a callee ABI.
 Scalar/reference typed returns are admitted by the corresponding caller-owned
 return-frame boundary when their recursively flattened checked layout contains
-only scalar and managed-reference words; tagged returns remain outside it.
+only scalar and managed-reference words. That admission excludes tagged
+returns except for the flat optional-string case covered by R258-12 below.
 
 Synchronous scalar-record returns now use a caller-owned output frame when the
 function is statically called and every return value and call result remains
@@ -237,20 +340,29 @@ statically selected synchronous typed-frame callee, the caller recursively
 reads checked fields and materializes the child into caller-owned frame
 storage. Other isolated interpreter/native subchecks cover nested projection
 across suspension, second-suspension cancellation, and owner-form nested
-argument materialization. These checks do not extend the ABI to tagged or
-general aggregate records.
+argument materialization. These continuation and argument checks do not
+establish multi-origin Phi or general aggregate ABI support; the separately
+bounded nested tagged return admission is recorded below.
 
-Records outside these admitted flat scalar/reference paths still use `NativeValueStore`
-handles and owner helpers. `StructReplace` remains a checked non-suspending
-value-copy path. Inline `StructSet` is limited to a unique non-escaping local
-whose origin and load ordering are proven; aliased or multi-origin values stay
-owner-managed. Host-owned records receive layouts only when the checked type
+Records outside these admitted flat scalar/reference paths and the bounded
+R258-10/R258-11 local optional-string paths still use `NativeValueStore`
+handles and owner helpers. R258-12 also admits caller-owned typed-frame return
+ranges for the same flat optional-string layout. Nested tagged records may use
+the return frame only when every recursive field layout and tagged word is
+admitted by the checked callable/optional-string contract; R264-01 verifies a
+nested callable leaf. Unsupported shapes remain owner-managed. R258-11 allows
+a unique, non-escaping local tagged
+record to update an optional-string field in its checked two-word frame; the
+nullable handle payload and canonical heap-handle header are written together
+inside the instruction, with no safepoint between the stores. Inline
+`StructSet` remains limited to a unique local whose origin and load ordering
+are proven; aliased or multi-origin values stay owner-managed. `StructReplace`
+remains a checked non-suspending value-copy path. Host-owned records receive layouts only when the checked type
 store carries their external schema; unregistered host types remain unavailable
 for inline representation. These are explicit remaining migration boundaries,
-not evidence that the frame refactor is complete. The next implementation work
-must bring inline records through general value copies, broader direct-call
-operands, tagged return ranges, and general return ranges before retiring the
-old owner path. Branch/Phi support remains limited to the
+not evidence that the frame refactor is complete. The next implementation work must bring inline records through general value
+copies, broader direct-call operands, and general return ranges before retiring
+the old owner path. Branch/Phi support remains limited to the
 tested no-suspension, projection-only scalar case; a mixed inline/escaping-origin
 regression verifies that each join retains one representation. This does not
 establish general aggregate Phi support.
@@ -260,22 +372,45 @@ establish general aggregate Phi support.
 The C++ baseline direct-call path enters a child `ComponentNativeFrame`; its
 `finish_call` validates the returned range against the checked result shape and
 publishes it into the caller frame. Rust now passes a caller-owned frame pointer
-for the bounded synchronous flat scalar/reference parameter case. The target is admitted
-only for a statically known synchronous callee whose checked uses remain
-projection-only; dynamic, entry, and async paths retain the owner-value ABI.
+for bounded synchronous flat scalar/reference and optional-string tagged
+parameters. This ABI is admitted only for statically known synchronous callees
+whose checked uses remain projection-only. Dynamic, entry, and async paths
+retain the owner-value ABI.
 When the argument is already inline, the call passes that frame directly; when
 it remains owner-managed, the caller materializes a checked frame through
 typed field reads for the duration of the call. The callee publishes reference
-leaves from the frame in its safepoint maps. Mixed frame/owner use invalidates the caller's whole
-record root. Direct-call results use a caller-owned output frame for admitted
-recursive scalar/reference layouts when every call site keeps the result within
-the proven inline boundary; no callee stack address escapes. The compiled-code
-reuse identity includes the selected frame-parameter indices, typed-return ABI,
-and direct-callee frame contracts. Tagged returns and general owner-form result
-publication remain open. Existing
+leaves from the frame in its safepoint maps. Mixed frame/owner use invalidates
+the caller's whole record root unless it is the bounded async-parameter escape
+described below. Direct-call results use a caller-owned output frame for
+admitted recursive scalar/reference layouts when every call site keeps the
+result within the proven inline boundary; no callee stack address escapes.
+R258-12 extends returns to the flat optional-string tagged layout.
+The compiled-code reuse identity includes the selected frame-parameter indices,
+typed-return ABI, and direct-callee frame contracts. Nested tagged returns and
+general owner-form result publication remain open. Existing
 `VjValue` conversion remains at external entry and host/runtime boundaries.
 Async calls keep owned continuation storage and cannot retain a caller stack
 address.
+
+Multi-target callable calls are a separate owner boundary. Their targets are
+excluded from the typed-frame parameter ABI, so every dispatch arm consumes the
+checked owner value even when the caller has a typed local frame for field
+projections. An async caller may retain the original parameter handle alongside
+its frame and pass that handle at the multi-target edge; it must never pass the
+caller frame address into a target selected through runtime dispatch. The
+selector may therefore keep an async parameter frame across this owner escape
+only when the original owner handle is available and every target belongs to
+the multi-target set. This preserves the C++ call-boundary ownership invariant
+without broadening the dynamic-target ABI.
+
+R274 validates this boundary with an isolated selector check and an
+interpreter/Cranelift differential: an async `Request` remains available for
+typed field projection before and after dispatch through two async handlers.
+Lowering passes the original owner handle to each dynamic arm while retaining
+the local typed frame; it never passes a caller-frame address through runtime
+dispatch. See the [R274 result](../plan/evidence/runtime-backend-validation/native-async-record-dynamic-owner-frame-arm64-20261130-r274/result.md).
+This is a correctness subcheck only; suspended-poll behavior and V3-05
+performance remain outside this receipt.
 
 ## Acceptance sequence
 

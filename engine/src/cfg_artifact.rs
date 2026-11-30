@@ -17,16 +17,19 @@ use crate::types::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Instant;
 
-pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 10;
+pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 11;
 const MAX_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
+const ARTIFACT_ENVELOPE_BYTES: usize = 48;
+const ARTIFACT_ENVELOPE_PREFIX_BYTES: usize = 16;
+const ARTIFACT_ENVELOPE_MAGIC: [u8; 4] = *b"VJCA";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PortableCfgArtifact {
-    format_version: u32,
-    integrity: [u8; 32],
     source_type_arena: u64,
     identity: CompilationInputManifest,
     entry_declaration: DeclarationId,
@@ -51,6 +54,23 @@ pub enum CfgArtifactError {
     InvalidStructure,
     IntegrityMismatch,
     InvalidTypeGraph(PortableTypeError),
+}
+
+fn artifact_payload_range(
+    bytes_len: usize,
+    payload_len: u64,
+) -> Result<Range<usize>, CfgArtifactError> {
+    if !(ARTIFACT_ENVELOPE_BYTES..=MAX_ARTIFACT_BYTES).contains(&bytes_len) {
+        return Err(CfgArtifactError::InvalidSize);
+    }
+    let payload_len = usize::try_from(payload_len).map_err(|_| CfgArtifactError::InvalidSize)?;
+    let expected_len = ARTIFACT_ENVELOPE_BYTES
+        .checked_add(payload_len)
+        .ok_or(CfgArtifactError::InvalidSize)?;
+    if expected_len != bytes_len {
+        return Err(CfgArtifactError::InvalidSize);
+    }
+    Ok(ARTIFACT_ENVELOPE_BYTES..bytes_len)
 }
 
 pub struct RestoredCfgParts {
@@ -87,6 +107,15 @@ impl TypedCfgProgram {
         identity: CompilationInputManifest,
         entry_declaration: DeclarationId,
     ) -> Result<PortableCfgArtifact, CfgArtifactError> {
+        self.build_portable_artifact(identity, entry_declaration, true)
+    }
+
+    fn build_portable_artifact(
+        &self,
+        identity: CompilationInputManifest,
+        entry_declaration: DeclarationId,
+        recheck_ownership: bool,
+    ) -> Result<PortableCfgArtifact, CfgArtifactError> {
         let types = self
             .types()
             .portable_types()
@@ -114,8 +143,6 @@ impl TypedCfgProgram {
             (declaration.module.index(), declaration.item_index, *variant)
         });
         let artifact = PortableCfgArtifact {
-            format_version: CFG_ARTIFACT_FORMAT_VERSION,
-            integrity: [0; 32],
             source_type_arena: self.types().arena_id(),
             identity,
             entry_declaration,
@@ -128,8 +155,18 @@ impl TypedCfgProgram {
             source_buffers,
             enum_payload_counts,
         };
-        artifact.validate_shape()?;
+        artifact.validate_shape_with_ownership(recheck_ownership)?;
         Ok(artifact)
+    }
+}
+
+impl crate::checked_program::SourceCheckedCfg {
+    pub(crate) fn to_portable_artifact(
+        &self,
+        identity: CompilationInputManifest,
+        entry: DeclarationId,
+    ) -> Result<PortableCfgArtifact, CfgArtifactError> {
+        self.program().build_portable_artifact(identity, entry, false)
     }
 }
 
@@ -139,16 +176,25 @@ impl PortableCfgArtifact {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, CfgArtifactError> {
-        let mut artifact = self.clone();
-        artifact.integrity = [0; 32];
-        let canonical = serde_json::to_vec(&artifact)
-            .map_err(|error| CfgArtifactError::Codec(error.to_string()))?;
-        artifact.integrity = *blake3::hash(&canonical).as_bytes();
-        let bytes = serde_json::to_vec(&artifact)
-            .map_err(|error| CfgArtifactError::Codec(error.to_string()))?;
-        if bytes.len() > MAX_ARTIFACT_BYTES {
+        let payload =
+            serde_json::to_vec(self).map_err(|error| CfgArtifactError::Codec(error.to_string()))?;
+        let total_len = ARTIFACT_ENVELOPE_BYTES
+            .checked_add(payload.len())
+            .ok_or(CfgArtifactError::InvalidSize)?;
+        if total_len > MAX_ARTIFACT_BYTES {
             return Err(CfgArtifactError::InvalidSize);
         }
+        let payload_len =
+            u64::try_from(payload.len()).map_err(|_| CfgArtifactError::InvalidSize)?;
+        let mut bytes = Vec::with_capacity(total_len);
+        bytes.extend_from_slice(&ARTIFACT_ENVELOPE_MAGIC);
+        bytes.extend_from_slice(&CFG_ARTIFACT_FORMAT_VERSION.to_le_bytes());
+        bytes.extend_from_slice(&payload_len.to_le_bytes());
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&bytes);
+        hasher.update(&payload);
+        bytes.extend_from_slice(hasher.finalize().as_bytes());
+        bytes.extend_from_slice(&payload);
         Ok(bytes)
     }
 
@@ -160,41 +206,109 @@ impl PortableCfgArtifact {
         resolver: &PackageResolver,
         prelude: &PreludeSymbols,
     ) -> Result<Self, CfgArtifactError> {
-        if bytes.len() > MAX_ARTIFACT_BYTES {
+        Self::decode_validated_impl::<false>(bytes, entry, resolver, prelude, &mut |_, _| {})
+    }
+
+    /// Decode a cached artifact while attributing the validation subphases.
+    /// This diagnostic entry point uses the same implementation and checks as
+    /// the ordinary product path.
+    #[cfg(feature = "execution-diagnostics")]
+    pub fn decode_validated_with_phase_trace(
+        bytes: &[u8],
+        entry: &Path,
+        resolver: &PackageResolver,
+        prelude: &PreludeSymbols,
+        record: &mut impl FnMut(&'static str, u128),
+    ) -> Result<Self, CfgArtifactError> {
+        Self::decode_validated_impl::<true>(bytes, entry, resolver, prelude, record)
+    }
+
+    fn decode_validated_impl<const TRACE: bool>(
+        bytes: &[u8],
+        entry: &Path,
+        resolver: &PackageResolver,
+        prelude: &PreludeSymbols,
+        record: &mut impl FnMut(&'static str, u128),
+    ) -> Result<Self, CfgArtifactError> {
+        let mut phase_started = TRACE.then(Instant::now);
+        macro_rules! finish_phase {
+            ($name:literal) => {
+                if TRACE {
+                    let started = phase_started.expect("traced artifact phase has a start time");
+                    record($name, started.elapsed().as_nanos());
+                    phase_started = Some(Instant::now());
+                }
+            };
+        }
+        if !(ARTIFACT_ENVELOPE_BYTES..=MAX_ARTIFACT_BYTES).contains(&bytes.len()) {
             return Err(CfgArtifactError::InvalidSize);
         }
-        let mut artifact: Self = serde_json::from_slice(bytes)
-            .map_err(|error| CfgArtifactError::Codec(error.to_string()))?;
-        let integrity = artifact.integrity;
-        artifact.integrity = [0; 32];
-        let canonical = serde_json::to_vec(&artifact)
-            .map_err(|error| CfgArtifactError::Codec(error.to_string()))?;
-        if blake3::hash(&canonical).as_bytes() != &integrity {
-            return Err(CfgArtifactError::IntegrityMismatch);
-        }
-        artifact.integrity = integrity;
-        if artifact.format_version != CFG_ARTIFACT_FORMAT_VERSION {
+        if bytes[..4] != ARTIFACT_ENVELOPE_MAGIC {
             return Err(CfgArtifactError::UnsupportedFormat);
         }
+        let format_version = u32::from_le_bytes(
+            bytes[4..8]
+                .try_into()
+                .expect("envelope size checked before reading version"),
+        );
+        if format_version != CFG_ARTIFACT_FORMAT_VERSION {
+            return Err(CfgArtifactError::UnsupportedFormat);
+        }
+        let payload_len = u64::from_le_bytes(
+            bytes[8..16]
+                .try_into()
+                .expect("envelope size checked before reading payload length"),
+        );
+        let payload_range = artifact_payload_range(bytes.len(), payload_len)?;
+        finish_phase!("artifact.decode.envelope_header");
+
+        let payload = &bytes[payload_range];
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&bytes[..ARTIFACT_ENVELOPE_PREFIX_BYTES]);
+        hasher.update(payload);
+        if hasher.finalize().as_bytes()
+            != &bytes[ARTIFACT_ENVELOPE_PREFIX_BYTES..ARTIFACT_ENVELOPE_BYTES]
+        {
+            return Err(CfgArtifactError::IntegrityMismatch);
+        }
+        finish_phase!("artifact.decode.envelope_integrity");
+
+        let artifact: Self = serde_json::from_slice(payload)
+            .map_err(|error| CfgArtifactError::Codec(error.to_string()))?;
+        finish_phase!("artifact.decode.json");
         if artifact.identity.compiler_abi_version != COMPILER_ABI_VERSION {
             return Err(CfgArtifactError::CompilerAbiMismatch);
         }
         let canonical_entry =
             std::fs::canonicalize(entry).map_err(|_| CfgArtifactError::InputMismatch)?;
-        if artifact.identity.entry != canonical_entry
-            || !artifact
-                .identity
-                .inputs_unchanged_with_prelude(resolver, prelude)
+        if artifact.identity.entry != canonical_entry {
+            return Err(CfgArtifactError::InputMismatch);
+        }
+        finish_phase!("artifact.decode.entry_identity");
+        if !artifact
+            .identity
+            .inputs_unchanged_with_prelude(resolver, prelude)
         {
             return Err(CfgArtifactError::InputMismatch);
         }
+        finish_phase!("artifact.decode.input_identity");
         artifact.validate_shape()?;
+        finish_phase!("artifact.decode.shape");
         if artifact
             .host_modules
             .iter()
             .any(|module| resolver.host_module_spec(&module.spec.key.name) != Some(&module.spec))
         {
             return Err(CfgArtifactError::InputMismatch);
+        }
+        if TRACE {
+            record(
+                "artifact.decode.host_modules",
+                phase_started
+                    .expect("traced artifact phase has a start time")
+                    .elapsed()
+                    .as_nanos(),
+            );
         }
         Ok(artifact)
     }
@@ -244,7 +358,14 @@ impl PortableCfgArtifact {
     }
 
     fn validate_shape(&self) -> Result<(), CfgArtifactError> {
-        if self.format_version != CFG_ARTIFACT_FORMAT_VERSION || self.source_type_arena == 0 {
+        self.validate_shape_with_ownership(true)
+    }
+
+    fn validate_shape_with_ownership(
+        &self,
+        recheck_ownership: bool,
+    ) -> Result<(), CfgArtifactError> {
+        if self.source_type_arena == 0 {
             return Err(CfgArtifactError::UnsupportedFormat);
         }
         if self.identity.compiler_abi_version != COMPILER_ABI_VERSION {
@@ -289,6 +410,7 @@ impl PortableCfgArtifact {
                     self.types.len(),
                     self.modules.len(),
                     self.source_type_arena,
+                    recheck_ownership,
                 )?;
             }
         }
@@ -517,6 +639,7 @@ fn validate_function(
     type_count: usize,
     module_count: usize,
     type_arena: u64,
+    recheck_ownership: bool,
 ) -> Result<(), CfgArtifactError> {
     if function.module.index() >= module_count
         || function.blocks.is_empty()
@@ -731,8 +854,9 @@ fn validate_function(
             return Err(CfgArtifactError::InvalidStructure);
         }
     }
-    if !crate::cfg_liveness::validate_cfg_call_ownership(function)
-        .map_err(|_| CfgArtifactError::InvalidStructure)?
+    if recheck_ownership
+        && !crate::cfg_liveness::validate_cfg_call_ownership(function)
+            .map_err(|_| CfgArtifactError::InvalidStructure)?
     {
         return Err(CfgArtifactError::InvalidStructure);
     }
@@ -846,6 +970,21 @@ mod tests {
     fn manifest(package: &TempPackage, resolver: &PackageResolver) -> CompilationInputManifest {
         let session = CompilationSession::load(package.entry(), &VjSourceParser, resolver).unwrap();
         CompilationInputManifest::from_graph(session.graph(), resolver).unwrap()
+    }
+
+    fn encoded_integer_artifact() -> (TempPackage, PackageResolver, Vec<u8>) {
+        let package = TempPackage::new("func main() -> int { return 42; }");
+        let resolver = package.resolver();
+        let artifact = integer_program(TypeStore::new().unwrap())
+            .to_portable_artifact(
+                manifest(&package, &resolver),
+                DeclarationId {
+                    module: ModuleId::from_index(0),
+                    item_index: 0,
+                },
+            )
+            .unwrap();
+        (package, resolver, artifact.encode().unwrap())
     }
 
     #[test]
@@ -1187,5 +1326,101 @@ mod tests {
             ),
             Err(CfgArtifactError::InputMismatch)
         ));
+    }
+
+    #[test]
+    fn typed_cfg_artifact_envelope_rejects_invalid_header_digest_and_lengths() {
+        crate::isolate_test!(
+            typed_cfg_artifact_envelope_rejects_invalid_header_digest_and_lengths,
+            __isolated_body_typed_cfg_artifact_envelope_rejects_invalid_header_digest_and_lengths
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_typed_cfg_artifact_envelope_rejects_invalid_header_digest_and_lengths() {
+        let (package, resolver, bytes) = encoded_integer_artifact();
+        assert_eq!(&bytes[..4], &ARTIFACT_ENVELOPE_MAGIC);
+        assert_eq!(
+            u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
+            CFG_ARTIFACT_FORMAT_VERSION
+        );
+        assert_eq!(
+            u64::from_le_bytes(bytes[8..16].try_into().unwrap()) as usize,
+            bytes.len() - ARTIFACT_ENVELOPE_BYTES
+        );
+
+        let decode = |candidate: &[u8]| {
+            PortableCfgArtifact::decode_validated(
+                candidate,
+                &package.entry(),
+                &resolver,
+                &PreludeSymbols::default(),
+            )
+        };
+
+        let mut bad_magic = bytes.clone();
+        bad_magic[0] ^= 1;
+        assert_eq!(decode(&bad_magic), Err(CfgArtifactError::UnsupportedFormat));
+
+        let mut old_version = bytes.clone();
+        old_version[4..8].copy_from_slice(&(CFG_ARTIFACT_FORMAT_VERSION - 1).to_le_bytes());
+        assert_eq!(
+            decode(&old_version),
+            Err(CfgArtifactError::UnsupportedFormat)
+        );
+
+        let mut bad_digest = bytes.clone();
+        bad_digest[ARTIFACT_ENVELOPE_PREFIX_BYTES] ^= 1;
+        assert_eq!(
+            decode(&bad_digest),
+            Err(CfgArtifactError::IntegrityMismatch)
+        );
+
+        let mut malformed_payload = bytes.clone();
+        malformed_payload[ARTIFACT_ENVELOPE_BYTES] = b'!';
+        assert_eq!(
+            decode(&malformed_payload),
+            Err(CfgArtifactError::IntegrityMismatch)
+        );
+
+        assert_eq!(
+            decode(&bytes[..bytes.len() - 1]),
+            Err(CfgArtifactError::InvalidSize)
+        );
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert_eq!(decode(&trailing), Err(CfgArtifactError::InvalidSize));
+
+        let mut bad_length = bytes;
+        let claimed = (bad_length.len() - ARTIFACT_ENVELOPE_BYTES + 1) as u64;
+        bad_length[8..16].copy_from_slice(&claimed.to_le_bytes());
+        assert_eq!(decode(&bad_length), Err(CfgArtifactError::InvalidSize));
+    }
+
+    #[test]
+    fn typed_cfg_artifact_envelope_enforces_total_size_limit() {
+        crate::isolate_test!(
+            typed_cfg_artifact_envelope_enforces_total_size_limit,
+            __isolated_body_typed_cfg_artifact_envelope_enforces_total_size_limit
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_typed_cfg_artifact_envelope_enforces_total_size_limit() {
+        assert_eq!(
+            artifact_payload_range(
+                MAX_ARTIFACT_BYTES,
+                (MAX_ARTIFACT_BYTES - ARTIFACT_ENVELOPE_BYTES) as u64
+            ),
+            Ok(ARTIFACT_ENVELOPE_BYTES..MAX_ARTIFACT_BYTES)
+        );
+        assert_eq!(
+            artifact_payload_range(MAX_ARTIFACT_BYTES + 1, 0),
+            Err(CfgArtifactError::InvalidSize)
+        );
+        assert_eq!(
+            artifact_payload_range(ARTIFACT_ENVELOPE_BYTES, u64::MAX),
+            Err(CfgArtifactError::InvalidSize)
+        );
     }
 }

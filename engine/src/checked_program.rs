@@ -19,6 +19,14 @@ pub struct CheckedProgram<'session> {
     bodies: BodyAnalysis,
 }
 
+pub(crate) struct SourceCheckedCfg(crate::cfg_ir::TypedCfgProgram);
+
+impl SourceCheckedCfg {
+    pub(crate) fn program(&self) -> &crate::cfg_ir::TypedCfgProgram {
+        &self.0
+    }
+}
+
 impl<'session> CheckedProgram<'session> {
     /// Check the complete reachable graph and publish only after every phase
     /// succeeds. No source initializer or user function runs during checking.
@@ -64,12 +72,18 @@ impl<'session> CheckedProgram<'session> {
     pub fn lower_typed_cfg(
         &self,
     ) -> Result<crate::cfg_ir::TypedCfgProgram, crate::cfg_ir::CfgLoweringError> {
+        self.lower_source_cfg().map(|cfg| cfg.0)
+    }
+
+    pub(crate) fn lower_source_cfg(
+        &self,
+    ) -> Result<SourceCheckedCfg, crate::cfg_ir::CfgLoweringError> {
         let hir = self
             .lower_typed_hir()
             .map_err(crate::cfg_ir::CfgLoweringError::from)?;
         let mut cfg = crate::cfg_ir::lower_typed_hir(&hir)?;
         crate::cfg_liveness::annotate_cfg_call_ownership(&mut cfg)
             .map_err(|_| crate::cfg_ir::CfgLoweringError::InvalidCheckedControlFlow)?;
-        Ok(cfg)
+        Ok(SourceCheckedCfg(cfg))
     }
 }

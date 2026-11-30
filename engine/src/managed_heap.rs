@@ -4,6 +4,7 @@
 //! point to other objects. The execution-state owner supplies both policies
 //! at a safepoint, keeping runtime ownership and heap mechanics separate.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_HEAP_ARENA: AtomicU64 = AtomicU64::new(1);
@@ -20,6 +21,7 @@ pub enum HeapError {
     ArenaIdExhausted,
     SlotIdExhausted,
     ForeignOrStaleHandle,
+    InvalidMarkSet,
 }
 
 struct Slot<T> {
@@ -95,6 +97,27 @@ impl<T> ManagedHeap<T> {
         self.live
     }
 
+    pub(crate) fn slot_len(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub(crate) fn mark_slot_for_collection(
+        &self,
+        id: HeapId,
+        marked: &mut [u8],
+    ) -> Result<bool, HeapError> {
+        if marked.len() != self.slots.len() {
+            return Err(HeapError::InvalidMarkSet);
+        }
+        self.slot(id)?;
+        let mark = &mut marked[id.slot as usize];
+        if *mark != 0 {
+            return Ok(false);
+        }
+        *mark = 1;
+        Ok(true)
+    }
+
     /// Trace references from live objects using an iterative worklist, then
     /// reclaim every unreachable object. Cycles are reclaimed because reach-
     /// ability, rather than reference counts, determines liveness.
@@ -120,6 +143,59 @@ impl<T> ManagedHeap<T> {
         let mut reclaimed = 0;
         for (index, slot) in self.slots.iter_mut().enumerate() {
             if slot.value.is_none() || marked[index] {
+                continue;
+            }
+            drop(slot.value.take());
+            reclaimed += 1;
+            if let Some(next_generation) = slot.generation.checked_add(1) {
+                slot.generation = next_generation;
+                self.free.push(index as u32);
+            } else {
+                slot.retired = true;
+            }
+        }
+        self.live -= reclaimed;
+        Ok(reclaimed)
+    }
+
+    /// Reclaim objects using marks produced by an owner-managed graph traversal.
+    pub fn sweep_marked(&mut self, marked: &HashSet<HeapId>) -> Result<usize, HeapError> {
+        for id in marked {
+            self.slot(*id)?;
+        }
+        let mut reclaimed = 0;
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            if slot.value.is_none() {
+                continue;
+            }
+            let id = HeapId {
+                arena: self.arena,
+                slot: index as u32,
+                generation: slot.generation,
+            };
+            if marked.contains(&id) {
+                continue;
+            }
+            drop(slot.value.take());
+            reclaimed += 1;
+            if let Some(next_generation) = slot.generation.checked_add(1) {
+                slot.generation = next_generation;
+                self.free.push(index as u32);
+            } else {
+                slot.retired = true;
+            }
+        }
+        self.live -= reclaimed;
+        Ok(reclaimed)
+    }
+
+    pub(crate) fn sweep_marked_slots(&mut self, marked: &[u8]) -> Result<usize, HeapError> {
+        if marked.len() != self.slots.len() || marked.iter().any(|mark| *mark > 1) {
+            return Err(HeapError::InvalidMarkSet);
+        }
+        let mut reclaimed = 0;
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            if slot.value.is_none() || marked[index] != 0 {
                 continue;
             }
             drop(slot.value.take());
@@ -177,6 +253,56 @@ mod tests {
             collection_preserves_roots_and_reclaims_unreachable_cycles,
             __isolated_body_collection_preserves_roots_and_reclaims_unreachable_cycles
         );
+    }
+
+    #[test]
+    fn marked_sweep_preserves_live_roots_and_reclaims_unmarked_cycles() {
+        crate::isolate_test!(
+            marked_sweep_preserves_live_roots_and_reclaims_unmarked_cycles,
+            __isolated_body_marked_sweep_preserves_live_roots_and_reclaims_unmarked_cycles
+        );
+    }
+
+    #[test]
+    fn slot_marks_preserve_live_roots_and_reclaim_unmarked_cycles() {
+        crate::isolate_test!(
+            slot_marks_preserve_live_roots_and_reclaim_unmarked_cycles,
+            __isolated_body_slot_marks_preserve_live_roots_and_reclaim_unmarked_cycles
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_slot_marks_preserve_live_roots_and_reclaim_unmarked_cycles() {
+        let mut heap = ManagedHeap::new().unwrap();
+        let live = heap.allocate(Node(Vec::new())).unwrap();
+        let orphan_left = heap.allocate(Node(Vec::new())).unwrap();
+        let orphan_right = heap.allocate(Node(vec![orphan_left])).unwrap();
+        heap.get_mut(orphan_left).unwrap().0.push(orphan_right);
+        let mut marks = vec![0; 3];
+
+        assert_eq!(heap.mark_slot_for_collection(live, &mut marks), Ok(true));
+        assert_eq!(heap.mark_slot_for_collection(live, &mut marks), Ok(false));
+        assert_eq!(heap.sweep_marked_slots(&marks), Ok(2));
+        assert_eq!(heap.live_len(), 1);
+        assert_eq!(heap.get(live), Ok(&Node(Vec::new())));
+        assert_eq!(heap.get(orphan_left), Err(HeapError::ForeignOrStaleHandle));
+        assert_eq!(heap.get(orphan_right), Err(HeapError::ForeignOrStaleHandle));
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_marked_sweep_preserves_live_roots_and_reclaims_unmarked_cycles() {
+        let mut heap = ManagedHeap::new().unwrap();
+        let live = heap.allocate(Node(Vec::new())).unwrap();
+        let orphan_left = heap.allocate(Node(Vec::new())).unwrap();
+        let orphan_right = heap.allocate(Node(vec![orphan_left])).unwrap();
+        heap.get_mut(orphan_left).unwrap().0.push(orphan_right);
+
+        let marks = HashSet::from([live]);
+        assert_eq!(heap.sweep_marked(&marks), Ok(2));
+        assert_eq!(heap.live_len(), 1);
+        assert_eq!(heap.get(live), Ok(&Node(Vec::new())));
+        assert_eq!(heap.get(orphan_left), Err(HeapError::ForeignOrStaleHandle));
+        assert_eq!(heap.get(orphan_right), Err(HeapError::ForeignOrStaleHandle));
     }
 
     #[allow(dead_code)]

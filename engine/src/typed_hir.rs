@@ -55,7 +55,10 @@ impl<'checked, 'session> TypedProgram<'checked, 'session> {
             .collect()
     }
 
-    #[cfg(feature = "execution-diagnostics")]
+    #[cfg(any(
+        feature = "execution-diagnostics",
+        feature = "native-jit-address-map-diagnostics"
+    ))]
     pub(crate) fn diagnostic_function_names(&self) -> HashMap<DeclarationId, String> {
         let mut names = HashMap::new();
         for module in self.checked.graph().modules() {

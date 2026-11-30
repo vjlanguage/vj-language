@@ -9,6 +9,7 @@ build = "build.rs"
 default = ["solution-specialized-interpreter"]
 solution-specialized-interpreter = []
 execution-diagnostics = ["dep:cpu-time"]
+native-jit-address-map-diagnostics = ["solution-native-baseline"]
 solution-native-baseline = [
     "dep:cranelift-codegen",
     "dep:cranelift-frontend",

@@ -19,16 +19,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 pub(crate) const MAX_NATIVE_INT_ARRAY_LENGTH: usize = 4096;
-const MAX_NATIVE_ARRAYS_PER_SESSION: usize = 65_536;
+const MAX_NATIVE_VALUE_SLOTS_PER_KIND_PER_SESSION: usize = 65_536;
+const MAX_NATIVE_ARRAYS_PER_SESSION: usize = MAX_NATIVE_VALUE_SLOTS_PER_KIND_PER_SESSION;
 const MAX_NATIVE_ARRAY_ELEMENTS_PER_SESSION: usize = 262_144;
-const MAX_NATIVE_BYTES_PER_SESSION: usize = 65_536;
+const MAX_NATIVE_BYTES_PER_SESSION: usize = MAX_NATIVE_VALUE_SLOTS_PER_KIND_PER_SESSION;
 const MAX_NATIVE_BYTE_PAYLOADS_PER_SESSION: usize = 67_108_864;
 pub(crate) const MAX_NATIVE_STRUCT_FIELDS: usize = 64;
-const MAX_NATIVE_STRUCTS_PER_SESSION: usize = 65_536;
+const MAX_NATIVE_STRUCTS_PER_SESSION: usize = MAX_NATIVE_VALUE_SLOTS_PER_KIND_PER_SESSION;
 const MAX_NATIVE_STRUCT_FIELDS_PER_SESSION: usize = 262_144;
-const MAX_NATIVE_ENUMS_PER_SESSION: usize = 65_536;
+const MAX_NATIVE_ENUMS_PER_SESSION: usize = MAX_NATIVE_VALUE_SLOTS_PER_KIND_PER_SESSION;
 const MAX_NATIVE_ENUM_PAYLOADS_PER_SESSION: usize = 262_144;
-const NATIVE_VALUE_SWEEP_INTERVAL: usize = 1_024;
+pub(crate) const NATIVE_VALUE_SWEEP_INTERVAL: usize =
+    MAX_NATIVE_VALUE_SLOTS_PER_KIND_PER_SESSION / 8;
 
 static NEXT_NATIVE_VALUE_ARENA: AtomicU32 = AtomicU32::new(1);
 #[cfg(feature = "execution-diagnostics")]
@@ -56,6 +58,11 @@ enum StoredValue {
     Runtime(RuntimeValue),
     NativeStruct(NativeStruct),
     NativeArray(NativeArray),
+}
+
+pub(crate) enum NativeValueEdge<'a> {
+    Runtime(&'a RuntimeValue),
+    Native(VjValue),
 }
 
 #[cfg(feature = "execution-diagnostics")]
@@ -128,6 +135,15 @@ pub(crate) struct NativeValueStore {
     diagnostic_recent_releases: VecDeque<DiagnosticRelease>,
     #[cfg(feature = "execution-diagnostics")]
     diagnostic_recent_allocations: VecDeque<DiagnosticAllocation>,
+    #[cfg(feature = "execution-diagnostics")]
+    diagnostic_allocation_counts: HashMap<
+        (
+            &'static str,
+            &'static str,
+            Option<crate::cfg_liveness::CfgFunctionIdentity>,
+        ),
+        u64,
+    >,
 }
 
 impl NativeValueStore {
@@ -164,6 +180,8 @@ impl NativeValueStore {
             diagnostic_recent_releases: VecDeque::new(),
             #[cfg(feature = "execution-diagnostics")]
             diagnostic_recent_allocations: VecDeque::new(),
+            #[cfg(feature = "execution-diagnostics")]
+            diagnostic_allocation_counts: HashMap::new(),
         })
     }
 
@@ -276,12 +294,16 @@ impl NativeValueStore {
     }
 
     pub(crate) fn insert(&mut self, value: RuntimeValue) -> Result<VjValue, NativeValueError> {
+        self.insert_with_origin(value, "runtime-insert")
+    }
+
+    fn insert_with_origin(
+        &mut self,
+        value: RuntimeValue,
+        origin: &'static str,
+    ) -> Result<VjValue, NativeValueError> {
         #[cfg(feature = "execution-diagnostics")]
-        let diagnostic_kind = match &value {
-            RuntimeValue::Array(_) => "runtime-array",
-            RuntimeValue::Struct { .. } => "runtime-struct",
-            _ => "runtime-value",
-        };
+        let diagnostic_kind = Self::diagnostic_runtime_value_kind(&value);
         let live = self
             .live
             .checked_add(1)
@@ -297,7 +319,7 @@ impl NativeValueStore {
             self.allocations_since_sweep = self.allocations_since_sweep.saturating_add(1);
             let handle = self.handle(slot_id, generation);
             #[cfg(feature = "execution-diagnostics")]
-            self.record_diagnostic_allocation(handle, diagnostic_kind);
+            self.record_diagnostic_allocation(handle, diagnostic_kind, origin);
             return Ok(handle);
         }
 
@@ -319,7 +341,7 @@ impl NativeValueStore {
         self.allocations_since_sweep = self.allocations_since_sweep.saturating_add(1);
         let handle = self.handle(slot_id, 0);
         #[cfg(feature = "execution-diagnostics")]
-        self.record_diagnostic_allocation(handle, diagnostic_kind);
+        self.record_diagnostic_allocation(handle, diagnostic_kind, origin);
         Ok(handle)
     }
 
@@ -333,6 +355,14 @@ impl NativeValueStore {
     pub(crate) fn insert_array(
         &mut self,
         values: Vec<RuntimeValue>,
+    ) -> Result<VjValue, NativeValueError> {
+        self.insert_array_with_origin(values, "insert-array")
+    }
+
+    pub(crate) fn insert_array_with_origin(
+        &mut self,
+        values: Vec<RuntimeValue>,
+        origin: &'static str,
     ) -> Result<VjValue, NativeValueError> {
         if values.len() > MAX_NATIVE_INT_ARRAY_LENGTH
             || self.array_count >= MAX_NATIVE_ARRAYS_PER_SESSION
@@ -360,7 +390,7 @@ impl NativeValueStore {
             return Err(NativeValueError::InvalidValue);
         }
         let element_count = values.len();
-        let handle = self.insert(RuntimeValue::Array(Arc::new(values)))?;
+        let handle = self.insert_with_origin(RuntimeValue::Array(Arc::new(values)), origin)?;
         self.array_count += 1;
         self.array_element_count += element_count;
         Ok(handle)
@@ -535,7 +565,10 @@ impl NativeValueStore {
         &mut self,
         values: Vec<i64>,
     ) -> Result<VjValue, NativeValueError> {
-        self.insert_array(values.into_iter().map(RuntimeValue::Integer).collect())
+        self.insert_array_with_origin(
+            values.into_iter().map(RuntimeValue::Integer).collect(),
+            "insert-int-array",
+        )
     }
 
     /// Store a bounded immutable Bytes payload behind an owner-local handle.
@@ -622,7 +655,7 @@ impl NativeValueStore {
         }) {
             return Err(NativeValueError::InvalidValue);
         }
-        self.insert_array(values)
+        self.insert_array_with_origin(values, "insert-nominal-struct-array")
     }
 
     pub(crate) fn append_array_value(
@@ -658,7 +691,7 @@ impl NativeValueStore {
             return Err(NativeValueError::CapacityExceeded);
         }
         values.push(value);
-        self.insert_array(values)
+        self.insert_array_with_origin(values, "append-array-value")
     }
 
     pub(crate) fn set_array_element(
@@ -693,7 +726,7 @@ impl NativeValueStore {
             .get_mut(index)
             .ok_or(NativeValueError::InvalidIndex)?;
         *target = value;
-        self.insert_array(values)
+        self.insert_array_with_origin(values, "set-array-element")
     }
 
     /// Store an immutable nominal struct behind an owner-local handle. Each
@@ -986,6 +1019,83 @@ impl NativeValueStore {
         self.live
     }
 
+    pub(crate) fn begin_marking(&mut self) -> Result<u32, NativeValueError> {
+        if self.marked_epochs.len() != self.slots.len() {
+            return Err(NativeValueError::InvalidValue);
+        }
+        Ok(self.begin_collection_epoch())
+    }
+
+    pub(crate) fn mark_root(
+        &mut self,
+        epoch: u32,
+        value: VjValue,
+    ) -> Result<Option<u32>, NativeValueError> {
+        if epoch == 0 || epoch != self.collection_epoch {
+            return Err(NativeValueError::InvalidValue);
+        }
+        let Some((_, slot_id)) =
+            Self::referenced_native_root_parts(self.arena, &self.slots, value)?
+        else {
+            return Ok(None);
+        };
+        let mark = self
+            .marked_epochs
+            .get_mut(slot_id as usize)
+            .ok_or(NativeValueError::StaleOrInvalidHandle)?;
+        if *mark == epoch {
+            return Ok(None);
+        }
+        *mark = epoch;
+        Ok(Some(slot_id))
+    }
+
+    pub(crate) fn visit_marked_slot_edges(
+        &self,
+        epoch: u32,
+        slot_id: u32,
+        mut visit: impl FnMut(NativeValueEdge<'_>),
+    ) -> Result<(), NativeValueError> {
+        if epoch == 0
+            || epoch != self.collection_epoch
+            || self.marked_epochs.get(slot_id as usize) != Some(&epoch)
+        {
+            return Err(NativeValueError::InvalidValue);
+        }
+        let slot = self
+            .slots
+            .get(slot_id as usize)
+            .ok_or(NativeValueError::StaleOrInvalidHandle)?;
+        let value = slot
+            .value
+            .as_ref()
+            .ok_or(NativeValueError::StaleOrInvalidHandle)?;
+        match value {
+            StoredValue::Runtime(value) => visit(NativeValueEdge::Runtime(value)),
+            StoredValue::NativeStruct(value) => {
+                for field in &value.fields {
+                    visit(NativeValueEdge::Native(field.value));
+                }
+            }
+            StoredValue::NativeArray(value) => {
+                for child in value.values.iter() {
+                    visit(NativeValueEdge::Native(*child));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn sweep_marked(&mut self, epoch: u32) -> Result<usize, NativeValueError> {
+        if epoch == 0
+            || epoch != self.collection_epoch
+            || self.marked_epochs.len() != self.slots.len()
+        {
+            return Err(NativeValueError::InvalidValue);
+        }
+        self.sweep_marked_epoch(epoch)
+    }
+
     /// Reclaim handles not present in the caller's complete active-root
     /// snapshot. Null heap-handle sentinels are not object roots. Source
     /// literals remain interned only while their owner publishes them as roots.
@@ -1137,7 +1247,7 @@ impl NativeValueStore {
                         }
                     }
                     StoredValue::NativeArray(value) => {
-                        for child in &value.values {
+                        for child in value.values.iter() {
                             Self::mark_reachable_value_parts(
                                 arena,
                                 slots,
@@ -1152,6 +1262,10 @@ impl NativeValueStore {
                 }
             }
         }
+        self.sweep_marked_epoch(epoch)
+    }
+
+    fn sweep_marked_epoch(&mut self, epoch: u32) -> Result<usize, NativeValueError> {
         self.interned_strings.retain(|_, handle| {
             let Some(slot_id) = (handle.payload as u32).checked_sub(1) else {
                 return false;
@@ -1323,9 +1437,7 @@ impl NativeValueStore {
     fn insert_stored(&mut self, value: StoredValue) -> Result<VjValue, NativeValueError> {
         #[cfg(feature = "execution-diagnostics")]
         let diagnostic_kind = match &value {
-            StoredValue::Runtime(RuntimeValue::Array(_)) => "runtime-array",
-            StoredValue::Runtime(RuntimeValue::Struct { .. }) => "runtime-struct",
-            StoredValue::Runtime(_) => "runtime-value",
+            StoredValue::Runtime(value) => Self::diagnostic_runtime_value_kind(value),
             StoredValue::NativeArray(_) => "native-array",
             StoredValue::NativeStruct(_) => "native-struct",
         };
@@ -1344,7 +1456,7 @@ impl NativeValueStore {
             self.allocations_since_sweep = self.allocations_since_sweep.saturating_add(1);
             let handle = self.handle(slot_id, generation);
             #[cfg(feature = "execution-diagnostics")]
-            self.record_diagnostic_allocation(handle, diagnostic_kind);
+            self.record_diagnostic_allocation(handle, diagnostic_kind, "stored-value-insert");
             return Ok(handle);
         }
         let slot_id = u32::try_from(self.slots.len())
@@ -1365,12 +1477,45 @@ impl NativeValueStore {
         self.allocations_since_sweep = self.allocations_since_sweep.saturating_add(1);
         let handle = self.handle(slot_id, 0);
         #[cfg(feature = "execution-diagnostics")]
-        self.record_diagnostic_allocation(handle, diagnostic_kind);
+        self.record_diagnostic_allocation(handle, diagnostic_kind, "stored-value-insert");
         Ok(handle)
     }
 
     #[cfg(feature = "execution-diagnostics")]
-    fn record_diagnostic_allocation(&mut self, handle: VjValue, kind: &'static str) {
+    fn diagnostic_runtime_value_kind(value: &RuntimeValue) -> &'static str {
+        match value {
+            RuntimeValue::String(_) => "runtime-string",
+            RuntimeValue::Bytes(_) => "runtime-bytes",
+            RuntimeValue::Array(_) => "runtime-array",
+            RuntimeValue::Object(_) => "runtime-object",
+            RuntimeValue::Struct { .. } => "runtime-struct",
+            RuntimeValue::Enum { .. } => "runtime-enum",
+            RuntimeValue::EnumConstructor { .. } => "runtime-enum-constructor",
+            RuntimeValue::HttpRouteIndex(_) => "runtime-http-route-index",
+            RuntimeValue::Function(_) => "runtime-function",
+            RuntimeValue::Closure(_) => "runtime-closure",
+            RuntimeValue::Cell(_) => "runtime-cell",
+            RuntimeValue::HostCallable(_) => "runtime-host-callable",
+            RuntimeValue::Task(_) => "runtime-task",
+            RuntimeValue::Null
+            | RuntimeValue::Boolean(_)
+            | RuntimeValue::Integer(_)
+            | RuntimeValue::Float(_) => "runtime-scalar",
+        }
+    }
+
+    #[cfg(feature = "execution-diagnostics")]
+    fn record_diagnostic_allocation(
+        &mut self,
+        handle: VjValue,
+        kind: &'static str,
+        origin: &'static str,
+    ) {
+        let count = self
+            .diagnostic_allocation_counts
+            .entry((kind, origin, self.diagnostic_active_function))
+            .or_default();
+        *count = count.saturating_add(1);
         self.diagnostic_recent_allocations
             .push_back(DiagnosticAllocation {
                 payload: handle.payload,
@@ -1381,6 +1526,21 @@ impl NativeValueStore {
         while self.diagnostic_recent_allocations.len() > 16_384 {
             self.diagnostic_recent_allocations.pop_front();
         }
+    }
+
+    #[cfg(feature = "execution-diagnostics")]
+    pub(crate) fn diagnostic_allocation_counts(
+        &self,
+    ) -> Vec<(
+        &'static str,
+        &'static str,
+        Option<crate::cfg_liveness::CfgFunctionIdentity>,
+        u64,
+    )> {
+        self.diagnostic_allocation_counts
+            .iter()
+            .map(|((kind, origin, owner), count)| (*kind, *origin, *owner, *count))
+            .collect()
     }
 
     fn release_any(&mut self, handle: VjValue) -> Result<(), NativeValueError> {
@@ -1595,6 +1755,33 @@ mod tests {
             bounded_store.live_len(),
             MAX_NATIVE_ARRAY_ELEMENTS_PER_SESSION / MAX_NATIVE_INT_ARRAY_LENGTH
         );
+    }
+
+    #[cfg(feature = "execution-diagnostics")]
+    #[test]
+    fn array_allocation_diagnostics_keep_insertion_origin() {
+        crate::isolate_test!(
+            array_allocation_diagnostics_keep_insertion_origin,
+            __isolated_body_array_allocation_diagnostics_keep_insertion_origin
+        );
+    }
+
+    #[cfg(feature = "execution-diagnostics")]
+    #[allow(dead_code)]
+    fn __isolated_body_array_allocation_diagnostics_keep_insertion_origin() {
+        let mut store = NativeValueStore::new().unwrap();
+        store.insert_int_array(vec![1, 2]).unwrap();
+        store
+            .insert_array_with_origin(vec![RuntimeValue::Boolean(true)], "diagnostic-test-origin")
+            .unwrap();
+
+        let counts = store.diagnostic_allocation_counts();
+        assert!(counts.iter().any(|(kind, origin, _, count)| {
+            *kind == "runtime-array" && *origin == "insert-int-array" && *count == 1
+        }));
+        assert!(counts.iter().any(|(kind, origin, _, count)| {
+            *kind == "runtime-array" && *origin == "diagnostic-test-origin" && *count == 1
+        }));
     }
 
     #[test]
@@ -2031,24 +2218,44 @@ mod tests {
     #[allow(dead_code)]
     fn __isolated_body_native_value_sweep_budget_scales_with_retained_live_values() {
         let mut store = NativeValueStore::new().unwrap();
-        let roots = (0..8_192)
+        let mut roots = (0..NATIVE_VALUE_SWEEP_INTERVAL)
             .map(|index| store.insert(string(&index.to_string())).unwrap())
             .collect::<Vec<_>>();
 
         assert_eq!(store.sweep_unrooted(&roots).unwrap(), 0);
         assert_eq!(store.live_len(), roots.len());
-        assert_eq!(store.next_sweep_allocation_threshold, roots.len() / 4);
+        assert_eq!(
+            store.next_sweep_allocation_threshold,
+            NATIVE_VALUE_SWEEP_INTERVAL
+        );
 
-        for index in 0..NATIVE_VALUE_SWEEP_INTERVAL {
+        for index in 0..NATIVE_VALUE_SWEEP_INTERVAL - 1 {
             store.insert(string(&format!("transient-{index}"))).unwrap();
         }
         assert!(!store.collection_due());
-        for index in NATIVE_VALUE_SWEEP_INTERVAL..roots.len() / 4 {
-            store.insert(string(&format!("transient-{index}"))).unwrap();
+        store.insert(string("last-before-sweep")).unwrap();
+        assert!(store.collection_due());
+        assert_eq!(
+            store.sweep_unrooted(&roots).unwrap(),
+            NATIVE_VALUE_SWEEP_INTERVAL
+        );
+        assert_eq!(store.live_len(), roots.len());
+        assert!(roots.iter().all(|root| store.get(*root).is_ok()));
+
+        roots.extend(
+            (0..40_000).map(|index| store.insert(string(&format!("retained-{index}"))).unwrap()),
+        );
+        assert_eq!(store.sweep_unrooted(&roots).unwrap(), 0);
+        assert_eq!(store.next_sweep_allocation_threshold, roots.len() / 4);
+        for index in 0..roots.len() / 4 - 1 {
+            store
+                .insert(string(&format!("live-scaled-{index}")))
+                .unwrap();
         }
+        assert!(!store.collection_due());
+        store.insert(string("live-scaled-boundary")).unwrap();
         assert!(store.collection_due());
         assert_eq!(store.sweep_unrooted(&roots).unwrap(), roots.len() / 4);
-        assert_eq!(store.live_len(), roots.len());
         assert!(roots.iter().all(|root| store.get(*root).is_ok()));
     }
 

@@ -60,7 +60,7 @@ pub(crate) enum NativeFrameLayoutError {
     LayoutTooLarge,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct NativeFrameLayoutRegistry {
     records: HashMap<TypeId, NativeRecordFrameLayout>,
 }
@@ -357,10 +357,10 @@ impl NativeFrameLayoutRegistry {
         })
     }
 
-    /// A call-scoped projection frame can retain the complete ABI value for
-    /// tagged leaves. This is intentionally broader than `is_flat_inline_record`:
-    /// async spills and ordinary inline-record operations still require the
-    /// scalar/reference-only contract.
+    /// A projection frame can retain the complete ABI value for supported
+    /// tagged leaves. This is intentionally broader than
+    /// `is_flat_inline_record`; each consumer separately validates the tagged
+    /// word's operation and root semantics.
     pub(crate) fn is_flat_projection_frame_record(&self, type_id: TypeId) -> bool {
         self.record(type_id).is_some_and(|layout| {
             !layout.word_kinds.is_empty()
@@ -370,7 +370,13 @@ impl NativeFrameLayoutRegistry {
                         field.width_words == 1
                     }
                     NativeFrameValueShape::Tagged => field.width_words == 2,
-                    NativeFrameValueShape::Record(_) => false,
+                    NativeFrameValueShape::Record(nested_type) => {
+                        self.record(nested_type).is_some_and(|nested| {
+                            field.type_id == nested_type
+                                && !nested.word_kinds.is_empty()
+                                && field.width_words as usize == nested.word_kinds.len()
+                        })
+                    }
                 })
         })
     }

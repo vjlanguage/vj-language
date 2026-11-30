@@ -36,7 +36,14 @@ pub struct TypedCfgProgram {
     /// Host ABI declarations required by resolved host calls in this program.
     pub host_modules: Arc<Vec<HostModule>>,
     source_buffers: Arc<HashMap<ModuleId, Arc<str>>>,
-    #[cfg(feature = "execution-diagnostics")]
+    #[cfg(feature = "solution-native-baseline")]
+    string_literals: Arc<Vec<Arc<str>>>,
+    #[cfg(feature = "solution-native-baseline")]
+    string_literal_ids: Arc<HashMap<Arc<str>, usize>>,
+    #[cfg(any(
+        feature = "execution-diagnostics",
+        feature = "native-jit-address-map-diagnostics"
+    ))]
     diagnostic_function_names: Arc<HashMap<DeclarationId, String>>,
     enum_variant_payload_counts: Arc<HashMap<(DeclarationId, usize), usize>>,
     enum_payload_layouts: Arc<HashMap<DeclarationId, Arc<[usize]>>>,
@@ -135,7 +142,10 @@ impl TypedCfgProgram {
         &self.source_buffers
     }
 
-    #[cfg(feature = "execution-diagnostics")]
+    #[cfg(any(
+        feature = "execution-diagnostics",
+        feature = "native-jit-address-map-diagnostics"
+    ))]
     pub(crate) fn diagnostic_function_name(&self, declaration: DeclarationId) -> Option<&str> {
         self.diagnostic_function_names
             .get(&declaration)
@@ -152,6 +162,21 @@ impl TypedCfgProgram {
             .map(AsRef::as_ref)
     }
 
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn string_literal_id(&self, value: &str) -> Option<usize> {
+        self.string_literal_ids.get(value).copied()
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn string_literal(&self, id: usize) -> Option<Arc<str>> {
+        self.string_literals.get(id).cloned()
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn string_literal_count(&self) -> usize {
+        self.string_literals.len()
+    }
+
     #[cfg(test)]
     pub(crate) fn from_parts(
         types: Arc<TypeStore>,
@@ -161,12 +186,22 @@ impl TypedCfgProgram {
         source_buffers: HashMap<ModuleId, Arc<str>>,
         enum_variant_payload_counts: HashMap<(DeclarationId, usize), usize>,
     ) -> TypedCfgProgram {
+        let modules = Arc::new(modules);
+        #[cfg(feature = "solution-native-baseline")]
+        let (string_literals, string_literal_ids) = index_string_literals(&modules);
         TypedCfgProgram {
-            modules: Arc::new(modules),
+            modules,
             initialization_order: Arc::new(initialization_order),
             host_modules: Arc::new(host_modules),
             source_buffers: Arc::new(source_buffers),
-            #[cfg(feature = "execution-diagnostics")]
+            #[cfg(feature = "solution-native-baseline")]
+            string_literals: Arc::new(string_literals),
+            #[cfg(feature = "solution-native-baseline")]
+            string_literal_ids: Arc::new(string_literal_ids),
+            #[cfg(any(
+                feature = "execution-diagnostics",
+                feature = "native-jit-address-map-diagnostics"
+            ))]
             diagnostic_function_names: Arc::new(HashMap::new()),
             enum_payload_layouts: Arc::new(index_enum_payload_layouts(
                 &enum_variant_payload_counts,
@@ -185,12 +220,21 @@ impl TypedCfgProgram {
         source_buffers: Arc<HashMap<ModuleId, Arc<str>>>,
         enum_variant_payload_counts: Arc<HashMap<(DeclarationId, usize), usize>>,
     ) -> TypedCfgProgram {
+        #[cfg(feature = "solution-native-baseline")]
+        let (string_literals, string_literal_ids) = index_string_literals(&modules);
         TypedCfgProgram {
             modules,
             initialization_order,
             host_modules,
             source_buffers,
-            #[cfg(feature = "execution-diagnostics")]
+            #[cfg(feature = "solution-native-baseline")]
+            string_literals: Arc::new(string_literals),
+            #[cfg(feature = "solution-native-baseline")]
+            string_literal_ids: Arc::new(string_literal_ids),
+            #[cfg(any(
+                feature = "execution-diagnostics",
+                feature = "native-jit-address-map-diagnostics"
+            ))]
             diagnostic_function_names: Arc::new(HashMap::new()),
             enum_payload_layouts: Arc::new(index_enum_payload_layouts(
                 &enum_variant_payload_counts,
@@ -200,6 +244,46 @@ impl TypedCfgProgram {
             types,
         }
     }
+}
+
+#[cfg(feature = "solution-native-baseline")]
+fn index_string_literals(modules: &[TypedCfgModule]) -> (Vec<Arc<str>>, HashMap<Arc<str>, usize>) {
+    fn insert_string_literal(
+        value: &str,
+        literals: &mut Vec<Arc<str>>,
+        ids: &mut HashMap<Arc<str>, usize>,
+    ) {
+        if ids.contains_key(value) {
+            return;
+        }
+        let value: Arc<str> = Arc::from(value);
+        let id = literals.len();
+        ids.insert(Arc::clone(&value), id);
+        literals.push(value);
+    }
+
+    let mut literals = Vec::new();
+    let mut ids = HashMap::new();
+    for module in modules {
+        for constant in &module.constants {
+            if let crate::constant_analysis::ConstantValue::String(value) = &constant.value {
+                insert_string_literal(value, &mut literals, &mut ids);
+            }
+        }
+        for function in module
+            .initializer
+            .iter()
+            .chain(&module.functions)
+            .chain(&module.closures)
+        {
+            for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+                if let CfgInstructionKind::Literal(CfgLiteral::String(value)) = &instruction.kind {
+                    insert_string_literal(value, &mut literals, &mut ids);
+                }
+            }
+        }
+    }
+    (literals, ids)
 }
 
 fn index_enum_payload_layouts(
@@ -584,12 +668,22 @@ pub fn lower_typed_hir<'checked, 'session>(
     }
     let enum_variant_payload_counts = hir.enum_variant_payload_counts();
     let enum_payload_layouts = index_enum_payload_layouts(&enum_variant_payload_counts);
+    let modules = Arc::new(modules);
+    #[cfg(feature = "solution-native-baseline")]
+    let (string_literals, string_literal_ids) = index_string_literals(&modules);
     Ok(TypedCfgProgram {
-        modules: Arc::new(modules),
+        modules,
         initialization_order: Arc::new(hir.initialization_order.clone()),
         host_modules: Arc::new(hir.host_modules()),
         source_buffers: Arc::new(hir.source_buffers()),
-        #[cfg(feature = "execution-diagnostics")]
+        #[cfg(feature = "solution-native-baseline")]
+        string_literals: Arc::new(string_literals),
+        #[cfg(feature = "solution-native-baseline")]
+        string_literal_ids: Arc::new(string_literal_ids),
+        #[cfg(any(
+            feature = "execution-diagnostics",
+            feature = "native-jit-address-map-diagnostics"
+        ))]
         diagnostic_function_names: Arc::new(hir.diagnostic_function_names()),
         enum_variant_payload_counts: Arc::new(enum_variant_payload_counts),
         enum_payload_layouts: Arc::new(enum_payload_layouts),
