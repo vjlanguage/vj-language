@@ -241,16 +241,17 @@ func form(value: JsonValue) -> PostForm {
 }
 
 func parsePostForm(body: string) -> PostForm {
-    let parsed = json.parseValue(body)
-    match parsed {
-        JsonValue::Object(_) => { return form(parsed); }
-        _ => {
-            return PostForm {
-                title: "", slug: "", excerpt: "", bodySource: "", status: "draft",
-                coverMediaId: 0, seoTitle: "", seoDescription: "", publishedAt: "", expectedUpdatedAt: "",
-                stateError: INVALID_POST_BODY, acceptingComments: "", privacy: "", categoryIds: [], tagIds: [],
-            }
+    if json.isValid(body) {
+        let parsed = json.parseValue(body)
+        match parsed {
+            JsonValue::Object(_) => { return form(parsed); }
+            _ => {}
         }
+    }
+    return PostForm {
+        title: "", slug: "", excerpt: "", bodySource: "", status: "draft",
+        coverMediaId: 0, seoTitle: "", seoDescription: "", publishedAt: "", expectedUpdatedAt: "",
+        stateError: INVALID_POST_BODY, acceptingComments: "", privacy: "", categoryIds: [], tagIds: [],
     }
 }
 
