@@ -41,6 +41,13 @@ public:
     enum class KernelCompletion { Completed, NeedsCollection };
     enum class ReadyAwait { Pending, Completed, Failed };
     class AsyncPreparation;
+    class NativeHandoffSites {
+        friend class ComponentJobFrames;
+        std::vector<std::vector<std::uint8_t>> sites;
+        std::uint64_t refreshed_epoch = UINT64_MAX;
+    public:
+        NativeHandoffSites() = default;
+    };
     struct ManagedCallRequest {
         std::uint32_t direct_site=UINT32_MAX;
         std::uint32_t target_function=UINT32_MAX;
@@ -623,7 +630,7 @@ private:
     // does not pay the same native-entry/deopt boundary on every invocation.
     // The table is allocated at admission, so the quantum loop remains
     // allocation-free. It never changes the checked fallback or deopt path.
-    std::shared_ptr<std::vector<std::vector<std::uint8_t>>> native_operation_handoff_sites_;
+    std::shared_ptr<NativeHandoffSites> native_operation_handoff_sites_;
     // Per-depth storage keeps borrowed alias tables reusable across sequential
     // calls. It is declared before frames_ so active frame spans are destroyed
     // before their backing workspace.
@@ -813,7 +820,7 @@ public:
         std::shared_ptr<const ComponentReferenceOwner> references,std::size_t word_limit,
         std::size_t segment_words,std::size_t frame_limit=65536,ComponentCostProfile* cost_profile=nullptr,
         std::shared_ptr<std::vector<std::uint8_t>> native_eligibility_cache={},
-        std::shared_ptr<std::vector<std::vector<std::uint8_t>>> native_operation_handoff_sites={})
+        std::shared_ptr<NativeHandoffSites> native_operation_handoff_sites={})
         :shapes_(std::move(shapes)),references_(std::move(references)),cost_profile_(cost_profile),storage_(word_limit,segment_words,frame_limit),continuation_storage_(word_limit,segment_words,frame_limit),frame_limit_(frame_limit),
          native_direct_eligibility_cache_(std::move(native_eligibility_cache)),native_operation_handoff_sites_(std::move(native_operation_handoff_sites)){
         if(!shapes_ || !references_ || !references_->value_arena || !references_->task_arena || !references_->context || !references_->validate)
@@ -821,7 +828,7 @@ public:
         if(!native_direct_eligibility_cache_)
             native_direct_eligibility_cache_=std::make_shared<std::vector<std::uint8_t>>();
         if(!native_operation_handoff_sites_)
-            native_operation_handoff_sites_=std::make_shared<std::vector<std::vector<std::uint8_t>>>();
+            native_operation_handoff_sites_=std::make_shared<NativeHandoffSites>();
         // Keep frame metadata lazy. The limit is a safety ceiling, not the
         // normal activation depth; reserving it for every reusable job made
         // the scheduler retain tens of thousands of unused records per job.
@@ -2799,14 +2806,22 @@ private:
             native_direct_eligibility_cache_->assign(program_owner_->functions().size(),0);
         }
         if (claimed_owner) {
-            if (native_operation_handoff_sites_->size() != program_owner_->functions().size())
-                native_operation_handoff_sites_->assign(program_owner_->functions().size(), {});
-            for (std::size_t index = 0; index < program_owner_->functions().size(); ++index) {
-                const auto candidate = program_owner_->current_function_plan(index);
-                if (candidate && candidate->body_owner &&
-                    native_operation_handoff_sites_->at(index).size() != candidate->body_owner->instructions.size())
-                    native_operation_handoff_sites_->at(index).assign(
-                        candidate->body_owner->instructions.size(), 0);
+            auto& handoffs = *native_operation_handoff_sites_;
+            const auto epoch = program_owner_->candidate_retry_epoch();
+            if (epoch == UINT64_MAX || handoffs.refreshed_epoch != epoch) {
+                const auto function_count = program_owner_->functions().size();
+                if (handoffs.sites.size() != function_count)
+                    handoffs.sites.assign(function_count, {});
+                for (std::size_t index = 0; index < function_count; ++index) {
+                    const auto candidate = program_owner_->current_function_plan(index);
+                    auto& sites = handoffs.sites[index];
+                    if (candidate && candidate->body_owner &&
+                        sites.size() != candidate->body_owner->instructions.size())
+                        sites.assign(candidate->body_owner->instructions.size(), 0);
+                }
+                // The next admission refreshes again if publication changed
+                // during the scan.
+                handoffs.refreshed_epoch = epoch;
             }
         }
         record.execution.emplace(Execution{program_owner_.get(),function,0});
@@ -4874,9 +4889,9 @@ public:
                 if(!cursor.native_fallback.blocked() && cursor.use_native && tiers_owner_ && tiers_owner_->has(ComponentExecutionTiers::Kind::NativeBaseline)){
                     native_frame_scope.emplace(cost_profile_,ComponentCostProfile::Phase::NativeFrameExecution,cursor.function);
                     const bool known_native_operation_handoff =
-                        native_operation_handoff_sites_ && cursor.function < native_operation_handoff_sites_->size() &&
-                        native_entry_instruction < native_operation_handoff_sites_->at(cursor.function).size() &&
-                        native_operation_handoff_sites_->at(cursor.function)[native_entry_instruction] != 0 &&
+                        native_operation_handoff_sites_ && cursor.function < native_operation_handoff_sites_->sites.size() &&
+                        native_entry_instruction < native_operation_handoff_sites_->sites.at(cursor.function).size() &&
+                        native_operation_handoff_sites_->sites.at(cursor.function)[native_entry_instruction] != 0 &&
                         // A published trace owns the entry decision for this
                         // immutable function.  The old operation-handoff cache
                         // may describe a host-effect boundary at the first
@@ -5284,9 +5299,9 @@ public:
                             cost_profile_->record_native_handoff();
                             cost_profile_->record_native_handoff_reason(control.reserved);
                             if (control.reserved == static_cast<std::uint32_t>(ComponentNativeHandoffReason::Operation))
-                                if (native_operation_handoff_sites_ && cursor.function < native_operation_handoff_sites_->size() &&
-                                    cursor.instruction < native_operation_handoff_sites_->at(cursor.function).size())
-                                    native_operation_handoff_sites_->at(cursor.function)[cursor.instruction] = 1;
+                                if (native_operation_handoff_sites_ && cursor.function < native_operation_handoff_sites_->sites.size() &&
+                                    cursor.instruction < native_operation_handoff_sites_->sites.at(cursor.function).size())
+                                    native_operation_handoff_sites_->sites.at(cursor.function)[cursor.instruction] = 1;
                             if(cursor.instruction<body.instructions.size()){
                                 cost_profile_->record_native_handoff_opcode(body.instructions[cursor.instruction].opcode);
                                 if(body.instructions[cursor.instruction].opcode==VJ_CPP_OPCODE_CALL_DIRECT)

@@ -60,12 +60,12 @@ private:
         std::shared_ptr<const ComponentExecutionTiers> candidate_tiers;
         std::shared_ptr<ComponentJobOperations> candidate_operations;
         std::shared_ptr<std::vector<std::uint8_t>> native_eligibility_cache;
-        std::shared_ptr<std::vector<std::vector<std::uint8_t>>> native_operation_handoff_sites;
+        std::shared_ptr<ComponentJobFrames::NativeHandoffSites> native_operation_handoff_sites;
         std::vector<std::unique_ptr<ComponentJobFrames>> reusable_jobs;
         GenerationJobs(std::shared_ptr<const CheckedComponentProgram> owner,std::size_t limit)
             :program(std::move(owner)),
              native_eligibility_cache(std::make_shared<std::vector<std::uint8_t>>(program->functions().size(),0)),
-             native_operation_handoff_sites(std::make_shared<std::vector<std::vector<std::uint8_t>>>(program->functions().size())) {
+             native_operation_handoff_sites(std::make_shared<ComponentJobFrames::NativeHandoffSites>()) {
             reusable_jobs.reserve(std::min(limit,reusable_job_limit));
         }
     };
