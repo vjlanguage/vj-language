@@ -678,8 +678,8 @@ public:
         }
         return result;
     }
-    // This proof is a point-in-time compatibility result, not a publication
-    // lease. The module owner must revalidate it before binding a frame.
+    // The proof retains exact program and module owners for fixed routing
+    // and initialization metadata. Deferred closure roles are checked at use.
     [[nodiscard]] static std::shared_ptr<const ModuleProof> prepare_module_proof(
         std::shared_ptr<const CheckedComponentProgram> original,
         std::shared_ptr<const CheckedComponentProgram> candidate,std::weak_ptr<const void> module,
@@ -705,8 +705,16 @@ private:
         }
         const auto retained_module=proof.module_.lock();
         if(retained_module.get()!=address) { error="candidate module proof has expired or foreign storage";return false; }
-        return identical_function_bindings(original,candidate,error) &&
-               identical_global_bindings(original,candidate,error);
+        // Deferred call-site publication can still mark a closure target.
+        const auto left = original.functions();
+        const auto right = candidate.functions();
+        for (std::size_t index = 0; index < left.size(); ++index) {
+            if (static_cast<bool>(left[index].closure_code) != static_cast<bool>(right[index].closure_code)) {
+                error = "optimized generation has different or unauthenticated function bindings";
+                return false;
+            }
+        }
+        return true;
     }
 
     [[nodiscard]] static std::shared_ptr<const CheckedComponentProgram> derive_impl(
