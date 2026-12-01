@@ -896,7 +896,7 @@ private:
             // and cannot make an uninitialized value observable. Staging is
             // written before publication and likewise needs no eager clear.
             auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*layout->storage().component_words);
-            std::fill_n(flags,2*layout->storage().values,0);
+            std::fill_n(flags,layout->storage().values,0);
             std::fill_n(words.begin()+layout->storage().binding_offset,layout->storage().binding_words,0);
         });
         frames_.emplace_back(*memory,&arena,std::move(layout),Phase::Running,0,0,
