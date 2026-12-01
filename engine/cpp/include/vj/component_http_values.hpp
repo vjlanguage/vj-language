@@ -111,8 +111,8 @@ public:
             for(std::size_t i=0;i<input.multipart_parts.size();++i){auto row=std::span(parts).subspan(i*ps,ps);const auto& part=input.multipart_parts[i];
                 if(!text(part_,0,part.field_name,row,error) || !optional(part_,1,part.file_name,row,error) || !optional(part_,2,part.content_type,row,error) ||
                     !optional(part_,3,part.text,row,error) || !bytes(part_,4,part.bytes,row,error))return false;}
-            const auto h=heap_->make_array(word(headers_),input.headers.size(),headers,error);if(!h)return false;
-            const auto p=heap_->make_array(word(parts_),input.multipart_parts.size(),parts,error);if(!p)return false;
+            const auto h=heap_->make_array_owned(word(headers_),input.headers.size(),std::move(headers),error);if(!h)return false;
+            const auto p=heap_->make_array_owned(word(parts_),input.multipart_parts.size(),std::move(parts),error);if(!p)return false;
             request[request_.offsets[3]]=h->payload;request[request_.offsets[6]]=p->payload;request[request_.offsets[9]]=input.secure;
             if(!text(request_,0,input.method,request,error) || !text(request_,1,input.path,request,error) || !text(request_,2,input.query,request,error) ||
                 !text(request_,4,input.body_text,request,error) || !bytes(request_,5,input.body_bytes,request,error) ||

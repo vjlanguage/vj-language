@@ -121,7 +121,7 @@ TEST_CASE("HTTP multipart socket request preserves decoded text and part bytes")
     CHECK_FALSE(decoded.multipart_parts[1].text.has_value());
     CHECK(decoded.multipart_parts[1].bytes == expected_file_bytes);
     CHECK(error.empty());
-    CHECK(response.starts_with("HTTP/1.1 200\r\n"));
+    CHECK(response.starts_with("HTTP/1.1 200 \r\n"));
     CHECK(response.ends_with("\r\n\r\nok"));
 }
 

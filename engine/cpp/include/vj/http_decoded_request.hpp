@@ -27,15 +27,17 @@ inline HttpRequestValueInput http_decode_request(const HttpTransportRequest& wir
     std::optional<std::string_view> content_type;
     bool duplicate_type = false;
     bool multipart_request = false;
+    input.headers.reserve(wire.headers.size());
     for (const auto& [name, value] : wire.headers) {
         // HTTP field names are case-insensitive. Canonicalize them once at
         // the transport boundary so every VJ middleware can use the stored
         // lowercase name without allocating a managed temporary per lookup.
-        input.headers.emplace_back(http_ascii_lower(name), decode_latin1_text(value));
-        if (http_ascii_lower(name) == "content-type") {
+        auto canonical_name = http_ascii_lower(name);
+        if (canonical_name == "content-type") {
             if (content_type) duplicate_type = true;
             else content_type = value;
         }
+        input.headers.emplace_back(std::move(canonical_name), decode_latin1_text(value));
     }
     if (!duplicate_type && content_type) {
         multipart_request = http_ascii_lower(http_mime_trim(
