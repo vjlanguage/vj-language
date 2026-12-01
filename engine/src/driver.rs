@@ -171,6 +171,7 @@ pub fn run_entry(
         host,
         false,
         None,
+        None,
     )
 }
 
@@ -190,6 +191,7 @@ pub fn run_executable_entry(
         prelude,
         host,
         true,
+        None,
         None,
     )
 }
@@ -212,6 +214,22 @@ pub fn run_executable_entry_cached(
         host,
         true,
         Some(cache_directory.as_ref()),
+        None,
+    )
+}
+
+/// Run isolated HTTP execution owners against one checked source program.
+pub fn run_http_worker_entry(
+    entry_source: &Path,
+    stdlib_root: &Path,
+    worker_count: usize,
+) -> Result<RuntimeValue, RunFailure> {
+    if !(1..=4).contains(&worker_count) {
+        return Err(RunFailure::Resolver("HTTP execution workers require a count from 1 to 4".to_owned()));
+    }
+    run_entry_with_policy(
+        entry_source, stdlib_root, crate::host::modules(), &PreludeSymbols::default(),
+        &mut crate::host::ProcessHost::default(), true, None, Some(worker_count),
     )
 }
 
@@ -223,6 +241,7 @@ fn run_entry_with_policy(
     host: &mut dyn HostFunctions,
     executable_entry: bool,
     cache_directory: Option<&Path>,
+    http_workers: Option<usize>,
 ) -> Result<RuntimeValue, RunFailure> {
     let mut startup_trace = StartupTrace::from_environment();
     let host_modules = host_modules.into_iter().collect::<Vec<_>>();
@@ -390,7 +409,94 @@ fn run_entry_with_policy(
     }
     trace_execution_path("source compilation");
     startup_trace.record("runtime.execute.enter", "");
+    if let Some(count) = http_workers {
+        let source = resolver.entry_source().unwrap_or(entry_source.as_ref());
+        return execute_http_worker_group(cfg, entry, source, count).map_err(RunFailure::Resolver);
+    }
     execute_cfg_entry(cfg, entry, host, executable_entry)
+}
+
+fn execute_http_worker_group(
+    cfg: &crate::cfg_ir::TypedCfgProgram,
+    entry: crate::semantic::DeclarationId,
+    source: &Path,
+    count: usize,
+) -> Result<RuntimeValue, String> {
+    use crate::http_runtime::{run_registered_http_workers, settle_registered_http_workers};
+    use std::sync::{Arc, Mutex};
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all().build().map_err(|error| error.to_string())?;
+    let mut signal = runtime.block_on(crate::host_service_runtime::install_shutdown_signal(true))?
+        .ok_or_else(|| "HTTP worker supervisor requires a shutdown signal owner".to_owned())?;
+    let (register, mut registrations) = tokio::sync::mpsc::unbounded_channel();
+    let (finished, mut exits) = tokio::sync::mpsc::unbounded_channel();
+    struct WorkerExit(tokio::sync::mpsc::UnboundedSender<()>);
+    impl Drop for WorkerExit {
+        fn drop(&mut self) { let _ = self.0.send(()); }
+    }
+    let rate_limits = Arc::new(Mutex::new(crate::http_rate_limit::RateLimitTable::default()));
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..count).map(|_| {
+            let register = register.clone();
+            let rate_limits = rate_limits.clone();
+            let finished = finished.clone();
+            scope.spawn(move || {
+                let _exit = WorkerExit(finished);
+                let mut host = crate::host::ProcessHost::default();
+                host.configure_entry_source(source)?;
+                host.configure_http_execution_worker(register, rate_limits);
+                match execute_cfg_entry(cfg, entry, &mut host, true) {
+                    Ok(RuntimeValue::Null | RuntimeValue::Integer(0)) => Ok(()),
+                    Ok(value) => Err(format!("HTTP execution worker returned {value:?}")),
+                    Err(error) => Err(format!("HTTP execution worker failed: {error:?}")),
+                }
+            })
+        }).collect();
+        drop(register);
+        drop(finished);
+        let startup = runtime.block_on(async {
+            let mut ready = Vec::with_capacity(count);
+            while ready.len() != count {
+                tokio::select! {
+                    entry = registrations.recv() => match entry {
+                        Some(entry) => ready.push(entry),
+                        None => break,
+                    },
+                    () = &mut signal => break,
+                    _ = exits.recv() => break,
+                }
+            }
+            registrations.close();
+            if ready.len() != count {
+                let error = "HTTP execution worker startup ended before all workers registered";
+                while let Ok(entry) = registrations.try_recv() { ready.push(entry); }
+                settle_registered_http_workers(ready, Err(error.to_owned())).await;
+                return Err(error.to_owned());
+            }
+            let (stop, shutdown) = tokio::sync::watch::channel(false);
+            let server = run_registered_http_workers(ready, Some(shutdown));
+            tokio::pin!(server);
+            tokio::select! {
+                () = &mut server => {},
+                () = &mut signal => {
+                    let _ = stop.send(true);
+                    server.await;
+                }
+                _ = exits.recv() => {
+                    let _ = stop.send(true);
+                    server.await;
+                    return Err("HTTP execution worker exited before group shutdown".to_owned());
+                }
+            }
+            Ok(())
+        });
+        for worker in workers {
+            worker.join().map_err(|_| "HTTP execution worker panicked".to_owned())??;
+        }
+        startup?;
+        Ok(RuntimeValue::Null)
+    })
 }
 
 fn execute_cfg_entry(

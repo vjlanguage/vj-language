@@ -70,37 +70,18 @@ impl HttpDispatcher {
         event_sender: HostEventSender<HostEvent>,
         shutdown: Option<watch::Receiver<bool>>,
     ) {
-        let outcome = match TcpListener::bind(address).await {
-            Ok(listener) => {
-                if std::env::var_os("VJ_API_STARTUP_TRACE").is_some() {
-                    eprintln!(
-                        "[VJ_HTTP_STARTUP] phase=listener_ready elapsed_ms={}",
-                        crate::host::process_monotonic_milliseconds()
-                    );
-                }
-                accept_connections_until_shutdown(
-                    listener,
-                    self.clone(),
-                    callback,
-                    max_request_body_bytes,
-                    shutdown,
-                )
-                .await
-                .map(|()| HostValue::Null)
-            }
-            Err(error) => Err(format!(
-                "could not bind HTTP listener at {address}: {error}"
-            )),
-        };
-        let _ = event_sender
-            .send(HostEvent::TaskCompletion(HostTaskCompletion {
+        run_registered_http_workers(
+            vec![HttpWorkerRegistration {
+                address,
+                max_request_body_bytes,
+                dispatcher: self.clone(),
+                callback,
                 task,
-                outcome,
-            }))
-            .await;
-        let _ = event_sender
-            .send(HostEvent::CallbackRelease(callback))
-            .await;
+                event_sender,
+            }],
+            shutdown,
+        )
+        .await;
     }
 
     async fn enqueue_request(
@@ -352,23 +333,98 @@ impl HttpDispatcher {
     }
 }
 
+/// A registration transfers transport handles only. The callback and service
+/// task remain rooted by the execution owner that issued the registration.
+pub(crate) struct HttpWorkerRegistration {
+    pub(crate) address: SocketAddr,
+    pub(crate) max_request_body_bytes: usize,
+    pub(crate) dispatcher: HttpDispatcher,
+    pub(crate) callback: HostCallbackHandle,
+    pub(crate) task: TaskId,
+    pub(crate) event_sender: HostEventSender<HostEvent>,
+}
+
+pub(crate) async fn run_registered_http_workers(
+    workers: Vec<HttpWorkerRegistration>,
+    shutdown: Option<watch::Receiver<bool>>,
+) {
+    let Some(first) = workers.first() else { return };
+    let address = first.address;
+    let body_limit = first.max_request_body_bytes;
+    let outcome = if workers
+        .iter()
+        .any(|worker| worker.address != address || worker.max_request_body_bytes != body_limit)
+    {
+        Err("HTTP execution workers disagree on the checked listener configuration".to_owned())
+    } else {
+        match TcpListener::bind(address).await {
+            Ok(listener) => {
+                if std::env::var_os("VJ_API_STARTUP_TRACE").is_some() {
+                    eprintln!(
+                        "[VJ_HTTP_STARTUP] phase=listener_ready elapsed_ms={}",
+                        crate::host::process_monotonic_milliseconds()
+                    );
+                }
+                let routes: Vec<_> = workers
+                    .iter()
+                    .map(|worker| (worker.dispatcher.clone(), worker.callback))
+                    .collect();
+                accept_connections_until_shutdown(listener, &routes, body_limit, shutdown)
+                    .await
+                    .map(|()| HostValue::Null)
+            }
+            Err(error) => Err(format!(
+                "could not bind HTTP listener at {address}: {error}"
+            )),
+        }
+    };
+    settle_registered_http_workers(workers, outcome).await;
+}
+
+pub(crate) async fn settle_registered_http_workers(
+    workers: Vec<HttpWorkerRegistration>,
+    outcome: Result<HostValue, String>,
+) {
+    for worker in workers {
+        let _ = worker
+            .event_sender
+            .send(HostEvent::TaskCompletion(HostTaskCompletion {
+                task: worker.task,
+                outcome: outcome.clone(),
+            }))
+            .await;
+        let _ = worker
+            .event_sender
+            .send(HostEvent::CallbackRelease(worker.callback))
+            .await;
+    }
+}
+
 async fn accept_connections(
     listener: TcpListener,
     dispatcher: HttpDispatcher,
     callback: HostCallbackHandle,
     max_request_body_bytes: usize,
 ) -> Result<(), String> {
-    accept_connections_until_shutdown(listener, dispatcher, callback, max_request_body_bytes, None)
-        .await
+    accept_connections_until_shutdown(
+        listener,
+        &[(dispatcher, callback)],
+        max_request_body_bytes,
+        None,
+    )
+    .await
 }
 
 async fn accept_connections_until_shutdown(
     listener: TcpListener,
-    dispatcher: HttpDispatcher,
-    callback: HostCallbackHandle,
+    workers: &[(HttpDispatcher, HostCallbackHandle)],
     max_request_body_bytes: usize,
     mut shutdown: Option<watch::Receiver<bool>>,
 ) -> Result<(), String> {
+    if workers.is_empty() {
+        return Err("HTTP listener requires at least one execution worker".to_owned());
+    }
+    let mut next_worker = 0;
     let mut connections = tokio::task::JoinSet::new();
     let (connection_shutdown, connection_shutdown_receiver) = watch::channel(false);
     loop {
@@ -391,7 +447,8 @@ async fn accept_connections_until_shutdown(
             }
             accepted = listener.accept() => match accepted {
                 Ok((stream, peer)) => {
-                    let dispatcher = dispatcher.clone();
+                    let (dispatcher, callback) = workers[next_worker].clone();
+                    next_worker = (next_worker + 1) % workers.len();
                     let mut shutdown = connection_shutdown_receiver.clone();
                     connections.spawn(async move {
                         let io = TokioIo::new(stream);
@@ -520,32 +577,52 @@ mod tests {
                     .build()
                     .unwrap();
                 runtime.block_on(async {
-                    let (sender, receiver) = bounded::<HostEvent>(4).unwrap();
-                    let dispatcher = HttpDispatcher::new(sender);
+                    let (first_sender, first_receiver) = bounded::<HostEvent>(4).unwrap();
+                    let (second_sender, second_receiver) = bounded::<HostEvent>(4).unwrap();
+                    let dispatchers = [
+                        HttpDispatcher::new(first_sender),
+                        HttpDispatcher::new(second_sender),
+                    ];
                     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
                     let address = listener.local_addr().unwrap();
                     let (shutdown_sender, shutdown_receiver) = watch::channel(false);
-                    let mut server = tokio::spawn(super::accept_connections_until_shutdown(
-                        listener,
-                        dispatcher.clone(),
-                        HostCallbackHandle(73),
-                        1024,
-                        Some(shutdown_receiver),
-                    ));
+                    let workers = [
+                        (dispatchers[0].clone(), HostCallbackHandle(73)),
+                        (dispatchers[1].clone(), HostCallbackHandle(89)),
+                    ];
+                    let mut server = tokio::spawn(async move {
+                        super::accept_connections_until_shutdown(
+                            listener,
+                            &workers,
+                            1024,
+                            Some(shutdown_receiver),
+                        )
+                        .await
+                    });
 
-                    let mut client = TcpStream::connect(address).await.unwrap();
-                    client
-                        .write_all(b"GET /drain HTTP/1.1\r\nHost: example.test\r\n\r\n")
+                    let mut clients = Vec::new();
+                    let mut requests = Vec::new();
+                    let mut receivers = Vec::new();
+                    for (receiver, handle) in [(first_receiver, 73), (second_receiver, 89)] {
+                        let mut client = TcpStream::connect(address).await.unwrap();
+                        client
+                            .write_all(b"GET /drain HTTP/1.1\r\nHost: example.test\r\n\r\n")
+                            .await
+                            .unwrap();
+                        let (event, receiver) = tokio::task::spawn_blocking(move || {
+                            let event = receiver.receive_timeout(Duration::from_secs(2));
+                            (event, receiver)
+                        })
                         .await
                         .unwrap();
-                    let event = tokio::task::spawn_blocking(move || {
-                        receiver.receive_timeout(Duration::from_secs(2))
-                    })
-                    .await
-                    .unwrap();
-                    let Receive::Event(HostEvent::Callback(invocation)) = event else {
-                        panic!("HTTP request did not reach its callback before shutdown");
-                    };
+                        let Receive::Event(HostEvent::Callback(invocation)) = event else {
+                            panic!("HTTP request did not reach its own callback queue");
+                        };
+                        assert_eq!(invocation.callback, HostCallbackHandle(handle));
+                        receivers.push(receiver);
+                        clients.push(client);
+                        requests.push(invocation.request);
+                    }
 
                     shutdown_sender.send(true).unwrap();
                     assert!(
@@ -555,24 +632,34 @@ mod tests {
                         "server completed before the in-flight callback response was released"
                     );
 
-                    dispatcher
-                        .complete_callback(
-                            invocation.request,
-                            Ok(HttpResponse {
-                                status: 200,
-                                headers: vec![("content-type".to_owned(), "text/plain".to_owned())],
-                                body: "drained".to_owned(),
-                                file_path: String::new(),
-                                remove_file_after_open: false,
-                            }),
+                    for ((dispatcher, request), mut client) in
+                        dispatchers.iter().zip(requests).zip(clients)
+                    {
+                        dispatcher
+                            .complete_callback(
+                                request,
+                                Ok(HttpResponse {
+                                    status: 200,
+                                    headers: vec![(
+                                        "content-type".to_owned(),
+                                        "text/plain".to_owned(),
+                                    )],
+                                    body: "drained".to_owned(),
+                                    file_path: String::new(),
+                                    remove_file_after_open: false,
+                                }),
+                            )
+                            .unwrap();
+                        let mut response = Vec::new();
+                        tokio::time::timeout(
+                            Duration::from_secs(2),
+                            client.read_to_end(&mut response),
                         )
-                        .unwrap();
-                    let mut response = Vec::new();
-                    tokio::time::timeout(Duration::from_secs(2), client.read_to_end(&mut response))
                         .await
                         .expect("client response timed out")
                         .unwrap();
-                    assert!(String::from_utf8_lossy(&response).ends_with("drained"));
+                        assert!(String::from_utf8_lossy(&response).ends_with("drained"));
+                    }
                     tokio::time::timeout(Duration::from_secs(2), &mut server)
                         .await
                         .expect("server did not finish after the response drained")

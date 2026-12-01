@@ -5,7 +5,7 @@ use std::fmt::Write as FmtWrite;
 use std::io::{self, Write as IoWrite};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -21,7 +21,7 @@ use crate::execution::{
 };
 use crate::host_service_runtime::HostServiceRuntime;
 use crate::http_route_index::{HttpRouteIndex, HttpRoutePattern};
-use crate::http_runtime::{HttpDispatcher, HttpResponse};
+use crate::http_runtime::{HttpDispatcher, HttpResponse, HttpWorkerRegistration};
 use crate::module_graph::{
     HostFunctionId, HostFunctionSpec, HostModule, HostModuleId, HostModuleKey, HostModuleSpec,
 };
@@ -170,6 +170,7 @@ pub struct ProcessHost {
     http_router_module: Option<HostModuleId>,
     http_route_index: Option<crate::semantic::DeclarationId>,
     rate_limiter: crate::http_rate_limit::RateLimitTable,
+    http_worker: Option<HttpExecutionWorker>,
     database_module: Option<HostModuleId>,
     database_abi: Option<DatabaseAbi>,
     string_module: Option<HostModuleId>,
@@ -196,6 +197,11 @@ pub struct ProcessHost {
     standalone_shutdown: bool,
 }
 
+struct HttpExecutionWorker {
+    registration: Option<tokio::sync::mpsc::UnboundedSender<HttpWorkerRegistration>>,
+    rate_limits: Arc<Mutex<crate::http_rate_limit::RateLimitTable>>,
+}
+
 impl Default for ProcessHost {
     fn default() -> Self {
         let current_directory = std::env::current_dir().ok();
@@ -214,6 +220,7 @@ impl Default for ProcessHost {
             http_router_module: None,
             http_route_index: None,
             rate_limiter: crate::http_rate_limit::RateLimitTable::default(),
+            http_worker: None,
             database_module: None,
             database_abi: None,
             string_module: None,
@@ -245,6 +252,14 @@ impl Default for ProcessHost {
 impl ProcessHost {
     /// Enables process-signal shutdown for the standalone CLI host.
     /// Embedded hosts keep signal ownership with their embedding process.
+    pub(crate) fn configure_http_execution_worker(
+        &mut self,
+        registration: tokio::sync::mpsc::UnboundedSender<HttpWorkerRegistration>,
+        rate_limits: Arc<Mutex<crate::http_rate_limit::RateLimitTable>>,
+    ) {
+        self.http_worker = Some(HttpExecutionWorker { registration: Some(registration), rate_limits });
+    }
+
     pub fn enable_standalone_shutdown(&mut self) {
         self.standalone_shutdown = true;
     }
@@ -1407,13 +1422,19 @@ impl ProcessHost {
             .services
             .as_mut()
             .ok_or_else(|| "host service runtime was not initialized".to_owned())?;
-        if let Err(message) = services.submit_http(
-            address,
-            max_request_body_bytes,
-            callback_handle,
-            task,
-            dispatcher.clone(),
-        ) {
+        let submitted = if let Some(worker) = &mut self.http_worker {
+            worker.registration.take().ok_or_else(|| "HTTP execution worker already registered".to_owned()).and_then(|registration| registration.send(HttpWorkerRegistration {
+                address,
+                max_request_body_bytes,
+                dispatcher: dispatcher.clone(),
+                callback: callback_handle,
+                task,
+                event_sender: services.event_sender(),
+            }).map_err(|_| "HTTP worker supervisor closed registration".to_owned()))
+        } else {
+            services.submit_http(address, max_request_body_bytes, callback_handle, task, dispatcher.clone())
+        };
+        if let Err(message) = submitted {
             tasks.release_callback(callback_handle).map_err(|error| {
                 format!("could not release failed HTTP handler: {:?}", error.kind)
             })?;
@@ -1536,12 +1557,16 @@ impl ProcessHost {
             return Err("rate limit address must contain 1 to 256 bytes".to_owned());
         }
 
-        // ProcessHost is the single VJ interpreter owner, so this table needs no
-        // lock. Requests cannot interleave during this synchronous consume step.
-        let now_ms = process_monotonic_milliseconds().min(i64::MAX as u128) as u64;
-        let decision =
-            self.rate_limiter
-                .consume(scope, remote_address, now_ms, window_ms, max_requests);
+        let consume = |table: &mut crate::http_rate_limit::RateLimitTable| {
+            let now_ms = process_monotonic_milliseconds().min(i64::MAX as u128) as u64;
+            table.consume(scope, remote_address, now_ms, window_ms, max_requests)
+        };
+        let decision = if let Some(worker) = &self.http_worker {
+            let mut table = worker.rate_limits.lock().map_err(|_| "shared HTTP rate limit owner failed")?;
+            consume(&mut table)
+        } else {
+            consume(&mut self.rate_limiter)
+        };
         Ok(RuntimeValue::Struct {
             declaration: abi.rate_limit_decision,
             type_arguments: Arc::from([]),

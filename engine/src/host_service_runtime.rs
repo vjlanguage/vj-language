@@ -37,9 +37,9 @@ const HTTPS_WORKERS: usize = 16;
 const FILESYSTEM_INPUT_BUDGET: usize = 128 * 1024 * 1024;
 const RUNTIME_START_TIMEOUT: Duration = Duration::from_secs(5);
 
-type ShutdownSignal = Pin<Box<dyn Future<Output = ()> + Send>>;
+pub(crate) type ShutdownSignal = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-async fn install_shutdown_signal(standalone: bool) -> Result<Option<ShutdownSignal>, String> {
+pub(crate) async fn install_shutdown_signal(standalone: bool) -> Result<Option<ShutdownSignal>, String> {
     if !standalone {
         return Ok(None);
     }

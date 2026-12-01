@@ -55,6 +55,15 @@ fn run_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8
         return Err(usage());
     }
 
+    if let Some(count) = env::var_os("VJ_HTTP_EXECUTION_WORKERS").filter(|value| !value.is_empty()) {
+        let count = count.to_str().and_then(|value| match value {
+            "1" | "2" | "3" | "4" => value.parse().ok(),
+            _ => None,
+        }).ok_or_else(|| "VJ_HTTP_EXECUTION_WORKERS requires a count from 1 to 4".to_owned())?;
+        vj_engine::driver::run_http_worker_entry(Path::new(&entry), &stdlib_root, count)
+            .map_err(format_run_failure)?;
+        return Ok(0);
+    }
     let mut host = ProcessHost::default();
     host.enable_standalone_shutdown();
     let result = match default_artifact_cache_directory() {
