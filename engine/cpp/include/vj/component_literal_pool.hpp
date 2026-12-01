@@ -42,7 +42,6 @@ class ComponentLiteralPool final {
         std::uint32_t function, std::uint32_t instruction, std::uint32_t shape,
         std::int64_t literal, std::string& error) const {
         const auto frame_nodes = frame_graph.nodes();
-        const auto literal_count = program_->source()->literal_count();
         const char* rejection = nullptr;
         if (function >= program_->functions().size()) {
             rejection = "function_out_of_range";
@@ -52,8 +51,7 @@ class ComponentLiteralPool final {
             rejection = "frame_shape_not_string";
         } else if (string_shape_ == UINT32_MAX || !string_word_) {
             rejection = "canonical_string_identity_missing";
-        } else if (literal < 0 || static_cast<std::uint64_t>(literal) > UINT32_MAX ||
-            static_cast<std::uint64_t>(literal) >= literal_count) {
+        } else if (literal < 0 || static_cast<std::uint64_t>(literal) > UINT32_MAX) {
             rejection = "literal_out_of_range";
         }
         if (rejection) {
@@ -75,7 +73,7 @@ class ComponentLiteralPool final {
                     ? static_cast<unsigned>(source_types[source_root - 1].kind) : UINT32_MAX) +
                 " pk=" + std::to_string(shape < program_nodes.size()
                     ? static_cast<unsigned>(program_nodes[shape].kind) : UINT32_MAX) +
-                " lit=" + std::to_string(literal) + "/" + std::to_string(literal_count);
+                " lit=" + std::to_string(literal) + "/" + std::to_string(program_->source()->literal_count());
             return {};
         }
         return LiteralKey{string_shape_, literal};
@@ -115,17 +113,22 @@ public:
         std::uint32_t function, std::uint32_t instruction, std::uint32_t shape,
         std::int64_t literal, std::string& error) const {
         error.clear();
-        if (!roots_->on_thread() || !ready_ || busy_ || !roots_->idle()) {
+        if (!roots_->idle() || !ready_ || busy_) {
             error = "literal demand requires its ready idle execution owner"; return {};
         }
         const auto id = key(frame_graph, function, instruction, shape, literal, error); if (!id) return {};
-        return words_.contains(*id) ? 0u : 1u;
+        if (words_.contains(*id)) return 0u;
+        if (static_cast<std::uint64_t>(literal) >= program_->source()->literal_count()) {
+            error = "literal_key_rejected:literal_out_of_range";
+            return {};
+        }
+        return 1u;
     }
     std::optional<std::uint64_t> load(const CheckedTypeGraph& frame_graph,
         std::uint32_t function, std::uint32_t instruction, std::uint32_t shape,
         std::int64_t literal, std::string& error) const {
         error.clear();
-        if (!roots_->on_thread() || !ready_ || busy_ || !roots_->idle()) {
+        if (!roots_->idle() || !ready_ || busy_) {
             error = "literal pool load requires its ready idle execution owner"; return {};
         }
         const auto id = key(frame_graph, function, instruction, shape, literal, error); if (!id) return {};
