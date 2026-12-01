@@ -1,0 +1,3 @@
+[env]
+# Match the checked C++ SQLite build policy for bundled SQLite.
+LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"
