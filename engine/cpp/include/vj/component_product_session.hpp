@@ -103,7 +103,9 @@ class ComponentProductSession final {
         initializers_done_=true;
         return true;
     }
-    std::optional<ComponentProductResult> drive(unsigned function,std::string& error,bool standalone){
+    using HttpStart = std::function<bool(ComponentHttpJobCoordinator&, unsigned, std::string&)>;
+    std::optional<ComponentProductResult> drive(unsigned function, std::string& error,
+        bool standalone, HttpStart start_http = {}) {
         vj::runtime::startup_trace_process_event("cpp.scheduler-drive.begin", 0.0);
         const auto plan=program_->function_plan(function,error);
         if (!plan) return {};
@@ -118,6 +120,10 @@ class ComponentProductSession final {
         unsigned result_word=0;
         if(!result_shape(*program_,function,*plan,result_word,error))return {};
         const bool asynchronous=plan->target->asynchronous();
+        if (start_http && !asynchronous) {
+            error = "HTTP worker requires an asynchronous product entry";
+            return {};
+        }
         if(asynchronous){
             const auto task_shape=program_->shapes()->graph().identity(
                 plan->target->result_shape());
@@ -178,8 +184,9 @@ class ComponentProductSession final {
             http_loop_=std::make_unique<HostLoop>();
             runtime_->attach_candidate_completion_loop(http_loop_.get());
             http_=ComponentHttpJobCoordinator::create(generations_,*http_loop_,error);
-            if(!http_ || !error.empty() || !http_->start(function,error)){
-                if(error.empty())error=http_->failure();
+            if(!http_ || !error.empty() ||
+                !(start_http ? start_http(*http_, function, error) : http_->start(function,error))){
+                if(error.empty() && http_)error=http_->failure();
                 if(error.empty())error="asynchronous product coordinator failed before startup";
                 phase_=Phase::Faulted;return {};
             }
@@ -255,6 +262,25 @@ public:
         if(phase_!=Phase::New){error="product entry has already executed";return {};}
         return drive(program_->source()->entry_function(),error,standalone);
     }
+#ifndef _WIN32
+    using HttpReady = std::function<void(std::shared_ptr<ComponentHttpJobCoordinator::ConnectionHandoff>)>;
+    std::optional<ComponentProductResult> execute_http_worker(const std::string& host,
+        unsigned port, std::size_t queue_capacity, const HttpReady& ready, std::string& error) {
+        if (!owner(error)) return {};
+        if (phase_ != Phase::New || !queue_capacity || !ready) {
+            error = "HTTP worker requires a new product session, bounded queue and readiness callback";
+            return {};
+        }
+        return drive(program_->source()->entry_function(), error, false,
+            [&](ComponentHttpJobCoordinator& coordinator, unsigned function, std::string& detail) {
+                if (!coordinator.start_for_handoff(function, host, port, detail)) return false;
+                auto queue = coordinator.connection_handoff(queue_capacity, detail);
+                if (!queue) return false;
+                ready(std::move(queue));
+                return true;
+            });
+    }
+#endif
     std::optional<ComponentProductResult> submit(unsigned function,std::string& error,bool standalone=false){
         if(!owner(error))return {};
         if(phase_!=Phase::Ready){error="product submission requires a completed entry";return {};}

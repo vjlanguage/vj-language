@@ -31,6 +31,12 @@ public:
     HttpTransport(const HttpTransport&) = delete;
     HttpTransport& operator=(const HttpTransport&) = delete;
     bool listen(const std::string& host, unsigned port, std::size_t body_limit, std::string& error);
+#ifndef _WIN32
+    bool open_for_handoff(std::size_t body_limit, std::string& error);
+    // Pass a connected TCP descriptor returned by accept(). Ownership
+    // transfers only when this call succeeds.
+    bool adopt_connection(int descriptor, std::string& error);
+#endif
     unsigned port() const noexcept;
     void run();
     bool respond(std::uint64_t request, HttpTransportResponse response, std::string& error);

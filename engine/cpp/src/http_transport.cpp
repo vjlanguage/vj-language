@@ -26,6 +26,10 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/socket.h>
+#endif
 
 namespace vj::engine::cpp {
 namespace {
@@ -567,6 +571,43 @@ bool HttpTransport::listen(const std::string& host, unsigned port, std::size_t b
         vj::runtime::startup_trace_process_event("listener.ready", 0.0);
     return impl_->listening;
 }
+#ifndef _WIN32
+bool HttpTransport::open_for_handoff(std::size_t body_limit, std::string& error) {
+    impl_->check_owner();
+    error.clear();
+    if (impl_->listening || impl_->draining || impl_->stopping ||
+        !valid_http_request_body_limit(body_limit)) {
+        error = "HTTP handoff configuration or lifecycle is invalid";
+        return false;
+    }
+    impl_->limit = body_limit;
+    impl_->listening = true;
+    return true;
+}
+bool HttpTransport::adopt_connection(int descriptor, std::string& error) {
+    impl_->check_owner();
+    error.clear();
+    if (!impl_->listening || impl_->listener || impl_->draining || impl_->stopping) {
+        error = "HTTP connection handoff requires an open transport without a listener";
+        return false;
+    }
+    const int status = fcntl(descriptor, F_GETFL);
+    if (status < 0 || fcntl(descriptor, F_SETFL, status | O_NONBLOCK) < 0 ||
+        fcntl(descriptor, F_SETFD, FD_CLOEXEC) < 0) {
+        error = "HTTP handed-off socket descriptor setup failed";
+        return false;
+    }
+#ifdef SO_NOSIGPIPE
+    const int enabled = 1;
+    if (setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) != 0) {
+        error = "HTTP handed-off socket signal suppression setup failed";
+        return false;
+    }
+#endif
+    impl_->app->adoptSocket(descriptor);
+    return true;
+}
+#endif
 unsigned HttpTransport::port() const noexcept {
     return impl_->bound_port;
 }

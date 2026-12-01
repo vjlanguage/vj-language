@@ -21,6 +21,57 @@ namespace vj::engine::cpp {
 class ComponentHttpJobCoordinator final {
 public:
     enum class State { New, Open, Draining, Closing, Closed, Failed };
+#ifndef _WIN32
+    class ConnectionHandoff final : public std::enable_shared_from_this<ConnectionHandoff> {
+        friend class ComponentHttpJobCoordinator;
+        struct Pending {
+            int descriptor = -1;
+            ~Pending() { if (descriptor >= 0) ::close(descriptor); }
+        };
+        std::mutex mutex_;
+        ComponentHttpJobCoordinator* owner_;
+        const std::size_t capacity_;
+        std::size_t pending_ = 0;
+        std::atomic<bool> drain_requested_{false};
+
+        ConnectionHandoff(ComponentHttpJobCoordinator& owner, std::size_t capacity)
+            : owner_(&owner), capacity_(capacity) {}
+        void disconnect() {
+            std::lock_guard lock(mutex_);
+            owner_ = nullptr;
+        }
+    public:
+        // Stop accepting new connections immediately. The execution owner
+        // settles admitted requests on its existing wake source.
+        void request_drain() {
+            std::lock_guard lock(mutex_);
+            if (owner_ && !drain_requested_.exchange(true, std::memory_order_release))
+                owner_->loop_.wake();
+        }
+        // On rejection or an exception, the descriptor stays with the producer.
+        bool enqueue(int descriptor) {
+            if (descriptor < 0) return false;
+            std::lock_guard lock(mutex_);
+            if (!owner_ || drain_requested_.load(std::memory_order_relaxed) || pending_ == capacity_) return false;
+            auto self = shared_from_this();
+            auto connection = std::make_shared<Pending>();
+            owner_->loop_.post([self, connection] {
+                ComponentHttpJobCoordinator* owner;
+                {
+                    std::lock_guard lock(self->mutex_);
+                    --self->pending_;
+                    owner = self->drain_requested_.load(std::memory_order_relaxed) ? nullptr : self->owner_;
+                }
+                std::string error;
+                if (owner && owner->adopt_connection(connection->descriptor, error))
+                    connection->descriptor = -1;
+            });
+            connection->descriptor = descriptor;
+            ++pending_;
+            return true;
+        }
+    };
+#endif
 private:
     class Wake final : public NativeCompletionWake {
         std::mutex mutex_;
@@ -51,6 +102,10 @@ private:
     HostLoop& loop_;
     std::unique_ptr<ComponentHttpValues> values_;
     std::unique_ptr<HttpTransport> transport_;
+#ifndef _WIN32
+    std::optional<std::pair<std::string, unsigned>> handoff_endpoint_;
+    std::shared_ptr<ConnectionHandoff> connection_handoff_;
+#endif
     std::unique_ptr<ComponentServiceTask> service_task_;
     std::shared_ptr<Wake> wake_;
     ComponentJobPump pump_;
@@ -174,6 +229,9 @@ private:
             std::fprintf(stderr,"[component-http] %s\n",field.data());
         }
         state_=State::Failed;
+#ifndef _WIN32
+        if (connection_handoff_) connection_handoff_->disconnect();
+#endif
         for(const auto& request:requests_){
             try {
                 std::string error;
@@ -286,7 +344,21 @@ private:
             [this](auto request){abort(request);});
         vj::runtime::startup_trace_process_event("cpp.http.transport.constructed", 0.0);
         vj::runtime::startup_trace_process_event("cpp.http.listen.begin", 0.0);
-        if(!transport->listen(listen->host,listen->port,listen->body_limit,error)){service_task_.reset();return false;}
+        bool opened;
+#ifndef _WIN32
+        if (handoff_endpoint_) {
+            if (handoff_endpoint_->first != listen->host || handoff_endpoint_->second != listen->port) {
+                error = "HTTP handoff endpoint differs from the checked listener configuration";
+                service_task_.reset();
+                return false;
+            }
+            opened = transport->open_for_handoff(listen->body_limit, error);
+        } else
+#endif
+        {
+            opened = transport->listen(listen->host, listen->port, listen->body_limit, error);
+        }
+        if (!opened) { service_task_.reset(); return false; }
         vj::runtime::startup_trace_process_event("cpp.http.listen.complete", 0.0);
         transport_=std::move(transport);state_=State::Open;
         if(!loop_work_){loop_.retain_work();loop_work_=true;}
@@ -558,6 +630,11 @@ private:
     bool drain(std::string& error,const HostLoop::DrainContext& loop_drain_context={}){
         if(!owner(error))return false;
         if(pumping_){error="HTTP job coordinator cannot pump recursively";return false;}
+#ifndef _WIN32
+        if (state_ == State::Open && connection_handoff_ &&
+            connection_handoff_->drain_requested_.load(std::memory_order_acquire) &&
+            !begin_drain(error)) return false;
+#endif
         auto coordinator_drain_started=vj::runtime::runtime_diagnostic_config().http_profile_set
             ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         if(coordinator_drain_started!=std::chrono::steady_clock::time_point{} &&
@@ -727,6 +804,9 @@ public:
     ComponentHttpJobCoordinator& operator=(const ComponentHttpJobCoordinator&)=delete;
     ~ComponentHttpJobCoordinator(){
         if(thread_!=std::this_thread::get_id() || pumping_)std::terminate();
+#ifndef _WIN32
+        if (connection_handoff_) connection_handoff_->disconnect();
+#endif
         if(transport_)transport_->close();
         if(service_task_)service_task_->cancel();
         if(loop_work_){loop_.release_work();loop_work_=false;}
@@ -772,6 +852,36 @@ public:
         if(source_finished_ && state_==State::New)state_=State::Closed;
         return state_==State::Open || state_==State::Closed || state_==State::New;
     }
+#ifndef _WIN32
+    bool start_for_handoff(std::uint32_t entry, std::string host, unsigned port, std::string& error) {
+        if (!owner(error) || state_ != State::New) {
+            if (error.empty()) error = "HTTP handoff requires a new coordinator";
+            return false;
+        }
+        handoff_endpoint_.emplace(std::move(host), port);
+        if (start(entry, error)) return true;
+        handoff_endpoint_.reset();
+        return false;
+    }
+    std::shared_ptr<ConnectionHandoff> connection_handoff(std::size_t capacity, std::string& error) {
+        if (!owner(error)) return {};
+        if (!handoff_endpoint_ || state_ != State::Open || !capacity || connection_handoff_) {
+            error = "HTTP connection queue requires a new bounded handoff on an open coordinator";
+            return {};
+        }
+        connection_handoff_ = std::shared_ptr<ConnectionHandoff>(new ConnectionHandoff(*this, capacity));
+        return connection_handoff_;
+    }
+    // The sender keeps ownership on rejection by the coordinator or transport.
+    bool adopt_connection(int descriptor, std::string& error) {
+        if (!owner(error)) return false;
+        if (!handoff_endpoint_ || state_ != State::Open || !transport_) {
+            error = "HTTP connection handoff requires an open coordinator";
+            return false;
+        }
+        return transport_->adopt_connection(descriptor, error);
+    }
+#endif
     bool pump(std::string& error){return drain(error);}
     bool begin_drain(std::string& error){
         if(!owner(error))return false;
@@ -782,6 +892,9 @@ public:
         // contract instead of pretending a transport exists.
         if(state_==State::New)return close(error);
         if(state_!=State::Open){error="HTTP job coordinator is not open for drain";return false;}
+#ifndef _WIN32
+        if (connection_handoff_) connection_handoff_->disconnect();
+#endif
         state_=State::Draining;output_drained_=false;
         transport_->drain([this]{output_drained_=true;loop_.wake();});
         loop_.wake();return true;
@@ -821,6 +934,9 @@ public:
     }
     bool close(std::string& error){
         if(!owner(error))return false;
+#ifndef _WIN32
+        if (connection_handoff_) connection_handoff_->disconnect();
+#endif
         if(state_==State::Closed)return true;
         state_=State::Closing;
         if(watched_)loop_.cancel_wakeup(this);

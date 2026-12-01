@@ -58,6 +58,8 @@
 #include <utility>
 #include <vector>
 #include <barrier>
+#include "vj/http_worker_supervisor.hpp"
+#include <latch>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -13450,8 +13452,8 @@ static void inline_child_literal_collection_returns_to_ready_queue() {
     // both identity dimensions independently, with a matching pair as control.
     auto eligibility=std::make_shared<std::vector<std::uint8_t>>(program->functions().size(),0);
     auto foreign_eligibility=std::make_shared<std::vector<std::uint8_t>>(*eligibility);
-    auto handoffs=std::make_shared<std::vector<std::vector<std::uint8_t>>>(program->functions().size());
-    auto foreign_handoffs=std::make_shared<std::vector<std::vector<std::uint8_t>>>(*handoffs);
+    auto handoffs=std::make_shared<ComponentJobFrames::NativeHandoffSites>();
+    auto foreign_handoffs=std::make_shared<ComponentJobFrames::NativeHandoffSites>();
     ComponentJobFrames cache_owner(program->shapes(),runtime->references(),4096,128,64,nullptr,eligibility,handoffs);
     ComponentJobFrames same_cache(program->shapes(),runtime->references(),4096,128,64,nullptr,eligibility,handoffs);
     ComponentJobFrames wrong_eligibility(program->shapes(),runtime->references(),4096,128,64,nullptr,foreign_eligibility,handoffs);
@@ -13515,8 +13517,15 @@ static void inline_child_literal_collection_returns_to_ready_queue() {
         REQUIRE_UNARY(pending->action==ComponentJobFrames::Action::Effect && pending->instruction<parent_plan->site_indices.size());
         const auto site=parent_plan->site_indices[pending->instruction];REQUIRE_UNARY(site<candidate->direct_sites().size());
         const auto task_value=parent_plan->body_owner->instructions[pending->instruction].result;
-        auto fused=frames.enter_admitted_fused_async_call(*frame,candidate->direct_sites()[site].site,
-            child_plan->target,shared_runtime->roots(),error);
+        const auto direct_site = candidate->direct_sites()[site].site;
+        REQUIRE_UNARY(!frames.enter_admitted_fused_async_call(
+            *frame,direct_site,child_plan->target,shared_runtime->roots(),error));
+        REQUIRE_UNARY(error=="fused async entry target differs from its admitted body");
+        const auto refreshed_plan=mapping->function_plan(*candidate,1);
+        REQUIRE_UNARY(refreshed_plan && refreshed_plan->target &&
+            refreshed_plan->target.get()!=child_plan->target.get());
+        auto fused=frames.enter_admitted_fused_async_call(*frame,direct_site,
+            refreshed_plan->target,shared_runtime->roots(),error);
         if(!fused)std::cerr<<error<<'\n';REQUIRE_UNARY(fused);
         std::uint64_t task_payload=0;
         REQUIRE_UNARY(frames.with_value(*frame,task_value,[&](auto words){if(words.size()!=1)return false;task_payload=words[0];return true;},error));
@@ -16218,6 +16227,533 @@ TEST_CASE("module_initialization_graph_preserves_consumer_reachability") {
 TEST_CASE("module_ownership_survives_transport_and_rejects_mixed_generations") {
     module_ownership_survives_transport_and_rejects_mixed_generations();
 }
+
+TEST_CASE("component_product_sessions_own_independent_execution_threads") {
+    const auto program = fixture::program("null", 0, true);
+    REQUIRE_UNARY(program);
+
+    struct Observation {
+        std::string error;
+        std::thread::id thread;
+        std::uint32_t arena = 0;
+        bool completed = false;
+        bool closed = false;
+    };
+    std::array<Observation, 2> observations;
+    std::latch start(1);
+    const auto run = [&](Observation& observed) {
+        observed.thread = std::this_thread::get_id();
+        start.wait();
+        try {
+            auto session = ComponentProductSession::create(program, 32, 4096, observed.error);
+            if (!session) return;
+            observed.arena = session->runtime()->references()->value_arena;
+            {
+                auto result = session->execute(observed.error);
+                if (result) {
+                    const auto value = result->scalar(observed.error);
+                    observed.completed = value && value->bits == 1;
+                }
+            }
+            std::string shutdown_error;
+            observed.closed = session->close(shutdown_error);
+            if (!observed.closed && observed.error.empty()) observed.error = std::move(shutdown_error);
+        } catch (const std::exception& failure) {
+            observed.error = failure.what();
+        }
+    };
+    {
+        std::jthread first([&] { run(observations[0]); });
+        std::jthread second;
+        try {
+            second = std::jthread([&] { run(observations[1]); });
+        } catch (...) {
+            start.count_down();
+            throw;
+        }
+        start.count_down();
+    }
+    for (const auto& observed : observations) {
+        INFO(observed.error);
+        REQUIRE_UNARY(observed.error.empty());
+        REQUIRE_UNARY(observed.completed);
+        REQUIRE_UNARY(observed.closed);
+        REQUIRE_UNARY(observed.arena != 0);
+    }
+    REQUIRE_UNARY(observations[0].thread != observations[1].thread);
+    REQUIRE_UNARY(observations[0].arena != observations[1].arena);
+}
+
+#ifndef _WIN32
+TEST_CASE("component_http_shared_listener_dispatches_to_two_execution_owners") {
+    struct Socket {
+        int fd = -1;
+        ~Socket() { if (fd >= 0) ::close(fd); }
+    };
+    std::array<Socket, 2> clients;
+
+    const auto program = test::component_http_program({}, 200, true, false, false, 0);
+    REQUIRE_UNARY(program);
+
+    struct Observation {
+        std::string error;
+        std::string response;
+        unsigned admissions = 0;
+        bool closed = false;
+        bool forced_close = false;
+    };
+    std::array<Observation, 2> observations;
+    using Destination = std::shared_ptr<ComponentHttpJobCoordinator::ConnectionHandoff>;
+    std::array<std::promise<Destination>, 2> destinations;
+    std::vector<Destination> queues;
+    std::string dispatch_error;
+    std::latch start(1);
+    std::latch drain_requested(1);
+    std::atomic<unsigned> admitted{0};
+    std::atomic<bool> signal_sent{false};
+    std::atomic<int> signal_result{-1};
+    HostLoop control;
+    unsigned shutdowns = 0, admitted_at_shutdown = 0;
+    std::optional<HttpSharedListener> listener;
+    ProcessShutdown shutdown(control, [&] {
+        if (++shutdowns != 1) return;
+        admitted_at_shutdown = admitted.load();
+        if (listener) listener->close();
+        for (const auto& queue : queues) if (queue) queue->request_drain();
+        drain_requested.count_down();
+        control.release_work();
+    });
+    const auto request_shutdown = [&] {
+        if (!signal_sent.exchange(true)) signal_result.store(std::raise(SIGTERM));
+    };
+    const auto run = [&](std::size_t index) {
+        auto& observed = observations[index];
+        start.wait();
+        struct SignalOnExit {
+            const decltype(request_shutdown)& signal;
+            std::promise<Destination>& destination;
+            bool published = false;
+            ~SignalOnExit() {
+                if (!published) destination.set_value({});
+                signal();
+            }
+        } signal_on_exit{request_shutdown, destinations[index]};
+        try {
+            auto runtime = ComponentJobRuntime::create(program, 256, 4096, observed.error);
+            if (!runtime) return;
+            ComponentRuntimeGenerationOwner generations;
+            ComponentRuntimeGenerationOwner::Retired retired;
+            if (!generations.publish(runtime, retired, observed.error)) return;
+            HostLoop loop;
+            auto coordinator = ComponentHttpJobCoordinator::create(generations, loop, observed.error);
+            if (!coordinator) return;
+            coordinator->set_request_admitted_hook([&] {
+                ++observed.admissions;
+                if (admitted.fetch_add(1) + 1 == observations.size()) request_shutdown();
+                drain_requested.wait();
+            });
+            if (!coordinator->start_for_handoff(0, "127.0.0.1", 0, observed.error)) return;
+            auto handoff = coordinator->connection_handoff(1, observed.error);
+            if (!handoff) return;
+            destinations[index].set_value(std::move(handoff));
+            signal_on_exit.published = true;
+            int deadline = 0;
+            const auto expires = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            loop.watch(&deadline, [&] {
+                if (coordinator->state() == ComponentHttpJobCoordinator::State::Closed) {
+                    loop.cancel_wakeup(&deadline);
+                    return;
+                }
+                if (std::chrono::steady_clock::now() < expires) return;
+                observed.forced_close = true;
+                request_shutdown();
+                std::string ignored;
+                (void)coordinator->close(ignored);
+            });
+            struct Unwatch {
+                HostLoop& loop;
+                void* identity;
+                ~Unwatch() { loop.unwatch(identity); }
+            } unwatch{loop, &deadline};
+            loop.arm_wakeup(&deadline, std::chrono::seconds(5));
+            observed.closed = coordinator->run(observed.error) &&
+                coordinator->state() == ComponentHttpJobCoordinator::State::Closed;
+        } catch (const std::exception& failure) {
+            observed.error = failure.what();
+        }
+    };
+    {
+        std::jthread first([&] { run(0); });
+        std::jthread second;
+        try {
+            second = std::jthread([&] { run(1); });
+            control.retain_work();
+        } catch (...) {
+            drain_requested.count_down();
+            start.count_down();
+            throw;
+        }
+        start.count_down();
+        try {
+            for (auto& destination : destinations)
+                queues.push_back(destination.get_future().get());
+            listener.emplace(control, HttpConnectionDispatcher(queues));
+            if (!listener->listen("127.0.0.1", 0, dispatch_error))
+                throw std::runtime_error(dispatch_error);
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_port = htons(listener->port());
+            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            constexpr char request[] =
+                "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+            for (auto& client : clients) {
+                client.fd = ::socket(AF_INET, SOCK_STREAM, 0);
+                timeval timeout{5, 0};
+                if (client.fd < 0 ||
+                    ::setsockopt(client.fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
+                    ::connect(client.fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
+                    ::send(client.fd, request, sizeof(request) - 1, 0) != static_cast<ssize_t>(sizeof(request) - 1))
+                    throw std::runtime_error("shared HTTP client setup failed");
+            }
+        } catch (const std::exception& failure) {
+            request_shutdown();
+            dispatch_error = failure.what();
+        }
+        control.run();
+    }
+    INFO(dispatch_error);
+    REQUIRE_UNARY(dispatch_error.empty());
+    REQUIRE_UNARY(listener && listener->port() == 0);
+    REQUIRE_NOTHROW(listener->rethrow_dispatch_failure());
+    REQUIRE_EQ(signal_result.load(), 0);
+    REQUIRE_EQ(shutdowns, 1);
+    REQUIRE_EQ(admitted_at_shutdown, 2);
+    REQUIRE_UNARY(shutdown.requested() && !shutdown.failed());
+    for (std::size_t index = 0; index < observations.size(); ++index) {
+        auto& observed = observations[index];
+        char buffer[1024];
+        ssize_t count;
+        while ((count = ::recv(clients[index].fd, buffer, sizeof(buffer), 0)) > 0)
+            observed.response.append(buffer, static_cast<std::size_t>(count));
+        REQUIRE_EQ(count, 0);
+        INFO(observed.error);
+        REQUIRE_UNARY(observed.error.empty());
+        REQUIRE_UNARY(observed.admissions == 1);
+        REQUIRE_UNARY(observed.closed && !observed.forced_close);
+        REQUIRE_UNARY(observed.response.starts_with("HTTP/1.1 200"));
+        const auto body_offset = observed.response.find("\r\n\r\n");
+        REQUIRE_UNARY(body_offset != std::string::npos);
+        const auto length_offset = observed.response.find("Content-Length:");
+        std::size_t declared_length = 0;
+        REQUIRE_UNARY(length_offset != std::string::npos);
+        REQUIRE_EQ(std::sscanf(observed.response.c_str() + length_offset,
+            "Content-Length: %zu", &declared_length), 1);
+        REQUIRE_EQ(declared_length, 0);
+        REQUIRE_EQ(observed.response.size() - body_offset - 4, declared_length);
+    }
+}
+#endif
+
+#ifndef _WIN32
+TEST_CASE("http_transport_adopts_and_drains_an_accepted_connection") {
+    struct Socket {
+        int fd;
+        ~Socket() { if (fd >= 0) ::close(fd); }
+    };
+    Socket listener{::socket(AF_INET, SOCK_STREAM, 0)};
+    REQUIRE_UNARY(listener.fd >= 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    REQUIRE_EQ(::bind(listener.fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)), 0);
+    REQUIRE_EQ(::listen(listener.fd, 1), 0);
+    socklen_t size = sizeof(address);
+    REQUIRE_EQ(::getsockname(listener.fd, reinterpret_cast<sockaddr*>(&address), &size), 0);
+    Socket client{::socket(AF_INET, SOCK_STREAM, 0)};
+    REQUIRE_UNARY(client.fd >= 0);
+    timeval timeout{5, 0};
+    REQUIRE_EQ(::setsockopt(client.fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)), 0);
+    REQUIRE_EQ(::connect(client.fd, reinterpret_cast<sockaddr*>(&address), size), 0);
+    Socket accepted{::accept(listener.fd, nullptr, nullptr)};
+    REQUIRE_UNARY(accepted.fd >= 0);
+
+    HostLoop loop;
+    HttpTransport* owner = nullptr;
+    std::string error;
+    unsigned received = 0;
+    bool replied = false, drained = false, aborted = false;
+    HttpTransport transport(loop, [&](auto id, auto request) {
+        if (request.method == "GET" && request.path == "/handoff" &&
+            request.remote_address == "127.0.0.1") ++received;
+        replied = owner->respond(id, {200, {}, "handed off"}, error);
+        owner->drain([&] { drained = true; });
+    }, [&](auto) { aborted = true; });
+    owner = &transport;
+    REQUIRE_UNARY(!transport.adopt_connection(accepted.fd, error));
+    REQUIRE_UNARY(transport.open_for_handoff(1024, error));
+    REQUIRE_UNARY(transport.adopt_connection(accepted.fd, error));
+    accepted.fd = -1;
+    constexpr char request[] =
+        "GET /handoff HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    REQUIRE_EQ(::send(client.fd, request, sizeof(request) - 1, 0),
+        static_cast<ssize_t>(sizeof(request) - 1));
+    transport.run();
+    REQUIRE_EQ(received, 1);
+    REQUIRE_UNARY(replied && drained && !aborted);
+    REQUIRE_UNARY(!transport.adopt_connection(-1, error));
+    std::string response;
+    char buffer[1024];
+    ssize_t count;
+    while ((count = ::recv(client.fd, buffer, sizeof(buffer), 0)) > 0)
+        response.append(buffer, static_cast<std::size_t>(count));
+    REQUIRE_EQ(count, 0);
+    REQUIRE_UNARY(response.starts_with("HTTP/1.1 200"));
+    REQUIRE_UNARY(response.ends_with("\r\n\r\nhanded off"));
+}
+TEST_CASE("checked_http_coordinator_drains_bounded_connection_handoff") {
+    struct Socket {
+        int fd;
+        ~Socket() { if (fd >= 0) ::close(fd); }
+    };
+    Socket listener{::socket(AF_INET, SOCK_STREAM, 0)};
+    REQUIRE_UNARY(listener.fd >= 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    REQUIRE_EQ(::bind(listener.fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)), 0);
+    REQUIRE_EQ(::listen(listener.fd, 1), 0);
+    socklen_t size = sizeof(address);
+    REQUIRE_EQ(::getsockname(listener.fd, reinterpret_cast<sockaddr*>(&address), &size), 0);
+    Socket client{::socket(AF_INET, SOCK_STREAM, 0)};
+    REQUIRE_UNARY(client.fd >= 0);
+    timeval timeout{5, 0};
+    REQUIRE_EQ(::setsockopt(client.fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)), 0);
+    REQUIRE_EQ(::connect(client.fd, reinterpret_cast<sockaddr*>(&address), size), 0);
+    Socket accepted{::accept(listener.fd, nullptr, nullptr)};
+    REQUIRE_UNARY(accepted.fd >= 0);
+
+    const auto program = test::component_http_program({}, 201, true, false, false, 0);
+    REQUIRE_UNARY(program);
+    std::string error;
+    auto runtime = ComponentJobRuntime::create(program, 256, 4096, error);
+    REQUIRE_UNARY(runtime);
+    ComponentRuntimeGenerationOwner generations;
+    ComponentRuntimeGenerationOwner::Retired retired;
+    REQUIRE_UNARY(generations.publish(runtime, retired, error));
+    HostLoop loop;
+    auto coordinator = ComponentHttpJobCoordinator::create(generations, loop, error);
+    REQUIRE_UNARY(coordinator && error.empty());
+    unsigned admitted = 0;
+    coordinator->set_request_admitted_hook([&] {
+        ++admitted;
+        if (!coordinator->begin_drain(error)) throw std::runtime_error(error);
+    });
+    REQUIRE_UNARY(coordinator->start_for_handoff(0, "127.0.0.1", 0, error));
+    REQUIRE_EQ(coordinator->port(), 0);
+    auto handoff = coordinator->connection_handoff(1, error);
+    REQUIRE_UNARY(handoff);
+    Socket excess{::dup(accepted.fd)};
+    REQUIRE_UNARY(excess.fd >= 0);
+    bool accepted_first = false, rejected_excess = false;
+    {
+        std::jthread producer([&] {
+            accepted_first = handoff->enqueue(accepted.fd);
+            if (accepted_first) accepted.fd = -1;
+            rejected_excess = !handoff->enqueue(excess.fd);
+            if (!rejected_excess) excess.fd = -1;
+        });
+    }
+    REQUIRE_UNARY(accepted_first && rejected_excess);
+    REQUIRE_UNARY(::fcntl(excess.fd, F_GETFD) >= 0);
+    REQUIRE_EQ(::close(excess.fd), 0);
+    excess.fd = -1;
+    constexpr char request[] =
+        "GET /handoff HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    REQUIRE_EQ(::send(client.fd, request, sizeof(request) - 1, 0),
+        static_cast<ssize_t>(sizeof(request) - 1));
+    REQUIRE_UNARY(coordinator->run(error));
+    REQUIRE_EQ(admitted, 1);
+    REQUIRE_EQ(coordinator->state(), ComponentHttpJobCoordinator::State::Closed);
+    REQUIRE_UNARY(!handoff->enqueue(client.fd));
+    std::string response;
+    char buffer[1024];
+    ssize_t count;
+    while ((count = ::recv(client.fd, buffer, sizeof(buffer), 0)) > 0)
+        response.append(buffer, static_cast<std::size_t>(count));
+    REQUIRE_EQ(count, 0);
+    REQUIRE_UNARY(response.starts_with("HTTP/1.1 201"));
+    REQUIRE_UNARY(response.ends_with("\r\n\r\n"));
+}
+TEST_CASE("component_product_http_worker_uses_the_checked_session_lifecycle") {
+    struct Socket {
+        int fd;
+        ~Socket() { if (fd >= 0) ::close(fd); }
+    };
+    Socket listener{::socket(AF_INET, SOCK_STREAM, 0)};
+    REQUIRE_UNARY(listener.fd >= 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    REQUIRE_EQ(::bind(listener.fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)), 0);
+    REQUIRE_EQ(::listen(listener.fd, 1), 0);
+    socklen_t size = sizeof(address);
+    REQUIRE_EQ(::getsockname(listener.fd, reinterpret_cast<sockaddr*>(&address), &size), 0);
+    Socket client{::socket(AF_INET, SOCK_STREAM, 0)};
+    REQUIRE_UNARY(client.fd >= 0);
+    timeval timeout{5, 0};
+    REQUIRE_EQ(::setsockopt(client.fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)), 0);
+    REQUIRE_EQ(::connect(client.fd, reinterpret_cast<sockaddr*>(&address), size), 0);
+    Socket accepted{::accept(listener.fd, nullptr, nullptr)};
+    REQUIRE_UNARY(accepted.fd >= 0);
+
+    const auto program = test::component_http_program({}, 201, true, false, false, 0);
+    REQUIRE_UNARY(program);
+    using Queue = std::shared_ptr<ComponentHttpJobCoordinator::ConnectionHandoff>;
+    std::promise<Queue> ready;
+    auto published = ready.get_future();
+    std::string error;
+    bool completed = false;
+    std::jthread worker([&, ready = std::move(ready)](std::stop_token stop) mutable {
+        try {
+            auto session = ComponentProductSession::create(program, 256, 4096, error);
+            if (!session) return;
+            std::optional<std::stop_callback<std::function<void()>>> shutdown;
+            const auto result = session->execute_http_worker("127.0.0.1", 0, 1, [&](Queue queue) {
+                shutdown.emplace(stop, [queue] { queue->request_drain(); });
+                ready.set_value(std::move(queue));
+            }, error);
+            std::string close_error;
+            const bool closed = session->close(close_error);
+            if (!closed && error.empty()) error = std::move(close_error);
+            completed = result.has_value() && closed;
+        } catch (const std::exception& failure) {
+            error = failure.what();
+        }
+    });
+    auto queue = published.get();
+    REQUIRE_UNARY(queue && queue->enqueue(accepted.fd));
+    accepted.fd = -1;
+    constexpr char request[] =
+        "GET /worker HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    REQUIRE_EQ(::send(client.fd, request, sizeof(request) - 1, 0),
+        static_cast<ssize_t>(sizeof(request) - 1));
+    std::string response;
+    char buffer[1024];
+    ssize_t count;
+    while ((count = ::recv(client.fd, buffer, sizeof(buffer), 0)) > 0)
+        response.append(buffer, static_cast<std::size_t>(count));
+    queue->request_drain();
+    worker.join();
+    INFO(error);
+    REQUIRE_UNARY(completed && error.empty());
+    REQUIRE_EQ(count, 0);
+    REQUIRE_UNARY(response.starts_with("HTTP/1.1 201"));
+    REQUIRE_UNARY(response.ends_with("\r\n\r\n"));
+}
+#endif
+
+#ifndef _WIN32
+TEST_CASE("component_product_supervisor_serves_checked_workers_on_one_port") {
+    const auto program = test::component_http_program({}, 201, true, false, false, 0);
+    REQUIRE_UNARY(program);
+    std::promise<unsigned> ready;
+    auto bound_port = ready.get_future();
+    std::atomic<unsigned> sessions{0};
+    unsigned responses = 0;
+    bool published = false;
+    int signal_result = -1;
+    std::jthread client([&] {
+        const unsigned port = bound_port.get();
+        if (!port) return;
+        for (int index = 0; index < 2; ++index) {
+            const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+            if (fd < 0) break;
+            timeval timeout{5, 0};
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_port = htons(port);
+            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            constexpr char request[] =
+                "GET /worker HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+            std::string response;
+            ssize_t count = -1;
+            if (::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0 &&
+                ::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 &&
+                ::send(fd, request, sizeof(request) - 1, 0) == static_cast<ssize_t>(sizeof(request) - 1)) {
+                char buffer[1024];
+                while ((count = ::recv(fd, buffer, sizeof(buffer), 0)) > 0)
+                    response.append(buffer, static_cast<std::size_t>(count));
+            }
+            ::close(fd);
+            if (count == 0 && response.starts_with("HTTP/1.1 201") &&
+                response.ends_with("\r\n\r\n")) ++responses;
+        }
+        signal_result = std::raise(SIGTERM);
+    });
+    std::string error;
+    const bool served = run_http_workers("127.0.0.1", 0, 2, 2,
+        [&](std::string& detail) {
+            auto session = ComponentProductSession::create(program, 256, 4096, detail);
+            if (session) ++sessions;
+            return session;
+        }, [&](unsigned port) {
+            ready.set_value(port);
+            published = true;
+        }, error);
+    if (!published) ready.set_value(0);
+    client.join();
+    INFO(error);
+    REQUIRE_UNARY(served && error.empty());
+    REQUIRE_EQ(sessions.load(), 2);
+    REQUIRE_EQ(responses, 2);
+    REQUIRE_EQ(signal_result, 0);
+}
+#endif
+
+#ifndef _WIN32
+TEST_CASE("process_shutdown_fans_out_to_two_execution_owner_loops") {
+    std::array<std::promise<void>, 2> listeners;
+    std::array<bool, 2> stopped{};
+    const auto run = [&](std::size_t index, std::stop_token stop) {
+        try {
+            HostLoop loop;
+            loop.retain_work();
+            std::stop_callback release(stop, [&] {
+                loop.post([&] { loop.release_work(); });
+            });
+            listeners[index].set_value();
+            loop.run();
+            stopped[index] = true;
+        } catch (...) {
+            try { listeners[index].set_exception(std::current_exception()); }
+            catch (const std::future_error&) {}
+        }
+    };
+    HostLoop control;
+    std::jthread first([&](std::stop_token stop) { run(0, stop); });
+    std::jthread second([&](std::stop_token stop) { run(1, stop); });
+    for (auto& listener : listeners) listener.get_future().get();
+
+    unsigned requests = 0;
+    {
+        ProcessShutdown shutdown(control, [&] {
+            if (++requests != 1) return;
+            first.request_stop();
+            second.request_stop();
+            control.release_work();
+        });
+        REQUIRE_EQ(std::raise(SIGTERM), 0);
+        control.retain_work();
+        control.run();
+        REQUIRE_UNARY(shutdown.requested());
+        REQUIRE_UNARY(!shutdown.failed());
+    }
+    first.join();
+    second.join();
+    REQUIRE_EQ(requests, 1);
+    REQUIRE_UNARY(stopped[0] && stopped[1]);
+}
+#endif
 
 TEST_CASE("storage_module_graph_selects_initializers_with_real_unit_authority") {
     storage_module_graph_selects_initializers_with_real_unit_authority();
