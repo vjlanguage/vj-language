@@ -157,6 +157,44 @@ image styles.
    remove the retired client unit. Node.js can be removed from the server if
    other applications on the host have no dependency on it.
 
+## Public-read throughput with multiple API processes
+
+For a read-heavy deployment with many client addresses, run three API
+processes on distinct loopback ports. Give each process the same application
+root, SQLite database and configured Ed25519 signing key pair, with a
+separate runtime scratch directory. Run migrations and scheduled publication
+once against the shared database. Use the following configuration in
+Nginx's `http` context and point the HTTPS virtual host at this upstream.
+
+```nginx
+upstream vjblog_api {
+    hash $remote_addr consistent;
+    server 127.0.0.1:3101;
+    server 127.0.0.1:3102;
+    server 127.0.0.1:3103;
+    keepalive 32;
+}
+```
+
+Set `proxy_pass http://vjblog_api;`, `proxy_http_version 1.1;`, and
+`proxy_set_header Connection "";` in the API location. Preserve the public
+Host, scheme and client IP forwarding shown above. Behind a trusted ingress,
+configure Nginx to derive its client address from that ingress only.
+
+In eight native macOS ARM64 public-read comparisons at concurrency 16,
+the unchanged C++ runner with three processes reached 26,457 requests/s
+through Nginx. The single-process Rust interpreter and Cranelift reached
+22,865 and 24,175 requests/s through the same entry. This is a service
+throughput result for 16 client identities. A separate resource capture
+with three C++ processes measured about 685 MiB summed RSS and
+0.159 ms CPU per validated response.
+
+Client affinity preserves the application's per-client counters while the
+upstream set is healthy and stable. Process restarts, failover, or membership
+changes can reset a client's local counter. Deployments requiring quota
+continuity across those events need a shared quota owner. A workload
+dominated by one client IP is assigned to one upstream.
+
 ## Schedule publication and OSS cleanup
 
 The checked worker publishes due posts and reclaims retired OSS objects.
