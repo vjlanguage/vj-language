@@ -307,7 +307,8 @@ public:
         SqliteStorageConfig storage={},std::FILE* output=stdout,
         std::string_view entry_path={},
         VjCppStartupTraceEventFn trace=nullptr, void* trace_context=nullptr,
-        bool aot=false, std::shared_ptr<const ComponentNativeImage> native_image={}) {
+        bool aot=false, std::shared_ptr<const ComponentNativeImage> native_image={},
+        std::shared_ptr<SharedHttpRateLimits> shared_rate_limits={}) {
         error.clear();
         if(!program || !program->source()->product_entry_admitted() || !entries || !words || !output ||
             !sqlite_storage_policy(storage.profile) || storage.busy_timeout_milliseconds<0){
@@ -420,7 +421,7 @@ public:
         {
             StartupPhase phase(trace,trace_context,"cpp.component-runtime.host");
             runtime->host_=ComponentHostExecutor::bind(runtime->program_,heap,runtime->references_,runtime->roots_,error,
-                runtime->tasks_,std::move(capabilities),storage,output,entry_path);
+                runtime->tasks_,std::move(capabilities),storage,output,entry_path,std::move(shared_rate_limits));
         }
         if(!runtime->host_)return {};
         try {

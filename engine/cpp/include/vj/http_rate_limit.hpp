@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <new>
 #include <exception>
@@ -148,5 +149,10 @@ private:
     Deadlines deadlines_;
     bool preparing_ = false;
     std::optional<std::uint64_t> last_now_;
+};
+// Supervised workers serialize preparation and commit across execution owners.
+struct SharedHttpRateLimits {
+    std::mutex mutex;
+    HttpRateLimitStore store;
 };
 } // namespace vj::engine::cpp

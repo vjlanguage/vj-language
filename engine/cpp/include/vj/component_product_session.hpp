@@ -249,8 +249,9 @@ public:
     static std::unique_ptr<ComponentProductSession> create(std::shared_ptr<const CheckedComponentProgram> program,
         std::uint32_t entries,std::uint32_t words,std::string& error,SqliteStorageConfig storage={},std::FILE* output=stdout,std::string_view entry_path={},
         VjCppStartupTraceEventFn trace=nullptr,void* trace_context=nullptr,bool aot=false,
-        std::shared_ptr<const ComponentNativeImage> native_image={}){
-        auto runtime=ComponentJobRuntime::create(program,entries,words,error,storage,output,entry_path,trace,trace_context,aot,std::move(native_image));
+        std::shared_ptr<const ComponentNativeImage> native_image={},
+        std::shared_ptr<SharedHttpRateLimits> shared_rate_limits={}){
+        auto runtime=ComponentJobRuntime::create(program,entries,words,error,storage,output,entry_path,trace,trace_context,aot,std::move(native_image),std::move(shared_rate_limits));
         if(!runtime)return {};
         auto session=std::unique_ptr<ComponentProductSession>(new ComponentProductSession(std::move(program),std::move(runtime)));
         ComponentRuntimeGenerationOwner::Retired retired;
@@ -273,11 +274,13 @@ public:
         }
         return drive(program_->source()->entry_function(), error, false,
             [&](ComponentHttpJobCoordinator& coordinator, unsigned function, std::string& detail) {
-                if (!coordinator.start_for_handoff(function, host, port, detail)) return false;
-                auto queue = coordinator.connection_handoff(queue_capacity, detail);
-                if (!queue) return false;
-                ready(std::move(queue));
-                return true;
+                return coordinator.start_for_handoff(function, host, port, detail,
+                    [&coordinator, queue_capacity, ready](std::string& startup_error) {
+                        auto queue = coordinator.connection_handoff(queue_capacity, startup_error);
+                        if (!queue) return false;
+                        ready(std::move(queue));
+                        return true;
+                    });
             });
     }
 #endif

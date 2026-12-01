@@ -82,6 +82,7 @@ class ComponentHostExecutor final : public ComponentInlineHost {
     std::unique_ptr<ComponentProcessEnvironment> environment_;
     std::unique_ptr<ComponentTimerService> timers_;
     HttpRateLimitStore rate_limits_;
+    std::shared_ptr<SharedHttpRateLimits> shared_rate_limits_;
     std::uint32_t rate_limit_result_word_=0;
     std::optional<std::string> process_current_directory_;
     std::optional<std::pair<std::string,std::string>> directories_;
@@ -823,7 +824,8 @@ public:
         std::shared_ptr<ComponentHeap> heap, std::shared_ptr<const ComponentReferenceOwner> references,
         std::shared_ptr<ConstructionRoots> roots, std::string& error,
         std::shared_ptr<ComponentTaskStore> tasks = {},
-        std::unique_ptr<ComponentDatabaseCapabilities> capabilities = {},SqliteStorageConfig storage = {}, std::FILE* output = stdout, std::string_view entry_path = {}) {
+        std::unique_ptr<ComponentDatabaseCapabilities> capabilities = {},SqliteStorageConfig storage = {}, std::FILE* output = stdout, std::string_view entry_path = {},
+        std::shared_ptr<SharedHttpRateLimits> shared_rate_limits = {}) {
         error.clear();
         if (!sqlite_storage_policy(storage.profile) || storage.busy_timeout_milliseconds<0 || !output || !program || !heap || !references || !roots || heap->shapes().get() != program->shapes().get() ||
             references->value_arena != heap->arena_id() || !references->context || !references->validate || !references->task_arena) {
@@ -837,6 +839,7 @@ public:
             if (failure) { error = failure.message(); return {}; }
             owner->process_current_directory_ = cwd.string();
         }
+        owner->shared_rate_limits_ = std::move(shared_rate_limits);
         owner->tasks_ = std::move(tasks);
         owner->output_ = output;
         const auto& source = *owner->program_->source();
@@ -1882,7 +1885,13 @@ public:
             if(!error.empty() || window_words.size()!=1)return false;
             const auto maximum_words=frame.read(expected_body->call_arguments[op.first_call_argument+3].value,error);
             if(!error.empty() || maximum_words.size()!=1)return false;
-            auto prepared=rate_limits_.prepare_consume(*scope,*remote,
+            std::unique_lock<std::mutex> lock;
+            auto* store = &rate_limits_;
+            if (shared_rate_limits_) {
+                lock = std::unique_lock(shared_rate_limits_->mutex);
+                store = &shared_rate_limits_->store;
+            }
+            auto prepared=store->prepare_consume(*scope,*remote,
                 std::bit_cast<std::int64_t>(window_words[0]),
                 std::bit_cast<std::int64_t>(maximum_words[0]),error);
             if(!prepared)return false;

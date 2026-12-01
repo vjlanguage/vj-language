@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace vj::engine::cpp {
 
@@ -105,6 +106,7 @@ private:
 #ifndef _WIN32
     std::optional<std::pair<std::string, unsigned>> handoff_endpoint_;
     std::shared_ptr<ConnectionHandoff> connection_handoff_;
+    std::function<bool(std::string&)> handoff_ready_;
 #endif
     std::unique_ptr<ComponentServiceTask> service_task_;
     std::shared_ptr<Wake> wake_;
@@ -718,6 +720,14 @@ private:
         reap_completed_requests();
         refresh_collection_roots();
         if(!pump_.collect_if_due(error))return false;
+#ifndef _WIN32
+        // Startup may await host work before reaching the HTTP effect.
+        // Publish ingress only after the scheduler has admitted that effect.
+        if (state_ == State::Open && handoff_ready_) {
+            auto ready = std::exchange(handoff_ready_, {});
+            if (!ready(error)) return false;
+        }
+#endif
         if(state_==State::Failed){error.assign(failure_.data(),failure_size_);return false;}
         if(state_==State::Draining && requests_.empty() && output_drained_ && service_task_ && service_task_->pending()){
             if(!service_task_->fulfill(error))return false;
@@ -853,13 +863,16 @@ public:
         return state_==State::Open || state_==State::Closed || state_==State::New;
     }
 #ifndef _WIN32
-    bool start_for_handoff(std::uint32_t entry, std::string host, unsigned port, std::string& error) {
+    bool start_for_handoff(std::uint32_t entry, std::string host, unsigned port, std::string& error,
+        std::function<bool(std::string&)> ready = {}) {
         if (!owner(error) || state_ != State::New) {
             if (error.empty()) error = "HTTP handoff requires a new coordinator";
             return false;
         }
         handoff_endpoint_.emplace(std::move(host), port);
+        handoff_ready_ = std::move(ready);
         if (start(entry, error)) return true;
+        handoff_ready_ = {};
         handoff_endpoint_.reset();
         return false;
     }

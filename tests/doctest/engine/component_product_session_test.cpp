@@ -16653,9 +16653,87 @@ TEST_CASE("component_product_http_worker_uses_the_checked_session_lifecycle") {
 #endif
 
 #ifndef _WIN32
-TEST_CASE("component_product_supervisor_serves_checked_workers_on_one_port") {
-    const auto program = test::component_http_program({}, 201, true, false, false, 0);
+static std::shared_ptr<const CheckedComponentProgram> compile_http_worker_fixture(
+    const std::string& source, const std::string& path) {
+    struct StdlibEnvironment {
+        std::optional<std::string> previous;
+        StdlibEnvironment() {
+            if (const char* old = std::getenv("VJ_STDLIB_PATH")) previous = old;
+            const auto directory = vj::test::module_source_path("engine/stdlib/std/http.vj").parent_path();
+            REQUIRE_EQ(::setenv("VJ_STDLIB_PATH", directory.c_str(), 1), 0);
+        }
+        ~StdlibEnvironment() {
+            if (previous) (void)::setenv("VJ_STDLIB_PATH", previous->c_str(), 1);
+            else (void)::unsetenv("VJ_STDLIB_PATH");
+        }
+    } stdlib;
+
+    std::string error;
+    auto compiler = vj::semantic::CheckedSourceOwner::check(source, path, error);
+    INFO(error);
+    REQUIRE_UNARY(compiler);
+    const auto* entry = symbol_table_lookup(compiler->graph().nodes()[0].analyzer->symbol_table, "main");
+    REQUIRE_UNARY(entry);
+    auto lowered = CheckedSourceProgram::lower_admitted_graph(compiler->graph(), *entry, error);
+    REQUIRE_UNARY(lowered);
+    lowered->attach_source_generation(compiler);
+    auto checked = std::move(*lowered).publish(error);
+    REQUIRE_UNARY(checked);
+    auto program = CheckedComponentProgram::freeze(checked, 4096, error);
     REQUIRE_UNARY(program);
+    return program;
+}
+
+TEST_CASE("component_product_sessions_share_one_http_rate_limit") {
+    const auto path = vj::test::module_source_path("tests/fixtures/cppHttpRateLimitSource.vj").string();
+    const std::string source =
+        "import { rateLimitConsume } from \"std.http\"; "
+        "func main() -> int { "
+        "let decision = rateLimitConsume(\"shared\", \"127.0.0.1\", 60000, 1); "
+        "if decision.allowed { return 201; } return 429; }";
+    const auto program = compile_http_worker_fixture(source, path);
+    const auto rate_limits = std::make_shared<SharedHttpRateLimits>();
+
+    std::array<std::uint64_t, 2> statuses{};
+    std::array<std::string, 2> errors;
+    const auto run = [&](std::size_t index) {
+        auto& detail = errors[index];
+        auto session = ComponentProductSession::create(program, 256, 4096, detail,
+            {}, stdout, path, nullptr, nullptr, false, {}, rate_limits);
+        if (!session) return;
+        auto result = session->execute(detail);
+        if (!result) return;
+        auto scalar = result->scalar(detail);
+        if (scalar && session->close(detail)) statuses[index] = scalar->bits;
+    };
+    std::jthread first(run, 0);
+    std::jthread second(run, 1);
+    first.join();
+    second.join();
+    INFO(errors[0]);
+    INFO(errors[1]);
+    std::sort(statuses.begin(), statuses.end());
+    REQUIRE_EQ(statuses[0], 201);
+    REQUIRE_EQ(statuses[1], 429);
+}
+#endif
+
+#ifndef _WIN32
+TEST_CASE("component_product_supervisor_serves_checked_workers_on_one_port") {
+    const auto path = vj::test::module_source_path("tests/fixtures/cppFilesystemAsyncHttp.vj").string();
+    const std::string source = R"vj(
+        import { sleep } from "std.clock"
+        import { ServerConfig, Request, Response, serve } from "std.http"
+        async func respond(request: Request) -> Response {
+            return Response { status: 201, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
+        }
+        async func main() -> int {
+            await sleep(20)
+            await serve(ServerConfig { host: "127.0.0.1", port: 0, maxRequestBodyBytes: 1024 }, respond)
+            return 0
+        }
+    )vj";
+    const auto program = compile_http_worker_fixture(source, path);
     std::promise<unsigned> ready;
     auto bound_port = ready.get_future();
     std::atomic<unsigned> sessions{0};
@@ -16692,8 +16770,9 @@ TEST_CASE("component_product_supervisor_serves_checked_workers_on_one_port") {
     });
     std::string error;
     const bool served = run_http_workers("127.0.0.1", 0, 2, 2,
-        [&](std::string& detail) {
-            auto session = ComponentProductSession::create(program, 256, 4096, detail);
+        [&](std::shared_ptr<SharedHttpRateLimits> rate_limits, std::string& detail) {
+            auto session = ComponentProductSession::create(program, 256, 4096, detail,
+                {}, stdout, {}, nullptr, nullptr, false, {}, std::move(rate_limits));
             if (session) ++sessions;
             return session;
         }, [&](unsigned port) {

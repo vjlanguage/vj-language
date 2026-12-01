@@ -12,7 +12,7 @@ namespace vj::engine::cpp {
 // owns process signals, listener visibility, and execution thread lifetime.
 inline bool run_http_workers(const std::string& host, unsigned port,
     std::size_t worker_count, std::size_t queue_capacity,
-    const std::function<std::unique_ptr<ComponentProductSession>(std::string&)>& create_session,
+    const std::function<std::unique_ptr<ComponentProductSession>(std::shared_ptr<SharedHttpRateLimits>, std::string&)>& create_session,
     const std::function<void(unsigned)>& listening, std::string& error) {
     error.clear();
     if (!worker_count || worker_count > 4 || !queue_capacity || !create_session) {
@@ -34,15 +34,16 @@ inline bool run_http_workers(const std::string& host, unsigned port,
     std::optional<ProcessShutdown> shutdown;
     try {
         shutdown.emplace(control, stop_workers);
+        auto rate_limits = std::make_shared<SharedHttpRateLimits>();
         std::vector<std::future<Queue>> ready;
         ready.reserve(worker_count);
         for (std::size_t index = 0; index < worker_count; ++index) {
             std::promise<Queue> publication;
             ready.push_back(publication.get_future());
-            workers.emplace_back([&, index, publication = std::move(publication)](std::stop_token stop) mutable {
+            workers.emplace_back([&, index, rate_limits, publication = std::move(publication)](std::stop_token stop) mutable {
                 auto& detail = worker_errors[index];
                 try {
-                    auto session = create_session(detail);
+                    auto session = create_session(rate_limits, detail);
                     if (session) {
                         std::optional<std::stop_callback<std::function<void()>>> drain;
                         const auto result = session->execute_http_worker(host, port, queue_capacity, [&](Queue queue) {
