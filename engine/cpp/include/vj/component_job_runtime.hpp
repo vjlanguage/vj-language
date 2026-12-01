@@ -183,6 +183,7 @@ class ComponentJobRuntime final {
     std::unique_ptr<ComponentJobScheduler> scheduler_;
     std::size_t candidate_memory_peak_bytes_=0;
     std::shared_ptr<ComponentCandidateMemory> candidate_memory_owner_;
+    std::shared_ptr<ComponentCandidateMemory> worker_promotion_memory_;
     struct CandidateWork final {
         using Clock=std::chrono::steady_clock;
         struct DurationTimer final {
@@ -317,6 +318,10 @@ public:
         }
         auto runtime=std::shared_ptr<ComponentJobRuntime>(new ComponentJobRuntime);
         runtime->program_=std::move(program);
+        // Workers share checked code, while each publishes and retires its own
+        // optimized generations. Account those generations to their owner.
+        if (shared_rate_limits)
+            runtime->worker_promotion_memory_ = CheckedComponentProgram::make_promotion_memory_owner();
         runtime->candidate_retry_.observe_source_body_epoch(
             runtime->program_->candidate_source_body_epoch(),ComponentCandidateRetry::Clock::now());
         runtime->frame_word_limit_=words;
@@ -488,7 +493,9 @@ public:
         }
         bool counted=false;
         try{
-            auto candidate_memory=program_->candidate_generation_memory_owner();
+            auto candidate_memory = worker_promotion_memory_
+                ? ComponentCandidateMemory::create_child_owner(worker_promotion_memory_)
+                : program_->candidate_generation_memory_owner();
             candidate_memory_owner_=candidate_memory;
             auto work=component_candidate_make_shared<CandidateWork>(candidate_memory);
             work->candidate_memory=std::move(candidate_memory);

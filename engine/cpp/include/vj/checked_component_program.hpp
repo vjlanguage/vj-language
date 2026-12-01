@@ -848,7 +848,6 @@ private:
     std::shared_ptr<ComponentCandidateMemory> candidate_memory_;
     mutable std::mutex promotion_memory_mutex_;
     mutable std::shared_ptr<ComponentCandidateMemory> promotion_memory_;
-    mutable ComponentCandidateMemory::ExternalReservation promotion_memory_owner_reservation_;
     std::shared_ptr<const CheckedSourceProgram> source_;
     // Package ownership is the semantic authority for a function body.  The
     // component index remains an execution detail while callers migrate to
@@ -3676,15 +3675,21 @@ public:
     }
     [[nodiscard]] const auto& source() const noexcept { return source_; }
     [[nodiscard]] const auto& candidate_memory_owner() const noexcept { return candidate_memory_; }
-    [[nodiscard]] std::shared_ptr<ComponentCandidateMemory> promotion_memory_owner() const {
-        std::lock_guard guard(promotion_memory_mutex_);
-        if (promotion_memory_) return promotion_memory_;
+    [[nodiscard]] static std::shared_ptr<ComponentCandidateMemory> make_promotion_memory_owner() {
         constexpr std::size_t promotion_limit = 64U * 1024U * 1024U;
         constexpr std::size_t owner_bytes = sizeof(ComponentCandidateMemory);
         auto memory = std::make_shared<ComponentCandidateMemory>(promotion_limit - owner_bytes);
-        auto reservation = memory->reserve_external(owner_bytes);
-        promotion_memory_owner_reservation_ = std::move(reservation);
-        promotion_memory_ = std::move(memory);
+        struct AccountedOwner {
+            std::shared_ptr<ComponentCandidateMemory> memory;
+            ComponentCandidateMemory::ExternalReservation reservation;
+        };
+        auto owner = std::make_shared<AccountedOwner>(
+            AccountedOwner{memory, memory->reserve_external(owner_bytes)});
+        return {std::move(owner), memory.get()};
+    }
+    [[nodiscard]] std::shared_ptr<ComponentCandidateMemory> promotion_memory_owner() const {
+        std::lock_guard guard(promotion_memory_mutex_);
+        if (!promotion_memory_) promotion_memory_ = make_promotion_memory_owner();
         return promotion_memory_;
     }
     [[nodiscard]] std::shared_ptr<ComponentCandidateMemory> candidate_generation_memory_owner() const {
