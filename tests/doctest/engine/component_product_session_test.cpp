@@ -16352,7 +16352,7 @@ TEST_CASE("component_http_shared_listener_dispatches_to_two_execution_owners") {
                 if (admitted.fetch_add(1) + 1 == observations.size()) request_shutdown();
                 drain_requested.wait();
             });
-            if (!coordinator->start_for_handoff(0, "127.0.0.1", 0, observed.error)) return;
+            if (!coordinator->start_for_handoff(0, observed.error)) return;
             auto handoff = coordinator->connection_handoff(1, observed.error);
             if (!handoff) return;
             destinations[index].set_value(std::move(handoff));
@@ -16548,7 +16548,7 @@ TEST_CASE("checked_http_coordinator_drains_bounded_connection_handoff") {
         ++admitted;
         if (!coordinator->begin_drain(error)) throw std::runtime_error(error);
     });
-    REQUIRE_UNARY(coordinator->start_for_handoff(0, "127.0.0.1", 0, error));
+    REQUIRE_UNARY(coordinator->start_for_handoff(0, error));
     REQUIRE_EQ(coordinator->port(), 0);
     auto handoff = coordinator->connection_handoff(1, error);
     REQUIRE_UNARY(handoff);
@@ -16618,7 +16618,8 @@ TEST_CASE("component_product_http_worker_uses_the_checked_session_lifecycle") {
             auto session = ComponentProductSession::create(program, 256, 4096, error);
             if (!session) return;
             std::optional<std::stop_callback<std::function<void()>>> shutdown;
-            const auto result = session->execute_http_worker("127.0.0.1", 0, 1, [&](Queue queue) {
+            const auto result = session->execute_http_worker(1, [&](ComponentProductSession::HttpWorkerReady worker_ready) {
+                auto queue = std::move(worker_ready.queue);
                 shutdown.emplace(stop, [queue] { queue->request_drain(); });
                 ready.set_value(std::move(queue));
             }, error);
@@ -16769,7 +16770,7 @@ TEST_CASE("component_product_supervisor_serves_checked_workers_on_one_port") {
         signal_result = std::raise(SIGTERM);
     });
     std::string error;
-    const bool served = run_http_workers("127.0.0.1", 0, 2, 2,
+    const bool served = run_http_workers(2, 2,
         [&](std::shared_ptr<SharedHttpRateLimits> rate_limits, std::string& detail) {
             auto session = ComponentProductSession::create(program, 256, 4096, detail,
                 {}, stdout, {}, nullptr, nullptr, false, {}, std::move(rate_limits));

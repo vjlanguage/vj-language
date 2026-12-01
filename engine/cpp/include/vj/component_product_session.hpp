@@ -264,9 +264,13 @@ public:
         return drive(program_->source()->entry_function(),error,standalone);
     }
 #ifndef _WIN32
-    using HttpReady = std::function<void(std::shared_ptr<ComponentHttpJobCoordinator::ConnectionHandoff>)>;
-    std::optional<ComponentProductResult> execute_http_worker(const std::string& host,
-        unsigned port, std::size_t queue_capacity, const HttpReady& ready, std::string& error) {
+    struct HttpWorkerReady {
+        std::pair<std::string, unsigned> endpoint;
+        std::shared_ptr<ComponentHttpJobCoordinator::ConnectionHandoff> queue;
+    };
+    using HttpReady = std::function<void(HttpWorkerReady)>;
+    std::optional<ComponentProductResult> execute_http_worker(
+        std::size_t queue_capacity, const HttpReady& ready, std::string& error) {
         if (!owner(error)) return {};
         if (phase_ != Phase::New || !queue_capacity || !ready) {
             error = "HTTP worker requires a new product session, bounded queue and readiness callback";
@@ -274,11 +278,11 @@ public:
         }
         return drive(program_->source()->entry_function(), error, false,
             [&](ComponentHttpJobCoordinator& coordinator, unsigned function, std::string& detail) {
-                return coordinator.start_for_handoff(function, host, port, detail,
+                return coordinator.start_for_handoff(function, detail,
                     [&coordinator, queue_capacity, ready](std::string& startup_error) {
                         auto queue = coordinator.connection_handoff(queue_capacity, startup_error);
                         if (!queue) return false;
-                        ready(std::move(queue));
+                        ready({*coordinator.handoff_endpoint(), std::move(queue)});
                         return true;
                     });
             });

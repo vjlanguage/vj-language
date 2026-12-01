@@ -10,8 +10,7 @@ namespace vj::engine::cpp {
 
 // The caller supplies isolated product session creation. The supervisor
 // owns process signals, listener visibility, and execution thread lifetime.
-inline bool run_http_workers(const std::string& host, unsigned port,
-    std::size_t worker_count, std::size_t queue_capacity,
+inline bool run_http_workers(std::size_t worker_count, std::size_t queue_capacity,
     const std::function<std::unique_ptr<ComponentProductSession>(std::shared_ptr<SharedHttpRateLimits>, std::string&)>& create_session,
     const std::function<void(unsigned)>& listening, std::string& error) {
     error.clear();
@@ -21,6 +20,7 @@ inline bool run_http_workers(const std::string& host, unsigned port,
     }
 
     using Queue = std::shared_ptr<ComponentHttpJobCoordinator::ConnectionHandoff>;
+    using Ready = ComponentProductSession::HttpWorkerReady;
     HostLoop control;
     std::optional<HttpSharedListener> listener;
     std::atomic<bool> worker_exited{false};
@@ -35,10 +35,10 @@ inline bool run_http_workers(const std::string& host, unsigned port,
     try {
         shutdown.emplace(control, stop_workers);
         auto rate_limits = std::make_shared<SharedHttpRateLimits>();
-        std::vector<std::future<Queue>> ready;
+        std::vector<std::future<Ready>> ready;
         ready.reserve(worker_count);
         for (std::size_t index = 0; index < worker_count; ++index) {
-            std::promise<Queue> publication;
+            std::promise<Ready> publication;
             ready.push_back(publication.get_future());
             workers.emplace_back([&, index, rate_limits, publication = std::move(publication)](std::stop_token stop) mutable {
                 auto& detail = worker_errors[index];
@@ -46,10 +46,16 @@ inline bool run_http_workers(const std::string& host, unsigned port,
                     auto session = create_session(rate_limits, detail);
                     if (session) {
                         std::optional<std::stop_callback<std::function<void()>>> drain;
-                        const auto result = session->execute_http_worker(host, port, queue_capacity, [&](Queue queue) {
-                            drain.emplace(stop, [queue] { queue->request_drain(); });
-                            publication.set_value(std::move(queue));
+                        const auto result = session->execute_http_worker(queue_capacity, [&](Ready worker) {
+                            drain.emplace(stop, [queue = worker.queue] { queue->request_drain(); });
+                            publication.set_value(std::move(worker));
                         }, detail);
+                        if (result && detail.empty()) {
+                            const auto status = result->scalar(detail);
+                            if (status && status->kind != ComponentProductResult::Scalar::Kind::Void &&
+                                (status->kind != ComponentProductResult::Scalar::Kind::Integer || status->bits != 0))
+                                detail = "HTTP execution worker completed with a nonzero or invalid process status";
+                        }
                         std::string close_error;
                         if (!session->close(close_error) && detail.empty()) detail = std::move(close_error);
                         if (!result && detail.empty()) detail = "HTTP execution worker returned no result";
@@ -68,12 +74,19 @@ inline bool run_http_workers(const std::string& host, unsigned port,
 
         std::vector<Queue> queues;
         queues.reserve(worker_count);
-        for (auto& worker : ready) queues.push_back(worker.get());
+        const auto first = ready.front().get();
+        queues.push_back(first.queue);
+        for (std::size_t index = 1; index < ready.size(); ++index) {
+            auto worker = ready[index].get();
+            if (worker.endpoint != first.endpoint)
+                throw std::runtime_error("HTTP workers disagree on the checked listener endpoint");
+            queues.push_back(std::move(worker.queue));
+        }
         if (worker_exited.load(std::memory_order_acquire)) {
             error = "HTTP execution worker exited during listener startup";
         } else if (!shutdown->requested()) {
             listener.emplace(control, HttpConnectionDispatcher(std::move(queues)));
-            if (listener->listen(host, port, error)) {
+            if (listener->listen(first.endpoint.first, first.endpoint.second, error)) {
                 control.watch(&worker_exited, [&] {
                     listener->rethrow_dispatch_failure();
                     if (worker_exited.load(std::memory_order_acquire)) stop_workers();

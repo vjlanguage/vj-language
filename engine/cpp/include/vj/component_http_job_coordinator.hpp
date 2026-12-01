@@ -104,6 +104,7 @@ private:
     std::unique_ptr<ComponentHttpValues> values_;
     std::unique_ptr<HttpTransport> transport_;
 #ifndef _WIN32
+    bool handoff_mode_ = false;
     std::optional<std::pair<std::string, unsigned>> handoff_endpoint_;
     std::shared_ptr<ConnectionHandoff> connection_handoff_;
     std::function<bool(std::string&)> handoff_ready_;
@@ -348,13 +349,9 @@ private:
         vj::runtime::startup_trace_process_event("cpp.http.listen.begin", 0.0);
         bool opened;
 #ifndef _WIN32
-        if (handoff_endpoint_) {
-            if (handoff_endpoint_->first != listen->host || handoff_endpoint_->second != listen->port) {
-                error = "HTTP handoff endpoint differs from the checked listener configuration";
-                service_task_.reset();
-                return false;
-            }
+        if (handoff_mode_) {
             opened = transport->open_for_handoff(listen->body_limit, error);
+            if (opened) handoff_endpoint_.emplace(std::move(listen->host), listen->port);
         } else
 #endif
         {
@@ -863,18 +860,22 @@ public:
         return state_==State::Open || state_==State::Closed || state_==State::New;
     }
 #ifndef _WIN32
-    bool start_for_handoff(std::uint32_t entry, std::string host, unsigned port, std::string& error,
+    bool start_for_handoff(std::uint32_t entry, std::string& error,
         std::function<bool(std::string&)> ready = {}) {
         if (!owner(error) || state_ != State::New) {
             if (error.empty()) error = "HTTP handoff requires a new coordinator";
             return false;
         }
-        handoff_endpoint_.emplace(std::move(host), port);
+        handoff_mode_ = true;
         handoff_ready_ = std::move(ready);
         if (start(entry, error)) return true;
         handoff_ready_ = {};
         handoff_endpoint_.reset();
+        handoff_mode_ = false;
         return false;
+    }
+    const std::optional<std::pair<std::string, unsigned>>& handoff_endpoint() const noexcept {
+        return handoff_endpoint_;
     }
     std::shared_ptr<ConnectionHandoff> connection_handoff(std::size_t capacity, std::string& error) {
         if (!owner(error)) return {};

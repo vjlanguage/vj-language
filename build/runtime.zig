@@ -229,7 +229,6 @@ fn addCheckedExecutionSources(
             "engine/cpp/src/value_store.cpp",
             "engine/cpp/src/sqlite_connection.cpp",
             "engine/cpp/src/component_json.cpp",
-            "engine/cpp/src/cpp_product_runner.cpp",
             "engine/cpp/src/cpp_product_artifact_reader.cpp",
             "engine/cpp/src/markdown_host.cpp",
             "third_party/vendor/simdutf/simdutf.cpp",
@@ -237,7 +236,7 @@ fn addCheckedExecutionSources(
         .flags = cpp_engine_flags,
     });
     artifact.root_module.addCSourceFiles(.{
-        .files = &.{ "engine/cpp/src/http_transport.cpp", "engine/cpp/src/host_loop.cpp" },
+        .files = &.{ "engine/cpp/src/http_transport.cpp", "engine/cpp/src/host_loop.cpp", "engine/cpp/src/cpp_product_runner.cpp" },
         .flags = cpp_http_flags,
     });
     artifact.root_module.addCMacro("VJ_CPP_HAS_TASK_SCHEDULER", "1");

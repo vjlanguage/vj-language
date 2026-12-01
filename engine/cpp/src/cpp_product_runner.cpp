@@ -2,7 +2,9 @@
 #include "vj/component_aggregate_executor.hpp"
 #include "vj/component_product_session.hpp" // aggregate admission owns active variant boundaries
 #include "cpp_product_diagnostics.hpp"
+#include "vj/http_worker_supervisor.hpp"
 
+#include <cstdlib>
 #include <exception>
 #include <new>
 
@@ -218,6 +220,26 @@ std::optional<int> vj_cpp_product_run_process(
     if(kind!=IR_TYPE_VOID && kind!=IR_TYPE_I64){
         set_error(buffer,size,"process entry must complete with void or int");return {};
     }
+#ifndef _WIN32
+    if (const char* workers = standalone ? std::getenv("VJ_HTTP_EXECUTION_WORKERS") : nullptr;
+        workers && *workers) {
+        if (workers[0] < '1' || workers[0] > '4' || workers[1] != '\0' || !path || !*path) {
+            set_error(buffer, size, "VJ_HTTP_EXECUTION_WORKERS requires a count from 1 to 4 and an admitted source path");
+            return {};
+        }
+        std::string error;
+        constexpr std::size_t connection_queue_capacity = 256;
+        const bool served = vj::engine::cpp::run_http_workers(
+            static_cast<std::size_t>(workers[0] - '0'), connection_queue_capacity,
+            [&](std::shared_ptr<vj::engine::cpp::SharedHttpRateLimits> rate_limits, std::string& detail) {
+                return ComponentProductSession::create(program, kProductComponentEntryCapacity,
+                    16 * 1024 * 1024, detail, {storage, kProductSqliteBusyTimeoutMs}, stdout,
+                    path, nullptr, nullptr, aot_package, native_image, std::move(rate_limits));
+            }, {}, error);
+        set_error(buffer, size, error);
+        return served ? std::optional<int>(0) : std::nullopt;
+    }
+#endif
     auto result=vj_cpp_product_run_component(std::move(program),path,buffer,size,trace,context,
         standalone,storage,aot_package,std::move(native_image));
     if(!result)return {};
