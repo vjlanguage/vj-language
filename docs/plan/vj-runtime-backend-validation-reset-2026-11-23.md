@@ -1,9 +1,9 @@
 # Runtime Backend Validation Reset
 
 Date: 2026-11-23
-Current status (R352): the sole ledger remains **28/29 (96.55%)**, with V3-05 **0/1**. R346–R348 isolated the cached-CFG startup phases; R349 selected the versioned envelope; R350 passed four isolated format-11 codec modules; R351 generated a fresh format-11 artifact and a separate ARM64 VJBlog consumer accepted it, validated 65,536 responses, preserved the database and shut down cleanly. The R351 diagnostic decode/validation trace was 31.670 ms, but it is a single `execution-diagnostics` correctness run and not performance evidence. R352 completed the unchanged formal ARM64 source-lane parity acquisition under the R293 contract, but both Rust lanes failed the frozen CPU/response bound; Cranelift also failed startup, and its p95 interval crossed parity. The fresh, unseeded source lane does not read the format-11 artifact, so R352 does not establish that envelope's causal performance effect. V3-05 remains open and no point was awarded. R342 lacked proven isolation; R343 and R345 stopped before an eligible run; R344 completed service correctness but missed the cache because it used the enable switch as a path. Their evidence remains preserved without scores. Proven R252 slot-epoch, R270 batch materialization, R288 immutable capture promotion, and R292 sweep-budget improvements remain retained.
+Current status (R432): the sole ledger is **29/29 (100%)**. V3-05 passed the frozen native ARM64 VJBlog comparison in ten isolated triplets using the R289 C++ control, R429 Rust interpreter, and R431 Rust Cranelift. See the [acquisition summary](evidence/runtime-backend-validation/vjblog-rust-cpp-final-triplets-arm64-20261201-r432/acquisition/summary.json) and [receipt audit](evidence/runtime-backend-validation/vjblog-rust-cpp-final-triplets-arm64-20261201-r432/audit.json).
 
-The latest full Rust/C++ ARM64 parity result is R352. Interpreter ratios (median, paired-bootstrap 95% CI) were throughput **1.3873×** [1.3729, 1.3974], startup **0.7911×** [0.7709, 0.7998], p95 **0.7772×** [0.7596, 0.8194], CPU/response **1.4093×** [1.3905, 1.4174], and peak RSS **0.4060×** [0.4035, 0.4072]. Cranelift ratios were throughput **1.1577×** [1.1469, 1.1658], startup **1.0525×** [1.0317, 1.0813], p95 **0.9896×** [0.9431, 1.0362], CPU/response **1.5302×** [1.4866, 1.5415], and peak RSS **0.6276×** [0.6150, 0.6298]. Both Rust lanes exceed the CPU/response limit; Cranelift also exceeds startup and has inconclusive p95 parity. The contrast—higher throughput and lower RSS alongside materially higher CPU per validated response in both Rust lanes—shows that throughput alone cannot establish resource parity; the shared Rust service/runtime work is the next profiling scope, not a proven single-function root cause. R292's 16.50% causal CPU reduction remains retained but does not override R352. See the [R352 result](evidence/runtime-backend-validation/vjblog-rust-native-sweep-formal-arm64-20261130-r352/result.md) and [R293 formal result](evidence/runtime-backend-validation/vjblog-rust-native-sweep-budget-formal-arm64-20261130-r293/result.md).
+R352 was the historical full Rust/C++ ARM64 comparison before R432. Interpreter ratios (median, paired-bootstrap 95% CI) were throughput **1.3873×** [1.3729, 1.3974], startup **0.7911×** [0.7709, 0.7998], p95 **0.7772×** [0.7596, 0.8194], CPU/response **1.4093×** [1.3905, 1.4174], and peak RSS **0.4060×** [0.4035, 0.4072]. Cranelift ratios were throughput **1.1577×** [1.1469, 1.1658], startup **1.0525×** [1.0317, 1.0813], p95 **0.9896×** [0.9431, 1.0362], CPU/response **1.5302×** [1.4866, 1.5415], and peak RSS **0.6276×** [0.6150, 0.6298]. Both Rust lanes exceed the CPU/response limit; Cranelift also exceeds startup and has inconclusive p95 parity. The contrast—higher throughput and lower RSS alongside materially higher CPU per validated response in both Rust lanes—shows that throughput alone cannot establish resource parity; the shared Rust service/runtime work is the next profiling scope, not a proven single-function root cause. R292's 16.50% causal CPU reduction remains retained but does not override R352. See the [R352 result](evidence/runtime-backend-validation/vjblog-rust-native-sweep-formal-arm64-20261130-r352/result.md) and [R293 formal result](evidence/runtime-backend-validation/vjblog-rust-native-sweep-budget-formal-arm64-20261130-r293/result.md).
 
 ### V3-05 Cranelift startup focus
 
@@ -430,6 +430,712 @@ the next Cranelift CPU control. The interpreter CPU gate and the
 combined V3-05 acceptance remain open. The sole ledger stays 28/29.
 See the [R377 C++ screen](evidence/runtime-backend-validation/vjblog-native-borrowed-struct-layout-arm64-20261130-r377/cpp-screen/acquisition/summary.json).
 
+R379 places dynamic strings produced by typed result encoding directly
+in the native value store. Source literals and concatenation retain
+their existing interning paths. The isolated same-CFG HTTP callback
+differential and all ten ARM64 VJBlog pairs passed correctness. Against
+R377, p95 was 0.9355 (95% CI [0.8224, 0.9518]); CPU per response was
+0.9805 [0.9281, 1.0249]. Retain the candidate on the experimental line
+for its p95 result. The CPU interval crosses parity and the other
+confidence bounds do not establish nonregression. See the
+[R379 screen](evidence/runtime-backend-validation/vjblog-native-dynamic-string-encoding-arm64-20261201-r379/causal-screen/acquisition-native-baseline/summary.json).
+
+R379 also completed ten isolated ARM64 pairs against the frozen R289
+C++ binary. Throughput, startup, p95 and peak RSS meet their original
+bounds. CPU per response is 1.4132 (95% CI [1.3159, 1.5076]).
+Use R379 as the next Cranelift CPU control, retaining the measured
+p95 gain relative to R377. The separate C++ screens do not quantify
+a causal CPU improvement. V3-05 remains open at 28/29 overall.
+See the [R379 C++ screen](evidence/runtime-backend-validation/vjblog-native-dynamic-string-encoding-arm64-20261201-r379/cpp-screen/acquisition/summary.json).
+
+R380 returns the compiled function address from the compilation owner
+lookup, removing a second map lookup on direct calls. The isolated
+direct-call differential and ten ARM64 VJBlog pairs passed correctness.
+CPU per response was 0.9977 relative to R379 (95% CI [0.9667, 1.0540]).
+This does not establish a CPU improvement. R379 remains the Cranelift
+control. See the [R380 screen](evidence/runtime-backend-validation/vjblog-native-direct-call-resolution-arm64-20261201-r380/causal-screen/acquisition-native-baseline/summary.json).
+
+R381 gives checked CFG string literals shared ownership so the
+specialized interpreter can reuse their bytes when executing literal
+instructions. Ten isolated ARM64 VJBlog pairs against the R379
+source-matched interpreter passed correctness. CPU per response was
+0.9921 (95% CI [0.9810, 1.0114]); peak RSS was 0.9976 [0.9968, 0.9990].
+Retain the candidate and evidence for the RSS result. The CPU interval
+crosses parity and V3-05 remains open. See the
+[R381 screen](evidence/runtime-backend-validation/vjblog-interpreter-shared-cfg-literals-arm64-20261201-r381/causal-screen/acquisition-interpreter/summary.json).
+
+The exact R381 specialized interpreter completed ten isolated ARM64
+pairs against the R289 C++ binary. Throughput was 1.4479, startup 0.8134,
+p95 0.7618, and peak RSS 0.4000; all four confidence bounds meet the
+original gates. CPU per response is 1.3482 (95% CI [1.2828, 1.3946]).
+Use R381 as the interpreter control for the next CPU experiment. The
+Cranelift control remains R379. The five metrics still require combined
+acceptance, and the sole ledger stays 28/29.
+See the [R381 C++ screen](evidence/runtime-backend-validation/vjblog-interpreter-shared-cfg-literals-arm64-20261201-r381/cpp-screen/acquisition/summary.json).
+
+R382 moves the interpreter return operand out of its finished frame.
+The isolated record execution test and all ten ARM64 VJBlog pairs
+passed correctness. CPU per response was 1.0201 relative to R381
+(95% CI [0.9200, 1.0649]). Keep R381 as the interpreter control.
+See the [R382 screen](evidence/runtime-backend-validation/vjblog-interpreter-return-value-transfer-arm64-20261201-r382/causal-screen/acquisition-interpreter/summary.json).
+
+R383 skips sorting and intermediate field tuples when checked record
+descriptors already follow declaration order. Reversed descriptors
+still produce declaration-order values. Record execution and all ten
+ARM64 VJBlog pairs passed. CPU per response was 0.9865 versus R381
+(95% CI [0.9620, 1.0415]); retain R381 as the interpreter control.
+See the [R383 screen](evidence/runtime-backend-validation/vjblog-interpreter-ordered-record-construction-arm64-20261201-r383/causal-screen/acquisition-interpreter/summary.json).
+
+R384 resolves interpreted function declarations through a compact
+ordered index per module. The isolated dispatch test and ten ARM64
+VJBlog pairs passed. Relative to R381, throughput was 1.0085
+(95% CI [1.0061, 1.0155]), p95 was 0.9891 [0.9792, 0.9948], and CPU
+per response was 0.9950 [0.9836, 1.0074]. Retain the candidate for
+the throughput and p95 gains. CPU parity remains open. See the
+[R384 screen](evidence/runtime-backend-validation/vjblog-interpreter-module-function-index-arm64-20261201-r384/causal-screen/acquisition-interpreter/summary.json).
+
+The exact R384 interpreter passed throughput, startup, p95 and RSS in
+ten ARM64 pairs against the frozen R289 C++ component. CPU per response
+was 1.3749 (95% CI [1.3653, 1.3844]). R384 is the interpreter control
+for the next causal CPU experiment. The separate R381 and R384 C++
+screens compare each producer with C++; only the direct R384/R381
+screen isolates the function lookup change. V3-05 remains open.
+See the [R384 C++ screen](evidence/runtime-backend-validation/vjblog-interpreter-module-function-index-arm64-20261201-r384/cpp-screen/acquisition/summary.json).
+
+R385 moves terminal outcomes directly into tasks with no waiters.
+The native waiter replay and all seven bounded settlement invariants
+passed. Ten interpreter pairs against R384 measured CPU per response
+at 0.9943 (95% CI [0.9753, 1.0100]); R384 remains the interpreter
+control. See the [R385 screen](evidence/runtime-backend-validation/vjblog-task-settlement-outcome-transfer-arm64-20261201-r385/causal-screen/acquisition-interpreter/summary.json).
+
+R386 applies the same settlement change to the R379 Cranelift control.
+Ten ARM64 pairs passed replay and cleanup. CPU per response was 0.9966
+(95% CI [0.9853, 1.0114]); peak RSS was 0.9799 [0.9692, 0.9883].
+Retain R386 for the measured RSS gain. The CPU interval crosses parity
+and the sole ledger remains 28/29. See the
+[R386 screen](evidence/runtime-backend-validation/vjblog-native-task-settlement-transfer-arm64-20261201-r386/causal-screen/acquisition-native-baseline/summary.json).
+
+R386's ten-pair comparison against the frozen C++ producer met the
+throughput, p95 and peak RSS bounds. Startup was 0.9809 with a 95% upper
+bound of 1.0013; CPU per response was 1.5000 [1.4810, 1.5097]. R386
+remains available as the RSS candidate, and R379 remains the
+startup-qualified Cranelift control. See the
+[R386 C++ screen](evidence/runtime-backend-validation/vjblog-native-task-settlement-transfer-arm64-20261201-r386/cpp-screen/acquisition/summary.json).
+
+### Measured request CPU split
+
+The archived R379, R384 and R386 process reports separate server user and
+system CPU through the same Darwin observer. Subtract the load-start
+snapshot (index 1) from load-end (index 2), convert ticks using the recorded
+timebase, and divide by validated response count. User plus system CPU
+reconstructs the published per-response total within 0.001 us in every run.
+
+| Producer | Paired median extra user CPU (us/response) | Paired median extra system CPU (us/response) |
+| --- | ---: | ---: |
+| R379 Cranelift | 8.029 | 31.311 |
+| R384 interpreter | 1.603 | 31.778 |
+| R386 Cranelift | 11.308 | 33.298 |
+
+The system CPU excess recurs in both Rust engines. Substituting the
+paired C++ user CPU while holding Rust system CPU fixed leaves median
+total ratios of 1.337 for R379 and 1.356 for R384. These arithmetic
+substitutions identify where to measure, without assigning the cost to
+individual syscalls. Compare per-response socket, readiness/wakeup and
+SQLite syscall counts on isolated ARM64 producers before changing
+the shared host path. The acceptance metrics and sole ledger are unchanged.
+
+R387 disables the separate SQLx worker ping on idle checkout while
+retaining worker failure handling on the real operation. The isolated
+cancellation and connection-reuse tests and all ten ARM64 interpreter
+VJBlog pairs passed. Relative to R384, CPU per response was 0.9264
+(95% CI [0.9162, 0.9606]); paired median savings were 1.97 us user
+and 4.67 us system CPU per response. Peak RSS also improved.
+Throughput, startup and p95 intervals cross parity with the parent.
+Retain R387 and requalify against C++ before using it as a control.
+See the [R387 screen](evidence/runtime-backend-validation/vjblog-sqlite-pool-checkout-ping-arm64-20261201-r387/causal-screen/acquisition-interpreter/summary.json).
+
+The exact R387 interpreter met the throughput, startup, p95 and peak RSS
+bounds across ten ARM64 pairs against R289 C++. CPU per response remains
+above parity at 1.3127 (95% CI [1.2972, 1.3344]). R387 is the next
+interpreter control. The R388 Cranelift screen applies the same SQLite
+pool change to the R379 source parent. V3-05 remains open at 28/29 overall.
+See the [R387 C++ screen](evidence/runtime-backend-validation/vjblog-sqlite-pool-checkout-ping-arm64-20261201-r387/cpp-screen/acquisition/summary.json).
+
+R388 applies the R387 pool checkout change to R379. Ten isolated ARM64
+pairs measured CPU per response at 0.9436 (95% CI [0.9345, 0.9551]).
+The exact R388 binary then met throughput, startup, p95 and peak RSS
+bounds against R289 C++; CPU per response was 1.4264 [1.4012, 1.4355].
+R388 is the Cranelift control and R387 is the interpreter control for
+the remaining CPU work. The separate C++ screens do not isolate the
+checkout change. V3-05 remains open and the sole ledger stays 28/29.
+See the [R388 causal screen](evidence/runtime-backend-validation/vjblog-cranelift-sqlite-checkout-ping-arm64-20261201-r388/causal-screen/acquisition-native-baseline/summary.json)
+and [C++ screen](evidence/runtime-backend-validation/vjblog-cranelift-sqlite-checkout-ping-arm64-20261201-r388/cpp-screen/acquisition/summary.json).
+
+The completed R378 request samples contain 19, 28 and 33
+`semaphore_signal_trap` observations under SQLx `return_to_pool`.
+The SQLite query worker path contains 58, 46 and 74 `fcntl`
+observations and 88, 93 and 98 `stat` observations. Sample counts
+identify the owners without measuring their per-response CPU cost.
+
+SQLx 0.9 pool drop spawns a return task and pings SQLite before making
+the connection idle. SQLite's ping sends a worker command and awaits
+an acknowledgement. SQLx uses that ordering to observe pending
+rollback and detect a broken worker, including when a transaction or
+in-flight operation is dropped. A completed, reusable VJ query is a
+separate ownership case: the query worker has acknowledged the
+operation and VJ has cleared its request handlers. An optimization at
+return must carry that proof through the lease and leave rollback,
+cancellation, fatal worker failure and pool shutdown ordered. The
+public `after_release` hook runs before the built-in ping, so it does
+not remove a worker round trip. The existing ping remains the
+boundary for all other return paths.
+
+R389 awaits SQLx pool return inside the existing query task. The
+cancellation and connection reuse test and ten ARM64 VJBlog pairs
+passed. CPU per response was 1.0043 relative to R387 (95% CI
+[0.9997, 1.0168]); startup was 0.9749 [0.9524, 0.9898] and peak
+RSS was 0.9750 [0.9709, 0.9968]. Retain R389 for its startup and
+RSS measurements. SQLx still runs the worker acknowledgement, so
+this comparison isolates return scheduling and leaves the ping cost
+unmeasured. See the [R389 screen](evidence/runtime-backend-validation/vjblog-sqlite-inline-pool-return-arm64-20261201-r389/causal-screen/acquisition-interpreter/summary.json).
+
+The exact R389 interpreter met the throughput, startup, p95 and RSS
+bounds in ten isolated ARM64 pairs against R289 C++. CPU per response
+was 1.3551 (95% CI [1.3285, 1.3812]). R389 is the interpreter control
+for isolating the worker acknowledgement cost with inline return held
+fixed. R388 remains the Cranelift control. V3-05 remains open.
+See the [R389 C++ screen](evidence/runtime-backend-validation/vjblog-sqlite-inline-pool-return-arm64-20261201-r389/cpp-screen/acquisition/summary.json).
+
+R390 reuses one acknowledged SQLite worker result for pool return
+after a successful reusable query in autocommit mode. Subsequent
+worker commands invalidate the acknowledgement. The cancellation,
+connection reuse and rollback modules passed. Ten verified ARM64
+pairs against R389 measured CPU per response at 0.9436 (95% CI
+[0.9196, 0.9490]) and p95 at 0.9906 [0.9744, 0.9948]. The measured
+manifest binds both modified vendored SQLite files. Retain R390 for
+CPU and p95, pending C++ requalification and the Cranelift screen.
+V3-05 remains open. See the
+[R390 screen](evidence/runtime-backend-validation/vjblog-sqlite-acknowledged-pool-return-arm64-20261201-r390/causal-screen/acquisition-interpreter-verified/summary.json).
+
+The exact R390 interpreter met throughput, startup, p95 and peak RSS
+bounds across ten ARM64 pairs against the frozen R289 C++ component.
+CPU per response was 1.2961 (95% CI [1.2868, 1.3041]). R390 is the
+interpreter control. R391 applies inline return and acknowledgement
+reuse together to the R388 Cranelift source. The sole ledger stays 28/29.
+See the [R390 C++ screen](evidence/runtime-backend-validation/vjblog-sqlite-acknowledged-pool-return-arm64-20261201-r390/cpp-screen/acquisition/summary.json).
+
+R391 combines inline pool return and worker acknowledgement reuse in
+Cranelift. Ten ARM64 pairs against R388 passed replay and cleanup;
+CPU per response was 0.9716 (95% CI [0.9580, 0.9972]), p95 was 0.9885
+[0.9785, 0.9993], and peak RSS was 0.9937 [0.9881, 0.9980]. The exact
+candidate met the four non-CPU bounds against frozen R289 C++; CPU
+per response was 1.3757 [1.3456, 1.3807]. Use R391 and R390 as the
+Cranelift and interpreter controls. V3-05 remains open at 28/29 overall.
+See the [R391 causal screen](evidence/runtime-backend-validation/vjblog-cranelift-sqlite-acknowledged-return-arm64-20261201-r391/causal-screen/acquisition-native-baseline/summary.json)
+and [C++ screen](evidence/runtime-backend-validation/vjblog-cranelift-sqlite-acknowledged-return-arm64-20261201-r391/cpp-screen/acquisition/summary.json).
+
+The R390 and R391 process snapshots still assign a paired median
+27.05 and 25.59 us/response of extra system CPU versus C++. Paired
+median extra user CPU is -0.27 and 8.20 us/response, respectively.
+R392 notifies the single host-event receiver only on an empty-to-nonempty
+transition, after releasing the queue mutex. Capacity, close/drain and
+all ten ARM64 VJBlog pairs passed. CPU per response versus R390 was
+0.9905 (95% CI [0.9789, 0.9976]); other confidence bounds do not
+establish parent nonregression. Retain R392 for the measured CPU gain
+and requalify the exact candidate. See the
+[R392 screen](evidence/runtime-backend-validation/vjblog-host-event-wake-arm64-20261201-r392/causal-screen/acquisition-interpreter/summary.json).
+
+The exact R392 interpreter met the four non-CPU bounds across ten
+ARM64 pairs against R289 C++. CPU per response was 1.2689 (95% CI
+[1.1336, 1.3081]). Use R392 as the interpreter control. R393 tests
+the same wake change on the R391 Cranelift source. V3-05 remains open.
+See the [R392 C++ screen](evidence/runtime-backend-validation/vjblog-host-event-wake-arm64-20261201-r392/cpp-screen/acquisition/summary.json).
+
+R393 applies the queue wake change to Cranelift. Ten ARM64 pairs
+against R391 passed replay and cleanup. Peak RSS was 0.9867 (95% CI
+[0.9749, 0.9918]); CPU per response was 0.9971 [0.9881, 1.0052].
+The exact binary passed the four non-CPU bounds against R289 C++;
+CPU per response was 1.3857 [1.3501, 1.3860]. Retain R393 for the
+measured RSS gain and use it as the Cranelift control with R392 as
+the interpreter control. V3-05 remains open.
+See the [R393 causal screen](evidence/runtime-backend-validation/vjblog-cranelift-host-event-wake-arm64-20261201-r393/causal-screen/acquisition-native-baseline/summary.json)
+and [C++ screen](evidence/runtime-backend-validation/vjblog-cranelift-host-event-wake-arm64-20261201-r393/cpp-screen/acquisition/summary.json).
+
+R394 polls SQLite pool acquisition before the cancellation timer.
+The isolated cancelled-acquisition test and ten interpreter VJBlog
+pairs passed. Against R392, p95 was 0.9853 (95% CI [0.9722, 0.9981])
+and CPU per response was 0.9962 [0.9851, 1.0080]. Retain R394 for
+the p95 improvement pending C++ requalification. See the
+[R394 screen](evidence/runtime-backend-validation/vjblog-sqlite-acquire-ready-first-arm64-20261201-r394/causal-screen/acquisition-interpreter/summary.json).
+
+The exact R394 interpreter met throughput, startup, p95 and peak RSS
+bounds over ten ARM64 pairs against R289 C++. CPU per response was
+1.2566 (95% CI [1.2481, 1.3006]). R394 is the next interpreter control,
+and R393 is the Cranelift control. The remaining CPU gaps leave V3-05
+open at 28/29 overall. See the
+[R394 C++ screen](evidence/runtime-backend-validation/vjblog-sqlite-acquire-ready-first-arm64-20261201-r394/cpp-screen/acquisition/summary.json).
+
+Reconstructing the twenty R394/R393 C++ pairs from the load-boundary
+observer snapshots gives paired median extra system CPU of 25.92 and
+26.99 us/response, respectively. The user CPU differences are -1.50
+and +7.49 us/response. Median reductions from the Rust totals needed
+for C++ parity are 21.00% and 27.84%. The remaining difference
+requires request-phase syscall attribution beyond user-space stack
+sampling. A native ARM64 System Trace tool probe successfully exported
+the `syscall` table with process, thread, call, on-core CPU time and
+wait time fields. Use PID and measured-phase markers to count syscalls
+and sum on-core time per validated response. Keep trace runs separate
+from the performance gate and validate response replay before using
+their attribution.
+
+R396 isolates SQLite acquisition-first polling on Cranelift against
+R393 in ten ARM64 pairs. CPU per response was 0.9868 (95% CI
+[0.9738, 1.0030]); the interval crosses parity. The candidate and
+evidence remain available for follow-up. R393 remains the Cranelift
+control for CPU attribution. See the
+[R396 screen](evidence/runtime-backend-validation/vjblog-cranelift-sqlite-acquire-ready-arm64-20261201-r396/causal-screen/acquisition-native-baseline/summary.json).
+
+The [R395 syscall trace](evidence/runtime-backend-validation/vjblog-request-system-trace-arm64-20261201-r395/result.md)
+locates Cranelift's 14,020 request-window reactor wakes across SQLite
+worker completion (4,938), service command delivery (4,319), HTTP
+callback replies (3,704), and timer registration (1,059). The first
+three owners account for 92.4% of wakes. The trace counts scheduling
+events; process CPU per validated response remains the causal metric.
+
+The Rust host service runtime owns both the HTTP listener and the
+database command receiver. HTTP dispatch queues a callback to the
+execution owner and awaits its one-shot reply. An asynchronous query
+then crosses from the execution owner to the service command receiver
+and from the service task to the SQLite worker. Keep connection
+ownership and interruptible execution when evaluating this path. The
+next Cranelift CPU experiment should isolate one mandatory request
+handoff and measure whether removing its wake reduces process CPU,
+using the exact R393 control and the existing four performance guardrails.
+
+R395's raw syscall timing cannot provide an additive CPU budget.
+Within the matched PID and request windows, reported on-core time
+exceeds the corresponding syscall duration for 4,455 of 26,113
+interpreter `kevent` rows and 5,650 of 28,494 Cranelift rows. Keep
+the wake counts for attribution and measure CPU on untraced pairs.
+
+The SQLite handoff spans two ownership boundaries. The service thread
+admits pool work and schedules it; the SQLx connection worker executes
+the queued query and sends an acknowledgement. The admitted operation
+and connection remain owned until that acknowledgement, including
+when the waiting future is dropped. A handoff change must preserve
+that retirement rule as well as service-task capacity and shutdown
+drain. The existing dropped-query-future regression is the direct
+lifecycle check for this boundary.
+
+R397 receives ready host service commands in FIFO batches of up to
+16, bounded by available task slots. The isolated ARM64 candidate and
+R393 control completed all ten VJBlog replay and cleanup pairs.
+Candidate/control startup was 0.9926 (95% CI [0.9800, 0.9970]), CPU
+per response was 0.9908 [0.9697, 1.0095], and peak RSS was 1.0178
+[1.0033, 1.0203]. Retain the candidate and its startup evidence.
+R393 remains the Cranelift CPU control. The CPU interval crosses
+parity and RSS exceeds the parent guardrail. V3-05 remains open.
+See the [R397 paired results](evidence/runtime-backend-validation/vjblog-cranelift-service-command-batch-arm64-20261201-r397/causal-screen/acquisition-native-baseline/summary.json).
+
+R395 wake-side syscall durations put the next causal screen at the
+handoff level. For 4,096 Cranelift responses, the elapsed duration
+summed over SQLite completion wakes was 0.832 us/response; service
+command wakes contributed 0.806 and HTTP reply wakes 0.661.
+The same sums for the interpreter were 0.900, 0.690 and 0.654.
+These values cover the sending syscall only. They exclude the
+receiver's scheduling and polling, and therefore do not bound the
+full handoff cost. The Cranelift process CPU gap has paired median components of 26.99 us/response system CPU
+and 7.49 us/response user CPU. A candidate that only cheapens the wake syscall targets a small
+part of that gap.
+
+The retained R393 source already combines SQLite result and idle
+acknowledgement at the worker. Service completion then returns the
+pool connection and publishes the result. Consolidating the delivery
+path requires retaining admission until publication and retiring
+unusable connections before they can be checked out again. The
+relevant causal comparison is the full round trip with ownership
+retained, using untraced process CPU as the deciding metric.
+
+R398 gives pooled service queries one task owner through worker
+acknowledgement and result publication. The independent dropped-query,
+database close and graceful HTTP shutdown regressions passed. Ten
+ARM64 pairs against R393 passed response replay and cleanup. CPU per
+response was 0.9880 (95% CI [0.9789, 1.0007]); peak RSS was 1.0060
+[1.0017, 1.0131]. Retain the candidate and evidence. R393 remains the
+Cranelift CPU control and V3-05 stays open at 28/29 overall.
+See the [R398 paired results](evidence/runtime-backend-validation/vjblog-cranelift-sqlite-query-owner-arm64-20261201-r398/causal-screen/acquisition-native-baseline/summary.json).
+
+R395 response replay confirms identical route counts for all three
+producers: 1,366 health, 1,365 metadata and 1,365 posts. The health
+handler evaluates four live directory predicates per response, or
+5,464 calls in the workload. The PID-filtered trace contains 5,204
+interpreter and 4,940 Cranelift `stat64` rows attributed specifically
+to the Rust directory host function. Only eight more occur outside
+each request window. C++ has 3,393 non-SQLite `stat64` rows in its
+request window, a count with no equivalent per-host-call attribution.
+These counts establish stack ownership for observed events. They do
+not establish an equivalent cross-producer event census or a difference
+in the number of directory predicates executed. Use entry counters
+at the owning host functions to establish work counts before using
+syscall ratios to prioritize another SQLite or filesystem change.
+
+R399 acquired the R289 C++ component's built-in HTTP and database
+owner counters on a serial native ARM64 public-read run. Independent
+replay validated all 96 workload responses, and exit was graceful.
+The process reported 100 transport completions and 128 asynchronous
+query completions. These are process-wide diagnostic counts, including
+activity outside replay, so the query count is not normalized to the
+96 responses. Preserve the C++ count as a direct owner observation.
+Use equivalent query completion counters and explicit measurement
+boundaries before comparing it with either Rust producer.
+See the [R399 report](evidence/runtime-backend-validation/vjblog-cpp-request-work-arm64-20261201-r399/report.json) and [response replay](evidence/runtime-backend-validation/vjblog-cpp-request-work-arm64-20261201-r399/replay.json).
+
+R400 adds query completion counters to an isolated R393 Cranelift
+producer and replays the same 96 serial responses as R399. All
+responses validated and shutdown was graceful. Rust logged 66
+ordinary query and 69 query-or-null successes, with no failed outcomes.
+Its final 128 completions are evenly split between the two classes
+and repeat the four-completion pattern 32 times. R399 logs 128
+profiled C++ query completions. The Rust prefix contains seven more
+completions; readiness attempts differ (92 Rust, 25 C++), and the
+logs have no explicit load boundary marker. The observed periodic
+sequence supports equal measured route work as a hypothesis. Profile
+or instrument matched load boundaries to distinguish startup and
+readiness before treating the totals as equivalent. No CPU gate was
+acquired. See the [R400 report](evidence/runtime-backend-validation/vjblog-rust-request-work-arm64-20261201-r400/report.json) and [response replay](evidence/runtime-backend-validation/vjblog-rust-request-work-arm64-20261201-r400/replay.json).
+
+R401 separates diagnostic output around a serial load window. C++
+limits database profiling to the first 128 rows per operation class,
+so the 96-response diagnostic reaches the cap. With 72 responses per
+producer, C++ and Cranelift each record 96 query completions within the
+load window, below the cap, and zero after it. Both runs pass independent
+response replay and graceful shutdown. Excess logical query count does
+not explain the CPU gap for this serial fixture. Use the same query
+count to compare physical SQLite work and completion delivery cost.
+See the [R401 phase counts](evidence/runtime-backend-validation/vjblog-query-completion-boundaries-arm64-20261201-r401/query-counts-uncapped.json).
+
+R402 records 96 SQLite stage samples for 72 independently replayed
+Cranelift responses with graceful shutdown. Against the archived R401
+C++ diagnostic, median elapsed worker time is 22.29 vs 13.00 us and
+p95 is 98.83 vs 37.00 us. Summed worker time is 44.52 vs 21.08
+us/response. Cranelift worker-return to SQLx acknowledgement is 4.54
+us median; C++ worker-finish to owner acceptance is 3.00 us median.
+These are separate instrumented runs and the latter intervals have
+different endpoints. Focus the next attribution inside the query
+worker by separating connection policy, statement lookup and binding,
+SQLite stepping, row conversion and reset. The elapsed times do not
+establish a share of process CPU. See the [R402 stage summary](evidence/runtime-backend-validation/vjblog-sqlite-worker-stages-arm64-20261201-r402/stage-summary.json).
+
+R403 records 96 internal SQLite query stage samples across 72
+validated Cranelift responses. Inside the instrumented worker, the
+summed elapsed time per response is 44.83 us for SQLite stepping,
+2.57 us for row conversion, 2.23 us for the cache/reset residual,
+0.81 us for connection policy entry and reset, and 0.28 us for
+statement preparation and binding. Stepping accounts for 88.4% of
+the recorded phase sums. The next comparison needs statement work
+and pager behavior inside SQLite. The ordinary collector rejected
+the C++ SQLite cost-profile setting, so no matched C++ inner-stage
+comparison or CPU gate was acquired.
+See the [R403 stage summary](evidence/runtime-backend-validation/vjblog-sqlite-inner-stages-arm64-20261201-r403/stage-summary.json).
+
+R404 and R405 record identical SQLite statement work for the serial
+72-response fixture, including startup and readiness. Each producer
+runs 103 statements with 23,658 VM steps, 2,251 full-scan steps, 50
+sorts and zero reprepares. Cranelift's measured window contains 96
+statements and 14,424 VM steps.
+Both producers pass independent response replay and graceful exit;
+the C++ profile pairs all eight connection-open and completion records.
+The excess VM instruction or reprepare hypothesis is ruled out for
+this fixture. Compare pager statistics and SQLite build/runtime
+configuration to explain higher elapsed stepping cost with equal work.
+See the [C++ diagnostic](evidence/runtime-backend-validation/vjblog-cpp-sqlite-statement-work-arm64-20261201-r404/cpp/report.json) and [statement counts](evidence/runtime-backend-validation/vjblog-rust-sqlite-statement-work-arm64-20261201-r405/statement-summary.json).
+
+R406 aligns bundled Rust SQLite's default memory accounting with
+the checked C++ build by compiling with `SQLITE_DEFAULT_MEMSTATUS=0`.
+The retained pair uses the R393 Rust source on both sides. In ten
+ARM64 pairs, CPU per response is 0.8291 (95% CI [0.8151, 0.8328]),
+throughput is 1.0311 [1.0292, 1.0357], and p95 is 0.9828
+[0.9720, 0.9913]. Peak RSS is 1.0049 [1.0016, 1.0226] and startup
+nonregression against the parent is inconclusive. Retain R406 for
+the confirmed CPU gain and apply the original C++ gates to the
+exact candidate. See the [R406 causal screen](evidence/runtime-backend-validation/vjblog-cranelift-sqlite-memstatus-arm64-20261201-r406/causal-screen/acquisition-native-baseline/summary.json).
+
+The exact R406 binary completes ten ARM64 pairs against R289 C++.
+Throughput, startup, p95 and peak RSS meet the original confidence
+bounds. CPU per response is 1.1531 (95% CI [1.1469, 1.1575]).
+Use R406 as the next Cranelift CPU control and test the same SQLite
+build default independently against R394 interpreter. V3-05 remains
+open at 28/29 overall. See the [R406 C++ screen](evidence/runtime-backend-validation/vjblog-cranelift-sqlite-memstatus-arm64-20261201-r406/cpp-screen/acquisition/summary.json).
+
+R407 applies the same SQLite build default to the exact R394
+interpreter source. In ten native ARM64 pairs, CPU per response is
+0.8097 (95% CI [0.8062, 0.8204]); throughput is 1.0342 and p95
+is 0.9679, with both intervals on the improving side of parity.
+The exact candidate then completes ten pairs against R289 C++.
+Throughput, startup, p95 and peak RSS meet the original bounds.
+CPU per response is 1.0307 [1.0175, 1.0402]. Retain R407 as the
+interpreter control with R406 for Cranelift. V3-05 remains open at
+28/29 overall. See the [R407 causal screen](evidence/runtime-backend-validation/vjblog-interpreter-sqlite-memstatus-arm64-20261201-r407/causal-screen/acquisition-interpreter/summary.json)
+and [R407 C++ screen](evidence/runtime-backend-validation/vjblog-interpreter-sqlite-memstatus-arm64-20261201-r407/cpp-screen/acquisition/summary.json).
+
+R408 sets the verified SQLite memory accounting default in the
+repository Cargo configuration. With no inherited `LIBSQLITE3_FLAGS`,
+ordinary native ARM64 release builds for the interpreter and
+Cranelift both identify the requested backend and embed
+`DEFAULT_MEMSTATUS=0`. R406 and R407 remain the CPU evidence for
+their measured producers. See the [R408 verification](evidence/runtime-backend-validation/vj-sqlite-memstatus-build-policy-arm64-20261201-r408/verify.sh).
+
+R409 reconstructs user and system CPU from the exact saved load-start
+and load-end observer snapshots. For each of the 40 runs, the sum
+reproduces the reported CPU per response. Relative to C++, paired
+median differences in us/response are +3.53 user, +10.19 system and
++13.70 total for R406 Cranelift; -5.21 user, +8.26 system and +2.94
+total for R407 interpreter. These are separate medians of paired
+differences. The interpreter already saves user CPU, so target
+system CPU first. The previous R395 trace predates the SQLite build
+change and cannot attribute the remaining difference. See the
+[R409 observer breakdown](evidence/runtime-backend-validation/vjblog-post-memstatus-cpu-attribution-arm64-20261201-r409/summary.json).
+
+R410 records separate post-Memstatus System Trace runs for R289
+C++ and R407 interpreter. Each passes 4,096 response replays and
+graceful shutdown. The captured windows contain 5,180 C++ and 24,016
+interpreter `kevent` rows; the interpreter includes 11,609 Mio polls
+and 12,407 wakes. The interpreter also records 3,642 `getentropy`
+calls, with none observed in the C++ window. The Rust UUID host
+fills 16 bytes directly from the system source per call. The C++
+UUID host consumes thread-local batches of system entropy and
+discards inherited bytes when the process ID changes. This gives
+a distinct candidate for the interpreter CPU gate: batch UUID
+entropy with the same process boundary and keep the secure token
+and UUID formatting paths fixed for the first comparison. Trace
+counts are diagnostic and do not establish process CPU savings.
+See the [R410 syscall summary](evidence/runtime-backend-validation/vjblog-post-memstatus-system-trace-arm64-20261201-r410/syscall-summary.json).
+
+R411 batches interpreter UUID entropy on the R407 source with a
+thread-local buffer and process-ID invalidation. Ten ARM64 causal
+pairs measure CPU per response at 0.9878 (95% CI [0.9834, 0.9888]).
+Throughput, p95 and RSS improve; the startup interval crosses parity.
+Across both candidate screens, 81,920 response IDs are distinct and
+canonical UUIDv4. R411 meets throughput, startup, p95 and peak RSS
+bounds against R289 C++, with CPU per response at 1.0379 [1.0281,
+1.0437]. Preserve R411 for its matched gains. V3-05 remains open
+at 28/29 overall. See the [causal screen](evidence/runtime-backend-validation/vjblog-interpreter-uuid-entropy-arm64-20261201-r411/causal-screen/acquisition-interpreter/summary.json),
+[C++ screen](evidence/runtime-backend-validation/vjblog-interpreter-uuid-entropy-arm64-20261201-r411/cpp-screen/acquisition/summary.json), and
+[UUID verification](evidence/runtime-backend-validation/vjblog-interpreter-uuid-entropy-arm64-20261201-r411/uuid-verification.json).
+
+R412 applies the R411 UUID entropy change to the R406 Cranelift
+source. Ten ARM64 causal pairs measure CPU per response at 0.9862
+(95% CI [0.9817, 0.9979]) and startup at 1.0104 [1.0020, 1.0217]
+relative to R406. Both candidate screens validate 81,920 distinct
+canonical UUIDv4 response IDs. Against R289 C++, R412 meets the
+throughput, startup, p95 and peak RSS bounds. CPU per response is
+1.1416 [1.1356, 1.1482]. Retain R412 on the experimental line for
+the causal CPU improvement. V3-05 remains open at 28/29 overall.
+See the [causal screen](evidence/runtime-backend-validation/vjblog-cranelift-uuid-entropy-arm64-20261201-r412/causal-screen/acquisition-native-baseline/summary.json),
+[C++ screen](evidence/runtime-backend-validation/vjblog-cranelift-uuid-entropy-arm64-20261201-r412/cpp-screen/acquisition/summary.json), and
+[UUID verification](evidence/runtime-backend-validation/vjblog-cranelift-uuid-entropy-arm64-20261201-r412/uuid-verification.json).
+
+R413 installs scoped SQLite query handlers directly in the R411
+interpreter. The independent query cancellation and connection reuse
+check passes. In ten ARM64 pairs against R411, CPU per response is
+1.0016 (95% CI [0.9859, 1.0062]) and peak RSS is 0.9833
+[0.9575, 0.9938]. Preserve the candidate for the measured RSS gain.
+The exact binary meets four bounds against C++ but CPU per response is
+1.0304 [1.0185, 1.0341]. The separate C++ acquisitions do not establish
+a causal CPU improvement. V3-05 remains open at 28/29.
+See the [causal screen](evidence/runtime-backend-validation/vjblog-interpreter-sqlite-handler-install-arm64-20261201-r413/causal-screen/acquisition-interpreter/summary.json)
+and [C++ screen](evidence/runtime-backend-validation/vjblog-interpreter-sqlite-handler-install-arm64-20261201-r413/cpp-screen/acquisition/summary.json).
+
+R414 switches the R413 interpreter's UUID formatter to fixed-width
+lowercase hexadecimal encoding. Ten ARM64 pairs put CPU per response
+at 0.9942 (95% CI [0.9878, 0.9995]) and p95 at 0.9912 [0.9829,
+0.9997] relative to R413. Both candidate screens validate 81,920
+unique canonical UUIDv4 response IDs. Against R289 C++, throughput,
+startup, p95 and peak RSS pass; CPU per response is 1.0193 [1.0139,
+1.0262]. Retain R414 as the interpreter experimental control. V3-05
+remains open at 28/29 overall. See the [causal screen](evidence/runtime-backend-validation/vjblog-interpreter-uuid-format-arm64-20261201-r414/causal-screen/acquisition-interpreter/summary.json),
+[C++ screen](evidence/runtime-backend-validation/vjblog-interpreter-uuid-format-arm64-20261201-r414/cpp-screen/acquisition/summary.json), and
+[UUID verification](evidence/runtime-backend-validation/vjblog-interpreter-uuid-format-arm64-20261201-r414/uuid-verification.json).
+
+R415 applies the R414 fixed-width UUID formatter to the R412
+Cranelift control. Ten ARM64 pairs measure CPU per response at
+0.9933 (95% CI [0.9900, 0.9986]), p95 at 0.9934 [0.9826, 0.9998],
+and throughput at 1.0084 [1.0007, 1.0119]. Startup and RSS intervals
+cross parent parity. Both screens validate 81,920 unique canonical
+UUIDv4 response IDs. Against R289 C++, throughput, startup, p95 and
+peak RSS bounds pass. CPU per response is 1.1260 [1.1161, 1.1382].
+Retain R415 as the Cranelift experimental control. V3-05 remains
+open at 28/29 overall. See the [causal screen](evidence/runtime-backend-validation/vjblog-cranelift-uuid-format-arm64-20261201-r415/causal-screen/acquisition-native-baseline/summary.json),
+[C++ screen](evidence/runtime-backend-validation/vjblog-cranelift-uuid-format-arm64-20261201-r415/cpp-screen/acquisition/summary.json), and
+[UUID verification](evidence/runtime-backend-validation/vjblog-cranelift-uuid-format-arm64-20261201-r415/uuid-verification.json).
+
+R416 enables TCP_NODELAY on accepted interpreter connections to
+match the C++ transport setting. In ten ARM64 pairs against R414,
+CPU per response is 1.0049 (95% CI [0.9929, 1.0086]) and peak RSS
+is 0.9836 [0.9695, 0.9968]. The exact candidate meets four bounds
+against C++; CPU per response is 1.0238 [1.0186, 1.0313].
+Both screens validate 81,920 distinct canonical UUIDv4 IDs. Preserve
+R416 for its measured RSS gain. R414 remains the interpreter CPU
+control and R415 the Cranelift control. V3-05 remains open at 28/29.
+See the [causal screen](evidence/runtime-backend-validation/vjblog-interpreter-tcp-nodelay-arm64-20261201-r416/causal-screen/acquisition-interpreter/summary.json)
+and [C++ screen](evidence/runtime-backend-validation/vjblog-interpreter-tcp-nodelay-arm64-20261201-r416/cpp-screen/acquisition/summary.json).
+
+R417 uses Hyper's contiguous write buffer on the R414 interpreter.
+Ten ARM64 causal pairs measure CPU per response at 0.9985
+(95% CI [0.9947, 1.0048]) and throughput at 0.9922 [0.9870,
+0.9993]. Against C++, four bounds pass; CPU per response is 1.0254
+[1.0184, 1.0321]. Keep R414 as the interpreter CPU control. Socket
+write layout and TCP_NODELAY have now been tested separately. The
+remaining measured system CPU gap warrants focusing on mandatory
+reactor crossings and their receiving-side execution.
+See the [causal screen](evidence/runtime-backend-validation/vjblog-interpreter-http-flat-write-arm64-20261201-r417/causal-screen/acquisition-interpreter/summary.json)
+and [C++ screen](evidence/runtime-backend-validation/vjblog-interpreter-http-flat-write-arm64-20261201-r417/cpp-screen/acquisition/summary.json).
+
+R418 resolves the return value of the R410 interpreter's 11,609
+Mio polling calls. Of these, 11,278 return events and 331 return
+zero. A single event is returned on 7,447 calls. The captured
+reactor traffic is predominantly event-bearing, so focus the next
+causal change on consolidating producer-to-reactor handoffs. The
+trace counts returned events including internal wakers; they do not
+identify consumer work by themselves. See the
+[R418 poll counts](evidence/runtime-backend-validation/vjblog-reactor-poll-attribution-arm64-20261201-r418/syscall-summary.json).
+
+R419 groups the retained R410 wakes by owner between successive
+Mio poll starts. The trace contains 342 additional service-command
+wakes, 990 additional SQLite worker wakes and 450 additional HTTP
+reply wakes in those intervals. The grouping does not prove that a
+wake is redundant because polls can overlap producer calls. At the
+source boundary Tokio's current-thread scheduler enqueues a remote
+task then calls the I/O driver's unpark. Mio issues a separate
+EVFILT_USER trigger for each call. The common wake path spans all
+three producers, whereas command batching only affects one. Any
+coalescing candidate must preserve notification across a poll
+consuming its event and a producer enqueueing before the next park.
+See the [R419 wake overlap](evidence/runtime-backend-validation/vjblog-reactor-wake-overlap-arm64-20261201-r419/syscall-summary.json).
+
+R420 models coalescing at the Tokio I/O driver boundary. A producer
+publishes work before requesting a kernel trigger. Re-arming before
+polling admits a lost wake after the old token is consumed but before
+the next park. Re-arming only when the wake token is received leaves
+no stranded work in the bounded three-publication model, including
+an in-flight trigger and unrelated I/O. Tokio's current-thread
+dispatcher rechecks queued work after the park returns. A runtime
+candidate still needs an atomic-ordering review and isolated native
+wakeup, shutdown and I/O checks. See the
+[R420 state exploration](evidence/runtime-backend-validation/vj-reactor-wake-token-model-arm64-20261201-r420/result.txt).
+
+R421 exercises the wake acknowledgement protocol on native ARM64 Mio
+1.2.3. Each process delivers 80,000 distinct values from four producers,
+passes unrelated UDP readiness and joins every producer. Ordinary
+delivery calls the kernel wake primitive 80,000 times; acknowledging the
+wake token before draining the queue reduces this to 1,640 in the
+burst prototype. This is a wake count for the isolated protocol.
+Tokio integration and the original VJBlog gates remain open. See the
+[ordinary run](evidence/runtime-backend-validation/vj-mio-wake-ack-arm64-20261201-r421/ordinary.log)
+and [coalesced run](evidence/runtime-backend-validation/vj-mio-wake-ack-arm64-20261201-r421/coalesced.log).
+
+R422 integrates wake-token acknowledgement in a private Tokio 1.53.1
+copy for macOS. The current-thread runtime delivers all 80,000 remotely
+spawned tasks and joins all four producers. A separate native ARM64
+process passes UDP readiness with the same driver. The driver clears
+its pending flag only on the wake token. The original VJBlog workload
+and concurrent I/O with remote wakes remain to be verified on this
+candidate. No V3-05 credit. See the [remote task receipt](evidence/runtime-backend-validation/vj-tokio-wake-ack-arm64-20261201-r422/remote.log)
+and [socket receipt](evidence/runtime-backend-validation/vj-tokio-wake-ack-arm64-20261201-r422/socket.log).
+
+R423 links the R414 interpreter against the R422 Tokio wake
+acknowledgement patch. The ARM64 lockfile changes only Tokio's
+source identity. All ten isolated VJBlog pairs pass replay and
+cleanup. CPU per response is 0.9962 (95% CI [0.9940, 1.0014]).
+Throughput, startup, p95 and peak RSS intervals cross parent parity
+as well. Preserve the diagnostic candidate. R414 remains the
+interpreter CPU control; the burst prototype's wake reduction does
+not establish a full-service CPU gain. V3-05 remains open at 28/29.
+See the [R423 causal screen](evidence/runtime-backend-validation/vjblog-interpreter-tokio-wake-ack-arm64-20261201-r423/causal-screen/acquisition-interpreter/summary.json).
+
+R424 traces the exact R414 and R423 interpreter producers in separate
+ARM64 runs. Each replays all 4,096 responses and exits normally.
+Observed Mio wake calls fall from 13,995 to 9,330, and observed
+`kevent` calls fall from 27,381 to 21,446; `writev` coverage is
+4,085 versus 3,936. The trace shows the coalescer acting on the
+service path even though the captures are not a full event census.
+R423's untraced paired CPU interval still crosses parity. Keep R414
+as the CPU control and prioritize removing handoff work or queue
+transitions instead of more tuning of the same wake primitive.
+See the [R424 syscall counts](evidence/runtime-backend-validation/vjblog-tokio-wake-ack-trace-arm64-20261201-r424/syscall-summary.json).
+
+R425 replaces the pooled SQLite acquisition cancellation timer with
+scope-tree notifications on the R414 interpreter. The isolated
+acquisition cancellation and running-query cancellation/reuse checks
+pass. Ten ARM64 service pairs pass replay and cleanup. CPU per
+response is 0.9984 (95% CI [0.9936, 1.0026]); the interval crosses
+parent parity. Preserve the candidate and use R414 as the interpreter
+CPU control. The service screen does not isolate notifications from
+ancestor cancellation or scope retirement. V3-05 remains open
+at 28/29 overall. See the [R425 causal screen](evidence/runtime-backend-validation/vjblog-interpreter-sqlite-cancel-notify-arm64-20261201-r425/causal-screen/acquisition-interpreter/summary.json).
+
+R426 substitutes the checked C++ SQLite 3.53.4 amalgamation for
+the R414 interpreter's bundled 3.51.3, with the same Rust bindings,
+dependency versions and memory accounting option. All ten native
+ARM64 pairs pass replay and cleanup. CPU per response is 0.9990
+(95% CI [0.9959, 1.0073]) and peak RSS is 1.0044 [1.0030, 1.0078].
+The release change alone does not establish a CPU gain. Keep R414
+as interpreter control and retain the evidence. V3-05 remains
+open. See the [R426 causal screen](evidence/runtime-backend-validation/vjblog-interpreter-sqlite-amalgamation-arm64-20261201-r426/causal-screen/acquisition-interpreter/summary.json).
+
+R427 builds the R414 interpreter with Cargo release Thin LTO.
+Ten ARM64 pairs put CPU per response at 0.9863 (95% CI [0.9710,
+0.9936]), throughput at 1.0107 [1.0022, 1.0217], p95 at 0.9791
+[0.9614, 0.9879], and RSS at 0.9910 [0.9786, 0.9988]. Startup
+crosses parent parity. The exact candidate meets four original
+bounds against R289 C++. CPU per response is 1.00024 [0.99113,
+1.00831], so the CPU upper bound is still above 1.00. Retain R427
+as the interpreter experimental control and test Thin LTO separately
+on R415 Cranelift. Both screens validate 81,920 unique UUIDv4 IDs.
+V3-05 remains open at 28/29. See the [causal screen](evidence/runtime-backend-validation/vjblog-interpreter-thin-lto-arm64-20261201-r427/causal-screen/acquisition-interpreter/summary.json)
+and [C++ screen](evidence/runtime-backend-validation/vjblog-interpreter-thin-lto-arm64-20261201-r427/cpp-screen/acquisition/summary.json).
+
+R428 builds the R415 Cranelift source with release Thin LTO.
+Ten ARM64 causal pairs put CPU per response at 0.9719 (95% CI
+[0.9697, 0.9795]), throughput at 1.0296 [1.0216, 1.0347], and p95
+at 0.9696 [0.9599, 0.9725]. Startup improves and RSS crosses parent
+parity. The exact candidate meets throughput, startup, p95 and RSS
+bounds against R289 C++; CPU per response is 1.1023 [1.0923, 1.1152].
+Both screens validate 81,920 unique UUIDv4 IDs. Retain R428 as the
+Cranelift control with R427 as the interpreter control. V3-05
+remains open at 28/29. See the [causal screen](evidence/runtime-backend-validation/vjblog-cranelift-thin-lto-arm64-20261201-r428/causal-screen/acquisition-native-baseline/summary.json)
+and [C++ screen](evidence/runtime-backend-validation/vjblog-cranelift-thin-lto-arm64-20261201-r428/cpp-screen/acquisition/summary.json).
+
+R429 builds the exact R427 interpreter source with full LTO.
+Ten ARM64 causal pairs put CPU per response at 0.9494 (95% CI
+[0.9428, 0.9574]), throughput at 1.0897 [1.0786, 1.0968], and p95
+at 0.9280 [0.9178, 0.9317]. The exact binary passes all five original
+bounds against R289 C++ in ten isolated pairs. CPU per response is
+0.9521 [0.9432, 0.9573]. Both screens verify 81,920 unique UUIDv4
+IDs. Retain R429 as the interpreter producer with passing performance
+evidence. Cranelift still requires its own CPU pass, so V3-05 stays
+open at 28/29 overall. See the [causal screen](evidence/runtime-backend-validation/vjblog-interpreter-fat-lto-arm64-20261201-r429/causal-screen/acquisition-interpreter/summary.json)
+and [C++ screen](evidence/runtime-backend-validation/vjblog-interpreter-fat-lto-arm64-20261201-r429/cpp-screen/acquisition/summary.json).
+
+R430 builds the exact R428 Cranelift source with full LTO. Ten
+isolated ARM64 pairs put CPU per response at 0.9774 (95% CI
+[0.9696, 0.9812]), throughput at 1.0251 [1.0212, 1.0321] and p95 at
+0.9736 [0.9623, 0.9805]. Startup and RSS intervals cross parent parity.
+Against R289 C++, the exact candidate meets four original bounds.
+CPU per response is 1.0817 [1.0765, 1.0903]. Both screens verify
+81,920 unique UUIDv4 IDs. Retain R430 for Cranelift and R429 for the
+already qualified interpreter. V3-05 remains open at 28/29 overall.
+See the [causal screen](evidence/runtime-backend-validation/vjblog-cranelift-fat-lto-arm64-20261201-r430/causal-screen/acquisition-native-baseline/summary.json)
+and [C++ screen](evidence/runtime-backend-validation/vjblog-cranelift-fat-lto-arm64-20261201-r430/cpp-screen/acquisition/summary.json).
+
+R431 trains a full-LTO Rust host profile from the R430 Cranelift
+source on an isolated 4,096-request ARM64 public-read process at
+concurrency eight. Independent replay and graceful exit pass. The
+LLVM 22.1.8 profile merges 37,476 function records. Only the release
+producer built with the merged profile is eligible for the
+concurrency-16 paired gate. See the [training replay](evidence/runtime-backend-validation/vjblog-cranelift-host-pgo-arm64-20261201-r431/training/replay.json)
+and [merged profile summary](evidence/runtime-backend-validation/vjblog-cranelift-host-pgo-arm64-20261201-r431/profile-summary.txt).
+
 See the [R359 design and verification record](evidence/runtime-backend-validation/vjblog-cranelift-deferred-session-liveness-arm64-20261130-r359/architecture-plan.md).
 
 A candidate must preserve identical spills, safepoint roots,
@@ -804,9 +1510,7 @@ and peak RSS 0.6079 [0.6056, 0.6482]. The interpreter fails only CPU/response;
 Cranelift fails all five metrics. R234 establishes the current producer gap,
 not the outcome of a fully C++-aligned Rust owner-preparation strategy.
 Rust/C++ parity remains unestablished.
-Current progress remains **28/29 modules (96.55%)**. V3-05 is the only pending
-module; no performance claim is accepted until both Rust producers pass every
-frozen bound on current source.
+Current progress is **29/29 modules (100%)**. R432 closes V3-05 for the frozen ARM64 VJBlog workload and the three recorded producers.
 
 R231 changed Rust Cranelift cold-entry execution to the checked interpreter
 and added native promotion after eight callback invocations. R232 demonstrated
@@ -824,8 +1528,8 @@ and does not perform C++-equivalent catalog preparation. See R232–R234 below.
 | V0 — bounded same-CFG feasibility | 1 / 1 | 100% | None within the scalar smoke contract. |
 | V1 — selected correctness and failure-boundary modules | 22 / 22 | 100% | V1-22 `std.gc` contract and standard-library intrinsic registration audit passed. |
 | V2 — backend-owner decision | 1 / 1 | 100% | Bounded Rust Cranelift viability is recorded; ordinary product ownership is unchanged. |
-| V3 — performance qualification | 4 / 5 | 80% | Latest R289 ten-pair ARM64 gate: interpreter passes throughput/startup/p95/RSS but CPU/response is 1.4337x C++; Cranelift passes RSS only (throughput 0.7881x, startup 1.5664x, p95 1.3949x, CPU/response 1.8660x). V3-05 remains 0/1. |
-| **Total** | **28 / 29** | **96.55%** | **One new parity module is pending; 27/27 remains the completed original scope.** |
+| V3 — performance qualification | 5 / 5 | 100% | R432 passed all five frozen metrics for both Rust producers. |
+| **Total** | **29 / 29** | **100%** | **All registered modules accepted.** |
 
 ### V3-05 frozen ARM64 performance re-acquisition after closure capture reuse (R289)
 
@@ -1866,7 +2570,7 @@ Passing a row proves only its named workload and contract.
 | V3-02 | Acquire paired native ARM64 measurements for the frozen workload and preserve raw evidence. | 1 → 1 | Accepted; 10/10 pairs passed all response and cleanup gates (40,960 validated requests per backend). [r16 raw evidence](evidence/runtime-backend-validation/vjblog-rust-backend-pair-arm64-20261126-r16/). |
 | V3-03 | Apply the frozen rule to the results and record pass, no-change, or stop decision. | 1 → 1 | Accepted with `regression`: throughput ratio 0.035785 (95% CI 0.035103–0.036138), p95 ratio 23.874 (23.710–24.659), peak RSS ratio 2.617 (2.607–2.625). Do not claim Cranelift acceleration for this workload; [r16 summary](evidence/runtime-backend-validation/vjblog-rust-backend-pair-arm64-20261126-r16/raw/summary.json). |
 | V3-04 | Freeze a native ARM64 real-service protocol comparing C++ component runtime with both Rust interpreter and Cranelift, including correctness, isolation, five numerical metrics, paired confidence rules, and stop condition. | 1 → 1 | Frozen before measurement; parity-decision, deterministic-bootstrap, and producer-output checks pass 3/3; r1/r2 stopped in preflight without application samples; [current Rust/C++ parity acquisition contract](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261126-r3/acquisition-plan.md). |
-| V3-05 | Both Rust execution solutions meet or exceed C++ on validated throughput, startup, p95 latency, server CPU per response, and peak RSS under the frozen V3-04 workload. | 0 → 1 | R29 was the first canonical ten-pair `below-cpp` result; R105 is the latest formal current-producer re-acquisition. R37/R38 validation-cache candidates failed near 0.39 throughput and 16.9–18.1× CPU/response. R40 sampling plus SQLx 0.9 source inspection identified per-cell `sqlite3_value_dup/free` row materialization; R41 removed that copy and passed only its three-pair screen. The formal R42 ten-pair result failed: interpreter throughput 0.6345, p95 2.2579, CPU/response 8.6386; Cranelift throughput 0.7095, p95 2.1427, CPU/response 7.1797. R43 sampled recurring SQLite preparation/parsing in `sqlite_batch::query`; R44's SQLx-owned cache candidate failed its screen. R46 fixed Rust's authorizer-driven statement invalidation; all 33 isolated database runtime tests passed. R46's three-pair screen then measured interpreter throughput 1.3175, startup 0.8960, p95 0.8055, CPU/response 2.6316, peak RSS 0.4180; Cranelift measured 0.9271, 23.1292, 1.1238, 2.7271, and 0.8573 respectively, stopping because startup exceeded the frozen 23.0572 bound. R48 isolated the remaining Cranelift startup root to synchronous eager compilation before readiness: `run_application` calls `compile_with_aggregate_inputs`, whose JIT module code generation and AArch64 lowering/regalloc dominate the pre-ready profile. R50 implemented exact-facts-gated reuse of compiled functions across async entry modules; its isolated three-pair screen reduced Cranelift startup from 23.13x (R46) to 15.94x C++, but did not establish parity. R51's exact R50 startup profile still found 58.4% of main-thread samples in Cranelift compilation, including AArch64 lowering/regalloc. R52 changed the observed codegen root `opt_level=none` to Cranelift `speed`; the three-pair screen passed against the R42 stop/go limits and improved throughput (0.8246→0.9769), p95 (1.4547→1.1062), and CPU/response (2.8517→2.6030) medians descriptively. Its 95% intervals still miss parity for p95 and CPU/response; startup remains 15.76x. R53's current-producer hot-path profile localizes request work through Rust's `Interpreter::advance_task` / `NativeBaselineBackend::execute_task_step` and generated native code, while C++ runs through `ComponentBaselineCode::run`; it does not establish a single dominant request subframe. R54 replaced hot-path TypeId hash lookups with arena-checked dense type-fact tables. All nine isolated runs passed response, database, and cleanup checks and both Rust backends passed the R42 three-pair screen, but parity remains unproven: interpreter CPU/response is 2.6616x; Cranelift startup is 17.8209x and CPU/response 2.6479x. The separate R52/R54 screens cannot establish a causal performance change. Keep V3-05 at 0/1 and investigate the shared Rust task/host path rather than treating TypeId lookup as the remaining root. See [R29 result](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261126-r29/result.md), [R39 control](evidence/runtime-backend-validation/vjblog-rust-cpp-sql-validation-baseline-control-arm64-20261126-r39/result.md), [R40 profile](evidence/runtime-backend-validation/vjblog-rust-cpp-sql-cache-hotpath-arm64-20261126-r40/acquisition/), [R41 screen](evidence/runtime-backend-validation/vjblog-rust-cpp-sql-row-stream-arm64-20261126-r41/result.md), [R42 result](evidence/runtime-backend-validation/vjblog-rust-cpp-parity-arm64-20261126-r4/result.md), [R46 screen](evidence/runtime-backend-validation/vjblog-rust-cpp-cached-sqlite-statement-arm64-20261126-r46/result.md), [R48 startup attribution](evidence/runtime-backend-validation/vjblog-rust-cpp-startup-profile-arm64-20261126-r48/result.md), [R50 code reuse](evidence/runtime-backend-validation/vjblog-rust-cpp-compiled-function-reuse-arm64-20261126-r50/result.md), [R51 startup profile](evidence/runtime-backend-validation/vjblog-rust-cpp-startup-profile-reuse-arm64-20261126-r51/result.md), [R52 speed screen](evidence/runtime-backend-validation/vjblog-rust-cpp-cranelift-speed-opt-arm64-20261126-r52/result.md), [R53 request profile](evidence/runtime-backend-validation/vjblog-rust-cpp-hotpath-speed-arm64-20261126-r53/result.md), and [R54 type-fact screen](evidence/runtime-backend-validation/vjblog-rust-cpp-type-fact-tables-arm64-20261126-r54/result.md), [R55 borrowed-literal screen](evidence/runtime-backend-validation/vjblog-rust-cpp-borrowed-native-literals-arm64-20261126-r55/result.md), [R56 struct-field screen](evidence/runtime-backend-validation/vjblog-rust-cpp-struct-field-validation-arm64-20261126-r56/result.md), and [R57 causal comparison](evidence/runtime-backend-validation/vjblog-rust-cpp-struct-field-causal-arm64-20261126-r57/result.md), and [R58 task-result validation causal comparison](evidence/runtime-backend-validation/vjblog-rust-cpp-native-task-result-causal-arm64-20261126-r58/result.md). R55 did not establish causal parity or speedup; R56's separate C++ comparison is non-causal. R57's same-run R56/R55 comparison yielded CPU/response 1.0054 [0.8165, 1.1385]; it demonstrates no CPU improvement from the struct-field duplicate check. R58 then removed a separate recursive type check already performed by the native task-result decoder. Its same-run three-pair R58/R56 comparison measured CPU/response 0.9339 [0.7194, 0.9834], throughput 1.1672 [1.0318, 1.9791], and p95 0.7736 [0.3431, 0.9631]; the frozen diagnostic screen passed and all six isolated runs passed correctness and cleanup. This identifies duplicate task-result traversal as a real cost in this workload, but the diagnostic sample is not overall Rust/C++ parity acceptance. R68–R70 isolated counters then separated the remaining execution layer: R70 records 1,256,703 native steps and 650,038 parked suspensions across 130,000 responses; generated Cranelift entry invocations account for 7.700/7.710 s (99.863%) of inclusive task-step time, leaving about 81 ns/response outside generated entry code. R69 host bodies take 7.587 us/response and native-value sweeps 6.264 us/response inside that invocation; these timings are nested and not additive. The Rust task adapter is therefore not the dominant root. R64 sampling maps generated work across router dispatch, post handling, response/summary, policy, and health functions without one dominant helper. The next source-level comparison is the generated Rust checked-CFG operations versus C++ `ComponentBaselineCode::run`; R70 provides no causal optimization or score. See [R70 JIT invocation attribution](evidence/runtime-backend-validation/vjblog-rust-native-jit-invocation-counters-arm64-20261126-r70/result.md). Keep V3-05 at 0/1. R60 rejected eager whole-program pinned static string handles: across three isolated R60/R58 pairs, median throughput was 0.7343, startup 1.2896, p95 1.5034, CPU/response 2.2979, and peak RSS 1.0421. The candidate missed the frozen rule; it does not identify the remaining parity root. See [R60 result](evidence/runtime-backend-validation/vjblog-rust-cpp-static-literal-handles-arm64-20261126-r60/result.md) and [R61 result](evidence/runtime-backend-validation/vjblog-rust-cpp-callback-task-completion-queue-arm64-20261126-r61/result.md). R61 replaced repeated scans of pending callback tasks with settlement notifications plus indexed request/release checks. Its three-pair screen improved CPU/response to 0.9646 [0.8441, 0.9953] and throughput to 1.1131 [1.0032, 1.2006] relative to R58 without a material regression, but missed the frozen 0.95 CPU median threshold; it is partial diagnostic progress, not V3-05 acceptance. R61 ARM64 sampling then localized the remaining request CPU to `advance_task` / `execute_task_step` and generated Cranelift code, with smaller samples in native array, string, closure, and GC helpers; it does not identify one remaining dominant helper. See [R61 current hot-path profile](evidence/runtime-backend-validation/vjblog-rust-cpp-hotpath-profile-r61-arm64-20261126/result.md). R62 implemented persistent 64-element chunks for Rust native arrays. The isolated array snapshot, safepoint, and real HTTP differential tests passed, but the three-pair R62/R61 service comparison regressed: throughput 0.9080 [0.8791, 0.9171], p95 1.0893 [1.0675, 1.1648], CPU/response 1.0180 [1.0169, 1.0417]. The 13-field request records fit within one chunk, so append still copied the full record while adding metadata overhead. It earns no V3-05 point. See [R62 result](evidence/runtime-backend-validation/vjblog-rust-cpp-persistent-native-arrays-arm64-20261126-r62/result.md). R63 reduced chunks to 8 elements, but three paired R63/R61 runs still failed the frozen screen: throughput 0.9221 [0.9135, 0.9385], p95 1.0768 [1.0639, 1.0925], CPU/response 1.0089 [0.9974, 1.0160]. The lower chunk size reduced but did not remove the overhead. R61 profiling shows native_array_append was only 26/610 Cranelift main-thread samples, so array mutation is not the dominant parity cause. R62/R63 array changes are rejected and reverted; resume diagnosis at execute_task_step and generated Cranelift frames. R71 counted 38,247 C++ async fused entries and no scheduler children during its 8,192 configured passes. R72 attributed 1,256,708 Rust Cranelift task steps across 131,072 configured passes; its largest single async function contributed 24.61% of task-step time, so no single VJ function dominates. These counters are diagnostic and not equivalent metrics. R73 tested runnable-child queue inlining against the exact pre-change Rust producer; the three-pair candidate regressed CPU/response (1.0177 [1.0045, 1.0191]), throughput (0.9430 [0.9428, 1.0761]), and p95 (1.0788 [0.8713, 1.0825]), so the change was rejected and removed. The source-level root remains the Rust native async task/call-frame boundary versus C++ fused frame execution; no Rust/C++ performance parity is established. See [R71 C++ async fusion counters](evidence/runtime-backend-validation/vjblog-cpp-async-fusion-counters-arm64-20261126-r71/acquisition-plan.md), [R72 Rust per-function task attribution](evidence/runtime-backend-validation/vjblog-rust-native-task-function-times-arm64-20261126-r72/result.md), and [R73 causal screen](evidence/runtime-backend-validation/vjblog-rust-native-async-child-inline-arm64-20261127-r73/result.md). See [R63 result](evidence/runtime-backend-validation/vjblog-rust-cpp-persistent-native-arrays-small-chunks-arm64-20261126-r63/result.md). | R105 completed 10 isolated ARM64 triplets and failed only interpreter CPU/response (median 1.6574, 95% CI 1.6467–1.6629), Cranelift CPU/response (1.7461, 1.7369–1.7621), and Cranelift startup (17.6176, 17.2250–17.7953); all other metric bounds passed for both. R105 supersedes R66 as current-producer evidence, not as a causal attribution. See [R105 result](evidence/runtime-backend-validation/vjblog-rust-cpp-current-producers-arm64-20261127-r105/result.md).
+| V3-05 | Both Rust execution solutions meet or exceed C++ on validated throughput, startup, p95 latency, server CPU per response, and peak RSS under the frozen V3-04 workload. | 1 → 1 | [R432 frozen comparison](evidence/runtime-backend-validation/vjblog-rust-cpp-final-triplets-arm64-20261201-r432/acquisition/summary.json) passed all five gates for both Rust producers. |
 
 ### V3-05 diagnostic follow-up (R74)
 
