@@ -43,7 +43,7 @@ class ArmComponentEmitter final {
     bool opcode_attempt_ = false;
     CandidateVector<ComponentNativeImageRelocation> relocations_;
     DirectFunctionRange range_{};
-    Label exit_, handoff_, yield_, activation_, continue_, return_, await_, uninitialized_, invalid_, rejected_;
+    Label exit_, handoff_, trace_budget_handoff_, yield_, activation_, continue_, return_, await_, uninitialized_, invalid_, rejected_;
     void check(asmjit::Error status) {
         (void)native_code_error(status, "baseline encoding", error_);
     }
@@ -147,7 +147,7 @@ class ArmComponentEmitter final {
     }
     void trace_entry(std::uint32_t suffix) {
         imm(x10,suffix);check(a_.cmp(x24,x10));
-        handoff_reason(ComponentNativeHandoffReason::TraceBudget);check(a_.b_lo(handoff_));
+        check(a_.b_lo(trace_budget_handoff_));
         // Completion accounting is optional; pending suffix is needed only
         // when the diagnostic callback is installed.
         const auto done=a_.new_label();
@@ -765,7 +765,7 @@ public:
         range_.offset=a_.offset();
         range_.size=0;
         range_.cfi.clear();
-        exit_=a_.new_label();handoff_=a_.new_label();yield_=a_.new_label();activation_=a_.new_label();continue_=a_.new_label();return_=a_.new_label();await_=a_.new_label();uninitialized_=a_.new_label();invalid_=a_.new_label();rejected_=a_.new_label();
+        exit_=a_.new_label();handoff_=a_.new_label();trace_budget_handoff_=a_.new_label();yield_=a_.new_label();activation_=a_.new_label();continue_=a_.new_label();return_=a_.new_label();await_=a_.new_label();uninitialized_=a_.new_label();invalid_=a_.new_label();rejected_=a_.new_label();
         CandidateVector<Label> entries(body.blocks.size(), ComponentCandidateAllocator<Label>{candidate_memory_});
         CandidateVector<Label> resumes(body.blocks.size(), ComponentCandidateAllocator<Label>{candidate_memory_});
         for(auto& label:entries)label=a_.new_label();for(auto& label:resumes)label=a_.new_label();
@@ -896,6 +896,8 @@ public:
             check(a_.align(asmjit::AlignMode::kData,4));bind(table);
             for(auto label:instructions)check(a_.embed_label_delta(label,table,4));
         }
+        bind(trace_budget_handoff_);
+        handoff_reason(ComponentNativeHandoffReason::TraceBudget);
         finish(handoff_,ComponentNativeExit::Handoff);finish(yield_,ComponentNativeExit::Yield);
         // Fused async/direct activation has already published the child frame
         // in the same job. Continue in the current scheduler turn so the

@@ -842,10 +842,15 @@ static void trace_aggregate_callback_abi(Scenario scenario,bool serialized) {
     REQUIRE_UNARY(test.control.exit==ComponentNativeExit::Handoff && test.cursor.instruction==1 && test.control.remaining==9);
     REQUIRE_UNARY(test.control.reserved==static_cast<unsigned>(ComponentNativeHandoffReason::OperationHelperMissing) && test.traced==0);
     test.frame.synchronous_operation=callback;
+#if defined(__aarch64__)
+    constexpr auto insufficient_trace_budget = ComponentNativeHandoffReason::TraceBudget;
+#else
+    constexpr auto insufficient_trace_budget = ComponentNativeHandoffReason::Budget;
+#endif
     for(unsigned budget:{0u,2u}){test.cursor={0,0,UINT32_MAX,1};test.control={budget};test.traced=0;test.kernel_calls=0;
         test.initialized[1]=test.initialized[2]=test.initialized[3]=0;test.run();
         REQUIRE_UNARY(test.control.exit==(budget==0?ComponentNativeExit::Yield:ComponentNativeExit::Handoff));
-        REQUIRE_UNARY(test.control.reserved==(budget==0?0u:static_cast<unsigned>(ComponentNativeHandoffReason::Budget)));
+        REQUIRE_EQ(test.control.reserved, budget == 0 ? 0u : static_cast<unsigned>(insufficient_trace_budget));
         REQUIRE_UNARY(test.cursor.instruction==0 && test.control.remaining==budget && !test.initialized[1] && test.traced==0 && test.kernel_calls==0);}
 }
 static void global_callback_abi(Scenario scenario,bool serialized) {
