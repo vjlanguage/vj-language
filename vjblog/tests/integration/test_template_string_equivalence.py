@@ -76,6 +76,26 @@ def capture(runtime, program, root, fixture, log):
         with response:
             return response.code, response.headers.get("content-type", ""), response.headers.get("location", ""), response.read()
 
+    def browser_login(origin):
+        data = json.dumps({"username": "admin", "password": "admin"}).encode()
+        headers = {"Content-Type": "application/json", "X-VJBlog-Auth": "browser",
+                   "Origin": origin, "Sec-Fetch-Site": "same-origin"}
+        try:
+            response = opener.open(Request(f"http://127.0.0.1:{port}/api/auth/login", data, headers), timeout=10)
+        except HTTPError as error:
+            response = error
+        with response:
+            body = json.loads(response.read())
+            cookie = response.headers.get("set-cookie", "")
+            if response.code == 200:
+                assert body.get("access_token") and "refresh_token" not in body
+                body["access_token"] = "<access token>"
+                name_value, separator, attributes = cookie.partition(";")
+                assert separator and name_value.startswith("vjblog_refresh=") and len(name_value) > len("vjblog_refresh=")
+                cookie = "vjblog_refresh=<refresh token>;" + attributes
+                assert "; Path=/api/auth; HttpOnly; Secure; SameSite=Strict; Max-Age=" in cookie
+            return response.code, response.headers.get("content-type", ""), cookie, body
+
     with log.open("wb") as output:
         server = subprocess.Popen([str(runtime), "run", str(program)], env=env, stdout=output, stderr=subprocess.STDOUT)
         try:
@@ -99,6 +119,12 @@ def capture(runtime, program, root, fixture, log):
             login = request("/api/auth/login", data={"username": "admin", "password": "admin"})
             assert login[0] == 200, (login, log.read_text(errors="replace"))
             token = json.loads(login[3])["access_token"]
+            browser = browser_login(f"http://127.0.0.1:{port}")
+            assert browser[0] == 200, (browser, log.read_text(errors="replace"))
+            captured["browser login"] = browser
+            cross_origin = browser_login("https://other.example.test")
+            assert cross_origin[0] == 403 and not cross_origin[2], (cross_origin, log.read_text(errors="replace"))
+            captured["cross-origin browser login"] = cross_origin
             admin = "/api/v1/admin/"
             working_copy = "working-copies/posts/new"
             draft = {"title": "Draft & notes", "body_source": "# Verify"}
@@ -179,19 +205,46 @@ def migrate_schema(runtime, program, root):
     return database, schema
 
 
+def compare_review_backfill(runtime, before, after, initial, root):
+    fixture = root / "migration-fixture.db"
+    shutil.copy2(initial, fixture)
+    with sqlite3.connect(fixture) as db:
+        db.execute("DELETE FROM post_review_history")
+        db.execute("INSERT INTO post_reviews(post_id,post_version,state,actor,changed_at,return_note) "
+                   "SELECT id,'fixture-version','returned','editor','2026-01-02 03:04:05','Needs revision' "
+                   "FROM posts WHERE slug='hello-vjblog'")
+    results = []
+    for name, program in (("before", before), ("after", after)):
+        target = root / f"backfill-{name}"
+        (target / "data").mkdir(parents=True)
+        database = target / "data/vjblog.db"
+        shutil.copy2(fixture, database)
+        env = dict(os.environ, VJ_ENV_FILE="/dev/null", VJ_ENV="development", VJBLOG_ROOT=str(target))
+        subprocess.run([str(runtime), "run", str(program)], env=env, check=True)
+        with sqlite3.connect(database) as db:
+            results.append(db.execute(
+                "SELECT p.slug,h.post_version,h.state,h.actor,h.changed_at,h.return_note "
+                "FROM post_review_history h JOIN posts p ON p.id=h.post_id ORDER BY h.id"
+            ).fetchall())
+    expected = [("hello-vjblog", "fixture-version", "returned", "editor", "2026-01-02 03:04:05", "Needs revision")]
+    assert results == [expected, expected], results
+    print("Matched legacy review-history backfill for both migrations.")
+
+
 def main():
     if len(sys.argv) != 6:
         raise SystemExit("usage: test_template_string_equivalence.py VJ BEFORE AFTER MIGRATE_BEFORE MIGRATE_AFTER")
     runtime, before, after, migrate_before, migrate_after = (Path(value).resolve() for value in sys.argv[1:])
     with tempfile.TemporaryDirectory(prefix="vjblog-template-equivalence-") as directory:
         root = Path(directory)
-        _, before_schema = migrate_schema(runtime, migrate_before, root / "baseline-migration")
+        before_database, before_schema = migrate_schema(runtime, migrate_before, root / "baseline-migration")
         database, after_schema = migrate_schema(runtime, migrate_after, root)
         assert before_schema == after_schema, (
             sorted(set(before_schema) - set(after_schema)),
             sorted(set(after_schema) - set(before_schema)),
         )
         print(f"Matched {len(after_schema)} SQLite schema definitions after two migrations per program.")
+        compare_review_backfill(runtime, migrate_before, migrate_after, before_database, root)
         seed(database)
         with sqlite3.connect(database) as db:
             db.execute("UPDATE posts SET body_html = body_html || ? WHERE slug = ?",
