@@ -156,6 +156,20 @@
     "strings": {
       "patterns": [
         {
+          "name": "string.quoted.template.vj",
+          "begin": "`",
+          "end": "`",
+          "patterns": [
+            { "name": "constant.character.escape.vj", "match": "\\\\(?:u\\{[0-9a-fA-F]+\\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)" },
+            {
+              "name": "meta.interpolation.vj",
+              "begin": "\\$\\{",
+              "end": "\\}",
+              "patterns": [ { "include": "#interpolation-expression" } ]
+            }
+          ]
+        },
+        {
           "name": "string.quoted.double.vj",
           "begin": "\"",
           "end": "\"",
@@ -177,6 +191,19 @@
             }
           ]
         }
+      ]
+    },
+    "interpolation-expression": {
+      "patterns": [
+        { "begin": "\\{", "end": "\\}", "patterns": [ { "include": "#interpolation-expression" } ] },
+        { "include": "#comments" },
+        { "include": "#strings" },
+        { "include": "#numbers" },
+        { "include": "#keywords" },
+        { "include": "#types" },
+        { "include": "#functions" },
+        { "include": "#variables" },
+        { "include": "#operators" }
       ]
     },
     "numbers": {

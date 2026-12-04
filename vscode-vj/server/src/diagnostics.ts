@@ -168,14 +168,10 @@ export class VJDiagnostics {
                 break;
 
             case 'FunctionDeclaration': {
-                const isAsync = !!node.modifiers?.includes('async');
-                if (isAsync) {
-                    this.asyncDepth++;
-                }
+                const outerAsyncDepth = this.asyncDepth;
+                this.asyncDepth = node.modifiers?.includes('async') ? 1 : 0;
                 this.analyzeFunctionDeclaration(node, symbolTable);
-                if (isAsync) {
-                    this.asyncDepth--;
-                }
+                this.asyncDepth = outerAsyncDepth;
                 break;
             }
 
@@ -1062,7 +1058,10 @@ export class VJDiagnostics {
 
         this.checkPublicTypeAnnotation(node.dataType, node.location, 'return');
         this.markTypeStringUsed(node.dataType);
+        const outerAsyncDepth = this.asyncDepth;
+        this.asyncDepth = node.modifiers?.includes('async') ? 1 : 0;
         this.analyzeNode(body, symbolTable);
+        this.asyncDepth = outerAsyncDepth;
         this.popTypeScope();
     }
 

@@ -292,6 +292,8 @@ export function collectLexicalSemanticTokenSpans(
                 });
                 break;
             case 'STRING':
+                // TextMate owns template delimiters, literal fragments and embedded expressions.
+                if (token.value.startsWith('`')) break;
                 spans.push({
                     line,
                     character,

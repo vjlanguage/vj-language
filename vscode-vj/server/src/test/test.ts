@@ -158,6 +158,41 @@ function assertContains(str: string, substr: string): void {
 // Parser Tests
 console.log('\n=== Parser Tests ===\n');
 
+test('Template expression locations and malformed templates', () => {
+    const source = 'func main() {\n let name = `hello ${missing}`;\n}';
+    const parser = new VJParser();
+    const result = parser.parse(source);
+    assertEqual(result.errors.length, 0);
+    const table = new VJSymbolTable();
+    table.buildFromAST(result.ast);
+    const problems = new VJDiagnostics().analyze(result, table);
+    const missing = problems.find(p => p.code === 'undefined-variable' && p.message.includes('missing'));
+    assertEqual(missing?.range.start.line, 1);
+    assertEqual(missing?.range.start.character, source.split('\n')[1].indexOf('missing'));
+    assertEqual(parser.parse('let a = `unterminated').errors.some(e => e.message.includes('Unterminated')), true);
+    assertEqual(parser.parse('let a = `x ${}`').errors.some(e => e.message.includes('Expected template')), true);
+    const trailing = parser.parse('let a = `x ${1 2}`');
+    assertEqual(trailing.errors.some(e => e.message.includes('Unexpected token') && e.column === 16), true);
+    const semicolon = parser.parse('let a = `${1;}`;');
+    assertEqual(semicolon.errors.some(e => e.message.includes('Unexpected token: ;') && e.column === 13), true);
+    const nested = parser.parse('let a = `outer ${`inner ${name}`}`');
+    assertEqual(nested.errors.length, 0, JSON.stringify(nested.errors));
+    assertEqual(nested.tokens.filter(t => t.type === 'STRING').length, 1);
+    const braces = parser.parse('let a = `value ${call("}", /* } */ name)}`');
+    assertEqual(braces.errors.length, 0, JSON.stringify(braces.errors));
+    const invalidEscape = parser.parse('let a = `bad \\u12xz`');
+    assertEqual(invalidEscape.errors.some(e => e.message === 'Invalid template escape' && e.column === 14), true);
+    const validEscape = parser.parse('let a = `\\u{1f600} ${name}`');
+    assertEqual(validEscape.errors.length, 0, JSON.stringify(validEscape.errors));
+    assertEqual(parser.parse('let a = `\\uD83D\\uDE00`').errors.length, 0);
+    assertEqual(parser.parse('let a = `\\u{D83D}\\u{DE00}`').errors.length, 0);
+    assertEqual(parser.parse('let a = `\\uD83D\\u{DE00}`').errors.length, 0);
+    assertEqual(parser.parse('let a = `\\u{D83D}\\uDE00`').errors.length, 0);
+    assertEqual(parser.parse('let a = `\\uD83D\\u0041`').errors.some(e => e.message === 'Invalid template escape'), true);
+    assertEqual(parser.parse('let a = `\\01`').errors.some(e => e.message === 'Invalid template escape' && e.column === 10), true);
+    assertEqual(parser.parse('let a = `\\0`').errors.length, 0);
+});
+
 test('Parse empty program', () => {
     const parser = new VJParser();
     const result = parser.parse('');
@@ -668,6 +703,18 @@ test('Parse VJ Blog single-instance integration host without diagnostics', () =>
     const diagnostics = new VJDiagnostics();
     const problems = diagnostics.analyze(result, symbolTable);
     assertEqual(problems.some(problem => problem.code === 'parse-error'), false);
+});
+
+test('Parse VJ Blog asynchronous route handlers', () => {
+    for (const file of ['publicHealthRoutes.vj', 'publicPostListRoutes.vj']) {
+        const path = resolve(__dirname, '../../../../vjblog/src/api', file);
+        const result = new VJParser().parse(readFileSync(path, 'utf8'));
+        assertEqual(result.errors.length, 0, `${file}: ${JSON.stringify(result.errors)}`);
+        const symbols = new VJSymbolTable();
+        symbols.buildFromAST(result.ast);
+        const problems = new VJDiagnostics().analyze(result, symbols);
+        assertEqual(problems.some(problem => problem.code === 'await-outside-async'), false, file);
+    }
 });
 
 test('Parse guarded destructuring patterns without consuming the match-arm arrow', () => {
@@ -2267,6 +2314,14 @@ test('Lexical semantic tokens cover keywords operators and builtins', () => {
     assertEqual(!!intSpan, true);
 });
 
+test('Template strings retain TextMate interpolation highlighting', () => {
+    const result = new VJParser().parse('let name = "VJ"; let a = `hello ${name} ${1 + 2}`;');
+    const stringSpans = collectLexicalSemanticTokenSpans(result.tokens)
+        .filter(span => SEMANTIC_TOKEN_TYPES[span.typeIndex] === 'string');
+    assertEqual(stringSpans.length, 1);
+    assertEqual(stringSpans[0].length, 4);
+});
+
 test('Lexical semantic tokens cover line and block comments', () => {
     const parser = new VJParser();
     const src =
@@ -2581,6 +2636,25 @@ test('Await inside async is allowed', () => {
     symbolTable.buildFromAST(result.ast);
     const problems = diagnostics.analyze(result, symbolTable);
     assertEqual(problems.some(p => p.code === 'await-outside-async'), false);
+});
+
+test('Async lambdas establish their own await context', () => {
+    const parser = new VJParser();
+    const symbolTable = new VJSymbolTable();
+    const diagnostics = new VJDiagnostics();
+    const result = parser.parse(`
+        async func main() -> int {
+            let a = async (value: int) => { return await value; };
+            let b = () => { return await 1; };
+            return 0;
+        }
+    `);
+    assertEqual(result.errors.length, 0, JSON.stringify(result.errors));
+    symbolTable.buildFromAST(result.ast);
+    const problems = diagnostics.analyze(result, symbolTable);
+    const awaits = problems.filter(p => p.code === 'await-outside-async');
+    assertEqual(awaits.length, 1);
+    assertEqual(awaits[0].range.start.line, 3);
 });
 
 test('Struct fields are recorded for member completion', () => {

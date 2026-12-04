@@ -78,6 +78,47 @@ export interface Token {
     offset: number;
 }
 
+function templateEnd(text: string, start: number): number {
+    for (let i = start + 1; i < text.length; i++) {
+        if (text[i] === '\\') { i++; continue; }
+        if (text[i] === '`') return i + 1;
+        if (text[i] === '$' && text[i + 1] === '{') {
+            const end = interpolationEnd(text, i + 2);
+            if (end < 0) return -1;
+            i = end;
+        }
+    }
+    return -1;
+}
+
+function interpolationEnd(text: string, start: number): number {
+    let depth = 1;
+    for (let i = start; i < text.length; i++) {
+        if (text[i] === '/' && text[i + 1] === '/') {
+            while (i < text.length && text[i] !== '\n') i++;
+        } else if (text[i] === '/' && text[i + 1] === '*') {
+            const end = text.indexOf('*/', i + 2);
+            if (end < 0) return -1;
+            i = end + 1;
+        } else if (text[i] === '`') {
+            const end = templateEnd(text, i);
+            if (end < 0) return -1;
+            i = end - 1;
+        } else if (text[i] === '"' || text[i] === "'") {
+            const quote = text[i++];
+            while (i < text.length && text[i] !== quote) {
+                if (text[i] === '\\') i++;
+                i++;
+            }
+        } else if (text[i] === '{') {
+            depth++;
+        } else if (text[i] === '}' && --depth === 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 export class VJParser {
     private text: string = '';
     private pos: number = 0;
@@ -713,7 +754,7 @@ export class VJParser {
     }
 
     /** Tokenize and parse a stand-alone expression fragment. */
-    parseExpressionText(fragment: string): { expr: ASTNode | null; errors: ParseError[] } {
+    parseExpressionText(fragment: string, allowTerminator = true): { expr: ASTNode | null; errors: ParseError[] } {
         this.text = fragment;
         this.pos = 0;
         this.line = 1;
@@ -728,8 +769,12 @@ export class VJParser {
             return { expr: null, errors: this.errors };
         }
         const expr = this.parseExpression();
-        if (this.match('PUNCTUATION', ';')) {
+        if (allowTerminator && this.match('PUNCTUATION', ';')) {
             this.consume();
+        }
+        if (!this.match('EOF')) {
+            const unexpected = this.currentToken();
+            this.errors.push({ message: `Unexpected token: ${unexpected.value}`, line: unexpected.line, column: unexpected.column, length: unexpected.value.length, severity: 'error' });
         }
         return { expr, errors: this.errors };
     }
@@ -856,13 +901,27 @@ export class VJParser {
     }
 
     private tokenizeString(quote: string, line: number, column: number, offset: number): void {
+        if (quote === '`') {
+            const end = templateEnd(this.text, this.pos);
+            const limit = end < 0 ? this.text.length : end;
+            let value = '';
+            while (this.pos < limit) {
+                if (this.text[this.pos] === '\n') { this.line++; this.column = 0; }
+                value += this.advance();
+            }
+            if (end < 0) this.errors.push({ message: 'Unterminated template literal', line, column, severity: 'error' });
+            this.tokens.push({ type: 'STRING', value, line, column, offset });
+            return;
+        }
         let value = this.advance(); // opening quote
+        let terminated = false;
 
         while (this.pos < this.text.length) {
             const ch = this.text[this.pos];
 
             if (ch === quote) {
                 value += this.advance();
+                terminated = true;
                 break;
             }
             if (ch === '\\') {
@@ -877,6 +936,7 @@ export class VJParser {
                     column,
                     severity: 'error'
                 });
+                terminated = true;
                 break;
             } else {
                 if (ch === '\n') {
@@ -885,6 +945,10 @@ export class VJParser {
                 }
                 value += this.advance();
             }
+        }
+
+        if (!terminated) {
+            this.errors.push({ message: 'Unterminated string literal', line, column, severity: 'error' });
         }
 
         this.tokens.push({
@@ -4769,6 +4833,18 @@ export class VJParser {
     private parsePrimary(): ASTNode {
         const token = this.currentToken();
 
+        if (token.type === 'KEYWORD' && token.value === 'async') {
+            this.consume();
+            const expression = this.parsePrimary();
+            if (expression.type === 'LambdaExpression') {
+                expression.modifiers = [...(expression.modifiers || []), 'async'];
+                expression.location.start = { line: token.line, column: token.column, offset: token.offset };
+            } else {
+                this.errors.push({ message: "Expected lambda after 'async'", line: token.line, column: token.column, length: token.value.length, severity: 'error' });
+            }
+            return expression;
+        }
+
         if (token.type === 'NUMBER') {
             this.consume();
             return {
@@ -4785,7 +4861,7 @@ export class VJParser {
         if (token.type === 'STRING') {
             this.consume();
             // Backtick strings may contain `${expr}` interpolations (product InterpolatedString).
-            if (token.value.startsWith('`') && token.value.includes('${')) {
+            if (token.value.startsWith('`') && token.value.endsWith('`')) {
                 return this.parseInterpolatedStringLiteral(token);
             }
             return {
@@ -5115,11 +5191,7 @@ export class VJParser {
     private parseInterpolatedStringLiteral(token: Token): ASTNode {
         const location = {
             start: { line: token.line, column: token.column, offset: token.offset },
-            end: {
-                line: token.line,
-                column: token.column + token.value.length,
-                offset: token.offset + token.value.length
-            }
+            end: offsetToLocation(this.text, token.offset + token.value.length)
         };
         const inner = token.value.slice(1, -1);
         const parts: ASTNode[] = [];
@@ -5129,6 +5201,33 @@ export class VJParser {
         const pushLiteral = (text: string) => {
             if (text.length === 0) {
                 return;
+            }
+            for (let index = 0; index < text.length; index++) {
+                if (text[index] !== '\\' || index + 1 >= text.length) continue;
+                const escape = text[++index];
+                if ((escape >= '1' && escape <= '9') ||
+                    (escape === '0' && text[index + 1] >= '0' && text[index + 1] <= '9')) {
+                    const at = offsetToLocation(this.text, token.offset + 1 + litStart + index - 1);
+                    this.errors.push({ message: 'Invalid template escape', line: at.line, column: at.column, length: 2, severity: 'error' });
+                    continue;
+                }
+                if (escape !== 'x' && escape !== 'u') continue;
+                const tail = text.slice(index + 1);
+                const matched = escape === 'u' && tail.startsWith('{')
+                    ? /^\{([0-9a-fA-F]+)\}/.exec(tail)
+                    : new RegExp(`^([0-9a-fA-F]{${escape === 'x' ? 2 : 4}})`).exec(tail);
+                const codepoint = matched ? Number.parseInt(matched[1], 16) : -1;
+                const pair = matched && escape === 'u' && codepoint >= 0xd800 && codepoint <= 0xdbff
+                    ? /^\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))/.exec(tail.slice(matched[0].length)) : null;
+                const low = pair ? Number.parseInt(pair[1] || pair[2], 16) : -1;
+                const validPair = low >= 0xdc00 && low <= 0xdfff;
+                if (!matched || codepoint > 0x10ffff ||
+                    (codepoint >= 0xd800 && codepoint <= 0xdfff && !validPair)) {
+                    const at = offsetToLocation(this.text, token.offset + 1 + litStart + index - 1);
+                    this.errors.push({ message: 'Invalid template escape', line: at.line, column: at.column, length: 2, severity: 'error' });
+                } else {
+                    index += matched[0].length + (validPair ? pair![0].length : 0);
+                }
             }
             parts.push({
                 type: 'StringLiteral',
@@ -5146,43 +5245,18 @@ export class VJParser {
                 pushLiteral(inner.slice(litStart, i));
                 i += 2;
                 const exprStart = i;
-                let depth = 1;
-                let inString: '"' | "'" | '`' | null = null;
-                while (i < inner.length && depth > 0) {
-                    const ch = inner[i];
-                    if (inString) {
-                        if (ch === '\\' && i + 1 < inner.length) {
-                            i += 2;
-                            continue;
-                        }
-                        if (ch === inString) {
-                            inString = null;
-                        }
-                        i++;
-                        continue;
-                    }
-                    if (ch === '"' || ch === "'" || ch === '`') {
-                        inString = ch;
-                        i++;
-                        continue;
-                    }
-                    if (ch === '{') {
-                        depth++;
-                    } else if (ch === '}') {
-                        depth--;
-                        if (depth === 0) {
-                            break;
-                        }
-                    }
-                    i++;
-                }
+                const end = interpolationEnd(inner, i);
+                i = end < 0 ? inner.length : end;
                 const exprSource = inner.slice(exprStart, i);
-                const expr = this.parseEmbeddedExpression(exprSource, location);
+                const expr = this.parseEmbeddedExpression(exprSource, token.offset + 1 + exprStart);
                 if (expr) {
                     parts.push(expr);
                 }
                 if (i < inner.length && inner[i] === '}') {
                     i++;
+                } else {
+                    const start = offsetToLocation(this.text, token.offset + 1 + exprStart - 2);
+                    this.errors.push({ message: 'Unterminated template interpolation', line: start.line, column: start.column, length: 2, severity: 'error' });
                 }
                 litStart = i;
                 continue;
@@ -5211,30 +5285,16 @@ export class VJParser {
 
     private parseEmbeddedExpression(
         source: string,
-        location: ASTNode['location']
+        offset: number
     ): ASTNode | null {
-        const trimmed = source.trim();
-        if (!trimmed) {
+        const base = offsetToLocation(this.text, offset);
+        if (!source.trim()) {
+            this.errors.push({ message: 'Expected template interpolation expression', line: base.line, column: base.column, severity: 'error' });
             return null;
         }
-        try {
-            const embedded = new VJParser();
-            const result = embedded.parse(`func __interp() -> any { return ${trimmed} }`);
-            if (result.errors.length > 0) {
-                return {
-                    type: 'Identifier',
-                    name: trimmed,
-                    location
-                };
-            }
-            const fn = result.ast.children?.find(child => child.type === 'FunctionDeclaration');
-            const block = fn?.children?.find(child => child.type === 'Block');
-            const ret = block?.children?.find(child => child.type === 'ReturnStatement');
-            const expr = ret?.children?.[0];
-            return expr || null;
-        } catch {
-            return null;
-        }
+        const result = new VJParser().parseExpressionText(source, false);
+        this.errors.push(...result.errors.map(error => shiftParseErrorAbsolute(error, offset, base.line, base.column)));
+        return result.expr ? shiftAstNodeAbsolute(result.expr, offset, base.line, base.column) : null;
     }
 
     private parseObjectLiteral(): ASTNode {
