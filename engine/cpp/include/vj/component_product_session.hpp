@@ -274,7 +274,6 @@ public:
     struct HttpWorkerReady {
         std::pair<std::string, unsigned> endpoint;
         std::shared_ptr<ComponentHttpJobCoordinator::ConnectionHandoff> queue;
-        HostLoop& loop;
     };
     using HttpReady = std::function<void(HttpWorkerReady)>;
     std::optional<ComponentProductResult> execute_http_worker(
@@ -287,10 +286,10 @@ public:
         return drive(program_->source()->entry_function(), error, false,
             [&](ComponentHttpJobCoordinator& coordinator, unsigned function, std::string& detail) {
                 return coordinator.start_for_handoff(function, detail,
-                    [this, &coordinator, queue_capacity, ready](std::string& startup_error) {
+                    [&coordinator, queue_capacity, ready](std::string& startup_error) {
                         auto queue = coordinator.connection_handoff(queue_capacity, startup_error);
                         if (!queue) return false;
-                        ready({*coordinator.handoff_endpoint(), std::move(queue), *http_loop_});
+                        ready({*coordinator.handoff_endpoint(), std::move(queue)});
                         return true;
                     });
             });
