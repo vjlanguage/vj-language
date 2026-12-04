@@ -19,10 +19,16 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <atomic>
+#include <future>
+#include <mutex>
+#include <thread>
+#include <variant>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <variant>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -98,9 +104,12 @@ struct HttpTransport::Impl {
     }
 
     struct Profile {
+        static inline std::atomic<std::uint64_t> next_owner_id{0};
+        const std::uint64_t owner_id = next_owner_id.fetch_add(1, std::memory_order_relaxed);
         struct RequestSample {
             std::uint64_t transport_id = 0;
             std::uint64_t request_id_hash = 0;
+            std::uint64_t received_us = 0;
             std::uint64_t elapsed_us = 0;
             std::uint64_t admission_us = 0;
             std::uint64_t handler_response_us = 0;
@@ -125,6 +134,7 @@ struct HttpTransport::Impl {
               request_samples(std::min(window_capacity, profile_request_sample_max)) {}
 
         void record(std::uint64_t transport_id, std::uint64_t request_id_hash,
+                    std::chrono::steady_clock::time_point received,
                     std::chrono::steady_clock::duration elapsed,
                     std::chrono::steady_clock::duration admission,
                     std::chrono::steady_clock::duration handler_response,
@@ -147,7 +157,8 @@ struct HttpTransport::Impl {
                     return value < 0 ? std::uint64_t{0} : static_cast<std::uint64_t>(value);
                 };
                 request_samples[request_sample_next] = {
-                    transport_id,     request_id_hash,         nonnegative_micros,
+                    transport_id,     request_id_hash,         to_us(received.time_since_epoch()),
+                    nonnegative_micros,
                     to_us(admission), to_us(handler_response), to_us(response_write)};
                 request_sample_next = (request_sample_next + 1) % request_samples.size();
                 if (request_sample_count < request_samples.size())
@@ -215,15 +226,19 @@ struct HttpTransport::Impl {
                     request_samples[(first_sample + offset) % request_samples.size()];
                 std::fprintf(stderr,
                              "[VJ_HTTP_PROFILE] owner=component-http-transport transport_id=%llu "
-                             "request_id_hash=%016llx "
+                             "request_id_hash=%016llx owner_id=%llu received_us=%llu "
                              "request_span_us=%llu admission_us=%llu handler_response_us=%llu "
-                             "response_write_us=%llu\n",
+                             "response_write_us=%llu thread_key=%llu\n",
                              static_cast<unsigned long long>(sample.transport_id),
                              static_cast<unsigned long long>(sample.request_id_hash),
+                             static_cast<unsigned long long>(owner_id),
+                             static_cast<unsigned long long>(sample.received_us),
                              static_cast<unsigned long long>(sample.elapsed_us),
                              static_cast<unsigned long long>(sample.admission_us),
                              static_cast<unsigned long long>(sample.handler_response_us),
-                             static_cast<unsigned long long>(sample.response_write_us));
+                             static_cast<unsigned long long>(sample.response_write_us),
+                             static_cast<unsigned long long>(
+                                 std::hash<std::thread::id>{}(std::this_thread::get_id())));
             }
         }
     };
@@ -232,7 +247,7 @@ struct HttpTransport::Impl {
         std::uint64_t id;
         uWS::HttpResponse<false>* response;
         HttpTransportRequest request;
-        std::string output;
+        HttpTransportText output;
         std::unique_ptr<std::ifstream> file;
         std::size_t file_length = 0;
         std::uint64_t profile_request_id_hash = 0;
@@ -304,6 +319,7 @@ struct HttpTransport::Impl {
             if (profile) {
                 const auto completed_at = std::chrono::steady_clock::now();
                 profile->record(connection->id, connection->profile_request_id_hash,
+                                connection->started,
                                 completed_at - connection->started,
                                 connection->dispatched_at - connection->started,
                                 connection->response_ready_at - connection->dispatched_at,
@@ -320,13 +336,13 @@ struct HttpTransport::Impl {
             return false;
         if (connection->file)
             return write_file(connection, offset);
-        if (offset > connection->output.size()) {
+        if (offset > connection->output.view().size()) {
             connection->response->close();
             return false;
         }
         const auto [accepted, complete] = connection->response->tryEnd(
-            std::string_view(connection->output).substr(static_cast<std::size_t>(offset)),
-            connection->output.size());
+            connection->output.view().substr(static_cast<std::size_t>(offset)),
+            connection->output.view().size());
         if (complete) {
             connection->response_completed = true;
             discard(connection);
@@ -371,6 +387,7 @@ struct HttpTransport::Impl {
             request_callback(connection->id, std::move(connection->request));
         } catch (...) {
             // No exception may unwind through the socket event loop.
+            connection->dispatched = false;
             if (connection->response)
                 connection->response->close();
         }
@@ -527,7 +544,229 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
         throw;
     }
 }
+struct HttpTransport::Reactor : std::enable_shared_from_this<Reactor> {
+    struct Request { std::uint64_t id; HttpTransportRequest value; };
+    struct Abort { std::uint64_t id; };
+    struct Response { std::uint64_t id; HttpTransportResponse value; };
+    using Completion = std::function<void()>;
+    using Inbound = std::variant<Request, Abort, Completion>;
+    using Outbound = std::variant<Response, Completion>;
+    static constexpr std::size_t mailbox_capacity = 65536;
+
+    RequestCallback request;
+    AbortCallback aborted;
+    std::vector<Inbound> inbound, inbound_batch;
+    std::vector<Outbound> outbound, outbound_batch;
+    HostLoop& worker;
+    std::mutex mutex;
+    HostLoop* loop = nullptr;
+    std::string failure;
+    unsigned port = 0;
+    bool active = true;
+    std::atomic<bool> stopping{false};
+    std::thread thread;
+
+    Reactor(HostLoop& owner, RequestCallback request, AbortCallback aborted)
+        : request(std::move(request)), aborted(std::move(aborted)), worker(owner) {}
+
+    ~Reactor() {
+        stop();
+        if (thread.joinable()) thread.join();
+    }
+
+    void stop() {
+        std::lock_guard lock(mutex);
+        stopping.store(true, std::memory_order_relaxed);
+        if (loop) loop->wake();
+    }
+
+    void report_failure(std::string message) {
+        {
+            std::lock_guard lock(mutex);
+            failure = std::move(message);
+        }
+        worker.wake();
+    }
+
+    void send_to_worker(Inbound message) {
+        std::lock_guard lock(mutex);
+        if (inbound.size() == mailbox_capacity)
+            throw std::length_error("HTTP worker mailbox is full");
+        const bool notify = inbound.empty();
+        inbound.push_back(std::move(message));
+        if (!notify) return;
+        try {
+            // Keep the mailbox drain in the callback phase, before the checked
+            // coordinator pumps the newly admitted requests.
+            worker.post([weak = weak_from_this()] {
+                if (auto state = weak.lock()) state->receive_on_worker();
+            });
+        } catch (...) {
+            inbound.pop_back();
+            throw;
+        }
+    }
+
+    void receive_on_worker() {
+        {
+            std::lock_guard lock(mutex);
+            inbound.swap(inbound_batch);
+        }
+        struct Clear {
+            std::vector<Inbound>& batch;
+            ~Clear() { batch.clear(); }
+        } clear{inbound_batch};
+        for (auto& message : inbound_batch) {
+            if (!active) break;
+            if (auto* input = std::get_if<Request>(&message))
+                request(input->id, std::move(input->value));
+            else if (auto* abort = std::get_if<Abort>(&message))
+                aborted(abort->id);
+            else
+                std::get<Completion>(message)();
+        }
+    }
+
+    bool send_to_reactor(Outbound message, std::string& error) {
+        std::lock_guard lock(mutex);
+        if (!loop || !active) {
+            error = "HTTP reactor is closed";
+            return false;
+        }
+        if (outbound.size() == mailbox_capacity) {
+            error = "HTTP reactor mailbox is full";
+            return false;
+        }
+        const bool notify = outbound.empty();
+        try {
+            outbound.push_back(std::move(message));
+        } catch (const std::exception& failure) {
+            error = failure.what();
+            return false;
+        }
+        if (notify) loop->wake();
+        return true;
+    }
+
+    void receive_on_reactor(HttpTransport& target) {
+        {
+            std::lock_guard lock(mutex);
+            outbound.swap(outbound_batch);
+        }
+        try {
+            for (auto& message : outbound_batch) {
+                if (auto* response = std::get_if<Response>(&message)) {
+                    std::string detail;
+                    // A disconnect can retire the socket before its response arrives.
+                    (void)target.respond(response->id, std::move(response->value), detail);
+                } else {
+                    target.drain([this, completed = std::move(std::get<Completion>(message))]() mutable {
+                        try {
+                            send_to_worker(std::move(completed));
+                        } catch (const std::exception& exception) {
+                            report_failure(exception.what());
+                        }
+                    });
+                }
+            }
+        } catch (const std::exception& exception) {
+            report_failure(exception.what());
+            target.close();
+        }
+        outbound_batch.clear();
+    }
+};
+
+HttpTransport::HttpTransport(HostLoop& loop) : loop_(loop) {}
+
+std::unique_ptr<HttpTransport> HttpTransport::listen_on_reactor(
+    HostLoop& loop, RequestCallback request, AbortCallback aborted,
+    std::function<void(std::string)> failure, const std::string& host,
+    unsigned port, std::size_t body_limit, std::string& error) {
+    auto owner = std::unique_ptr<HttpTransport>(new HttpTransport(loop));
+    auto reactor = std::make_shared<Reactor>(loop, std::move(request), std::move(aborted));
+    std::promise<unsigned> ready;
+    auto opened = ready.get_future();
+    auto* state = reactor.get();
+    reactor->thread = std::thread(
+        [state, ready = std::move(ready), host, port, body_limit]() mutable {
+            bool published = false;
+            try {
+                HostLoop reactor_loop;
+                HttpTransport transport(reactor_loop,
+                    [state](auto id, auto input) {
+                        state->send_to_worker(Reactor::Request{id, std::move(input)});
+                    },
+                    [state](auto id) {
+                        try {
+                            state->send_to_worker(Reactor::Abort{id});
+                        } catch (const std::exception& failure) {
+                            state->report_failure(failure.what());
+                        }
+                    });
+                std::string error;
+                if (!transport.listen(host, port, body_limit, error))
+                    throw std::runtime_error(error);
+                reactor_loop.watch(state, [&] {
+                    if (state->stopping.load(std::memory_order_relaxed)) transport.close();
+                    else state->receive_on_reactor(transport);
+                });
+                struct Detach {
+                    Reactor& state;
+                    HostLoop& loop;
+                    ~Detach() {
+                        std::lock_guard lock(state.mutex);
+                        state.loop = nullptr;
+                        loop.unwatch(&state);
+                    }
+                } detach{*state, reactor_loop};
+                {
+                    std::lock_guard lock(state->mutex);
+                    state->loop = &reactor_loop;
+                }
+                ready.set_value(transport.port());
+                published = true;
+                reactor_loop.run();
+            } catch (...) {
+                if (!published) {
+                    ready.set_exception(std::current_exception());
+                } else {
+                    try {
+                        throw;
+                    } catch (const std::exception& failure) {
+                        state->report_failure(failure.what());
+                    } catch (...) {
+                        state->report_failure("HTTP reactor failed");
+                    }
+                }
+            }
+        });
+    try {
+        reactor->port = opened.get();
+        loop.watch(state, [state, failure = std::move(failure)] {
+            std::string error;
+            {
+                std::lock_guard lock(state->mutex);
+                error = std::exchange(state->failure, {});
+            }
+            if (!error.empty() && state->active) failure(std::move(error));
+        });
+    } catch (const std::exception& failure) {
+        error = failure.what();
+        return {};
+    }
+    owner->reactor_ = std::move(reactor);
+    return owner;
+}
+
 HttpTransport::~HttpTransport() {
+    if (reactor_) {
+        close();
+        reactor_->thread.join();
+        loop_.unwatch(reactor_.get());
+        return;
+    }
+
     if (!impl_)
         return;
     // Owners must be destroyed on the thread that runs their callbacks.
@@ -545,6 +784,14 @@ HttpTransport::~HttpTransport() {
 }
 bool HttpTransport::listen(const std::string& host, unsigned port, std::size_t body_limit,
                            std::string& error) {
+    return listen(host, port, body_limit, error, false);
+}
+bool HttpTransport::listen_exclusive(const std::string& host, unsigned port,
+                                     std::size_t body_limit, std::string& error) {
+    return listen(host, port, body_limit, error, true);
+}
+bool HttpTransport::listen(const std::string& host, unsigned port, std::size_t body_limit,
+                           std::string& error, bool exclusive_port) {
     impl_->check_owner();
     error.clear();
     if (impl_->listening || impl_->draining || impl_->stopping || port > 65535 ||
@@ -557,7 +804,8 @@ bool HttpTransport::listen(const std::string& host, unsigned port, std::size_t b
         return false;
     }
     impl_->limit = body_limit;
-    impl_->app->listen(host, static_cast<int>(port), [this](auto* socket) {
+    impl_->app->listen(host, static_cast<int>(port),
+                       exclusive_port ? LIBUS_LISTEN_EXCLUSIVE_PORT : 0, [this](auto* socket) {
         if (socket) {
             impl_->listener = socket;
             impl_->bound_port = static_cast<unsigned>(
@@ -585,30 +833,39 @@ bool HttpTransport::open_for_handoff(std::size_t body_limit, std::string& error)
     return true;
 }
 bool HttpTransport::adopt_connection(int descriptor, std::string& error) {
+    return adopt_connection(descriptor, error, false);
+}
+bool HttpTransport::adopt_configured_connection(int descriptor, std::string& error) {
+    return adopt_connection(descriptor, error, true);
+}
+bool HttpTransport::adopt_connection(int descriptor, std::string& error, bool configured) {
     impl_->check_owner();
     error.clear();
     if (!impl_->listening || impl_->listener || impl_->draining || impl_->stopping) {
         error = "HTTP connection handoff requires an open transport without a listener";
         return false;
     }
-    const int status = fcntl(descriptor, F_GETFL);
-    if (status < 0 || fcntl(descriptor, F_SETFL, status | O_NONBLOCK) < 0 ||
-        fcntl(descriptor, F_SETFD, FD_CLOEXEC) < 0) {
-        error = "HTTP handed-off socket descriptor setup failed";
-        return false;
-    }
+    if (!configured) {
+        const int status = fcntl(descriptor, F_GETFL);
+        if (status < 0 || fcntl(descriptor, F_SETFL, status | O_NONBLOCK) < 0 ||
+            fcntl(descriptor, F_SETFD, FD_CLOEXEC) < 0) {
+            error = "HTTP handed-off socket descriptor setup failed";
+            return false;
+        }
 #ifdef SO_NOSIGPIPE
-    const int enabled = 1;
-    if (setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) != 0) {
-        error = "HTTP handed-off socket signal suppression setup failed";
-        return false;
-    }
+        const int enabled = 1;
+        if (setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) != 0) {
+            error = "HTTP handed-off socket signal suppression setup failed";
+            return false;
+        }
 #endif
+    }
     impl_->app->adoptSocket(descriptor);
     return true;
 }
 #endif
 unsigned HttpTransport::port() const noexcept {
+    if (reactor_) return reactor_->port;
     return impl_->bound_port;
 }
 void HttpTransport::run() {
@@ -616,6 +873,9 @@ void HttpTransport::run() {
     loop_.run();
 }
 bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, std::string& error) {
+    if (reactor_) {
+        return reactor_->send_to_reactor(Reactor::Response{id, std::move(response)}, error);
+    }
     impl_->check_owner();
     error.clear();
     const auto found = impl_->connections.find(id);
@@ -643,7 +903,8 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
     if (impl_->profile)
         connection->response_ready_at = std::chrono::steady_clock::now();
     if (impl_->profile) {
-        for (const auto& [name, value] : response.headers) {
+        for (const auto& [header_name, value] : response.headers) {
+            const auto name=header_name.view();
             if (name.size() != 12)
                 continue;
             constexpr std::string_view request_id_header = "x-request-id";
@@ -665,7 +926,7 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
     const bool response_content_suppressed =
         http_response_body_policy(response.status, connection->head, 0).suppress_body;
     if (!response.file_path.empty()) {
-        if (!response.body.empty() || response.file_path.find('\0') != std::string::npos) {
+        if (!response.body.view().empty() || response.file_path.find('\0') != std::string::npos) {
             reject_application_response("file-shape");
         }
         if (!response.file_path.empty()) {
@@ -727,7 +988,7 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
     connection->writing = true;
     const auto policy = http_response_body_policy(
         response.status, connection->head,
-        connection->file ? connection->file_length : connection->output.size());
+        connection->file ? connection->file_length : connection->output.view().size());
     connection->response->cork([&] {
         const auto status_line = std::to_string(response.status) + " ";
         connection->response->writeStatus(status_line);
@@ -751,6 +1012,12 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
     return true;
 }
 void HttpTransport::drain(std::function<void()> completed) {
+    if (reactor_) {
+        std::string error;
+        if (!reactor_->send_to_reactor(std::move(completed), error))
+            throw std::runtime_error(error);
+        return;
+    }
     impl_->check_owner();
     if (impl_->draining)
         return;
@@ -766,6 +1033,11 @@ void HttpTransport::drain(std::function<void()> completed) {
     impl_->finish_drain();
 }
 void HttpTransport::close() {
+    if (reactor_) {
+        reactor_->active = false;
+        reactor_->stop();
+        return;
+    }
     impl_->check_owner();
     if (impl_->stopping)
         return;

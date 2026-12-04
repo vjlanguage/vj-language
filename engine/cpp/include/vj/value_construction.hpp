@@ -13,6 +13,7 @@ class ComponentProductResult;
 class ConstructionRoots final {
     friend class ComponentProductResult;
     friend class ComponentLiteralPool;
+    friend class ComponentHttpValues;
     friend class ComponentSqlCodec;
     friend class ValueConstruction;
     friend class RegisteredComponentFrame;

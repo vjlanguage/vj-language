@@ -4,6 +4,7 @@
 #include "vj/sqlite_pool.hpp"
 #include "vj/native_worker_queue.hpp"
 #include "vj/database_task_timeline.hpp"
+#include <variant>
 
 namespace vj::engine::cpp {
 
@@ -20,11 +21,31 @@ public:
         std::string sql;
         std::vector<SqliteValue> parameters;
     };
+    class StatementText final {
+        struct Shared {
+            std::shared_ptr<const char> data;
+            std::size_t size;
+        };
+        std::variant<std::string, Shared> storage_;
+    public:
+        StatementText() = default;
+        StatementText(const char* text) : storage_(std::string(text)) {}
+        StatementText(std::string text) : storage_(std::move(text)) {}
+        StatementText(std::shared_ptr<const char> data, std::size_t size)
+            : storage_(Shared{std::move(data), size}) {}
+        std::string_view view() const noexcept {
+            if(const auto* shared=std::get_if<Shared>(&storage_))
+                return shared->data ? std::string_view(shared->data.get(),shared->size) : std::string_view{};
+            return std::get<std::string>(storage_);
+        }
+        bool empty() const noexcept { return view().empty(); }
+        bool operator==(std::string_view text) const noexcept { return view()==text; }
+    };
     struct Request {
         std::uint64_t id;
         Operation operation;
         std::unique_ptr<SqlitePool::Lease> lease;
-        std::string sql;
+        StatementText sql;
         std::vector<SqliteValue> parameters;
         std::optional<OpenOptions> open = std::nullopt;
         bool transaction = false;
@@ -32,7 +53,8 @@ public:
         bool classify_writes = false;
         bool busy_budget_exhausted = false;
         bool account_turn = false;
-        std::shared_ptr<std::atomic<bool>> cancellation;
+        // The submitting owner keeps this flag alive through completion, including retries.
+        const std::atomic<bool>* cancellation = nullptr;
         bool profile = false;
         std::chrono::steady_clock::time_point profile_submitted{};
         std::chrono::steady_clock::time_point profile_acquired{};
@@ -58,11 +80,14 @@ public:
         std::chrono::steady_clock::time_point profile_worker_finished{};
         std::chrono::steady_clock::time_point profile_completion_published{};
     };
+    using ExecutionPool = SqliteExecutionPool<Request>;
+
     SqliteWorkerQueue(std::size_t workers, std::size_t capacity,
         void (*notify)(void*) noexcept = nullptr, void* context = nullptr,
-        bool profile_completion_publication = false)
+        bool profile_completion_publication = false,
+        std::shared_ptr<ExecutionPool> shared_pool = {})
         : queue_(workers, capacity, notify, context,
-            profile_completion_publication ? mark_completion_published : nullptr) {}
+            profile_completion_publication ? mark_completion_published : nullptr, std::move(shared_pool)) {}
     bool submit(Request& request, SqliteError& error) {
         error = {};
         const bool valid_open = request.operation == Operation::Open && request.open &&
@@ -82,6 +107,7 @@ public:
         return true;
     }
     auto take() { return queue_.take(); }
+    auto take_if_published() { return queue_.take_if_published(); }
     auto wait_take(std::chrono::milliseconds timeout) { return queue_.wait_take(timeout); }
     auto pending_results() { return queue_.pending_results(); }
     void stop() noexcept { queue_.stop(); }
@@ -103,14 +129,23 @@ private:
             if (request.observe_timing) result.timing.start = DatabaseTaskTimeline::monotonic();
             const auto cpu_start = request.observe_timing ? DatabaseTaskTimeline::thread_cpu() : 0;
             bool needs_writer = false;
-            // Request may move into a parked/deferred completion. Keep the
-            // callback token alive independently until the scope is removed.
+            // Request may move into a parked/deferred completion.
             const auto cancellation = request.cancellation;
             try {
-                auto scope = result.lease ? result.lease->cancellation_scope(cancellation.get()) :
+                const bool cancelled = cancellation && cancellation->load(std::memory_order_relaxed);
+                bool opening_wait = false;
+                auto scope = !cancelled && result.lease && result.lease->ensure_connection(result.error, &opening_wait, cancellation)
+                    ? result.lease->cancellation_scope(cancellation) :
                     SqliteConnection::CancellationScope{};
-                if (cancellation && cancellation->load(std::memory_order_relaxed))
-                    result.error = {9, "native database operation cancelled"};
+                if (opening_wait) {
+                    result.error = {};
+                    request.lease = std::move(result.lease);
+                    result.parked_for_admission = true;
+                    result.parked_at = std::chrono::steady_clock::now();
+                    result.parked_read.emplace(std::move(request));
+                } else if (result.error.code || (cancellation && cancellation->load(std::memory_order_relaxed))) {
+                    if (!result.error.code) result.error = {9, "native database operation cancelled"};
+                }
                 else if (request.operation == Operation::Open)
                     result.pool = SqlitePool::open(request.open->filename,
                     request.open->connections, request.open->storage, *request.open->cleanup, result.error);
@@ -118,7 +153,7 @@ private:
                     result.error={21,"SQLite transaction is no longer active"};
                 else if (request.operation == Operation::Query) {
                     bool admission_wait = false;
-                    if (result.lease->has_query() || result.lease->start_query(request.sql,
+                    if (result.lease->has_query() || result.lease->start_query(request.sql.view(),
                         request.parameters, result.error, !request.classify_writes, needs_writer, &admission_wait)) {
                         const auto progress = result.lease->poll_query(result.error, result.rows);
                         if (progress == SqliteConnection::Query::Progress::Busy && !request.busy_budget_exhausted) {
@@ -151,7 +186,7 @@ private:
                     }
                 }
                 else if(request.operation==Operation::Execute)
-                    result.affected = result.lease->execute(request.sql, request.parameters, result.error);
+                    result.affected = result.lease->execute(request.sql.view(), request.parameters, result.error);
                 else {
                     const auto operation=request.operation==Operation::Begin?SqliteTransactionControl::BeginImmediate:
                         request.operation==Operation::Commit?SqliteTransactionControl::Commit:SqliteTransactionControl::Rollback;

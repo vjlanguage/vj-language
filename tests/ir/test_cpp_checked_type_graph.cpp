@@ -95,7 +95,6 @@ static void test_checked_typed_body_seal_is_fail_closed() {
 
     CheckedBodySummary summary;
     summary.expression_order = {&expression};
-    summary.expression_order_keys.insert(&expression);
     CheckedExpressionStructure expression_structure;
     expression_structure.expression = &expression;
     expression_structure.kind = EXPR_INTEGER;

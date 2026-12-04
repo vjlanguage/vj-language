@@ -356,8 +356,22 @@ public:
     using Super::close;
 
     /* See AsyncSocket */
-    using Super::getRemoteAddress;
-    using Super::getRemoteAddressAsText;
+    std::string_view getRemoteAddress() {
+        auto *data = getHttpResponseData();
+        if (data->remoteAddressLength < 0) {
+            int length = sizeof(data->remoteAddress);
+            us_socket_remote_address(SSL, (us_socket_t *) this, data->remoteAddress, &length);
+            if (!length) {
+                return {};
+            }
+            data->remoteAddressLength = length;
+        }
+        return {data->remoteAddress, (size_t) data->remoteAddressLength};
+    }
+
+    std::string_view getRemoteAddressAsText() {
+        return Super::addressAsText(getRemoteAddress());
+    }
     using Super::getNativeHandle;
 
     /* Throttle reads and writes */

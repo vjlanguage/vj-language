@@ -7,6 +7,8 @@
 #include "vj/utf8_scalars.hpp"
 #include "vj/runtime/startup_trace_impl.hpp"
 #include <memory>
+#include <deque>
+#include <type_traits>
 #include <cstdlib>
 #include <thread>
 #include <variant>
@@ -30,6 +32,7 @@ struct ComponentCodePolicy {
 
 class ComponentCollector;
 class ComponentJson;
+class ComponentAggregateExecutor;
 
 class ComponentHeap final {
 public:
@@ -85,6 +88,10 @@ public:
         static std::size_t width(unsigned char first) noexcept{return first<0x80?1:first<0xe0?2:first<0xf0?3:4;}
     public:
         std::string_view text() const noexcept{return text_;}
+        bool covers_backing() const noexcept { return storage_ && text_.size()==storage_->size(); }
+        std::shared_ptr<const char> share_data() const noexcept {
+            return {storage_, text_.data()};
+        }
         std::size_t scalars() const noexcept{return scalars_;}
         template<class Consumer> bool each_scalar(Consumer&& consume) const {
             for(std::size_t at=0;at<text_.size();){const auto count=width(static_cast<unsigned char>(text_[at]));
@@ -117,6 +124,7 @@ public:
 private:
     friend class ComponentCollector;
     friend class ComponentJson;
+    friend class ComponentAggregateExecutor;
     // Strings own immutable backing storage separately from their logical
     // range.  A scalar slice therefore publishes a small handle while keeping
     // the original bytes alive; it does not copy the selected substring.
@@ -126,21 +134,51 @@ private:
         std::size_t length;
         std::size_t scalars;
     };
-    // Published arrays are immutable.  Chunks are shared between versions so
+    // Ordinary arrays are immutable. Chunks are shared between versions so
     // append/update does not copy the complete logical array.  A chunk is
     // aligned to element boundaries, which keeps element reads and GC walks
     // bounded even when an element spans multiple component words.
     static constexpr std::size_t array_chunk_elements = 64;
     struct ArrayChunk { std::size_t elements; std::vector<std::uint64_t> words; };
-    using ArrayChunks = std::vector<std::shared_ptr<const ArrayChunk>>;
+    using ArrayChunkPtr = std::shared_ptr<ArrayChunk>;
+    using ArrayChunks = std::vector<ArrayChunkPtr>;
+    using ArrayIndexPtr = std::shared_ptr<ArrayChunks>;
+    using ArrayStorage = std::variant<ArrayChunkPtr, ArrayIndexPtr>;
     struct Array {
         std::size_t count;
         std::size_t stride;
-        std::shared_ptr<const ArrayChunks> chunks;
+        ArrayStorage storage;
+
+        const ArrayChunkPtr& chunk(std::size_t index) const {
+            if (const auto* indexed = std::get_if<ArrayIndexPtr>(&storage))
+                return (*indexed)->at(index);
+            return std::get<ArrayChunkPtr>(storage);
+        }
+
+        std::size_t chunk_elements(std::size_t index) const {
+            return std::min(array_chunk_elements, count - index * array_chunk_elements);
+        }
+
+        ArrayChunk copy_visible_chunk(std::size_t index, std::size_t capacity) const {
+            const auto elements = chunk_elements(index);
+            const auto& words = chunk(index)->words;
+            ArrayChunk copy{elements, {}};
+            copy.words.reserve(capacity * stride);
+            copy.words.insert(copy.words.end(), words.begin(), words.begin() + elements * stride);
+            return copy;
+        }
+
+        ArrayChunks copy_chunk_index() const {
+            if (const auto* indexed = std::get_if<ArrayIndexPtr>(&storage))
+                return **indexed;
+            if (count == 0) return {};
+            return {std::get<ArrayChunkPtr>(storage)};
+        }
     };
     using Data = std::variant<String, std::vector<std::uint8_t>, Array, std::shared_ptr<NativeResource>>;
     struct Entry { std::uint32_t shape; Data data; };
-    struct Slot { std::uint32_t generation = 1; std::unique_ptr<Entry> entry; };
+    static_assert(std::is_nothrow_move_constructible_v<Data>);
+    struct Slot { std::uint32_t generation = 1; std::optional<Entry> entry; };
     ArenaIdentity arena_;
     std::shared_ptr<const CheckedValueLayouts> shapes_;
     ComponentNativePolicy native_;
@@ -149,7 +187,8 @@ private:
     bool references_bound_ = false;
     std::uint32_t max_entries_;
     std::size_t max_words_;
-    std::vector<Slot> slots_;
+    // Growing the slot table preserves addresses of existing entries.
+    std::deque<Slot> slots_;
     std::vector<std::uint32_t> free_;
     std::vector<std::uint64_t> scratch_;
     mutable std::vector<std::uint64_t> array_scratch_;
@@ -164,6 +203,11 @@ private:
     std::uint64_t bytes_allocations_ = 0;
     std::uint64_t array_allocations_ = 0;
     std::uint64_t resource_allocations_ = 0;
+    static constexpr std::array<std::string_view, 12> http_header_names_{
+        "accept", "accept-encoding", "authorization", "connection", "content-length",
+        "content-type", "cookie", "host", "origin", "user-agent", "x-correlation-id", "x-request-id",
+    };
+    std::array<std::optional<VjValue>, http_header_names_.size()> http_header_name_index_;
     AllocationOrigin allocation_origin_ = AllocationOrigin::Unknown;
     std::array<std::uint64_t, static_cast<std::size_t>(AllocationOrigin::Count)> origin_allocations_{};
     std::uint32_t aggregate_build_hot_function_ = UINT32_MAX;
@@ -196,18 +240,37 @@ private:
         if (!slot.entry || slot.generation != static_cast<std::uint32_t>(value.payload >> 32)) {
             error = "typed heap reference is stale"; return nullptr;
         }
-        return slot.entry.get();
+        return &*slot.entry;
+    }
+    const Entry* resolve_checked(std::uint32_t id, VjValue value, std::string& error) const {
+        if (id >= shapes_->layouts().size() || shapes_->layouts()[id].kind != ValueLayoutKind::Reference) {
+            error = "typed heap reference requires an admitted reference shape";
+            return nullptr;
+        }
+        const auto* entry = resolve(value, error);
+        if (!entry) {
+            error += " [shape=" + std::to_string(id) + ", kind=" +
+                std::to_string(static_cast<unsigned>(shapes_->graph().nodes()[id].kind)) + "]";
+            return nullptr;
+        }
+        if (entry->shape != id &&
+            !shapes_->graph().structurally_equivalent(id, entry->shape) &&
+            !shapes_->graph().relocatable_equivalent(id, entry->shape)) {
+            error = "typed heap reference shape differs";
+            return nullptr;
+        }
+        return entry;
     }
     VjValue reference(std::uint64_t payload) const noexcept { return {VJ_VALUE_HEAP_HANDLE, arena_.id(), payload}; }
     std::optional<VjValue> publish(std::uint32_t id, Data data, std::string& error) {
-        auto entry = std::make_unique<Entry>(Entry{id, std::move(data)});
         std::uint32_t index;
         if (free_.empty()) {
             if (slots_.size() >= max_entries_) { error = "typed heap entry limit reached"; return {}; }
             index = static_cast<std::uint32_t>(slots_.size());
             slots_.emplace_back();
         } else { index = free_.back(); free_.pop_back(); }
-        auto& slot = slots_[index]; slot.entry = std::move(entry);
+        auto& slot = slots_[index];
+        slot.entry.emplace(id, std::move(data));
         if(allocation_debt_!=UINT64_MAX)++allocation_debt_;
         if (vj::runtime::startup_trace_process_enabled()) {
             auto& origin_count = origin_allocations_[static_cast<std::size_t>(allocation_origin_)];
@@ -243,10 +306,17 @@ private:
             : VjValue{VJ_VALUE_FUNCTION_ID, arena_.id(), payload};
         return authority->validate(authority->context.get(), *shapes_, shape, value, error);
     }
-    std::shared_ptr<const ArrayChunks> build_array_chunks(std::size_t stride,
+    ArrayStorage build_array_chunks(std::size_t stride,
         std::size_t count, std::span<const std::uint64_t> words) const {
+        if (count == 0) return ArrayChunkPtr{};
+        if (count <= array_chunk_elements) {
+            auto first = std::make_shared<ArrayChunk>();
+            first->elements = count;
+            first->words.assign(words.begin(), words.end());
+            return ArrayChunkPtr(std::move(first));
+        }
         auto chunks = std::make_shared<ArrayChunks>();
-        chunks->reserve((count + array_chunk_elements - 1) / array_chunk_elements);
+        chunks->reserve(1 + (count - 1) / array_chunk_elements);
         for (std::size_t first = 0; first < count; first += array_chunk_elements) {
             const auto elements = std::min(array_chunk_elements, count - first);
             auto chunk = std::make_shared<ArrayChunk>();
@@ -257,27 +327,26 @@ private:
         }
         return chunks;
     }
-    std::shared_ptr<const ArrayChunks> build_array_chunks_owned(std::size_t stride,
+    ArrayStorage build_array_chunks_owned(std::size_t stride,
         std::size_t count, std::vector<std::uint64_t>&& words) const {
+        if (count == 0) return ArrayChunkPtr{};
         if (count <= array_chunk_elements) {
-            auto chunks = std::make_shared<ArrayChunks>();
             auto chunk = std::make_shared<ArrayChunk>();
             chunk->elements = count;
             chunk->words = std::move(words);
-            chunks->push_back(std::move(chunk));
-            return chunks;
+            return ArrayChunkPtr(std::move(chunk));
         }
         return build_array_chunks(stride, count, words);
     }
-    std::span<const std::uint64_t> array_element_words(const Array& array, std::size_t index) const {
+    static std::span<const std::uint64_t> array_element_words(const Array& array, std::size_t index) {
         const auto chunk_index = index / array_chunk_elements;
         const auto local = index % array_chunk_elements;
-        const auto& chunk = *array.chunks->at(chunk_index);
+        const auto& chunk = *array.chunk(chunk_index);
         return std::span<const std::uint64_t>(chunk.words).subspan(local * array.stride, array.stride);
     }
     std::optional<VjValue> publish_array(std::uint32_t id, std::size_t stride,
-        std::size_t count, std::shared_ptr<const ArrayChunks> chunks, std::string& error) {
-        return publish(id, Array{count, stride, std::move(chunks)}, error);
+        std::size_t count, ArrayStorage storage, std::string& error) {
+        return publish(id, Array{count, stride, std::move(storage)}, error);
     }
 public:
     ComponentHeap(std::shared_ptr<const CheckedValueLayouts> shapes,
@@ -313,23 +382,47 @@ public:
 
     // Shape validation is noncollecting. Native-use admission is resource().
     bool validate(std::uint32_t id, VjValue value, std::string& error) const {
-        if (id >= shapes_->layouts().size() || shapes_->layouts()[id].kind != ValueLayoutKind::Reference) {
-            error = "typed heap reference requires an admitted reference shape"; return false;
-        }
-        const auto* entry = resolve(value, error);
-        if (!entry) { error += " [shape=" + std::to_string(id) + ", kind=" + std::to_string(static_cast<unsigned>(shapes_->graph().nodes()[id].kind)) + "]"; return false; }
-        // References published from the same checked shape already carry the
-        // exact shape identity. Avoid walking the immutable graph in this
-        // common case; differing shapes retain the structural and relocatable
-        // equivalence checks below.
-        if (entry->shape == id) return true;
-        if (!shapes_->graph().structurally_equivalent(id, entry->shape) &&
-            !shapes_->graph().relocatable_equivalent(id, entry->shape)) {
-            error = "typed heap reference shape differs"; return false;
-        }
-        return true;
+        return resolve_checked(id, value, error) != nullptr;
     }
+    static constexpr auto http_header_name_count = http_header_names_.size();
+    static std::optional<std::size_t> http_header_name_slot(std::string_view name) {
+        const auto found = std::lower_bound(http_header_names_.begin(), http_header_names_.end(), name);
+        if (found == http_header_names_.end() || *found != name) return {};
+        return static_cast<std::size_t>(found - http_header_names_.begin());
+    }
+
+    std::optional<VjValue> make_http_header_name(std::uint32_t word, std::size_t slot, std::string& error) {
+        error.clear();
+        if (!enter(error)) return {};
+        if (slot >= http_header_names_.size()) {
+            error = "HTTP header name is outside the fixed dictionary";
+            return {};
+        }
+        auto& cached = http_header_name_index_[slot];
+        // The value and literal owners root their own handles. This lookup
+        // index is weak so it never extends a header name's lifetime.
+        if (cached) {
+            const auto* entry = resolve(*cached, error);
+            if (entry && word && entry->shape == word - 1) return cached;
+        }
+        cached = publish_string(word, http_header_names_[slot], error);
+        return cached;
+    }
+
+    std::optional<VjValue> make_program_string(std::uint32_t word, std::string_view value, std::string& error) {
+        const auto slot = http_header_name_slot(value);
+        return slot ? make_http_header_name(word, *slot, error) : publish_string(word, value, error);
+    }
+
     std::optional<VjValue> make_string(std::uint32_t word, std::string_view value, std::string& error) {
+        return publish_string(word, value, error);
+    }
+    std::optional<VjValue> make_string_owned(std::uint32_t word, std::string&& value, std::string& error) {
+        return publish_string(word, std::move(value), error);
+    }
+private:
+    template<class Text>
+    std::optional<VjValue> publish_string(std::uint32_t word, Text&& value, std::string& error) {
         error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
         const auto id = shape(word, error);
         if (!id) return {};
@@ -337,8 +430,10 @@ public:
         if (shapes_->graph().nodes()[*id].kind != IR_TYPE_STRING || !scalars) {
             error = "typed string requires String shape and valid UTF-8"; return {};
         }
-        return publish(*id, String{std::make_shared<const std::string>(value),0,value.size(),*scalars}, error);
+        const auto length = value.size();
+        return publish(*id, String{std::make_shared<const std::string>(std::forward<Text>(value)),0,length,*scalars}, error);
     }
+public:
     std::optional<VjValue> make_string_slice(std::uint32_t word, const StringView& input,
         std::uint64_t start, std::uint64_t end, std::string& error) {
         error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
@@ -403,13 +498,29 @@ public:
     std::optional<VjValue> make_array_update(std::uint32_t word, VjValue source,
         std::size_t index, std::span<const std::uint64_t> replacement,
         bool append, std::string& error) {
+        return make_array_update_impl(word, source, index, replacement, append, false, error);
+    }
+
+private:
+    // The admitted operation must prove that no other live value can observe
+    // the source slot. Chunk ownership cannot establish handle uniqueness.
+    std::optional<VjValue> append_certified_local_array(std::uint32_t word, VjValue source,
+        std::span<const std::uint64_t> replacement, std::string& error) {
+        return make_array_update_impl(word, source, std::nullopt, replacement, true, true, error);
+    }
+
+    std::optional<VjValue> make_array_update_impl(std::uint32_t word, VjValue source,
+        std::optional<std::size_t> position, std::span<const std::uint64_t> replacement,
+        bool append, bool replace_source, std::string& error) {
         error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
         const auto id = shape(word, error); if (!id) return {};
         const auto* source_entry = resolve(source, error); if (!source_entry) return {};
         const auto* array = std::get_if<Array>(&source_entry->data);
-        if (!array || !shapes_->graph().structurally_equivalent(*id, source_entry->shape)) {
+        if (!array || (replace_source ? *id != source_entry->shape
+            : !shapes_->graph().structurally_equivalent(*id, source_entry->shape))) {
             error = "typed array mutation source shape differs"; return {};
         }
+        const auto index = position.value_or(array->count);
         if ((!append && index >= array->count) || (append && index != array->count)) {
             error = "typed array mutation index is out of bounds"; return {};
         }
@@ -423,27 +534,79 @@ public:
             [&](std::uint32_t child, IRTypeKind kind, std::uint64_t payload) {
                 return validate_edge(child, kind, payload, error);
             }, error)) return {};
-        auto chunks = std::make_shared<ArrayChunks>(*array->chunks);
         const auto chunk_index = index / array_chunk_elements;
         const auto local = index % array_chunk_elements;
-        if (append && (chunks->empty() || chunks->back()->elements == array_chunk_elements)) {
-            auto chunk = std::make_shared<ArrayChunk>();
-            chunk->elements = 1;
-            chunk->words.assign(replacement.begin(), replacement.end());
-            chunks->push_back(std::move(chunk));
+        const bool new_chunk = append && local == 0;
+        ArrayChunkPtr changed;
+        if (new_chunk) {
+            changed = std::make_shared<ArrayChunk>();
+            changed->elements = 1;
+            changed->words.reserve(std::min<std::size_t>(array_chunk_elements, 8) * stride);
+            changed->words.assign(replacement.begin(), replacement.end());
         } else {
-            auto copied = std::make_shared<ArrayChunk>(*chunks->at(chunk_index));
-            if (append) {
-                copied->words.insert(copied->words.end(), replacement.begin(), replacement.end());
-                ++copied->elements;
+            const auto& previous = array->chunk(chunk_index);
+            if (append && previous->elements == local &&
+                replacement.size() <= previous->words.capacity() - previous->words.size()) {
+                // Spare capacity preserves all existing spans. Older array
+                // values continue to expose only their own logical prefix.
+                changed = previous;
+                // The replacement may borrow an existing element of this
+                // chunk. Read each word before appending it.
+                for (const auto word : replacement) changed->words.push_back(word);
+                ++changed->elements;
+                if (replace_source) {
+                    auto& entry = *slots_[static_cast<std::uint32_t>(source.payload) - 1].entry;
+                    std::get<Array>(entry.data).count = new_count;
+                    return source;
+                }
             } else {
-                std::copy(replacement.begin(), replacement.end(), copied->words.begin() + local * stride);
+                const auto capacity = append ? std::min(array_chunk_elements, 2 * (local + 1))
+                                             : array->chunk_elements(chunk_index);
+                changed = std::make_shared<ArrayChunk>(array->copy_visible_chunk(chunk_index, capacity));
+                if (append) {
+                    changed->words.insert(changed->words.end(), replacement.begin(), replacement.end());
+                    ++changed->elements;
+                } else {
+                    std::copy(replacement.begin(), replacement.end(), changed->words.begin() + local * stride);
+                }
             }
-            (*chunks)[chunk_index] = std::move(copied);
         }
-        return publish(*id, Array{new_count, stride, std::move(chunks)}, error);
+        if (replace_source) {
+            auto& entry = *slots_[static_cast<std::uint32_t>(source.payload) - 1].entry;
+            auto& owned = std::get<Array>(entry.data);
+            if (auto* chunk_index_owner = std::get_if<ArrayIndexPtr>(&owned.storage);
+                chunk_index_owner && chunk_index_owner->use_count() == 1) {
+                if (new_chunk)
+                    (*chunk_index_owner)->push_back(std::move(changed));
+                else
+                    (**chunk_index_owner)[chunk_index] = std::move(changed);
+                owned.count = new_count;
+                return source;
+            }
+        }
+        ArrayStorage storage;
+        if (new_count <= array_chunk_elements) {
+            storage = std::move(changed);
+        } else {
+            auto chunks = std::make_shared<ArrayChunks>(array->copy_chunk_index());
+            if (new_chunk)
+                chunks->push_back(std::move(changed));
+            else
+                (*chunks)[chunk_index] = std::move(changed);
+            storage = std::move(chunks);
+        }
+        if (replace_source) {
+            // Allocation and reference validation have completed. Updating the
+            // live slot commits a new logical prefix for the collector.
+            static_assert(std::is_nothrow_move_assignable_v<Array>);
+            auto& entry = *slots_[static_cast<std::uint32_t>(source.payload) - 1].entry;
+            std::get<Array>(entry.data) = Array{new_count, stride, std::move(storage)};
+            return source;
+        }
+        return publish_array(*id, stride, new_count, std::move(storage), error);
     }
 
+public:
     std::optional<VjValue> make_array_extend(std::uint32_t word, VjValue source,
         VjValue extension, std::string& error) {
         error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
@@ -475,46 +638,56 @@ public:
         // old element-at-a-time loop copied the source tail once per element;
         // that made a policy-header extend O(n * chunk-size) in allocations
         // even though both operands already owned chunked storage.
-        auto chunks = std::make_shared<ArrayChunks>(*source_array->chunks);
         std::size_t extension_index = 0;
-        if (!chunks->empty() && chunks->back()->elements < array_chunk_elements) {
-            auto copied = std::make_shared<ArrayChunk>(*chunks->back());
+        auto fill_chunk = [&](ArrayChunk& destination) {
             while (extension_index < extension_array->count &&
-                   copied->elements < array_chunk_elements) {
+                   destination.elements < array_chunk_elements) {
                 const auto chunk_index = extension_index / array_chunk_elements;
                 const auto local = extension_index % array_chunk_elements;
-                const auto& extension_chunk = *extension_array->chunks->at(chunk_index);
-                const auto take = std::min(array_chunk_elements - copied->elements,
-                    extension_chunk.elements - local);
-                copied->words.insert(copied->words.end(),
+                const auto& extension_chunk = *extension_array->chunk(chunk_index);
+                const auto take = std::min(array_chunk_elements - destination.elements,
+                    extension_array->chunk_elements(chunk_index) - local);
+                destination.words.insert(destination.words.end(),
                     extension_chunk.words.begin() + local * stride,
                     extension_chunk.words.begin() + (local + take) * stride);
-                copied->elements += take;
+                destination.elements += take;
                 extension_index += take;
             }
-            (*chunks)[chunks->size() - 1] = std::move(copied);
+        };
+        if (extension_array->count == 0)
+            return publish_array(*id, stride, new_count, source_array->storage, error);
+        if (source_array->count == 0)
+            return publish_array(*id, stride, new_count, extension_array->storage, error);
+        if (new_count <= array_chunk_elements) {
+            auto combined = std::make_shared<ArrayChunk>(source_array->copy_visible_chunk(0, new_count));
+            fill_chunk(*combined);
+            return publish_array(*id, stride, new_count, ArrayChunkPtr(std::move(combined)), error);
+        }
+        auto chunks = std::make_shared<ArrayChunks>(source_array->copy_chunk_index());
+        if (source_array->count % array_chunk_elements != 0) {
+            const auto tail = source_array->chunk_elements(chunks->size() - 1);
+            const auto capacity = tail + std::min(array_chunk_elements - tail, extension_array->count);
+            auto copied = std::make_shared<ArrayChunk>(
+                source_array->copy_visible_chunk(chunks->size() - 1, capacity));
+            fill_chunk(*copied);
+            chunks->back() = std::move(copied);
         }
         while (extension_index < extension_array->count) {
             const auto chunk_index = extension_index / array_chunk_elements;
-            const auto local = extension_index % array_chunk_elements;
-            const auto& extension_chunk = *extension_array->chunks->at(chunk_index);
-            const auto take = std::min(array_chunk_elements - local,
-                extension_chunk.elements - local);
-            if (local == 0 && take == extension_chunk.elements) {
+            if (extension_index % array_chunk_elements == 0) {
                 // The extension chunk is immutable and independently rooted
                 // by the new Array entry, so sharing it is safe.
-                chunks->push_back((*extension_array->chunks)[chunk_index]);
+                chunks->push_back(extension_array->chunk(chunk_index));
+                extension_index += extension_array->chunk_elements(chunk_index);
             } else {
                 auto copied = std::make_shared<ArrayChunk>();
-                copied->elements = take;
-                copied->words.assign(
-                    extension_chunk.words.begin() + local * stride,
-                    extension_chunk.words.begin() + (local + take) * stride);
+                copied->words.reserve(std::min(array_chunk_elements,
+                    extension_array->count - extension_index) * stride);
+                fill_chunk(*copied);
                 chunks->push_back(std::move(copied));
             }
-            extension_index += take;
         }
-        return publish(*id, Array{new_count, stride, std::move(chunks)}, error);
+        return publish_array(*id, stride, new_count, std::move(chunks), error);
     }
 
 private:
@@ -569,10 +742,17 @@ public:
         if(const auto* text=std::get_if<String>(&entry->data))return StringView(text->storage,text->offset,text->length,text->scalars);
         error="typed reference is not a String";return {};
     }
-    std::optional<std::string_view> string(VjValue value, std::string& error) const {
+    std::optional<std::string_view> string(VjValue value, std::string& error,
+        const char** terminated_backing=nullptr) const {
         error.clear();
+        if(terminated_backing)*terminated_backing=nullptr;
         const auto* entry = resolve(value, error); if (!entry) return {};
-        if (const auto* text = std::get_if<String>(&entry->data)) return std::string_view(*text->storage).substr(text->offset,text->length);
+        if (const auto* text = std::get_if<String>(&entry->data)) {
+            const auto view=std::string_view(*text->storage).substr(text->offset,text->length);
+            if(terminated_backing && text->offset+text->length==text->storage->size())
+                *terminated_backing=view.data();
+            return view;
+        }
         error = "typed reference is not a String"; return {};
     }
     std::optional<std::span<const std::uint8_t>> bytes(VjValue value, std::string& error) const {
@@ -587,6 +767,24 @@ public:
         if (const auto* array = std::get_if<Array>(&entry->data)) return array->count;
         error = "typed reference is not an Array"; return {};
     }
+    class ArrayView final {
+        friend class ComponentHeap;
+        const Array* array_;
+        explicit ArrayView(const Array& array) noexcept : array_(&array) {}
+    public:
+        std::size_t size() const noexcept { return array_->count; }
+        std::optional<std::span<const std::uint64_t>> get(std::size_t index) const {
+            if(index>=size())return {};
+            return array_element_words(*array_,index);
+        }
+    };
+    // Like other immutable heap views, the caller must end the borrow before collection.
+    std::optional<ArrayView> array_view(std::uint32_t shape,VjValue value,std::string& error) const {
+        error.clear();
+        const auto* entry=resolve_checked(shape,value,error);if(!entry)return {};
+        if(const auto* array=std::get_if<Array>(&entry->data))return ArrayView(*array);
+        error="typed reference is not an Array";return {};
+    }
     std::optional<std::span<const std::uint64_t>> array_element(VjValue value, std::size_t index, std::string& error) const {
         error.clear();
         const auto* entry = resolve(value, error); if (!entry) return {};
@@ -594,19 +792,39 @@ public:
         if (!array || index >= array->count) { error = "typed array index is out of bounds"; return {}; }
         return array_element_words(*array, index);
     }
+    std::optional<std::span<const std::uint64_t>> array_element(
+        std::uint32_t expected_shape, VjValue value, std::uint64_t index, std::string& error) const {
+        error.clear();
+        const auto* entry = resolve_checked(expected_shape, value, error);
+        if (!entry) return {};
+        const auto* array = std::get_if<Array>(&entry->data);
+        if (!array) {
+            error = "typed reference is not an Array";
+            return {};
+        }
+        if (index > INT64_MAX || index >= array->count) {
+            error = "component array index requires a nonnegative in-bounds integer";
+            return {};
+        }
+        return array_element_words(*array, static_cast<std::size_t>(index));
+    }
     std::optional<std::span<const std::uint64_t>> array_words(VjValue value, std::string& error) const {
         error.clear();
         const auto* entry = resolve(value, error); if (!entry) return {};
         if (const auto* array = std::get_if<Array>(&entry->data)) {
             array_scratch_.clear();
             array_scratch_.reserve(array->count * array->stride);
-            for (const auto& chunk : *array->chunks)
-                array_scratch_.insert(array_scratch_.end(), chunk->words.begin(), chunk->words.end());
+            for (std::size_t first = 0; first < array->count; first += array_chunk_elements) {
+                const auto index = first / array_chunk_elements;
+                const auto& words = array->chunk(index)->words;
+                array_scratch_.insert(array_scratch_.end(), words.begin(),
+                    words.begin() + array->chunk_elements(index) * array->stride);
+            }
             return std::span<const std::uint64_t>(array_scratch_);
         }
         error = "typed reference is not an Array"; return {};
     }
-    bool collection_due(std::string& error) const {
+    bool collection_due(std::string& error, bool defer_soft_debt = false) const {
         error.clear();if(!enter(error))return false;
         if (std::getenv("VJ_COMPONENT_GC_STRESS")) return true;
         // Large product heaps must collect before their half-capacity limit:
@@ -619,6 +837,11 @@ public:
         const auto budget = max_entries_ >= 65536
             ? std::max(std::uint32_t{1024}, max_entries_ / 8)
             : std::max(std::uint32_t{1}, max_entries_ / 2);
+        if (defer_soft_debt) {
+            const auto headroom = free_.size() + (std::size_t(max_entries_) - slots_.size());
+            return allocation_debt_ >= std::uint64_t{2} * budget ||
+                (allocation_debt_ != 0 && headroom <= budget);
+        }
         return allocation_debt_>=budget;
     }
     std::uint64_t allocation_debt() const noexcept { return allocation_debt_; }

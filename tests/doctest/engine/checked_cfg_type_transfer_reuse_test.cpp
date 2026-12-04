@@ -176,6 +176,22 @@ TEST_CASE("removed_capture_edge_invalidates_prior_component") {
     REQUIRE_UNARY(prior && error.empty());
     const auto prior_functions = functions;
 
+    const std::uint8_t unchanged[]{0, 0, 0};
+    const auto fully_reused = admit_cfg_type_transfers(tables, functions, *layout, error,
+        nullptr, nullptr, std::pmr::get_default_resource(), {}, &*prior, unchanged, prior_functions);
+    REQUIRE_UNARY(fully_reused && fully_reused->reused_function_count == functions.size());
+    REQUIRE_UNARY(fully_reused->values == prior->values && fully_reused->locals == prior->locals);
+    REQUIRE_UNARY(fully_reused->unresolved == prior->unresolved);
+
+    // A prior local row missing the exact captured identity cannot bypass
+    // the active solver, even when no body is marked rewritten.
+    prior->locals[1][0] = 0;
+    const auto rebuilt_capture = admit_cfg_type_transfers(tables, functions, *layout, error,
+        nullptr, nullptr, std::pmr::get_default_resource(), {}, &*prior, unchanged, prior_functions);
+    REQUIRE_UNARY(rebuilt_capture && rebuilt_capture->reused_function_count == 1);
+    REQUIRE_UNARY(rebuilt_capture->locals[0][0] == word(0) && rebuilt_capture->locals[1][0] == word(0));
+    prior->locals[1][0] = word(0);
+
     // Removing the only current closure edge must still invalidate the old
     // connected component; the prior target function's proof depended on it.
     functions[0].blocks[0].instructions.clear();

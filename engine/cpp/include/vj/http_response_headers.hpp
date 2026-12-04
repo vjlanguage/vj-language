@@ -4,7 +4,9 @@
 #include "utf8proc.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -85,6 +87,25 @@ inline bool valid_http_response_header(std::string_view name, std::string_view v
     return valid_http_response_header_value(value);
 }
 
+inline std::uint16_t common_http_response_header_bit(std::string_view name) noexcept {
+    const auto match = [&](std::string_view expected, unsigned index) -> std::uint16_t {
+        return http_response_header_name_is(name, expected)
+            ? static_cast<std::uint16_t>(1u << index) : 0;
+    };
+    switch (name.size()) {
+    case 4: return match("vary", 0);
+    case 12: return match("content-type", 1) | match("x-request-id", 2);
+    case 13: return match("cache-control", 3);
+    case 15: return match("x-frame-options", 4) | match("referrer-policy", 5);
+    case 18: return match("permissions-policy", 6);
+    case 22: return match("x-content-type-options", 7) | match("access-control-max-age", 8);
+    case 25: return match("strict-transport-security", 9);
+    case 27: return match("access-control-allow-origin", 10);
+    case 28: return match("access-control-allow-methods", 11) | match("access-control-allow-headers", 12);
+    default: return 0;
+    }
+}
+
 struct HttpResponseHeaderValidation {
     bool valid = false;
     std::size_t invalid_header_index = 0;
@@ -93,27 +114,41 @@ struct HttpResponseHeaderValidation {
 template <class Headers>
 HttpResponseHeaderValidation validate_http_response_headers(const Headers& headers) {
     HttpResponseHeaderValidation result;
-    std::vector<std::pair<std::string_view, std::size_t>> names;
-    names.reserve(headers.size());
+    using Name=std::pair<std::string_view,std::size_t>;
+    std::array<Name,16> inline_names;
+    std::vector<Name> overflow;
+    auto* names=inline_names.data();
+    if(headers.size()>inline_names.size()){
+        overflow.resize(headers.size());
+        names=overflow.data();
+    }
+    std::size_t name_count=0;
+    std::uint16_t common_seen=0;
+    result.invalid_header_index = headers.size();
     for (std::size_t index = 0; index < headers.size(); ++index) {
         const auto& [name, value] = headers[index];
-        if (!valid_http_response_header(name, value)) {
+        const auto common = common_http_response_header_bit(name);
+        if (!(common ? valid_http_response_header_value(value) : valid_http_response_header(name, value))) {
             result.invalid_header_index = index;
             return result;
         }
-        if (!http_response_header_name_is(name, "set-cookie"))
-            names.emplace_back(name, index);
+        if (common) {
+            if (common_seen & common)
+                result.invalid_header_index = std::min(result.invalid_header_index, index);
+            common_seen |= common;
+        } else if (!http_response_header_name_is(name, "set-cookie")) {
+            names[name_count++]={name,index};
+        }
     }
 
-    result.invalid_header_index = headers.size();
-    std::sort(names.begin(), names.end(), [](const auto& left, const auto& right) {
+    std::sort(names, names+name_count, [](const auto& left, const auto& right) {
         if (http_response_header_names_less(left.first, right.first))
             return true;
         if (http_response_header_names_less(right.first, left.first))
             return false;
         return left.second < right.second;
     });
-    for (std::size_t index = 1; index < names.size(); ++index) {
+    for (std::size_t index = 1; index < name_count; ++index) {
         if (!http_response_header_names_less(names[index - 1].first, names[index].first) &&
             !http_response_header_names_less(names[index].first, names[index - 1].first)) {
             result.invalid_header_index = std::min(result.invalid_header_index, names[index].second);

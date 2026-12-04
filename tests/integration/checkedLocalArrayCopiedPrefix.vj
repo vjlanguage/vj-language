@@ -1,0 +1,22 @@
+import io from "std.io"
+import strings from "std.string"
+
+func main() -> int {
+    mut extended = ["kept-first", "kept-second"]
+    let original = extended
+    mut index = 0
+    while index < 70 {
+        extended.append("element-" + strings.fromInt(index))
+        index = index + 1
+    }
+    if original.length != 2 || extended.length != 72 { return 1 }
+    if original[0] != "kept-first" || original[1] != "kept-second" { return 2 }
+    if extended[0] != original[0] || extended[1] != original[1] { return 3 }
+    index = 0
+    while index < 70 {
+        if extended[index + 2] != "element-" + strings.fromInt(index) { return 4 }
+        index = index + 1
+    }
+    io.print("CHECKED_LOCAL_ARRAY_COPIED_PREFIX_PASS")
+    return 0
+}

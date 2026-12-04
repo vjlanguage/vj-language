@@ -3,8 +3,10 @@
 #include "vj/http_listen_host.hpp"
 #include "vj/checked_component_program.hpp"
 #include "vj/component_heap.hpp"
+#include "vj/component_task_store.hpp"
 #include "vj/http_decoded_request.hpp"
 #include "vj/value_construction.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
 
@@ -28,6 +30,150 @@ class ComponentHttpValues final {
     Record<5> response_;
     Record<3> config_;
     unsigned headers_=0,parts_=0;
+    struct RequestTextEntry {
+        ComponentHeap::StringView text;
+        VjValue value;
+    };
+    template<std::size_t N> struct RequestTextCache {
+        std::array<std::optional<RequestTextEntry>, N> entries;
+        std::size_t next = 0;
+
+        bool enumerate(RootSink sink, void* context, std::string& error) const {
+            for (const auto& entry : entries)
+                if (entry && !sink(context, std::span<const VjValue>(&entry->value, 1), error))
+                    return false;
+            return true;
+        }
+    };
+    RequestTextCache<1> methods_, remote_addresses_;
+    RequestTextCache<4> paths_;
+    RequestTextCache<1> host_values_, user_agents_, accept_values_, accept_encodings_;
+    std::array<std::optional<VjValue>, 3> empty_request_fields_;
+    std::optional<VjValue> empty_multipart_parts_;
+    std::array<std::optional<VjValue>, ComponentHeap::http_header_name_count> header_names_;
+    static constexpr std::size_t inline_header_words = 16;
+    struct RequestHeaderBlock {
+        VjValue value;
+        std::size_t size = 0;
+        std::array<std::uint64_t, inline_header_words> words{};
+    };
+    std::optional<RequestHeaderBlock> request_headers_;
+    ConstructionRoots::Node request_constants_roots_;
+
+    static bool enumerate_request_constants(const void* context, RootSink sink,
+        void* sink_context, std::string& error) {
+        const auto& owner = *static_cast<const ComponentHttpValues*>(context);
+        for (const auto& field : owner.empty_request_fields_)
+            if (field && !sink(sink_context, std::span<const VjValue>(&*field, 1), error))
+                return false;
+        for (const auto& name : owner.header_names_)
+            if (name && !sink(sink_context, std::span<const VjValue>(&*name, 1), error))
+                return false;
+        if (!owner.methods_.enumerate(sink, sink_context, error) ||
+            !owner.paths_.enumerate(sink, sink_context, error) ||
+            !owner.remote_addresses_.enumerate(sink, sink_context, error) ||
+            !owner.host_values_.enumerate(sink, sink_context, error) ||
+            !owner.user_agents_.enumerate(sink, sink_context, error) ||
+            !owner.accept_values_.enumerate(sink, sink_context, error) ||
+            !owner.accept_encodings_.enumerate(sink, sink_context, error))
+            return false;
+        if (owner.request_headers_ &&
+            !sink(sink_context, std::span<const VjValue>(&owner.request_headers_->value, 1), error))
+            return false;
+        const auto& parts = owner.empty_multipart_parts_;
+        return !parts || sink(sink_context, std::span<const VjValue>(&*parts, 1), error);
+    }
+
+    bool request_header_name(std::string&& input, std::span<std::uint64_t> out, std::string& error) {
+        const auto slot = ComponentHeap::http_header_name_slot(input);
+        if (!slot) return owned_text(header_, 0, std::move(input), out, error);
+        auto& cached = header_names_[*slot];
+        if (!cached) {
+            cached = heap_->make_http_header_name(word(header_.children[0]), *slot, error);
+            if (!cached) return false;
+        }
+        out[header_.offsets[0]] = cached->payload;
+        return true;
+    }
+
+    template<std::size_t Width, std::size_t N>
+    bool request_text(const Record<Width>& record, unsigned field, std::string&& input, RequestTextCache<N>& cache,
+        std::span<std::uint64_t> out, std::string& error) {
+        if (input.size() > 64)
+            return owned_text(record, field, std::move(input), out, error);
+        for (const auto& entry : cache.entries) {
+            if (entry && entry->text.text() == input) {
+                out[record.offsets[field]] = entry->value.payload;
+                return true;
+            }
+        }
+        const auto value = heap_->make_string_owned(word(record.children[field]), std::move(input), error);
+        if (!value) return false;
+        auto text = heap_->string_info(*value, error);
+        if (!text) return false;
+        cache.entries[cache.next].emplace(RequestTextEntry{std::move(*text), *value});
+        cache.next = (cache.next + 1) % N;
+        out[record.offsets[field]] = value->payload;
+        return true;
+    }
+
+    bool request_header(std::pair<std::string, std::string>& header, std::span<std::uint64_t> out,
+        bool& reusable, std::string& error) {
+        auto& [name, value] = header;
+        RequestTextCache<1>* cache = nullptr;
+        if (name == "host") cache = &host_values_;
+        else if (name == "user-agent") cache = &user_agents_;
+        else if (name == "accept") cache = &accept_values_;
+        else if (name == "accept-encoding") cache = &accept_encodings_;
+        reusable = reusable && cache && value.size() <= 64;
+        if (!request_header_name(std::move(name), out, error)) return false;
+        return cache ? request_text(header_, 1, std::move(value), *cache, out, error)
+                     : owned_text(header_, 1, std::move(value), out, error);
+    }
+
+    std::optional<VjValue> make_request_headers(HttpRequestValueInput& input, std::string& error) {
+        const auto count = input.headers.size();
+        const auto words = heap_->array_component_count(word(headers_), count, error);
+        if (!words) return {};
+        const auto stride = program_->shapes()->layouts()[header_.node].words;
+        std::array<std::uint64_t, inline_header_words> small{};
+        std::vector<std::uint64_t> overflow;
+        bool reusable = *words <= small.size();
+        if (!reusable) overflow.resize(*words);
+        auto rows = overflow.empty() ? std::span(small).first(*words) : std::span(overflow);
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!request_header(input.headers[i], rows.subspan(i * stride, stride), reusable, error))
+                return {};
+        }
+        if (reusable && request_headers_ && request_headers_->size == rows.size() &&
+            std::equal(rows.begin(), rows.end(), request_headers_->words.begin()))
+            return request_headers_->value;
+        auto result = overflow.empty()
+            ? heap_->make_array(word(headers_), count, rows, error)
+            : heap_->make_array_owned(word(headers_), count, std::move(overflow), error);
+        if (result && reusable) {
+            auto& block = request_headers_.emplace();
+            block.value = *result;
+            block.size = rows.size();
+            std::copy(rows.begin(), rows.end(), block.words.begin());
+        }
+        return result;
+    }
+
+    template<class Input, class Publish>
+    bool request_field(unsigned field, Input&& input, std::optional<VjValue>& empty,
+        std::span<std::uint64_t> out, std::string& error, Publish publish) {
+        const bool is_empty = input.empty();
+        if (is_empty && empty) {
+            out[request_.offsets[field]] = empty->payload;
+            return true;
+        }
+        const auto value = (heap_.get()->*publish)(word(request_.children[field]), std::forward<Input>(input), error);
+        if (!value) return false;
+        if (is_empty) empty = *value;
+        out[request_.offsets[field]] = value->payload;
+        return true;
+    }
     const std::thread::id thread_=std::this_thread::get_id();
     bool busy_=false;
     ComponentHttpValues(std::shared_ptr<const CheckedComponentProgram> program,std::shared_ptr<ComponentHeap> heap,
@@ -49,8 +195,12 @@ class ComponentHttpValues final {
         return true;
     }
     VjValue reference(std::uint64_t payload) const{return {VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),payload};}
-    template<std::size_t N> bool text(const Record<N>& record,unsigned field,std::string_view input,std::span<std::uint64_t> out,std::string& error){
-        const auto value=heap_->make_string(word(record.children[field]),input,error);if(!value)return false;out[record.offsets[field]]=value->payload;return true;
+    template<std::size_t N> bool owned_text(const Record<N>& record, unsigned field, std::string&& input,
+        std::span<std::uint64_t> out, std::string& error) {
+        const auto value = heap_->make_string_owned(word(record.children[field]), std::move(input), error);
+        if (!value) return false;
+        out[record.offsets[field]] = value->payload;
+        return true;
     }
     template<std::size_t N> bool bytes(const Record<N>& record,unsigned field,std::span<const std::uint8_t> input,std::span<std::uint64_t> out,std::string& error){
         const auto value=heap_->make_bytes(word(record.children[field]),input,error);if(!value)return false;out[record.offsets[field]]=value->payload;return true;
@@ -78,9 +228,11 @@ class ComponentHttpValues final {
     }
 public:
     ComponentHttpValues(const ComponentHttpValues&)=delete;
-    ~ComponentHttpValues(){if(thread_!=std::this_thread::get_id() || busy_)std::terminate();}
+    ~ComponentHttpValues(){
+        if(thread_!=std::this_thread::get_id() || busy_)std::terminate();
+        roots_->detach(request_constants_roots_);
+    }
     unsigned request_word() const{return word(request_.node);}
-    unsigned response_word() const{return word(response_.node);}
     unsigned config_word() const{return word(config_.node);}
     static std::unique_ptr<ComponentHttpValues> bind(std::shared_ptr<const CheckedComponentProgram> program,std::shared_ptr<ComponentHeap> heap,
         std::shared_ptr<const ComponentReferenceOwner> references,std::shared_ptr<ConstructionRoots> roots,std::string& error){
@@ -95,31 +247,54 @@ public:
             !owner->select(VJCompilerHostType::HttpServerConfig,std::array<std::string_view,3>{"host","port","maxRequestBodyBytes"},owner->config_,error))return {};
         if(!owner->freeze_optional(owner->request_,7,error))return {};
         for(unsigned field:{1u,2u,3u})if(!owner->freeze_optional(owner->part_,field,error))return {};
-        owner->headers_=owner->request_.children[3];owner->parts_=owner->request_.children[6];return owner;
+        owner->headers_=owner->request_.children[3];owner->parts_=owner->request_.children[6];
+        owner->request_constants_roots_.source = {nullptr, owner.get(), enumerate_request_constants};
+        owner->roots_->attach(owner->request_constants_roots_);
+        return owner;
     }
-    bool make_request(const HttpRequestValueInput& input,ValueConstruction& output,std::string& error){
-        if(!enter(error) || !owns(output,request_.node,error))return false;Busy guard(busy_);
+    std::unique_ptr<ComponentOwnedValue> make_request(HttpRequestValueInput&& input,std::string& error){
+        if(!enter(error))return {};
+        if(!roots_->belongs_to(*references_)){
+            error="HTTP request requires its idle construction roots";return {};
+        }
+        Busy guard(busy_);
         auto origin = heap_->allocation_origin_scope(ComponentHeap::AllocationOrigin::HttpInput);
-        if(input.multipart_error && !input.multipart_parts.empty()){error="HTTP multipart parts and error are mutually exclusive";return false;}
+        if(input.multipart_error && !input.multipart_parts.empty()){error="HTTP multipart parts and error are mutually exclusive";return {};}
         try{
-            const auto hc=heap_->array_component_count(word(headers_),input.headers.size(),error);if(!hc)return false;
-            const auto pc=heap_->array_component_count(word(parts_),input.multipart_parts.size(),error);if(!pc)return false;
-            const auto& shapes=*program_->shapes();std::vector<std::uint64_t> headers(*hc),parts(*pc),request(shapes.layouts()[request_.node].words);
-            const auto hs=shapes.layouts()[header_.node].words,ps=shapes.layouts()[part_.node].words;
-            for(std::size_t i=0;i<input.headers.size();++i){auto row=std::span(headers).subspan(i*hs,hs);
-                if(!text(header_,0,input.headers[i].first,row,error) || !text(header_,1,input.headers[i].second,row,error))return false;}
-            for(std::size_t i=0;i<input.multipart_parts.size();++i){auto row=std::span(parts).subspan(i*ps,ps);const auto& part=input.multipart_parts[i];
-                if(!text(part_,0,part.field_name,row,error) || !optional(part_,1,part.file_name,row,error) || !optional(part_,2,part.content_type,row,error) ||
-                    !optional(part_,3,part.text,row,error) || !bytes(part_,4,part.bytes,row,error))return false;}
-            const auto h=heap_->make_array_owned(word(headers_),input.headers.size(),std::move(headers),error);if(!h)return false;
-            const auto p=heap_->make_array_owned(word(parts_),input.multipart_parts.size(),std::move(parts),error);if(!p)return false;
-            request[request_.offsets[3]]=h->payload;request[request_.offsets[6]]=p->payload;request[request_.offsets[9]]=input.secure;
-            if(!text(request_,0,input.method,request,error) || !text(request_,1,input.path,request,error) || !text(request_,2,input.query,request,error) ||
-                !text(request_,4,input.body_text,request,error) || !bytes(request_,5,input.body_bytes,request,error) ||
-                !optional(request_,7,input.multipart_error,request,error) || !text(request_,8,input.remote_address,request,error))return false;
-            const bool written = output.write({},request,error);
-            return written;
-        }catch(const std::bad_alloc&){error="HTTP request component allocation failed";return false;}
+            const auto h = make_request_headers(input, error);
+            if (!h) return {};
+            const auto& shapes = *program_->shapes();
+            std::vector<std::uint64_t> request(shapes.layouts()[request_.node].words);
+            const auto ps = shapes.layouts()[part_.node].words;
+            const auto part_count = input.multipart_parts.size();
+            auto parts_value = part_count == 0 ? empty_multipart_parts_ : std::nullopt;
+            if (!parts_value) {
+                const auto components = heap_->array_component_count(word(parts_), part_count, error);
+                if (!components) return {};
+                std::vector<std::uint64_t> parts(*components);
+                for (std::size_t i = 0; i < part_count; ++i) {
+                    auto row = std::span(parts).subspan(i * ps, ps);
+                    auto& part = input.multipart_parts[i];
+                    if (!owned_text(part_, 0, std::move(part.field_name), row, error) ||
+                        !optional(part_, 1, part.file_name, row, error) ||
+                        !optional(part_, 2, part.content_type, row, error) ||
+                        !optional(part_, 3, part.text, row, error) ||
+                        !bytes(part_, 4, part.bytes, row, error)) return {};
+                }
+                parts_value = heap_->make_array_owned(word(parts_), part_count, std::move(parts), error);
+                if (!parts_value) return {};
+                if (part_count == 0) empty_multipart_parts_ = parts_value;
+            }
+            request[request_.offsets[3]]=h->payload;request[request_.offsets[6]]=parts_value->payload;request[request_.offsets[9]]=input.secure;
+            if(!request_text(request_,0,std::move(input.method),methods_,request,error) || !request_text(request_,1,std::move(input.path),paths_,request,error) || !request_field(2,std::move(input.query),empty_request_fields_[0],request,error,&ComponentHeap::make_string_owned) ||
+                !request_field(4,std::move(input.body_text),empty_request_fields_[1],request,error,&ComponentHeap::make_string_owned) ||
+                !request_field(5,std::span<const std::uint8_t>(input.body_bytes),empty_request_fields_[2],request,error,&ComponentHeap::make_bytes) ||
+                !optional(request_,7,input.multipart_error,request,error) || !request_text(request_,8,std::move(input.remote_address),remote_addresses_,request,error))return {};
+            auto value = std::unique_ptr<ComponentOwnedValue>(new ComponentOwnedValue(
+                program_->shapes(), references_, request_.node, std::move(request)));
+            if (!value->visit([](VjValue) { return true; }, error)) return {};
+            return value;
+        }catch(const std::bad_alloc&){error="HTTP request component allocation failed";return {};}
     }
     struct ListenConfig {std::string host;unsigned port;std::size_t body_limit;};
     std::optional<ListenConfig> read_config(ValueConstruction& input,std::string& error){
@@ -136,22 +311,45 @@ public:
             return result;
         }catch(const std::bad_alloc&){error="HTTP listen configuration copy failed";return {};}
     }
-    std::optional<HttpTransportResponse> read_response(ValueConstruction& input,std::string& error){
-        if(!enter(error) || !owns(input,response_.node,error))return {};Busy guard(busy_);
+    std::optional<HttpTransportResponse> read_response(ComponentTaskStore& tasks,VjValue task,std::string& error){
+        if(!enter(error))return {};
+        const auto& shapes=*program_->shapes();
+        if(!tasks.belongs_to(shapes,*references_)){
+            error="HTTP response Task belongs to a foreign execution owner";return {};
+        }
+        Busy guard(busy_);
         try{
             std::optional<HttpTransportResponse> result;
-            if(!input.borrow([&](auto words,auto& detail){
+            if(!tasks.borrow_result_with_shape(task,[&](auto shape,auto words,auto& detail){
+                if(!shapes.graph().structurally_equivalent(shape,response_.node) ||
+                   words.size()!=shapes.layouts()[response_.node].words){
+                    detail="HTTP response Task result differs from the admitted Response shape";return false;
+                }
                 const auto status=std::bit_cast<std::int64_t>(words[response_.offsets[0]]);
                 if(status<200 || status>599){detail="HTTP final status is outside 200..599";return false;}
-                const auto body=heap_->string(reference(words[response_.offsets[2]]),detail);if(!body)return false;
+                const auto body=heap_->string_info(reference(words[response_.offsets[2]]),detail);if(!body)return false;
                 const auto file=heap_->string(reference(words[response_.offsets[3]]),detail);if(!file)return false;
-                const auto headers=reference(words[response_.offsets[1]]);if(!heap_->validate(headers_,headers,detail))return false;
-                const auto count=heap_->array_count(headers,detail);if(!count)return false;
-                HttpTransportResponse response;response.status=static_cast<unsigned>(status);response.body.assign(*body);response.file_path.assign(*file);
-                response.remove_file_after_open=words[response_.offsets[4]]!=0;response.headers.reserve(*count);
-                for(std::size_t i=0;i<*count;++i){const auto row=heap_->array_element(headers,i,detail);if(!row)return false;
-                    const auto name=heap_->string(reference((*row)[header_.offsets[0]]),detail),value=heap_->string(reference((*row)[header_.offsets[1]]),detail);
-                    if(!name || !value)return false;response.headers.emplace_back(*name,*value);}
+                const auto headers=heap_->array_view(headers_,reference(words[response_.offsets[1]]),detail);
+                if(!headers)return false;
+                HttpTransportResponse response;response.status=static_cast<unsigned>(status);response.body=HttpTransportText(body->share_data(),body->text().size());response.file_path.assign(*file);
+                response.remove_file_after_open=words[response_.offsets[4]]!=0;response.headers.reserve(headers->size());
+                const auto header_text=[&](VjValue field)->std::optional<HttpTransportText>{
+                    const auto text=heap_->string(field,detail);
+                    if(!text)return {};
+                    if(text->size()>=sizeof(std::string)){
+                        const auto backing=heap_->string_info(field,detail);
+                        if(!backing)return {};
+                        if(backing->covers_backing())return HttpTransportText(backing->share_data(),text->size());
+                    }
+                    return HttpTransportText(*text);
+                };
+                for(std::size_t i=0;i<headers->size();++i){const auto row=headers->get(i);
+                    if(!row){detail="HTTP response header index is out of bounds";return false;}
+                    auto name=header_text(reference((*row)[header_.offsets[0]]));
+                    if(!name)return false;
+                    auto value=header_text(reference((*row)[header_.offsets[1]]));
+                    if(!value)return false;
+                    response.headers.emplace_back(std::move(*name),std::move(*value));}
                 result=std::move(response);return true;
             },error))return {};
             return result;

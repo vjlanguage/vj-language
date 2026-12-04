@@ -101,20 +101,20 @@ TEST_CASE("borrowed_workspace_reuse") {
         using Workspace=vj::engine::cpp::ComponentBorrowedValueWorkspace;
         Workspace workspace;
         std::uint64_t caller_words[]{17,29};
-        auto first=workspace.prepare(0,4);
+        auto first=workspace.prepare(0,4,2);
         auto* first_storage=first.data();
-        first[1]=caller_words;first[3]=caller_words+1;
+        workspace.bind(0,1,caller_words);workspace.bind(0,3,caller_words+1);
         const auto warmed_allocation_count=allocation_count;
         workspace.release(0);
         for(const auto* alias:first)REQUIRE_UNARY(alias==nullptr);
-        auto reused=workspace.prepare(0,4);
+        auto reused=workspace.prepare(0,4,2);
         REQUIRE_UNARY(allocation_count==warmed_allocation_count);
         REQUIRE_UNARY(reused.data()==first_storage);
         for(const auto* alias:reused)REQUIRE_UNARY(alias==nullptr);
-        reused[0]=caller_words;
-        auto nested=workspace.prepare(1,2);
+        workspace.bind(0,0,caller_words);
+        auto nested=workspace.prepare(1,2,1);
         REQUIRE_UNARY(nested.data()!=reused.data());
-        auto deeper=workspace.prepare(8,16);
+        auto deeper=workspace.prepare(8,16,1);
         REQUIRE_UNARY(deeper.size()==16 && reused[0]==caller_words);
         workspace.release(0);workspace.release(1);workspace.release(8);
         for(const auto* alias:reused)REQUIRE_UNARY(alias==nullptr);
@@ -137,6 +137,8 @@ TEST_CASE("candidate_derivation_subphase_serialization") {
         P::CandidateDuration::OptimizedRecheck,
         P::CandidateDuration::OptimizedRecheckMetadataHost,
         P::CandidateDuration::OptimizedRecheckFunctions,
+        P::CandidateDuration::OptimizedRecheckClonedRows,
+        P::CandidateDuration::OptimizedRecheckRebuiltRows,
         P::CandidateDuration::OptimizedRecheckCaptureLayout,
         P::CandidateDuration::OptimizedRecheckBodies,
         P::CandidateDuration::OptimizedRecheckAnchors,
@@ -156,7 +158,8 @@ TEST_CASE("candidate_derivation_subphase_serialization") {
         "derivationSourceValidation","derivationCapture","derivationCanonicalLink",
         "derivationOptimizedRepublish","optimizedPublishPass","optimizedMetadataRebuild",
         "optimizedInitialAdmission","optimizedRewritePass","optimizedRecheck",
-        "optimizedRecheckMetadataHost","optimizedRecheckFunctions","optimizedRecheckCaptureLayout",
+        "optimizedRecheckMetadataHost","optimizedRecheckFunctions",
+        "optimizedRecheckClonedRows","optimizedRecheckRebuiltRows","optimizedRecheckCaptureLayout",
         "optimizedRecheckBodies","optimizedRecheckAnchors","optimizedRecheckAggregateHost",
         "optimizedRecheckTypeTransfer",
         "optimizedBaselineRepublish","derivationFreeze","derivationBindingValidation",
@@ -487,12 +490,15 @@ TEST_CASE("sparse_sampling_and_configuration") {
         for(unsigned i=0;i<4096;++i){
             state^=state>>12;state^=state<<25;state^=state>>27;
             if(((state*UINT64_C(2685821657736338717))&63)==0)++expected;
-            P::Scope scope(&sparse,P::Phase::Scalar,0);time_value+=5;
+            P::Scope scope(&sparse,P::Phase::Scalar,0);
+            REQUIRE_UNARY(sparse.diagnostic_clock()==0);
+            time_value+=5;
         }
         REQUIRE_UNARY(expected>32 && expected<96);
         REQUIRE_UNARY(sparse.counter(P::Phase::Scalar).calls==4096 && sparse.counter(P::Phase::Scalar).sampled_calls==expected);
         REQUIRE_UNARY(sparse.counter(P::Phase::Scalar).sampled_inclusive_cpu_ns==5*expected && sparse.clock_reads()==2*expected);
         sparse.close();
+        REQUIRE_UNARY(read_output(sparse_file.get()).find("\"detailedTimingEnabled\":false")!=std::string::npos);
         for(const auto period:{UINT64_C(3),UINT64_C(2097152)}){
             bool rejected=false;try{auto invalid=std::make_unique<P>(sparse_file.get(),clock_value,period,17);}catch(const std::invalid_argument&){rejected=true;}REQUIRE_UNARY(rejected);
         }

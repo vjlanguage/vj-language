@@ -33,7 +33,7 @@ class ComponentValueAccess final {
         // released while this borrow is still active.
         std::shared_ptr<const ComponentFrameLayout> layout_;
         std::shared_ptr<const ComponentReferenceOwner> references_;
-        std::shared_ptr<const CheckedValueLayouts> owner_;
+        const CheckedValueLayouts* const owner_; // Retained by layout_.
         std::span<std::uint64_t> components_,staging_,traversal_;
         std::span<std::uint8_t> initialized_,destinations_;
         std::uint8_t initialization_tag_=1;
@@ -73,7 +73,7 @@ class ComponentValueAccess final {
             std::span<std::uint64_t> traversal,std::span<const VjValue> cells={},
             std::span<const std::uint64_t> bindings={},std::uint8_t initialization_tag=1,
             std::span<const std::uint64_t* const> borrowed_values={})
-            :layout_(layout),references_(references),owner_(layout->owner()),components_(components),staging_(staging),traversal_(traversal),initialized_(initialized),destinations_(destinations),initialization_tag_(initialization_tag ? initialization_tag : 1),cells_(cells),bindings_(bindings),borrowed_values_(borrowed_values){}
+            :layout_(layout),references_(references),owner_(layout_->owner().get()),components_(components),staging_(staging),traversal_(traversal),initialized_(initialized),destinations_(destinations),initialization_tag_(initialization_tag ? initialization_tag : 1),cells_(cells),bindings_(bindings),borrowed_values_(borrowed_values){}
         ComponentValueAccess(const ComponentValueAccess&)=delete;
         ComponentValueAccess& operator=(const ComponentValueAccess&)=delete;
         const ValueRange* range(std::uint32_t value,std::string& error)const{
@@ -97,19 +97,34 @@ class ComponentValueAccess final {
         bool publish_payload(std::uint32_t value,std::span<const std::uint64_t> words,std::string& error){
             const auto* at=range(value,error);if(!at || !writable(value,error))return false;const auto count=owner_->layouts()[at->shape].words;
             if(words.size()!=count){error="component publication size differs from its shape";return false;}
-            std::copy(words.begin(),words.end(),staging_.begin());
-            if(!walk(at->shape,std::span<const std::uint64_t>(staging_).first(count),[&](std::uint32_t shape,IRTypeKind,VjValue value){return references_->validate(references_->context.get(),*owner_,shape,value,error);},error))return false;
-            std::copy_n(staging_.begin(),count,components_.begin()+at->offset);mark_initialized(value);return true;
+            if(!walk(at->shape,words,[&](std::uint32_t shape,IRTypeKind,VjValue value){return references_->validate(references_->context.get(),*owner_,shape,value,error);},error))return false;
+            if(!words.empty())std::memmove(components_.data()+at->offset,words.data(),words.size_bytes());
+            mark_initialized(value);return true;
         }
         bool transfer_payload(std::span<const ComponentTransfer> transfers,std::string& error){
-            std::fill(destinations_.begin(),destinations_.end(),0);std::size_t cursor=0;
+            const bool singleton = transfers.size() == 1;
+            if (!singleton) {
+                for (const auto transfer : transfers) {
+                    if (transfer.destination < destinations_.size())
+                        destinations_[transfer.destination] = 0;
+                }
+            }
+            std::size_t cursor=0;
             for(const auto transfer:transfers){const auto* to=range(transfer.destination,error);const auto* from=range(transfer.source,error);if(!to||!from)return false;
                 if(to->shape!=from->shape){error="component transfer source and destination shapes differ";return false;}
                 if(!is_initialized(transfer.source)){error="component transfer reads uninitialized source value "+std::to_string(transfer.source)+" for destination "+std::to_string(transfer.destination);return false;}
                 if(!writable(transfer.destination,error))return false;
-                if(destinations_[transfer.destination]){error="component transfer writes a destination more than once";return false;}
+                if(!singleton && destinations_[transfer.destination]){error="component transfer writes a destination more than once";return false;}
                 const auto count=owner_->layouts()[to->shape].words;if(count>staging_.size()-cursor){error="component transfer exceeds staging capacity";return false;}
                 const auto source_words=value_words(transfer.source,*from);
+                if (singleton) {
+                    if (count == 1)
+                        components_[to->offset] = source_words.front();
+                    else if (count)
+                        std::memmove(components_.data()+to->offset,source_words.data(),source_words.size_bytes());
+                    mark_initialized(transfer.destination);
+                    return true;
+                }
                 std::copy_n(source_words.begin(),count,staging_.begin()+cursor);cursor+=count;destinations_[transfer.destination]=1;
             }
             cursor=0;for(const auto transfer:transfers){const auto to=layout_->ranges().values[transfer.destination];const auto count=owner_->layouts()[to.shape].words;
@@ -240,8 +255,32 @@ class ComponentValueAccess final {
             mutated();return true;
         }
     private:
+        template<class Append>
+        bool publish_after_certified_append(std::uint32_t value, std::uint32_t shape,
+            std::uint64_t payload, Append&& append, std::string& error) {
+            if (value >= initialized_.size()) {
+                error = "certified array append destination is outside its frame";
+                return false;
+            }
+            const auto* at = range(value, error);
+            if (!at || !writable(value, error)) return false;
+            if (at->shape != shape || shape >= owner_->layouts().size() ||
+                owner_->layouts()[shape].words != 1 || at->offset >= components_.size()) {
+                error = "certified array append destination differs from its checked shape";
+                return false;
+            }
+            if (!append()) return false;
+            components_[at->offset] = payload;
+            mark_initialized(value);
+            mutated();
+            return true;
+        }
         bool publish_admitted(std::uint32_t value,const ValueRange& at,
             std::span<const std::uint64_t> words,const ComponentAdmittedExecutionKey&,std::string& error) {
+            return publish_validated(value,at,words,error);
+        }
+        bool publish_validated(std::uint32_t value,const ValueRange& at,
+            std::span<const std::uint64_t> words,std::string& error) {
             if(value>=initialized_.size() || at.shape==UINT32_MAX){
                 error="component admitted destination has an invalid checked slot";
                 return false;

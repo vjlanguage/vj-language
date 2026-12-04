@@ -40,6 +40,9 @@ public:
         return pool_->try_acquire_writer(ticket, error);
     }
     bool owns_lease(const SqlitePool::Lease& lease) const noexcept { return pool_->owns_lease(lease); }
+    std::optional<std::int64_t> observe_revision() noexcept {
+        return closing_ ? std::nullopt : pool_->observe_revision();
+    }
     void stop_admission() noexcept { closing_ = true; }
     void begin_close() noexcept { closing_ = true; pool_->begin_close(SqlitePool::OutcomeOwner::CloseTask); }
     void acknowledge_cleanup_outcome() noexcept { pool_->acknowledge_cleanup_outcome(); }

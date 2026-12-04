@@ -11,6 +11,8 @@ class ValueConstruction;
 // collecting after seal. A weak authority avoids a node-to-runtime owner cycle.
 class ComponentOwnedValue final {
     friend class ValueConstruction;
+    friend class ComponentTaskStore;
+    friend class ComponentHttpValues;
     std::shared_ptr<const CheckedValueLayouts> layouts_;
     std::weak_ptr<const ComponentReferenceOwner> references_;
     std::uint32_t shape_;
@@ -21,8 +23,14 @@ class ComponentOwnedValue final {
     ComponentOwnedValue(std::shared_ptr<const CheckedValueLayouts> layouts,
         std::shared_ptr<const ComponentReferenceOwner> references,
         std::uint32_t shape, std::span<const std::uint64_t> words)
+        : ComponentOwnedValue(std::move(layouts), std::move(references), shape,
+              std::vector<std::uint64_t>(words.begin(), words.end())) {}
+
+    ComponentOwnedValue(std::shared_ptr<const CheckedValueLayouts> layouts,
+        std::shared_ptr<const ComponentReferenceOwner> references,
+        std::uint32_t shape, std::vector<std::uint64_t>&& words)
         : layouts_(std::move(layouts)), references_(references), shape_(shape),
-          words_(words.begin(), words.end()),
+          words_(std::move(words)),
           scratch_(2 * std::size_t(layouts_->layouts()[shape].traversal_depth)) {}
 
     template<class Visitor>

@@ -2,6 +2,7 @@ import {
     openDatabase,
     queryDatabase,
     queryDatabaseSync,
+    observeDatabaseRevision,
     queryDatabaseOrNull,
     executeDatabaseOrNull,
     executeDatabaseBatchOrNull,
@@ -32,6 +33,12 @@ export func query(database: Database, sql: string, parameters: [SqlValue]) -> Ta
 /// This contract never creates a Task; writes and transactions remain async.
 export func querySync(database: Database, sql: string, parameters: [SqlValue]) -> [[SqlValue]] {
     return queryDatabaseSync(database, sql, parameters)
+}
+
+/// Observe external commits on this database's fixed connection.
+/// A null means a synchronous observation is unavailable.
+export func observeRevision(database: Database) -> int? {
+    return observeDatabaseRevision(database)
 }
 
 /// Execute a read where the caller explicitly handles database failure as null.

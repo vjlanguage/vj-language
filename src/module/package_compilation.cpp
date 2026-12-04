@@ -485,7 +485,11 @@ bool PackageCompilationSession::seal_typed_product() {
     // Reserved modules enter through checked semantic edges rather than the
     // application resolver's discovery queue. Seal the actual executable
     // closure, including those owners, before assigning package membership.
-    auto graph = semantic::CheckedCompilationGraph::admit(*entry->analyzer, error_);
+    auto graph = [&] {
+        PackageTraceTimer timer(startup_trace_event_, startup_trace_context_,
+                                "cpp.checked-graph-admission");
+        return semantic::CheckedCompilationGraph::admit(*entry->analyzer, error_);
+    }();
     if (!graph) return false;
     for (const auto& node : graph->nodes()) {
         if (!node.definition_owner) continue; // The entry is already published.
@@ -501,7 +505,11 @@ bool PackageCompilationSession::seal_typed_product() {
             return false;
         }
     }
-    if (typed_product_->seal(loader_, entry_path_)) return true;
+    auto graph_owner = std::make_shared<semantic::CheckedCompilationGraph>(std::move(*graph));
+    if (typed_product_->seal(loader_, entry_path_)) {
+        sealed_compilation_graph_ = std::move(graph_owner);
+        return true;
+    }
     error_ = typed_product_->error() ? typed_product_->error() : "typed package product sealing failed";
     return false;
 }
@@ -1706,6 +1714,8 @@ bool PackageCompilationSession::discover(const char* entry_path, ASTProgram* ent
     declarations_.clear();
     // Semantic products belong to this package owner and are invalidated as a
     // transaction when discovery starts a new package generation.
+    sealed_compilation_graph_.reset();
+    if (typed_product_) typed_product_->reset();
     if (semantic_owner_) semantic_owner_->reset_products();
     export_index_.clear();
     export_records_by_module_.clear();

@@ -19,14 +19,15 @@ class ComponentServiceTask final {
     ComponentServiceTask(std::shared_ptr<Counter> counter,std::shared_ptr<const CheckedValueLayouts> shapes,std::shared_ptr<ConstructionRoots> roots,std::shared_ptr<const ComponentReferenceOwner> references,std::shared_ptr<ComponentTaskStore> tasks)
         :counter_(std::move(counter)),shapes_(std::move(shapes)),roots_(std::move(roots)),references_(std::move(references)),tasks_(std::move(tasks)){}
     void publish(ComponentTaskStore::Publication publication,unsigned completion){
-        publication_=std::move(publication);completion_=completion;pending_=true;++counter_->pending;
+        publication_=std::move(publication);completion_=completion;pending_=true;
+        if(counter_)++counter_->pending;
         registration_.source={nullptr,this,enumerate};roots_->attach(registration_);
     }
     static bool enumerate(const void* opaque,RootSink sink,void* context,std::string& error){
         const auto& self=*static_cast<const ComponentServiceTask*>(opaque);
         return sink(context,std::span<const VjValue>(&self.publication_.task,1),error);
     }
-    void settled() noexcept{pending_=false;--counter_->pending;}
+    void settled() noexcept{pending_=false;if(counter_)--counter_->pending;}
     bool pending_owner(std::string& error) const {
         error.clear();
         if(thread_!=std::this_thread::get_id() || !pending_ || !roots_->belongs_to(*references_)){
@@ -51,7 +52,6 @@ class ComponentServiceTask final {
         if(node.kind!=IR_TYPE_TASK || node.children.size()!=1){
             error="service Task requires a checked completion type";return {};
         }
-        if(!counter)counter=std::make_shared<Counter>();
         auto lease=std::unique_ptr<ComponentServiceTask>(new ComponentServiceTask(std::move(counter),shapes,std::move(roots),std::move(references),tasks));
         auto publication=tasks->pending(task_word,error);if(!publication)return {};
         lease->publish(std::move(*publication),*shapes->graph().identity(node.children[0]));return lease;

@@ -58,15 +58,24 @@ static void test_busy_failure_boundary() {
     assert(reader->execute("CREATE TABLE data(n INTEGER)", {}, error));
     assert(reader->execute("INSERT INTO data VALUES(42)", {}, error));
     assert(reader->query("SELECT n FROM data", {}, error));
+    auto observer = SqliteRevisionObserver::open(path.string());
+    assert(observer);
+    const auto initial_revision = observer->read();
+    assert(initial_revision);
     sqlite3* writer = nullptr;
     assert(sqlite3_open(path.string().c_str(), &writer) == SQLITE_OK);
     assert(sqlite3_exec(writer, "BEGIN EXCLUSIVE", nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(!observer->read());
     // Cached and uncached SQL can both compile against the already-loaded schema.
     assert(!reader->query("SELECT n FROM data", {}, error));
     assert(error.code == SQLITE_BUSY && error.phase == SqliteFailurePhase::Step);
     assert(!reader->query("SELECT n + 1 FROM data", {}, error));
     assert(error.code == SQLITE_BUSY && error.phase == SqliteFailurePhase::Step);
     assert(sqlite3_exec(writer, "ROLLBACK", nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(observer->read() == initial_revision);
+    assert(sqlite3_exec(writer, "UPDATE data SET n=43", nullptr, nullptr, nullptr) == SQLITE_OK);
+    const auto committed_revision = observer->read();
+    assert(committed_revision && committed_revision != initial_revision);
     assert(sqlite3_close(writer) == SQLITE_OK);
     assert(reader->query("SELECT n FROM data", {}, error));
     assert(error.code == SQLITE_OK && error.phase == SqliteFailurePhase::Unknown);
@@ -75,6 +84,7 @@ static void test_busy_failure_boundary() {
     assert(!reader->query("SELECT ?", {}, error));
     assert(error.code == SQLITE_RANGE && error.phase == SqliteFailurePhase::Bind);
     assert(reader->close(error)); reader.reset();
+    observer.reset();
     std::filesystem::remove(path);
 }
 
@@ -512,7 +522,9 @@ int main() {
     assert(db->execute("CREATE TRIGGER counter_trigger AFTER INSERT ON data BEGIN SELECT 1; SELECT 2; END", {}, error)==0);
     assert(!db->execute("DELETE FROM data RETURNING id", {}, error));
     assert(std::get<std::int64_t>(db->query("SELECT COUNT(*) FROM data", {}, error)->at(0).at(0))==1);
+    assert(db->query("SELECT 1", {}, error));
     assert(!db->query(std::string("SELECT 1\0; DELETE FROM data",26), {}, error));
+    assert(db->query("SELECT 1", {}, error));
     assert(!db->query("SELECT x'00ff'", {}, error));
     assert(!db->query("-- empty", {}, error));
     for(const char* control:{"BEGIN","COMMIT","ROLLBACK","SAVEPOINT nested"})

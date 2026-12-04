@@ -35,6 +35,10 @@ class HttpRouteIndex final {
     struct PatternShape {
         std::vector<bool> parameters;
     };
+    struct MethodRoutes {
+        Edges exact;
+        std::optional<std::size_t> parameter_root;
+    };
 public:
     class Scratch final {
         friend class HttpRouteIndex;
@@ -43,29 +47,30 @@ public:
         std::vector<std::size_t> candidates;
     };
 
-    explicit HttpRouteIndex(std::span<const HttpRoutePattern> routes) {
-        shapes_.reserve(routes.size());
+    explicit HttpRouteIndex(std::span<const HttpRoutePattern> routes)
+        : shapes_(routes.size()) {
         std::vector<std::string_view> segments;
         for (std::size_t index = 0; index < routes.size(); ++index) {
-            split(routes[index].pattern, segments);
-            PatternShape shape;
+            const auto& route = routes[index];
+            if (!route.pattern.starts_with(':') && route.pattern.find("/:") == std::string::npos) {
+                methods_[route.method].exact.try_emplace(route.pattern, index);
+                continue;
+            }
+            split(route.pattern, segments);
+            auto& shape = shapes_[index];
             bool valid = true;
             for (auto segment : segments) {
                 const bool parameter = segment.starts_with(':');
                 shape.parameters.push_back(parameter);
                 if (parameter && segment.size() == 1) valid = false;
             }
-            shapes_.push_back(std::move(shape));
             if (!valid) continue;
-            auto root = methods_.find(routes[index].method);
-            std::size_t node;
-            if (root == methods_.end()) {
-                node = nodes_.size();
+            auto& root = methods_[route.method].parameter_root;
+            if (!root) {
+                root = nodes_.size();
                 nodes_.emplace_back();
-                methods_.emplace(routes[index].method, node);
-            } else {
-                node = root->second;
             }
+            auto node = *root;
             for (auto segment : segments) {
                 if (segment.starts_with(':')) {
                     if (!nodes_[node].parameter) {
@@ -95,6 +100,12 @@ public:
 
     std::optional<std::size_t> match(std::string_view method, std::string_view path,
                                     Scratch& scratch) const {
+        const auto routes = methods_.find(method);
+        if (routes == methods_.end()) return std::nullopt;
+        const auto exact = routes->second.exact.find(path);
+        if (exact != routes->second.exact.end()) return exact->second;
+        if (!routes->second.parameter_root) return std::nullopt;
+
         scratch.segments.clear();
         scratch.pending.clear();
         scratch.candidates.clear();
@@ -102,22 +113,8 @@ public:
             Scratch& scratch;
             ~EndBorrow() { scratch.segments.clear(); }
         } end_borrow{scratch};
-        const auto root = methods_.find(method);
-        if (root == methods_.end()) return std::nullopt;
         split(path, scratch.segments);
-
-        auto literal = std::optional<std::size_t>{root->second};
-        for (auto segment : scratch.segments) {
-            const auto edge = nodes_[*literal].literals.find(segment);
-            if (edge == nodes_[*literal].literals.end()) {
-                literal.reset();
-                break;
-            }
-            literal = edge->second;
-        }
-        if (literal && nodes_[*literal].terminal) return nodes_[*literal].terminal;
-
-        scratch.pending.emplace_back(root->second, 0);
+        scratch.pending.emplace_back(*routes->second.parameter_root, 0);
         while (!scratch.pending.empty()) {
             const auto [node, position] = scratch.pending.back();
             scratch.pending.pop_back();
@@ -161,7 +158,7 @@ private:
         }
         return strict;
     }
-    Edges methods_;
+    std::unordered_map<std::string, MethodRoutes, TextHash, std::equal_to<>> methods_;
     std::vector<Node> nodes_;
     std::vector<PatternShape> shapes_;
 };

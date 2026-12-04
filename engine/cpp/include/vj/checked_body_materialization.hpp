@@ -272,8 +272,11 @@ inline std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
         s.lambda_is_expression = e.lambda_is_expression;
         s.lambda_asynchronous = e.lambda_asynchronous;
         indices(e.operands, s.operand_expression_indices); indices(e.checked_arguments, s.checked_argument_expression_indices);
-        indices(e.match_patterns, s.match_pattern_indices); indices(e.match_values, s.match_value_expression_indices);
-        indices(e.match_bodies, s.match_body_statement_indices); s.match_is_block = e.match_is_block;
+        s.match_arms.reserve(e.match_patterns.size());
+        for (std::size_t i = 0; i < e.match_patterns.size(); ++i) {
+            s.match_arms.push_back({nullptr, nullptr, nullptr, e.match_is_block[i],
+                e.match_patterns[i].value, e.match_values[i].value, e.match_bodies[i].value});
+        }
         s.field_names = e.field_names; s.field_is_spread = e.field_is_spread; s.operand_is_spread = e.operand_is_spread;
         s.borrowable_access_chain = e.borrowable_access_chain; s.borrowable_access_chain_complete = e.borrowable_access_chain_complete;
         s.integer_value = e.integer_value; s.float_value = std::bit_cast<double>(e.float_bits);

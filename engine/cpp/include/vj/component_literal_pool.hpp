@@ -152,7 +152,7 @@ public:
                 ~Pending(){if(!committed)words.erase(id);}
             } pending{words_,*id};
             auto origin = heap_->allocation_origin_scope(ComponentHeap::AllocationOrigin::LiteralPool);
-            auto value = heap_->make_string(string_word_, *string, error);
+            auto value = heap_->make_program_string(string_word_, *string, error);
             if (!value) return {};
             slot->second = value->payload;
             pending.committed = true;

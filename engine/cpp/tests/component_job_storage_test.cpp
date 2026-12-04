@@ -71,8 +71,12 @@ int main(){
     assert(nested.prepare_nested_segment(8));
     const auto nested_capacity=nested.retained_words();
     for(int i=0;i<128;++i){
+        allocation_budget=0;
         assert(nested.prepare_nested_segment(8));
-        auto child=nested.push(8);assert(child);assert(nested.pop(*child));
+        nested.with_words(*parent,[&](auto){
+            auto child=nested.push(8);assert(child);assert(nested.pop_admitted(*child));
+        });
+        allocation_budget=-1;
         assert(nested.retained_words()==nested_capacity);
     }
     assert(nested.pop(*parent));

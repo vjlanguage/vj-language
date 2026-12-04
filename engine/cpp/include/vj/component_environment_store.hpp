@@ -6,7 +6,6 @@
 #include <atomic>
 #include <cstring>
 #include <unordered_map>
-#include <unordered_set>
 
 namespace vj::engine::cpp {
 
@@ -40,7 +39,11 @@ private:
         std::span<const std::uint64_t> words()const noexcept{return std::span<const std::uint64_t>(storage).first(storage.size()/2);}
     };
     struct Slot { std::uint32_t generation = 1; std::unique_ptr<Cell> cell; };
-    struct Closure { std::size_t site; std::vector<std::uint64_t> words; };
+    struct Closure {
+        std::size_t site;
+        std::vector<std::uint64_t> words;
+        mutable bool collection_marked = false;
+    };
     inline static std::atomic<std::uint64_t> next_closure_{1};
     ArenaIdentity cell_arena_;
     std::shared_ptr<const CheckedComponentProgram> program_;
@@ -53,7 +56,6 @@ private:
     std::vector<std::uint32_t> free_;
     std::unordered_map<std::uint64_t, std::unique_ptr<Closure>> closures_;
     std::vector<std::uint8_t> collection_cell_marked_;
-    std::unordered_set<std::uint64_t> collection_closure_marked_;
     std::vector<std::uint64_t> traversal_;
     const std::thread::id thread_ = std::this_thread::get_id();
     struct Busy { bool& flag; explicit Busy(bool& value) : flag(value) { flag = true; } ~Busy() { flag = false; } };
@@ -176,7 +178,7 @@ public:
         auto roots=mutation(error);if(!roots)return false;Busy guard(busy_);
         auto* entry=resolve_cell(cell,error);if(!entry)return false;
         const auto authority=references_.lock();
-        if(value.borrow_->owner_.get()!=program_->shapes().get() || value.borrow_->references_.get()!=authority.get() ||
+        if(value.borrow_->owner_!=program_->shapes().get() || value.borrow_->references_.get()!=authority.get() ||
             !value.borrow_->valid(value,error) || value.shape_+1!=entry->type_word){
             if(error.empty())error="cell assignment requires its exact live canonical borrow and type";return false;
         }
@@ -237,7 +239,7 @@ public:
         CaptureWriter& operator=(const CaptureWriter&)=delete;
         bool copy(const ComponentValueAccess::CanonicalValue& value,std::string& error){
             const auto* spec=next(false,error);if(!spec)return false;
-            if(value.borrow_->owner_.get()!=owner_.program_->shapes().get() || value.borrow_->references_.get()!=authority_.get() ||
+            if(value.borrow_->owner_!=owner_.program_->shapes().get() || value.borrow_->references_.get()!=authority_.get() ||
                 !value.borrow_->valid(value,error) || value.shape_+1!=spec->type_word){
                 failed_=true;if(error.empty())error="capture copy requires its exact live canonical borrow and type";return false;
             }

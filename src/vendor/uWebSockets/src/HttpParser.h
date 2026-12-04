@@ -58,8 +58,17 @@ struct HttpRequest {
     friend struct HttpParser;
 
 private:
+    struct HeaderSlice {
+        const char *data;
+        size_t size;
+
+        std::string_view view() const { return {data, size}; }
+    };
+
+    // Only parsed slots and the end marker are read. Leave the unused
+    // capacity uninitialized so each read need not clear the full array.
     struct Header {
-        std::string_view key, value;
+        HeaderSlice key, value;
     } headers[UWS_HTTP_MAX_HEADERS_COUNT];
     bool ancientHttp;
     unsigned int querySeparator;
@@ -94,7 +103,7 @@ public:
         bool operator!=(const HeaderIterator &other) const {
             /* Comparison with end is a special case */
             if (ptr != other.ptr) {
-                return other.ptr || ptr->key.length();
+                return other.ptr || ptr->key.size;
             }
             return false;
         }
@@ -105,7 +114,7 @@ public:
         }
 
         std::pair<std::string_view, std::string_view> operator*() const {
-            return {ptr->key, ptr->value};
+            return {ptr->key.view(), ptr->value.view()};
         }
     };
 
@@ -124,9 +133,9 @@ public:
 
     std::string_view getHeader(std::string_view lowerCasedHeader) {
         if (bf.mightHave(lowerCasedHeader)) {
-            for (Header *h = headers; (++h)->key.length(); ) {
-                if (h->key.length() == lowerCasedHeader.length() && !strncmp(h->key.data(), lowerCasedHeader.data(), lowerCasedHeader.length())) {
-                    return h->value;
+            for (Header *h = headers; (++h)->key.size; ) {
+                if (h->key.size == lowerCasedHeader.length() && !strncmp(h->key.data, lowerCasedHeader.data(), lowerCasedHeader.length())) {
+                    return h->value.view();
                 }
             }
         }
@@ -134,7 +143,7 @@ public:
     }
 
     std::string_view getUrl() {
-        const auto target = headers->value;
+        const auto target = headers->value.view();
         size_t authorityStart = 0;
         if (asciiEqualIgnoreCase(target, "http://")) {
             authorityStart = 7;
@@ -152,28 +161,28 @@ public:
     }
 
     std::string_view getFullUrl() {
-        return std::string_view(headers->value.data(), headers->value.length());
+        return headers->value.view();
     }
 
     /* Hack: this should be getMethod */
     std::string_view getCaseSensitiveMethod() {
-        return std::string_view(headers->key.data(), headers->key.length());
+        return headers->key.view();
     }
 
     std::string_view getMethod() {
         /* Compatibility hack: lower case method (todo: remove when major version bumps) */
-        for (unsigned int i = 0; i < headers->key.length(); i++) {
-            ((char *) headers->key.data())[i] |= 32;
+        for (unsigned int i = 0; i < headers->key.size; i++) {
+            ((char *) headers->key.data)[i] |= 32;
         }
 
-        return std::string_view(headers->key.data(), headers->key.length());
+        return headers->key.view();
     }
 
     /* Returns the raw querystring as a whole, still encoded */
     std::string_view getQuery() {
-        if (querySeparator < headers->value.length()) {
+        if (querySeparator < headers->value.size) {
             /* Strip the initial ? */
-            return std::string_view(headers->value.data() + querySeparator + 1, headers->value.length() - querySeparator - 1);
+            return std::string_view(headers->value.data + querySeparator + 1, headers->value.size - querySeparator - 1);
         } else {
             return std::string_view(nullptr, 0);
         }
@@ -182,7 +191,7 @@ public:
     /* Finds and decodes the URI component. */
     std::string_view getQuery(std::string_view key) {
         /* Raw querystring including initial '?' sign */
-        std::string_view queryString = std::string_view(headers->value.data() + querySeparator, headers->value.length() - querySeparator);
+        std::string_view queryString = std::string_view(headers->value.data + querySeparator, headers->value.size - querySeparator);
 
         return getDecodedQueryValue(key, queryString);
     }
@@ -518,7 +527,7 @@ private:
             /* Lower case and consume the field name */
             preliminaryKey = postPaddedBuffer;
             postPaddedBuffer = (char *) consumeFieldName(postPaddedBuffer);
-            headers->key = std::string_view(preliminaryKey, (size_t) (postPaddedBuffer - preliminaryKey));
+            headers->key = {preliminaryKey, (size_t) (postPaddedBuffer - preliminaryKey)};
 
             /* We should not accept whitespace between key and colon, so colon must foloow immediately */
             if (postPaddedBuffer[0] != ':') {
@@ -547,18 +556,19 @@ private:
                 * This way we can have this one single check to see if we found \r\n WITHIN our allowed search space. */
             if (postPaddedBuffer[1] == '\n') {
                 /* Store this header, it is valid */
-                headers->value = std::string_view(preliminaryValue, (size_t) (postPaddedBuffer - preliminaryValue));
+                std::string_view value(preliminaryValue, (size_t) (postPaddedBuffer - preliminaryValue));
                 postPaddedBuffer += 2;
 
                 /* Trim trailing whitespace (SP, HTAB) */
-                while (headers->value.length() && (headers->value.back() == ' ' || headers->value.back() == '\t')) {
-                    headers->value.remove_suffix(1);
+                while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) {
+                    value.remove_suffix(1);
                 }
 
                 /* Trim initial whitespace (SP, HTAB) */
-                while (headers->value.length() && (headers->value.front() == ' ' || headers->value.front() == '\t')) {
-                    headers->value.remove_prefix(1);
+                while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) {
+                    value.remove_prefix(1);
                 }
+                headers->value = {value.data(), value.size()};
                 
                 headers++;
 
@@ -566,7 +576,7 @@ private:
                 if (*postPaddedBuffer == '\r') {
                     if (postPaddedBuffer[1] == '\n') {
                         /* This cann take the very last header space */
-                        headers->key = std::string_view(nullptr, 0);
+                        headers->key = {nullptr, 0};
                         return (unsigned int) ((postPaddedBuffer + 2) - start);
                     } else {
                         /* \r\n\r plus non-\n letter is malformed request, or simply out of search space */
@@ -613,8 +623,8 @@ private:
 
             /* Add all headers to bloom filter */
             req->bf.reset();
-            for (HttpRequest::Header *h = req->headers; (++h)->key.length(); ) {
-                req->bf.add(h->key);
+            for (HttpRequest::Header *h = req->headers; (++h)->key.size; ) {
+                req->bf.add(h->key.view());
             }
             
             /* Break if no host header (but we can have empty string which is different from nullptr) */
@@ -637,8 +647,8 @@ private:
             }
 
             /* Parse query */
-            const char *querySeparatorPtr = (const char *) memchr(req->headers->value.data(), '?', req->headers->value.length());
-            req->querySeparator = (unsigned int) ((querySeparatorPtr ? querySeparatorPtr : req->headers->value.data() + req->headers->value.length()) - req->headers->value.data());
+            const char *querySeparatorPtr = (const char *) memchr(req->headers->value.data, '?', req->headers->value.size);
+            req->querySeparator = (unsigned int) ((querySeparatorPtr ? querySeparatorPtr : req->headers->value.data + req->headers->value.size) - req->headers->value.data);
 
             /* If returned socket is not what we put in we need
              * to break here as we either have upgraded to

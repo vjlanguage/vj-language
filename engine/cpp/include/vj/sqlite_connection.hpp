@@ -13,7 +13,25 @@
 #include <variant>
 #include <vector>
 
+struct sqlite3;
+struct sqlite3_stmt;
+
 namespace vj::engine::cpp {
+// One execution owner retains the observer for as long as its tokens are used.
+// Failure leaves the caller on its ordinary snapshot path.
+class SqliteRevisionObserver final {
+public:
+    static std::unique_ptr<SqliteRevisionObserver> open(std::string_view filename);
+    ~SqliteRevisionObserver();
+    SqliteRevisionObserver(const SqliteRevisionObserver&) = delete;
+    SqliteRevisionObserver& operator=(const SqliteRevisionObserver&) = delete;
+    std::optional<std::int64_t> read() noexcept;
+private:
+    SqliteRevisionObserver() = default;
+    sqlite3* connection_ = nullptr;
+    sqlite3_stmt* statement_ = nullptr;
+};
+
 using SqliteValue = std::variant<std::monostate, bool, std::int64_t, double, std::string>;
 using SqliteRows = std::vector<std::vector<SqliteValue>>;
 enum class SqliteTransactionControl { Begin, BeginImmediate, Commit, Rollback };
@@ -79,11 +97,11 @@ public:
         CancellationScope(const CancellationScope&) = delete;
         CancellationScope& operator=(const CancellationScope&) = delete;
     };
-    class Query final {
+    class Query {
     public:
         enum class Wait { Native, Yield };
         enum class Progress { Complete, Busy, Failed };
-        ~Query();
+        virtual ~Query();
         Query(const Query&) = delete;
         Query& operator=(const Query&) = delete;
         // One executor at a time. No mutex or CPU clock scope spans a yield.
@@ -96,10 +114,10 @@ public:
         Progress poll_locked(Wait wait, SqliteError& error);
         void release_locked() noexcept;
         std::optional<SqliteRows> take_rows_locked(SqliteError& error);
-        std::unique_ptr<Impl> impl_;
     };
     static std::unique_ptr<SqliteConnection> open(std::string_view filename,
-        SqliteStorageConfig storage, SqliteError& error);
+        SqliteStorageConfig storage, SqliteError& error,
+        const std::atomic<bool>* cancellation = nullptr);
     ~SqliteConnection();
     SqliteConnection(const SqliteConnection&) = delete;
     SqliteConnection& operator=(const SqliteConnection&) = delete;

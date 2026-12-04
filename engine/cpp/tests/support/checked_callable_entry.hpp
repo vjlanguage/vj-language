@@ -164,15 +164,13 @@ inline void checked_callable_entries_ignore_declaration_payloads() {
                 structure.lambda_identity = nullptr;
                 structure.operands.clear();
                 structure.checked_arguments.clear();
-                structure.match_values.clear();
+                for (auto& arm : structure.match_arms) arm.value = nullptr;
             }
             for (auto& structure : retired.statement_structures) {
                 structure.primary_expression = nullptr; structure.secondary_expression = nullptr;
                 structure.tertiary_expression = nullptr; structure.declaration_initializer = nullptr;
                 structure.range_start = nullptr; structure.range_end = nullptr;
             }
-            retired.expression_index.clear();
-            retired.expression_order_index.clear();
             retired.function_entry.root = nullptr;
             for (auto& fact : retired.statements) { fact.source = nullptr; fact.parent = nullptr; }
             for (auto& structure : retired.statement_structures) {
@@ -183,8 +181,6 @@ inline void checked_callable_entries_ignore_declaration_payloads() {
                 pattern.source = nullptr; pattern.variant_inner = nullptr;
                 pattern.variant_elements.clear(); pattern.variant_field_patterns.clear();
             }
-            retired.statement_structure_index.clear(); retired.pattern_index.clear();
-            retired.lambda_structure_index.clear();
             for (auto& lambda : retired.discovery_lambdas) lambda.identity = nullptr;
         };
         for (const auto& function : instances->functions) {
@@ -296,7 +292,6 @@ inline void checked_callable_entries_ignore_declaration_payloads() {
         auto malformed = *sealed;
         for (auto& e : malformed.expressions) e.source = nullptr;
         for (auto& e : malformed.expression_structures) e.expression = nullptr;
-        malformed.expression_index.clear(); malformed.expression_order_index.clear();
         const auto assignment = std::find_if(malformed.expression_structures.begin(), malformed.expression_structures.end(),
             [](const auto& e) { return e.kind == ASTExprType::EXPR_ASSIGNMENT; });
         VJ_TEST_REQUIRE(assignment != malformed.expression_structures.end() && !assignment->operand_expression_indices.empty());
@@ -325,7 +320,6 @@ inline void checked_callable_entries_ignore_declaration_payloads() {
         for (auto& f : indexed.statements) { f.source = nullptr; f.parent = nullptr; }
         for (auto& f : indexed.statement_structures) { f.statement = nullptr; f.pattern = nullptr; f.children.clear(); }
         for (auto& f : indexed.patterns) f.source = nullptr;
-        indexed.statement_structure_index.clear(); indexed.pattern_index.clear();
         VJ_TEST_REQUIRE(CheckedExpressionCfg::lower_function(indexed, *main->type, error));
         for (unsigned mutation = 0; mutation < 3; ++mutation) {
             auto bad = indexed;

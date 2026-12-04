@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory_resource>
 #include <span>
 
@@ -75,7 +76,9 @@ template<class FunctionAllocator>
 // Verification graphs are ephemeral views reconstructed from canonical bodies.
 // Linked publication may pass its freshly constructed graphs internally; no
 // source owner or artifact retains/transports a second Function graph.
-template <bool image_restore>
+enum class CfgAdmissionMode { Source, ImageRestore, ExactSourceRepublish };
+
+template <CfgAdmissionMode mode>
 [[nodiscard]] inline std::optional<FunctionRows> admit_program_functions_mode(
     const CheckedProgramTables& tables, std::string& error,
     CheckedTypeTransferResult* admitted_types = nullptr,
@@ -89,8 +92,18 @@ template <bool image_restore>
     std::span<const std::uint8_t> rewritten_functions = {},
     const CheckedTypeTransferResult* reusable_types = nullptr,
     const FunctionRows* prior_functions = nullptr,
-    const CheckedStorageTypeRows* reusable_storage = nullptr) {
+    const CheckedStorageTypeRows* reusable_storage = nullptr,
+    CheckedAggregateLayoutPlan* private_admitted_layouts = nullptr,
+    const std::function<bool()>& cancelled = {}) {
+    constexpr bool image_restore = mode == CfgAdmissionMode::ImageRestore;
+    constexpr bool exact_source_republish = mode == CfgAdmissionMode::ExactSourceRepublish;
     if (candidate_memory) scratch = candidate_memory.get();
+    const auto cancellation_requested = [&] {
+        if (!cancelled || !cancelled()) return false;
+        error = "optimized publication cancelled";
+        return true;
+    };
+    if (cancellation_requested()) return std::nullopt;
     const auto emit = [&](const char* phase, const auto started) noexcept {
         if (trace) trace(trace_context, phase, std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - started).count());
@@ -102,9 +115,10 @@ template <bool image_restore>
     emit("cpp.admission.metadata-host", phase_started);
     phase_started = trace ? Clock::now() : Clock::time_point{};
     FunctionRows functions{ComponentCandidateAllocator<Function>{candidate_memory}};
-    if constexpr (image_restore) {
+    if constexpr (image_restore || exact_source_republish) {
         if (!precomputed_types) {
-            error = "image admission requires authenticated type facts";
+            error = image_restore ? "image admission requires authenticated type facts" :
+                "source republication requires authenticated type facts";
             return std::nullopt;
         }
     }
@@ -114,15 +128,21 @@ template <bool image_restore>
     // those into program-wide host-call admission turns a valid argument into
     // a false out-of-range failure. Fall back to canonical CFG admission and
     // keep the authenticated transfer facts for the image boundary.
-    const bool reuse_live_functions = image_restore && precomputed_functions &&
+    const bool reuse_live_functions = (image_restore || exact_source_republish) && precomputed_functions &&
         precomputed_functions->size() == tables.functions_.size() &&
         std::all_of(precomputed_functions->begin(), precomputed_functions->end(),
             [](const Function& function) {
                 return function.value_types.size() == function.value_count;
             });
+    if constexpr (exact_source_republish) {
+        if (!reuse_live_functions) {
+            error = "source republication requires the exact admitted function rows";
+            return std::nullopt;
+        }
+    }
     if (reuse_live_functions) {
-        // The internal linker just reconstructed these graphs from the exact
-        // relocated canonical tables. Artifact publication always builds here.
+        // These rows were admitted against the exact tables passed by the
+        // internal linker or the private optimized publication.
         functions = std::move(*precomputed_functions);
     } else {
         Clock::duration cloned_rows{};
@@ -178,6 +198,7 @@ template <bool image_restore>
         (reusable_functions ? "cpp.admission.functions-row-reuse" :
             "cpp.admission.functions-rebuilt"), phase_started);
     emit("cpp.admission.functions", phase_started);
+    if (cancellation_requested()) return std::nullopt;
     phase_started = trace ? Clock::now() : Clock::time_point{};
     // Structural admission knows lazy parameters, while the canonical source
     // declaration also owns its checked capture prefix. Restore that storage
@@ -252,20 +273,27 @@ template <bool image_restore>
     }
     emit("cpp.admission.anchors", phase_started);
     phase_started = trace ? Clock::now() : Clock::time_point{};
-    auto layouts = CheckedAggregateLayoutPlan::capture(tables.checked_types_, error,
-        candidate_memory);
-    if (!layouts) return std::nullopt;
-    for (const auto& function : functions)
-        if (!validate_cfg_aggregate_layouts(function, layouts->descriptors(), error, scratch) ||
-            !validate_cfg_host_calls(function, tables, *layouts, error, scratch)) return std::nullopt;
+    std::optional<CheckedAggregateLayoutPlan> captured_layouts;
+    const bool reuse_layouts = reuse_live_functions && private_admitted_layouts;
+    auto* layouts = private_admitted_layouts;
+    if (!reuse_layouts) {
+        captured_layouts = CheckedAggregateLayoutPlan::capture(tables.checked_types_, error, candidate_memory);
+        if (!captured_layouts) return std::nullopt;
+        layouts = &*captured_layouts;
+        for (const auto& function : functions)
+            if (!validate_cfg_aggregate_layouts(function, layouts->descriptors(), error, scratch) ||
+                !validate_cfg_host_calls(function, tables, *layouts, error, scratch)) return std::nullopt;
+    }
+    if (reuse_layouts) emit("cpp.admission.aggregate-host-reused", phase_started);
     emit("cpp.admission.aggregate-host", phase_started);
+    if (cancellation_requested()) return std::nullopt;
     phase_started = std::chrono::steady_clock::now();
     auto transfers = [&]() -> std::optional<CheckedTypeTransferResult> {
-        if constexpr (image_restore)
+        if constexpr (image_restore || exact_source_republish)
             return std::optional<CheckedTypeTransferResult>(std::move(*precomputed_types));
         return admit_cfg_type_transfers(tables, functions, *layouts, error, trace, trace_context,
             scratch, candidate_memory, reusable_types, rewritten_functions,
-            prior_functions ? std::span<const Function>{*prior_functions} : std::span<const Function>{});
+            prior_functions ? std::span<const Function>{*prior_functions} : std::span<const Function>{}, cancelled);
     }();
     if (!transfers || !validate_cfg_type_completeness(functions, *transfers, error)) return std::nullopt;
     emit("cpp.admission.type-transfer", phase_started);
@@ -287,10 +315,12 @@ template <bool image_restore>
     std::span<const std::uint8_t> rewritten_functions = {},
     const CheckedTypeTransferResult* reusable_types = nullptr,
     const FunctionRows* prior_functions = nullptr,
-    const CheckedStorageTypeRows* reusable_storage = nullptr) {
-    return admit_program_functions_mode<false>(tables, error, admitted_types, admitted_layouts,
+    const CheckedStorageTypeRows* reusable_storage = nullptr,
+    const std::function<bool()>& cancelled = {}) {
+    return admit_program_functions_mode<CfgAdmissionMode::Source>(tables, error, admitted_types, admitted_layouts,
         trace, trace_context, nullptr, nullptr, scratch, std::move(candidate_memory),
-        reusable_functions, rewritten_functions, reusable_types, prior_functions, reusable_storage);
+        reusable_functions, rewritten_functions, reusable_types, prior_functions, reusable_storage,
+        nullptr, cancelled);
 }
 
 // Product launch has a zero-argument entry contract. Complete callable graphs

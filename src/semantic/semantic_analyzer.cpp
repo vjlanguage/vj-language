@@ -7514,6 +7514,10 @@ bool semantic_analyze(SemanticAnalyzer* analyzer, ASTProgram* program) {
         fprintf(stderr, "[semantic-phase] source=%s phase=export-surface ms=%.3f\n",
                 phase_source, (double)(nanotime() - phase_started) / 1000000.0);
     }
+    for (auto& [_, summary] : analyzer->checked_body_summaries)
+        summary.release_fact_publication_index();
+    for (auto& [_, summary] : analyzer->checked_global_summaries)
+        summary.release_fact_publication_index();
     analyzer->analysis_complete = true;
 
     if (analyzer->config.enable_profiling) {

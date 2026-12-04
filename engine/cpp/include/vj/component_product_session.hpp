@@ -250,23 +250,30 @@ public:
         std::uint32_t entries,std::uint32_t words,std::string& error,SqliteStorageConfig storage={},std::FILE* output=stdout,std::string_view entry_path={},
         VjCppStartupTraceEventFn trace=nullptr,void* trace_context=nullptr,bool aot=false,
         std::shared_ptr<const ComponentNativeImage> native_image={},
-        std::shared_ptr<SharedHttpRateLimits> shared_rate_limits={}){
-        auto runtime=ComponentJobRuntime::create(program,entries,words,error,storage,output,entry_path,trace,trace_context,aot,std::move(native_image),std::move(shared_rate_limits));
+        std::shared_ptr<SharedHttpRateLimits> shared_rate_limits={},
+        std::shared_ptr<SqliteWorkerQueue::ExecutionPool> sqlite_executor={}){
+        auto runtime=ComponentJobRuntime::create(program,entries,words,error,storage,output,entry_path,trace,trace_context,aot,std::move(native_image),std::move(shared_rate_limits),std::move(sqlite_executor));
         if(!runtime)return {};
         auto session=std::unique_ptr<ComponentProductSession>(new ComponentProductSession(std::move(program),std::move(runtime)));
         ComponentRuntimeGenerationOwner::Retired retired;
         if(!session->generations_.publish(session->runtime_,retired,error))return {};
         return session;
     }
-    std::optional<ComponentProductResult> execute(std::string& error,bool standalone=false){
+    std::optional<ComponentProductResult> execute(std::string& error,bool standalone=false,
+        bool listen_on_owner=false){
         if(!owner(error))return {};
         if(phase_!=Phase::New){error="product entry has already executed";return {};}
-        return drive(program_->source()->entry_function(),error,standalone);
+        if (!listen_on_owner) return drive(program_->source()->entry_function(),error,standalone);
+        return drive(program_->source()->entry_function(),error,standalone,
+            [](ComponentHttpJobCoordinator& coordinator,unsigned function,std::string& detail) {
+                return coordinator.start(function,detail,true);
+            });
     }
 #ifndef _WIN32
     struct HttpWorkerReady {
         std::pair<std::string, unsigned> endpoint;
         std::shared_ptr<ComponentHttpJobCoordinator::ConnectionHandoff> queue;
+        HostLoop& loop;
     };
     using HttpReady = std::function<void(HttpWorkerReady)>;
     std::optional<ComponentProductResult> execute_http_worker(
@@ -279,10 +286,10 @@ public:
         return drive(program_->source()->entry_function(), error, false,
             [&](ComponentHttpJobCoordinator& coordinator, unsigned function, std::string& detail) {
                 return coordinator.start_for_handoff(function, detail,
-                    [&coordinator, queue_capacity, ready](std::string& startup_error) {
+                    [this, &coordinator, queue_capacity, ready](std::string& startup_error) {
                         auto queue = coordinator.connection_handoff(queue_capacity, startup_error);
                         if (!queue) return false;
-                        ready({*coordinator.handoff_endpoint(), std::move(queue)});
+                        ready({*coordinator.handoff_endpoint(), std::move(queue), *http_loop_});
                         return true;
                     });
             });

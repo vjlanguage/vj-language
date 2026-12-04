@@ -104,7 +104,7 @@ public:
             if (!text || !path || !count) return std::nullopt;
             HttpTransportResponse output;
             output.status = static_cast<unsigned>(number);
-            output.body.assign(*text);
+            output.body = std::string(*text);
             output.file_path.assign(*path);
             output.remove_file_after_open = remove->payload != 0;
             output.headers.reserve(*count);

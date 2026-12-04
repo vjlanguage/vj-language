@@ -140,6 +140,8 @@ TEST_CASE("transfer_attribution") {
         Ledger::Scope scope(transfer_attribution, first);
         transfer_attribution.record_transfer(400);
         transfer_attribution.record_transfer(600);
+        for (std::uint32_t function = 0; function < 33; ++function)
+            require(transfer_attribution.record_tier_event(2, true, true, 0, function));
     }
     transfer_attribution.capture_abort(first);
     {
@@ -154,6 +156,10 @@ TEST_CASE("transfer_attribution") {
     const auto& transfer_entry = transfer_attribution.transfer_entry(0);
     require(transfer_entry.identity == first && transfer_entry.completed && transfer_entry.abort_captured);
     require(transfer_entry.cpu_ns == 1200 && transfer_entry.calls == 3);
+    require(transfer_entry.borrowed_tier_entries[2] == 33);
+    require(transfer_entry.borrowed_entry_function_count == 32);
+    require(transfer_entry.borrowed_entry_functions.front() == 0);
+    require(transfer_entry.borrowed_entry_functions.back() == 31);
     require(transfer_entry.abort_cpu_ns == 1000 && transfer_entry.abort_calls == 2);
     require(transfer_attribution.transfer_entry(0).database_calls == 1);
     require(transfer_attribution.transfer_entry(0).database_queue_ns == 101);
@@ -397,11 +403,12 @@ TEST_CASE("profile_json_attribution") {
         profile.bind(names);
         profile.record_checked_native_call_fallback(vj::engine::cpp::CheckedNativeCallFallbackReason::QuantumTooSmall);
         const Profile::RequestTierLedger::Identity identity{17, 7, 4, 2};
-        require(profile.request_tier_ledger().register_transfer_request(identity));
+        require(profile.request_tier_ledger().register_transfer_request(identity, true));
         {
             Profile::RequestTierLedger::Scope scope(profile.request_tier_ledger(), identity);
             profile.record_rooted_native_entry(Profile::RootedNativeTier::Jit, 0);
             profile.record_rooted_native_instructions(Profile::RootedNativeTier::Jit, 6, 0);
+            profile.record_borrowed_native_entry(Profile::RootedNativeTier::Jit, 0);
             profile.record_borrowed_native_instructions(Profile::RootedNativeTier::Jit, 9, 0);
             profile.record_native_opcode_attempts(8, 0, Profile::RootedNativeTier::Jit);
             profile.record_native_opcode_completions(6, 0, Profile::RootedNativeTier::Jit, false, false);
@@ -452,7 +459,7 @@ TEST_CASE("profile_json_attribution") {
     require(events!=std::string::npos && output.find("\"checkedNativeCallFallbacks\":2")<events);
     const auto unattributed=output.find("\"unattributed\":",events);
     require(unattributed!=std::string::npos && output.find("\"checkedNativeCallFallbacks\":1,\"checkedNativeCallFallbackReasons\":{\"4\":1}",unattributed)!=std::string::npos);
-    require(output.find("\"checkedNativeCallFallbackReasons\":{\"2\":1},\"promotionEvents\":{\"nativePromotion\":0,\"jitFeedbackThreshold\":1,\"optimizedFeedbackThreshold\":0,\"traceFeedbackThreshold\":0,\"traceBackedgeThreshold\":0,\"traceAsyncResumeThreshold\":0}}],\"unattributed\":")!=std::string::npos);
+    require(output.find("\"checkedNativeCallFallbackReasons\":{\"2\":1},\"promotionEvents\":{\"nativePromotion\":0,\"jitFeedbackThreshold\":1,\"optimizedFeedbackThreshold\":0,\"traceFeedbackThreshold\":0,\"traceBackedgeThreshold\":0,\"traceAsyncResumeThreshold\":0},\"borrowedEntryFunctions\":[0],\"optimizedCandidate\":true}],\"unattributed\":")!=std::string::npos);
     require(output.find("\"evictedAggregateIncomplete\":false,\"processPromotionEvents\":{\"nativePromotion\":0,\"jitFeedbackThreshold\":1,\"optimizedFeedbackThreshold\":0,\"traceFeedbackThreshold\":0,\"traceBackedgeThreshold\":1,\"traceAsyncResumeThreshold\":0}},\"asyncJitCompilationAttribution\":{\"schema\":\"vj.async-jit-request-events/v2\",\"incomplete\":false,\"capacity\":256,\"droppedEntries\":0,\"pendingEntries\":0,\"entries\":[{\"request\":17,\"owner\":7,\"slot\":4,\"generation\":2,\"function\":9,\"attempts\":1,\"failures\":1,\"state\":\"retryable-failure\",\"overflow\":false,\"failureCategories\":{\"allocation\":1}}]},\"schedulerReadyQueueAttribution\":{\"schema\":\"vj.scheduler-ready-queue/v1\",\"incomplete\":false,\"capacity\":2048,\"droppedEvents\":0,\"entries\":[]},\"requestParameterTransfer\":")!=std::string::npos);
     require(output.find("\"databaseCalls\":1,\"databaseQueueNs\":100,\"databaseAcquireNs\":200,\"databaseWorkerNs\":300,\"databaseQueuePublishNs\":350,\"databasePublishToCoordinatorDrainNs\":360,\"databaseCoordinatorToOwnerDrainNs\":15,\"databasePublishToDrainNs\":375,\"databaseOwnerAcceptNs\":400,\"abortDatabaseCalls\":1,\"abortDatabaseQueueNs\":100,\"abortDatabaseAcquireNs\":200,\"abortDatabaseWorkerNs\":300,\"abortDatabaseQueuePublishNs\":350,\"abortDatabasePublishToCoordinatorDrainNs\":360,\"abortDatabaseCoordinatorToOwnerDrainNs\":15,\"abortDatabasePublishToDrainNs\":375,\"abortDatabaseOwnerAcceptNs\":400") != std::string::npos);
     require(output.find("\"databaseDrainAttribution\":{\"nonWakeDrain\":{\"calls\":1,\"latePublications\":0,\"splitSamples\":0,\"publishToBoundaryNs\":375") != std::string::npos);

@@ -2673,6 +2673,8 @@ private:
                     return fail("direct CFG fixed array extent mismatch");
                 std::pmr::vector<uint32_t> arguments(resource_for(memory_));
                 bool has_spread = false;
+                bool reuse_first_operand = false;
+                const auto layout = layouts_->at(current_input_type);
                 for (size_t index = 0; index < element_count; ++index) {
                     auto element = operand_source(node, index, sealed_structure);
                     if (!element && !typed_body_) element = literal->elements[index];
@@ -2690,17 +2692,32 @@ private:
                         return fail("direct CFG array element type is unsupported");
                     const auto value = lower_operand(node, index, depth + 1);
                     if (!value) return std::nullopt;
-                    if (spread) has_spread = true;
+                    if (spread) {
+                        has_spread = true;
+                        if (index == 0 && array.size < 0 &&
+                            same_checked_type(element_type, current_input_type) &&
+                            layouts_->contains(element_type) && layouts_->at(element_type) == layout) {
+                            reuse_first_operand = !type_identities_;
+                            if (type_identities_ && *value < tables_.value_type_roots.size()) {
+                                const auto result_root = type_identities_->find(resolve_type(current_input_type));
+                                reuse_first_operand = result_root != type_identities_->end() &&
+                                    tables_.value_type_roots[*value] == result_root->second;
+                            }
+                        }
+                    }
                     arguments.push_back(*value);
                 }
-                const auto layout = layouts_->at(current_input_type);
                 if (!has_spread)
                     return publish_checked_root(aggregate_call(static_cast<uint32_t>(ArrayOperation::Construct), layout,
                         *type, arguments, array_runtime_module), current_input_type);
-                auto result = publish_checked_root(aggregate_call(static_cast<uint32_t>(ArrayOperation::Construct), layout,
-                    *type, {}, array_runtime_module), current_input_type);
+                // Array writes produce a new value, so an exact-layout spread
+                // can supply the initial immutable storage.
+                auto result = reuse_first_operand
+                    ? publish_checked_root(arguments.front(), current_input_type)
+                    : publish_checked_root(aggregate_call(static_cast<uint32_t>(ArrayOperation::Construct),
+                        layout, *type, {}, array_runtime_module), current_input_type);
                 if (!result) return std::nullopt;
-                for (size_t index = 0; index < arguments.size(); ++index) {
+                for (size_t index = reuse_first_operand ? 1 : 0; index < arguments.size(); ++index) {
                     const bool spread = typed_body_ ? structure->operand_is_spread[index]
                         : (literal->is_spread && literal->is_spread[index]);
                     const uint32_t call_arguments[]{*result, arguments[index]};
@@ -3765,14 +3782,14 @@ private:
                 const ASTMatchExpr* match = typed_body_ ? nullptr : &node->as.match;
                 const auto* match_structure = sealed_structure ? sealed_structure : typed_structure(node);
                 const auto match_arm_count = match_structure
-                    ? match_structure->match_pattern_indices.size() : match->arm_count;
+                    ? match_structure->match_arms.size() : match->arm_count;
                 const auto pattern_at = [&](size_t index) -> const ASTPattern* {
                     if (!match_structure) return index < match->arm_count && match->arms ? match->arms[index].pattern : nullptr;
                     return nullptr;
                 };
                 const auto sealed_pattern_at = [&](size_t index) -> const CheckedTypedBody::Pattern* {
-                    if (!match_structure || index >= match_structure->match_pattern_indices.size()) return nullptr;
-                    const auto pattern_index = match_structure->match_pattern_indices[index];
+                    if (!match_structure || index >= match_structure->match_arms.size()) return nullptr;
+                    const auto pattern_index = match_structure->match_arms[index].pattern_index;
                     return pattern_index < typed_body_->patterns.size() ? &typed_body_->patterns[pattern_index] : nullptr;
                 };
                 const auto value_at = [&](size_t index) -> ExpressionUse {
@@ -3784,7 +3801,7 @@ private:
                     return nullptr;
                 };
                 const auto is_block_at = [&](size_t index) {
-                    return match_structure ? match_structure->match_is_block[index] : match->arms[index].is_block;
+                    return match_structure ? match_structure->match_arms[index].is_block : match->arms[index].is_block;
                 };
                 auto subject_operand = operand_source(node, 0, sealed_structure);
                 if (!subject_operand && !typed_body_) subject_operand = match->subject;
@@ -3884,8 +3901,8 @@ private:
                     std::optional<uint32_t> arm_value;
                     if (is_block_at(i)) {
                         const auto* body = body_at(i);
-                        const auto body_id = match_structure && i < match_structure->match_body_statement_indices.size()
-                            ? std::optional<std::size_t>(match_structure->match_body_statement_indices[i])
+                        const auto body_id = match_structure && i < match_structure->match_arms.size()
+                            ? std::optional<std::size_t>(match_structure->match_arms[i].body_index)
                             : std::nullopt;
                         if ((!body && !body_id) || !statement(body, depth + 1, body_id)) return std::nullopt;
                         if (!terminated_ && *type != VJ_CPP_SCALAR_VOID)
@@ -3893,7 +3910,7 @@ private:
                     } else {
                         const auto arm_operand = value_at(i);
                         const auto value_index = match_structure
-                            ? match_structure->match_value_expression_indices[i] : UINT32_MAX;
+                            ? match_structure->match_arms[i].value_index : UINT32_MAX;
                         if (typed_body_ && value_index == UINT32_MAX)
                             return fail("direct CFG match arm result lacks a sealed expression identity");
                         const auto* arm_type = typed_body_ ? sealed_expression_type(value_index)

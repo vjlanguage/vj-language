@@ -183,15 +183,6 @@ private:
             if(thread_!=std::this_thread::get_id() || busy_ || !program_ || !literals_){
                 error="synchronous aggregate execution requires its exact borrowed frame owner";return false;
             }
-            if(!admitted && (operation.function()>=program_->functions().size() ||
-                !owner || operation.instruction()>=owner->operations.size() ||
-                &owner->operations[operation.instruction()]!=&operation ||
-                frame.layout().get()!=operation.frame() || frame.references().get()!=references_.get())){
-                error="synchronous aggregate execution requires its exact borrowed frame owner";return false;
-            }
-            if(admitted && (frame.layout().get()!=operation.frame() || frame.references().get()!=references_.get())){
-                error="admitted aggregate execution requires its exact checked frame owner";return false;
-            }
         }
         const bool allocating_kernel=operation.kind()==Kind::ArrayBuild || operation.kind()==Kind::ArrayUpdate || operation.kind()==Kind::ArrayAppend || operation.kind()==Kind::ArrayExtend || operation.kind()==Kind::Literal;
         if(!trusted_admitted && ((!operation.nonallocating() && !(allocating && allocating_kernel)) || operation.kind()==Kind::String)){
@@ -206,6 +197,30 @@ private:
         }
         std::optional<Busy> guard;
         if(acquire_busy)guard.emplace(busy_);
+        if (allocating && !trusted_admitted && operation.kind() == Kind::ArrayAppend &&
+            owner && owner->certified_local_array_append(operation.instruction())) {
+            const auto operands = operation.operands();
+            const auto shape = operation.aggregate_shape();
+            const auto word = program_->shapes()->graph().identity(shape);
+            if (operands.size() != 2 || !word || shape != operation.result_shape() ||
+                owner->frame.get() != frame.layout().get()) {
+                error = "certified array append differs from its checked operation";
+                return false;
+            }
+            const auto source = frame.read(operands[0].value, error);
+            if (!error.empty()) return false;
+            const auto replacement = frame.read(operands[1].value, error);
+            if (!error.empty()) return false;
+            if (source.size() != 1) {
+                error = "certified array append receiver is not a heap handle";
+                return false;
+            }
+            const auto payload = source.front();
+            return frame.publish_after_certified_append(operation.result(), shape, payload, [&] {
+                return heap_->append_certified_local_array(*word,
+                    VjValue{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), payload}, replacement, error).has_value();
+            }, error);
+        }
         if (operation.kind() == Kind::RecordBuild) {
             return frame.publish_record_build(operation.result(), operation.operands(), error);
         }
@@ -337,6 +352,11 @@ private:
                     const auto value = heap_->make_array_owned(aggregate_word, arguments.size(), std::move(elements), error);
                     if (!value) return false;
                     output = {value->payload};
+                } else if (kind == Kind::ArrayRead) {
+                    const auto element = heap_->array_element(
+                        aggregate_shape, reference(arguments[0][0]), arguments[1][0], error);
+                    if (!element) return false;
+                    output.assign(element->begin(), element->end());
                 } else {
                     const auto source = reference(arguments[0][0]);
                     if (!heap_->validate(aggregate_shape, source, error)) return false;
@@ -360,10 +380,7 @@ private:
                         if (!append && (index > INT64_MAX || index >= *count)) {
                             error = "component array index requires a nonnegative in-bounds integer"; return false;
                         }
-                        if (kind == Kind::ArrayRead) {
-                            const auto element = heap_->array_element(source, index, error); if (!element) return false;
-                            output.assign(element->begin(), element->end());
-                        } else if (kind == Kind::ArrayUpdate || append) {
+                        if (kind == Kind::ArrayUpdate || append) {
                             if (append && *count == SIZE_MAX) { error = "component array length overflow"; return false; }
                             const auto replacement = arguments[append ? 1 : 2];
                             const auto value = heap_->make_array_update(aggregate_word, source, index, replacement, append, error);

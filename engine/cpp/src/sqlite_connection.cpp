@@ -300,17 +300,17 @@ public:
     };
     explicit CompiledStatements(SqliteCostProfile& profile) : profile_(&profile) {}
     [[nodiscard]] Lease acquire(sqlite3* db, std::string_view sql, SqliteError& error) {
-        if (!db || sql.empty() || sql.find('\0') != sql.npos || sql.size() > INT_MAX) {
-            // The compiler owns diagnostics for closed/invalid input.
-            return Lease(*this, compile(db, sql, error, profile_), entries_.end());
+        if (db && !entries_.empty()) {
+            auto front = entries_.begin();
+            if (front->sql == sql) return borrow(front);
+            if (const auto found = index_.find(sql); found != index_.end()) {
+                auto entry = found->second;
+                entries_.splice(front, entries_, entry);
+                return borrow(entry);
+            }
         }
-        if (const auto found = index_.find(sql); found != index_.end()) {
-            auto entry = found->second;
-            retained_bytes_ -= entry->charge;
-            entry->charge = 0;
-            entries_.splice(entries_.begin(), entries_, entry);
-            return Lease(*this, std::move(entry->statement), entry);
-        }
+        // Only exactly matching, previously validated text can hit the cache.
+        // The compiler validates new text before an entry is published.
         auto statement = compile(db, sql, error, profile_);
         if (!statement) return Lease(*this, std::move(statement), entries_.end());
         const int bytes = sqlite3_stmt_status(statement.get(), SQLITE_STMTSTATUS_MEMUSED, 0);
@@ -333,6 +333,11 @@ public:
         retained_bytes_ = 0;
     }
 private:
+    Lease borrow(Entries::iterator entry) noexcept {
+        retained_bytes_ -= entry->charge;
+        entry->charge = 0;
+        return Lease(*this, std::move(entry->statement), entry);
+    }
     // Initial general-purpose idle budgets; workload qualification determines
     // their performance. Oversized SQL still executes with operation ownership.
     static constexpr std::size_t entry_limit = 64;
@@ -391,6 +396,34 @@ struct SqliteConnection::Impl { sqlite3* db = nullptr; std::mutex mutex; bool tr
 };
 SqliteConnection::SqliteConnection(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
 SqliteConnection::~SqliteConnection() = default;
+
+std::unique_ptr<SqliteRevisionObserver> SqliteRevisionObserver::open(std::string_view filename) {
+    if (filename.empty() || filename == ":memory:" || filename.find('\0') != filename.npos)
+        return {};
+    const std::string path(filename);
+    auto observer = std::unique_ptr<SqliteRevisionObserver>(new SqliteRevisionObserver);
+    if (sqlite3_open_v2(path.c_str(), &observer->connection_,
+            SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nullptr) != SQLITE_OK ||
+        sqlite3_prepare_v2(observer->connection_, "PRAGMA main.data_version", -1,
+            &observer->statement_, nullptr) != SQLITE_OK)
+        return {};
+    return observer;
+}
+
+SqliteRevisionObserver::~SqliteRevisionObserver() {
+    sqlite3_finalize(statement_);
+    sqlite3_close(connection_);
+}
+
+std::optional<std::int64_t> SqliteRevisionObserver::read() noexcept {
+    std::optional<std::int64_t> token;
+    if (sqlite3_step(statement_) == SQLITE_ROW)
+        token = sqlite3_column_int64(statement_, 0);
+    if (sqlite3_reset(statement_) != SQLITE_OK)
+        return std::nullopt;
+    return token;
+}
+
 SqliteConnection::CancellationScope::CancellationScope(SqliteConnection& connection,
     const std::atomic<bool>* requested) {
     if (!requested) return;
@@ -431,7 +464,7 @@ int SqliteConnection::rollback_if_active_code() noexcept {
     return sqlite3_get_autocommit(impl_->db) ? SQLITE_OK : SQLITE_ERROR;
 }
 std::unique_ptr<SqliteConnection> SqliteConnection::open(std::string_view filename,
-    SqliteStorageConfig storage, SqliteError& error) {
+    SqliteStorageConfig storage, SqliteError& error, const std::atomic<bool>* cancellation) {
     error = {};
     const bool memory = filename == ":memory:";
     if (filename.empty() || filename.find('\0') != filename.npos || storage.busy_timeout_milliseconds < 0 ||
@@ -445,9 +478,15 @@ std::unique_ptr<SqliteConnection> SqliteConnection::open(std::string_view filena
         SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nullptr);
     if (rc != SQLITE_OK) { sqlite_fail(impl->db, error, rc); return {}; }
     int setup = sqlite3_extended_result_codes(impl->db, 1);
-    if (setup == SQLITE_OK) setup = sqlite3_busy_timeout(impl->db, storage.busy_timeout_milliseconds);
+    impl->cancellation_requested = cancellation;
+    if (setup == SQLITE_OK) setup = impl->install_busy_policy(storage.busy_timeout_milliseconds);
     if (setup != SQLITE_OK) { sqlite_fail(impl->db, error, setup); return {}; }
     if (!configure_storage(impl->db, memory, storage, impl->storage, error)) return {};
+    if (cancellation) {
+        impl->cancellation_requested = nullptr;
+        setup = impl->install_busy_policy(storage.busy_timeout_milliseconds);
+        if (setup != SQLITE_OK) { sqlite_fail(impl->db, error, setup); return {}; }
+    }
     // Request SQL cannot change configuration or open another database file.
     setup = sqlite3_set_authorizer(impl->db, [](void* context, int action,
         const char* first, const char* second, const char*, const char*) -> int {
@@ -471,7 +510,7 @@ int SqliteConnection::busy_timeout_milliseconds() const noexcept {
     return impl_->busy_timeout_milliseconds;
 }
 
-struct SqliteConnection::Query::Impl {
+struct SqliteConnection::Query::Impl final : Query {
     // Owner comes first so statement destruction cannot outlive its cache owner.
     std::shared_ptr<SqliteConnection::Impl> owner;
     CompiledStatements::Lease statement;
@@ -483,29 +522,32 @@ struct SqliteConnection::Query::Impl {
           read_only(sqlite3_stmt_readonly(statement.get()) != 0) {
         owner->active_query = this;
     }
+    ~Impl() override {
+        if (owns_borrow) {
+            std::lock_guard lock(owner->mutex);
+            release_locked();
+        }
+    }
 };
 SqliteConnection::Query::Query() = default;
-SqliteConnection::Query::~Query() {
-    if (impl_ && impl_->owns_borrow) {
-        std::lock_guard lock(impl_->owner->mutex);
-        release_locked();
-    }
-}
+SqliteConnection::Query::~Query() = default;
 void SqliteConnection::Query::release_locked() noexcept {
-    if (!impl_->owns_borrow) return;
-    if (impl_->owner->active_query != impl_.get()) std::terminate();
-    (void)impl_->statement.release();
-    impl_->owner->active_query = nullptr;
-    impl_->owns_borrow = false;
+    auto& query = static_cast<Impl&>(*this);
+    if (!query.owns_borrow) return;
+    if (query.owner->active_query != &query) std::terminate();
+    (void)query.statement.release();
+    query.owner->active_query = nullptr;
+    query.owns_borrow = false;
 }
 SqliteConnection::Query::Progress SqliteConnection::Query::poll_locked(Wait wait, SqliteError& error) {
+    auto& query = static_cast<Impl&>(*this);
     error = {};
-    if (impl_->state == Impl::State::Complete) return Progress::Complete;
-    if (impl_->state != Impl::State::Ready) {
+    if (query.state == Impl::State::Complete) return Progress::Complete;
+    if (query.state != Impl::State::Ready) {
         fail(error, SQLITE_MISUSE, "SQLite query is already terminal"); return Progress::Failed;
     }
-    auto& owner = *impl_->owner;
-    const bool yielding = wait == Wait::Yield && impl_->read_only && impl_->rows.empty() &&
+    auto& owner = *query.owner;
+    const bool yielding = wait == Wait::Yield && query.read_only && query.rows.empty() &&
         sqlite3_get_autocommit(owner.db);
     // Restore the configured native waiting policy before releasing the mutex.
     struct BusyPolicy {
@@ -517,25 +559,25 @@ SqliteConnection::Query::Progress SqliteConnection::Query::poll_locked(Wait wait
     } policy{owner,yielding};
     if(yielding && owner.install_busy_policy(0)!=SQLITE_OK)std::terminate();
     const auto rejected = [&] {
-        impl_->state = Impl::State::Failed; release_locked(); return Progress::Failed;
+        query.state = Impl::State::Failed; release_locked(); return Progress::Failed;
     };
     for (;;) {
         int code;
         {
             SqliteCostProfile::Scope step_cost(&owner.cost, SqliteCostProfile::Phase::Step);
-            code = sqlite3_step(impl_->statement.get());
+            code = sqlite3_step(query.statement.get());
         }
-        if (code == SQLITE_BUSY && yielding && impl_->rows.empty() && sqlite3_get_autocommit(owner.db)) {
+        if (code == SQLITE_BUSY && yielding && query.rows.empty() && sqlite3_get_autocommit(owner.db)) {
             sqlite_fail(owner.db, error, code); error.phase = SqliteFailurePhase::Step;
             return Progress::Busy;
         }
         if (code == SQLITE_DONE) {
-            const int cleanup = impl_->statement.release();
+            const int cleanup = query.statement.release();
             if (cleanup != SQLITE_OK) {
                 sqlite_fail(owner.db, error, cleanup); error.phase = SqliteFailurePhase::Release;
                 return rejected();
             }
-            impl_->state = Impl::State::Complete;
+            query.state = Impl::State::Complete;
             release_locked(); return Progress::Complete;
         }
         if (code != SQLITE_ROW) {
@@ -544,15 +586,15 @@ SqliteConnection::Query::Progress SqliteConnection::Query::poll_locked(Wait wait
         }
         SqliteCostProfile::Scope decode_cost(&owner.cost, SqliteCostProfile::Phase::Decode);
         std::vector<SqliteValue> row;
-        const int columns = sqlite3_column_count(impl_->statement.get()); row.reserve(columns);
+        const int columns = sqlite3_column_count(query.statement.get()); row.reserve(columns);
         for (int i=0; i<columns; ++i) {
-            switch (sqlite3_column_type(impl_->statement.get(), i)) {
+            switch (sqlite3_column_type(query.statement.get(), i)) {
                 case SQLITE_NULL: row.emplace_back(std::monostate{}); break;
-                case SQLITE_INTEGER: row.emplace_back(static_cast<std::int64_t>(sqlite3_column_int64(impl_->statement.get(), i))); break;
-                case SQLITE_FLOAT: row.emplace_back(sqlite3_column_double(impl_->statement.get(), i)); break;
+                case SQLITE_INTEGER: row.emplace_back(static_cast<std::int64_t>(sqlite3_column_int64(query.statement.get(), i))); break;
+                case SQLITE_FLOAT: row.emplace_back(sqlite3_column_double(query.statement.get(), i)); break;
                 case SQLITE_TEXT: {
-                    const auto* text = sqlite3_column_text(impl_->statement.get(), i);
-                    const int length = sqlite3_column_bytes(impl_->statement.get(), i);
+                    const auto* text = sqlite3_column_text(query.statement.get(), i);
+                    const int length = sqlite3_column_bytes(query.statement.get(), i);
                     if (!text) { sqlite_fail(owner.db, error, SQLITE_NOMEM); return rejected(); }
                     const std::string_view value(reinterpret_cast<const char*>(text), static_cast<std::size_t>(length));
                     if (!valid_utf8(value)) {
@@ -564,7 +606,7 @@ SqliteConnection::Query::Progress SqliteConnection::Query::poll_locked(Wait wait
                 default: fail(error, SQLITE_MISMATCH, "SQLite BLOB has no public SqlValue alternative"); return rejected();
             }
         }
-        impl_->rows.push_back(std::move(row));
+        query.rows.push_back(std::move(row));
         // Once rows exist, keep the original native wait/failure behavior.
         // A later BUSY cannot replay a partially decoded result.
         if (policy.changed) {
@@ -575,25 +617,28 @@ SqliteConnection::Query::Progress SqliteConnection::Query::poll_locked(Wait wait
     }
 }
 SqliteConnection::Query::Progress SqliteConnection::Query::poll(Wait wait, SqliteError& error) {
-    std::lock_guard lock(impl_->owner->mutex);
-    SqliteCostProfile::Scope cost(&impl_->owner->cost, SqliteCostProfile::Phase::Query);
+    auto& query = static_cast<Impl&>(*this);
+    std::lock_guard lock(query.owner->mutex);
+    SqliteCostProfile::Scope cost(&query.owner->cost, SqliteCostProfile::Phase::Query);
     try { return poll_locked(wait, error); }
     catch (...) {
-        impl_->state = Impl::State::Failed;
+        query.state = Impl::State::Failed;
         release_locked();
         throw;
     }
 }
 std::optional<SqliteRows> SqliteConnection::Query::take_rows_locked(SqliteError& error) {
+    auto& query = static_cast<Impl&>(*this);
     error = {};
-    if (impl_->state != Impl::State::Complete) {
+    if (query.state != Impl::State::Complete) {
         fail(error, SQLITE_MISUSE, "SQLite query result is not available"); return std::nullopt;
     }
-    impl_->state = Impl::State::Consumed;
-    return std::move(impl_->rows);
+    query.state = Impl::State::Consumed;
+    return std::move(query.rows);
 }
 std::optional<SqliteRows> SqliteConnection::Query::take_rows(SqliteError& error) {
-    std::lock_guard lock(impl_->owner->mutex);
+    auto& query = static_cast<Impl&>(*this);
+    std::lock_guard lock(query.owner->mutex);
     return take_rows_locked(error);
 }
 std::unique_ptr<SqliteConnection::Query> SqliteConnection::start_query_locked(std::string_view sql,
@@ -602,9 +647,6 @@ std::unique_ptr<SqliteConnection::Query> SqliteConnection::start_query_locked(st
     if (impl_->active_query) {
         fail(error, SQLITE_MISUSE, "SQLite connection has an owned query"); return {};
     }
-    // Allocate the outer owner before transferring a live borrow: an allocation
-    // failure must not run a query destructor while this mutex is held.
-    auto query = std::unique_ptr<Query>(new Query());
     auto statement = [&] {
         ScopedBool internal_validation(impl_->allow_internal_quick_check, false);
         return impl_->statements.acquire(impl_->db, sql, error);
@@ -620,8 +662,9 @@ std::unique_ptr<SqliteConnection::Query> SqliteConnection::start_query_locked(st
         } else needs_writer = true;
         return {};
     }
-    query->impl_ = std::make_unique<Query::Impl>(impl_, std::move(statement));
-    return query;
+    // Allocation precedes the noexcept constructor that takes ownership
+    // of the live statement and installs the connection's active borrow.
+    return std::make_unique<Query::Impl>(impl_, std::move(statement));
 }
 std::unique_ptr<SqliteConnection::Query> SqliteConnection::start_query(std::string_view sql,
     std::span<const SqliteValue> parameters, SqliteError& error, bool writer_authorized, bool& needs_writer) {

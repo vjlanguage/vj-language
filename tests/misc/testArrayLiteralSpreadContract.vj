@@ -1,21 +1,31 @@
 func main() -> int {
     let tail = [2, 3]
     let values = [1, ...tail]
-    assert(array.len(values) == 3, "array spread should append all source elements")
+    assert(values.length == 3, "array spread should append all source elements")
     assert(values[0] == 1 && values[1] == 2 && values[2] == 3,
         "array spread should preserve left-to-right order")
 
     let left = [10, 20]
     let right = [30]
     let mixed = [...left, 25, ...right]
-    assert(array.len(mixed) == 4, "mixed literals and spreads should concat in order")
+    assert(mixed.length == 4, "mixed literals and spreads should concat in order")
     assert(mixed[0] == 10 && mixed[1] == 20 && mixed[2] == 25 && mixed[3] == 30,
         "mixed array spread should keep explicit elements between spreads")
 
     let empty: [int] = []
     let onlySpread = [...empty, 7]
-    assert(array.len(onlySpread) == 1 && onlySpread[0] == 7,
+    assert(onlySpread.length == 1 && onlySpread[0] == 7,
         "spreading an empty array should leave surrounding elements intact")
+
+    mut original: [int] = []
+    original.append(40)
+    original.append(41)
+    mut copy: [int] = [...original]
+    original.append(99)
+    copy.append(42)
+    original[0] = 98
+    assert(copy[0] == 40 && copy[2] == 42 && original[0] == 98 && original[2] == 99,
+        "republishing a matching spread must preserve value isolation")
 
     return 0
 }

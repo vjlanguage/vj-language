@@ -1,7 +1,29 @@
 --- a/src/vendor/uWebSockets/src/HttpResponse.h
 +++ b/src/vendor/uWebSockets/src/HttpResponse.h
-@@ -222,1 +222,4 @@
+@@ -222,2 +222,5 @@
  public:
 +    // Read-only transport output ownership query for graceful drain.
 +    unsigned int pendingOutputBytes() { return Super::getBufferedAmount(); }
 +
+     /* If we have proxy support; returns the proxed source address as reported by the proxy. */
+@@ -355,4 +358,18 @@
+     /* See AsyncSocket */
+-    using Super::getRemoteAddress;
+-    using Super::getRemoteAddressAsText;
++    std::string_view getRemoteAddress() {
++        auto *data = getHttpResponseData();
++        if (data->remoteAddressLength < 0) {
++            int length = sizeof(data->remoteAddress);
++            us_socket_remote_address(SSL, (us_socket_t *) this, data->remoteAddress, &length);
++            if (!length) {
++                return {};
++            }
++            data->remoteAddressLength = length;
++        }
++        return {data->remoteAddress, (size_t) data->remoteAddressLength};
++    }
++
++    std::string_view getRemoteAddressAsText() {
++        return Super::addressAsText(getRemoteAddress());
++    }
+     using Super::getNativeHandle;

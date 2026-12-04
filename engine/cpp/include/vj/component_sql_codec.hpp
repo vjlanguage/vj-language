@@ -102,7 +102,7 @@ public:
         }
         return values;
     }
-    bool publish_rows(const SqliteRows& rows,ValueConstruction& output,std::string& error,
+    bool publish_rows(SqliteRows&& rows,ValueConstruction& output,std::string& error,
         std::size_t budget=std::numeric_limits<std::size_t>::max()){
         if(!enter(error))return false;Busy guard(busy_);
         if(!rows_ || !output.belongs_to(*heap_->shapes(),*references_,rows_,*roots_)){error="SQL output differs from its checked result domain";return false;}
@@ -119,7 +119,7 @@ public:
             }
         }
         PendingRoots pending(roots_,handles);std::vector<std::uint64_t> outer;outer.reserve(rows.size());
-        for(const auto& row:rows){
+        for(auto& row:rows){
             auto count=heap_->array_component_count(row_,row.size(),error);if(!count)return false;
             std::vector<std::uint64_t> cells(*count);
             for(std::size_t i=0;i<row.size();++i){
@@ -129,13 +129,13 @@ public:
                 else if(kind==2)cell[offset]=std::bit_cast<std::uint64_t>(std::get<std::int64_t>(row[i]));
                 else if(kind==3)cell[offset]=std::bit_cast<std::uint64_t>(std::get<double>(row[i]));
                 else if(kind==4){
-                    auto text=heap_->make_string(*shapes.graph().identity(node.children[fields_[4]]),std::get<std::string>(row[i]),error);if(!text)return false;
+                    auto text=heap_->make_string_owned(*shapes.graph().identity(node.children[fields_[4]]),std::move(std::get<std::string>(row[i])),error);if(!text)return false;
                     pending.values.push_back(*text);cell[offset]=text->payload;
                 }
             }
-            auto value=heap_->make_array(row_,row.size(),cells,error);if(!value)return false;pending.values.push_back(*value);outer.push_back(value->payload);
+            auto value=heap_->make_array_owned(row_,row.size(),std::move(cells),error);if(!value)return false;pending.values.push_back(*value);outer.push_back(value->payload);
         }
-        auto value=heap_->make_array(rows_,rows.size(),outer,error);if(!value)return false;pending.values.push_back(*value);
+        auto value=heap_->make_array_owned(rows_,rows.size(),std::move(outer),error);if(!value)return false;pending.values.push_back(*value);
         const std::array words{value->payload};return output.write({},words,error);
     }
 };

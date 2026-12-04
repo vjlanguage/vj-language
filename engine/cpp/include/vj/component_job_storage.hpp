@@ -26,7 +26,7 @@ public:
         Handle& operator=(const Handle&)=default;
     };
 private:
-    struct Segment { std::unique_ptr<std::uint64_t[]> data;std::size_t capacity;bool overflow_reusable=false; };
+    struct Segment { std::unique_ptr<std::uint64_t[]> data;std::size_t capacity;bool reusable=false; };
     struct Record { std::uint64_t generation;std::size_t segment,offset,words; };
     inline static std::atomic<std::uint64_t> identities_{1};
     static std::uint64_t identity(){
@@ -110,6 +110,7 @@ public:
             next_segment=top.segment+1;
         }
         if(next_segment<segments_.size() && segments_[next_segment].capacity>=required) {
+            segments_[next_segment].reusable=true;
             return true;
         }
         // Only the prefix through the active top can contain live frames.
@@ -122,10 +123,11 @@ public:
         if(!capacity)return true;
         // Allocate and reserve before retiring the spare suffix so an
         // allocation failure leaves all live and retained storage unchanged.
-        auto data=std::make_unique<std::uint64_t[]>(capacity);
+        // The frame owner initializes semantic regions when it pushes a frame.
+        auto data=std::make_unique_for_overwrite<std::uint64_t[]>(capacity);
         if(segments_.capacity()<next_segment+1)segments_.reserve(next_segment+1);
         segments_.resize(next_segment);
-        segments_.push_back({std::move(data),capacity});
+        segments_.push_back({std::move(data),capacity,true});
         retained_words_=retained_prefix+capacity;
         return true;
     }
@@ -193,7 +195,7 @@ private:
         const auto segment=records_.empty()?std::size_t{0}:records_.back().segment+1;
         if(segment>segments_.size())return {};
         if(segment<segments_.size() && segments_[segment].capacity>=words){
-            segments_[segment].overflow_reusable=true;
+            segments_[segment].reusable=true;
             const auto next=generation_+1;
             records_.push_back({next,segment,0,words});generation_=next;
             return Handle(identity_,next,records_.size()-1);
@@ -239,7 +241,7 @@ public:
         // job retention limits decide whether the now-idle arena is cached or
         // destroyed; live borrowed spans always refer to unchanged segments.
         // Ordinary one-off segments keep their prior release behavior.
-        if(!segments_[segment].overflow_reusable && segment+1==segments_.size() && offset==0 &&
+        if(!segments_[segment].reusable && segment+1==segments_.size() && offset==0 &&
             (records_.empty() || records_.back().segment!=segment) && words==segments_.back().capacity){
             retained_words_-=segments_.back().capacity;
             segments_.pop_back();

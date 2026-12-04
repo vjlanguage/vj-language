@@ -24,6 +24,29 @@ namespace vj::engine::cpp {
     return ScalarType::Void;
 }
 
+// Collect definitions on the first lookup. Serialized blocks need not follow
+// dominance order, so a lookup must consider definitions in every block.
+class CfgIntegerConstants final {
+public:
+    CfgIntegerConstants(const Function& function, std::pmr::memory_resource* scratch)
+        : function_(function), values_(scratch) {}
+
+    [[nodiscard]] std::optional<std::int64_t> get(std::uint32_t value) {
+        if (value >= function_.value_count) return std::nullopt;
+        if (values_.empty()) {
+            values_.resize(function_.value_count);
+            for (const auto& block : function_.blocks)
+                for (const auto& op : block.instructions)
+                    if (op.opcode == Opcode::IntConstant) values_[op.result] = op.immediate;
+        }
+        return values_[value];
+    }
+
+private:
+    const Function& function_;
+    std::pmr::vector<std::optional<std::int64_t>> values_;
+};
+
 // Structurally admitted materialized CFG; layouts derived from the admitted graph.
 // Checks primitive layout membership, shape and scalar field storage. Record field
 // indices are compiler-emitted constant identities. Dynamic array bounds remain
@@ -33,10 +56,7 @@ namespace vj::engine::cpp {
     std::span<const AggregateLayout> layouts, std::string& error,
     std::pmr::memory_resource* scratch = std::pmr::get_default_resource()) {
     error.clear();
-    std::pmr::vector<std::optional<std::int64_t>> constants(function.value_count, std::nullopt, scratch);
-    for (const auto& block : function.blocks)
-        for (const auto& op : block.instructions)
-            if (op.opcode == Opcode::IntConstant) constants[op.result] = op.immediate;
+    CfgIntegerConstants constants(function, scratch);
     const auto fail = [&](const char* message) { error = message; return false; };
     for (const auto& block : function.blocks) {
         for (const auto& op : block.instructions) {
@@ -85,7 +105,7 @@ namespace vj::engine::cpp {
                 if (op.immediate == 6 && layout.fixed_length)
                     return fail("checked fixed array cannot append");
             } else {
-                const auto index = constants[op.call_arguments[1]];
+                const auto index = constants.get(op.call_arguments[1]);
                 if (!index || *index < 0 || static_cast<std::uint64_t>(*index) >= layout.members.size())
                     return fail("checked record field identity is not a valid constant index");
                 field = &layout.members[static_cast<std::size_t>(*index)];

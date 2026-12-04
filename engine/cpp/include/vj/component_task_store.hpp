@@ -3,6 +3,7 @@
 #include "vj/value_construction.hpp"
 #include "vj/component_ready_queue.hpp"
 #include "vj/value_store.hpp"
+#include <deque>
 #include <utility>
 
 namespace vj::engine::cpp {
@@ -100,14 +101,15 @@ private:
         std::unique_ptr<ComponentOwnedValue> result;
         std::string diagnostic;
         std::vector<std::weak_ptr<ComponentReadyQueue::Token>> waiters;
+        Entry(std::uint32_t shape, const Scope& scope) noexcept : shape(shape), scope(scope) {}
     };
-    struct Slot { std::uint32_t generation = 1; std::unique_ptr<Entry> entry; };
+    struct Slot { std::uint32_t generation = 1; mutable std::optional<Entry> entry; };
     ArenaIdentity arena_;
     std::shared_ptr<const CheckedValueLayouts> shapes_;
     std::weak_ptr<const ComponentReferenceOwner> references_;
     bool bound_ = false;
     std::uint32_t max_entries_;
-    std::vector<Slot> slots_;
+    std::deque<Slot> slots_;
     std::vector<std::uint32_t> free_;
     std::vector<std::uint8_t> collection_task_marked_;
     const std::thread::id thread_ = std::this_thread::get_id();
@@ -134,7 +136,7 @@ private:
         if (!slot.entry || slot.generation != static_cast<std::uint32_t>(task.payload >> 32)) {
             error = "Task reference is stale"; return nullptr;
         }
-        return slot.entry.get();
+        return &*slot.entry;
     }
     bool settle(VjValue task, ValueConstruction* value, State state,
         std::string_view diagnostic, std::string& error,std::string* owned_diagnostic=nullptr,FailureKind failure=FailureKind::Execution) {
@@ -273,13 +275,12 @@ public:
         }
         Busy guard(busy_);
         if (free_.empty() && slots_.size() >= max_entries_) { error = "Task entry limit reached"; return {}; }
-        auto entry = std::make_unique<Entry>(); entry->shape = type_word - 1;entry->scope=active_scope_;
         const auto index = free_.empty() ? static_cast<std::uint32_t>(slots_.size()) : free_.back();
         const auto generation = free_.empty() ? 1u : slots_[index].generation;
         const VjValue task{VJ_VALUE_TASK_HANDLE, arena_.id(), (std::uint64_t(generation) << 32) | (std::uint64_t(index) + 1)};
         auto resolver = std::unique_ptr<Resolver>(new Resolver(weak_from_this(), task));
         if (free_.empty()) slots_.emplace_back(); else free_.pop_back();
-        slots_[index].entry = std::move(entry);
+        slots_[index].entry.emplace(type_word - 1, active_scope_);
         if (allocation_debt_ != UINT64_MAX) ++allocation_debt_;
         return Publication{task, std::move(resolver)};
     }
@@ -304,11 +305,24 @@ public:
     }
     template<class Reader>
     bool borrow_result(VjValue task, Reader&& reader, std::string& error) {
+        return borrow_result_with_shape(task,[&](std::uint32_t,auto words,std::string& detail){
+            return reader(words,detail);
+        },error);
+    }
+private:
+    friend class ComponentJobFrames;
+    friend class ComponentHttpValues;
+    template<class Reader>
+    bool borrow_result_with_shape(VjValue task, Reader&& reader, std::string& error) {
         error.clear(); if (!enter(error)) return false; Busy guard(busy_);
         auto* entry = resolve(task, error); if (!entry) return false;
         if (entry->state != State::Fulfilled) { error = "Task does not have a fulfilled result"; return false; }
-        return entry->result->borrow(std::forward<Reader>(reader), error);
+        const auto shape=entry->result->shape_;
+        return entry->result->borrow([&](auto words,std::string& detail){
+            return reader(shape,words,detail);
+        },error);
     }
+public:
     std::optional<FailureKind> failure_kind(VjValue task,std::string& error) const {
         error.clear();if(!enter(error))return {};const auto* entry=resolve(task,error);if(!entry)return {};
         return entry->failure;

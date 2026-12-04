@@ -16,28 +16,32 @@ struct HttpRequestValueInput {
 };
 // The transport currently accepts plain HTTP only. Decode its owned wire data
 // before allocating VJ values; multipart failures publish no partial parts.
-inline HttpRequestValueInput http_decode_request(const HttpTransportRequest& wire,
+inline HttpRequestValueInput http_decode_request(HttpTransportRequest wire,
     vj::cpp_runtime::HttpMultipartFramingLimits limits = {}) {
     HttpRequestValueInput input;
-    input.method = decode_latin1_text(wire.method);
-    input.path = decode_latin1_text(wire.path);
-    input.query = decode_latin1_text(wire.query);
-    input.remote_address = decode_latin1_text(wire.remote_address);
+    const auto take_latin1 = [](std::string& bytes) {
+        if (simdutf::validate_ascii(bytes.data(), bytes.size())) return std::move(bytes);
+        return decode_latin1_text(bytes);
+    };
+    input.method = take_latin1(wire.method);
+    input.path = take_latin1(wire.path);
+    input.query = take_latin1(wire.query);
+    input.remote_address = take_latin1(wire.remote_address);
     input.body_bytes.assign(wire.body.begin(), wire.body.end());
     std::optional<std::string_view> content_type;
     bool duplicate_type = false;
     bool multipart_request = false;
-    input.headers.reserve(wire.headers.size());
-    for (const auto& [name, value] : wire.headers) {
+    for (auto& [name, value] : wire.headers) {
         // HTTP field names are case-insensitive. Canonicalize them once at
         // the transport boundary so every VJ middleware can use the stored
         // lowercase name without allocating a managed temporary per lookup.
-        auto canonical_name = http_ascii_lower(name);
-        if (canonical_name == "content-type") {
+        for (char& c : name) {
+            if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        }
+        if (name == "content-type") {
             if (content_type) duplicate_type = true;
             else content_type = value;
         }
-        input.headers.emplace_back(std::move(canonical_name), decode_latin1_text(value));
     }
     if (!duplicate_type && content_type) {
         multipart_request = http_ascii_lower(http_mime_trim(
@@ -57,6 +61,12 @@ inline HttpRequestValueInput http_decode_request(const HttpTransportRequest& wir
         if (parts) input.multipart_parts = std::move(*parts);
         else input.multipart_error = std::move(error);
     }
+    // Content-Type above borrows the wire bytes until multipart parsing ends.
+    for (auto& field : wire.headers) {
+        auto& value = field.second;
+        if (!simdutf::validate_ascii(value.data(), value.size())) value = decode_latin1_text(value);
+    }
+    input.headers = std::move(wire.headers);
     return input;
 }
 }

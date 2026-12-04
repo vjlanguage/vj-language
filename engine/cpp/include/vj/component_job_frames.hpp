@@ -71,7 +71,14 @@ public:
     };
 private:
     enum class Phase { Running, Calling, Failed };
-    struct Incoming { Handle parent;std::shared_ptr<const ComponentCallSite> site;std::shared_ptr<const ComponentCallTarget> target;std::uint64_t epoch; };
+    struct Incoming {
+        Handle parent;
+        std::shared_ptr<const ComponentCallSite> site;
+        std::shared_ptr<const ComponentCallTarget> target;
+        std::uint64_t epoch;
+        const DirectResult* direct_result = nullptr;
+        bool forward_through_parent = false;
+    };
     struct Waiting {
         VjValue task;std::shared_ptr<ComponentReadyQueue::Token> notification;
         // The suspension site is authenticated once before the notification
@@ -249,6 +256,8 @@ private:
                     return ComponentNativeHelperStatus::Handoff;
                 }
                 if (operation->requires_allocation()) {
+                    ComponentCostProfile::Scope allocation_scope(context.profile,
+                        ComponentJobFrames::allocation_phase(*operation), context.function);
                     ComponentCostProfile::Scope kernel_scope(context.profile,
                         ComponentCostProfile::Phase::NativeKernel, context.function);
                     const auto status=context.operations->execute_bounded_allocation(
@@ -444,6 +453,8 @@ private:
                 }
                 ComponentNativeHelperStatus status = ComponentNativeHelperStatus::Handoff;
                 if (operation->requires_allocation()) {
+                    ComponentCostProfile::Scope allocation_scope(context.profile,
+                        ComponentJobFrames::allocation_phase(*operation), context.function);
                     status = context.operations->execute_bounded_allocation(
                         *operation, *context.access, *context.error,context.plan);
                     if (status==ComponentNativeHelperStatus::Handoff && context.profile)
@@ -660,21 +671,8 @@ private:
         error.clear();
         if (execution.identity_authenticated) return true;
         if (!execution.program) return true;
-        const auto expected = execution.program->function_owner(execution.function);
-        if (expected && execution.identity) {
-            const auto package_owner = execution.program->package_unit_contains(*execution.identity);
-            if (package_owner && !*package_owner) {
-                error = "job execution identity is outside its authenticated package unit";
-                return false;
-            }
-        }
-        if (!expected) {
-            execution.identity_authenticated=true;
-            return true;
-        }
-        const auto& layout_owner = execution.program->function_owner(execution.function);
-        if (!expected || !layout_owner || !execution.identity || *expected != *execution.identity ||
-            *layout_owner != *execution.identity) {
+        const auto& expected = execution.program->function_owner(execution.function);
+        if (expected && (!execution.identity || *expected != *execution.identity)) {
             error = "job execution identity differs from its authenticated package owner";
             return false;
         }
@@ -1247,24 +1245,28 @@ private:
             if(!shape_compatible(a.children[i],b.children[i],depth+1))return false;
         return true;
     }
-    template<class Mapping> bool transfer_impl(const Handle& destination,ComponentJobFrames& source_owner,const Handle& source,std::size_t count,Mapping mapping,std::string& error){
+    template<bool admitted_parameters = false, class Mapping>
+    bool transfer_impl(const Handle& destination,ComponentJobFrames& source_owner,const Handle& source,std::size_t count,Mapping mapping,std::string& error){
         const auto& target=*frames_[destination.slot_].layout;const auto& origin=*source_owner.frames_[source.slot_].layout;
         const auto& source_record=source_owner.frames_[source.slot_];
         if(count>target.storage().values){error="typed job transfer exceeds its destination table";return false;}
         bool accepted=false;
         const auto stage_and_publish=[&](auto output,auto input){
             auto* initialized=reinterpret_cast<unsigned char*>(output.data()+2*target.storage().component_words);
-            auto* marked=initialized+target.storage().values;std::fill_n(marked,target.storage().values,0);
+            auto* marked=initialized+target.storage().values;
+            // ComponentCallTarget proves uniqueness when it admits its parameters.
+            if constexpr (!admitted_parameters) std::fill_n(marked,target.storage().values,0);
             const auto* written=reinterpret_cast<const unsigned char*>(input.data()+2*origin.storage().component_words);
             for(std::size_t i=0;i<count;++i){const auto item=mapping(i);
                 const auto* to=range(target,item.destination,error);const auto* from=range(origin,item.source,error);
                 if(!to||!from || !inline_value(target,output,item.destination,error) || !source_owner.inline_value(origin,input,item.source,error))return;
                 const auto* borrowed=item.source<source_record.borrowed_values.size()
                     ? source_record.borrowed_values[item.source] : nullptr;
-                if(marked[item.destination] || (!borrowed && !written[item.source]) || !shape_compatible(to->shape, from->shape)){
+                if((!admitted_parameters && marked[item.destination]) || (!borrowed && !written[item.source]) || !shape_compatible(to->shape, from->shape)){
                     error="typed job transfer requires unique destinations and initialized matching shapes";return;
                 }
-                marked[item.destination]=1;const auto words_count=shapes_->layouts()[from->shape].words;
+                if constexpr (!admitted_parameters) marked[item.destination]=1;
+                const auto words_count=shapes_->layouts()[from->shape].words;
                 const auto source_words=borrowed
                     ? std::span<const std::uint64_t>(borrowed,words_count)
                     : input.subspan(from->offset,words_count);
@@ -1296,7 +1298,8 @@ private:
         return accepted;
     }
     bool publish_return_value(const Handle& destination,const Handle& source,
-        std::uint32_t destination_value,std::uint32_t source_value,std::string& error){
+        std::uint32_t destination_value,std::uint32_t source_value,std::string& error,
+        bool admitted_direct_result=false){
         auto& destination_record=frames_[destination.slot_];
         auto& source_record=frames_[source.slot_];
         bool accepted=false;
@@ -1323,6 +1326,15 @@ private:
                 input.borrowed_values_=source_record.borrowed_values;
                 const auto words=input.read(source_value,error);
                 if(words.empty() && !error.empty())return;
+                if (admitted_direct_result) {
+                    const auto* source_range=input.range(source_value,error);
+                    const auto* destination_range=output.range(destination_value,error);
+                    if (!source_range || !destination_range) return;
+                    if (source_range->shape == destination_range->shape) {
+                        accepted=output.publish_validated(destination_value,*destination_range,words,error);
+                        return;
+                    }
+                }
                 accepted=output.publish(destination_value,words,error);
             });
         });
@@ -1388,18 +1400,19 @@ private:
             admitted_plan->caller_plan &&
             frames_[source.slot_].layout.get() == admitted_plan->caller_plan->frame.get() &&
             target.frame_.get() == admitted_plan->target_plan->frame.get();
+        // valid() above already checked both storage handles. Borrowing
+        // additionally requires that both frames share the same storage.
         if (authenticated && allow_borrow && plan_frame_matches && admitted_plan->site.get() == &site &&
             admitted_plan->borrowed_parameter_candidate &&
             admitted_plan->parameter_moves.size() == target.parameters_.size() &&
-            destination.storage_ && source.storage_ &&
-            destination.storage_ == source.storage_ &&
-            destination.storage_->contains(destination.memory_) && source.storage_->contains(source.memory_)) {
+            destination.storage_ == source.storage_) {
             auto& destination_record = frames_[destination.slot_];
             const auto& source_record = frames_[source.slot_];
-            std::span<const std::uint64_t*> aliases;
+            std::span<const std::uint64_t* const> aliases;
             try {
                 aliases = borrowed_value_workspace_.prepare(
-                    destination.slot_, to_layout.ranges().values.size());
+                    destination.slot_, to_layout.ranges().values.size(),
+                    admitted_plan->parameter_moves.size());
             } catch (const std::bad_alloc&) {
                 // Alias metadata allocation is only an optimization. Continue
                 // through the ordinary transactional copy on allocation
@@ -1433,8 +1446,9 @@ private:
                             if (!source_words) source_words = input.data() + move.source_offset;
                             std::string validation_error;
                             bool value_valid = true;
-                            if (!move.reference_leaves.empty()) {
-                                if (cost_profile_)
+                            const auto leaves = admitted_plan->leaves_for(move);
+                            if (move.reference_leaf_map_complete) {
+                                if (cost_profile_ && !leaves.empty())
                                     cost_profile_->record_native_parameter_borrowed_leaf_map_value();
                                 // The exact plan already flattened immutable
                                 // record/scalar shape structure. Reuse that
@@ -1442,7 +1456,7 @@ private:
                                 // every borrowed call. Offsets are rebased
                                 // because source_words may itself be borrowed
                                 // from an ancestor frame.
-                                for (const auto& leaf : move.reference_leaves) {
+                                for (const auto& leaf : leaves) {
                                     if (leaf.source_offset < move.source_offset ||
                                         leaf.source_offset - move.source_offset >= move.words ||
                                         leaf.source_shape >= shapes_->graph().nodes().size()) {
@@ -1454,8 +1468,8 @@ private:
                                     if (leaf.reference) {
                                         if (cost_profile_)
                                             cost_profile_->record_native_parameter_reference_validation();
-                                        if (!this->references_->validate(this->references_->context.get(),
-                                            *shapes_, leaf.source_shape, this->reference(leaf.kind, payload),
+                                        if (!this->references_->validate_authenticated_leaf(
+                                            leaf.kind, *shapes_, leaf.source_shape, this->reference(leaf.kind, payload),
                                             validation_error)) {
                                             value_valid = false;
                                             break;
@@ -1481,7 +1495,7 @@ private:
                                 valid_values = false;
                                 return;
                             }
-                            aliases[move.destination] = source_words;
+                            borrowed_value_workspace_.bind(destination.slot_, move.destination, source_words);
                         }
                     });
                 if (valid_values) {
@@ -1503,22 +1517,16 @@ private:
                     site.arguments_[parameter.argument]<source_record.borrowed_values.size() &&
                     source_record.borrowed_values[site.arguments_[parameter.argument]]!=nullptr;
             });
-        const bool direct_scalar_plan = authenticated && !source_has_borrowed_argument && plan_frame_matches &&
+        const bool direct_scalar_transfer = authenticated && !source_has_borrowed_argument && plan_frame_matches &&
             admitted_plan->parameter_moves.size() == target.parameters_.size() &&
             admitted_plan->direct_scalar_transfer_candidate;
-        bool direct_scalar_transfer = direct_scalar_plan &&
-            destination.storage_ && source.storage_ &&
-            destination.storage_->contains(destination.memory_) &&
-            source.storage_->contains(source.memory_);
         std::uint32_t direct_reject_reason = 0;
         if (authenticated && !direct_scalar_transfer && cost_profile_) {
             // Keep this classification diagnostic-only. The checked transfer
             // below remains the sole fallback and still performs every shape,
             // root, binding, and ownership validation.
             std::uint32_t reason = 1; // missing or mismatched authenticated plan/frame
-            if (direct_scalar_plan) {
-                reason = !destination.storage_ ? 12 : !source.storage_ ? 13 : 7;
-            } else if (!admitted_plan || !admitted_plan->target_plan || !admitted_plan->caller_plan) {
+            if (!admitted_plan || !admitted_plan->target_plan || !admitted_plan->caller_plan) {
                 reason = 8; // authenticated plan is incomplete
             } else {
                 const bool caller_frame_matches =
@@ -1532,15 +1540,6 @@ private:
             if (plan_frame_matches) {
                 reason = admitted_plan->parameter_moves.size() != target.parameters_.size() ? 2 : 3;
                 if (admitted_plan->parameter_moves.size() == target.parameters_.size()) {
-                    if (!destination.storage_) reason = 12;
-                    else if (!source.storage_) reason = 13;
-                    else if (!destination.storage_->contains(destination.memory_)) reason = 14;
-                    else if (!source.storage_->contains(source.memory_)) reason = 15;
-                }
-                if (admitted_plan->parameter_moves.size() == target.parameters_.size() &&
-                    destination.storage_ && source.storage_ &&
-                    destination.storage_->contains(destination.memory_) &&
-                    source.storage_->contains(source.memory_)) {
                     reason = 4; // move shape/layout/binding/reference certificate
                     for (const auto& move : admitted_plan->parameter_moves) {
                         const auto source_shape = move.source_value < from_layout.ranges().values.size()
@@ -1712,9 +1711,10 @@ private:
                                 const auto words_count=move.words;
                                 bool move_valid=false;
                                 const auto validation_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
-                                if (!move.reference_leaves.empty()) {
+                                const auto leaves = admitted_plan->leaves_for(move);
+                                if (move.reference_leaf_map_complete) {
                                     move_valid=true;
-                                    for (const auto& leaf : move.reference_leaves) {
+                                    for (const auto& leaf : leaves) {
                                         if (cost_profile_) {
                                             cost_profile_->record_native_parameter_reference_leaf();
                                             if (leaf.reference)
@@ -1993,6 +1993,8 @@ private:
         }
         const auto& selected_layout=*selected_plan;
         const auto& target=selected_layout.target;
+        const bool exact_capture_layout =
+            environment_owner_->program()->shapes().get() == target->frame_->owner().get();
         const bool installed=environment_owner_->borrow_closure(closure,[&](const auto& plan,const auto& captures,auto& detail){
             if(plan.target!=selected_function || plan.signature!=target->signature_){detail="closure capture plan differs from selected child";return false;}
             bool accepted=false;child.storage_->with_words(child.memory_,[&](auto words){const auto& dimensions=target->frame_->storage();
@@ -2011,6 +2013,11 @@ private:
                     if(spec.shared){
                         if(binding==UINT32_MAX || !environment_owner_->validate_cell(captures[i].cell,spec.type_word,detail))return;
                         bindings[binding]=captures[i].cell.payload;
+                    }else if(exact_capture_layout){
+                        // The live closure keeps its canonical snapshot rooted
+                        // throughout this borrow in the same reference domain.
+                        const auto& destination=target->frame_->ranges().values[local];
+                        if(!access.publish_validated(local,destination,captures[i].words,detail))return;
                     }else if(!access.publish(local,captures[i].words,detail))return;
                 }accepted=true;
             });return accepted;
@@ -2192,6 +2199,7 @@ private:
             return {};
         }
         std::optional<Execution> execution;
+        std::shared_ptr<const CheckedFunctionTables> authenticated_direct_body;
         if(const auto& cursor=frames_[caller.slot_].execution){
             if(!cursor->plan){error="call has no pinned caller plan";return {};}
             const auto& function=*cursor->plan;
@@ -2233,16 +2241,16 @@ private:
                 native_call_plan->target_plan &&
                 !cursor->program->functions()[native_call_plan->target].closure_code &&
                 native_call_plan->target_plan->target.get()==target.get() &&
-                cursor->program->is_current_function_plan(native_call_plan->target,native_call_plan->target_plan.get());
+                cursor->program->is_current_function_plan(native_call_plan->target,*native_call_plan->target_plan);
             if (authenticated_direct_plan) {
-                const auto current_body=cursor->program->executable_body(native_call_plan->target);
-                authenticated_direct_plan = current_body &&
-                    current_body.get() == native_call_plan->target_body.get();
+                auto current_body=cursor->program->executable_body(native_call_plan->target);
+                authenticated_direct_plan = current_body.get() == native_call_plan->target_body.get();
+                if (authenticated_direct_plan) authenticated_direct_body=std::move(current_body);
             }
             if (authenticated_direct_plan) {
                 const auto& authenticated_body=*native_call_plan->target_body;
                 if (authenticated_body.descriptor.asynchronous ||
-                    !cursor->program->is_current_function_plan(native_call_plan->target,native_call_plan->target_plan.get())) {
+                    !cursor->program->is_current_function_plan(native_call_plan->target,*native_call_plan->target_plan)) {
                     error="authenticated direct call plan is stale";return {};
                 }
                 execution.emplace(Execution{cursor->program,native_call_plan->target,
@@ -2270,7 +2278,8 @@ private:
         if (!plan_program) { error="call target has no owning program"; return {}; }
         const auto generation_plan=environment_candidate_map_
             ? environment_candidate_map_->function_plan(*plan_program,execution->function) : nullptr;
-        auto child_body = generation_plan ? generation_plan->body_owner : plan_program->executable_body(execution->function);
+        auto child_body = generation_plan ? generation_plan->body_owner : std::move(authenticated_direct_body);
+        if (!child_body && !generation_plan) child_body=plan_program->executable_body(execution->function);
         if (!child_body) { error="call target has no executable body"; return {}; }
         const auto plan_matches_body = [&](const auto& plan, const auto& body) {
             return plan && plan->frame && plan->body_owner && body &&
@@ -2406,6 +2415,8 @@ private:
                 const auto transfer_end = cost_profile_->diagnostic_clock();
                 cost_profile_->record_native_parameter_transfer_cpu(
                     transfer_end >= transfer_start ? transfer_end - transfer_start : 0);
+            } else if (cost_profile_ && cost_profile_->sampling_phase_times()) {
+                cost_profile_->request_tier_ledger().record_transfer(0);
             }
             if(!transferred){retire(*child);return {};}
             publication_start = cost_profile_ && admitted_static
@@ -2484,7 +2495,7 @@ public:
         std::shared_ptr<const ComponentCallSite> site,
         std::shared_ptr<const ComponentCallTarget> target,
         std::shared_ptr<ConstructionRoots> roots,std::string& error,
-        const Invocation* resolved_invocation=nullptr){
+        const Invocation* resolved_invocation=nullptr,bool direct_delivery=false){
         error.clear();
         if(!enter(error)||!valid(caller,error)||!site||!target||!roots||!task_owner_||
             !roots->belongs_to(*references_)){return {};}
@@ -2539,14 +2550,50 @@ public:
         if (cost_profile_)
             fused_call_scope.emplace(cost_profile_, ComponentCostProfile::Phase::Call,
                 selected_function);
-        const auto task_identity=shapes_->graph().identity(target->result_shape_);
-        if(!task_identity){error="fused async target has no canonical Task shape";return {};}
-        auto publication=task_owner_->pending(*task_identity,error);if(!publication)return {};
+        const auto find_direct_result = [&](const Execution& awaiting) -> const DirectResult* {
+            if (!awaiting.plan || awaiting.cleanup_cursor) return nullptr;
+            const auto& results = awaiting.plan->direct_results;
+            const auto found = std::lower_bound(results.begin(), results.end(), awaiting.instruction,
+                [](const auto& result, auto instruction) { return result.call < instruction; });
+            if (found == results.end() || found->call != awaiting.instruction ||
+                shapes_->graph().identity(target->completion_shape_) != std::optional(found->completion_type))
+                return nullptr;
+            return &*found;
+        };
+        const DirectResult* direct = direct_delivery ? find_direct_result(cursor) : nullptr;
+        bool forward_through_parent = false;
+        if (!direct && direct_delivery && !cursor.cleanup_cursor && cursor.cleanup.empty() &&
+            parent.incoming && !parent.incoming->target->asynchronous() && site->receiver_ &&
+            shapes_->graph().identity(parent.incoming->target->result_shape_) ==
+                shapes_->graph().identity(target->result_shape_)) {
+            const auto& issuer = frames_[parent.incoming->parent.slot_];
+            // The synchronous wrapper may prepare arguments or read captures.
+            // Its exact tail return must only forward the produced Task.
+            const auto& body = *function.body_owner;
+            const bool tail_return = std::any_of(body.blocks.begin(), body.blocks.end(), [&](const auto& block) {
+                const auto& term = block.terminator;
+                return block.instruction_count && cursor.instruction + 1 ==
+                    block.first_instruction + block.instruction_count &&
+                    term.kind == VJ_CPP_TERMINATOR_RETURN && term.result_type == VJ_CPP_SCALAR_TASK &&
+                    term.value == *site->receiver_;
+            });
+            if (tail_return && issuer.execution && issuer.phase == Phase::Calling &&
+                issuer.pending == parent.incoming->epoch) {
+                direct = find_direct_result(*issuer.execution);
+                forward_through_parent = direct != nullptr;
+            }
+        }
+        std::optional<ComponentTaskStore::Publication> publication;
         struct PendingGuard {
-            ComponentTaskStore::Publication* publication;
+            std::optional<ComponentTaskStore::Publication>& publication;
             ~PendingGuard(){if(publication && publication->resolver){std::string detail;if(!publication->resolver->cancel(detail))std::terminate();}}
-        } pending_guard{&*publication};
-        const auto task=publication->task;
+        } pending_guard{publication};
+        if (!direct) {
+            const auto task_identity=shapes_->graph().identity(target->result_shape_);
+            if(!task_identity){error="fused async target has no canonical Task shape";return {};}
+            publication=task_owner_->pending(*task_identity,error);
+            if(!publication)return {};
+        }
         // Keep the common path in the caller's activation arena.  A pending
         // continuation is detached only when that arena is genuinely full;
         // this preserves the cheap same-arena transfer while preventing a
@@ -2560,15 +2607,22 @@ public:
                 error=primary_error.empty() ? "typed job continuation storage capacity exhausted" : primary_error;
         }
         if(!child)return {};
-        if(!transfer_impl(*child,*this,caller,target->parameters_.size(),[&](auto i){
+        if(!transfer_impl<true>(*child,*this,caller,target->parameters_.size(),[&](auto i){
             const auto formal=target->parameters_[i];
             return ComponentTransfer{formal.destination,site->arguments_[formal.argument]};
         },error)){retire(*child);return {};}
         if(!bind_execution_impl(*child,program_owner_,selected_function,error,tiers_owner_,bool(closure.payload),environment_candidate_map_)){retire(*child);return {};}
         if(closure.payload){Busy capture_guard(busy_);if(!install_captures_impl(*child,*program_owner_,selected_function,closure,error)){retire(*child);return {};}}
         auto& child_record=frames_[child->slot_];
+        if (direct) {
+            const auto epoch = ++parent.sequence;
+            child_record.incoming.emplace(Incoming{caller, std::move(site), std::move(target), epoch, direct, forward_through_parent});
+            parent.pending = epoch;
+            parent.phase = Phase::Calling;
+            return child;
+        }
+        const auto task=publication->task;
         child_record.producer.emplace(*child,std::move(*publication),std::move(roots),target->completion_shape_);
-        pending_guard.publication=nullptr;
         if(site->receiver_){
             const auto* receiver=range(*parent.layout,*site->receiver_,error);
             const auto expected=shapes_->graph().identity(site->result_shape_);
@@ -2606,6 +2660,39 @@ public:
         }
         const auto& edge=*record.incoming;const auto parent=edge.parent;
         if(!valid(parent,error)||parent.slot_+1!=child.slot_ || frames_[parent.slot_].phase!=Phase::Calling || frames_[parent.slot_].pending!=edge.epoch){error="call completion issuer is invalid";return false;}
+        if (const auto* direct = edge.direct_result) {
+            auto recipient = parent;
+            if (edge.forward_through_parent) {
+                const auto& wrapper = frames_[parent.slot_].incoming;
+                if (!wrapper || !valid(wrapper->parent, error) || wrapper->parent.slot_ + 1 != parent.slot_ ||
+                    frames_[wrapper->parent.slot_].phase != Phase::Calling ||
+                    frames_[wrapper->parent.slot_].pending != wrapper->epoch) {
+                    error = "forwarded result has no live awaiting issuer";
+                    return false;
+                }
+                recipient = wrapper->parent;
+            }
+            auto& issuer = frames_[recipient.slot_];
+            auto& cursor = *issuer.execution;
+            const bool has_result = direct->destination != UINT32_MAX;
+            if (has_result != returned.has_value()) {
+                error = "direct continuation result differs from the admitted carrier";
+                return false;
+            }
+            if (returned && !publish_return_value(recipient, child, direct->destination, *returned, error, true))
+                return false;
+            const auto body = cursor.body_owner ? cursor.body_owner : cursor.plan->body_owner;
+            if (!body) { error = "direct continuation has no admitted body"; return false; }
+            resume_after_checked_await(cursor, *cursor.plan, *body,
+                direct->resume_block, direct->resume_instruction);
+            const bool retire_wrapper = edge.forward_through_parent;
+            retire(child);
+            if (retire_wrapper) retire(parent);
+            issuer.phase = Phase::Running;
+            issuer.pending = 0;
+            if (cost_profile_) cost_profile_->record_async_direct_result_completion();
+            return true;
+        }
         const bool unit=shapes_->graph().nodes()[edge.target->result_shape_].kind==IR_TYPE_VOID;
         if(unit==returned.has_value()){error="call completion carrier differs from its result";return false;}
         if(returned){
@@ -2827,14 +2914,12 @@ private:
         record.execution.emplace(Execution{program_owner_.get(),function,0});
         if (program_owner_->linked_program())
             record.execution->identity = program_owner_->function_owner(function);
-        if (program_owner_->linked_program() &&
-            (!record.execution->identity || !program_owner_->function_owner(function) ||
-             *program_owner_->function_owner(function) != *record.execution->identity ||
-             !program_owner_->function_matches_owner(function, *record.execution->identity))) {
+        if (program_owner_->linked_program() && !record.execution->identity) {
             record.execution.reset();
             if (claimed_owner) { program_owner_.reset(); tiers_owner_.reset(); }
             error="execution binding lacks an authenticated package function owner";return false;
         }
+        record.execution->identity_authenticated=true;
         record.execution->block=bound_body->descriptor.entry_block;
         record.execution->plan=admitted_plan;
         return true;
@@ -3030,6 +3115,32 @@ public:
             notification=cursor.waiting->notification;
         });}catch(...){record.phase=Phase::Failed;throw;}return notification;
     }
+private:
+    void resume_after_checked_await(Execution& cursor, const CheckedComponentProgram::FunctionPlan& function,
+        const CheckedFunctionTables& body, std::uint32_t resume_block, std::uint32_t resume_instruction) {
+        if (cost_profile_) cost_profile_->record_trace_async_resume_observation(cursor.function,
+            tiers_owner_ ? tiers_owner_->diagnostic_owner_id() : 0);
+        if (tiers_owner_) {
+            tiers_owner_->observe_async_continuation(cursor.function, resume_block,
+                resume_instruction, body.instructions.size(),
+                &ComponentCostProfile::record_tier_promotion_event_callback, cost_profile_);
+            if (cursor.block < function.block_indices.size() && resume_block < function.block_indices.size()) {
+                const auto source = function.block_indices[cursor.block];
+                const auto target = function.block_indices[resume_block];
+                if (source < body.blocks.size() && target < body.blocks.size() &&
+                    function.cfg_feedback.observes_resume(body.blocks[source], source, resume_block))
+                    tiers_owner_->observe_backedge(cursor.function,
+                        &ComponentCostProfile::record_tier_promotion_event_callback, cost_profile_);
+            }
+        }
+        cursor.predecessor = cursor.block;
+        cursor.block = resume_block;
+        cursor.instruction = resume_instruction + 1;
+        cursor.entered = true;
+        cursor.pending.reset();
+    }
+
+public:
     // A Task can already be fulfilled when an async child completed in the
     // same scheduler turn. Resume directly in that case; returning through
     // Waiting would manufacture a notification and a second scheduler turn
@@ -3047,6 +3158,7 @@ public:
         const auto& function = *cursor.plan;
         const auto body_owner = cursor.body_owner ? cursor.body_owner :
             cursor.program->executable_body(cursor.function);
+        if(!body_owner){error="ready Await has no executable body";record.phase=Phase::Failed;return ReadyAwait::Failed;}
         // The scheduler probes this before issuing the notification.  With
         // no descriptor there is nothing to complete inline yet; let the
         // normal issue path authenticate and publish the suspension.
@@ -3073,37 +3185,18 @@ public:
                 else error="awaited Task was cancelled";
                 record.phase=Phase::Failed;ready=ReadyAwait::Failed;return;
             }
-            const bool completed=task_owner_->borrow_result(task,[&](auto result,std::string& detail){
+            const bool completed=task_owner_->borrow_result_with_shape(task,[&](std::uint32_t shape,auto result,std::string& detail){
                 if(waiting.result_type==VJ_CPP_SCALAR_VOID){if(!result.empty()){detail="Void Await received a payload";return false;}return true;}
                 if(!waiting.result_type_index || !shapes_->graph().structurally_equivalent(record.layout->ranges().values[waiting.result_value].shape,waiting.result_type_index-1)){detail="Await destination canonical shape differs";return false;}
+                const auto& destination=record.layout->ranges().values[waiting.result_value];
+                if(shape==destination.shape)
+                    return access.publish_validated(waiting.result_value,destination,result,detail);
                 return access.publish(waiting.result_value,result,detail);
             },error);
             if(!completed){record.phase=Phase::Failed;ready=ReadyAwait::Failed;return;}
-            // The wait descriptor was authenticated against this checked
-            // frame before the result was published. Count the continuation
-            // only after successful completion; trace proof remains separate.
-            if (cost_profile_) cost_profile_->record_trace_async_resume_observation(cursor.function,
-                tiers_owner_ ? tiers_owner_->diagnostic_owner_id() : 0);
-            if (tiers_owner_) tiers_owner_->observe_async_continuation(cursor.function,
-                waiting.resume_block, waiting.resume_instruction, body_owner->instructions.size(),
-                &ComponentCostProfile::record_tier_promotion_event_callback, cost_profile_);
-            // An async loop's back edge is represented by the suspend
-            // terminator's authenticated resume block, not by a synchronous
-            // branch. Feed that edge into the same advisory CFG feedback
-            // channel; malformed identities are ignored here and remain
-            // governed by the checked continuation validation above.
-            if (tiers_owner_ && cursor.block < function.block_indices.size() &&
-                waiting.resume_block < function.block_indices.size()) {
-                const auto current_index = function.block_indices[cursor.block];
-                const auto target_index = function.block_indices[waiting.resume_block];
-                if (body_owner && current_index < body_owner->blocks.size() &&
-                    target_index < body_owner->blocks.size() &&
-                    function.cfg_feedback.observes_resume(body_owner->blocks[current_index], current_index,
-                                                          waiting.resume_block))
-                    tiers_owner_->observe_backedge(cursor.function,
-                            &ComponentCostProfile::record_tier_promotion_event_callback,cost_profile_);
-            }
-            cursor.predecessor=cursor.block;cursor.block=waiting.resume_block;cursor.instruction=waiting.resume_instruction+1;cursor.entered=true;cursor.pending.reset();ready=ReadyAwait::Completed;
+            resume_after_checked_await(cursor, function, *body_owner,
+                waiting.resume_block, waiting.resume_instruction);
+            ready=ReadyAwait::Completed;
         });}catch(...){record.phase=Phase::Failed;throw;}
         return ready;
     }
@@ -3158,9 +3251,12 @@ public:
             handle.storage_->with_words(handle.memory_,[&](auto words){const auto& dimensions=record.layout->storage();auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
                 ComponentValueAccess access(record.layout,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
                     {flags,dimensions.values},{flags+dimensions.values,dimensions.values},words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},words.subspan(dimensions.binding_offset,dimensions.binding_words));
-                completed=task_owner_->borrow_result(waiting.task,[&](auto result,std::string& detail){
+                completed=task_owner_->borrow_result_with_shape(waiting.task,[&](std::uint32_t shape,auto result,std::string& detail){
                     if(waiting.result_type==VJ_CPP_SCALAR_VOID){if(!result.empty()){detail="Void Await received a payload";return false;}return true;}
                     if(!waiting.result_type_index || !shapes_->graph().structurally_equivalent(record.layout->ranges().values[waiting.result_value].shape,waiting.result_type_index-1)){detail="Await destination canonical shape differs";return false;}
+                    const auto& destination=record.layout->ranges().values[waiting.result_value];
+                    if(shape==destination.shape)
+                        return access.publish_validated(waiting.result_value,destination,result,detail);
                     return access.publish(waiting.result_value,result,detail);
                 },error);
             });
@@ -3174,29 +3270,10 @@ public:
             }
             const auto resume_block=waiting.resume_block;
             const auto resume_instruction=waiting.resume_instruction;
-            if (cost_profile_) cost_profile_->record_trace_async_resume_observation(cursor.function,
-                tiers_owner_ ? tiers_owner_->diagnostic_owner_id() : 0);
-            if (tiers_owner_) tiers_owner_->observe_async_continuation(cursor.function,
-                resume_block, resume_instruction, body_owner->instructions.size(),
-                &ComponentCostProfile::record_tier_promotion_event_callback, cost_profile_);
-            // Count an authenticated async resume as a CFG back edge when the
-            // immutable checked plan marks it as such. This is optimization
-            // feedback only; the continuation and result publication have
-            // already passed their ordinary checked validation.
-            if (tiers_owner_) {
-                const auto& function = *cursor.plan;
-                if (body_owner && cursor.block < function.block_indices.size() &&
-                    resume_block < function.block_indices.size()) {
-                    const auto current_index = function.block_indices[cursor.block];
-                    const auto target_index = function.block_indices[resume_block];
-                    if (current_index < body_owner->blocks.size() && target_index < body_owner->blocks.size() &&
-                        function.cfg_feedback.observes_resume(body_owner->blocks[current_index], current_index,
-                                                              resume_block))
-                        tiers_owner_->observe_backedge(cursor.function,
-                            &ComponentCostProfile::record_tier_promotion_event_callback,cost_profile_);
-                }
-            }
-            cursor.waiting.reset();cursor.predecessor=cursor.block;cursor.block=resume_block;cursor.instruction=resume_instruction+1;cursor.entered=true;cursor.pending.reset();return true;
+            resume_after_checked_await(cursor, *cursor.plan, *body_owner,
+                resume_block, resume_instruction);
+            cursor.waiting.reset();
+            return true;
         }catch(...){record.phase=Phase::Failed;throw;}
     }
     bool cancel_await(const Handle& handle,std::string& error){
@@ -3478,14 +3555,16 @@ public:
         const auto& operation=*canonical_operation;const auto& layout=*function.frame;
         // Attribute pending allocation at its owning completion boundary. This
         // includes capacity checks and retry requests, not only successful work.
-        ComponentCostProfile::Scope allocation_scope(cost_profile_,allocation_phase(operation),cursor.function);
+        std::optional<ComponentCostProfile::Scope> allocation_scope;
+        if (auto* profile = cost_profile_)
+            allocation_scope.emplace(profile, allocation_phase(operation),cursor.function);
         std::optional<KernelCompletion> result;
         try{handle.storage_->with_words_admitted(handle.memory_,[&](auto words){
             const auto& dimensions=layout.storage();auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
             ComponentValueAccess access(function.frame,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
                 {flags,dimensions.values},{flags+dimensions.values,dimensions.values},words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},words.subspan(dimensions.binding_offset,dimensions.binding_words));
             access.borrowed_values_ = record.borrowed_values;
-            const auto demand=operations_owner_->allocation_entries(operation,access,error);
+            const auto demand=operations_owner_->allocation_entries(operation,access,error,&function);
             if(!demand){record.phase=Phase::Failed;return;}
             const auto available=operations_owner_->heap_->available_entries(error);
             if(!available){record.phase=Phase::Failed;return;}
@@ -4202,11 +4281,17 @@ public:
             std::optional<Handle> child;
             try {
                 child=enter_admitted_fused_async_call(caller,selected->site,selected->target,
-                    roots_owner_,error,&*selected);
+                    roots_owner_,error,&*selected,true);
             } catch (...) { busy_=was_busy_after_selection; throw; }
             busy_=was_busy_after_selection;
             if(child){
-                cursor.instruction=instruction+1;
+                if (frames_[child->slot_].incoming) {
+                    // The incoming direct-result edge owns the pending caller
+                    // until the child transfers its result.
+                    selection_boundary.owner=nullptr;
+                } else {
+                    cursor.instruction=instruction+1;
+                }
                 return ComponentNativeHelperStatus::Activation;
             }
             if(cost_profile_)cost_profile_->record_native_indirect_fallback_reason(2);
@@ -4317,7 +4402,7 @@ public:
             std::optional<Handle> child;
             try {
                 child=enter_admitted_fused_async_call(caller,direct_site.site,
-                    target_plan->target,roots_owner_,error);
+                    target_plan->target,roots_owner_,error,nullptr,true);
             } catch (...) { busy_=was_busy; throw; }
             busy_=was_busy;
             if(child){
@@ -4352,7 +4437,7 @@ public:
         const bool plan_generation_matches = current_caller_body && current_target_body &&
             native_plan->caller_plan && native_plan->target_plan &&
             native_plan->caller_plan.get() == cursor.plan.get() &&
-            program_owner_->is_current_function_plan(target,native_plan->target_plan.get()) &&
+            program_owner_->is_current_function_plan(target,*native_plan->target_plan) &&
             native_plan->caller_plan->body_owner.get() == current_caller_body.get() &&
             native_plan->target_plan->body_owner.get() == current_target_body.get();
         if (!plan_generation_matches) {
@@ -4364,7 +4449,7 @@ public:
             if (!current_caller_body || !current_target_body || !native_plan->caller_plan ||
                 !native_plan->target_plan ||
                 native_plan->caller_plan.get() != cursor.plan.get() ||
-                !program_owner_->is_current_function_plan(target,native_plan->target_plan.get()) ||
+                !program_owner_->is_current_function_plan(target,*native_plan->target_plan) ||
                 native_plan->caller_plan->body_owner.get() != current_caller_body.get() ||
                 native_plan->target_plan->body_owner.get() != current_target_body.get())
                 return reject(3);
@@ -4766,7 +4851,7 @@ public:
         }
         if (tiers_owner_) {
             if (tiers_owner_->jit_candidate(cursor.function))
-                (void)tiers_owner_->schedule_jit(cursor.function);
+                (void)tiers_owner_->schedule_jit(cursor.function, {}, cursor.plan.get());
             auto trace_instruction = cursor.instruction;
             if (!cursor.entered && cursor.block < function.block_indices.size()) {
                 const auto block_index = function.block_indices[cursor.block];
@@ -4810,7 +4895,9 @@ public:
             // can_push_without_growth() and takes the managed fallback.
             (void)storage_.prepare_nested_segment();
         }
-        ComponentCostProfile::Scope frame_storage_scope(cost_profile_,ComponentCostProfile::Phase::FrameStorageExecution,cursor.function);
+        std::optional<ComponentCostProfile::Scope> frame_storage_scope;
+        if (auto* profile = cost_profile_)
+            frame_storage_scope.emplace(profile, ComponentCostProfile::Phase::FrameStorageExecution,cursor.function);
         std::optional<ComponentCostProfile::Scope> native_frame_scope;
         bool retry_optimized_after_trace_budget = false;
         std::optional<ComponentCostProfile::Scope> checked_loop_scope;
@@ -5225,7 +5312,16 @@ public:
                         if(cost_profile_ && !cursor.use_trace)
                             cost_profile_->record_rooted_native_instructions(selected_tier,span_budget-control.remaining,cursor.function);
                         if(context.exception)std::rethrow_exception(context.exception);
-                        cursor.block=native_cursor.block;cursor.instruction=native_cursor.instruction;cursor.predecessor=native_cursor.predecessor;cursor.entered=native_cursor.entered!=0;
+                        cursor.block=native_cursor.block;
+                        cursor.instruction=native_cursor.instruction;
+                        cursor.predecessor=native_cursor.predecessor;
+                        cursor.entered=native_cursor.entered!=0;
+                        // The native activation exits past the call, but a direct
+                        // result has yet to be delivered to the checked caller.
+                        if (control.exit == ComponentNativeExit::Continue &&
+                            record.phase == Phase::Calling && cursor.pending &&
+                            frames_.back().incoming && frames_.back().incoming->direct_result)
+                            cursor.instruction = cursor.pending->instruction;
                         quantum=control.remaining;
                         if(!accepted){fail();return;}
                         if(control.exit==ComponentNativeExit::Continue){
@@ -5425,64 +5521,11 @@ public:
                     return;
                 }
                 const auto& op=body.instructions[cursor.instruction];
-                const auto& candidate=function.operations[cursor.instruction];
-                const auto* canonical_operation=operations_owner_
-                    ? operations_owner_->canonical_operation(candidate.function(),candidate.instruction(),function) : nullptr;
-                if(operations_owner_ && (!canonical_operation ||
-                    canonical_operation->function()!=candidate.function() ||
-                    canonical_operation->instruction()!=candidate.instruction())){
+                const auto& operation=function.operations[cursor.instruction];
+                if(operations_owner_ && (operation.function()!=cursor.function ||
+                    operation.instruction()!=cursor.instruction)){
                     error="execution has no canonical operation owner";
                     fail();return;
-                }
-                // A component operations owner is an optional host-effect
-                // capability. Typed-slot execution remains valid without it;
-                // the immutable admitted function plan is the canonical
-                // operation table for scalar and scheduler boundaries.
-                const auto& operation=canonical_operation ? *canonical_operation : candidate;
-                const auto invalid_slot = [&](std::uint32_t slot) {
-                    return slot != UINT32_MAX &&
-                        (slot >= layout.ranges().values.size() ||
-                         layout.ranges().values[slot].shape == UINT32_MAX);
-                };
-                const bool uses_left =
-                    op.opcode == VJ_CPP_OPCODE_STORE_LOCAL ||
-                    op.opcode == VJ_CPP_OPCODE_ADD_INT || op.opcode == VJ_CPP_OPCODE_SUBTRACT_INT ||
-                    op.opcode == VJ_CPP_OPCODE_MULTIPLY_INT || op.opcode == VJ_CPP_OPCODE_LESS_THAN_INT ||
-                    op.opcode == VJ_CPP_OPCODE_EQUAL_INT || op.opcode == VJ_CPP_OPCODE_EQUAL_BOOL ||
-                    op.opcode == VJ_CPP_OPCODE_ADD_FLOAT || op.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT ||
-                    op.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT || op.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT ||
-                    op.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT || op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT ||
-                    op.opcode == VJ_CPP_OPCODE_NEGATE_INT || op.opcode == VJ_CPP_OPCODE_NEGATE_FLOAT ||
-                    op.opcode == VJ_CPP_OPCODE_NOT_BOOL || op.opcode == VJ_CPP_OPCODE_INT_TO_FLOAT ||
-                    op.opcode == VJ_CPP_OPCODE_TASK_CLOSE ||
-                    op.opcode == VJ_CPP_OPCODE_CALL_DIRECT;
-                const bool uses_right =
-                    op.opcode == VJ_CPP_OPCODE_ADD_INT || op.opcode == VJ_CPP_OPCODE_SUBTRACT_INT ||
-                    op.opcode == VJ_CPP_OPCODE_MULTIPLY_INT || op.opcode == VJ_CPP_OPCODE_LESS_THAN_INT ||
-                    op.opcode == VJ_CPP_OPCODE_EQUAL_INT || op.opcode == VJ_CPP_OPCODE_EQUAL_BOOL ||
-                    op.opcode == VJ_CPP_OPCODE_ADD_FLOAT || op.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT ||
-                    op.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT || op.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT ||
-                    op.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT || op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT;
-                const auto canonical_result = operation.result();
-                const auto canonical_operands = operation.operands();
-                const bool invalid_canonical_operand = std::any_of(
-                    canonical_operands.begin(), canonical_operands.end(),
-                    [&](const auto& operand) { return invalid_slot(operand.value); });
-                if ((uses_left && invalid_slot(op.left)) || (uses_right && invalid_slot(op.right)) || invalid_slot(op.result) ||
-                    invalid_slot(canonical_result) || invalid_canonical_operand) {
-                    const auto function_name = cursor.program && cursor.function < cursor.program->source()->function_names().size()
-                        ? std::string{cursor.program->source()->function_names()[cursor.function].data(),
-                            cursor.program->source()->function_names()[cursor.function].size()}
-                        : std::string("<unknown>");
-                    error = "checked operation slot function=" + std::to_string(cursor.function) +
-                        " name=" + function_name + " raw=" +
-                        std::to_string(op.left) + "," + std::to_string(op.right) + "," +
-                        std::to_string(op.result) + "; opcode=" + std::to_string(op.opcode) + "; canonical=" +
-                        std::to_string(canonical_result) + ", operands=" +
-                        std::to_string(canonical_operands.size()) + "; body_values=" +
-                        std::to_string(body.descriptor.value_count) + "; frame_values=" +
-                        std::to_string(layout.ranges().values.size()) + ")";
-                    fail(); return;
                 }
                 if(cost_profile_) {
                     if (!checked_attempt_recorded) {
@@ -5939,7 +5982,7 @@ inline std::unique_ptr<ComponentJobFrames::AsyncPreparation> ComponentJobFrames:
         frame_limit_,cost_profile_,native_direct_eligibility_cache_,native_operation_handoff_sites_);
     auto root=child->push(target->frame_,error);if(!root)return {};
     {Busy child_guard(child->busy_);
-        if(!child->transfer_impl(*root,*this,caller,target->parameters_.size(),[&](auto i){
+        if(!child->transfer_impl<true>(*root,*this,caller,target->parameters_.size(),[&](auto i){
             const auto formal=target->parameters_[i];return ComponentTransfer{formal.destination,selected->site->arguments_[formal.argument]};
         },error))return {};
     }

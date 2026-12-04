@@ -204,6 +204,23 @@ private:
             for(const auto part:parts)joined.append(part);
             return publish(joined);
         }
+        if (identity == I::StringEqual || identity == I::StringNotEqual ||
+            identity == I::StringCompare || identity == I::StringHostTrim) {
+            const auto left = heap.string({VJ_VALUE_HEAP_HANDLE,heap.arena_id(),arguments[0][0]},error);
+            if (!left) return false;
+            if (identity == I::StringHostTrim) {
+                const auto trimmed = unicode_trim_space(*left);
+                return trimmed.size() == left->size() ? scalar(arguments[0][0]) : publish(trimmed);
+            }
+            if (arguments[0][0] == arguments[1][0])
+                return scalar(identity == I::StringEqual);
+            const auto right = heap.string({VJ_VALUE_HEAP_HANDLE,heap.arena_id(),arguments[1][0]},error);
+            if (!right) return false;
+            if (identity == I::StringEqual) return scalar(*left == *right);
+            if (identity == I::StringNotEqual) return scalar(*left != *right);
+            const auto comparison = left->compare(*right);
+            return scalar(std::bit_cast<std::uint64_t>(std::int64_t(comparison < 0 ? -1 : comparison > 0 ? 1 : 0)));
+        }
         std::array<std::optional<ComponentHeap::StringView>,3> views;
         // SliceScalars reads its numeric bounds directly from the argument
         // words. IndexOfFrom still needs both string views before it reads
@@ -221,11 +238,7 @@ private:
             const auto sliced=heap.make_string_slice(result_word,*views[0],arguments[1][0],arguments[2][0],error);
             if(!sliced)return false; output=sliced->payload; return true;
         }
-        case I::StringEqual:return scalar(text==views[1]->text());
-        case I::StringNotEqual:return scalar(text!=views[1]->text());
-        case I::StringCompare:{const auto compared=text.compare(views[1]->text());return scalar(std::bit_cast<std::uint64_t>(std::int64_t(compared<0?-1:compared>0?1:0)));}
         case I::StringConcat:case I::StringHostConcat:{std::string joined(text);joined.append(views[1]->text());return publish(joined);}
-        case I::StringHostTrim:return publish(unicode_trim_space(text));
         case I::StringHostToLower:
             if(unchanged_ascii_lowercase(text)){output=arguments[0][0];return true;}
             return publish(unicode_simple_case(text,false));

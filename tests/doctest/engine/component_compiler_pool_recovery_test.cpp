@@ -85,13 +85,14 @@ static void candidate_pool_keeps_one_worker_for_serial_jobs() {
     if (memory->budget_reserved_bytes() != 0) std::abort();
 }
 
-static void candidate_pool_grows_for_parallel_jobs() {
+static void compiler_pool_grows_for_parallel_jobs(bool budgeted) {
     thread_creation_calls.store(1);
     thread_creation_failure_call.store(0);
     constexpr auto stack = CheckedComponentProgram::CompilerPool::worker_stack_size_bytes;
-    auto memory = std::make_shared<ComponentCandidateMemory>(64U * 1024U * 1024U);
+    auto memory = budgeted ? std::make_shared<ComponentCandidateMemory>(64U * 1024U * 1024U) : nullptr;
     {
         CheckedComponentProgram::CompilerPool pool(memory, 8);
+        if (pool.worker_count() != 1 || pool.worker_capacity() != 8) std::abort();
         std::mutex mutex;
         std::condition_variable ready;
         bool first_started = false, second_started = false, release = false;
@@ -120,9 +121,9 @@ static void candidate_pool_grows_for_parallel_jobs() {
         ready.notify_all();
         (void)first.get();
         (void)second.get();
-        if (pool.worker_count() != 2 || memory->budget_reserved_bytes() < 2 * stack) std::abort();
+        if (pool.worker_count() != 2 || (memory && memory->budget_reserved_bytes() < 2 * stack)) std::abort();
     }
-    if (memory->budget_reserved_bytes() != 0) std::abort();
+    if (memory && memory->budget_reserved_bytes() != 0) std::abort();
 }
 
 static void candidate_pool_runs_queued_job_when_growth_exceeds_budget() {
@@ -216,7 +217,11 @@ TEST_CASE("candidate_pool_keeps_one_worker_for_serial_jobs") {
 }
 
 TEST_CASE("candidate_pool_grows_for_parallel_jobs") {
-    candidate_pool_grows_for_parallel_jobs();
+    compiler_pool_grows_for_parallel_jobs(true);
+}
+
+TEST_CASE("source_pool_grows_for_parallel_jobs") {
+    compiler_pool_grows_for_parallel_jobs(false);
 }
 
 TEST_CASE("candidate_pool_runs_queued_job_when_growth_exceeds_budget") {

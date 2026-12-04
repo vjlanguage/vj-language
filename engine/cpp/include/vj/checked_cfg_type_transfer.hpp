@@ -6,11 +6,14 @@
 #include "vj/component_execution_types.hpp"
 #include "vj/compiler_host_contract.hpp"
 #include "vj/checked_aggregate_layouts.hpp"
+#include "vj/checked_cfg_layout_admission.hpp"
 #include "vj/variant_runtime.hpp"
 #include "vj/optional_runtime.hpp"
 #include "vj/integer_runtime.hpp"
 #include "vj/startup_trace_event.h"
+#include <algorithm>
 #include <chrono>
+#include <functional>
 #include <memory_resource>
 #include <numeric>
 #include <unordered_map>
@@ -47,7 +50,8 @@ struct CheckedTypeTransferResult {
     std::shared_ptr<ComponentCandidateMemory> output_memory = {},
     const CheckedTypeTransferResult* reusable_types = nullptr,
     std::span<const std::uint8_t> rewritten_functions = {},
-    std::span<const Function> prior_functions = {}) {
+    std::span<const Function> prior_functions = {},
+    const std::function<bool()>& cancelled = {}) {
     using Clock = std::chrono::steady_clock;
     const auto emit = [&](const char* phase, const auto started) noexcept {
         if (trace) trace(trace_context, phase, std::chrono::duration<double, std::milli>(
@@ -58,12 +62,141 @@ struct CheckedTypeTransferResult {
     const auto reject = [&](const char* message) -> std::optional<CheckedTypeTransferResult> {
         error = message; return std::nullopt;
     };
+    const auto cancellation_requested = [&] {
+        return cancelled && cancelled();
+    };
+    if (cancellation_requested()) return reject("optimized publication cancelled");
     const auto nodes = tables.checked_types_.nodes();
+    std::pmr::vector<std::uint8_t> reused_functions(functions.size(), std::uint8_t{0}, scratch);
+    std::size_t reused_function_count = 0;
+    const bool reusable_shape = reusable_types && rewritten_functions.size() == functions.size() &&
+        prior_functions.size() == functions.size() && tables.functions_.size() == functions.size() &&
+        reusable_types->values.size() == functions.size() &&
+        reusable_types->locals.size() == functions.size();
+    if (reusable_shape && !functions.empty()) {
+        std::pmr::vector<std::size_t> component_parent(functions.size(), scratch);
+        std::pmr::vector<std::size_t> component_size(functions.size(), 1, scratch);
+        std::iota(component_parent.begin(), component_parent.end(), 0);
+        const auto component_root = [&](std::size_t at) {
+            while (at != component_parent[at]) {
+                component_parent[at] = component_parent[component_parent[at]];
+                at = component_parent[at];
+            }
+            return at;
+        };
+        const auto join_components = [&](std::size_t left, std::size_t right) {
+            left = component_root(left);
+            right = component_root(right);
+            if (left == right) return;
+            if (component_size[left] < component_size[right]) std::swap(left, right);
+            component_parent[right] = left;
+            component_size[left] += component_size[right];
+        };
+        bool capture_graph_valid = true;
+        std::pmr::vector<std::uint8_t> changed_capture_facts(functions.size(), 0, scratch);
+        for (std::size_t function = 0; function < functions.size(); ++function) {
+            if ((function & 63u) == 0 && cancellation_requested()) return reject("optimized publication cancelled");
+            for (const auto& operation : tables.functions_[function].instructions) {
+                if (operation.opcode != VJ_CPP_OPCODE_MAKE_CLOSURE || operation.reserved2 == 0) continue;
+                if (operation.target_function >= functions.size() ||
+                    operation.reserved > tables.captures_.size() ||
+                    operation.reserved2 > tables.captures_.size() - operation.reserved) {
+                    capture_graph_valid = false;
+                    break;
+                }
+                join_components(function, operation.target_function);
+                const auto& caller_locals = reusable_types->locals[function];
+                const auto& target_locals = reusable_types->locals[operation.target_function];
+                for (std::size_t i = operation.reserved; i < std::size_t(operation.reserved) + operation.reserved2; ++i) {
+                    const auto& capture = tables.captures_[i];
+                    if (i >= tables.capture_types_.size() ||
+                        capture.source_local_slot >= caller_locals.size() ||
+                        capture.target_local_slot >= target_locals.size() ||
+                        caller_locals[capture.source_local_slot] != tables.capture_types_[i] ||
+                        target_locals[capture.target_local_slot] != tables.capture_types_[i]) {
+                        changed_capture_facts[function] = 1;
+                        break;
+                    }
+                }
+            }
+            if (!capture_graph_valid) break;
+        }
+        if (capture_graph_valid) {
+            // The current table already accounts for every unchanged caller.
+            // Only a rewritten caller can contribute a removed prior edge.
+            for (std::size_t function = 0; function < prior_functions.size(); ++function) {
+                if ((function & 63u) == 0 && cancellation_requested()) return reject("optimized publication cancelled");
+                if (!rewritten_functions[function]) continue;
+                for (const auto& block : prior_functions[function].blocks) {
+                    for (const auto& operation : block.instructions) {
+                        if (operation.opcode != Opcode::MakeClosure || operation.captures.empty()) continue;
+                        if (operation.target_function >= prior_functions.size()) {
+                            capture_graph_valid = false;
+                            break;
+                        }
+                        join_components(function, operation.target_function);
+                    }
+                    if (!capture_graph_valid) break;
+                }
+                if (!capture_graph_valid) break;
+            }
+        }
+        if (capture_graph_valid) {
+            std::pmr::vector<std::uint8_t> reusable_components(functions.size(), std::uint8_t{1}, scratch);
+            for (std::size_t function = 0; function < functions.size(); ++function)
+                if (rewritten_functions[function] || changed_capture_facts[function])
+                    reusable_components[component_root(function)] = 0;
+
+            const auto value_row_matches = [&](const auto& identities_row, const auto& storage_row) {
+                if (identities_row.size() != storage_row.size()) return false;
+                for (std::size_t index = 0; index < identities_row.size(); ++index) {
+                    const auto identity = identities_row[index];
+                    if (identity && (identity > nodes.size() ||
+                        checked_type_storage(tables.checked_types_, identity - 1) !=
+                            static_cast<std::uint32_t>(storage_row[index]))) return false;
+                }
+                return true;
+            };
+            const auto local_row_matches = [&](const auto& identities_row, const auto& storage_row) {
+                if (identities_row.size() != storage_row.size()) return false;
+                for (std::size_t index = 0; index < identities_row.size(); ++index) {
+                    const auto identity = identities_row[index];
+                    if (identity && (identity > nodes.size() ||
+                        (storage_row[index] && checked_type_storage(tables.checked_types_, identity - 1) !=
+                            static_cast<std::uint32_t>(*storage_row[index])))) return false;
+                }
+                return true;
+            };
+            for (std::size_t function = 0; function < functions.size(); ++function) {
+                if ((function & 63u) == 0 && cancellation_requested()) return reject("optimized publication cancelled");
+                const auto component = component_root(function);
+                if (!reusable_components[component]) continue;
+                const auto& prior_values = reusable_types->values[function];
+                const auto& prior_locals = reusable_types->locals[function];
+                if (!functions[function].body_materialized ||
+                    prior_values.size() != functions[function].value_count ||
+                    prior_locals.size() != functions[function].local_count ||
+                    functions[function].value_types.size() != functions[function].value_count ||
+                    functions[function].local_types.size() != functions[function].local_count ||
+                    !value_row_matches(prior_values, functions[function].value_types) ||
+                    !local_row_matches(prior_locals, functions[function].local_types))
+                    reusable_components[component] = 0;
+            }
+            for (std::size_t function = 0; function < functions.size(); ++function) {
+                if (!reusable_components[component_root(function)]) continue;
+                reused_functions[function] = 1;
+                ++reused_function_count;
+            }
+        }
+    }
+    emit("cpp.type-transfer.reuse", phase_started);
+    phase_started = trace ? Clock::now() : Clock::time_point{};
     std::pmr::vector<std::size_t> offsets(functions.size() + 1, scratch);
     for (std::size_t i = 0; i < functions.size(); ++i) {
         if (functions[i].local_count > std::numeric_limits<std::size_t>::max() - std::size_t(functions[i].value_count))
             return reject("checked type transfer function state count overflows");
-        const auto count = std::size_t(functions[i].value_count) + functions[i].local_count;
+        const auto count = reused_functions[i] ? 0 :
+            std::size_t(functions[i].value_count) + functions[i].local_count;
         if (count > std::numeric_limits<std::size_t>::max() - offsets[i])
             return reject("checked type transfer state count overflows");
         offsets[i + 1] = offsets[i] + count;
@@ -73,6 +206,7 @@ struct CheckedTypeTransferResult {
     std::pmr::vector<uint32_t> identities(count, scratch);
     std::iota(parent.begin(), parent.end(), 0);
     emit("cpp.type-transfer.state", phase_started);
+    if (cancellation_requested()) return reject("optimized publication cancelled");
     // The startup callback's numeric payload is elapsed milliseconds.  Do not
     // encode missing-anchor counts in it: doing so makes a diagnostic count
     // appear as compiler cost and corrupts phase attribution.  Counts remain
@@ -138,116 +272,6 @@ struct CheckedTypeTransferResult {
         }
         identities[at] = identity; awaken(at); return true;
     };
-    std::pmr::vector<std::uint8_t> reused_functions(functions.size(), std::uint8_t{0}, scratch);
-    std::size_t reused_function_count = 0;
-    const bool reusable_shape = reusable_types && rewritten_functions.size() == functions.size() &&
-        prior_functions.size() == functions.size() && tables.functions_.size() == functions.size() &&
-        reusable_types->values.size() == functions.size() &&
-        reusable_types->locals.size() == functions.size();
-    if (reusable_shape && !functions.empty()) {
-        std::pmr::vector<std::size_t> component_parent(functions.size(), scratch);
-        std::pmr::vector<std::size_t> component_size(functions.size(), 1, scratch);
-        std::iota(component_parent.begin(), component_parent.end(), 0);
-        const auto component_root = [&](std::size_t at) {
-            while (at != component_parent[at]) {
-                component_parent[at] = component_parent[component_parent[at]];
-                at = component_parent[at];
-            }
-            return at;
-        };
-        const auto join_components = [&](std::size_t left, std::size_t right) {
-            left = component_root(left);
-            right = component_root(right);
-            if (left == right) return;
-            if (component_size[left] < component_size[right]) std::swap(left, right);
-            component_parent[right] = left;
-            component_size[left] += component_size[right];
-        };
-        bool capture_graph_valid = true;
-        for (std::size_t function = 0; function < functions.size(); ++function) {
-            for (const auto& operation : tables.functions_[function].instructions) {
-                if (operation.opcode != VJ_CPP_OPCODE_MAKE_CLOSURE || operation.reserved2 == 0) continue;
-                if (operation.target_function >= functions.size() ||
-                    operation.reserved > tables.captures_.size() ||
-                    operation.reserved2 > tables.captures_.size() - operation.reserved) {
-                    capture_graph_valid = false;
-                    break;
-                }
-                join_components(function, operation.target_function);
-            }
-            if (!capture_graph_valid) break;
-        }
-        if (capture_graph_valid) {
-            // The current table already accounts for every unchanged caller.
-            // Only a rewritten caller can contribute a removed prior edge.
-            for (std::size_t function = 0; function < prior_functions.size(); ++function) {
-                if (!rewritten_functions[function]) continue;
-                for (const auto& block : prior_functions[function].blocks) {
-                    for (const auto& operation : block.instructions) {
-                        if (operation.opcode != Opcode::MakeClosure || operation.captures.empty()) continue;
-                        if (operation.target_function >= prior_functions.size()) {
-                            capture_graph_valid = false;
-                            break;
-                        }
-                        join_components(function, operation.target_function);
-                    }
-                    if (!capture_graph_valid) break;
-                }
-                if (!capture_graph_valid) break;
-            }
-        }
-        if (capture_graph_valid) {
-            std::pmr::vector<std::uint8_t> reusable_components(functions.size(), std::uint8_t{1}, scratch);
-            for (std::size_t function = 0; function < functions.size(); ++function)
-                if (rewritten_functions[function]) reusable_components[component_root(function)] = 0;
-
-            const auto value_row_matches = [&](const auto& identities_row, const auto& storage_row) {
-                if (identities_row.size() != storage_row.size()) return false;
-                for (std::size_t index = 0; index < identities_row.size(); ++index) {
-                    const auto identity = identities_row[index];
-                    if (identity && (identity > nodes.size() ||
-                        checked_type_storage(tables.checked_types_, identity - 1) !=
-                            static_cast<std::uint32_t>(storage_row[index]))) return false;
-                }
-                return true;
-            };
-            const auto local_row_matches = [&](const auto& identities_row, const auto& storage_row) {
-                if (identities_row.size() != storage_row.size()) return false;
-                for (std::size_t index = 0; index < identities_row.size(); ++index) {
-                    const auto identity = identities_row[index];
-                    if (identity && (identity > nodes.size() ||
-                        (storage_row[index] && checked_type_storage(tables.checked_types_, identity - 1) !=
-                            static_cast<std::uint32_t>(*storage_row[index])))) return false;
-                }
-                return true;
-            };
-            for (std::size_t function = 0; function < functions.size(); ++function) {
-                const auto component = component_root(function);
-                if (!reusable_components[component]) continue;
-                const auto& prior_values = reusable_types->values[function];
-                const auto& prior_locals = reusable_types->locals[function];
-                if (!functions[function].body_materialized ||
-                    prior_values.size() != functions[function].value_count ||
-                    prior_locals.size() != functions[function].local_count ||
-                    functions[function].value_types.size() != functions[function].value_count ||
-                    functions[function].local_types.size() != functions[function].local_count ||
-                    !value_row_matches(prior_values, functions[function].value_types) ||
-                    !local_row_matches(prior_locals, functions[function].local_types))
-                    reusable_components[component] = 0;
-            }
-            for (std::size_t function = 0; function < functions.size(); ++function) {
-                if (!reusable_components[component_root(function)]) continue;
-                reused_functions[function] = 1;
-                ++reused_function_count;
-                for (std::size_t value_index = 0; value_index < reusable_types->values[function].size(); ++value_index)
-                    if (!bind(value(function, static_cast<std::uint32_t>(value_index)),
-                            reusable_types->values[function][value_index])) return std::nullopt;
-                for (std::size_t local_index = 0; local_index < reusable_types->locals[function].size(); ++local_index)
-                    if (!bind(local(function, static_cast<std::uint32_t>(local_index)),
-                            reusable_types->locals[function][local_index])) return std::nullopt;
-            }
-        }
-    }
     const auto unify = [&](std::size_t left, std::size_t right) {
         left = root(left); right = root(right);
         if (left == right) return true;
@@ -307,13 +331,9 @@ struct CheckedTypeTransferResult {
         if (!identity) identity = candidate;
         else if (identity != candidate) identity = ambiguous;
     }
-    std::pmr::vector<std::pmr::vector<std::optional<int64_t>>> constants{scratch};
-    constants.resize(functions.size());
-    for (std::size_t f = 0; f < functions.size(); ++f) {
-        constants[f].resize(functions[f].value_count);
-        for (const auto& block : functions[f].blocks) for (const auto& op : block.instructions)
-            if (op.opcode == Opcode::IntConstant) constants[f][op.result] = op.immediate;
-    }
+    std::pmr::vector<CfgIntegerConstants> constants{scratch};
+    constants.reserve(functions.size());
+    for (const auto& function : functions) constants.emplace_back(function, scratch);
     const auto optional_child = [&](uint32_t node) -> std::optional<uint32_t> {
         const auto& type = nodes[node];
         if (type.kind == IR_TYPE_NULLABLE) return type.children[0];
@@ -407,8 +427,9 @@ struct CheckedTypeTransferResult {
                 if (!bind(value(f, op.result), identity)) return false;
             } else if (operation != VariantOperation::Tag) {
                 const bool construct = operation == VariantOperation::Construct;
-                const auto tag = *constants[f][op.call_arguments[construct ? 0 : 1]];
-                const auto alternative = std::find(type.variant_tags.begin(), type.variant_tags.end(), tag);
+                const auto tag = constants[f].get(op.call_arguments[construct ? 0 : 1]);
+                if (!tag) { error = "checked variant tag has no integer constant"; return false; }
+                const auto alternative = std::find(type.variant_tags.begin(), type.variant_tags.end(), *tag);
                 if (alternative == type.variant_tags.end()) {
                     error = "checked variant tag is outside its exact type"; return false;
                 }
@@ -429,7 +450,15 @@ struct CheckedTypeTransferResult {
             if (!bind(value(f, op.call_arguments[1]), identity) ||
                 !bind(value(f, op.result), identity)) return false;
         } else if (!(array && op.immediate == 5)) {
-            const auto child = type.children[array ? 0 : static_cast<std::size_t>(*constants[f][op.call_arguments[1]])];
+            std::size_t child_index = 0;
+            if (!array) {
+                const auto field = constants[f].get(op.call_arguments[1]);
+                if (!field || *field < 0 || static_cast<std::uint64_t>(*field) >= type.children.size()) {
+                    error = "checked record field has no valid integer constant index"; return false;
+                }
+                child_index = static_cast<std::size_t>(*field);
+            }
+            const auto child = type.children[child_index];
             const bool write = op.immediate == 3 || (array && op.immediate == 6);
             if (write) {
                 if (!anchor(op.call_arguments[array && op.immediate == 6 ? 1 : 2], child) ||
@@ -452,6 +481,7 @@ struct CheckedTypeTransferResult {
     phase_started = trace ? Clock::now() : Clock::time_point{};
     double setup_ms = 0.0, instruction_ms = 0.0, capture_ms = 0.0;
     for (std::size_t f = 0; f < functions.size(); ++f) {
+        if ((f & 63u) == 0 && cancellation_requested()) return reject("optimized publication cancelled");
         if (reused_functions[f]) continue;
         auto stage_started = trace ? Clock::now() : Clock::time_point{};
         const auto& source = tables.functions_[f];
@@ -725,11 +755,11 @@ struct CheckedTypeTransferResult {
         if (trace) capture_ms += std::chrono::duration<double, std::milli>(
             Clock::now() - stage_started).count();
     }
-    // Capture edges are the only cross-function type-state relations. Keep
-    // them live even when a complete unchanged capture-connected component is
-    // seeded from its prior admitted identities.
+    // Reused capture components already have the exact local identities
+    // required by these edges. Active components still bind both endpoints.
     phase_started = trace ? Clock::now() : Clock::time_point{};
-    for (std::size_t function = 0; function < tables.functions_.size(); ++function)
+    for (std::size_t function = 0; function < tables.functions_.size(); ++function) {
+        if (reused_functions[function]) continue;
         for (const auto& operation : tables.functions_[function].instructions)
             if (operation.opcode == VJ_CPP_OPCODE_MAKE_CLOSURE)
                 for (uint32_t capture_index = 0; capture_index < operation.reserved2; ++capture_index) {
@@ -739,6 +769,7 @@ struct CheckedTypeTransferResult {
                         !bind(local(operation.target_function, capture.target_local_slot), tables.capture_types_[at]))
                         return std::nullopt;
                 }
+    }
     if (trace) capture_ms += std::chrono::duration<double, std::milli>(
         Clock::now() - phase_started).count();
     if (trace) {
@@ -747,6 +778,7 @@ struct CheckedTypeTransferResult {
         trace(trace_context, "cpp.type-transfer.capture-constraints", capture_ms);
     }
     emit("cpp.type-transfer.constraints", phase_started);
+    if (cancellation_requested()) return reject("optimized publication cancelled");
     phase_started = trace ? Clock::now() : Clock::time_point{};
     // Collect all source anchors and equality relations before inferring unique
     // primitive candidates; context may select one of several integer widths.
@@ -757,6 +789,7 @@ struct CheckedTypeTransferResult {
     }
     for (std::size_t i = 0; i < pending.size(); ++i) ready.push_back(i);
     for (std::size_t next = 0; next < ready.size(); ++next) {
+        if ((next & 255u) == 0 && cancellation_requested()) return reject("optimized publication cancelled");
         auto& p = pending[ready[next]];
         if (p.solved) continue;
         const auto& op = *p.instruction;
@@ -789,6 +822,7 @@ struct CheckedTypeTransferResult {
             return reject("checked Task close requires an exact Task operand type");
     }
     emit("cpp.type-transfer.resolution", phase_started);
+    if (cancellation_requested()) return reject("optimized publication cancelled");
     phase_started = trace ? Clock::now() : Clock::time_point{};
     CheckedTypeTransferResult result{std::move(output_memory)};
     result.reused_function_count = reused_function_count;
@@ -799,6 +833,15 @@ struct CheckedTypeTransferResult {
         result.locals.emplace_back(ComponentCandidateAllocator<uint32_t>{result.memory_owner});
     }
     for (std::size_t f = 0; f < functions.size(); ++f) {
+        if (reused_functions[f]) {
+            const auto& values = reusable_types->values[f];
+            const auto& locals = reusable_types->locals[f];
+            result.values[f].assign(values.begin(), values.end());
+            result.locals[f].assign(locals.begin(), locals.end());
+            result.unresolved += std::count(values.begin(), values.end(), 0);
+            result.unresolved += std::count(locals.begin(), locals.end(), 0);
+            continue;
+        }
         auto check = [&](std::size_t at, std::optional<ScalarType> storage, CheckedTypeTransferResult::Row& output) {
             const auto identity = identities[root(at)]; output.push_back(identity);
             if (!identity) { ++result.unresolved; return true; }

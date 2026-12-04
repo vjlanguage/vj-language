@@ -466,3 +466,44 @@ TEST_CASE("HTTP listener rejects invalid Host authority before request dispatch"
     CHECK(response.starts_with("HTTP/1.1 400 Bad Request\r\n"));
     CHECK(response.ends_with("\r\n\r\ninvalid request framing"));
 }
+
+TEST_CASE("HTTP parser exposes only the current pipelined request headers") {
+    uWS::HttpParser parser;
+    unsigned requests = 0;
+    unsigned bodies = 0;
+    constexpr std::string_view wire =
+        "GET /first HTTP/1.1\r\n"
+        "Host: first.example\r\n"
+        "X-Marker: \t first  \r\n"
+        "X-Other: extra\r\n\r\n"
+        "GET /second HTTP/1.1\r\n"
+        "Host: second.example\r\n\r\n";
+    std::array<char, 512> buffer{};
+    std::copy(wire.begin(), wire.end(), buffer.begin());
+    const auto [error, owner] = parser.consumePostPadded(
+        buffer.data(), static_cast<unsigned>(wire.size()), &requests, nullptr,
+        [&](void* context, uWS::HttpRequest* request) -> void* {
+            const bool first = requests++ == 0;
+            CHECK(request->getUrl() == (first ? "/first" : "/second"));
+            CHECK(request->getHeader("host") == (first ? "first.example" : "second.example"));
+            CHECK(request->getHeader("x-marker") == (first ? "first" : ""));
+            unsigned headers = 0;
+            for (auto [key, value] : *request) {
+                CHECK_FALSE(key.empty());
+                CHECK_FALSE(value.empty());
+                ++headers;
+            }
+            CHECK(headers == (first ? 3 : 1));
+            return context;
+        },
+        [&](void* context, std::string_view body, bool last) -> void* {
+            CHECK(body.empty());
+            CHECK(last);
+            ++bodies;
+            return context;
+        });
+    CHECK(error == 0);
+    CHECK(owner == &requests);
+    CHECK(requests == 2);
+    CHECK(bodies == 2);
+}

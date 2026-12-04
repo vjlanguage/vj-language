@@ -220,10 +220,13 @@ public:
     };
     struct TransferEntry {
         Identity identity;
+        bool optimized_candidate = false;
         std::array<std::uint64_t, 3> tier_entries{};
         std::array<std::uint64_t, 3> tier_instructions{};
         std::array<std::uint64_t, 3> borrowed_tier_entries{};
         std::array<std::uint64_t, 3> borrowed_tier_instructions{};
+        std::array<std::uint32_t, 32> borrowed_entry_functions{};
+        std::size_t borrowed_entry_function_count = 0;
         std::array<std::uint64_t, 4> opcode_attempts{};
         std::array<std::uint64_t, 4> opcode_completions{};
         std::uint64_t trace_attempts = 0;
@@ -499,7 +502,7 @@ public:
     // Registration happens at the authenticated HTTP-root binding boundary.
     // A fixed-capacity slot is retained through completion so profiling can
     // correlate transfer CPU with the coordinator's internal request ID.
-    bool register_transfer_request(Identity identity) noexcept {
+    bool register_transfer_request(Identity identity, bool optimized_candidate = false) noexcept {
         check_thread();
         if (!identity.request || !identity.owner || !identity.generation || find_transfer(identity)) {
             transfer_incomplete_ = true;
@@ -533,6 +536,7 @@ public:
         }
         *target = TransferEntry{};
         target->identity = identity;
+        target->optimized_candidate = optimized_candidate;
         target->sequence = ++transfer_sequence_;
         if (transfer_size_ < Capacity) ++transfer_size_;
         return true;
@@ -584,7 +588,8 @@ public:
         return true;
     }
 
-    bool record_tier_event(unsigned tier, bool borrowed, bool entry, std::uint64_t instructions) noexcept {
+    bool record_tier_event(unsigned tier, bool borrowed, bool entry, std::uint64_t instructions,
+                           std::uint32_t function = UINT32_MAX) noexcept {
         check_thread();
         if (tier >= 3) { tier_event_incomplete_ = true; return false; }
         auto* request = current_transfer_;
@@ -614,6 +619,10 @@ public:
             return false;
         }
         if (entry) ++entries[tier];
+        if (borrowed && entry && function != UINT32_MAX &&
+            request->borrowed_entry_function_count < request->borrowed_entry_functions.size()) {
+            request->borrowed_entry_functions[request->borrowed_entry_function_count++] = function;
+        }
         work[tier] += instructions;
         return true;
     }

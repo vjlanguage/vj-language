@@ -3,6 +3,7 @@
 
 #include "vj/sqlite_connection.hpp"
 #include "vj/sqlite_cleanup_queue.hpp"
+#include <algorithm>
 #include <mutex>
 #include <condition_variable>
 #include <cstdio>
@@ -30,7 +31,7 @@ private:
         std::unique_ptr<SqliteConnection> connection;
         std::unique_ptr<SqliteConnection::Query> pending_query;
         ReadState read_state = ReadState::Idle;
-        bool leased = false, rollback = false, cleaning = false;
+        bool leased = false, rollback = false, cleaning = false, unopened = false;
         SqliteCleanupResult cleanup;
         std::uint64_t lease_generation = 0, retired_generation = 0;
     };
@@ -38,6 +39,8 @@ private:
         std::mutex mutex;
         std::condition_variable retired;
         std::vector<Slot> slots;
+        SqliteStorageConfig storage;
+        SqliteEffectiveStorage initial_storage;
         SqliteCleanupQueue::Reservation retirement;
         bool opening = true, closing = false, closed = false, close_task_observer = false, outcome_acknowledged = false, outcome_transferred = false;
         int cleanup_error_code = 0;
@@ -68,7 +71,7 @@ private:
                     }
                     if (!connection) {
                         bool live = false;
-                        for (const auto& slot : slots) live |= bool(slot.connection);
+                        for (const auto& slot : slots) live |= bool(slot.connection) || slot.leased;
                         if (closing && !live) { closed = true; return SqliteCleanupQueue::Result::Retired; }
                         return SqliteCleanupQueue::Result::Retained;
                     }
@@ -178,7 +181,7 @@ public:
                 for (const auto& slot : state_->slots) {
                     const bool owned = slot.leased || slot.rollback || slot.cleaning || slot.pending_query;
                     live |= owned;
-                    available |= !owned && slot.connection &&
+                    available |= !owned && (slot.connection || slot.unopened) &&
                         slot.lease_generation != std::numeric_limits<std::uint64_t>::max();
                 }
                 if (!available) return live ? Progress::Draining : Progress::Unusable;
@@ -291,6 +294,31 @@ public:
         };
         Lease(const Lease&) = delete;
         Lease& operator=(const Lease&) = delete;
+        // Only the lease owner can materialize its slot. The pool mutex is
+        // held for publication, never for SQLite open or configuration.
+        bool ensure_connection(SqliteError& error, bool* admission_wait = nullptr,
+            const std::atomic<bool>* cancellation = nullptr) {
+            auto& slot = state_->slots[index_];
+            if (slot.connection) return true;
+            if (!slot.unopened) {
+                error = {21,"SQLite lease has no usable connection"};
+                return false;
+            }
+            ReadPublication publication(*this, error);
+            if (!publication) {
+                if (admission_wait) *admission_wait = true;
+                return false;
+            }
+            // No query frame survives a failed open.
+            publication.finish(SqliteConnection::Query::Progress::Failed);
+            auto opened = SqliteConnection::open(state_->initial_storage.filename, state_->storage, error, cancellation);
+            if (!opened) return false;
+            std::lock_guard lock(state_->mutex);
+            slot.connection = std::move(opened);
+            slot.unopened = false;
+            return true;
+        }
+
         // Detached immutable metadata; the enclosing pool/epoch supplies scope.
         // It is not an admission capability and performs no SQLite access.
         ObservationIdentity observation_identity() const noexcept {
@@ -300,6 +328,7 @@ public:
         // so a later host-side destructor never needs to inspect SQLite.
         std::optional<SqliteRows> query(std::string_view sql,
             std::span<const SqliteValue> parameters, SqliteError& error) {
+            if (!ensure_connection(error)) return {};
             Activity activity{*this}; ReadPublication publication(*this, error);
             if (!publication) return {};
             try {
@@ -313,7 +342,9 @@ public:
         std::optional<SqliteRows> query_with_admission(std::string_view sql,
             std::span<const SqliteValue> parameters, SqliteError& error,
             bool writer_authorized, bool& needs_writer) {
-            Activity activity{*this}; needs_writer = false;
+            needs_writer = false;
+            if (!ensure_connection(error)) return {};
+            Activity activity{*this};
             ReadPublication publication(*this, error);
             if (!publication) return {};
             try {
@@ -324,14 +355,19 @@ public:
             }
         }
         SqliteConnection::CancellationScope cancellation_scope(const std::atomic<bool>* requested) {
+            if (!requested) return {};
+            SqliteError error;
+            if (!ensure_connection(error, nullptr, requested)) throw std::runtime_error(error.message);
             return SqliteConnection::CancellationScope(connection(), requested);
         }
         bool has_query() const noexcept { return bool(query_); }
-        int busy_timeout_milliseconds() const noexcept { return connection().busy_timeout_milliseconds(); }
+        int busy_timeout_milliseconds() const noexcept { return state_->storage.busy_timeout_milliseconds; }
         bool start_query(std::string_view sql, std::span<const SqliteValue> parameters,
             SqliteError& error, bool writer_authorized, bool& needs_writer, bool* admission_wait = nullptr) {
-            Activity activity{*this}; needs_writer = false;
+            needs_writer = false;
             if (admission_wait) *admission_wait = false;
+            if (!ensure_connection(error, admission_wait)) return false;
+            Activity activity{*this};
             if (query_) { error = {21,"SQLite lease already owns a query"}; return false; }
             ReadPublication publication(*this, error);
             if (!publication) {
@@ -347,8 +383,9 @@ public:
             }
         }
         SqliteConnection::Query::Progress poll_query(SqliteError& error, std::optional<SqliteRows>& rows) {
-            Activity activity{*this}; rows.reset();
+            rows.reset();
             if (!query_) { error = {21,"SQLite lease has no owned query"}; return SqliteConnection::Query::Progress::Failed; }
+            Activity activity{*this};
             ReadPublication publication(*this, error, true);
             if (!publication) return SqliteConnection::Query::Progress::Busy;
             auto progress = query_->poll(SqliteConnection::Query::Wait::Yield, error);
@@ -359,20 +396,22 @@ public:
         }
         std::optional<std::int64_t> execute(std::string_view sql,
             std::span<const SqliteValue> parameters, SqliteError& error) {
+            if (!ensure_connection(error)) return {};
             Activity activity{*this}; return connection().execute(sql, parameters, error);
         }
         bool control(SqliteTransactionControl operation, SqliteError& error) {
+            if (!ensure_connection(error)) return false;
             Activity activity{*this}; return connection().control(operation,error);
         }
         // Activity samples this on the worker after every native operation.
         bool observed_transaction_active() const noexcept { return active_; }
         bool transaction_active() {
-            active_ = connection().transaction_active(); return active_;
+            active_ = state_->slots[index_].connection && connection().transaction_active(); return active_;
         }
         // Return an owned snapshot that remains valid after the lease is released.
         // Configuration is immutable and this observation performs no SQLite I/O.
         SqliteEffectiveStorage effective_storage() const {
-            return connection().effective_storage();
+            return state_->slots[index_].connection ? connection().effective_storage() : state_->initial_storage;
         }
         RetirementReceipt retirement_receipt() const noexcept {
             return RetirementReceipt(state_, index_, generation_);
@@ -384,7 +423,10 @@ public:
             if (slot.pending_query) std::terminate();
             slot.pending_query = std::move(query_);
             slot.rollback = active_; slot.leased = false;
-            if (!slot.rollback && !slot.pending_query && !state_->closing) slot.retired_generation = generation_;
+            if (!slot.rollback && !slot.pending_query && (!state_->closing || !slot.connection)) {
+                slot.retired_generation = generation_;
+                if (state_->closing) state_->retired.notify_all();
+            }
             if ((slot.rollback || slot.pending_query || state_->closing) && !state_->retirement.request()) std::terminate();
         }
     };
@@ -411,14 +453,20 @@ public:
                 if (state->closing && !state->retirement.request()) std::terminate();
             }
         } opening{state};
-        for (std::size_t i = 0; i < count; ++i) {
+        const auto initial_count = std::min(count, std::size_t{2});
+        for (std::size_t i = 0; i < initial_count; ++i) {
             auto connection = SqliteConnection::open(filename, storage, error);
             if (!connection) return {};
             std::lock_guard lock(state->mutex); state->slots[i].connection = std::move(connection);
         }
         const auto effective = state->slots.front().connection->effective_storage();
+        state->storage = storage;
+        state->initial_storage = effective;
+        for (std::size_t i = initial_count; i < count; ++i) state->slots[i].unopened = true;
         state->rollback_conflicts = effective.journal_mode == "delete" || effective.journal_mode == "persist";
         auto result = std::unique_ptr<SqlitePool>(new SqlitePool(state));
+        if (!effective.ephemeral)
+            result->observer_ = SqliteRevisionObserver::open(effective.filename);
         opening.published = true; return result;
     }
     std::unique_ptr<Lease> try_acquire(SqliteError& error, Admission admission = Admission::Ordinary) {
@@ -511,14 +559,14 @@ private:
     std::size_t available_locked() const noexcept {
         std::size_t count = 0;
         for (const auto& slot : state_->slots)
-            count += !slot.leased && !slot.rollback && !slot.cleaning && !slot.pending_query && slot.connection &&
+            count += !slot.leased && !slot.rollback && !slot.cleaning && !slot.pending_query && (slot.connection || slot.unopened) &&
                 slot.lease_generation != std::numeric_limits<std::uint64_t>::max();
         return count;
     }
     std::unique_ptr<Lease> acquire_locked(SqliteError& error) {
         for (std::size_t i = 0; i < state_->slots.size(); ++i) {
             auto& slot = state_->slots[i];
-            if (!slot.leased && !slot.rollback && !slot.cleaning && !slot.pending_query && slot.connection &&
+            if (!slot.leased && !slot.rollback && !slot.cleaning && !slot.pending_query && (slot.connection || slot.unopened) &&
                 slot.lease_generation != std::numeric_limits<std::uint64_t>::max()) {
                 auto lease = std::unique_ptr<Lease>(new Lease(state_, i, slot.lease_generation + 1));
                 ++slot.lease_generation; slot.leased = true; return lease;
@@ -558,10 +606,14 @@ public:
             result.retiring_readers += slot.read_state == ReadState::RetiringHazard;
             if (slot.leased) ++result.leased;
             else if (slot.rollback || slot.cleaning || slot.pending_query) ++result.cleanup_pending;
-            else if (slot.connection && !state_->closing &&
+            else if ((slot.connection || slot.unopened) && !state_->closing &&
                 slot.lease_generation != std::numeric_limits<std::uint64_t>::max()) ++result.available;
         }
         return result;
+    }
+    // The database capability's execution owner is the only reader.
+    std::optional<std::int64_t> observe_revision() noexcept {
+        return observer_ ? observer_->read() : std::nullopt;
     }
     // Snapshot only on demand; ordinary admission/status needs no extra allocation.
     std::vector<SqliteEffectiveStorage> effective_storage() const {
@@ -598,6 +650,7 @@ public:
     }
     ~SqlitePool() { abandon_close_observer(); begin_close(OutcomeOwner::Registry); }
 private:
+    std::unique_ptr<SqliteRevisionObserver> observer_;
     explicit SqlitePool(std::shared_ptr<State> state) : state_(std::move(state)) {}
     std::shared_ptr<State> state_;
 };

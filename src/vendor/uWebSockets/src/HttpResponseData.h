@@ -63,6 +63,9 @@ struct HttpResponseData : AsyncSocketData<SSL>, HttpParser {
         return ret;
     }
 private:
+    char remoteAddress[16];
+    int remoteAddressLength = -1;
+
     /* Bits of status */
     enum {
         HTTP_STATUS_CALLED = 1, // used

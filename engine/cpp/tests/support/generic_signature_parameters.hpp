@@ -933,8 +933,7 @@ inline void generic_signature_parameters_survive_semantic_transport() {
         std::shared_ptr<const CheckedTypedBody> closure_body, increment_body;
         for (const auto& instance : instances->functions) {
             const auto body = instances->typed_body_for(&instance->definition->declaration->as.func, error);
-            VJ_TEST_REQUIRE(body && body->metadata_owner && !body->function_entry.root &&
-                body->expression_index.empty() && body->statement_structure_index.empty() && body->lambda_structure_index.empty());
+            VJ_TEST_REQUIRE(body && body->metadata_owner && !body->function_entry.root);
             if (!shared_metadata) shared_metadata = body->metadata_owner;
             VJ_TEST_REQUIRE(shared_metadata == body->metadata_owner);
             for (const auto& expression : body->expression_structures)

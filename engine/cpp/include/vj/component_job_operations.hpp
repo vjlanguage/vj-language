@@ -46,10 +46,16 @@ class ComponentJobOperations final {
         admitted_string_plans_[&operation]=owner;
         return true;
     }
-    std::optional<std::size_t> allocation_entries(const ComponentOperationPlan& operation,ComponentValueAccess& frame,std::string& error){
+    std::optional<std::size_t> allocation_entries(const ComponentOperationPlan& operation,ComponentValueAccess& frame,std::string& error,
+        const CheckedComponentProgram::FunctionPlan* owner=nullptr){
         if(!matches(*program_,*references_) || !roots_->belongs_to(*references_) || !allocating_kernel(operation) || frame.layout().get()!=operation.frame() || frame.references().get()!=references_.get()){
             error="allocation inspection requires its exact idle kernel owner";return {};
         }
+        if(operation.kind()==ComponentOperationPlan::Kind::ArrayAppend && owner &&
+            operation.instruction()<owner->operations.size() &&
+            &owner->operations[operation.instruction()]==&operation &&
+            owner->certified_local_array_append(operation.instruction()))
+            return 0;
         if(operation.kind()==ComponentOperationPlan::Kind::Literal)
             return aggregate_.literal_allocation_entries(operation,error);
         if(operation.kind()!=ComponentOperationPlan::Kind::String)return 1;
@@ -205,12 +211,19 @@ class ComponentJobOperations final {
             error="bounded allocation admission differs from its checked operation";
             return ComponentNativeHelperStatus::Rejected;
         }
-        const auto demand=allocation_entries(operation,frame,error);
+        const auto demand=allocation_entries(operation,frame,error,owner.get());
         if(!demand)return ComponentNativeHelperStatus::Rejected;
         const auto available=heap_->available_entries(error);
         if(!available)return ComponentNativeHelperStatus::Rejected;
         if(*demand>*available){error.clear();return ComponentNativeHelperStatus::Handoff;}
-        return execute(operation,frame,error,true,std::move(owner)) ? ComponentNativeHelperStatus::Success : ComponentNativeHelperStatus::Rejected;
+        if(operation.kind()==ComponentOperationPlan::Kind::String)
+            return execute(operation,frame,error,true,std::move(owner))
+                ? ComponentNativeHelperStatus::Success : ComponentNativeHelperStatus::Rejected;
+        Busy guard(busy_);
+        // The aggregate executor authenticates the operation against the
+        // frame and pinned plan before it reads or publishes a value.
+        return aggregate_.execute_kernel(operation,frame,true,nullptr,error,true,false,std::move(owner))
+            ? ComponentNativeHelperStatus::Success : ComponentNativeHelperStatus::Rejected;
     }
 public:
     const ComponentOperationPlan* canonical_operation(std::uint32_t function,

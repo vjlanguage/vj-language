@@ -200,12 +200,16 @@ inline void checked_source_bodies_capture_without_syntax_payloads() {
     {
         std::string error;
         auto owner = vj::semantic::CheckedSourceOwner::check(
+            "enum Choice { Empty, Number(int) } "
             "func echo<T>(value: T) -> T { return value; } "
             "async func task(value: int) -> int { return value; } "
             "let seed: int = echo<int>(19); "
             "func main() -> int { mut count: int = 0; while count < 2 { count = count + 1; } "
             "for index in 0..1 { count = count + index; } for item in [0] { count = count + item; } "
-            "let read: func() -> int = () => seed + count; return echo<int>(read()); }",
+            "let read: func() -> int = () => seed + count; "
+            "let choice = Choice::Number(read()); "
+            "let selected = match choice { Choice::Number(n) => n, _ => 0 }; "
+            "return echo<int>(selected); }",
             std::filesystem::absolute("tests/bodyImageCapture.vj").string(), error);
         if (!owner) std::cerr << error << '\n'; VJ_TEST_REQUIRE(owner);
         auto* analyzer = const_cast<SemanticAnalyzer*>(owner->graph().nodes()[0].analyzer);
@@ -266,11 +270,8 @@ inline void checked_source_bodies_capture_without_syntax_payloads() {
             }
             for (auto& f : indexed.expression_structures) {
                 f.expression = nullptr; f.operands.clear(); f.checked_arguments.clear();
-                f.match_patterns.clear(); f.match_values.clear(); f.match_bodies.clear();
+                for (auto& arm : f.match_arms) { arm.pattern = nullptr; arm.value = nullptr; arm.body = nullptr; }
             }
-            indexed.expression_order.clear(); indexed.expression_order_index.clear();
-            indexed.expression_index.clear();
-            indexed.statement_structure_index.clear(); indexed.pattern_index.clear(); indexed.lambda_structure_index.clear();
             auto second = capture(indexed, publisher, environment, error);
             VJ_TEST_REQUIRE(second && second == first);
             VJ_TEST_REQUIRE(encode(*second, source_schema, error) == bytes);

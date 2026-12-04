@@ -18,6 +18,7 @@ public:
     public:
         Id()=default;
         bool operator==(const Id&) const = default;
+        std::size_t slot() const noexcept{return slot_;}
     };
     struct Step {
         std::optional<ComponentJobFrames::Boundary> boundary;
@@ -48,9 +49,11 @@ private:
     // Request jobs and their native admission facts have one checked-program
     // owner. A future generation must never inherit another owner's pool.
     struct GenerationJobs final {
-        static constexpr std::size_t reusable_job_limit=32;
+        static constexpr std::size_t reusable_job_limit=64;
         static constexpr std::size_t reusable_job_words_limit=16*1024;
         static constexpr std::size_t reusable_job_records_limit=256;
+        static constexpr std::size_t reusable_pool_words_limit=512*1024;
+        static constexpr std::size_t reusable_pool_records_limit=8*1024;
         std::shared_ptr<const CheckedComponentProgram> program;
         // Candidate jobs retain their generation-specific execution owners.
         // The original generation leaves these empty and continues to use
@@ -62,6 +65,7 @@ private:
         std::shared_ptr<std::vector<std::uint8_t>> native_eligibility_cache;
         std::shared_ptr<ComponentJobFrames::NativeHandoffSites> native_operation_handoff_sites;
         std::vector<std::unique_ptr<ComponentJobFrames>> reusable_jobs;
+        std::size_t reusable_words=0,reusable_records=0;
         GenerationJobs(std::shared_ptr<const CheckedComponentProgram> owner,std::size_t limit)
             :program(std::move(owner)),
              native_eligibility_cache(std::make_shared<std::vector<std::uint8_t>>(program->functions().size(),0)),
@@ -198,12 +202,21 @@ private:
             if(slot.job && slot.job_generation && slot.job->reusable() &&
                 slot.job->program_owner_.get()==slot.job_generation->program.get() &&
                 slot.job->native_direct_eligibility_cache_.get()==slot.job_generation->native_eligibility_cache.get() &&
-                slot.job->native_operation_handoff_sites_.get()==slot.job_generation->native_operation_handoff_sites.get() &&
-                slot.job->retained_words()<=GenerationJobs::reusable_job_words_limit &&
-                slot.job->retained_record_capacity()<=GenerationJobs::reusable_job_records_limit &&
-                slot.job_generation->reusable_jobs.size()<slot.job_generation->reusable_jobs.capacity())
-                slot.job_generation->reusable_jobs.push_back(std::move(slot.job));
-            else slot.job.reset();
+                slot.job->native_operation_handoff_sites_.get()==slot.job_generation->native_operation_handoff_sites.get()){
+                auto& generation=*slot.job_generation;
+                const auto words=slot.job->retained_words();
+                const auto records=slot.job->retained_record_capacity();
+                if(words<=GenerationJobs::reusable_job_words_limit &&
+                    records<=GenerationJobs::reusable_job_records_limit &&
+                    words<=GenerationJobs::reusable_pool_words_limit-generation.reusable_words &&
+                    records<=GenerationJobs::reusable_pool_records_limit-generation.reusable_records &&
+                    generation.reusable_jobs.size()<generation.reusable_jobs.capacity()){
+                    generation.reusable_words+=words;
+                    generation.reusable_records+=records;
+                    generation.reusable_jobs.push_back(std::move(slot.job));
+                }
+            }
+            slot.job.reset();
             slot.job_generation.reset();
             slot.root.reset();slot.scope.reset();slot.request_identity.reset();
             if(request && cost_profile){
@@ -422,6 +435,8 @@ private:
         if(!generation.reusable_jobs.empty()){
             auto job=std::move(generation.reusable_jobs.back());
             generation.reusable_jobs.pop_back();
+            generation.reusable_words-=job->retained_words();
+            generation.reusable_records-=job->retained_record_capacity();
             return job;
         }
         return std::make_unique<ComponentJobFrames>(generation.program->shapes(),state_->references,
@@ -680,7 +695,9 @@ public:
         }
         const ComponentCostProfile::RequestTierLedger::Identity identity{
             request,id.owner_,id.slot_,id.generation_};
-        if (!ledger.register_transfer_request(identity)) return;
+        const auto& generation = state_->slots[id.slot_].job_generation;
+        if (!generation) { ledger.mark_incomplete(); return; }
+        if (!ledger.register_transfer_request(identity, bool(generation->candidate_map))) return;
         state_->slots[id.slot_].request_identity=identity;
     }
     void capture_http_abort_diagnostic(Id id, std::uint64_t request) noexcept {
@@ -911,9 +928,10 @@ public:
         }
         return admitted;
     }
-    std::shared_ptr<ComponentReadyQueue::Token> watch_external_task(VjValue task,std::string& error){
+    std::shared_ptr<ComponentReadyQueue::Token> watch_external_task(VjValue task,std::string& error,
+        ComponentReadyQueue::Route route={}){
         error.clear();if(!state_->enter(error))return {};
-        auto token=state_->external_notifications.token(error);
+        auto token=state_->external_notifications.token(error,route);
         if(!token || !state_->tasks->watch(task,token,error))return {};
         return token;
     }
@@ -930,7 +948,9 @@ private:
         // Diagnostic-only current-thread CPU envelope for one scheduler
         // advance. This does not alter admission, ownership, cancellation, or
         // fallback.
-        ComponentCostProfile::Scope scheduler_scope(state_->cost_profile,ComponentCostProfile::Phase::Scheduler);
+        std::optional<ComponentCostProfile::Scope> scheduler_scope;
+        if (auto* profile = state_->cost_profile)
+            scheduler_scope.emplace(profile, ComponentCostProfile::Phase::Scheduler);
         auto& slot=state_->slots[id.slot_];
         struct RequestTurn final {
             State& state;
@@ -968,10 +988,17 @@ private:
         struct RequestAdvanceTiming final {
             ComponentCostProfile* profile;
             std::uint64_t started;
+            bool owns_span;
             RequestAdvanceTiming(ComponentCostProfile* value, bool owns_span) noexcept
-                :profile(value),started(profile && owns_span ? profile->diagnostic_clock() : 0){}
+                :profile(value),started(profile && owns_span ? profile->diagnostic_clock() : 0),
+                 owns_span(owns_span){}
             ~RequestAdvanceTiming(){
-                if(!profile || !started)return;
+                if(!profile || !owns_span)return;
+                if(!started){
+                    if(profile->sampling_phase_times())
+                        profile->request_tier_ledger().record_scheduler_advance_cpu(0);
+                    return;
+                }
                 const auto finished=profile->diagnostic_clock();
                 profile->request_tier_ledger().record_scheduler_advance_cpu(
                     finished>=started?finished-started:0);
@@ -1104,10 +1131,14 @@ private:
                 const auto current=active(slot);
                 const auto frame_function=slot.job->frames_[current.slot_].execution
                     ? slot.job->frames_[current.slot_].execution->function : UINT32_MAX;
-                ComponentCostProfile::Scope frame_scope(state_->cost_profile,ComponentCostProfile::Phase::Boundary,frame_function);
+                std::optional<ComponentCostProfile::Scope> frame_scope;
+                if (auto* profile = state_->cost_profile)
+                    frame_scope.emplace(profile, ComponentCostProfile::Phase::Boundary,frame_function);
                 std::optional<ComponentJobFrames::Boundary> boundary;
                 {
-                    ComponentCostProfile::Scope frame_execution_scope(state_->cost_profile,ComponentCostProfile::Phase::FrameExecution,frame_function);
+                    std::optional<ComponentCostProfile::Scope> frame_execution_scope;
+                    if (auto* profile = state_->cost_profile)
+                        frame_execution_scope.emplace(profile, ComponentCostProfile::Phase::FrameExecution,frame_function);
                     boundary=slot.job->advance(current,remaining,error,yield_requested);
                 }
                 if(!boundary){
@@ -1116,7 +1147,9 @@ private:
                 }
                 if(boundary->steps>remaining)std::terminate();
                 remaining-=boundary->steps;consumed+=boundary->steps;
-                ComponentCostProfile::Scope boundary_admission_scope(state_->cost_profile,ComponentCostProfile::Phase::BoundaryAdmission,frame_function);
+                std::optional<ComponentCostProfile::Scope> boundary_admission_scope;
+                if (auto* profile = state_->cost_profile)
+                    boundary_admission_scope.emplace(profile, ComponentCostProfile::Phase::BoundaryAdmission,frame_function);
                 if(boundary->action==ComponentJobFrames::Action::Continue)continue;
                 if(boundary->action==ComponentJobFrames::Action::IndirectCall){
                     bool admitted=false;
@@ -1156,7 +1189,7 @@ private:
                                 }
                                 if(fusion_candidate){
                                     auto fused=slot.job->enter_admitted_fused_async_call(current,
-                                        selected->site,selected->target,state_->roots,error,&*selected);
+                                        selected->site,selected->target,state_->roots,error,&*selected,true);
                                     if(fused){admitted=true;if(state_->cost_profile){state_->cost_profile->record_async_fused_entry();state_->cost_profile->record_async_fused_target(selected->function);}}
                                 }else{
                                     auto child=reserve_slot(error);
@@ -1460,7 +1493,7 @@ private:
                                     auto child=slot.job->enter_admitted_fused_async_call(current,
                                         cursor.program->direct_sites()[function.site_indices[cursor.instruction]].site,
                                         target_plan->target,
-                                        state_->roots,error);
+                                        state_->roots,error,nullptr,true);
                                     if(child){admitted=true;if(state_->cost_profile){state_->cost_profile->record_async_fused_entry();state_->cost_profile->record_async_fused_target(target_function);}}
                                 }
                             }else{
@@ -1616,23 +1649,6 @@ public:
     // active frame has already authenticated and pinned its immutable body
     // and function plan, so reuse those exact owners instead of repeating
     // package-table lookups for every effect.
-    std::shared_ptr<const CheckedFunctionTables> body_for_turn(
-        Id id, std::string& error) const {
-        error.clear();
-        if(id.owner_!=state_->identity.id() || id.slot_>=state_->slots.size()) {
-            error="effect body request has an invalid scheduler owner"; return {};
-        }
-        const auto& slot=state_->slots[id.slot_];
-        if(slot.generation!=id.generation_ || slot.phase!=Phase::Running || !slot.job ||
-            slot.job->frames_.empty() || !slot.job->frames_.back().execution) {
-            error="effect body request has no active execution"; return {};
-        }
-        const auto& execution=*slot.job->frames_.back().execution;
-        if(!execution.body_owner) {
-            error="effect body request has no pinned executable body"; return {};
-        }
-        return execution.body_owner;
-    }
     std::shared_ptr<const CheckedComponentProgram::FunctionPlan> plan_for_turn(
         Id id, std::string& error) const {
         error.clear();

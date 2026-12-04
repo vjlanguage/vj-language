@@ -149,16 +149,16 @@ struct CheckedExpressionStructure final {
     // lowering does not consult ASTCallExpr::checked_arguments.
     std::vector<const ASTExpr*> checked_arguments;
     std::vector<std::uint32_t> checked_argument_expression_indices;
-    // Match arm topology is sealed separately from the source union.  The
-    // lowering phase must not rediscover arm order, block/value form, or
-    // pattern ownership from ASTMatchExpr after admission.
-    std::vector<const ASTPattern*> match_patterns;
-    std::vector<const ASTExpr*> match_values;
-    std::vector<const ASTStmt*> match_bodies;
-    std::vector<bool> match_is_block;
-    std::vector<std::uint32_t> match_pattern_indices;
-    std::vector<std::uint32_t> match_value_expression_indices;
-    std::vector<std::uint32_t> match_body_statement_indices;
+    struct MatchArm final {
+        const ASTPattern* pattern = nullptr;
+        const ASTExpr* value = nullptr;
+        const ASTStmt* body = nullptr;
+        bool is_block = false;
+        std::uint32_t pattern_index = UINT32_MAX;
+        std::uint32_t value_index = UINT32_MAX;
+        std::uint32_t body_index = UINT32_MAX;
+    };
+    std::vector<MatchArm> match_arms;
     std::vector<std::string> field_names;
     std::vector<bool> field_is_spread;
     // Array operands retain their checked spread marker so body lowering does
@@ -183,6 +183,19 @@ struct CheckedExpressionStructure final {
     }
 };
 
+// Capture pattern topology during semantic checking, before lowering seals it.
+struct CheckedPatternFact final {
+    ASTPatternKind pattern_kind = ASTPatternKind::PATTERN_WILDCARD;
+    const Symbol* pattern_variant = nullptr;
+    bool pattern_variant_is_type_pattern = false;
+    const ASTPattern* pattern_variant_inner = nullptr;
+    ASTPatternKind pattern_variant_inner_kind = ASTPatternKind::PATTERN_WILDCARD;
+    bool pattern_variant_inner_has_rest = false;
+    std::vector<const ASTPattern*> pattern_variant_elements;
+    std::vector<const ASTPattern*> pattern_variant_field_patterns;
+    std::vector<std::string> pattern_variant_field_names;
+};
+
 // Borrowed semantic facts published while a body is checked. The AST remains
 // the source of truth; this index records nodes already authenticated so
 // lowering does not need to walk the body again.
@@ -202,18 +215,7 @@ struct CheckedBodyFact final {
     const Symbol* binding = nullptr;
     const Symbol* call_target = nullptr;
     const Type* call_signature = nullptr;
-    // Pattern topology is authenticated while the semantic owner still has
-    // access to the source tree. The sealed body must copy these fields from
-    // this fact instead of reopening ASTPattern's mutable union.
-    ASTPatternKind pattern_kind = ASTPatternKind::PATTERN_WILDCARD;
-    const Symbol* pattern_variant = nullptr;
-    bool pattern_variant_is_type_pattern = false;
-    const ASTPattern* pattern_variant_inner = nullptr;
-    ASTPatternKind pattern_variant_inner_kind = ASTPatternKind::PATTERN_WILDCARD;
-    bool pattern_variant_inner_has_rest = false;
-    std::vector<const ASTPattern*> pattern_variant_elements;
-    std::vector<const ASTPattern*> pattern_variant_field_patterns;
-    std::vector<std::string> pattern_variant_field_names;
+    std::shared_ptr<const CheckedPatternFact> pattern_topology;
 };
 
 struct CheckedBodyFactKey final {
@@ -242,8 +244,23 @@ struct CheckedBodyFactKeyHash final {
 // One semantic body owns this storage. Execution snapshots retain the same
 // completed records while keeping their own instance-local callable metadata.
 struct CheckedBodyFactStorage final {
+    using PublicationIndex = std::unordered_map<CheckedBodyFactKey, std::size_t, CheckedBodyFactKeyHash>;
     std::vector<CheckedBodyFact> records;
-    std::unordered_map<CheckedBodyFactKey, std::size_t, CheckedBodyFactKeyHash> index;
+    PublicationIndex index;
+
+    PublicationIndex& publication_index() {
+        if (index.empty() && !records.empty()) {
+            PublicationIndex rebuilt;
+            rebuilt.reserve(records.size());
+            for (std::size_t i = 0; i < records.size(); ++i) {
+                const auto& fact = records[i];
+                rebuilt.emplace(CheckedBodyFactKey{
+                    fact.kind, fact.owner, fact.expression, fact.declaration, fact.pattern}, i);
+            }
+            index.swap(rebuilt);
+        }
+        return index;
+    }
 };
 
 // Lowering-ready metadata accumulated while one function body is checked.
@@ -258,6 +275,9 @@ struct CheckedBodySummary final {
     CheckedBodyFactStorage& mutable_facts() {
         if (!fact_storage) fact_storage = std::make_shared<CheckedBodyFactStorage>();
         return *fact_storage;
+    }
+    void release_fact_publication_index() {
+        if (fact_storage) CheckedBodyFactStorage::PublicationIndex{}.swap(fact_storage->index);
     }
     [[nodiscard]] std::span<const CheckedBodyFact> facts() const noexcept {
         return fact_storage ? std::span<const CheckedBodyFact>(fact_storage->records)
@@ -294,7 +314,6 @@ struct CheckedBodySummary final {
     // part of the immutable body product; consumers must not rediscover it by
     // walking the source AST after validation.
     std::vector<const ASTExpr*> expression_order;
-    std::unordered_set<const ASTExpr*> expression_order_keys;
     std::vector<CheckedExpressionStructure> expression_structures;
     // Positions remain stable when the structure vector reallocates.
     std::unordered_map<const ASTExpr*, std::size_t> expression_structure_index;
@@ -304,7 +323,6 @@ struct CheckedBodySummary final {
         const auto [position, inserted] = expression_structure_index.emplace(
             expression, expression_structures.size());
         if (!inserted) return position->second;
-        expression_order_keys.emplace(expression);
         expression_order.push_back(expression);
         CheckedExpressionStructure pending{};
         pending.expression = expression;

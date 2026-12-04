@@ -309,7 +309,8 @@ public:
         std::string_view entry_path={},
         VjCppStartupTraceEventFn trace=nullptr, void* trace_context=nullptr,
         bool aot=false, std::shared_ptr<const ComponentNativeImage> native_image={},
-        std::shared_ptr<SharedHttpRateLimits> shared_rate_limits={}) {
+        std::shared_ptr<SharedHttpRateLimits> shared_rate_limits={},
+        std::shared_ptr<SqliteWorkerQueue::ExecutionPool> sqlite_executor={}) {
         error.clear();
         if(!program || !program->source()->product_entry_admitted() || !entries || !words || !output ||
             !sqlite_storage_policy(storage.profile) || storage.busy_timeout_milliseconds<0){
@@ -426,7 +427,7 @@ public:
         {
             StartupPhase phase(trace,trace_context,"cpp.component-runtime.host");
             runtime->host_=ComponentHostExecutor::bind(runtime->program_,heap,runtime->references_,runtime->roots_,error,
-                runtime->tasks_,std::move(capabilities),storage,output,entry_path,std::move(shared_rate_limits));
+                runtime->tasks_,std::move(capabilities),storage,output,entry_path,std::move(shared_rate_limits),std::move(sqlite_executor));
         }
         if(!runtime->host_)return {};
         try {
@@ -493,21 +494,28 @@ public:
         }
         bool counted=false;
         try{
+            if(CandidateWork::admission.test_and_set(std::memory_order_acq_rel)){
+                error="candidate compiler capacity is busy";return false;
+            }
+            struct AdmissionGuard {
+                bool owns_slot=true;
+                ~AdmissionGuard(){
+                    if(owns_slot)CandidateWork::admission.clear(std::memory_order_release);
+                }
+            } admission_guard;
             auto candidate_memory = worker_promotion_memory_
                 ? ComponentCandidateMemory::create_child_owner(worker_promotion_memory_)
                 : program_->candidate_generation_memory_owner();
             candidate_memory_owner_=candidate_memory;
             auto work=component_candidate_make_shared<CandidateWork>(candidate_memory);
+            work->admitted=true;
+            admission_guard.owns_slot=false;
             work->candidate_memory=std::move(candidate_memory);
             work->candidate_program=program_;
             work->candidate_plan_epoch=program_->candidate_plan_invalidation_epoch();
             work->candidate_source_body_epoch=program_->candidate_source_body_epoch();
             work->timing_enabled=cost_profile_!=nullptr;
             work->reserve_error_buffer();
-            if(CandidateWork::admission.test_and_set(std::memory_order_acq_rel)){
-                error="candidate compiler capacity is busy";return false;
-            }
-            work->admitted=true;
             candidate_retry_.submitted(epoch);counted=true;
             auto* pool=program_->compiler_pool();
             if(!pool){
@@ -694,6 +702,10 @@ public:
                     work->derivation_phases.optimized_recheck_metadata_host_ms);
                 record(ComponentCostProfile::CandidateDuration::OptimizedRecheckFunctions,
                     work->derivation_phases.optimized_recheck_functions_ms);
+                record(ComponentCostProfile::CandidateDuration::OptimizedRecheckClonedRows,
+                    work->derivation_phases.optimized_recheck_cloned_rows_ms);
+                record(ComponentCostProfile::CandidateDuration::OptimizedRecheckRebuiltRows,
+                    work->derivation_phases.optimized_recheck_rebuilt_rows_ms);
                 record(ComponentCostProfile::CandidateDuration::OptimizedRecheckCaptureLayout,
                     work->derivation_phases.optimized_recheck_capture_layout_ms);
                 record(ComponentCostProfile::CandidateDuration::OptimizedRecheckBodies,
@@ -760,6 +772,16 @@ public:
             if(work->error=="optimized candidate cancelled"){
                 disposition=ComponentCostProfile::CandidateMemoryDisposition::Cancelled;
                 error=work->invalidation_reason();
+                if (cost_profile_) {
+                    const auto function = work->candidate_program->candidate_source_body_change_since(
+                        work->candidate_source_body_epoch);
+                    const auto names = work->candidate_program->source()->function_names();
+                    if (function && *function < names.size()) {
+                        const auto& name = names[*function];
+                        cost_profile_->record_candidate_source_body_change(*function,
+                            std::string_view{name.data(), name.size()});
+                    }
+                }
             }else error=work->error;
             return false;
         }

@@ -451,7 +451,7 @@ private:
         std::optional<DatabaseStatementRegistry::Reservation> statement;
         if (timeline_.enabled() && job.waiting &&
             (job.waiting->operation == Operation::Query || job.waiting->operation == Operation::Execute)) {
-            auto candidate = timeline_.prepare_statement(job.waiting->sql);
+            auto candidate = timeline_.prepare_statement(job.waiting->sql.view());
             if (!candidate) { error="Database SQL observation admission failed"; return false; }
             statement.emplace(std::move(*candidate));
         }

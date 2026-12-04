@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <thread>
 #include <charconv>
@@ -55,7 +56,8 @@ public:
         DerivationCanonicalLinkTypeTransferResolution, DerivationCanonicalLinkTypeTransferMaterialize,
         DerivationOptimizedRepublish, OptimizedPublishPass, OptimizedMetadataRebuild,
         OptimizedInitialAdmission, OptimizedRewritePass, OptimizedRecheck,
-        OptimizedRecheckMetadataHost, OptimizedRecheckFunctions, OptimizedRecheckCaptureLayout,
+        OptimizedRecheckMetadataHost, OptimizedRecheckFunctions,
+        OptimizedRecheckClonedRows, OptimizedRecheckRebuiltRows, OptimizedRecheckCaptureLayout,
         OptimizedRecheckBodies, OptimizedRecheckAnchors, OptimizedRecheckAggregateHost,
         OptimizedRecheckTypeTransfer,
         OptimizedBaselineRepublish, DerivationFreeze, DerivationBindingValidation,
@@ -76,6 +78,8 @@ private:
     struct DurationSummary { std::uint64_t samples=0; double total_ms=0,minimum_ms=0,maximum_ms=0; };
     std::array<DurationSummary,static_cast<unsigned>(CandidateDuration::Count)> candidate_durations_{};
     std::array<char,256> candidate_last_failure_{};
+    std::uint32_t candidate_last_source_body_change_ = UINT32_MAX;
+    std::array<char,256> candidate_last_source_body_name_{};
     std::uint64_t candidate_memory_attempts_=0;
     std::uint64_t candidate_memory_peak_reserved_bytes_=0;
     std::uint64_t candidate_memory_owner_peak_reserved_bytes_=0;
@@ -172,6 +176,7 @@ private:
     std::array<std::uint64_t,3> direct_dispatch_classes_{};
     std::uint64_t async_fused_entries_=0;
     std::uint64_t async_fused_completions_=0;
+    std::uint64_t async_direct_result_completions_=0;
     std::uint64_t async_scheduler_children_=0;
     std::uint64_t native_indirect_activations_=0;
     std::uint64_t native_indirect_frame_activations_=0;
@@ -472,7 +477,7 @@ public:
     // charged budget. These diagnostic views overlap; never add them to totals.
     void record_borrowed_native_entry(RootedNativeTier catalog,std::uint32_t function) noexcept {
         if(function<function_tiers_.size()) add(function_tiers_[function].borrowed_attempts[static_cast<unsigned>(catalog)],1);
-        request_tiers_.record_tier_event(static_cast<unsigned>(catalog),true,true,0);
+        request_tiers_.record_tier_event(static_cast<unsigned>(catalog),true,true,0,function);
     }
     void record_borrowed_native_instructions(RootedNativeTier catalog,std::uint64_t count,std::uint32_t function) noexcept {
         if(function<function_tiers_.size()) add(function_tiers_[function].borrowed_instructions[static_cast<unsigned>(catalog)],count);
@@ -546,6 +551,14 @@ public:
         const auto count=std::min(message.size(),candidate_last_failure_.size()-1);
         std::copy_n(message.data(),count,candidate_last_failure_.data());
         candidate_last_failure_[count]='\0';
+    }
+    void record_candidate_source_body_change(std::uint32_t function, std::string_view name) noexcept {
+        candidate_last_source_body_change_ = function;
+        auto count = std::min(name.size(), candidate_last_source_body_name_.size() - 1);
+        while (count < name.size() && count != 0 &&
+            (static_cast<unsigned char>(name[count]) & 0xc0) == 0x80) --count;
+        std::copy_n(name.data(), count, candidate_last_source_body_name_.data());
+        candidate_last_source_body_name_[count] = '\0';
     }
     static std::shared_ptr<ComponentAsyncJitTicket> record_tier_promotion_event_callback(
             void* context, ComponentTierPromotionEvent event, std::uint32_t function) noexcept {
@@ -708,6 +721,10 @@ public:
     }
     void record_async_fused_entry() noexcept { add(async_fused_entries_, 1); }
     void record_async_fused_completion() noexcept { add(async_fused_completions_, 1); }
+    void record_async_direct_result_completion() noexcept {
+        record_async_fused_completion();
+        add(async_direct_result_completions_, 1);
+    }
     void record_async_scheduler_child() noexcept { add(async_scheduler_children_, 1); }
     void record_native_indirect_activation() noexcept { add(native_indirect_activations_, 1); }
     void record_native_indirect_frame_activation() noexcept { add(native_indirect_frame_activations_, 1); }
@@ -762,8 +779,10 @@ public:
         if (reason < native_parameter_transfer_rejects_.size())
             add(native_parameter_transfer_rejects_[reason], 1);
     }
-    // Uses the profile's CLOCK_THREAD_CPUTIME_ID clock, not elapsed wall time.
-    std::uint64_t diagnostic_clock() { return enabled() ? read() : 0; }
+    // Detailed timings belong to the full profile. Sampled profiles time only
+    // their selected phase scopes and still record the detailed work counters.
+    std::uint64_t diagnostic_clock() { return enabled() && !sample_period_ ? read() : 0; }
+    bool sampling_phase_times() const noexcept { return enabled() && sample_period_ != 0; }
     void record_native_parameter_transfer_cpu(std::uint64_t value) noexcept {
         add(native_parameter_transfer_cpu_ns_, value);
         request_tiers_.record_transfer(value);
@@ -1064,6 +1083,10 @@ public:
         if(closed_)return;
         if(current_ || turn_ || live_scopes_ || (file_ && thread_!=std::this_thread::get_id()))std::terminate();closed_=true;
         if(!file_)return;
+        // Worker profiles can open separate streams on the same report.
+        // Serialize the entire JSON record, including the final flush.
+        static std::mutex report_mutex;
+        const std::lock_guard report_lock(report_mutex);
         constexpr std::array names{"dispatch","nativePrepare","native","scalar","call","return","recordRead","recordBuild","recordUpdate",
             "arrayRead","arrayBuild","arrayUpdate","arrayLength","tagged","aggregate","literal",
             "jsonParse","jsonStringify","stringHost","otherHost","capture","global","await","collection","httpInput","httpOutput","boundary","database","filesystem","crypto","scheduler","frameExecution","boundaryAdmission","frameStorageExecution","nativeFrameExecution","checkedLoopExecution","nativeKernel","nativeHost","nativeCall"};
@@ -1079,7 +1102,8 @@ public:
                 if(std::fprintf(file_,"null,\"sampledCalls\":%llu,\"sampledInclusiveCpuNs\":%llu}",static_cast<unsigned long long>(item.sampled_calls),static_cast<unsigned long long>(item.sampled_inclusive_cpu_ns))<0)std::terminate();
             }else if(timed(static_cast<Phase>(i))){if(std::fprintf(file_,"%llu}",static_cast<unsigned long long>(item.cpu_ns))<0)std::terminate();}
             else if(std::fprintf(file_,"null}")<0)std::terminate();}
-        if(std::fprintf(file_,"},\"nativeCallByFunction\":{")<0)std::terminate();
+        if(std::fprintf(file_,"},\"detailedTimingEnabled\":%s,\"nativeCallByFunction\":{",
+            sample_period_ || counter_only_ ? "false" : "true")<0)std::terminate();
         bool first_native_call_function=true;
         for(unsigned i=0;i<native_call_by_function_.size() && i<names_.size();++i){
             const auto& item=native_call_by_function_[i];
@@ -1496,9 +1520,10 @@ public:
             if(*at=='\\' || *at=='\"')std::fputc('\\',file_);
             std::fputc(*at,file_);
         }
-        if(std::fprintf(file_,"\",\"asyncFusedEntries\":%llu,\"asyncFusedCompletions\":%llu,\"asyncSchedulerChildren\":%llu,\"asyncFusedTargets\":{",
+        if(std::fprintf(file_,"\",\"asyncFusedEntries\":%llu,\"asyncFusedCompletions\":%llu,\"asyncDirectResultCompletions\":%llu,\"asyncSchedulerChildren\":%llu,\"asyncFusedTargets\":{",
             static_cast<unsigned long long>(async_fused_entries_),
             static_cast<unsigned long long>(async_fused_completions_),
+            static_cast<unsigned long long>(async_direct_result_completions_),
             static_cast<unsigned long long>(async_scheduler_children_))<0)std::terminate();
         bool first_async_fused_target=true;
         for(unsigned function=0;function<async_fused_targets_.size();++function)if(async_fused_targets_[function]){
@@ -1739,7 +1764,13 @@ public:
                     static_cast<unsigned long long>(entry.promotion_events[event]))<0)std::terminate();
             }
             if(std::fputc('}',file_)==EOF)std::terminate();
-            if(std::fputc('}',file_)==EOF)std::terminate();
+            if(std::fputs(",\"borrowedEntryFunctions\":[",file_)==EOF)std::terminate();
+            for (std::size_t i = 0; i < entry.borrowed_entry_function_count; ++i) {
+                if (std::fprintf(file_,"%s%u",i?",":"",entry.borrowed_entry_functions[i])<0)
+                    std::terminate();
+            }
+            if (std::fprintf(file_,"],\"optimizedCandidate\":%s}",
+                    entry.optimized_candidate?"true":"false")<0)std::terminate();
             first_tier_event=false;
         }
         const auto write_summary=[&](const char* label,const auto& value) {
@@ -1914,7 +1945,19 @@ public:
             if(*at=='\\' || *at=='\"')std::fputc('\\',file_);
             if(static_cast<unsigned char>(*at)>=0x20)std::fputc(*at,file_);
         }
-        if(std::fprintf(file_,"\",\"phaseDurations\":{")<0)std::terminate();
+        if (std::fputc('"', file_) == EOF) std::terminate();
+        // This retains the latest unambiguous source-body attribution.
+        // lastFailure can describe a later failure without such an attribution.
+        if (candidate_last_source_body_change_ != UINT32_MAX) {
+            if (std::fprintf(file_, ",\"lastSourceBodyChange\":{\"function\":%u,\"name\":\"",
+                    static_cast<unsigned>(candidate_last_source_body_change_)) < 0) std::terminate();
+            for (const char* at = candidate_last_source_body_name_.data(); *at; ++at) {
+                if (*at == '\\' || *at == '"') std::fputc('\\', file_);
+                if (static_cast<unsigned char>(*at) >= 0x20) std::fputc(*at, file_);
+            }
+            if (std::fputs("\"}", file_) == EOF) std::terminate();
+        }
+        if(std::fprintf(file_,",\"phaseDurations\":{")<0)std::terminate();
         static constexpr const char* candidate_duration_names[]={
             "ownerSubmission","queueWait","derivation","closureMap","hostBindings",
             "moduleProof","workerTotal","ownerObservation","publication","endToEnd",
@@ -1931,7 +1974,8 @@ public:
             "derivationCanonicalLinkTypeTransferResolution","derivationCanonicalLinkTypeTransferMaterialize",
             "derivationOptimizedRepublish","optimizedPublishPass","optimizedMetadataRebuild",
             "optimizedInitialAdmission","optimizedRewritePass","optimizedRecheck",
-            "optimizedRecheckMetadataHost","optimizedRecheckFunctions","optimizedRecheckCaptureLayout",
+            "optimizedRecheckMetadataHost","optimizedRecheckFunctions",
+            "optimizedRecheckClonedRows","optimizedRecheckRebuiltRows","optimizedRecheckCaptureLayout",
             "optimizedRecheckBodies","optimizedRecheckAnchors","optimizedRecheckAggregateHost",
             "optimizedRecheckTypeTransfer",
             "optimizedBaselineRepublish","derivationFreeze","derivationBindingValidation",

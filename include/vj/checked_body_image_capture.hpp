@@ -111,10 +111,13 @@ inline std::optional<Image> capture(const CheckedTypedBody& body, const Referenc
         e.lambda_asynchronous = s.lambda_asynchronous;
         for (auto id : s.operand_expression_indices) e.operands.push_back({id});
         for (auto id : s.checked_argument_expression_indices) e.checked_arguments.push_back({id});
-        for (auto id : s.match_pattern_indices) e.match_patterns.push_back({id});
-        for (auto id : s.match_value_expression_indices) e.match_values.push_back({id});
-        for (auto id : s.match_body_statement_indices) e.match_bodies.push_back({id});
-        e.match_is_block = s.match_is_block; e.field_names = s.field_names; e.field_is_spread = s.field_is_spread;
+        for (const auto& arm : s.match_arms) {
+            e.match_patterns.push_back({arm.pattern_index});
+            e.match_values.push_back({arm.value_index});
+            e.match_bodies.push_back({arm.body_index});
+            e.match_is_block.push_back(arm.is_block);
+        }
+        e.field_names = s.field_names; e.field_is_spread = s.field_is_spread;
         e.operand_is_spread = s.operand_is_spread; e.borrowable_access_chain = s.borrowable_access_chain;
         e.borrowable_access_chain_complete = s.borrowable_access_chain_complete;
         e.integer_value = s.integer_value; e.float_bits = std::bit_cast<std::uint64_t>(s.float_value);

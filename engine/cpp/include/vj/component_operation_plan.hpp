@@ -199,6 +199,15 @@ public:
         p.module_ = module;
         p.frame_ = &frame;
         const auto& ranges = frame.ranges().values;
+        const auto invalid_slot = [&](std::uint32_t value) {
+            return value != UINT32_MAX &&
+                (value >= ranges.size() || ranges[value].shape == UINT32_MAX);
+        };
+        if (invalid_slot(result) || std::any_of(operands.begin(), operands.end(),
+                [&](const auto& operand) { return invalid_slot(operand.value); })) {
+            error = "execution image operation slot differs from its frame";
+            return {};
+        }
         if (kind != Kind::Boundary && (result >= ranges.size() || ranges[result].shape != result_shape)) {
             error = "execution image operation destination differs from its frame";
             return {};

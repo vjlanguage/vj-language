@@ -114,6 +114,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "import { Database, Transaction, SqlValue } from \"std.dbTypes\";\n"
         "export func openDatabase(url: string) -> Task<Database> { return _vjDbOpen(url); }\n"
         "export func queryDatabase(database: Database, sql: string, parameters: [SqlValue]) -> Task<[[SqlValue]]> { return _vjDbQuery(database, sql, parameters); }\n"
+        "export func observeDatabaseRevision(database: Database) -> int? { return _vjDbObserveRevision(database); }\n"
         "export func queryDatabaseSync(database: Database, sql: string, parameters: [SqlValue]) -> [[SqlValue]] { return _vjDbQuerySync(database, sql, parameters); }\n"
         "export func queryDatabaseOrNull(database: Database, sql: string, parameters: [SqlValue]) -> Task<[[SqlValue]]?> { return _vjDbQueryOrNull(database, sql, parameters); }\n"
         "export func executeDatabaseBatchOrNull(database: Database, statements: [string], parameters: [[SqlValue]]) -> Task<int?> { return _vjDbExecuteBatchOrNull(database, statements, parameters); }\n"
@@ -243,6 +244,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"openDatabase", VJCompilerHostIdentity::DbOpen},
         {"queryDatabase", VJCompilerHostIdentity::DbQuery},
         {"queryDatabaseSync", VJCompilerHostIdentity::DbQuerySync},
+        {"observeDatabaseRevision", VJCompilerHostIdentity::DbObserveRevision},
         {"queryDatabaseOrNull", VJCompilerHostIdentity::DbQueryOrNull},
         {"executeDatabaseBatchOrNull", VJCompilerHostIdentity::DbExecuteBatchOrNull},
         {"executeDatabaseOrNull", VJCompilerHostIdentity::DbExecuteOrNull},

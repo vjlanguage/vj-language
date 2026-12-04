@@ -271,6 +271,7 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::DbExecuteTransaction, "_vjDbExecuteTransaction", vj_db_host_module, T::IntTask, {T::DbTransaction, T::String, T::DbSqlValues}, P::SourceIntrinsic},
         {I::DbCommit, "_vjDbCommit", vj_db_host_module, T::VoidTask, {T::DbTransaction}, P::SourceIntrinsic},
         {I::DbRollback, "_vjDbRollback", vj_db_host_module, T::VoidTask, {T::DbTransaction}, P::SourceIntrinsic},
+        {I::DbObserveRevision, "_vjDbObserveRevision", vj_db_host_module, T::NullableInt, {T::DbDatabase}, P::SourceIntrinsic},
         {I::DbQuerySync, "_vjDbQuerySync", vj_db_host_module, T::DbRows, {T::DbDatabase, T::String, T::DbSqlValues}, P::SourceIntrinsic},
         {I::Assert, "assert", vj_core_host_module, T::Void, {T::Bool, T::String}, P::CorePrelude},
         {I::CryptoLoadSigningKey, "_vjCryptoLoadSigningKey", vj_crypto_host_module, T::CryptoSigningKey, {T::String, T::String}, P::SourceIntrinsic},

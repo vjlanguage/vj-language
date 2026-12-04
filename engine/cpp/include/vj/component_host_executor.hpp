@@ -28,6 +28,7 @@
 #include "vj/component_inline_host.hpp"
 #include "vj/checked_optimized_generation.hpp"
 #include "vj/component_candidate_cancellation.hpp"
+#include "vj/runtime/diagnostic_config.hpp"
 #include <bit>
 #include <filesystem>
 #include <array>
@@ -66,7 +67,6 @@ class ComponentHostExecutor final : public ComponentInlineHost {
             const Binding* binding = nullptr;
         };
         std::shared_ptr<const CheckedComponentProgram> program;
-        std::vector<std::unique_ptr<std::vector<const Binding*>>> string_operations;
         std::vector<std::unique_ptr<std::vector<DirectBinding>>> direct_operations;
     };
     std::unique_ptr<ProgramBindings> program_bindings_;
@@ -83,6 +83,10 @@ class ComponentHostExecutor final : public ComponentInlineHost {
     std::unique_ptr<ComponentTimerService> timers_;
     HttpRateLimitStore rate_limits_;
     std::shared_ptr<SharedHttpRateLimits> shared_rate_limits_;
+    const bool profile_rate_limit_ = vj::runtime::runtime_diagnostic_config().http_profile_set;
+    std::uint64_t rate_limit_samples_ = 0;
+    std::chrono::nanoseconds rate_limit_wait_sum_{}, rate_limit_wait_max_{};
+    std::chrono::nanoseconds rate_limit_hold_sum_{}, rate_limit_hold_max_{};
     std::uint32_t rate_limit_result_word_=0;
     std::optional<std::string> process_current_directory_;
     std::optional<std::pair<std::string,std::string>> directories_;
@@ -116,11 +120,10 @@ class ComponentHostExecutor final : public ComponentInlineHost {
         if(bodies.size()!=result->program->functions().size()) {
             error="host binding body count differs from its checked program";return {};
         }
-        result->string_operations.resize(bodies.size());
         result->direct_operations.resize(bodies.size());
         for(std::size_t function=0;function<bodies.size();++function){
             const auto& body=bodies[function];
-            std::unique_ptr<std::vector<const Binding*>> strings;
+            std::unique_ptr<std::vector<ProgramBindings::DirectBinding>> direct;
             for(std::size_t instruction=0;instruction<body.instructions.size();++instruction){
                 const auto& op=body.instructions[instruction];
                 if(op.opcode!=VJ_CPP_OPCODE_CALL_HOST)continue;
@@ -128,24 +131,14 @@ class ComponentHostExecutor final : public ComponentInlineHost {
                 const auto* contract=vj_compiler_host_contract(identity);
                 const bool string_operation=ComponentStringContract::supports(identity) &&
                     ((contract && contract->module==op.host_module_index) || op.host_module_index==language_value_module);
-                if(!string_operation)continue;
-                const auto found=bindings_.find(binding_key(op.host_module_index,op.host_function_ordinal));
-                if(found==bindings_.end() || found->second.module!=op.host_module_index){
+                const auto key=binding_key(op.host_module_index,op.host_function_ordinal);
+                const auto found=bindings_.find(key);
+                if(string_operation && (found==bindings_.end() || found->second.module!=op.host_module_index)){
                     error="String operation has no exact implemented binding";return {};
                 }
-                if(!strings)strings=std::make_unique<std::vector<const Binding*>>(body.instructions.size());
-                (*strings)[instruction]=&found->second;
-            }
-            result->string_operations[function]=std::move(strings);
-        }
-        for(std::size_t function=0;function<bodies.size();++function){
-            const auto& body=bodies[function];
-            auto direct=std::make_unique<std::vector<ProgramBindings::DirectBinding>>(body.instructions.size());
-            for(std::size_t instruction=0;instruction<body.instructions.size();++instruction){
-                const auto& op=body.instructions[instruction];
-                if(op.opcode!=VJ_CPP_OPCODE_CALL_HOST)continue;
-                const auto found=bindings_.find(binding_key(op.host_module_index,op.host_function_ordinal));
-                if(found!=bindings_.end())(*direct)[instruction]={binding_key(op.host_module_index,op.host_function_ordinal),&found->second};
+                if(found==bindings_.end())continue;
+                if(!direct)direct=std::make_unique<std::vector<ProgramBindings::DirectBinding>>(body.instructions.size());
+                (*direct)[instruction]={key,&found->second};
             }
             result->direct_operations[function]=std::move(direct);
         }
@@ -286,7 +279,8 @@ public:
         const bool database_query = host_module == vj_db_host_module &&
             identity == VJCompilerHostIdentity::DbQuery;
         const bool database_query_sync = host_module == vj_db_host_module &&
-            identity == VJCompilerHostIdentity::DbQuerySync;
+            (identity == VJCompilerHostIdentity::DbQuerySync ||
+             identity == VJCompilerHostIdentity::DbObserveRevision);
         const bool database_submit = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
             host_module == vj_db_host_module &&
             ((host_function >= static_cast<std::uint32_t>(VJCompilerHostIdentity::DbOpen) &&
@@ -641,7 +635,7 @@ public:
             error = "HTTP rate-limit host requires four arguments";
             return ComponentInlineHostResult::Failed;
         }
-        if ((database_query || database_query_sync) && instruction.call_argument_count != 3) {
+        if ((database_query || identity == VJCompilerHostIdentity::DbQuerySync) && instruction.call_argument_count != 3) {
             error = "database query host requires three arguments";
             return ComponentInlineHostResult::Failed;
         }
@@ -819,13 +813,24 @@ public:
     ~ComponentHostExecutor() {
         if (thread_ != std::this_thread::get_id() || busy_) std::terminate();
         std::string error; if (!close_native(error)) std::terminate();
+        if (rate_limit_samples_) {
+            std::fprintf(stderr,
+                "[VJ_HTTP_PROFILE] owner=rate-limit samples=%llu wait_sum_ns=%lld wait_max_ns=%lld "
+                "hold_sum_ns=%lld hold_max_ns=%lld\n",
+                static_cast<unsigned long long>(rate_limit_samples_),
+                static_cast<long long>(rate_limit_wait_sum_.count()),
+                static_cast<long long>(rate_limit_wait_max_.count()),
+                static_cast<long long>(rate_limit_hold_sum_.count()),
+                static_cast<long long>(rate_limit_hold_max_.count()));
+        }
     }
     static std::unique_ptr<ComponentHostExecutor> bind(std::shared_ptr<const CheckedComponentProgram> program,
         std::shared_ptr<ComponentHeap> heap, std::shared_ptr<const ComponentReferenceOwner> references,
         std::shared_ptr<ConstructionRoots> roots, std::string& error,
         std::shared_ptr<ComponentTaskStore> tasks = {},
         std::unique_ptr<ComponentDatabaseCapabilities> capabilities = {},SqliteStorageConfig storage = {}, std::FILE* output = stdout, std::string_view entry_path = {},
-        std::shared_ptr<SharedHttpRateLimits> shared_rate_limits = {}) {
+        std::shared_ptr<SharedHttpRateLimits> shared_rate_limits = {},
+        std::shared_ptr<SqliteWorkerQueue::ExecutionPool> sqlite_executor={}) {
         error.clear();
         if (!sqlite_storage_policy(storage.profile) || storage.busy_timeout_milliseconds<0 || !output || !program || !heap || !references || !roots || heap->shapes().get() != program->shapes().get() ||
             references->value_arena != heap->arena_id() || !references->context || !references->validate || !references->task_arena) {
@@ -866,7 +871,7 @@ public:
                 // Asynchronous SQL always enters the native execution queue.
                 // Owner-thread drains publish checked Task results; request
                 // count and execution tier do not change that boundary.
-                {anchor(VJCompilerHostType::DbDatabase),anchor(VJCompilerHostType::DbTransaction),anchor(VJCompilerHostType::DbSqlValue)},database_signatures,error,256,128*1024*1024,storage);
+                {anchor(VJCompilerHostType::DbDatabase),anchor(VJCompilerHostType::DbTransaction),anchor(VJCompilerHostType::DbSqlValue)},database_signatures,error,256,128*1024*1024,storage,std::move(sqlite_executor));
             if(!owner->database_ || !owner->database_->set_wakeup(owner->wake_,error))return {};
             for(const auto& signature:database_signatures){const auto& binding=*owner->database_->binding(signature.identity);
                 owner->bindings_.emplace(binding_key(vj_db_host_module, static_cast<unsigned>(signature.identity)),Binding{binding.parameters,binding.task,vj_db_host_module,true});}
@@ -1273,12 +1278,15 @@ public:
             error="synchronous String execution requires its exact borrowed frame owner";return false;
         }
         auto origin = heap_->allocation_origin_scope(ComponentHeap::AllocationOrigin::HostResult);
-        const auto& table=program_bindings_->string_operations[plan.function()];
+        const auto& table=program_bindings_->direct_operations[plan.function()];
         if(!table || plan.instruction()>=table->size()){
             error="synchronous String plan lacks its exact bound handler";return false;
         }
-        const auto* binding=(*table)[plan.instruction()];
-        if(!binding){error="synchronous String plan lacks its exact bound handler";return false;}
+        const auto& entry=(*table)[plan.instruction()];
+        const auto* binding=entry.binding;
+        if(!binding || static_cast<std::uint32_t>(entry.identity)!=static_cast<std::uint32_t>(plan.string_identity())){
+            error="synchronous String plan lacks its exact bound handler";return false;
+        }
         if (!ComponentString::validate_plan(*program_, plan, error,owner)) return false;
         Busy guard(busy_);
         std::array<std::span<const std::uint64_t>,3> arguments;
@@ -1476,8 +1484,8 @@ public:
         }else if(op.opcode!=VJ_CPP_OPCODE_CALL_HOST){
             error="job host completion requires a direct or indirect host call";return false;
         }
-        auto found=bindings_.find(binding_key(host.module_index, host.function_ordinal));
-        if (admitted_binding) found=bindings_.end();
+        auto found=admitted_binding ? bindings_.end() :
+            bindings_.find(binding_key(host.module_index, host.function_ordinal));
         if (!admitted_binding && found == bindings_.end() && host.module_index == 1 &&
             host.function_ordinal >= static_cast<unsigned>(VJCompilerHostIdentity::EnvironmentGet) &&
             host.function_ordinal <= static_cast<unsigned>(VJCompilerHostIdentity::EnvironmentRemove)) {
@@ -1806,7 +1814,8 @@ public:
         }
         if(host.module_index==vj_fs_host_module){
             const auto path_words=frame.read(expected_body->call_arguments[op.first_call_argument].value,error);if(!error.empty())return false;
-            const auto path=heap_->string({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),path_words[0]},error);if(!path)return false;
+            const char* terminated_path=nullptr;
+            const auto path=heap_->string({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),path_words[0]},error,&terminated_path);if(!path)return false;
             NativeFilesystemOperation operation;
             switch(identity){
             case VJCompilerHostIdentity::FsAbsolutePath: operation=NativeFilesystemOperation::AbsolutePath;break;
@@ -1832,13 +1841,20 @@ public:
                 if (!bytes) return false;
                 contents = *bytes;
             }
-            const auto cwd_path = std::filesystem::path(*cwd);
             const bool mutating = operation == NativeFilesystemOperation::WriteBytes ||
                 operation == NativeFilesystemOperation::WriteBytesNew ||
                 operation == NativeFilesystemOperation::RemoveFile;
-            const auto native = mutating
-                ? ComponentFilesystemService::run_sync(filesystem_ownership_, cwd_path, operation, *path, contents)
-                : native_filesystem_call(operation, cwd_path, *path, contents);
+            const auto native = [&]() -> NativeFilesystemResult {
+#if defined(__unix__) || defined(__APPLE__)
+                if(native_filesystem_is_probe(operation) && terminated_path && path->starts_with('/') &&
+                   path->find('\0')==std::string_view::npos)
+                    return native_filesystem_probe(operation,terminated_path);
+#endif
+                const auto cwd_path=std::filesystem::path(*cwd);
+                return mutating
+                    ? ComponentFilesystemService::run_sync(filesystem_ownership_,cwd_path,operation,*path,contents)
+                    : native_filesystem_call(operation,cwd_path,*path,contents);
+            }();
             if(const auto* failure=std::get_if<std::error_code>(&native)){error=failure->message();return false;}
             if(const auto* text=std::get_if<std::string>(&native)){
                 auto value=heap_->make_string(binding.result_word,*text,error);if(!value)return false;
@@ -1885,16 +1901,6 @@ public:
             if(!error.empty() || window_words.size()!=1)return false;
             const auto maximum_words=frame.read(expected_body->call_arguments[op.first_call_argument+3].value,error);
             if(!error.empty() || maximum_words.size()!=1)return false;
-            std::unique_lock<std::mutex> lock;
-            auto* store = &rate_limits_;
-            if (shared_rate_limits_) {
-                lock = std::unique_lock(shared_rate_limits_->mutex);
-                store = &shared_rate_limits_->store;
-            }
-            auto prepared=store->prepare_consume(*scope,*remote,
-                std::bit_cast<std::int64_t>(window_words[0]),
-                std::bit_cast<std::int64_t>(maximum_words[0]),error);
-            if(!prepared)return false;
             const auto shape=binding.result_word-1;
             const auto& node=program_->shapes()->graph().nodes()[shape];
             const auto& layout=program_->shapes()->layouts()[shape];
@@ -1902,12 +1908,38 @@ public:
                 error="job HTTP rate-limit host lacks its canonical decision layout";return false;
             }
             std::vector<std::uint64_t> words(layout.words,0);
+            const bool profile_lock = profile_rate_limit_ && shared_rate_limits_;
+            using Clock = std::chrono::steady_clock;
+            const auto wait_start = profile_lock ? Clock::now() : Clock::time_point{};
+            std::unique_lock<std::mutex> lock;
+            auto* store = &rate_limits_;
+            if (shared_rate_limits_) {
+                lock = std::unique_lock(shared_rate_limits_->mutex);
+                store = &shared_rate_limits_->store;
+            }
+            const auto hold_start = profile_lock ? Clock::now() : Clock::time_point{};
+            auto prepared=store->prepare_consume(*scope,*remote,
+                std::bit_cast<std::int64_t>(window_words[0]),
+                std::bit_cast<std::int64_t>(maximum_words[0]),error);
+            if(!prepared)return false;
             const auto& decision=prepared->decision();
             words[layout.child_offsets[0]]=decision.allowed?1u:0u;
             words[layout.child_offsets[1]]=std::bit_cast<std::uint64_t>(decision.remaining);
             words[layout.child_offsets[2]]=std::bit_cast<std::uint64_t>(decision.retry_after_milliseconds);
             if(!publish(op.result,words,error))return false;
-            prepared->commit();return true;
+            prepared->commit();
+            if (profile_lock) {
+                const auto hold_end = Clock::now();
+                lock.unlock();
+                const auto wait = std::chrono::duration_cast<std::chrono::nanoseconds>(hold_start - wait_start);
+                const auto hold = std::chrono::duration_cast<std::chrono::nanoseconds>(hold_end - hold_start);
+                ++rate_limit_samples_;
+                rate_limit_wait_sum_ += wait;
+                rate_limit_hold_sum_ += hold;
+                rate_limit_wait_max_ = std::max(rate_limit_wait_max_, wait);
+                rate_limit_hold_max_ = std::max(rate_limit_hold_max_, hold);
+            }
+            return true;
         }
         if (host.module_index == vj_http_router_host_module &&
             identity == VJCompilerHostIdentity::HttpRouteCompile) {
@@ -2154,6 +2186,23 @@ public:
             if(binding.parameters.size()>arguments.size()){error="job database argument count is invalid";return false;}
             for(std::size_t i=0;i<binding.parameters.size();++i){
                 arguments[i]=frame.read(expected_body->call_arguments[op.first_call_argument+i].value,error);if(!error.empty())return false;
+            }
+            if (identity == VJCompilerHostIdentity::DbObserveRevision) {
+                if (binding.parameters.size() != 1 || arguments[0].size() != 1) {
+                    error = "database observation requires one database capability";
+                    return false;
+                }
+                const auto shape = binding.result_word - 1;
+                const auto optional = component_optional_layout(*program_->shapes(), shape, error);
+                if (!optional) return false;
+                std::optional<std::int64_t> token;
+                if (!database_->observe_revision(arguments[0][0], token, error)) return false;
+                std::array<std::uint64_t, 2> words{optional->absent, 0};
+                if (token) {
+                    words[0] = optional->present;
+                    words[1] = std::bit_cast<std::uint64_t>(*token);
+                }
+                return publish(op.result, words, error);
             }
             auto output=ValueConstruction::create(program_->shapes(),roots_,binding.result_word,error);if(!output)return false;
             const auto& graph=program_->shapes()->graph();

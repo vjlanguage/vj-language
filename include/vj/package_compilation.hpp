@@ -22,6 +22,8 @@ struct VjPackageManifest;
 
 namespace vj {
 
+namespace semantic { class CheckedCompilationGraph; }
+
 using PackageStartupTraceEventFn = void (*)(void* context, const char* phase,
                                             double duration_ms);
 
@@ -310,6 +312,8 @@ public:
     [[nodiscard]] const PackageTypedProduct* typed_product() const noexcept {
         return typed_product_.get();
     }
+    [[nodiscard]] const std::shared_ptr<const semantic::CheckedCompilationGraph>&
+    sealed_compilation_graph() const noexcept { return sealed_compilation_graph_; }
 
     /** Admit all retained application dependencies with complete bodies. */
     bool admit_dependencies();
@@ -410,6 +414,7 @@ private:
     std::unordered_map<std::string, std::vector<std::size_t>> export_index_;
     std::unique_ptr<PackageSemanticOwner> semantic_owner_;
     std::unique_ptr<PackageTypedProduct> typed_product_;
+    std::shared_ptr<const semantic::CheckedCompilationGraph> sealed_compilation_graph_;
     PackageStartupTraceEventFn startup_trace_event_ = nullptr;
     void* startup_trace_context_ = nullptr;
     std::vector<std::string> pending_paths_;

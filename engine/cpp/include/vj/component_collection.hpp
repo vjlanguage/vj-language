@@ -5,7 +5,7 @@
 #include "vj/component_environment_store.hpp"
 #include "vj/runtime/startup_trace_impl.hpp"
 #include <algorithm>
-#include <unordered_set>
+#include <chrono>
 
 namespace vj::engine::cpp {
 
@@ -35,8 +35,18 @@ public:
         ComponentEnvironmentStore::Busy environment_guard(environments ? environments->busy_ : unused_environment_guard);
         auto& pending = heap.collection_pending_;
         pending.clear();
-        if (!materialize_root_sources(roots, pending, error)) return false;
         const bool trace_roots = vj::runtime::startup_trace_process_enabled();
+        using TraceClock = std::chrono::steady_clock;
+        auto phase_started = trace_roots ? TraceClock::now() : TraceClock::time_point{};
+        const auto trace_phase = [&](const char* name) {
+            if (!trace_roots) return;
+            const auto finished = TraceClock::now();
+            vj::runtime::startup_trace_process_event(
+                name, std::chrono::duration<double, std::milli>(finished - phase_started).count());
+            phase_started = TraceClock::now();
+        };
+        if (!materialize_root_sources(roots, pending, error)) return false;
+        trace_phase("cpp.component-gc.interval.roots");
         const auto trace_root_metric = [&](const char* name, std::size_t value) {
             if (trace_roots) vj::runtime::startup_trace_process_metric(name, value);
         };
@@ -49,9 +59,10 @@ public:
         std::vector<std::uint8_t> empty_cell_marks;
         auto& cell_marked = environments ? environments->collection_cell_marked_ : empty_cell_marks;
         cell_marked.assign(environments ? environments->cells_.size() : 0, 0);
-        std::unordered_set<std::uint64_t> empty_closure_marks;
-        auto& closure_marked = environments ? environments->collection_closure_marked_ : empty_closure_marks;
-        closure_marked.clear();
+        if (environments) {
+            for (const auto& entry : environments->closures_)
+                entry.second->collection_marked = false;
+        }
         const auto append = [](void* context, std::span<const VjValue> values, std::string&) {
             auto& pending = *static_cast<std::vector<VjValue>*>(context);
             pending.insert(pending.end(), values.begin(), values.end()); return true;
@@ -62,7 +73,8 @@ public:
                 if (ComponentEnvironmentStore::is_closure(value.payload)) {
                     if (!environments) { error = "closure root requires its joint environment tracing owner"; return false; }
                     const auto* closure = environments->resolve_closure(value, error); if (!closure) return false;
-                    if (!closure_marked.insert(value.payload).second) continue;
+                    if (closure->collection_marked) continue;
+                    closure->collection_marked = true;
                     const auto& plan = environments->program_->closure_sites()[closure->site];
                     for(const auto& capture:plan.captures){
                         if(capture.shared){
@@ -118,15 +130,9 @@ public:
             heap_marked[index] = true;
             if (const auto* array = std::get_if<ComponentHeap::Array>(&entry->data)) {
                 const auto element = heap.shapes_->graph().nodes()[entry->shape].children[0];
-                const auto stride = heap.shapes_->layouts()[element].words;
                 for (std::size_t i = 0; i < array->count; ++i)
                     if (!walk_component_value(*heap.shapes_, element,
-                        [&]() {
-                            const auto chunk = i / ComponentHeap::array_chunk_elements;
-                            const auto local = i % ComponentHeap::array_chunk_elements;
-                            return std::span<const std::uint64_t>(
-                                (*array->chunks)[chunk]->words).subspan(local * stride, stride);
-                        }(),
+                        heap.array_element_words(*array, i),
                         {}, true, heap.scratch_, [&](std::uint32_t child, IRTypeKind kind, std::uint64_t payload) {
                             if (!heap.validate_edge(child, kind, payload, error)) return false;
                             pending.push_back(kind == IR_TYPE_TASK
@@ -138,29 +144,38 @@ public:
                         }, error)) return false;
             }
         }
-        trace_root_metric("cpp.component-gc.roots.heap-marked",
-            static_cast<std::size_t>(std::count(heap_marked.begin(), heap_marked.end(), true)));
-        trace_root_metric("cpp.component-gc.roots.task-marked",
-            static_cast<std::size_t>(std::count(task_marked.begin(), task_marked.end(), true)));
-        trace_root_metric("cpp.component-gc.roots.environment-cells-marked",
-            static_cast<std::size_t>(std::count(cell_marked.begin(), cell_marked.end(), true)));
+        trace_phase("cpp.component-gc.interval.mark");
+        if (trace_roots) {
+            trace_root_metric("cpp.component-gc.roots.heap-marked",
+                static_cast<std::size_t>(std::count(heap_marked.begin(), heap_marked.end(), true)));
+            trace_root_metric("cpp.component-gc.roots.task-marked",
+                static_cast<std::size_t>(std::count(task_marked.begin(), task_marked.end(), true)));
+            trace_root_metric("cpp.component-gc.roots.environment-cells-marked",
+                static_cast<std::size_t>(std::count(cell_marked.begin(), cell_marked.end(), true)));
+            phase_started = TraceClock::now();
+        }
         heap.free_.reserve(heap.slots_.size());
         if (tasks) tasks->free_.reserve(tasks->slots_.size());
         if (environments) environments->free_.reserve(environments->cells_.size());
+        trace_phase("cpp.component-gc.interval.sweep-reserve");
         // No allocation or user execution after this boundary. Runtime owners
         // defer native destruction that would mutate/dispose registered frames.
-        for (std::size_t i = 0; i < heap.slots_.size(); ++i) {
-            auto& slot = heap.slots_[i];
+        std::size_t heap_slot_index = 0;
+        for (auto& slot : heap.slots_) {
+            const auto i = heap_slot_index++;
             if (!slot.entry || heap_marked[i]) continue;
             slot.entry.reset();
             if (slot.generation != UINT32_MAX) { ++slot.generation; heap.free_.push_back(static_cast<std::uint32_t>(i)); }
         }
-        if (tasks) for (std::size_t i = 0; i < tasks->slots_.size(); ++i) {
-            auto& slot = tasks->slots_[i];
+        trace_phase("cpp.component-gc.interval.sweep-heap");
+        std::size_t task_slot_index = 0;
+        if (tasks) for (auto& slot : tasks->slots_) {
+            const auto i = task_slot_index++;
             if (!slot.entry || task_marked[i]) continue;
             slot.entry.reset();
             if (slot.generation != UINT32_MAX) { ++slot.generation; tasks->free_.push_back(static_cast<std::uint32_t>(i)); }
         }
+        trace_phase("cpp.component-gc.interval.sweep-tasks");
         if (environments) {
             for (std::size_t i = 0; i < environments->cells_.size(); ++i) {
                 auto& slot = environments->cells_[i];
@@ -169,12 +184,13 @@ public:
                 if (slot.generation != UINT32_MAX) { ++slot.generation; environments->free_.push_back(static_cast<std::uint32_t>(i)); }
             }
             for (auto i = environments->closures_.begin(); i != environments->closures_.end();) {
-                if (!closure_marked.contains(i->first)) i = environments->closures_.erase(i); else ++i;
+                if (!i->second->collection_marked) i = environments->closures_.erase(i); else ++i;
             }
             environments->debt_ = 0;
         }
         heap.allocation_debt_ = 0;
         if (tasks) tasks->allocation_debt_ = 0;
+        trace_phase("cpp.component-gc.interval.sweep-environments");
         return true;
     }
 };

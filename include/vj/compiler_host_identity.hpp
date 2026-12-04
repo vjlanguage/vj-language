@@ -114,6 +114,7 @@ enum class VJCompilerHostIdentity : std::uint32_t {
     FsWritePrivateBytesAsync = 106,
     FsTryLockAsync = 107,
     FsUnlockAsync = 108,
+    DbObserveRevision = 109,
     HttpsTransfer = 105,
 
 

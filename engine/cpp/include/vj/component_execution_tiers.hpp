@@ -144,12 +144,8 @@ private:
         }
         [[nodiscard]] BackgroundResult get() const {
             wait();
-            std::exception_ptr error;
-            {
-                std::lock_guard lock(mutex);
-                error = failure;
-            }
-            if (error) std::rethrow_exception(error);
+            // The acquire in wait observes the sole terminal publication.
+            if (failure) std::rethrow_exception(failure);
             return result.load(std::memory_order_acquire);
         }
     };
@@ -863,15 +859,7 @@ public:
         const CheckedFunctionId& identity, std::string& error) const noexcept {
         error.clear();
         if (!program_) return true;
-        const auto expected = program_->function_owner(function);
-        if (expected) {
-            const auto package_owner = program_->package_unit_contains(identity);
-            if (package_owner && !*package_owner) {
-                error = "execution tier function identity is outside its authenticated package unit";
-                return false;
-            }
-        }
-        if (!expected || *expected != identity) {
+        if (!program_->function_matches_owner(function, identity)) {
             error = "execution tier function identity differs from its authenticated package owner";
             return false;
         }
@@ -1004,7 +992,8 @@ public:
     // compiler pause; callers continue on the interpreter or baseline until
     // this immutable catalog is published.
     bool schedule_jit(std::uint32_t function,
-            std::shared_ptr<ComponentAsyncJitTicket> ticket = {}) const noexcept {
+            std::shared_ptr<ComponentAsyncJitTicket> ticket = {},
+            const CheckedComponentProgram::FunctionPlan* pinned = nullptr) const noexcept {
         if (retired_.load(std::memory_order_acquire)) {
             if (ticket) ticket->mark_retired();
             return false;
@@ -1013,6 +1002,9 @@ public:
             if (ticket) ticket->mark_superseded();
             return false;
         }
+        if (!ticket && pinned &&
+            jit_published_plans_[function].load(std::memory_order_acquire) == pinned &&
+            program_->matches_published_function_plan(function, *pinned)) return true;
         auto requested = program_->current_function_plan(function);
         if (requested && jit_published_plans_[function].load(std::memory_order_acquire) == requested.get()) {
             if (ticket) ticket->mark_superseded();
@@ -1099,6 +1091,7 @@ public:
                     const auto catalog = native_baseline();
                     const bool compiled = admitted && catalog && catalog->ensure_compiled(function,compile_error);
                     auto version = compiled ? catalog->prepare_version(function,compile_error) : nullptr;
+                    if (!version && compile_error == "allocation") outcome = BackgroundResult::Retryable;
                     if (compiled && !requested) {
                         requested = program_->current_function_plan(function);
                         std::lock_guard tasks_lock(jit_tasks_mutex_);
@@ -1462,8 +1455,9 @@ public:
         if (trace_pending_) trace_pending_[function].store(false, std::memory_order_release);
         if (trace_pending_resume_sites_)
             trace_pending_resume_sites_[function].store(no_trace_resume_site, std::memory_order_release);
+        BackgroundTask state;
         try {
-            auto state = component_candidate_make_shared<BackgroundTaskState>(
+            state = component_candidate_make_shared<BackgroundTaskState>(
                 program_->candidate_memory_owner());
             trace_tasks_[function] = state;
             auto operation = [this, function, hot_async_resume, minimum_region_instructions] {
@@ -1483,7 +1477,15 @@ public:
                     auto plan = ComponentTracePlan::build(
                         program_, function, build_error, &status, minimum_region_instructions,
                         hot_async_resume ? &*hot_async_resume : nullptr,
-                        trace_ ? &region_diagnostic : nullptr);
+                        (hot_async_resume || trace_) ? &region_diagnostic : nullptr);
+                    if (!plan && hot_async_resume &&
+                        status == ComponentTracePlan::BuildStatus::NoRegion &&
+                        region_diagnostic.longest_safe_run >= ComponentTracePlan::minimum_region_instructions) {
+                        plan = ComponentTracePlan::build(
+                            program_, function, build_error, &status,
+                            ComponentTracePlan::minimum_region_instructions, nullptr,
+                            trace_ ? &region_diagnostic : nullptr);
+                    }
                     report("cpp.component-trace.plan-built",
                            std::chrono::duration<double, std::milli>(
                                std::chrono::steady_clock::now() - started).count());
@@ -1505,6 +1507,7 @@ public:
                     const auto catalog=native_baseline();
                     auto version=admitted && catalog && catalog->ensure_compiled(function,build_error)
                         ? catalog->prepare_version(function,build_error,plan) : nullptr;
+                    if (!version && build_error == "allocation") outcome = BackgroundResult::Retryable;
                     if(admitted && !version)report_function("cpp.component-tier.trace-code-unavailable",function);
                     std::lock_guard publication_lock(publication_mutex_);
                     if (version && !retired_.load(std::memory_order_acquire) &&
@@ -1553,6 +1556,9 @@ public:
             auto* pool = program_->compiler_pool();
             if (!pool) throw std::bad_alloc{};
             auto memory = program_->candidate_memory_owner();
+            // The pending task reserves this function while the pool owns
+            // queue admission. Do not hold the trace mutex across that handoff.
+            lock.unlock();
             pool->submit_task([state, operation = std::move(operation), this, function,
                                hot_async_resume]() mutable {
                 try {
@@ -1575,7 +1581,9 @@ public:
             }, std::move(memory));
             return finish(TraceScheduleResult::Submitted);
         } catch (...) {
+            if (!lock.owns_lock()) lock.lock();
             trace_tasks_[function].reset();
+            if (state) state->reject(std::current_exception());
             if (hot_async_resume && trace_pending_resume_sites_)
                 trace_pending_resume_sites_[function].store(
                     pack_trace_resume_site(*hot_async_resume), std::memory_order_release);

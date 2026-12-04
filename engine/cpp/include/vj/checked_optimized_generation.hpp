@@ -54,6 +54,8 @@ public:
         double optimized_recheck_ms=-1;
         double optimized_recheck_metadata_host_ms=-1;
         double optimized_recheck_functions_ms=-1;
+        double optimized_recheck_cloned_rows_ms=-1;
+        double optimized_recheck_rebuilt_rows_ms=-1;
         double optimized_recheck_capture_layout_ms=-1;
         double optimized_recheck_bodies_ms=-1;
         double optimized_recheck_anchors_ms=-1;
@@ -260,6 +262,9 @@ public:
         friend class CheckedOptimizedGeneration;
         std::shared_ptr<const CheckedComponentProgram> original_, candidate_;
         std::weak_ptr<const void> module_;
+        // Only the bound module's execution thread verifies this proof.
+        mutable std::uint64_t verified_original_body_epoch_=UINT64_MAX;
+        mutable std::uint64_t verified_candidate_body_epoch_=UINT64_MAX;
         ModuleProof(std::shared_ptr<const CheckedComponentProgram> original,
             std::shared_ptr<const CheckedComponentProgram> candidate,std::weak_ptr<const void> module)
             :original_(std::move(original)),candidate_(std::move(candidate)),module_(std::move(module)) {}
@@ -705,7 +710,16 @@ private:
         }
         const auto retained_module=proof.module_.lock();
         if(retained_module.get()!=address) { error="candidate module proof has expired or foreign storage";return false; }
-        // Deferred call-site publication can still mark a closure target.
+        if (&original==&candidate) return true;
+        const auto original_epoch=original.candidate_source_body_epoch();
+        const auto candidate_epoch=candidate.candidate_source_body_epoch();
+        if (original_epoch!=UINT64_MAX && candidate_epoch!=UINT64_MAX &&
+            original_epoch==proof.verified_original_body_epoch_ &&
+            candidate_epoch==proof.verified_candidate_body_epoch_) return true;
+        // Both programs publish deferred closure roles and their body epoch
+        // under these locks. Record only an exact, mutually consistent match.
+        std::scoped_lock publication(original.generation_publication_mutex_,
+                                     candidate.generation_publication_mutex_);
         const auto left = original.functions();
         const auto right = candidate.functions();
         for (std::size_t index = 0; index < left.size(); ++index) {
@@ -714,6 +728,8 @@ private:
                 return false;
             }
         }
+        proof.verified_original_body_epoch_=original.candidate_source_body_epoch();
+        proof.verified_candidate_body_epoch_=candidate.candidate_source_body_epoch();
         return true;
     }
 
@@ -822,6 +838,10 @@ private:
                         output->optimized_recheck_metadata_host_ms = duration_ms;
                     else if (!state->optimized_publish_complete && name == "cpp.admission.functions")
                         output->optimized_recheck_functions_ms = duration_ms;
+                    else if (!state->optimized_publish_complete && name == "cpp.admission.function-row-clone")
+                        output->optimized_recheck_cloned_rows_ms = duration_ms;
+                    else if (!state->optimized_publish_complete && name == "cpp.admission.function-row-rebuild")
+                        output->optimized_recheck_rebuilt_rows_ms = duration_ms;
                     else if (!state->optimized_publish_complete && name == "cpp.admission.capture-layout")
                         output->optimized_recheck_capture_layout_ms = duration_ms;
                     else if (!state->optimized_publish_complete && name == "cpp.admission.bodies")

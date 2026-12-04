@@ -100,15 +100,13 @@ private:
         bool& settled,bool in_turn=false,bool* retry_turn=nullptr){
         settled=false;
         if (retry_turn) *retry_turn=false;
-        const auto body_owner=runtime_.scheduler().body_for_turn(id,error);
         const auto plan=runtime_.scheduler().plan_for_turn(id,error);
-        if(!body_owner || !plan) return false;
+        if(!plan) return false;
         if(boundary.function>=runtime_.program()->functions().size()){
             error="job boundary has no admitted function identity";return false;
         }
         const auto& layout=*plan;
-        if(!body_owner){error="job boundary has no executable body";return false;}
-        const auto& body=*body_owner;
+        const auto& body=*layout.body_owner;
         if(boundary.instruction>=body.instructions.size() || boundary.instruction>=layout.operations.size()){
             error="job boundary instruction is outside its admitted body";return false;
         }
@@ -185,7 +183,9 @@ private:
         else if (op.opcode==VJ_CPP_OPCODE_CALL_HOST &&
             (op.host_module_index==variant_runtime_module || op.host_module_index==optional_runtime_module))
             profile_phase=ComponentCostProfile::Phase::Aggregate;
-        ComponentCostProfile::Scope host_scope(runtime_.cost_profile(), profile_phase, boundary.function);
+        std::optional<ComponentCostProfile::Scope> host_scope;
+        if (auto* profile = runtime_.cost_profile())
+            host_scope.emplace(profile, profile_phase, boundary.function);
         if(ComponentJobOperations::requires_allocation(operation)){
             auto completed=in_turn
                 ? runtime_.scheduler().complete_allocating_kernel_in_turn(id,error)
@@ -266,8 +266,8 @@ public:
         return collect(error);
     }
 
-    bool collect_if_due(std::string& error) {
-        const bool heap_due = runtime_.heap()->collection_due(error);
+    bool collect_if_due(std::string& error, bool defer_soft_heap_debt = false) {
+        const bool heap_due = runtime_.heap()->collection_due(error, defer_soft_heap_debt);
         if (!error.empty()) return false;
         const bool tasks_due = runtime_.tasks()->collection_due(error);
         if (!error.empty()) return false;

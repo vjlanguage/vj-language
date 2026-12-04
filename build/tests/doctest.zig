@@ -3915,6 +3915,13 @@ pub fn addSteps(base: *const build_context.BuildContext, all: *std.Build.Step) v
     http_prepared_values.root_module.addIncludePath(b.path("engine/include"));
     http_prepared_values.root_module.addIncludePath(b.path("src/vendor/utf8proc"));
     http_prepared_values.root_module.addIncludePath(b.path("src/vendor/yyjson/src"));
+    http_prepared_values.root_module.addIncludePath(b.path("third_party/vendor/simdutf"));
+    http_prepared_values.root_module.addIncludePath(b.path("third_party/vendor/libuv/include"));
+    http_prepared_values.root_module.addIncludePath(b.path("third_party/vendor/libuv/src"));
+    http_prepared_values.root_module.addCSourceFiles(.{ .files = &.{
+        "third_party/vendor/libuv/src/inet.c",
+        "third_party/vendor/libuv/src/strscpy.c",
+    }, .flags = base.c_flags });
     http_prepared_values.root_module.addCSourceFiles(.{ .files = &.{
         "tests/doctest/engine/http_prepared_values_test.cpp",
         "engine/cpp/src/string_unicode.cpp",

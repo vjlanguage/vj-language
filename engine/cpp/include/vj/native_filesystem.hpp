@@ -30,6 +30,26 @@ struct NativeFileMetadata {
 };
 // Detached native output only. No ValueStore, task, or source type enters here.
 using NativeFilesystemResult = std::variant<bool, std::string, NativeFileMetadata, std::error_code>;
+#if defined(__unix__) || defined(__APPLE__)
+inline bool native_filesystem_is_probe(NativeFilesystemOperation operation) noexcept {
+    using O = NativeFilesystemOperation;
+    return operation==O::Exists || operation==O::IsFile || operation==O::IsDirectory;
+}
+inline NativeFilesystemResult native_filesystem_probe(NativeFilesystemOperation operation,const char* path) {
+    struct stat status{};
+    int result;
+    do { result=::stat(path,&status); } while(result<0 && errno==EINTR);
+    if(result<0){
+        const auto failure=errno;
+        if(failure==ENOENT || failure==ENOTDIR)return false;
+        return std::error_code(failure,std::generic_category());
+    }
+    using O = NativeFilesystemOperation;
+    if(operation==O::Exists)return true;
+    if(operation==O::IsFile)return bool(S_ISREG(status.st_mode));
+    return bool(S_ISDIR(status.st_mode));
+}
+#endif
 inline NativeFilesystemResult native_filesystem_call(NativeFilesystemOperation operation,
     const std::filesystem::path& cwd, std::string_view raw,
     std::span<const std::uint8_t> contents = {}) {
@@ -47,6 +67,7 @@ inline NativeFilesystemResult native_filesystem_call(NativeFilesystemOperation o
     }
 #if defined(__unix__) || defined(__APPLE__)
     const auto native = path.string();
+    if(native_filesystem_is_probe(operation))return native_filesystem_probe(operation,native.c_str());
     const auto os_error = [](int code) { return std::error_code(code, std::generic_category()); };
     if (operation == O::WriteBytes || operation == O::WriteBytesNew || operation == O::WritePrivateBytes) {
         const bool exclusive = operation == O::WriteBytesNew;
@@ -134,9 +155,6 @@ inline NativeFilesystemResult native_filesystem_call(NativeFilesystemOperation o
             return std::make_error_code(std::errc::illegal_byte_sequence);
         return data;
     }
-    case O::Exists: return true;
-    case O::IsFile: return bool(S_ISREG(status.st_mode));
-    case O::IsDirectory: return bool(S_ISDIR(status.st_mode));
     case O::RemoveFile:
         if (!S_ISREG(status.st_mode) && !S_ISLNK(status.st_mode)) return false;
         if (::unlink(native.c_str()) < 0 && errno != ENOENT) return os_error(errno);

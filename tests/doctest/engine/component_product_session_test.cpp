@@ -1654,10 +1654,11 @@ static void ordered_body_publication_is_transactional() {
             if (populated) REQUIRE_UNARY(metadata.add_body({package,0}, error));
             const auto before = metadata.body_order();
             const CheckedFunctionId next{package, populated ? 1u : 0u};
-            fail_after = budget; bool oom = false;
-            try { REQUIRE_UNARY(metadata.add_body(next, error)); }
+            fail_after = budget; bool oom = false, added = false;
+            try { added = metadata.add_body(next, error); }
             catch (const std::bad_alloc&) { oom = true; }
             fail_after = -1;
+            REQUIRE_UNARY(oom || added);
             if (oom) {
                 ++failures;
                 REQUIRE_UNARY(!metadata.contains_body(next) && metadata.body_order() == before &&
@@ -1685,10 +1686,11 @@ static void ordered_body_publication_is_transactional() {
             REQUIRE_UNARY(metadata.add_body({package,symbol}, error));
         const auto stable = metadata.body_order();
         auto replacement = stable; std::reverse(replacement.begin(), replacement.end());
-        fail_after = budget; bool oom = false;
-        try { REQUIRE_UNARY(metadata.replace_body_order(std::move(replacement), error)); }
+        fail_after = budget; bool oom = false, replaced = false;
+        try { replaced = metadata.replace_body_order(std::move(replacement), error); }
         catch (const std::bad_alloc&) { oom = true; }
         fail_after = -1;
+        REQUIRE_UNARY(oom || replaced);
         if (oom) {
             ++failures;
             REQUIRE_UNARY(metadata.body_order() == stable && metadata.bodies().size() == 3);
@@ -1770,6 +1772,26 @@ static void single_package_permuted_slots_keep_signatures() {
     REQUIRE_UNARY(!source->republish_optimized(error, nullptr,
         [&] { return ++cancellation_polls >= 4; }));
     REQUIRE_UNARY(error == "optimized publication cancelled" && source->execution_admitted());
+    struct CancellationEvents {
+        bool aggregate=false, transfer=false, constraints=false, resolution=false;
+    } cancellation_events;
+    const CheckedSourceProgram::LoweringProfile cancellation_profile{
+        [](void* context,const char* phase,double) noexcept {
+            auto& events=*static_cast<CancellationEvents*>(context);
+            if(std::strcmp(phase,"cpp.admission.aggregate-host")==0)events.aggregate=true;
+            if(std::strcmp(phase,"cpp.admission.type-transfer")==0)events.transfer=true;
+            if(std::strcmp(phase,"cpp.type-transfer.constraints")==0)events.constraints=true;
+            if(std::strcmp(phase,"cpp.type-transfer.resolution")==0)events.resolution=true;
+        }, &cancellation_events};
+    REQUIRE_UNARY(!source->republish_optimized(error, &cancellation_profile,
+        [&] { return cancellation_events.aggregate; }));
+    REQUIRE_UNARY(error == "optimized publication cancelled" &&
+        cancellation_events.aggregate && !cancellation_events.transfer);
+    cancellation_events={};
+    REQUIRE_UNARY(!source->republish_optimized(error, &cancellation_profile,
+        [&] { return cancellation_events.constraints; }));
+    REQUIRE_UNARY(error == "optimized publication cancelled" &&
+        cancellation_events.constraints && !cancellation_events.resolution);
     for (unsigned pass = 0; pass < 3; ++pass) {
         auto private_tables = tables.functions_;
         unsigned polls = 0;
@@ -5968,7 +5990,7 @@ static void terminal_trace_rejection_suppresses_rescheduling() {
     REQUIRE_UNARY(tiers->trace_for(0) == nullptr && tiers->jit_for(0) == nullptr);
     std::cout << "terminal trace rejection suppresses repeated scheduling attempts\n";
 }
-static void generic_no_region_allows_hot_async_site_trace() {
+static void generic_no_region_allows_hot_async_site_trace(bool general_region = false) {
     std::string error;
     auto graph = CheckedTypeGraph::admit_owned({
         fixture::node(IR_TYPE_I64), fixture::node(IR_TYPE_TASK, {0}),
@@ -6029,6 +6051,20 @@ static void generic_no_region_allows_hot_async_site_trace() {
     child.blocks = {{.id=0, .instruction_count=1,
         .terminator={.kind=VJ_CPP_TERMINATOR_RETURN, .value=0,
             .result_type=VJ_CPP_SCALAR_INT}}};
+    if (general_region) {
+        parent.instructions[6] = {
+            .opcode=VJ_CPP_OPCODE_FUNCTION_ID, .result=6,
+            .result_type=VJ_CPP_SCALAR_FUNCTION, .immediate=1, .target_function=1};
+        parent.value_type_roots[6] = *graph->identity(2);
+        for (std::uint32_t value = 14; value < 18; ++value) {
+            parent.instructions.push_back({
+                .opcode=VJ_CPP_OPCODE_INT_CONSTANT, .result=value,
+                .result_type=VJ_CPP_SCALAR_INT, .immediate=value});
+            parent.value_type_roots.push_back(*graph->identity(0));
+        }
+        parent.descriptor.value_count = 18;
+        parent.blocks[2].instruction_count = 9;
+    }
     auto source = CheckedSourceProgram::publish_tables(std::move(tables), error);
     if (!source) std::cerr << error << '\n';
     REQUIRE_UNARY(source);
@@ -6036,6 +6072,30 @@ static void generic_no_region_allows_hot_async_site_trace() {
     REQUIRE_UNARY(program);
     ComponentTracePlan::BuildStatus status;
     const ComponentTracePlan::HotAsyncResumeSite hot_site{1, 3};
+    if (general_region) {
+        REQUIRE_UNARY(!ComponentTracePlan::build(program, 0, error, &status,
+            ComponentTracePlan::minimum_async_resume_region_instructions, &hot_site));
+        REQUIRE_UNARY(status == ComponentTracePlan::BuildStatus::NoRegion);
+        auto tiers = ComponentExecutionTiers::create(program, {}, error);
+        REQUIRE_UNARY(tiers && await_test_baseline(tiers, error));
+        tiers->enable_native_promotion();
+        for (std::uint32_t index = 0;
+             index < ComponentExecutionTiers::trace_async_continuation_threshold; ++index)
+            tiers->observe_async_continuation(0, 1, 2, 18);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!tiers->trace_for(0) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::yield();
+        const auto* published = tiers->trace_for(0);
+        REQUIRE_UNARY(published);
+        REQUIRE_UNARY(std::ranges::any_of(published->regions(), [](const auto& region) {
+            return region.block_id == 2 && region.first_instruction == 10 &&
+                region.instruction_count == ComponentTracePlan::minimum_region_instructions;
+        }));
+        REQUIRE_UNARY(std::ranges::none_of(published->regions(), [](const auto& region) {
+            return region.block_id == 1;
+        }));
+        return;
+    }
     REQUIRE_UNARY(!ComponentTracePlan::build(program, 0, error, &status,
         ComponentTracePlan::minimum_region_instructions, &hot_site));
     REQUIRE_UNARY(status == ComponentTracePlan::BuildStatus::NoRegion);
@@ -7251,11 +7311,17 @@ static void native_borrowed_reference_parameter_survives_call(){
     REQUIRE_UNARY(borrowed_plan && borrowed_plan->borrowed_parameter_candidate &&
         borrowed_plan->parameter_moves.size()==2 &&
         std::all_of(borrowed_plan->parameter_moves.begin(), borrowed_plan->parameter_moves.end(),
-            [](const auto& move) { return !move.reference_leaves.empty(); }));
+            [](const auto& move) { return move.reference_leaf_count != 0; }));
     REQUIRE_UNARY(repeated_borrowed_plan && repeated_borrowed_plan->borrowed_parameter_candidate &&
         repeated_borrowed_plan->parameter_moves.size()==2 &&
         std::all_of(repeated_borrowed_plan->parameter_moves.begin(), repeated_borrowed_plan->parameter_moves.end(),
-            [](const auto& move) { return !move.reference_leaves.empty(); }));
+            [](const auto& move) { return move.reference_leaf_count != 0; }));
+    REQUIRE_UNARY(borrowed_plan->reference_leaf_map_complete);
+    const auto first_leaves = borrowed_plan->leaves_for(borrowed_plan->parameter_moves.front());
+    const auto last_leaves = borrowed_plan->leaves_for(borrowed_plan->parameter_moves.back());
+    REQUIRE_UNARY(first_leaves.data() == borrowed_plan->reference_leaves.data());
+    REQUIRE_UNARY(first_leaves.data() + first_leaves.size() == last_leaves.data());
+    REQUIRE_UNARY(first_leaves.size() + last_leaves.size() == borrowed_plan->reference_leaves.size());
     auto runtime=ComponentJobRuntime::create(program,8,4096,error);REQUIRE_UNARY(runtime);
     const auto tiers=runtime->tiers();REQUIRE_UNARY(await_test_baseline(tiers,error));tiers->enable_native_promotion();
     std::unique_ptr<std::FILE,decltype(&std::fclose)> file(std::tmpfile(),&std::fclose);REQUIRE_UNARY(file);
@@ -7562,6 +7628,9 @@ static void borrowed_parameter_candidate_rejects_local_mutation(){
     REQUIRE_UNARY(program->ensure_call_site(0,2,error));
     const auto plan=program->native_call_plan(0,2,error);
     REQUIRE_UNARY(plan && !plan->borrowed_parameter_candidate);
+    REQUIRE_UNARY(!plan->parameter_moves.empty());
+    REQUIRE_UNARY(std::all_of(plan->parameter_moves.begin(), plan->parameter_moves.end(),
+        [](const auto& move) { return move.reference_leaf_map_complete && move.reference_leaf_count == 0; }));
     std::cout<<"borrowed parameter admission rejects STORE_LOCAL to the aliased parameter slot\n";
 }
 static void call_site_allocation_failure_is_retained() {
@@ -7712,12 +7781,12 @@ static std::uint64_t scalar(const ComponentProductResult& result){std::string er
 static void lowercase_ascii_reuses_heap_string_without_reserving_an_entry() {
     std::string error;
     auto graph = CheckedTypeGraph::admit_owned(
-        {fixture::node(IR_TYPE_STRING), fixture::node(IR_TYPE_FUNCTION, {0, 0})}, {1}, error);
+        {fixture::node(IR_TYPE_STRING), fixture::node(IR_TYPE_FUNCTION, {0, 0}), fixture::node(IR_TYPE_I1)}, {1,2}, error);
     REQUIRE_UNARY(graph);
     auto layout = CheckedValueLayouts::build(std::move(*graph), 128, error);
     REQUIRE_UNARY(layout);
     auto shapes = std::make_shared<const CheckedValueLayouts>(std::move(*layout));
-    auto heap = std::make_shared<ComponentHeap>(shapes, 3, 4096);
+    auto heap = std::make_shared<ComponentHeap>(shapes, 4, 4096);
     auto references = std::make_shared<const ComponentReferenceOwner>(ComponentReferenceOwner{
         heap->arena_id(), 17, heap,
         +[](void* context, const CheckedValueLayouts& owner, std::uint32_t shape,
@@ -7728,19 +7797,43 @@ static void lowercase_ascii_reuses_heap_string_without_reserving_an_entry() {
         }});
     REQUIRE_UNARY(heap->bind_references(references, error));
     const auto string_shape = *shapes->graph().identity(0);
-    const auto unchanged = heap->make_string(string_shape, "content-type", error);
+    const auto header_slot = ComponentHeap::http_header_name_slot("content-type");
+    REQUIRE_UNARY(header_slot);
+    const auto unchanged = heap->make_http_header_name(string_shape, *header_slot, error);
     REQUIRE_UNARY(unchanged);
+    const auto literal = heap->make_program_string(string_shape, "content-type", error);
+    REQUIRE_UNARY(literal && literal->payload == unchanged->payload);
+    ComponentHeap reclaimed(shapes, 1, 4096);
+    const auto first = reclaimed.make_program_string(string_shape, "content-type", error);
+    REQUIRE_UNARY(first && reclaimed.collect(nullptr, error));
+    const auto recreated = reclaimed.make_http_header_name(string_shape, *header_slot, error);
+    REQUIRE_UNARY(recreated && recreated->payload != first->payload &&
+        reclaimed.string(*recreated, error) == "content-type");
     const std::array<std::uint64_t, 1> unchanged_word{unchanged->payload};
     const std::array<std::span<const std::uint64_t>, 1> unchanged_arguments{unchanged_word};
     const auto available = heap->available_entries(error);
-    REQUIRE_UNARY(available && *available == 2);
+    REQUIRE_UNARY(available && *available == 3);
     std::uint64_t unchanged_result = 0;
     REQUIRE_UNARY(ComponentString::execute(*heap, VJCompilerHostIdentity::StringHostToLower,
         unchanged_arguments, string_shape, unchanged_result, *references, error));
     REQUIRE_UNARY(unchanged_result == unchanged->payload &&
         heap->available_entries(error) == available && heap->string(*unchanged, error) == "content-type");
 
-    const auto changed = heap->make_string(string_shape, "Content-TYPE", error);
+    REQUIRE_UNARY(ComponentString::execute(*heap, VJCompilerHostIdentity::StringHostTrim,
+        unchanged_arguments, string_shape, unchanged_result, *references, error));
+    REQUIRE_UNARY(unchanged_result == unchanged->payload && heap->available_entries(error) == available);
+
+    const std::array<std::span<const std::uint64_t>, 2> same_string{unchanged_word, unchanged_word};
+    const auto bool_shape = *shapes->graph().identity(2);
+    REQUIRE_UNARY(ComponentString::execute(*heap, VJCompilerHostIdentity::StringEqual,
+        same_string, bool_shape, unchanged_result, *references, error));
+    REQUIRE_UNARY(unchanged_result == 1 && heap->available_entries(error) == available);
+    const std::array<std::uint64_t, 1> invalid_word{0};
+    const std::array<std::span<const std::uint64_t>, 2> invalid_strings{invalid_word, invalid_word};
+    REQUIRE_UNARY(!ComponentString::execute(*heap, VJCompilerHostIdentity::StringEqual,
+        invalid_strings, bool_shape, unchanged_result, *references, error));
+
+    const auto changed = heap->make_string(string_shape, " Content-TYPE ", error);
     REQUIRE_UNARY(changed);
     const std::array<std::uint64_t, 1> changed_word{changed->payload};
     const std::array<std::span<const std::uint64_t>, 1> changed_arguments{changed_word};
@@ -7748,7 +7841,11 @@ static void lowercase_ascii_reuses_heap_string_without_reserving_an_entry() {
     REQUIRE_UNARY(ComponentString::execute(*heap, VJCompilerHostIdentity::StringHostToLower,
         changed_arguments, string_shape, changed_result, *references, error));
     REQUIRE_UNARY(changed_result != changed->payload &&
-        heap->string({VJ_VALUE_HEAP_HANDLE, heap->arena_id(), changed_result}, error) == "content-type");
+        heap->string({VJ_VALUE_HEAP_HANDLE, heap->arena_id(), changed_result}, error) == " content-type ");
+    REQUIRE_UNARY(ComponentString::execute(*heap, VJCompilerHostIdentity::StringHostTrim,
+        changed_arguments, string_shape, changed_result, *references, error));
+    REQUIRE_UNARY(changed_result != changed->payload &&
+        heap->string({VJ_VALUE_HEAP_HANDLE, heap->arena_id(), changed_result}, error) == "Content-TYPE");
     std::cout << "ASCII lowercase string reuses its checked heap handle; uppercase conversion remains allocating\n";
 }
 static void native_call_plans_are_lazy_and_generation_owned(){
@@ -7992,10 +8089,12 @@ static void indirect_host_catalogue_proof_requires_separate_callable_admission(b
         auto cold_map=CheckedOptimizedGeneration::prepare_closure_map(
             cold_original,cold_candidate,error,{},promotion_memory);
         if(!cold_map)std::cerr<<"candidate cache-accounting map: "<<error<<'\n';REQUIRE_UNARY(cold_map);
-        const auto source_plan=cold_original->current_function_plan(0);REQUIRE_UNARY(source_plan);
-        REQUIRE_UNARY(source_plan->block_indices.get_allocator().memory().get()==promotion_memory.get());
+        REQUIRE_UNARY(!cold_original->current_function_plan(0));
         REQUIRE_UNARY(cold_original->closure_sites()[0].captures.get_allocator().memory().get()==promotion_memory.get());
         REQUIRE_UNARY(promotion_memory->reserved_bytes()>sizeof(ComponentCandidateMemory));
+        const auto source_plan=cold_original->function_plan(0,error,promotion_memory);
+        REQUIRE_UNARY(source_plan);
+        REQUIRE_UNARY(source_plan->block_indices.get_allocator().memory().get()==promotion_memory.get());
     }
     REQUIRE_UNARY(original->ensure_function_plan(0,error));
     const auto original_caller_plan=original->function_plan(0,error);REQUIRE_UNARY(original_caller_plan);
@@ -8130,12 +8229,10 @@ static void indirect_host_catalogue_proof_requires_separate_callable_admission(b
             REQUIRE_UNARY(ComponentCollector::collect(*original_runtime->heap(),original_runtime->tasks().get(),
                 &roots,error,original_runtime->environments().get()));
         }
-        // A live activation retains its admitted target even after that
-        // target is no longer the program's current plan.
+        // A live caller retains its admitted plan. A subsequent call must
+        // resolve the target's current plan after invalidation.
         REQUIRE_UNARY(candidate->invalidate_function_plan_if_body_shape_mismatch(target,0));
-        // Existing frames retain their admitted plan after invalidation. The
-        // identity match does not replace the publisher's currentness check.
-        REQUIRE_UNARY(mapping->authorizes_function_plan(*candidate,target,target_plan.get()));
+        REQUIRE_UNARY(!mapping->authorizes_function_plan(*candidate,target,target_plan.get()));
         auto refreshed_host_proof=ComponentHostExecutor::prepare_candidate_host_bindings(candidate,error);
         REQUIRE_UNARY(refreshed_host_proof && refreshed_host_proof->matches_candidate(*mapping));
         REQUIRE_UNARY(matched_host_proof->matches_candidate(*mapping) && !mapping->current());
@@ -8166,7 +8263,14 @@ static void indirect_host_catalogue_proof_requires_separate_callable_admission(b
         REQUIRE_UNARY(direct->instruction<caller_plan->site_indices.size());
         const auto direct_index=caller_plan->site_indices[direct->instruction];
         REQUIRE_UNARY(direct_index<candidate->direct_sites().size());
-        auto direct_child=frames.enter_admitted_call(*frame,candidate->direct_sites()[direct_index].site,direct_plan->target,error);
+        const auto& direct_site=candidate->direct_sites()[direct_index].site;
+        const auto rejected=frames.enter_admitted_call(*frame,direct_site,direct_plan->target,error);
+        REQUIRE_UNARY(!rejected);
+        REQUIRE_UNARY(error=="call target differs from its executable body");
+        const auto current_direct_plan=mapping->function_plan(*candidate,2);
+        REQUIRE_UNARY(current_direct_plan && current_direct_plan->target);
+        REQUIRE_UNARY(current_direct_plan->target.get()!=direct_plan->target.get());
+        auto direct_child=frames.enter_admitted_call(*frame,direct_site,current_direct_plan->target,error);
         if(!direct_child)std::cerr<<error<<'\n';REQUIRE_UNARY(direct_child);
         auto host_boundary=frames.advance(*direct_child,64,error);if(!host_boundary)std::cerr<<error<<'\n';REQUIRE_UNARY(host_boundary);
         REQUIRE_UNARY(host_boundary->action==ComponentJobFrames::Action::Effect);
@@ -8204,20 +8308,9 @@ static void indirect_host_catalogue_proof_requires_separate_callable_admission(b
     auto all_functions_mapping=CheckedOptimizedGeneration::prepare_closure_map(original,candidate,error);
     REQUIRE_UNARY(all_functions_mapping && all_functions_mapping->current());
     REQUIRE_UNARY(!derivation->matches(*all_functions_mapping));
-    // Model the interval after a different body is published but before a
-    // stale plan is retired. Even a byte-identical copy is a different
-    // published body authority. No execution occurs during this control.
-    const auto certificate=original->functions()[target].certificate;REQUIRE_UNARY(certificate);
-    // The closure map deliberately leaves non-closure source plans lazy. This
-    // control exercises invalidation only after the target plan is demanded.
-    auto original_target_plan=original->function_plan(target,error);REQUIRE_UNARY(original_target_plan);
-    auto original_body=std::atomic_load_explicit(&certificate->body,std::memory_order_acquire);
-    REQUIRE_UNARY(original_body);
-    std::shared_ptr<const CheckedFunctionTables> replacement_body=std::make_shared<CheckedFunctionTables>(*original_body);
-    std::atomic_store_explicit(&certificate->body,replacement_body,std::memory_order_release);
-    REQUIRE_UNARY(!all_functions_mapping->current());
-    REQUIRE_UNARY(!CheckedOptimizedGeneration::acquire_plan_publication_lease(all_functions_mapping,error));
-    std::atomic_store_explicit(&certificate->body,original_body,std::memory_order_release);
+    // The closure map leaves a non-closure plan lazy. Demand it, then
+    // exercise invalidation through the publication owner.
+    REQUIRE_UNARY(original->function_plan(target,error));
     REQUIRE_UNARY(all_functions_mapping->current());
     REQUIRE_UNARY(original->invalidate_function_plan_if_body_shape_mismatch(target,0));
     REQUIRE_UNARY(!all_functions_mapping->current());
@@ -8421,29 +8514,63 @@ static void candidate_scheduler_publication_keeps_existing_roots(){
         const auto probe_function=std::max_element(functions->begin(),functions->end(),
             [](const Function& left,const Function& right){return left.value_count<right.value_count;});
         REQUIRE_UNARY(probe_function!=functions->end() && probe_function->value_count>0);
-        auto layout_scratch=std::make_shared<ComponentCandidateMemory>(1024*1024);
+        auto scalar_scratch=std::make_shared<ComponentCandidateMemory>(0);
         REQUIRE_UNARY(validate_cfg_aggregate_layouts(*probe_function,layouts->descriptors(),error,
-            layout_scratch.get()));
-        const auto layout_scratch_peak=layout_scratch->peak_reserved_bytes();
-        REQUIRE_UNARY(layout_scratch_peak>0 && layout_scratch->reserved_bytes()==0);
-        std::cout << "aggregate_layout_candidate_scratch_peak_bytes=" << layout_scratch_peak << '\n';
-        auto layout_scratch_limit=std::make_shared<ComponentCandidateMemory>(layout_scratch_peak-1);
-        bool layout_scratch_rejected=false;
-        try { (void)validate_cfg_aggregate_layouts(*probe_function,layouts->descriptors(),error,
-            layout_scratch_limit.get()); }
-        catch(const ComponentCandidateMemory::LimitExceeded&) { layout_scratch_rejected=true; }
-        REQUIRE_UNARY(layout_scratch_rejected && layout_scratch_limit->reserved_bytes()==0);
-        auto host_scratch=std::make_shared<ComponentCandidateMemory>(1024*1024);
-        REQUIRE_UNARY(validate_cfg_host_calls(*probe_function,tables,*layouts,error,host_scratch.get()));
-        const auto host_scratch_peak=host_scratch->peak_reserved_bytes();
-        REQUIRE_UNARY(host_scratch_peak>0 && host_scratch->reserved_bytes()==0);
-        std::cout << "host_call_candidate_scratch_peak_bytes=" << host_scratch_peak << '\n';
-        auto host_scratch_limit=std::make_shared<ComponentCandidateMemory>(host_scratch_peak-1);
-        bool host_scratch_rejected=false;
-        try { (void)validate_cfg_host_calls(*probe_function,tables,*layouts,error,
-            host_scratch_limit.get()); }
-        catch(const ComponentCandidateMemory::LimitExceeded&) { host_scratch_rejected=true; }
-        REQUIRE_UNARY(host_scratch_rejected && host_scratch_limit->reserved_bytes()==0);
+            scalar_scratch.get()));
+        REQUIRE_UNARY(validate_cfg_host_calls(*probe_function,tables,*layouts,error,scalar_scratch.get()));
+        REQUIRE_UNARY(scalar_scratch->peak_reserved_bytes()==0);
+
+        const auto verify_scratch_budget = [&](auto validate) {
+            auto measured_scratch = std::make_shared<ComponentCandidateMemory>(4096);
+            REQUIRE_UNARY(validate(measured_scratch.get()));
+            const auto bytes = measured_scratch->peak_reserved_bytes();
+            REQUIRE_UNARY(bytes > 0 && measured_scratch->reserved_bytes() == 0);
+            auto limited_scratch = std::make_shared<ComponentCandidateMemory>(bytes - 1);
+            bool rejected = false;
+            try { (void)validate(limited_scratch.get()); }
+            catch (const ComponentCandidateMemory::LimitExceeded&) { rejected = true; }
+            REQUIRE_UNARY(rejected && limited_scratch->reserved_bytes() == 0);
+        };
+        Function record_read{};
+        record_read.value_count = 3;
+        record_read.value_types = {ScalarType::Handle, ScalarType::Int, ScalarType::Int};
+        record_read.blocks.resize(2);
+        Instruction read{};
+        read.opcode = Opcode::RecordPrimitive;
+        read.result = 2;
+        read.result_type = ScalarType::Int;
+        read.local_slot = 1;
+        read.immediate = 2;
+        read.call_arguments = {0, 1};
+        record_read.blocks[0].instructions.push_back(std::move(read));
+        Instruction field{};
+        field.opcode = Opcode::IntConstant;
+        field.result = 1;
+        record_read.blocks[1].instructions.push_back(std::move(field));
+        const std::array record_layouts{AggregateLayout{AggregateKind::Record, {{ValueKind::Int}}}};
+        verify_scratch_budget([&](auto* scratch) {
+            return validate_cfg_aggregate_layouts(record_read,record_layouts,error,scratch);
+        });
+
+        Function host_call{};
+        host_call.value_count = 2;
+        host_call.value_types = {ScalarType::Function, ScalarType::NullableHandle};
+        host_call.blocks.resize(2);
+        Instruction invoke{};
+        invoke.opcode = Opcode::CallIndirect;
+        invoke.result = 1;
+        invoke.left = 0;
+        invoke.result_type = ScalarType::NullableHandle;
+        host_call.blocks[0].instructions.push_back(std::move(invoke));
+        Instruction target{};
+        target.opcode = Opcode::HostFunctionId;
+        target.result = 0;
+        target.host_module_index = optional_runtime_module;
+        target.host_function_ordinal = static_cast<std::uint32_t>(OptionalOperation::None);
+        host_call.blocks[1].instructions.push_back(std::move(target));
+        verify_scratch_budget([&](auto* scratch) {
+            return validate_cfg_host_calls(host_call,tables,*layouts,error,scratch);
+        });
 
         auto retained_memory=std::make_shared<ComponentCandidateMemory>(1024*1024);
         std::weak_ptr<ComponentCandidateMemory> retained_owner=retained_memory;
@@ -8991,7 +9118,13 @@ static void candidate_scheduler_publication_keeps_existing_roots(){
     stopping->tiers()->enable_native_promotion();
     for(std::uint32_t i=0;i<ComponentExecutionTiers::optimized_promotion_threshold;++i)
         (void)stopping->tiers()->promote_native_for_invocation(4);
-    REQUIRE_UNARY(!stopping->start_candidate_work(error) && error=="candidate compiler capacity is busy");
+    error.reserve(64);
+    fail_after=0;
+    const bool contending_started=stopping->start_candidate_work(error);
+    const bool contending_allocated=fail_after<0;
+    fail_after=-1;
+    REQUIRE_UNARY(!contending_started && error=="candidate compiler capacity is busy");
+    REQUIRE_UNARY(!contending_allocated);
     bool installed=false;
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(60);
     while(!installed && std::chrono::steady_clock::now()<deadline){
@@ -9903,7 +10036,10 @@ static void rooted_native_allocations_keep_capacity_fallback(){
                 REQUIRE_UNARY(!scheduler.complete_allocating_kernel(*job,error));
                 REQUIRE_UNARY(error=="allocating kernel capacity exhausted after its collection retry");
                 REQUIRE_UNARY(submitted->synchronous_result->empty());
-                REQUIRE_UNARY(scheduler.cancel(*job,error));
+                REQUIRE_UNARY(!scheduler.cancel(*job,error));
+                REQUIRE_UNARY(error=="scheduler cancellation requires its ready, running or waiting job");
+                {ComponentJobScheduler::CollectionLease lease(scheduler);auto roots=scheduler.root_source();REQUIRE_UNARY(runtime->heap()->collect(&roots,error));}
+                REQUIRE_UNARY(runtime->heap()->available_entries(error)==capacity);
                 continue;
             }
             REQUIRE_UNARY(garbage && !runtime->heap()->string(*garbage,error));
@@ -10772,6 +10908,8 @@ static CandidateRetryRun candidate_retry_after_lazy_body_publication() {
     REQUIRE_UNARY(program->candidate_retry_epoch() > retry_before);
     REQUIRE_UNARY(program->candidate_plan_invalidation_epoch() == invalidation_before);
     REQUIRE_UNARY(program->candidate_source_body_epoch() > source_body_before);
+    REQUIRE_UNARY(program->candidate_source_body_change_since(source_body_before) == 1);
+    REQUIRE_UNARY(!program->candidate_source_body_change_since(program->candidate_source_body_epoch()));
     release_workers.store(true, std::memory_order_release);
     for (auto& blocker : blockers) (void)blocker.get();
 
@@ -10820,6 +10958,7 @@ static void candidate_source_epoch_retry_keeps_checked_result() {
     run.runtime.reset();
     const auto profile=profile_file.read();
     REQUIRE_UNARY(profile.find("\"cancelled\":{\"attempts\":1,")!=std::string::npos);
+    REQUIRE_UNARY(profile.find("\"lastSourceBodyChange\":{\"function\":1,\"name\":\"")!=std::string::npos);
     REQUIRE_UNARY(profile.find("\"shutdownDiscarded\":{\"attempts\":0,")!=std::string::npos);
 }
 
@@ -12627,6 +12766,8 @@ static void run_http_generation_scenario() {
             REQUIRE_UNARY(input.good());
             const std::string source_text((std::istreambuf_iterator<char>(input)), {});
             REQUIRE_UNARY(!input.bad());
+            const auto stdlib = vj::test::module_source_path("engine/stdlib/std/http.vj").parent_path();
+            REQUIRE_EQ(::setenv("VJ_STDLIB_PATH", stdlib.c_str(), 1), 0);
             auto source_owner = vj::semantic::CheckedSourceOwner::check(
                 source_text, canonical.string(), error);
             if (!source_owner) std::cerr << "source Blog package check failed: " << error << '\n';
@@ -13175,7 +13316,6 @@ static void expression_structure_index_is_authenticated() {
     summary.statement_structure_keys.insert(&root);
     summary.execution_structure_validated = true;
     summary.expression_order = {&expression};
-    summary.expression_order_keys.insert(&expression);
     CheckedExpressionStructure structure;
     structure.expression = &expression;
     structure.kind = expression.type;
@@ -13216,7 +13356,6 @@ static void expression_structure_index_is_authenticated() {
     ASTExpr second{};
     second.type = expression.type;
     summary.expression_order.push_back(&second);
-    summary.expression_order_keys.insert(&second);
     structure.expression = &second;
     summary.expression_structures.push_back(structure);
     summary.expression_structure_index.emplace(&second, 1);
@@ -13224,6 +13363,10 @@ static void expression_structure_index_is_authenticated() {
     second_fact.expression = &second;
     const CheckedBodyFact two_facts[]{fact, second_fact};
     REQUIRE_UNARY(CheckedTypedBody::seal(&owner, summary, two_facts, error));
+    auto repeated_order = summary;
+    repeated_order.expression_order[1] = &expression;
+    REQUIRE_UNARY(!CheckedTypedBody::seal(&owner, repeated_order, two_facts, error));
+    REQUIRE_UNARY(error == "typed body seal found an invalid expression structure index");
     auto permuted = summary;
     std::swap(permuted.expression_structures[0], permuted.expression_structures[1]);
     permuted.expression_structure_index[&expression] = 1;
@@ -13305,6 +13448,13 @@ static void semantic_fact_storage_is_body_owned() {
     auto snapshot = first;
     const auto* second_records = second.facts().data();
     REQUIRE_UNARY(snapshot.facts().data() == first.facts().data());
+    first.release_fact_publication_index();
+    REQUIRE_UNARY(first.fact_storage->index.empty());
+    REQUIRE_UNARY(snapshot.facts().data() == first.facts().data());
+    auto& rebuilt = first.mutable_facts().publication_index();
+    REQUIRE_UNARY(rebuilt.size() == 1);
+    REQUIRE_UNARY(rebuilt.at(CheckedBodyFactKey{
+        first_fact.kind, first_fact.owner, first_fact.expression, nullptr, nullptr}) == 0);
     first = CheckedBodySummary{};
     REQUIRE_UNARY(first.facts().empty() && !first.execution_structure_validated);
     first.mutable_facts().records.push_back(first_fact);
@@ -13648,11 +13798,12 @@ static void numeric_leaf_inlining_preserves_conversion_operands() {
         REQUIRE_UNARY(component->executable_body(i) == original_bodies[i]);
     // Saturate the pool before all workers enter capture. A nested submit
     // followed by a wait would leave no worker available to run the jobs.
+    const auto compiler_capacity = compiler_pool->worker_capacity();
     std::atomic<std::size_t> compiler_workers_ready{0};
     std::atomic<bool> start_compiler_captures{false};
     std::atomic<std::size_t> compiler_captures_succeeded{0};
     std::vector<CheckedComponentProgram::CompilerPool::AsyncResult> saturated_captures;
-    for (std::size_t i = 0; i < compiler_pool->worker_count(); ++i) {
+    for (std::size_t i = 0; i < compiler_capacity; ++i) {
         saturated_captures.push_back(compiler_pool->submit_async([&] {
             compiler_workers_ready.fetch_add(1, std::memory_order_release);
             while (!start_compiler_captures.load(std::memory_order_acquire)) std::this_thread::yield();
@@ -13663,10 +13814,10 @@ static void numeric_leaf_inlining_preserves_conversion_operands() {
         }));
     }
     const auto saturation_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (compiler_workers_ready.load(std::memory_order_acquire) != compiler_pool->worker_count() &&
+    while (compiler_workers_ready.load(std::memory_order_acquire) != compiler_capacity &&
         std::chrono::steady_clock::now() < saturation_deadline)
         std::this_thread::yield();
-    REQUIRE_UNARY(compiler_workers_ready.load(std::memory_order_acquire) == compiler_pool->worker_count());
+    REQUIRE_UNARY(compiler_workers_ready.load(std::memory_order_acquire) == compiler_capacity);
     start_compiler_captures.store(true, std::memory_order_release);
     for (auto& task : saturated_captures) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -13675,13 +13826,13 @@ static void numeric_leaf_inlining_preserves_conversion_operands() {
         REQUIRE_UNARY(task.ready());
         (void)task.get();
     }
-    REQUIRE_UNARY(compiler_captures_succeeded.load() == compiler_pool->worker_count());
+    REQUIRE_UNARY(compiler_captures_succeeded.load() == compiler_capacity);
     // Keep every compiler worker occupied, observe the capture's queued job,
     // then cancel before letting any worker dequeue it.
     compiler_workers_ready.store(0);
     start_compiler_captures.store(false);
     saturated_captures.clear();
-    for (std::size_t i = 0; i < compiler_pool->worker_count(); ++i) {
+    for (std::size_t i = 0; i < compiler_capacity; ++i) {
         saturated_captures.push_back(compiler_pool->submit_async([&] {
             compiler_workers_ready.fetch_add(1, std::memory_order_release);
             while (!start_compiler_captures.load(std::memory_order_acquire)) std::this_thread::yield();
@@ -13689,9 +13840,9 @@ static void numeric_leaf_inlining_preserves_conversion_operands() {
         }));
     }
     const auto queue_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (compiler_workers_ready.load(std::memory_order_acquire) != compiler_pool->worker_count() &&
+    while (compiler_workers_ready.load(std::memory_order_acquire) != compiler_capacity &&
         std::chrono::steady_clock::now() < queue_deadline) std::this_thread::yield();
-    const bool all_workers_occupied = compiler_workers_ready.load(std::memory_order_acquire) == compiler_pool->worker_count();
+    const bool all_workers_occupied = compiler_workers_ready.load(std::memory_order_acquire) == compiler_capacity;
     std::stop_source queued_stop;
     std::string queued_error;
     bool queued_capture_succeeded = false;
@@ -14613,9 +14764,19 @@ static void lazy_lambda_publishes_its_environment_prefix() {
     if (!linked) std::cerr << "lazy environment partial link: " << error << '\n';
     REQUIRE_UNARY(linked);
     REQUIRE_UNARY(linked->function_is_lazy(target));
-    auto optimized=linked->republish_optimized(error);
+    struct RepublishEvidence { bool moved_rows = false; bool reused_aggregate_host = false; } evidence;
+    const CheckedSourceProgram::LoweringProfile profile{
+        [](void* context,const char* phase,double){
+            auto& evidence = *static_cast<RepublishEvidence*>(context);
+            if(std::string_view(phase)=="artifact.optimized.baseline-republish.functions-moved")
+                evidence.moved_rows = true;
+            if(std::string_view(phase)=="artifact.optimized.baseline-republish.aggregate-host-reused")
+                evidence.reused_aggregate_host = true;
+        }, &evidence};
+    auto optimized=linked->republish_optimized(error,&profile);
     if (!optimized) std::cerr << "lazy environment optimized republish: " << error << '\n';
     REQUIRE_UNARY(optimized && optimized->function_is_lazy(target));
+    REQUIRE_UNARY(evidence.moved_rows && evidence.reused_aggregate_host);
     auto code=CheckedComponentProgram::freeze(optimized,4096,error);REQUIRE_UNARY(code);
     auto run=ComponentProductSession::create(code,32,4096,error);REQUIRE_UNARY(run);
     auto result=run->execute(error);REQUIRE_UNARY(result && result->scalar(error)->bits==42);
@@ -16685,6 +16846,25 @@ static std::shared_ptr<const CheckedComponentProgram> compile_http_worker_fixtur
     return program;
 }
 
+TEST_CASE("vjblog_application_routes_admit_local_array_appends") {
+    const auto path = vj::test::module_source_path("vjblog/api.vj").string();
+    std::ifstream input(path, std::ios::binary);
+    REQUIRE_UNARY(input.good());
+    const std::string source((std::istreambuf_iterator<char>(input)), {});
+    const auto program = compile_http_worker_fixture(source, path);
+    const auto names = program->source()->function_names();
+    const auto found = std::find_if(names.begin(), names.end(), [](const auto& name) {
+        return name == "applicationRoutes" || name.ends_with("::applicationRoutes");
+    });
+    REQUIRE_UNARY(found != names.end());
+    const auto index = static_cast<std::uint32_t>(found - names.begin());
+    std::string error;
+    REQUIRE_UNARY(program->ensure_function_plan(index, error));
+    const auto plan = program->function_plan(index, error);
+    REQUIRE_UNARY(plan);
+    CHECK_UNARY(!plan->local_array_appends.empty());
+}
+
 TEST_CASE("component_product_sessions_share_one_http_rate_limit") {
     const auto path = vj::test::module_source_path("tests/fixtures/cppHttpRateLimitSource.vj").string();
     const std::string source =
@@ -16771,9 +16951,11 @@ TEST_CASE("component_product_supervisor_serves_checked_workers_on_one_port") {
     });
     std::string error;
     const bool served = run_http_workers(2, 2,
-        [&](std::shared_ptr<SharedHttpRateLimits> rate_limits, std::string& detail) {
+        [&](std::shared_ptr<SharedHttpRateLimits> rate_limits,
+            std::shared_ptr<SqliteWorkerQueue::ExecutionPool> sqlite_executor, std::string& detail) {
             auto session = ComponentProductSession::create(program, 256, 4096, detail,
-                {}, stdout, {}, nullptr, nullptr, false, {}, std::move(rate_limits));
+                {}, stdout, {}, nullptr, nullptr, false, {}, std::move(rate_limits),
+                std::move(sqlite_executor));
             if (session) ++sessions;
             return session;
         }, [&](unsigned port) {
@@ -17119,6 +17301,10 @@ TEST_CASE("generic_no_region_allows_hot_async_site_trace") {
     generic_no_region_allows_hot_async_site_trace();
 }
 
+TEST_CASE("short_async_resume_allows_general_trace_region") {
+    generic_no_region_allows_hot_async_site_trace(true);
+}
+
 TEST_CASE("async_trace_allocation_failure_keeps_checked_execution") {
     async_trace_allocation_failure_keeps_checked_execution();
 }
@@ -17425,6 +17611,133 @@ TEST_CASE("host_wake_during_post_handler_is_replayed") {
 
 TEST_CASE("host_deferred_wake_drains_sources_once") {
     host_deferred_wake_drains_sources_once();
+}
+
+enum class AsyncResultCall { Direct, Indirect, Forwarded };
+
+static std::shared_ptr<const CheckedComponentProgram> direct_async_result_program(
+    std::string& error, AsyncResultCall call = AsyncResultCall::Direct) {
+    auto compiler = vj::semantic::CheckedSourceOwner::check(call == AsyncResultCall::Forwarded
+        ? "async func fetchValue(value: int) -> int { return value; } "
+          "async func main() -> int { let captured = 41; "
+          "let fetch: func() -> Task<int> = () => fetchValue(captured); "
+          "let value = await fetch(); return value + 1; }"
+        : call == AsyncResultCall::Indirect
+        ? "async func main() -> int { let captured = 41; "
+          "let fetch: func() -> Task<int> = async () => captured; "
+          "let value = await fetch(); return value + 1; }"
+        : "async func fetchValue() -> int { return 41; } "
+          "async func main() -> int { let value = await fetchValue(); return value + 1; }",
+        vj::test::module_source_path("tests/directAsyncResult.vj").string(), error);
+    REQUIRE_UNARY(compiler);
+    const auto* entry = symbol_table_lookup(compiler->graph().nodes()[0].analyzer->symbol_table, "main");
+    REQUIRE_UNARY(entry);
+    auto lowered = CheckedSourceProgram::lower_admitted_graph(compiler->graph(), *entry, error);
+    REQUIRE_UNARY(lowered);
+    lowered->attach_source_generation(compiler);
+    auto source = std::move(*lowered).publish(error);
+    REQUIRE_UNARY(source);
+    auto program = CheckedComponentProgram::freeze(source, 4096, error);
+    REQUIRE_UNARY(program);
+    return program;
+}
+
+TEST_CASE("cpp_direct_async_result_skips_task_publication") {
+    std::string error;
+    const auto program = direct_async_result_program(error);
+    const auto entry_index = program->source()->entry_function();
+    auto plan = program->function_plan(entry_index, error);
+    REQUIRE_UNARY(plan && plan->direct_results.size() == 1);
+    auto runtime = ComponentJobRuntime::create(program, 2, 8192, error);
+    REQUIRE_UNARY(runtime);
+    ComponentJobFrames frames(program->shapes(), runtime->references(), 8192, 128, 64);
+    auto parent = frames.push(plan->frame, error);
+    REQUIRE_UNARY(parent);
+    REQUIRE_UNARY(frames.bind_execution(*parent, program, entry_index, error));
+    REQUIRE_UNARY(frames.bind_tasks(runtime->tasks(), error));
+    REQUIRE_UNARY(frames.bind_roots(runtime->roots(), error));
+    const auto effect = frames.advance(*parent, 64, error);
+    REQUIRE_UNARY(effect && effect->action == ComponentJobFrames::Action::Effect);
+    REQUIRE_EQ(effect->instruction, plan->direct_results.front().call);
+    const auto& site = program->direct_sites()[plan->site_indices[effect->instruction]];
+    auto target = program->function_plan(site.resolved_target, error);
+    REQUIRE_UNARY(target);
+    auto child = frames.enter_admitted_fused_async_call(
+        *parent, site.site, target->target, runtime->roots(), error, nullptr, true);
+    REQUIRE_UNARY(child);
+    REQUIRE_UNARY(!runtime->tasks()->collection_due(error));
+    const auto child_return = frames.advance(*child, 64, error);
+    REQUIRE_UNARY(child_return && child_return->action == ComponentJobFrames::Action::Return);
+    REQUIRE_UNARY(frames.finish_call(*child, child_return->result, error));
+    const auto parent_return = frames.advance(*parent, 64, error);
+    REQUIRE_UNARY(parent_return && parent_return->action == ComponentJobFrames::Action::Return);
+    REQUIRE_UNARY(parent_return->result);
+    REQUIRE_UNARY(frames.with_value(*parent, *parent_return->result, [](auto words) {
+        return words.size() == 1 && words[0] == 42;
+    }, error));
+    REQUIRE_UNARY(frames.pop(*parent, error));
+}
+
+static void verify_async_result_delivery(AsyncResultCall call) {
+    std::string error;
+    const auto program = direct_async_result_program(error, call);
+    const auto entry = program->source()->entry_function();
+    auto runtime = ComponentJobRuntime::create(program, 4, 8192, error);
+    REQUIRE_UNARY(runtime);
+    const auto tiers = runtime->tiers();
+    if (call != AsyncResultCall::Forwarded) {
+        REQUIRE_UNARY(await_test_baseline(tiers, error));
+        tiers->enable_native_promotion();
+        for (unsigned invocation = 0; invocation <= ComponentExecutionTiers::native_promotion_threshold; ++invocation)
+            (void)tiers->promote_native_for_invocation(entry);
+    }
+
+    const auto file = std::unique_ptr<std::FILE, decltype(&std::fclose)>(std::tmpfile(), std::fclose);
+    REQUIRE_UNARY(file);
+    ComponentCostProfile profile(file.get(), attribution_test_clock, 1);
+    profile.bind(program->source()->function_names());
+    ComponentJobScheduler scheduler(program, runtime->references(), runtime->roots(),
+        runtime->tasks(), 4, 8192, 128, runtime->environments(), runtime->roots(),
+        runtime->module(), nullptr, &profile);
+    const auto root = scheduler.submit_root(entry, {}, error, tiers, runtime->operations());
+    REQUIRE_UNARY(root);
+    const auto job = scheduler.pop(error);
+    REQUIRE_UNARY(job);
+    const auto step = scheduler.advance(*job, 64, error);
+    if (!step) std::cerr << error << '\n';
+    REQUIRE_UNARY(step && step->boundary && step->boundary->action == ComponentJobFrames::Action::Return);
+    REQUIRE_UNARY(scheduler.finish(*job, error));
+    REQUIRE_UNARY(runtime->tasks()->borrow_result(root->task, [](auto words, std::string&) {
+        return words.size() == 1 && words[0] == 42;
+    }, error));
+    // The root accounts for one publication. Publishing a child Task
+    // would reach this store's two-publication collection threshold.
+    REQUIRE_UNARY(!runtime->tasks()->collection_due(error));
+    REQUIRE_UNARY(scheduler.shutdown(error));
+    profile.close();
+    REQUIRE_EQ(std::fseek(file.get(), 0, SEEK_SET), 0);
+    std::string report;
+    char bytes[4096];
+    while (const auto count = std::fread(bytes, 1, sizeof(bytes), file.get()))
+        report.append(bytes, count);
+    if (call != AsyncResultCall::Forwarded) {
+        const auto activation = call == AsyncResultCall::Indirect
+            ? "\"nativeIndirectActivations\":1," : "\"nativeDirectCalls\":1,";
+        REQUIRE_UNARY(report.find(activation) != std::string::npos);
+    }
+    REQUIRE_UNARY(report.find("\"asyncDirectResultCompletions\":1,") != std::string::npos);
+}
+
+TEST_CASE("cpp_native_async_result_skips_task_publication") {
+    verify_async_result_delivery(AsyncResultCall::Direct);
+}
+
+TEST_CASE("cpp_native_indirect_async_result_skips_task_publication") {
+    verify_async_result_delivery(AsyncResultCall::Indirect);
+}
+
+TEST_CASE("cpp_forwarded_async_result_skips_task_publication") {
+    verify_async_result_delivery(AsyncResultCall::Forwarded);
 }
 
 TEST_CASE("cpp_async_lambda_shared_cell_survives_await") {

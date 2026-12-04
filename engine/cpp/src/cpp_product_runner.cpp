@@ -92,7 +92,14 @@ public:
         std::optional<StartupPhaseTimer> phase;
         if(!standalone_)
             phase.emplace(startup_trace_event,startup_trace_context,"cpp.component-scheduler-drive");
-        std::string error;auto completed=function?execution_->submit(*function,error,standalone_):execution_->execute(error,standalone_);
+        bool listen_on_owner = false;
+#ifndef _WIN32
+        if (const char* workers = standalone_ ? std::getenv("VJ_HTTP_EXECUTION_WORKERS") : nullptr)
+            listen_on_owner = std::string_view(workers) == "1";
+#endif
+        std::string error;
+        auto completed = function ? execution_->submit(*function,error,standalone_)
+                                  : execution_->execute(error,standalone_,listen_on_owner);
         if(!completed){set_error(buffer,size,error);return {};}
         result->value.emplace(std::move(*completed));set_error(buffer,size,{});return result;
     }
@@ -227,17 +234,30 @@ std::optional<int> vj_cpp_product_run_process(
             set_error(buffer, size, "VJ_HTTP_EXECUTION_WORKERS requires a count from 1 to 4 and an admitted source path");
             return {};
         }
-        std::string error;
-        constexpr std::size_t connection_queue_capacity = 256;
-        const bool served = vj::engine::cpp::run_http_workers(
-            static_cast<std::size_t>(workers[0] - '0'), connection_queue_capacity,
-            [&](std::shared_ptr<vj::engine::cpp::SharedHttpRateLimits> rate_limits, std::string& detail) {
-                return ComponentProductSession::create(program, kProductComponentEntryCapacity,
-                    16 * 1024 * 1024, detail, {storage, kProductSqliteBusyTimeoutMs}, stdout,
-                    path, nullptr, nullptr, aot_package, native_image, std::move(rate_limits));
-            }, {}, error);
-        set_error(buffer, size, error);
-        return served ? std::optional<int>(0) : std::nullopt;
+        const auto worker_count = static_cast<std::size_t>(workers[0] - '0');
+        const auto serve = VjHostFunctionId{
+            vj_http_host_module, static_cast<unsigned>(VJCompilerHostIdentity::HttpServe)};
+        // Without the checked serve capability, the entry cannot publish a
+        // listener. Run it once through the ordinary process owner.
+        if (worker_count > 1 && source.host_signature(serve)) {
+            std::string error;
+            constexpr std::size_t connection_queue_capacity = 256;
+            const VjCppStartupTraceEventFn worker_trace = vj::runtime::startup_trace_process_enabled()
+                ? +[](void*, const char* phase, double duration_ms) {
+                    vj::runtime::startup_trace_process_event(phase, duration_ms);
+                }
+                : nullptr;
+            const bool served = vj::engine::cpp::run_http_workers(
+                worker_count, connection_queue_capacity,
+                [&](std::shared_ptr<vj::engine::cpp::SharedHttpRateLimits> rate_limits,
+                    std::shared_ptr<vj::engine::cpp::SqliteWorkerQueue::ExecutionPool> sqlite_executor, std::string& detail) {
+                    return ComponentProductSession::create(program, kProductComponentEntryCapacity,
+                        16 * 1024 * 1024, detail, {storage, kProductSqliteBusyTimeoutMs}, stdout,
+                        path, worker_trace, nullptr, aot_package, native_image, std::move(rate_limits), std::move(sqlite_executor));
+                }, {}, error);
+            set_error(buffer, size, error);
+            return served ? std::optional<int>(0) : std::nullopt;
+        }
     }
 #endif
     auto result=vj_cpp_product_run_component(std::move(program),path,buffer,size,trace,context,

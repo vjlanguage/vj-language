@@ -1,0 +1,19 @@
+import io from "std.io"
+import strings from "std.string"
+
+func main() -> int {
+    mut values: [string] = []
+    mut index = 0
+    while index < 70 {
+        values.append("element-" + strings.fromInt(index))
+        index = index + 1
+    }
+    if values.length != 70 { return 1 }
+    index = 0
+    while index < values.length {
+        if values[index] != "element-" + strings.fromInt(index) { return 2 }
+        index = index + 1
+    }
+    io.print("CHECKED_LOCAL_ARRAY_FRESH_PASS")
+    return 0
+}

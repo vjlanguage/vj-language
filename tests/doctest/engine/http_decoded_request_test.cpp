@@ -75,3 +75,22 @@ TEST_CASE("HTTP decoded request applies UTF-8 replacement and body BOM policy") 
     CHECK(decoded_embedded_bom.body_bytes ==
           std::vector<std::uint8_t>(embedded_bom.begin(), embedded_bom.end()));
 }
+
+TEST_CASE("HTTP request decoding consumes the ordered header buffer") {
+    using namespace vj::engine::cpp;
+
+    HttpTransportRequest request;
+    request.headers.emplace_back("X-Example", std::string(128, 'A'));
+    request.headers.emplace_back("x-example", "\xe9");
+    const auto* rows = request.headers.data();
+    const auto* ascii = request.headers[0].second.data();
+
+    const auto decoded = http_decode_request(std::move(request));
+    REQUIRE(decoded.headers.size() == 2);
+    CHECK(decoded.headers.data() == rows);
+    CHECK(decoded.headers[0].second.data() == ascii);
+    CHECK(decoded.headers[0].first == "x-example");
+    CHECK(decoded.headers[0].second == std::string(128, 'A'));
+    CHECK(decoded.headers[1].first == "x-example");
+    CHECK(decoded.headers[1].second == "\xc3\xa9");
+}

@@ -60,6 +60,35 @@ TEST_CASE("component heap arrays, roots, generations, and resources") {
     REQUIRE(!heap->make_string(word(5), std::string_view("\xed\xa0\x80", 3), error));
     REQUIRE(!heap->make_string(word(5), std::string_view("\xf4\x90\x80\x80", 4), error));
     REQUIRE(heap->make_string(word(5), "\xf0\x9f\x98\x80", error));
+    {
+        ComponentHeap transfer(shapes, 4, 4096);
+        std::string input(256, 'a');
+        const auto* backing = input.data();
+        const auto moved = transfer.make_string_owned(word(5), std::move(input), error);
+        REQUIRE(moved);
+        const char* terminated=nullptr;
+        const auto view = transfer.string(*moved, error,&terminated);
+        REQUIRE(view);
+        CHECK(view->data() == backing);
+        CHECK(terminated == backing);
+        CHECK(*view == std::string(256, 'a'));
+        CHECK_FALSE(transfer.make_string_owned(word(5), std::string("\xc0\xaf", 2), error));
+        CHECK_FALSE(transfer.make_string_owned(word(11), std::string("wrong type"), error));
+        const auto middle = transfer.make_string_slice(
+            word(5), *transfer.string_info(*moved, error), 17, 200, error);
+        REQUIRE(middle);
+        REQUIRE(transfer.string(*middle,error,&terminated));
+        CHECK(terminated == nullptr);
+        const auto tail=transfer.make_string_slice(word(5),*transfer.string_info(*moved,error),17,256,error);
+        REQUIRE(tail);
+        REQUIRE(transfer.string(*tail,error,&terminated));
+        CHECK(terminated == backing+17);
+        const auto lease = transfer.string_info(*middle, error)->share_data();
+        REQUIRE(transfer.collect(nullptr, error));
+        CHECK_FALSE(transfer.validate(5, *middle, error));
+        CHECK(lease.get() == backing + 17);
+        CHECK(std::string_view(lease.get(), 183) == std::string(183, 'a'));
+    }
     const std::uint8_t arbitrary[]{0xff, 0, 0xc0};
     REQUIRE(heap->make_bytes(word(11), arbitrary, error));
     {
@@ -117,6 +146,34 @@ TEST_CASE("component heap arrays, roots, generations, and resources") {
     REQUIRE((*heap->array_element(array, 0, error))[1] == UINT64_MAX);
     REQUIRE((*heap->array_element(array, 1, error))[1] == std::bit_cast<std::uint64_t>(-0.0));
     REQUIRE(!heap->array_element(array, 4, error));
+    const auto checked_element = heap->array_element(6, array, 1, error);
+    REQUIRE(checked_element);
+    REQUIRE((*checked_element)[1] == std::bit_cast<std::uint64_t>(-0.0));
+    REQUIRE(!heap->array_element(6, array, UINT64_MAX, error));
+    REQUIRE(!heap->array_element(16, array, 0, error));
+    {
+        ComponentHeap prefixes(shapes, 64, 4096, policy);
+        const std::uint64_t left[]{2, 41}, right[]{2, 42};
+        const auto empty = prefixes.make_array(word(6), 0, {}, error);
+        REQUIRE(empty);
+        const auto first = prefixes.make_array_update(word(6), *empty, 0,
+            left, true, error);
+        REQUIRE(first);
+        const auto borrowed = prefixes.array_element(*first, 0, error);
+        REQUIRE(borrowed);
+        const auto second = prefixes.make_array_update(word(6), *first, 1,
+            *borrowed, true, error);
+        REQUIRE(second);
+        const auto branch = prefixes.make_array_update(word(6), *first, 1,
+            right, true, error);
+        REQUIRE(branch);
+        REQUIRE(prefixes.array_words(*first, error)->size() == 2);
+        REQUIRE((*prefixes.array_element(*second, 1, error))[1] == 41);
+        REQUIRE((*prefixes.array_element(*branch, 1, error))[1] == 42);
+        const auto extended_prefix = prefixes.make_array_extend(word(6), *first, *first, error);
+        REQUIRE(extended_prefix);
+        REQUIRE(prefixes.array_words(*extended_prefix, error)->size() == 4);
+    }
     // Array extension must preserve immutable source chunks while handling a
     // partial source tail, a completed tail, and a multi-chunk extension.
     std::vector<std::uint64_t> extension_words;
@@ -128,9 +185,19 @@ TEST_CASE("component heap arrays, roots, generations, and resources") {
     const auto extension = *heap->make_array(word(6), 130, extension_words, error);
     const auto extended = *heap->make_array_extend(word(6), array, extension, error);
     REQUIRE(heap->array_count(extended, error) == 134);
-    REQUIRE((*heap->array_element(extended, 3, error))[1] == 4);
+    REQUIRE((*heap->array_element(extended, 3, error))[1] == elements[7]);
     REQUIRE((*heap->array_element(extended, 4, error))[1] == 1000);
     REQUIRE((*heap->array_element(extended, 133, error))[1] == 1129);
+    {
+        const auto rows=heap->array_view(6,extended,error);
+        REQUIRE(rows);
+        REQUIRE(rows->size()==134);
+        REQUIRE((*rows->get(63))[1]==1059);
+        REQUIRE((*rows->get(64))[1]==1060);
+        REQUIRE((*rows->get(133))[1]==1129);
+        REQUIRE_FALSE(rows->get(134));
+        REQUIRE_FALSE(heap->array_view(7,extended,error));
+    }
     REQUIRE(heap->array_count(array, error) == 4);
     const std::uint64_t bad_bool[]{1, 2}, bad_tag[]{7, 0};
     REQUIRE(!heap->make_array(word(6), 1, bad_bool, error));

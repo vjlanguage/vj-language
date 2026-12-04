@@ -750,13 +750,13 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> vj_cpp_product_comp
         set_error(error_buffer, error_buffer_size, "C++ product lowering requires its checked package session");
         return {};
     }
-    {
-        const auto* typed_product = analyzer->package_session->typed_product();
-        if (!typed_product || !typed_product->sealed()) {
-            set_error(error_buffer, error_buffer_size,
-                "C++ product lowering requires a sealed package typed product");
-            return {};
-        }
+    const auto* typed_product = analyzer->package_session->typed_product();
+    auto graph_owner = analyzer->package_session->sealed_compilation_graph();
+    if (!typed_product || !typed_product->sealed() || !graph_owner ||
+        graph_owner->nodes().empty() || graph_owner->nodes().front().analyzer != analyzer) {
+        set_error(error_buffer, error_buffer_size,
+            "C++ product lowering requires its sealed package graph");
+        return {};
     }
     const auto* entry = analyzer && entry_name
         ? symbol_table_lookup(analyzer->symbol_table, entry_name) : nullptr;
@@ -765,18 +765,6 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> vj_cpp_product_comp
         return {};
     }
 
-    std::string lowering_error;
-    StartupPhaseTimer graph_phase(startup_trace_event, startup_trace_context,
-        "cpp.checked-graph-admission");
-    auto admitted_graph = vj::semantic::CheckedCompilationGraph::admit(*analyzer, lowering_error);
-    graph_phase.finish();
-    if (!admitted_graph) {
-        set_error(error_buffer, error_buffer_size, lowering_error);
-        return {};
-    }
-    auto graph_owner = std::make_shared<vj::semantic::CheckedCompilationGraph>(std::move(*admitted_graph));
-    const auto* typed_product = analyzer && analyzer->package_session
-        ? analyzer->package_session->typed_product() : nullptr;
     auto result = compile_checked_graph(*graph_owner, *entry, executable_path, error_buffer, error_buffer_size,
         startup_trace_event, startup_trace_context, graph_owner, typed_product, source_generation);
     if (result) {

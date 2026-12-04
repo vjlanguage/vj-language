@@ -1025,11 +1025,8 @@ public:
                 [](const auto& body) {
                     return body.descriptor.entry_block != VJ_CPP_LAZY_FUNCTION_ENTRY;
                 });
-            // Passing precomputed admission facts selects strict image
-            // admission, whose canonical wire format cannot retain lazy
-            // declarations. Optimized source publication may legitimately
-            // preserve those declarations, so re-admit that generation using
-            // the source path until artifact publication materializes bodies.
+            // Preserve source-mode lazy declarations while transferring the graph
+            // already admitted against these exact, unchanged tables.
             struct RepublishProfile {
                 const LoweringProfile* parent;
                 static void event(void* context, const char* phase, double duration) {
@@ -1055,8 +1052,7 @@ public:
             auto published = publish_tables_internal(std::move(optimized->owned_), error,
                 profile ? &republish_profile : nullptr,
                 PublicationTier::Baseline,
-                complete_canonical_bodies ? &admitted_types : nullptr,
-                complete_canonical_bodies ? &admitted_functions : nullptr, {}, {}, {},
+                &admitted_types, &admitted_functions, {}, {}, {},
                 std::move(metadata),
                 std::span<const StorageSource>{storage_sources_.data(), storage_sources_.size()},
                 lowering_context_, source_function_catalog_,
@@ -1064,9 +1060,7 @@ public:
                 std::span<const CheckedProgramTablesLinker::FunctionRelocationBases>{
                     storage_bases_.data(), storage_bases_.size()},
                 storage_type_remaps_, cancelled, scratch, candidate_memory,
-                false,
-                complete_canonical_bodies ? nullptr : &admitted_functions,
-                complete_canonical_bodies ? nullptr : &admitted_types);
+                false, nullptr, nullptr, nullptr, !complete_canonical_bodies, &optimized->layout_plan_);
             timing.finish("artifact.optimized.baseline-republish");
             if (published) {
                 published->construction_references_ = construction_references_;
@@ -1148,7 +1142,11 @@ private:
         bool reuse_admitted_input = false,
         const FunctionRows* reusable_functions = nullptr,
         const CheckedTypeTransferResult* reusable_types = nullptr,
-        const CheckedStorageTypeRows* reusable_storage = nullptr) {
+        const CheckedStorageTypeRows* reusable_storage = nullptr,
+        bool exact_source_republish = false,
+        // Only the private optimized-to-baseline handoff carries the layout
+        // and host admission for the same rows, type graph and host table.
+        CheckedAggregateLayoutPlan* private_admitted_layouts = nullptr) {
         ProfileCursor timing(profile);
         error.clear();
         const auto cancellation_requested = [&] {
@@ -1197,34 +1195,22 @@ private:
         CheckedTypeTransferResult admitted_types;
         CheckedAggregateLayoutPlan admitted_layouts;
         const bool optimized_input_is_admitted = tier == PublicationTier::Optimized && reuse_admitted_input;
-        // Optimized republishing first validates every transformed body and
-        // retains those exact admission rows. When a lazy declaration forces
-        // the baseline generation through source admission, reuse only the
-        // already-admitted materialized rows; lazy rows still take the full
-        // source path below. The zero bitmap is valid here because these rows
-        // are copied from the same immutable optimized table, with no rewrite
-        // between its admission and this publication.
-        const bool reuse_materialized_rows = tier == PublicationTier::Baseline &&
-            reusable_functions && reusable_functions->size() == tables.functions_.size();
-        std::pmr::vector<std::uint8_t> unchanged_rows{scratch};
-        if (reuse_materialized_rows) unchanged_rows.resize(tables.functions_.size(), 0);
         std::optional<FunctionRows> functions;
         if (!optimized_input_is_admitted) {
             const auto initial_admission_started = profile && profile->event
                 ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-            functions = (precomputed_types || precomputed_functions)
-                ? admit_program_functions_mode<true>(tables, error, &admitted_types, &admitted_layouts,
+            const auto admission = [&]<CfgAdmissionMode mode> {
+                return admit_program_functions_mode<mode>(tables, error, &admitted_types, &admitted_layouts,
                     profile ? profile->event : nullptr, profile ? profile->context : nullptr,
-                    precomputed_types, precomputed_functions, scratch, candidate_memory)
-                : admit_program_functions_mode<false>(tables, error, &admitted_types, &admitted_layouts,
-                    profile ? profile->event : nullptr, profile ? profile->context : nullptr,
-                    nullptr, nullptr, scratch, candidate_memory,
-                    reuse_materialized_rows ? reusable_functions : nullptr,
-                    reuse_materialized_rows
-                        ? std::span<const std::uint8_t>{unchanged_rows.data(), unchanged_rows.size()}
-                        : std::span<const std::uint8_t>{},
-                    reuse_materialized_rows ? reusable_types : nullptr,
-                    reuse_materialized_rows ? reusable_functions : nullptr);
+                    precomputed_types, precomputed_functions, scratch, candidate_memory,
+                    nullptr, {}, nullptr, nullptr, nullptr, private_admitted_layouts, cancelled);
+            };
+            if (exact_source_republish)
+                functions = admission.template operator()<CfgAdmissionMode::ExactSourceRepublish>();
+            else if (precomputed_types || precomputed_functions)
+                functions = admission.template operator()<CfgAdmissionMode::ImageRestore>();
+            else
+                functions = admission.template operator()<CfgAdmissionMode::Source>();
             if (!functions) return {};
             if (tier == PublicationTier::Optimized && profile && profile->event)
                 profile->event(profile->context, "artifact.optimized.initial-admission",
@@ -1384,7 +1370,7 @@ private:
                         : std::span<const std::uint8_t>{},
                     can_reuse_function_admission ? reusable_types : nullptr,
                     can_reuse_function_admission ? reusable_functions : nullptr,
-                    can_reuse_function_admission ? reusable_storage : nullptr);
+                    can_reuse_function_admission ? reusable_storage : nullptr, cancelled);
                 if (!functions) return {};
                 if (profile && profile->event)
                     profile->event(profile->context, "artifact.optimized.recheck",
@@ -1686,7 +1672,7 @@ public:
         return owned_.initializers_;
     }
     [[nodiscard]] std::uint32_t entry_function() const noexcept {
-        std::lock_guard guard(*materialized_body_mutex_);
+        // Linking fixes the entry identity before body materialization can begin.
         return owned_.entry_;
     }
     [[nodiscard]] bool function_has_parameters(std::uint32_t function) const noexcept {

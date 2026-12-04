@@ -28,7 +28,7 @@ public:
 
     // Takes ownership. Close on total rejection or a posting exception.
     // Posting exceptions propagate to the acceptor.
-    bool dispatch(int descriptor) {
+    bool dispatch(int descriptor, bool configured = false) {
         struct AcceptedConnection {
             int descriptor;
             ~AcceptedConnection() { if (descriptor >= 0) ::close(descriptor); }
@@ -37,7 +37,7 @@ public:
         for (std::size_t attempt = 0; attempt < destinations_.size(); ++attempt) {
             const auto index = next_;
             next_ = (next_ + 1) % destinations_.size();
-            if (destinations_[index]->enqueue(descriptor)) {
+            if (destinations_[index]->transfer(descriptor, configured)) {
                 connection.descriptor = -1;
                 return true;
             }

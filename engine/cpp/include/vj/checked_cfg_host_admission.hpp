@@ -39,16 +39,10 @@ namespace vj::engine::cpp {
     error.clear();
     const auto layouts = plan.descriptors();
     const auto reject = [&](const char* message) { error = message; return false; };
-    std::pmr::vector<std::optional<std::int64_t>> constants(function.value_count, std::nullopt, scratch);
+    CfgIntegerConstants constants(function, scratch);
     struct HostTarget { std::uint32_t module; std::uint32_t operation; };
-    std::pmr::vector<std::optional<HostTarget>> host_targets(function.value_count, std::nullopt, scratch);
-    // Block serialization order need not follow dominance order.
-    for (const auto& block : function.blocks)
-        for (const auto& op : block.instructions) {
-            if (op.opcode == Opcode::IntConstant) constants[op.result] = op.immediate;
-            if (op.opcode == Opcode::HostFunctionId)
-                host_targets[op.result] = HostTarget{op.host_module_index, op.host_function_ordinal};
-        }
+    std::pmr::vector<std::optional<HostTarget>> host_targets(scratch);
+    bool host_targets_indexed = false;
     const auto primitive = [](std::uint32_t module, std::uint32_t operation) {
         return (module == optional_runtime_module && operation >= 1 && operation <= 4) ||
             (module == variant_runtime_module && operation >= 1 && operation <= 5) ||
@@ -59,6 +53,16 @@ namespace vj::engine::cpp {
         auto operation_id = op.host_function_ordinal;
         if (op.opcode == Opcode::CallIndirect) {
             // Dynamic targets require the separate full function-type flow gate.
+            if (!host_targets_indexed) {
+                host_targets_indexed = true;
+                for (const auto& definition_block : function.blocks)
+                    for (const auto& definition : definition_block.instructions) {
+                        if (definition.opcode != Opcode::HostFunctionId) continue;
+                        if (host_targets.empty()) host_targets.resize(function.value_count);
+                        host_targets[definition.result] =
+                            HostTarget{definition.host_module_index, definition.host_function_ordinal};
+                    }
+            }
             if (op.left >= host_targets.size() || !host_targets[op.left]) continue;
             module = host_targets[op.left]->module;
             operation_id = host_targets[op.left]->operation;
@@ -139,11 +143,11 @@ namespace vj::engine::cpp {
         }
         const bool construct = operation == VariantOperation::Construct;
         const std::size_t tag_index = construct ? 0 : 1;
-        if (!matches(tag_index, ScalarType::Int) || !constants[args[tag_index]])
-            return reject("checked variant discriminant is not an admitted integer constant");
-        const auto tag = *constants[args[tag_index]];
+        const auto tag = matches(tag_index, ScalarType::Int)
+            ? constants.get(args[tag_index]) : std::nullopt;
+        if (!tag) return reject("checked variant discriminant is not an admitted integer constant");
         const auto alternative = std::find_if(layout.alternatives.begin(), layout.alternatives.end(),
-            [&](const auto& item) { return item.tag == tag; });
+            [&](const auto& item) { return item.tag == *tag; });
         if (alternative == layout.alternatives.end()) return reject("checked variant discriminant is outside its layout");
         if (construct) {
             if (args.size() != (alternative->payload ? 2U : 1U) || op.result_type != ScalarType::Handle ||

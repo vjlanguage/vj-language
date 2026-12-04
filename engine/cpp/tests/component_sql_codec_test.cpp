@@ -18,12 +18,12 @@ struct Fixture {
     std::shared_ptr<ConstructionRoots> roots;
     std::unique_ptr<ComponentSqlCodec> codec;
     Fixture(unsigned malformed=0,unsigned entries=1024){
-        auto value=node(IR_TYPE_STRUCT,{5,1,3,2,4});value.name="SqlValue";value.defining_module="std.dbTypes";value.has_declaration_offset=true;value.declaration_offset=8;value.is_variant=true;
+        auto value=node(IR_TYPE_STRUCT,{5,1,3,2,4});value.name="SqlValue";value.defining_module="std.dbTypes";value.has_declaration_offset=true;value.declaration_offset=8;value.nominal_declaration_id=1;value.is_variant=true;
         value.field_names={"String","Null","Integer","Bool","Float"};value.variant_tags={77,31,5,-2,9};
         if(malformed==1)value.variant_tags[0]=value.variant_tags[1];
         if(malformed==2)value.children[3]=3;
         auto row=node(IR_TYPE_ARRAY,{0});if(malformed==3){row.array_fixed_length=true;row.array_length=2;}
-        auto shadow=value;shadow.declaration_offset=9;
+        auto shadow=value;shadow.declaration_offset=9;shadow.nominal_declaration_id=2;
         auto graph=CheckedTypeGraph::admit_owned({value,node(IR_TYPE_VOID),node(IR_TYPE_I1),node(IR_TYPE_I64),node(IR_TYPE_F64),node(IR_TYPE_STRING),row,node(IR_TYPE_ARRAY,{6}),shadow,node(IR_TYPE_ARRAY,{8})},{0,6,7,8,9},error);
         if(!graph){assert(malformed==1);return;}
         auto layout=CheckedValueLayouts::build(*graph,4096,error);assert(layout);shapes=std::make_shared<const CheckedValueLayouts>(std::move(*layout));
@@ -48,6 +48,19 @@ static void equal(const std::vector<SqliteValue>& left,const std::vector<SqliteV
 int main(){
     for(unsigned malformed:{1u,2u,3u}){Fixture f(malformed);}
     Fixture f;const std::string text("owned\0text",10);
+    {
+        SqliteRows owned{{std::string(256, 'v')}};
+        const auto* backing = std::get<std::string>(owned[0][0]).data();
+        auto materialized = f.output();
+        assert(f.codec->publish_rows(std::move(owned), *materialized, f.error));
+        f.collect();
+        const auto cell = f.heap->array_element(f.row(*materialized), 0, f.error);
+        assert(cell);
+        const auto offset = f.shapes->layouts()[0].child_offsets[0];
+        const VjValue reference{VJ_VALUE_HEAP_HANDLE, f.heap->arena_id(), (*cell)[offset]};
+        const auto value = f.heap->string(reference, f.error);
+        assert(value && value->data() == backing && *value == std::string(256, 'v'));
+    }
     const std::vector<SqliteValue> all{std::monostate{},true,false,INT64_MIN,INT64_MAX,1.25,-0.0,text,std::string(""),std::string("UTF-8 \xc3\xa9")};
     auto output=f.output();assert(f.codec->publish_rows({all,{},all},*output,f.error));f.collect();
     auto detached=f.codec->detach_parameters(f.row(*output),f.error);assert(detached);equal(*detached,all);
@@ -67,7 +80,7 @@ int main(){
     const std::vector<SqliteValue> parameters{std::monostate{},true,INT64_MIN,1.25,text};
     auto bound=f.output();assert(f.codec->publish_rows({parameters},*bound,f.error));auto native=f.codec->detach_parameters(f.row(*bound),f.error);assert(native);
     auto rows=connection->query("SELECT ?, ?, ?, ?, ?",*native,error);assert(rows && rows->size()==1);
-    auto actual=f.output();assert(f.codec->publish_rows(*rows,*actual,f.error));auto result=f.codec->detach_parameters(f.row(*actual),f.error);assert(result);auto expected=parameters;expected[1]=std::int64_t{1};equal(*result,expected);assert(connection->close(error));
+    auto actual=f.output();assert(f.codec->publish_rows(std::move(*rows),*actual,f.error));auto result=f.codec->detach_parameters(f.row(*actual),f.error);assert(result);auto expected=parameters;expected[1]=std::int64_t{1};equal(*result,expected);assert(connection->close(error));
     for(int budget=0;budget<80;++budget){Fixture trial(0,9);auto candidate=trial.output();fail_after=budget;bool success=false;try{success=trial.codec->publish_rows({all,all},*candidate,trial.error);}catch(const std::bad_alloc&){}fail_after=-1;
         trial.collect();
         if(success){

@@ -26,8 +26,12 @@ static void writer_intent_query_preparation() {
     const auto path = std::filesystem::temp_directory_path() /
         ("vj-worker-intent-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".db");
     SqliteCleanupQueue cleanup; SqliteError error;
-    auto pool = SqlitePool::open(path.string(), 2, {}, cleanup, error); REQUIRE((pool));
+    auto pool = SqlitePool::open(path.string(), 3, {}, cleanup, error); REQUIRE((pool));
+    auto first = pool->try_acquire(error);
+    auto second = pool->try_acquire(error);
     auto reader = pool->try_acquire(error); REQUIRE((reader));
+    REQUIRE((first && second && pool->effective_storage().size() == 2));
+    first.reset(); second.reset();
     const auto identity = reader->observation_identity();
     auto ticket = pool->request_writer(error); REQUIRE((ticket));
     auto intent = pool->request_execution_intent(*ticket, error); REQUIRE((intent));
@@ -41,6 +45,7 @@ static void writer_intent_query_preparation() {
     request.classify_writes = true;
     REQUIRE((queue.submit(request, error)));
     auto parked = queue.wait_take(5s); REQUIRE((parked && parked->parked_read && !parked->error.code));
+    REQUIRE((pool->effective_storage().size() == 2));
     auto resumed = std::move(*parked->parked_read);
     REQUIRE((resumed.lease && !resumed.lease->has_query()));
     REQUIRE((resumed.lease->observation_identity().generation == identity.generation));
@@ -49,7 +54,38 @@ static void writer_intent_query_preparation() {
     auto completed = queue.wait_take(5s);
     REQUIRE((completed && !completed->parked_read && !completed->error.code && completed->rows));
     REQUIRE((std::get<std::int64_t>(completed->rows->at(0).at(0)) == 42));
+    REQUIRE((pool->effective_storage().size() == 3));
     completed.reset(); parked.reset(); queue.stop(); pool.reset(); cleanup.stop();
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("SQLite worker materializes leased slots and retires unopened leases") {
+    const auto path = std::filesystem::temp_directory_path() /
+        ("vj-worker-lazy-slots-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".db");
+    SqliteCleanupQueue cleanup;
+    SqliteError error;
+    auto pool = SqlitePool::open(path.string(), 4, {}, cleanup, error);
+    REQUIRE((pool && pool->status().available == 4 && pool->effective_storage().size() == 2));
+    auto first = pool->try_acquire(error);
+    auto second = pool->try_acquire(error);
+    auto third = pool->try_acquire(error);
+    auto unopened = pool->try_acquire(error);
+    REQUIRE((first && second && third && unopened && pool->effective_storage().size() == 2));
+    SqliteWorkerQueue queue(1, 1);
+    SqliteWorkerQueue::Request job{1, SqliteWorkerQueue::Operation::Query,
+        std::move(third), "SELECT 42", {}};
+    REQUIRE((queue.submit(job, error)));
+    auto completion = queue.wait_take(5s);
+    REQUIRE((completion && !completion->error.code && completion->rows));
+    CHECK((std::get<std::int64_t>(completion->rows->at(0).at(0)) == 42));
+    CHECK((pool->effective_storage().size() == 3));
+    auto unopened_receipt = unopened->retirement_receipt();
+    pool->begin_close(SqlitePool::OutcomeOwner::Registry);
+    first.reset(); second.reset(); completion.reset();
+    CHECK_FALSE((unopened_receipt.ready()));
+    unopened.reset();
+    CHECK((unopened_receipt.ready()));
+    queue.stop(); pool.reset(); cleanup.stop();
     std::filesystem::remove(path);
 }
 
@@ -156,6 +192,12 @@ TEST_CASE("SQLite worker queue preserves admission and transaction ownership") {
     }
     {
         SqliteWorkerQueue failure(1, 1);
+        SqliteWorkerQueue::Request ready{98, SqliteWorkerQueue::Operation::Query,
+            pool->try_acquire(error), "SELECT 1", {}};
+        REQUIRE((ready.lease && failure.submit(ready, error)));
+        auto initialized = failure.wait_take(5s);
+        REQUIRE((initialized && !initialized->error.code));
+        initialized.reset();
         SqliteWorkerQueue::Request job{99, SqliteWorkerQueue::Operation::Query,
             pool->try_acquire(error), "SELECT 'detached text larger than the inline string capacity'", {}};
         REQUIRE((job.lease));

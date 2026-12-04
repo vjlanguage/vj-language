@@ -5,7 +5,7 @@
 #include "vj/runtime/diagnostic_config.hpp"
 #include "vj/host_loop.hpp"
 #include <array>
-#include <map>
+#include <deque>
 #include <atomic>
 
 namespace vj::engine::cpp {
@@ -17,11 +17,13 @@ public:
     struct Input{
         Operation operation=Operation::Query;
         bool close=false;
-        std::string filename,sql;
+        std::string filename;
+        SqliteWorkerQueue::StatementText sql;
         std::vector<SqliteValue> parameters;
         std::shared_ptr<DatabaseResource> database;
         std::shared_ptr<DatabaseTransactionState> transaction;
         std::vector<SqliteWorkerQueue::WriteStep> batch;
+        std::size_t owner_slot=0;
     };
     enum class Failure{None,Admission,Worker,Publication,Cancelled,Cleanup};
     struct Outcome{
@@ -41,6 +43,7 @@ public:
         Clock::time_point profile_native_wake_signal_started{};
         Clock::time_point profile_native_wake_signal_returned{};
         std::uint64_t profile_native_wake_generation=0;
+        std::size_t owner_slot=0;
     };
 private:
     struct Wake{
@@ -62,21 +65,96 @@ private:
         std::shared_ptr<DatabaseResource> database;
         std::shared_ptr<DatabaseTransactionState> transaction;
         std::shared_ptr<DatabaseTransactionRetirement> retirement;
+        std::optional<SqlitePool::RetirementReceipt> reader_receipt;
         std::optional<SqliteWorkerQueue::Request> waiting;
+        Job* waiting_previous=nullptr;
+        Job* waiting_next=nullptr;
         std::optional<Clock::time_point> parked;
         std::optional<Clock::time_point> admission_started;
         std::optional<Clock::time_point> admission_retry_at;
         Clock::time_point profile_writer_granted{}, profile_writer_ready{};
         std::chrono::nanoseconds remaining{};
         Outcome result;
-        std::shared_ptr<std::atomic<bool>> cancellation;
         std::unique_ptr<SqlitePool> cancelled_pool;
+    };
+    // A job stays in its slot through worker completion and any retry.
+    // Shutdown drains the worker queue before destroying the slots.
+    static_assert(std::is_nothrow_move_constructible_v<Job>);
+    struct JobEntry final : Job {
+        explicit JobEntry(Job&& job) noexcept : Job(std::move(job)) {
+            if(waiting)waiting->cancellation=&cancellation;
+        }
+        std::atomic<bool> cancellation{false};
     };
     std::shared_ptr<Wake> wake_=std::make_shared<Wake>();
     std::shared_ptr<DatabaseServiceOwner> owner_;
     std::unique_ptr<SqliteCleanupQueue> cleanup_;
     std::unique_ptr<SqliteWorkerQueue> queue_;
-    std::map<std::uint64_t,Job> jobs_;
+    // The low bits locate the slot. The sequence keeps IDs ordered and
+    // distinguishes a new job from an earlier occupant of the same slot.
+    static constexpr unsigned job_slot_bits_=17;
+    static constexpr std::uint64_t job_slot_mask_=(std::uint64_t{1}<<job_slot_bits_)-1;
+    static constexpr std::size_t no_free_job_=static_cast<std::size_t>(-1);
+    struct JobSlot {
+        std::optional<JobEntry> entry;
+        std::size_t next_free=no_free_job_;
+    };
+    std::deque<JobSlot> jobs_;
+    std::size_t free_job_=no_free_job_, job_count_=0;
+    std::array<Job*,64> close_order_{};
+    const JobEntry* find_job(std::uint64_t id) const noexcept {
+        const auto index=id & job_slot_mask_;
+        if(index>=jobs_.size())return nullptr;
+        const auto& entry=jobs_[index].entry;
+        return entry && entry->result.id==id ? &*entry : nullptr;
+    }
+    JobEntry* find_job(std::uint64_t id) noexcept {
+        return const_cast<JobEntry*>(std::as_const(*this).find_job(id));
+    }
+    void erase_job(std::uint64_t id) noexcept {
+        const auto index=id & job_slot_mask_;
+        auto& slot=jobs_[index];
+        slot.entry.reset();
+        slot.next_free=free_job_;
+        free_job_=index;
+        --job_count_;
+    }
+    std::vector<Job*> ready_jobs_;
+    std::vector<Job*> deferred_jobs_;
+    static bool later_job(const Job* left, const Job* right) noexcept {
+        return left->result.id > right->result.id;
+    }
+    std::size_t close_jobs_ = 0;
+    // Only waiting jobs with a deferred pool retry count here.
+    std::size_t admission_retries_ = 0;
+    Job* first_waiting_=nullptr;
+    Job* last_waiting_=nullptr;
+    void link_waiting(Job& job) noexcept {
+        // New submissions append at the tail; resumed jobs retain ID order.
+        auto* previous=last_waiting_;
+        while(previous && previous->result.id>job.result.id)previous=previous->waiting_previous;
+        auto* next=previous?previous->waiting_next:first_waiting_;
+        job.waiting_previous=previous;
+        job.waiting_next=next;
+        if(previous)previous->waiting_next=&job;else first_waiting_=&job;
+        if(next)next->waiting_previous=&job;else last_waiting_=&job;
+    }
+    void clear_admission_retry(Job& job) noexcept {
+        if (!job.admission_retry_at) return;
+        job.admission_retry_at.reset();
+        --admission_retries_;
+    }
+    void clear_waiting(Job& job) noexcept {
+        if (!job.waiting) return;
+        clear_admission_retry(job);
+        if(job.waiting_previous)job.waiting_previous->waiting_next=job.waiting_next;
+        else first_waiting_=job.waiting_next;
+        if(job.waiting_next)job.waiting_next->waiting_previous=job.waiting_previous;
+        else last_waiting_=job.waiting_previous;
+        job.waiting_previous=nullptr;
+        job.waiting_next=nullptr;
+        job.waiting.reset();
+    }
     std::vector<std::weak_ptr<DatabaseResource>> databases_;
     struct TransactionEntry{std::weak_ptr<DatabaseTransactionState> state;std::uint64_t reserved=0;};
     std::vector<TransactionEntry> transactions_;
@@ -95,8 +173,43 @@ private:
     static constexpr std::array<const char*, 6> http_profile_operations_{
         "query", "execute", "open", "begin", "commit", "rollback"};
     static_assert(http_profile_operations_.size() == static_cast<unsigned>(Operation::Rollback) + 1);
-    std::array<std::uint32_t, http_profile_operations_.size()> http_profile_samples_{};
+    struct HttpProfileSample {
+        const char* drain_origin;
+        const char* wake_blocker;
+        std::uint64_t generation;
+        std::array<double, 9> milliseconds;
+        Clock::time_point acquired;
+        Clock::time_point worker_started;
+    };
+    struct HttpProfileWindow {
+        std::array<HttpProfileSample, 128> samples{};
+        std::size_t next = 0;
+        std::size_t size = 0;
+    };
+    std::unique_ptr<std::array<HttpProfileWindow, http_profile_operations_.size()>> http_profile_;
+    void write_http_profile() const noexcept {
+        if (!http_profile_) return;
+        const auto owner_identity = std::hash<std::thread::id>{}(thread_);
+        const auto nanoseconds = [](Clock::time_point time) {
+            return static_cast<long long>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count());
+        };
+        for (std::size_t operation = 0; operation < http_profile_->size(); ++operation) {
+            const auto& window = (*http_profile_)[operation];
+            const auto start = (window.next + window.samples.size() - window.size) % window.samples.size();
+            for (std::size_t i = 0; i < window.size; ++i) {
+                const auto& sample = window.samples[(start + i) % window.samples.size()];
+                const auto& ms = sample.milliseconds;
+                std::fprintf(stderr, "[VJ_HTTP_PROFILE] component_db_async owner=%s drain_origin=%s wake_blocker=%s wake_generation=%llu publish_to_signal_ms=%.3f signal_call_ms=%.3f signal_to_callback_ms=%.3f queue_ms=%.3f acquire_ms=%.3f worker_ms=%.3f owner_after_ms=%.3f writer_grant_ms=%.3f writer_drain_ms=%.3f owner_thread=%zu acquired_ns=%lld worker_started_ns=%lld\n",
+                    http_profile_operations_[operation], sample.drain_origin, sample.wake_blocker,
+                    static_cast<unsigned long long>(sample.generation),
+                    ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], ms[6], ms[7], ms[8],
+                    owner_identity, nanoseconds(sample.acquired), nanoseconds(sample.worker_started));
+            }
+        }
+    }
     SqliteStorageConfig storage_;
+    std::shared_ptr<SqliteWorkerQueue::ExecutionPool> shared_pool_;
     const std::thread::id thread_=std::this_thread::get_id();
     bool stopped_=false,busy_=false;
     bool owner(std::string& error) const{
@@ -108,7 +221,7 @@ private:
         if(queue_)return;
         auto cleanup=std::make_unique<SqliteCleanupQueue>(Wake::notify,wake_.get());
         auto queue=std::make_unique<SqliteWorkerQueue>(workers_,capacity_,Wake::notify,wake_.get(),
-            vj::runtime::runtime_diagnostic_config().http_profile_set);
+            vj::runtime::runtime_diagnostic_config().http_profile_set,shared_pool_);
         cleanup_=std::move(cleanup);queue_=std::move(queue);
     }
     void retire(DatabaseTransactionState& state) noexcept{
@@ -116,27 +229,38 @@ private:
         if(state.retirement)state.retirement->requested=true;
     }
     void finish(Job& job) noexcept{
+        if(job.done) return;
         if(job.retirement && !job.transaction)job.retirement->requested=true;
         job.done=true;
+        // Nontransactional jobs have already requested retirement here.
+        // Once their receipt is ready it cannot become pending again.
+        if (!job.transaction && !job.cancelled_pool && ready(job)) {
+            ready_jobs_.push_back(&job);
+            std::push_heap(ready_jobs_.begin(), ready_jobs_.end(), later_job);
+        } else {
+            deferred_jobs_.push_back(&job);
+        }
     }
     bool admission_wait_expired(Job& job) {
         const auto now=Clock::now();
         if(!job.admission_started)job.admission_started=now;
         const bool expired=now-*job.admission_started>=std::chrono::milliseconds(storage_.busy_timeout_milliseconds);
-        if(!expired)job.admission_retry_at=now+std::chrono::milliseconds(1);
+        if (!expired) {
+            if (!job.admission_retry_at) ++admission_retries_;
+            job.admission_retry_at = now + std::chrono::milliseconds(1);
+        }
         return expired;
     }
     void fail(Job& job,int code,std::string_view message){
         job.result.error={code,std::string(message)};job.result.failure=Failure::Admission;
-        if(job.waiting)job.waiting.reset();
+        clear_waiting(job);
         if(job.transaction){retire(*job.transaction);if(auto* entry=transaction_entry(job.transaction))entry->reserved=0;}
         finish(job);
     }
     void retry_admission(const DatabaseResource& database) noexcept {
-        for (auto& [id, job] : jobs_) {
-            (void)id;
-            if (!job.done && job.waiting && job.database.get() == &database)
-                job.admission_retry_at.reset();
+        // A completion without blocked admissions cannot change dispatch.
+        for (auto* job = first_waiting_; admission_retries_ && job; job = job->waiting_next) {
+            if (job->database.get() == &database) clear_admission_retry(*job);
         }
     }
     void collect_retirements(){
@@ -153,7 +277,9 @@ private:
         });
     }
     bool ready(const Job& job) const{
-        return job.done && (!job.cancelled_pool || job.cancelled_pool->status().closed) && (!job.retirement || !job.retirement->requested || !job.retirement->receipt || job.retirement->receipt->ready());
+        return job.done && (!job.cancelled_pool || job.cancelled_pool->status().closed) &&
+            (!job.reader_receipt || job.reader_receipt->ready()) &&
+            (!job.retirement || !job.retirement->requested || !job.retirement->receipt || job.retirement->receipt->ready());
     }
     bool execution_intent(Job& job,SqliteError& error){
         auto& record=*job.retirement;
@@ -173,8 +299,10 @@ private:
         std::terminate();
     }
     void dispatch(){
-        for(auto& [id,job]:jobs_){
-            (void)id;if(job.done || job.close || !job.waiting)continue;
+        for(auto* next=first_waiting_;next;){
+            auto& job=*next;
+            next=job.waiting_next;
+            const auto id=job.result.id;
             if(job.cancelled){fail(job,9,"native database operation cancelled");job.result.failure=Failure::Cancelled;continue;}
             try{
             auto& request=*job.waiting;SqliteError error;
@@ -186,7 +314,7 @@ private:
             }
             if(job.admission_retry_at){
                 if(Clock::now()<*job.admission_retry_at)continue;
-                job.admission_retry_at.reset();
+                clear_admission_retry(job);
             }
             if(job.transaction){
                 auto& state=*job.transaction;auto* serial=transaction_entry(job.transaction);
@@ -225,11 +353,12 @@ private:
                     fail(job,error.code,error.message);continue;
                 }
                 job.admission_started.reset();
-                job.admission_retry_at.reset();
+                clear_admission_retry(job);
             }
             request.classify_writes=job.operation==Operation::Query && !job.transaction && !job.writer;
             if(request.lease){
-                if(!job.retirement->receipt)job.retirement->receipt=request.lease->retirement_receipt();
+                auto& receipt=job.retirement ? job.retirement->receipt : job.reader_receipt;
+                if(!receipt)receipt=request.lease->retirement_receipt();
                 if(!job.budget_initialized){job.remaining=std::chrono::milliseconds(request.lease->busy_timeout_milliseconds());job.budget_initialized=true;}
                 request.busy_budget_exhausted=job.remaining.count()==0;
             }
@@ -243,16 +372,16 @@ private:
                 fail(job,error.code,error.message);continue;
             }
             if(job.transaction)job.transaction->in_flight=true;
-            job.waiting.reset();
+            clear_waiting(job);
             }catch(...){
-                job.result.error.code=7;job.result.error.message.clear();job.result.failure=Failure::Publication;job.waiting.reset();
+                job.result.error.code=7;job.result.error.message.clear();job.result.failure=Failure::Publication;clear_waiting(job);
                 if(job.transaction){retire(*job.transaction);if(auto* entry=transaction_entry(job.transaction))entry->reserved=0;}finish(job);
             }
         }
     }
     void accept(SqliteWorkerQueue::Completion completion,Clock::time_point coordinator_drain_started,
             Clock::time_point owner_drain_started,HostLoop::DrainContext drain_context){
-        auto found=jobs_.find(completion.id);if(found==jobs_.end())std::terminate();auto& job=found->second;
+        auto* found=find_job(completion.id);if(!found)std::terminate();auto& job=*found;
         const auto owner_accepted=completion.profile_worker_finished!=Clock::time_point{}?Clock::now():Clock::time_point{};
         if(completion.parked_read && !job.cancelled){
             // Observe owner-accepted waiting, never the worker's borrowed lease.
@@ -262,10 +391,14 @@ private:
                 job.park_observed=true;
             }
             if(job.transaction)job.transaction->in_flight=false;
-            job.parked=completion.parked_at;job.waiting=std::move(completion.parked_read);return;
+            job.parked=completion.parked_at;job.waiting=std::move(completion.parked_read);link_waiting(job);return;
         }
         if(completion.deferred_write && !job.cancelled){
-            job.writer=true;job.retirement->receipt.reset();job.waiting=std::move(completion.deferred_write);return;
+            auto retirement=std::make_shared<DatabaseTransactionRetirement>();
+            retirements_.push_back({retirement,job.database});
+            job.retirement=std::move(retirement);
+            job.reader_receipt.reset();
+            job.writer=true;job.waiting=std::move(completion.deferred_write);link_waiting(job);return;
         }
         completion.parked_read.reset();completion.deferred_write.reset();
         job.result.cancelled=job.cancelled;
@@ -284,14 +417,9 @@ private:
         job.result.profile_native_wake_signal_started=drain_context.native_wake_signal_started;
         job.result.profile_native_wake_signal_returned=drain_context.native_wake_signal_returned;
         job.result.profile_native_wake_generation=drain_context.native_wake_generation;
-        // Keep per-operation diagnostics bounded. Aggregate phase data is
-        // written by the component cost profile; an unbounded stderr stream
-        // can backpressure the host loop and perturb HTTP lifecycle behavior.
+        // Keep the trailing samples and emit them after native work stops.
         const auto operation_index = static_cast<unsigned>(job.operation);
-        if (completion.profile_worker_finished != Clock::time_point{} &&
-            vj::runtime::runtime_diagnostic_config().http_profile_set &&
-            http_profile_samples_[operation_index] < 128) {
-            ++http_profile_samples_[operation_index];
+        if (completion.profile_worker_finished != Clock::time_point{} && http_profile_) {
             const auto ms = [](Clock::time_point start, Clock::time_point end) {
                 return start != Clock::time_point{} && end != Clock::time_point{}
                     ? std::chrono::duration<double, std::milli>(end - start).count() : 0.0;
@@ -310,11 +438,8 @@ private:
             case HostLoop::DrainOrigin::PostHandler: drain_origin = "post_handler"; break;
             case HostLoop::DrainOrigin::NonWake: break;
             }
-            std::fprintf(stderr, "[VJ_HTTP_PROFILE] component_db_async owner=%s drain_origin=%s wake_blocker=%s wake_generation=%llu publish_to_signal_ms=%.3f signal_call_ms=%.3f signal_to_callback_ms=%.3f queue_ms=%.3f acquire_ms=%.3f worker_ms=%.3f owner_after_ms=%.3f writer_grant_ms=%.3f writer_drain_ms=%.3f\n",
-                http_profile_operations_[operation_index],
-                drain_origin,
-                wake_blocker,
-                static_cast<unsigned long long>(job.result.profile_native_wake_generation),
+            auto& window = (*http_profile_)[operation_index];
+            window.samples[window.next] = {drain_origin, wake_blocker, job.result.profile_native_wake_generation, {
                 ms(job.result.profile_completion_published, job.result.profile_native_wake_signal_started),
                 ms(job.result.profile_native_wake_signal_started, job.result.profile_native_wake_signal_returned),
                 ms(job.result.profile_native_wake_signal_returned, job.result.profile_native_wake_callback_entered),
@@ -323,7 +448,10 @@ private:
                 ms(completion.profile_worker_started, completion.profile_worker_finished),
                 ms(completion.profile_worker_finished, owner_accepted),
                 ms(completion.profile_submitted, job.profile_writer_granted),
-                ms(job.profile_writer_granted, job.profile_writer_ready));
+                ms(job.profile_writer_granted, job.profile_writer_ready)},
+                completion.profile_acquired, completion.profile_worker_started};
+            window.next = (window.next + 1) % window.samples.size();
+            if (window.size < window.samples.size()) ++window.size;
         }
         if(job.cancelled){completion.lease.reset();job.cancelled_pool=std::move(completion.pool);if(job.cancelled_pool)job.cancelled_pool->begin_close(SqlitePool::OutcomeOwner::Registry);job.result.error={9,"native database operation cancelled"};job.result.failure=Failure::Cancelled;}
         else{
@@ -357,11 +485,15 @@ private:
         finish(job);
     }
     void close_waiters(){
-        for(auto& [id,job]:jobs_){
-            (void)id;if(!job.close || job.done)continue;
+        if (close_jobs_ == 0) return;
+        for(std::size_t i=0;i<close_jobs_;++i){
+            auto& job=*close_order_[i];if(job.done)continue;
             try{
             bool active=false;
-            for(const auto& [other,pending]:jobs_){(void)other;if(!pending.close && !pending.done && pending.database==job.database){active=true;break;}}
+            for(const auto& slot:jobs_){
+                const auto& pending=slot.entry;
+                if(pending && !pending->close && !pending->done && pending->database==job.database){active=true;break;}
+            }
             if(active)continue;
             for(auto& entry:transactions_)if(auto state=entry.state.lock();state && state->database==job.database && !state->in_flight)retire(*state);
             const auto status=job.database->status();if(status.leased || status.cleanup_pending)continue;
@@ -373,13 +505,16 @@ private:
     }
 public:
     NativeDatabaseOperations(std::size_t workers=2,std::size_t capacity=256,std::size_t bytes=128*1024*1024,
-        SqliteStorageConfig storage={},std::size_t connections=2)
-        :workers_(workers),capacity_(capacity),budget_(bytes),connections_(connections),storage_(storage){
-        if(!workers || !capacity || !bytes || connections<2 || connections>64)throw std::invalid_argument("invalid native database owner budgets");
+        SqliteStorageConfig storage={},std::size_t connections=2,
+        std::shared_ptr<SqliteWorkerQueue::ExecutionPool> shared_pool={})
+        :workers_(workers),capacity_(capacity),budget_(bytes),connections_(connections),storage_(storage),shared_pool_(std::move(shared_pool)){
+        if(!workers || !capacity || capacity>65536 || !bytes || connections<2 || connections>64)throw std::invalid_argument("invalid native database owner budgets");
+        if (vj::runtime::runtime_diagnostic_config().http_profile_set)
+            http_profile_ = std::make_unique<std::array<HttpProfileWindow, http_profile_operations_.size()>>();
         owner_=std::make_shared<DatabaseServiceOwner>(DatabaseServiceOwner{wake_.get(),this,retirement_requested,Wake::notify});
     }
     NativeDatabaseOperations(const NativeDatabaseOperations&)=delete;
-    ~NativeDatabaseOperations(){shutdown();}
+    ~NativeDatabaseOperations(){shutdown();write_http_profile();}
     bool started() const noexcept{if(thread_!=std::this_thread::get_id())std::terminate();return bool(queue_);}
     bool set_wakeup(std::shared_ptr<NativeCompletionWake> wake,std::string& error){
         if(!owner(error))return false;std::lock_guard lock(wake_->mutex);wake_->target=std::move(wake);
@@ -387,8 +522,8 @@ public:
     }
     std::optional<std::uint64_t> submit(Input input,std::string& error){
         if(!owner(error))return {};Busy guard(busy_);
-        std::size_t closes=0;for(const auto& [id,job]:jobs_){(void)id;closes+=job.close;}
-        if((input.close?closes>=64:jobs_.size()-closes>=capacity_) || next_==UINT64_MAX){error="native database job capacity exhausted";return {};}
+        if((input.close?close_jobs_>=close_order_.size():job_count_-close_jobs_>=capacity_) ||
+           next_>(UINT64_MAX>>job_slot_bits_)){error="native database job capacity exhausted";return {};}
         if (!input.batch.empty() && (input.operation != Operation::Execute || input.close ||
             input.transaction || !input.sql.empty() || !input.parameters.empty())) {
             error = "native batch requires a detached execute on a database";
@@ -409,7 +544,7 @@ public:
                     return false;
             return true;
         };
-        if (!charge(input.filename.size()) || !charge_statement(input.sql, input.parameters) ||
+        if (!charge(input.filename.size()) || !charge_statement(input.sql.view(), input.parameters) ||
             input.batch.size() > (budget_ - bytes_ - bytes) / sizeof(SqliteWorkerQueue::WriteStep)) {
             error = "native database input byte budget exhausted";
             return {};
@@ -442,14 +577,29 @@ public:
             (input.transaction && (input.operation==Operation::Open || input.operation==Operation::Begin)) ||
             ((input.operation==Operation::Begin || input.operation==Operation::Commit || input.operation==Operation::Rollback || input.close) &&
              (!input.sql.empty() || !input.parameters.empty()))){error="native database operation/input contract differs";return {};}
-        start();Job job{};job.operation=input.operation;job.close=input.close;job.bytes=bytes;job.result.id=next_;
+        // Reserve a completion slot for every admitted job before publication.
+        // Finishing a job must remain non-allocating, including error paths.
+        const auto reserve_completion = [&](auto& completions) {
+            if (completions.capacity() <= job_count_)
+                completions.reserve(job_count_ + std::max(job_count_, std::size_t{1}));
+        };
+        reserve_completion(ready_jobs_);
+        reserve_completion(deferred_jobs_);
+        start();
+        const auto index=free_job_==no_free_job_ ? jobs_.size() : free_job_;
+        const auto id=(next_<<job_slot_bits_) | index;
+        Job job{};job.operation=input.operation;job.close=input.close;job.bytes=bytes;job.result.id=id;
+        job.result.owner_slot=input.owner_slot;
         job.database=std::move(input.database);job.transaction=std::move(input.transaction);
         job.writer=!job.transaction && (job.operation==Operation::Execute || job.operation==Operation::Begin);
         if(!job.close){
-            job.cancellation=std::make_shared<std::atomic<bool>>(false);
             if(job.transaction)job.retirement=job.transaction->retirement;
-            else if(job.database){job.retirement=std::make_shared<DatabaseTransactionRetirement>();retirements_.reserve(retirements_.size()+1);}
-            job.waiting=SqliteWorkerQueue::Request{next_,job.operation,{},std::move(input.sql),std::move(input.parameters),{},bool(job.transaction),false,false,false,false,job.cancellation};
+            else if(job.writer){
+                job.retirement=std::make_shared<DatabaseTransactionRetirement>();
+                if(job.writer && retirements_.size()==retirements_.capacity())
+                    retirements_.reserve(retirements_.size()+std::max(retirements_.size(),std::size_t{1}));
+            }
+            job.waiting=SqliteWorkerQueue::Request{id,job.operation,{},std::move(input.sql),std::move(input.parameters),{},bool(job.transaction)};
             job.waiting->batch = std::move(input.batch);
             if (vj::runtime::runtime_diagnostic_config().http_profile_set) {
                 job.waiting->profile = true;
@@ -459,37 +609,44 @@ public:
         }
         if(job.database){std::erase_if(databases_,[](const auto& d){return d.expired();});
             bool seen=false;for(const auto& d:databases_)seen|=d.lock()==job.database;if(!seen)databases_.push_back(job.database);}
-        auto [position,inserted]=jobs_.emplace(next_,std::move(job));if(!inserted)std::terminate();
-        if(position->second.retirement && !position->second.transaction)
-            retirements_.push_back({position->second.retirement,position->second.database});
+        if(index==jobs_.size())jobs_.emplace_back();
+        else free_job_=jobs_[index].next_free;
+        auto& admitted=jobs_[index].entry.emplace(std::move(job));
+        ++job_count_;
+        if(admitted.close)close_order_[close_jobs_++]=&admitted;
+        if(admitted.waiting)link_waiting(admitted);
+        if(admitted.writer && admitted.retirement)
+            retirements_.push_back({admitted.retirement,admitted.database});
         bytes_+=bytes;
-        const auto id=next_++;
-        if(position->second.close)position->second.database->stop_admission();
-        if(position->second.transaction && (position->second.operation==Operation::Commit || position->second.operation==Operation::Rollback))
-            position->second.transaction->status=DatabaseTransactionState::Status::Finishing;
+        ++next_;
+        if(admitted.close)admitted.database->stop_admission();
+        if(admitted.transaction && (admitted.operation==Operation::Commit || admitted.operation==Operation::Rollback))
+            admitted.transaction->status=DatabaseTransactionState::Status::Finishing;
         dispatch();close_waiters();return id;
     }
     bool cancel(std::uint64_t id,std::string& error){
-        if(!owner(error))return false;auto it=jobs_.find(id);if(it==jobs_.end()){error="native database job is absent";return false;}
-        if(it->second.done)return true;
-        it->second.cancelled=true;it->second.result.cancelled=true;
-        if(it->second.cancellation)it->second.cancellation->store(true,std::memory_order_relaxed);
+        if(!owner(error))return false;auto* job=find_job(id);if(!job){error="native database job is absent";return false;}
+        if(job->done)return true;
+        job->cancelled=true;job->result.cancelled=true;
+        job->cancellation.store(true,std::memory_order_relaxed);
         if(vj::runtime::startup_trace_process_enabled())
             vj::runtime::startup_trace_process_metric("cpp.database.operation.cancelled",id);
-        if(it->second.waiting){fail(it->second,9,"native database operation cancelled");it->second.result.failure=Failure::Cancelled;}
+        if(job->waiting){fail(*job,9,"native database operation cancelled");job->result.failure=Failure::Cancelled;}
         return drain(error);
     }
     bool drain(std::string& error,Clock::time_point coordinator_drain_started={},
             HostLoop::DrainContext drain_context={}){
         if(!owner(error))return false;Busy guard(busy_);if(!queue_)return true;
-        wake_->signaled.store(false,std::memory_order_release);
+        // Observe publications that coalesced into the wake we are draining.
+        wake_->signaled.exchange(false,std::memory_order_acq_rel);
         const auto owner_drain_started=vj::runtime::runtime_diagnostic_config().http_profile_set
             ? Clock::now() : Clock::time_point{};
         if(coordinator_drain_started==Clock::time_point{})coordinator_drain_started=owner_drain_started;
-        while(auto completion=queue_->take()){
+        while(auto completion=queue_->take_if_published()){
             const auto id=completion->id;
             try{accept(std::move(*completion),coordinator_drain_started,owner_drain_started,drain_context);}catch(...){
-                auto& job=jobs_.at(id);job.result.error.code=7;job.result.error.message.clear();job.result.failure=Failure::Publication;
+                auto* entry=find_job(id);if(!entry)std::terminate();auto& job=*entry;
+                job.result.error.code=7;job.result.error.message.clear();job.result.failure=Failure::Publication;
                 if(job.transaction){job.transaction->in_flight=false;retire(*job.transaction);if(auto* entry=transaction_entry(job.transaction))entry->reserved=0;}finish(job);
             }
         }collect_retirements();prune_transactions();close_waiters();collect_retirements();return true;
@@ -501,29 +658,76 @@ public:
     bool poll(std::string& error){return drain(error) && advance(error);}
     std::optional<Outcome> take(std::string& error){
         if(!owner(error))return {};Busy guard(busy_);
-        for(auto it=jobs_.begin();it!=jobs_.end();++it)if(ready(it->second)){
-            auto result=std::move(it->second.result);bytes_-=it->second.bytes;jobs_.erase(it);return result;
+        Job* selected = ready_jobs_.empty() ? nullptr : ready_jobs_.front();
+        auto deferred = deferred_jobs_.end();
+        for (auto it = deferred_jobs_.begin(); it != deferred_jobs_.end(); ++it) {
+            if ((!selected || (*it)->result.id < selected->result.id) && ready(**it)) {
+                selected = *it;
+                deferred = it;
+            }
         }
-        return {};
+        if (!selected) return {};
+        if (deferred == deferred_jobs_.end()) {
+            std::pop_heap(ready_jobs_.begin(), ready_jobs_.end(), later_job);
+            ready_jobs_.pop_back();
+        } else {
+            *deferred = deferred_jobs_.back();
+            deferred_jobs_.pop_back();
+        }
+        auto result = std::move(selected->result);
+        bytes_ -= selected->bytes;
+        if(selected->close){
+            const auto end=close_order_.begin()+close_jobs_;
+            const auto position=std::find(close_order_.begin(),end,selected);
+            if(position==end)std::terminate();
+            std::move(position+1,end,position);
+            close_order_[--close_jobs_]=nullptr;
+        }
+        erase_job(result.id);
+        return result;
     }
     std::optional<Clock::time_point> deadline() const noexcept{
-        if(thread_!=std::this_thread::get_id())std::terminate();std::optional<Clock::time_point> next;
-        for(const auto& [id,job]:jobs_){(void)id;if(job.parked){auto time=*job.parked+std::min(job.remaining,std::chrono::nanoseconds(std::chrono::milliseconds(1)));if(!next || time<*next)next=time;}if(job.admission_retry_at && (!next || *job.admission_retry_at<*next))next=job.admission_retry_at;}
+        if(thread_!=std::this_thread::get_id())std::terminate();
+        std::optional<Clock::time_point> next;
+        for(auto* waiting=first_waiting_;waiting;waiting=waiting->waiting_next){
+            const auto& job=*waiting;
+            if (job.parked) {
+                const auto time = *job.parked + std::min(job.remaining,
+                    std::chrono::nanoseconds(std::chrono::milliseconds(1)));
+                if (!next || time < *next) next = time;
+            }
+            if (job.admission_retry_at && (!next || *job.admission_retry_at < *next))
+                next = job.admission_retry_at;
+        }
         return next;
     }
     std::size_t transaction_entries() const noexcept{if(thread_!=std::this_thread::get_id())std::terminate();return transactions_.size();}
-    bool parked(std::uint64_t id) const noexcept{if(thread_!=std::this_thread::get_id())std::terminate();auto it=jobs_.find(id);return it!=jobs_.end() && it->second.parked.has_value();}
-    bool pending() const noexcept{if(thread_!=std::this_thread::get_id())std::terminate();if(!jobs_.empty())return true;for(const auto& retirement:retirements_)if(retirement.record->requested)return true;return cleanup_ && cleanup_->pending_work();}
+    bool parked(std::uint64_t id) const noexcept{if(thread_!=std::this_thread::get_id())std::terminate();const auto* job=find_job(id);return job && job->parked.has_value();}
+    bool pending() const noexcept{if(thread_!=std::this_thread::get_id())std::terminate();if(job_count_)return true;for(const auto& retirement:retirements_)if(retirement.record->requested)return true;return cleanup_ && cleanup_->pending_work();}
     void shutdown() noexcept{
         if(thread_!=std::this_thread::get_id() || busy_)std::terminate();if(stopped_)return;stopped_=true;
-        for(auto& [id,job]:jobs_){(void)id;job.cancelled=true;if(job.cancellation)job.cancellation->store(true,std::memory_order_relaxed);job.waiting.reset();}
+        for(auto& slot:jobs_)if(auto& job=slot.entry){job->cancelled=true;job->cancellation.store(true,std::memory_order_relaxed);clear_waiting(*job);}
         if(queue_){queue_->stop();while(auto completion=queue_->take()){
-            auto it=jobs_.find(completion->id);if(it!=jobs_.end() && it->second.transaction)it->second.transaction->in_flight=false;
+            auto* job=find_job(completion->id);if(job && job->transaction)job->transaction->in_flight=false;
         }}
         for(auto& entry:transactions_)if(auto state=entry.state.lock())retire(*state);
-        jobs_.clear();
+        ready_jobs_.clear();
+        deferred_jobs_.clear();
+        for(auto& slot:jobs_)if(auto& job=slot.entry){
+            job->result.pool.reset();
+            job->cancelled_pool.reset();
+        }
         for(auto& weak:databases_)if(auto database=weak.lock())database->begin_close();
-        if(cleanup_)cleanup_->stop();for(const auto& retirement:retirements_){const auto& record=retirement.record;if(record->receipt)record->receipt->wait();record->execution_intent.reset();record->writer.reset();}retirements_.clear();
+        if(cleanup_)cleanup_->stop();
+        // Reader receipts belong to their jobs. Writer tickets and transaction
+        // retirement can outlive the job that acquired them.
+        for(const auto& slot:jobs_)if(const auto& job=slot.entry){
+            if(job->reader_receipt)job->reader_receipt->wait();
+        }
+        jobs_.clear();
+        job_count_=0;
+        close_jobs_=0;
+        for(const auto& retirement:retirements_){const auto& record=retirement.record;if(record->receipt)record->receipt->wait();record->execution_intent.reset();record->writer.reset();}retirements_.clear();
         owner_->loop=nullptr;owner_->context=nullptr;owner_->retire=nullptr;
         std::lock_guard lock(wake_->mutex);wake_->target.reset();
     }

@@ -1234,14 +1234,14 @@ bool ComponentBaselineCode::run(std::uint32_t function, ComponentNativeFrame& fr
         ? slot.trace_version.load(std::memory_order_acquire)
         : (tier == ComponentNativeEntryTier::Baseline ? nullptr
             : slot.optimized_version.load(std::memory_order_acquire));
-    const auto owner=version ? version->plan_ : slot.plan;
-    if(!owner || owner.get()!=&active_plan){
+    const auto* plan = version ? version->plan_.get() : slot.plan.get();
+    if(!plan || plan!=&active_plan){
         control.exit=ComponentNativeExit::Handoff;
         control.reserved=static_cast<std::uint32_t>(ComponentNativeHandoffReason::PlanMismatch);
         control.trace_suffix=0;
         return true;
     }
-    const auto& ranges=owner->frame->ranges();
+    const auto& ranges=plan->frame->ranges();
     if(frame.word_count!=ranges.words || frame.value_count!=ranges.values.size() ||
         (frame.word_count && !frame.words) || (frame.value_count && !frame.initialized) ||
         !frame.helper_context || !frame.publish_reference || !frame.parallel_transfer){

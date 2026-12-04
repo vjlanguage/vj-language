@@ -4,6 +4,7 @@
 #include "vj/http_connection_dispatcher.hpp"
 #include "App.h"
 #include <exception>
+#include <sys/socket.h>
 
 namespace vj::engine::cpp {
 
@@ -20,7 +21,13 @@ class HttpSharedListener final {
     static int handoff(int descriptor) noexcept {
         auto& listener = *active_;
         try {
+            // Linux uSockets accepts with SOCK_NONBLOCK | SOCK_CLOEXEC
+            // before invoking pre-open. Other platforms retain descriptor setup.
+#if defined(__linux__) && defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC)
+            (void)listener.dispatcher_.dispatch(descriptor, true);
+#else
             (void)listener.dispatcher_.dispatch(descriptor);
+#endif
         } catch (...) {
             if (!listener.dispatch_failure_) {
                 listener.dispatch_failure_ = std::current_exception();

@@ -1,6 +1,7 @@
 #include "doctest/doctest.h"
 
 #include "vj/http_response_headers.hpp"
+#include "vj/http_transport.hpp"
 
 #include <string>
 #include <utility>
@@ -14,6 +15,23 @@ TEST_CASE("HTTP response headers preserve UTF-8 strings") {
     const auto result = validate_http_response_headers(headers);
     CHECK(result.valid);
     CHECK(result.invalid_header_index == headers.size());
+}
+
+TEST_CASE("HTTP transport validates retained header bytes after their source is released") {
+    using vj::engine::cpp::HttpTransportText;
+    auto storage=std::make_shared<const std::string>("abcdefghijklmnopqrstuvwxyz雪");
+    const auto size=storage->size();
+    const auto* pointer=storage->data();
+    HttpTransportText text(std::shared_ptr<const char>(storage,pointer),size);
+    storage.reset();
+    std::vector<std::pair<HttpTransportText,HttpTransportText>> headers;
+    headers.emplace_back("x-text",std::move(text));
+    CHECK(headers[0].second.view().data()==pointer);
+    CHECK(validate_http_response_headers(headers).valid);
+    headers.emplace_back("X-Text","duplicate");
+    const auto duplicate=validate_http_response_headers(headers);
+    CHECK_FALSE(duplicate.valid);
+    CHECK(duplicate.invalid_header_index==1);
 }
 
 TEST_CASE("HTTP response framing fields remain transport-owned for HEAD") {
@@ -55,4 +73,18 @@ TEST_CASE("HTTP response headers reject ambiguous duplicates and retain Set-Cook
     const auto duplicate = validate_http_response_headers(many_unique_headers);
     CHECK_FALSE(duplicate.valid);
     CHECK(duplicate.invalid_header_index == 4096);
+}
+
+
+TEST_CASE("HTTP response headers keep the first duplicate across name representations") {
+    const Headers common_first{{"x-custom", "a"}, {"Cache-Control", "no-store"},
+        {"CACHE-CONTROL", "private"}, {"X-CUSTOM", "b"}};
+    CHECK(validate_http_response_headers(common_first).invalid_header_index == 2);
+
+    auto unknown_first = common_first;
+    std::swap(unknown_first[2], unknown_first[3]);
+    CHECK(validate_http_response_headers(unknown_first).invalid_header_index == 2);
+
+    unknown_first.emplace_back("x-invalid", "line\nbreak");
+    CHECK(validate_http_response_headers(unknown_first).invalid_header_index == 4);
 }

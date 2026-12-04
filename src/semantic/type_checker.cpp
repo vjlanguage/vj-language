@@ -5309,39 +5309,43 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
     if (pattern) {
         fact.checked_type = pattern->checked_type;
         fact.binding = pattern->checked_binding;
-        fact.pattern_kind = pattern->kind;
+        auto topology = std::make_shared<CheckedPatternFact>();
+        topology->pattern_kind = pattern->kind;
         if (pattern->kind == ASTPatternKind::PATTERN_VARIANT) {
-            fact.pattern_variant = pattern->checked_variant;
-            fact.pattern_variant_is_type_pattern = pattern->as.variant.is_type_pattern;
-            fact.pattern_variant_inner = pattern->as.variant.inner;
-            fact.pattern_variant_inner_kind = fact.pattern_variant_inner
-                ? fact.pattern_variant_inner->kind : ASTPatternKind::PATTERN_WILDCARD;
+            topology->pattern_variant = pattern->checked_variant;
+            topology->pattern_variant_is_type_pattern = pattern->as.variant.is_type_pattern;
+            topology->pattern_variant_inner = pattern->as.variant.inner;
+            topology->pattern_variant_inner_kind = topology->pattern_variant_inner
+                ? topology->pattern_variant_inner->kind : ASTPatternKind::PATTERN_WILDCARD;
         }
         if (pattern->kind == ASTPatternKind::PATTERN_TUPLE) {
-            fact.pattern_variant_inner_has_rest = pattern->as.array.rest != nullptr;
+            topology->pattern_variant_inner_has_rest = pattern->as.array.rest != nullptr;
             if (pattern->as.array.element_count && !pattern->as.array.elements) {
-                fact.pattern_variant_elements.clear();
+                topology->pattern_variant_elements.clear();
             } else if (pattern->as.array.elements) {
-                fact.pattern_variant_elements.assign(pattern->as.array.elements,
+                topology->pattern_variant_elements.assign(pattern->as.array.elements,
                                                      pattern->as.array.elements + pattern->as.array.element_count);
             }
         } else if (pattern->kind == ASTPatternKind::PATTERN_STRUCT) {
-            fact.pattern_variant_inner_has_rest = pattern->as.struct_pattern.rest != nullptr;
-            fact.pattern_variant_field_patterns.reserve(pattern->as.struct_pattern.field_count);
-            fact.pattern_variant_field_names.reserve(pattern->as.struct_pattern.field_count);
+            topology->pattern_variant_inner_has_rest = pattern->as.struct_pattern.rest != nullptr;
+            topology->pattern_variant_field_patterns.reserve(pattern->as.struct_pattern.field_count);
+            topology->pattern_variant_field_names.reserve(pattern->as.struct_pattern.field_count);
             for (size_t index = 0; index < pattern->as.struct_pattern.field_count && pattern->as.struct_pattern.fields; ++index) {
                 const auto& field = pattern->as.struct_pattern.fields[index];
-                fact.pattern_variant_field_names.emplace_back(field.name ? field.name : "", field.name_length);
-                fact.pattern_variant_field_patterns.push_back(field.pattern);
+                topology->pattern_variant_field_names.emplace_back(field.name ? field.name : "", field.name_length);
+                topology->pattern_variant_field_patterns.push_back(field.pattern);
             }
         }
+        fact.pattern_topology = std::move(topology);
     }
-    if (!body_facts.index.emplace(key, body_facts.records.size()).second) {
+    auto& publication_index = body_facts.publication_index();
+    const auto [position, inserted] = publication_index.emplace(key, body_facts.records.size());
+    if (!inserted) {
         if (checker->observe_body_publication) ++checker->body_publication_refreshes;
         // Contextual checking may publish the same expression before and
         // after its final type/call target is known. Refresh the existing
         // fact instead of retaining the provisional null fields.
-        auto& existing = body_facts.records.at(body_facts.index.at(key));
+        auto& existing = body_facts.records.at(position->second);
         existing = std::move(fact);
         if (active_summary && expression) {
             auto& summary = *active_summary;
@@ -5459,16 +5463,12 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
                                 structure.operands.push_back(expression->as.call.arguments[index]);
                     }
                 } else if (expression->type == ASTExprType::EXPR_MATCH) {
-                    structure.match_patterns.clear();
-                    structure.match_values.clear();
-                    structure.match_bodies.clear();
-                    structure.match_is_block.clear();
+                    structure.match_arms.clear();
+                    structure.match_arms.reserve(expression->as.match.arm_count);
                     for (size_t index = 0; index < expression->as.match.arm_count; ++index) {
                         const auto& arm = expression->as.match.arms[index];
-                        structure.match_patterns.push_back(arm.pattern);
-                        structure.match_values.push_back(arm.is_block ? nullptr : arm.value);
-                        structure.match_bodies.push_back(arm.is_block ? arm.body : nullptr);
-                        structure.match_is_block.push_back(arm.is_block);
+                        structure.match_arms.push_back({arm.pattern, arm.is_block ? nullptr : arm.value,
+                            arm.is_block ? arm.body : nullptr, arm.is_block});
                     }
                 }
             }
@@ -5670,12 +5670,11 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
             case ASTExprType::EXPR_MACRO_CALL: for (size_t index = 0; index < expression->as.macro_call.arg_count; ++index) add(expression->as.macro_call.args[index]); break;
             case ASTExprType::EXPR_MATCH:
                 add(expression->as.match.subject);
+                structure.match_arms.reserve(expression->as.match.arm_count);
                 for (size_t index = 0; index < expression->as.match.arm_count; ++index) {
                     const auto& arm = expression->as.match.arms[index];
-                    structure.match_patterns.push_back(arm.pattern);
-                    structure.match_values.push_back(arm.is_block ? nullptr : arm.value);
-                    structure.match_bodies.push_back(arm.is_block ? arm.body : nullptr);
-                    structure.match_is_block.push_back(arm.is_block);
+                    structure.match_arms.push_back({arm.pattern, arm.is_block ? nullptr : arm.value,
+                        arm.is_block ? arm.body : nullptr, arm.is_block});
                     if (!arm.is_block) add(arm.value);
                 }
                 break;
