@@ -34,24 +34,24 @@ export func sliceFullHtml(slice: JsonValue) -> string {
 }
 
 export func appendRemainder(out: string, html: string, start: int) -> string {
-    return string.concat(out, string.substring(html, start, string.len(html)));
+    return `${out}${string.substring(html, start, string.len(html))}`;
 }
 
 export func appendPrefixBeforeSlice(out: string, html: string, cursor: int, slice: JsonValue) -> string {
-    return string.concat(out, string.substring(html, cursor, sliceStart(slice)));
+    return `${out}${string.substring(html, cursor, sliceStart(slice))}`;
 }
 
 export func appendFullSlice(out: string, slice: JsonValue) -> string {
-    return string.concat(out, sliceFullHtml(slice));
+    return `${out}${sliceFullHtml(slice)}`;
 }
 
 export func appendOpeningTag(out: string, slice: JsonValue) -> string {
-    return string.concat(out, sliceOpeningTag(slice));
+    return `${out}${sliceOpeningTag(slice)}`;
 }
 
 export func appendRenderedOrFullSlice(out: string, rebuilt: string, slice: JsonValue) -> string {
     if string.len(rebuilt) > 0 {
-        return string.concat(out, rebuilt);
+        return `${out}${rebuilt}`;
     }
     return appendFullSlice(out, slice);
 }
@@ -62,7 +62,7 @@ export func appendTemplateResultOrFullSlice(out: string, result: MarkdownRenderR
 
 export func appendRenderedOrOpeningTag(out: string, rebuilt: string, slice: JsonValue) -> string {
     if string.len(rebuilt) > 0 {
-        return string.concat(out, rebuilt);
+        return `${out}${rebuilt}`;
     }
     return appendOpeningTag(out, slice);
 }
@@ -81,16 +81,16 @@ func replaceStandaloneTagHtml(html: string, tagName: string, replacementHtml: st
     while i < htmlLength {
         let start = markdownTagScanner.findOpeningTagStart(html, i, tagName);
         if start < 0 {
-            out = string.concat(out, string.substring(html, i, htmlLength));
+            out = `${out}${string.substring(html, i, htmlLength)}`;
             break;
         }
-        out = string.concat(out, string.substring(html, i, start));
+        out = `${out}${string.substring(html, i, start)}`;
         let tagEnd = markdownTagScanner.findSubstringFrom(html, ">", start);
         if tagEnd < 0 {
-            out = string.concat(out, string.substring(html, start, htmlLength));
+            out = `${out}${string.substring(html, start, htmlLength)}`;
             break;
         }
-        out = string.concat(out, replacementHtml);
+        out = `${out}${replacementHtml}`;
         i = tagEnd + 1;
     }
     return out;

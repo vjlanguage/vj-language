@@ -1,3 +1,4 @@
+import { expandScheduledVisibilitySql } from "./scheduledVisibilitySql"
 import clock from "std.clock"
 import db from "std.db"
 import { Database, SqlValue } from "std.db"
@@ -28,19 +29,8 @@ struct HealthPaths {
 
 // Within one revision, the latest effective scheduled timestamp identifies
 // the set counted at SQLite's current time, including after a clock reversal.
-const HEALTH_SNAPSHOT_SQL: string =
-    "WITH schedule AS MATERIALIZED (SELECT " +
-    "(SELECT MAX(published_at) FROM posts WHERE status='scheduled' AND published_at<=CURRENT_TIMESTAMP) AS lower_stamp, " +
-    "(SELECT MIN(published_at) FROM posts WHERE status='scheduled' AND published_at>CURRENT_TIMESTAMP) AS upper_stamp), " +
-    "version AS MATERIALIZED (SELECT CAST(revision AS TEXT) || COALESCE(':' || lower_stamp,'') AS key, lower_stamp, upper_stamp " +
-    "FROM public_posts_revision CROSS JOIN schedule WHERE id=1 AND revision>0) " +
-    "SELECT (SELECT COUNT(*) FROM users WHERE role='admin'), " +
-    "CASE WHEN key=?1 THEN ?2 ELSE (SELECT COUNT(*) FROM posts WHERE status='published') + " +
-    "(SELECT COUNT(*) FROM posts WHERE status='scheduled' AND published_at<=CURRENT_TIMESTAMP) END, " +
-    "(SELECT COUNT(*) FROM site_settings WHERE key='site_title' AND value<>''), " +
-    "(SELECT COUNT(*) FROM vjblog_schema_migrations WHERE id=1 AND version=1), key, " +
-    "CASE WHEN lower_stamp IS NULL THEN NULL WHEN strftime('%Y-%m-%d %H:%M:%S',lower_stamp)=lower_stamp THEN unixepoch(lower_stamp) ELSE 'invalid' END, " +
-    "CASE WHEN upper_stamp IS NULL THEN NULL WHEN strftime('%Y-%m-%d %H:%M:%S',upper_stamp)=upper_stamp THEN unixepoch(upper_stamp) ELSE 'invalid' END FROM version"
+const HEALTH_PREVIOUS_SCHEDULE_STAMP: string =
+    "CAST(substr(CAST(?1 AS BLOB),length(CAST(revision||':' AS BLOB))+1) AS TEXT)"
 
 struct HealthCounts {
     admins: int,
@@ -65,6 +55,9 @@ struct HealthSnapshot {
     earliest: int,
     latest: int,
 }
+
+const UNBOUNDED_HEALTH_EARLIEST: int = -1000000000000
+const UNBOUNDED_HEALTH_LATEST: int = 1000000000000
 
 struct HealthService {
     database: Database,
@@ -143,17 +136,35 @@ func healthResponse(paths: HealthPaths, environment: string, requiredTables: boo
 }
 
 export func publicHealthRoutes(database: Database, rootDir: string, environment: string, schemaReadyAtStartup: bool, healthCount: bool) -> [Route] {
+    let healthSnapshotSql: string =
+        `WITH schedule AS MATERIALIZED (SELECT \
+(SELECT MAX(published_at) FROM posts WHERE status='scheduled' AND published_at<=CURRENT_TIMESTAMP) AS lower_stamp, \
+(SELECT MIN(published_at) FROM posts WHERE status='scheduled' AND published_at>CURRENT_TIMESTAMP) AS upper_stamp), \
+version AS MATERIALIZED (SELECT revision, CAST(revision AS TEXT) || COALESCE(':' || lower_stamp,'') AS key, lower_stamp, upper_stamp \
+FROM public_posts_revision CROSS JOIN schedule WHERE id=1 AND revision>0) \
+SELECT (SELECT COUNT(*) FROM users WHERE role='admin'), \
+CASE WHEN key=?1 THEN ?2 \
+WHEN lower_stamp IS NOT NULL AND substr(?1,1,length(revision)+1)=revision||':' THEN \
+CASE WHEN lower_stamp>${HEALTH_PREVIOUS_SCHEDULE_STAMP} THEN ?2 + \
+(SELECT COUNT(*) FROM posts WHERE status='scheduled' AND published_at>${HEALTH_PREVIOUS_SCHEDULE_STAMP} AND published_at<=lower_stamp) \
+ELSE ?2 - (SELECT COUNT(*) FROM posts WHERE status='scheduled' AND published_at>lower_stamp AND published_at<=${HEALTH_PREVIOUS_SCHEDULE_STAMP}) END \
+ELSE (SELECT COUNT(*) FROM posts WHERE status='published') + \
+(SELECT COUNT(*) FROM posts WHERE status='scheduled' AND published_at<=CURRENT_TIMESTAMP) END, \
+(SELECT COUNT(*) FROM site_settings WHERE key='site_title' AND value<>''), \
+(SELECT COUNT(*) FROM vjblog_schema_migrations WHERE id=1 AND version=1), key, \
+(SELECT @scheduledBoundEpoch@ FROM (SELECT lower_stamp AS stamp)), \
+(SELECT @scheduledBoundEpoch@ FROM (SELECT upper_stamp AS stamp)) FROM version`
     // Normalize the public constructor input once. The product entry point
     // already passes an absolute root, while direct callers may pass a
     // relative root; either way requests receive one stable path.
     let normalizedRootDir = fs.absolutePath(rootDir)
     let paths = HealthPaths {
         appRoot: normalizedRootDir,
-        contentDir: strings.concat(normalizedRootDir, "/content"),
-        mediaDir: strings.concat(normalizedRootDir, "/media"),
-        uploadsDir: strings.concat(normalizedRootDir, "/media/uploads"),
-        derivedDir: strings.concat(normalizedRootDir, "/media/derived"),
-        dbUrl: strings.concat("sqlite:", strings.concat(normalizedRootDir, "/data/vjblog.db")),
+        contentDir: `${normalizedRootDir}/content`,
+        mediaDir: `${normalizedRootDir}/media`,
+        uploadsDir: `${normalizedRootDir}/media/uploads`,
+        derivedDir: `${normalizedRootDir}/media/derived`,
+        dbUrl: `sqlite:${normalizedRootDir}/data/vjblog.db`,
     }
     let service = HealthService {
         database: database, paths: paths, environment: environment, schemaReady: schemaReadyAtStartup,
@@ -163,13 +174,14 @@ export func publicHealthRoutes(database: Database, rootDir: string, environment:
         counts: HealthCounts { admins: 0, posts: 0, title: 0, schema: 0 },
         readiness: HealthReadiness { content: false, media: false, uploads: false, derived: false },
         response: Response { filePath: "", removeFileAfterOpen: false, status: 500, headers: [], body: "" },
-        observed: -1, earliest: -1000000000000, latest: 1000000000000,
+        observed: -1, earliest: UNBOUNDED_HEALTH_EARLIEST, latest: UNBOUNDED_HEALTH_LATEST,
     }
-    mut sql = HEALTH_SNAPSHOT_SQL
+    mut snapshotTemplate = healthSnapshotSql
     if healthCount {
-        sql = strings.replace(HEALTH_SNAPSHOT_SQL, "(SELECT COUNT(*) FROM posts WHERE status='published')",
+        snapshotTemplate = strings.replace(snapshotTemplate, "(SELECT COUNT(*) FROM posts WHERE status='published')",
             "COALESCE((SELECT published FROM health_post_stats WHERE id=1), (SELECT COUNT(*) FROM posts WHERE status='published'))")
     }
+    let sql = expandScheduledVisibilitySql(snapshotTemplate)
     return [Route {
         method: "GET",
         pattern: "/health",
@@ -181,10 +193,20 @@ export func publicHealthRoutes(database: Database, rootDir: string, environment:
             let readiness = healthReadiness(service.paths)
             let before = db.observeRevision(service.database) ?? -1
             if before >= 0 && before == cached.observed {
-                let now = clock.now()
-                if now >= cached.earliest && now < cached.latest {
+                mut withinVisibilityWindow = cached.earliest == UNBOUNDED_HEALTH_EARLIEST &&
+                    cached.latest == UNBOUNDED_HEALTH_LATEST
+                if !withinVisibilityWindow {
+                    let now = clock.now()
+                    withinVisibilityWindow = now >= cached.earliest && now < cached.latest
+                }
+                if withinVisibilityWindow {
                     if sameReadiness(readiness, cached.readiness) { return cached.response; }
-                    return healthResponse(service.paths, service.environment, true, cached.counts, readiness);
+                    let response = healthResponse(service.paths, service.environment, true, cached.counts, readiness)
+                    snapshot = HealthSnapshot {
+                        key: cached.key, counts: cached.counts, readiness: readiness, response: response,
+                        observed: cached.observed, earliest: cached.earliest, latest: cached.latest,
+                    }
+                    return response;
                 }
             }
             let rows = await db.queryOrNull(service.database, sql, [
@@ -202,8 +224,8 @@ export func publicHealthRoutes(database: Database, rootDir: string, environment:
                         }
                         mut observed = db.observeRevision(service.database) ?? -1
                         if observed != before { observed = -1; }
-                        mut earliest = -1000000000000
-                        mut latest = 1000000000000
+                        mut earliest = UNBOUNDED_HEALTH_EARLIEST
+                        mut latest = UNBOUNDED_HEALTH_LATEST
                         match rows[0][5] {
                             SqlValue::Integer(value) => { earliest = value; }
                             SqlValue::Null => {}

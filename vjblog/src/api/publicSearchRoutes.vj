@@ -52,8 +52,8 @@ func queryValue(request: Request, name: string) -> string {
     mut value = ""
     mut index = 0
     while index < values.length {
-        if index > 0 { value = strings.concat(value, ","); }
-        value = strings.concat(value, values[index])
+        if index > 0 { value = `${value},`; }
+        value = `${value}${values[index]}`
         index = index + 1
     }
     return value
@@ -85,25 +85,24 @@ func summary(row: [SqlValue]) -> JsonValue {
 }
 
 func searchSql() -> string {
-    return "WITH params AS (SELECT CAST(? AS INTEGER) AS requested, CAST(? AS INTEGER) AS size, lower(?) AS needle, ? AS content_kind), " +
-        "matched AS MATERIALIZED (SELECT 'post' AS kind, posts.id, COALESCE(posts.published_at, posts.created_at) AS sort_key " +
-        "FROM posts CROSS JOIN params WHERE " + feed.publicFeedPostCondition() +
-        " AND content_kind IN ('', 'post') AND (instr(lower(posts.title), needle) > 0 OR instr(lower(posts.excerpt), needle) > 0 OR instr(lower(posts.body_source), needle) > 0 OR instr(lower(posts.body_html), needle) > 0) " +
-        "UNION ALL SELECT 'page', pages.id, pages.created_at FROM pages CROSS JOIN params " +
-        "WHERE content_kind IN ('', 'page') AND pages.status = 'published' AND pages.is_private = 0 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) " +
-        "AND (instr(lower(pages.title), needle) > 0 OR instr(lower(pages.excerpt), needle) > 0 OR instr(lower(pages.body_source), needle) > 0 OR instr(lower(pages.body_html), needle) > 0)), " +
-        "totals AS (SELECT COUNT(*) AS total FROM matched), " +
-        "stats AS (SELECT total, MIN(requested, MAX(1, 1 + (total - 1) / size)) AS page FROM totals CROSS JOIN params), " +
-        "selected AS MATERIALIZED (SELECT kind, id, sort_key FROM matched ORDER BY sort_key DESC, id ASC, kind DESC " +
-        "LIMIT (SELECT size FROM params) OFFSET (SELECT (page - 1) * size FROM stats CROSS JOIN params)) " +
-        "SELECT selected.id, COALESCE(posts.title, pages.title), COALESCE(posts.slug, pages.slug), COALESCE(posts.excerpt, pages.excerpt), " +
-        "selected.sort_key, COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, pages.cover_media_id, 0), " +
-        "COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, pages.updated_at, ''), " +
-        "stats.total, stats.page, selected.kind, COALESCE(CAST(media.intrinsic_width AS TEXT), '') FROM stats LEFT JOIN selected ON 1 " +
-        "LEFT JOIN posts ON selected.kind = 'post' AND posts.id = selected.id " +
-        "LEFT JOIN pages ON selected.kind = 'page' AND pages.id = selected.id " +
-        "LEFT JOIN media ON media.id = COALESCE(posts.cover_media_id, pages.cover_media_id) " +
-        "LEFT JOIN users ON users.id = posts.author_id ORDER BY selected.sort_key DESC, selected.id ASC, selected.kind DESC"
+    return `WITH params AS (SELECT CAST(? AS INTEGER) AS requested, CAST(? AS INTEGER) AS size, lower(?) AS needle, ? AS content_kind), \
+matched AS MATERIALIZED (SELECT 'post' AS kind, posts.id, COALESCE(posts.published_at, posts.created_at) AS sort_key \
+FROM posts CROSS JOIN params WHERE ${feed.publicFeedPostCondition()} AND content_kind IN ('', 'post') AND (instr(lower(posts.title), needle) > 0 OR instr(lower(posts.excerpt), needle) > 0 OR instr(lower(posts.body_source), needle) > 0 OR instr(lower(posts.body_html), needle) > 0) \
+UNION ALL SELECT 'page', pages.id, pages.created_at FROM pages CROSS JOIN params \
+WHERE content_kind IN ('', 'page') AND pages.status = 'published' AND pages.is_private = 0 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) \
+AND (instr(lower(pages.title), needle) > 0 OR instr(lower(pages.excerpt), needle) > 0 OR instr(lower(pages.body_source), needle) > 0 OR instr(lower(pages.body_html), needle) > 0)), \
+totals AS (SELECT COUNT(*) AS total FROM matched), \
+stats AS (SELECT total, MIN(requested, MAX(1, 1 + (total - 1) / size)) AS page FROM totals CROSS JOIN params), \
+selected AS MATERIALIZED (SELECT kind, id, sort_key FROM matched ORDER BY sort_key DESC, id ASC, kind DESC \
+LIMIT (SELECT size FROM params) OFFSET (SELECT (page - 1) * size FROM stats CROSS JOIN params)) \
+SELECT selected.id, COALESCE(posts.title, pages.title), COALESCE(posts.slug, pages.slug), COALESCE(posts.excerpt, pages.excerpt), \
+selected.sort_key, COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, pages.cover_media_id, 0), \
+COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, pages.updated_at, ''), \
+stats.total, stats.page, selected.kind, COALESCE(CAST(media.intrinsic_width AS TEXT), '') FROM stats LEFT JOIN selected ON 1 \
+LEFT JOIN posts ON selected.kind = 'post' AND posts.id = selected.id \
+LEFT JOIN pages ON selected.kind = 'page' AND pages.id = selected.id \
+LEFT JOIN media ON media.id = COALESCE(posts.cover_media_id, pages.cover_media_id) \
+LEFT JOIN users ON users.id = posts.author_id ORDER BY selected.sort_key DESC, selected.id ASC, selected.kind DESC`
 }
 
 func searchParameters(query: string, kind: string, pageSize: int, page: int) -> [SqlValue] {

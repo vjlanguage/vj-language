@@ -121,6 +121,7 @@ def fixture_certificate(directory, *, extra_dns_name=None):
         "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
         "-subj", "/CN=host.docker.internal",
         "-addext", f"subjectAltName={names}",
+        "-addext", "extendedKeyUsage=serverAuth",
         "-keyout", str(key), "-out", str(cert),
     ], check=True, capture_output=True)
     return cert, key

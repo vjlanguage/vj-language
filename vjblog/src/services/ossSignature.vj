@@ -30,7 +30,7 @@ export func objectPath(key: string) -> string {
     for segment in strings.split(key, "/") {
         encoded.append(discovery.pathSegment(segment))
     }
-    return "/" + join(encoded, "/")
+    return `/${join(encoded, "/")}`
 }
 
 func before(left: string, right: string) -> bool {
@@ -65,7 +65,7 @@ func sorted(values: [string]) -> [string] {
 export func canonicalQuery(query: [QueryParameter]) -> string {
     mut encoded: [string] = []
     for entry in query {
-        encoded.append(discovery.pathSegment(entry.name) + "=" + discovery.pathSegment(entry.value))
+        encoded.append(`${discovery.pathSegment(entry.name)}=${discovery.pathSegment(entry.value)}`)
     }
     return join(sorted(encoded), "&")
 }
@@ -75,22 +75,22 @@ func canonicalHeaders(headers: [Header]) -> string {
     for header in headers {
         let name = strings.toLower(header.name)
         if name == "content-type" || name == "content-md5" || strings.startsWith(name, "x-oss-") {
-            encoded.append(name + ":" + strings.trim(header.value) + "\n")
+            encoded.append(`${name}:${strings.trim(header.value)}\n`)
         }
     }
     return strings.concatParts(sorted(encoded))
 }
 
 func scope(timestamp: string, region: string) -> string {
-    return strings.substring(timestamp, 0, 8) + "/" + region + "/oss/aliyun_v4_request"
+    return `${strings.substring(timestamp, 0, 8)}/${region}/oss/aliyun_v4_request`
 }
 
 func signature(secret: string, timestamp: string, region: string, canonical: string) -> string {
-    let dayKey = crypto.hmacSha256(bytes.fromString("aliyun_v4" + secret), bytes.fromString(strings.substring(timestamp, 0, 8)))
+    let dayKey = crypto.hmacSha256(bytes.fromString(`aliyun_v4${secret}`), bytes.fromString(strings.substring(timestamp, 0, 8)))
     let regionKey = crypto.hmacSha256(dayKey, bytes.fromString(region))
     let serviceKey = crypto.hmacSha256(regionKey, bytes.fromString("oss"))
     let signingKey = crypto.hmacSha256(serviceKey, bytes.fromString("aliyun_v4_request"))
-    let message = ALGORITHM + "\n" + timestamp + "\n" + scope(timestamp, region) + "\n" + crypto.sha256Hex(canonical)
+    let message = `${ALGORITHM}\n${timestamp}\n${scope(timestamp, region)}\n${crypto.sha256Hex(canonical)}`
     let digest = crypto.hmacSha256(signingKey, bytes.fromString(message))
     return hexDigest(digest)
 }
@@ -116,16 +116,15 @@ export func authorize(credentials: Credentials, region: string, timestamp: strin
     if credentials.securityToken != "" {
         headers.append(Header { name: "x-oss-security-token", value: credentials.securityToken })
     }
-    let canonical = method + "\n" + resource + "\n" + query + "\n" + canonicalHeaders(headers) + "\n\n" + UNSIGNED_PAYLOAD
+    let canonical = `${method}\n${resource}\n${query}\n${canonicalHeaders(headers)}\n\n${UNSIGNED_PAYLOAD}`
     let tag = signature(credentials.secret, timestamp, region, canonical)
-    headers.append(Header { name: "authorization", value: ALGORITHM + " Credential=" +
-        credentials.accessKeyId + "/" + scope(timestamp, region) + ",Signature=" + tag })
+    headers.append(Header { name: "authorization", value: `${ALGORITHM} Credential=${credentials.accessKeyId}/${scope(timestamp, region)},Signature=${tag}` })
     return headers
 }
 
 export func presign(credentials: Credentials, region: string, timestamp: string, method: string, resource: string, query: [QueryParameter], lifetimeSeconds: int) -> string {
     mut parameters = query
-    parameters.append(QueryParameter { name: "x-oss-credential", value: credentials.accessKeyId + "/" + scope(timestamp, region) })
+    parameters.append(QueryParameter { name: "x-oss-credential", value: `${credentials.accessKeyId}/${scope(timestamp, region)}` })
     parameters.append(QueryParameter { name: "x-oss-date", value: timestamp })
     parameters.append(QueryParameter { name: "x-oss-expires", value: strings.fromInt(lifetimeSeconds) })
     parameters.append(QueryParameter { name: "x-oss-signature-version", value: ALGORITHM })
@@ -133,6 +132,6 @@ export func presign(credentials: Credentials, region: string, timestamp: string,
         parameters.append(QueryParameter { name: "x-oss-security-token", value: credentials.securityToken })
     }
     let unsigned = canonicalQuery(parameters)
-    let canonical = method + "\n" + resource + "\n" + unsigned + "\n\n\n" + UNSIGNED_PAYLOAD
-    return unsigned + "&x-oss-signature=" + signature(credentials.secret, timestamp, region, canonical)
+    let canonical = `${method}\n${resource}\n${unsigned}\n\n\n${UNSIGNED_PAYLOAD}`
+    return `${unsigned}&x-oss-signature=${signature(credentials.secret, timestamp, region, canonical)}`
 }

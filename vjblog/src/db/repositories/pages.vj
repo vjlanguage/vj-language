@@ -26,10 +26,10 @@ func rowToPage(rows: int) -> object {
 }
 
 func pageSelectSql() -> string {
-    return "SELECT pages.id, pages.title, pages.slug, pages.excerpt, pages.body_source, pages.body_html, pages.status, pages.show_in_nav, pages.nav_order, pages.nav_label, " +
-        "COALESCE(pages.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), " +
-        "pages.seo_title, pages.seo_description, pages.created_at, pages.updated_at " +
-        "FROM pages LEFT JOIN media ON media.id = pages.cover_media_id";
+    return `SELECT pages.id, pages.title, pages.slug, pages.excerpt, pages.body_source, pages.body_html, pages.status, pages.show_in_nav, pages.nav_order, pages.nav_label, \
+COALESCE(pages.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), \
+pages.seo_title, pages.seo_description, pages.created_at, pages.updated_at \
+FROM pages LEFT JOIN media ON media.id = pages.cover_media_id`;
 }
 
 func adminSearchPattern(searchQuery: string) -> string {
@@ -37,7 +37,7 @@ func adminSearchPattern(searchQuery: string) -> string {
     if string.len(term) == 0 {
         return "";
     }
-    return string.concat("%", string.concat(term, "%"));
+    return `%${term}%`;
 }
 
 func adminSortValue(sortOrder: string) -> string {
@@ -79,7 +79,7 @@ func buildAdminFilterWhere(statusFilter: string, searchQuery: string) -> string 
         if string.len(where) == 0 {
             where = " WHERE (pages.title LIKE ? OR pages.slug LIKE ? OR pages.excerpt LIKE ? OR pages.body_source LIKE ? OR pages.nav_label LIKE ?)";
         } else {
-            where = string.concat(where, " AND (pages.title LIKE ? OR pages.slug LIKE ? OR pages.excerpt LIKE ? OR pages.body_source LIKE ? OR pages.nav_label LIKE ?)");
+            where = `${where} AND (pages.title LIKE ? OR pages.slug LIKE ? OR pages.excerpt LIKE ? OR pages.body_source LIKE ? OR pages.nav_label LIKE ?)`;
         }
     }
     return where;
@@ -113,7 +113,7 @@ export func listAll(dbUrl: string) -> [object] {
     }
 
     let rows = db.query(conn,
-        string.concat(pageSelectSql(), " ORDER BY pages.nav_order ASC, pages.updated_at DESC, pages.id DESC")
+        `${pageSelectSql()} ORDER BY pages.nav_order ASC, pages.updated_at DESC, pages.id DESC`
     );
     if rows == -1 {
         db.close(conn);
@@ -135,9 +135,9 @@ export func listFilteredPage(dbUrl: string, statusFilter: string, searchQuery: s
         return [];
     }
 
-    let filteredSql = string.concat(pageSelectSql(), buildAdminFilterWhere(statusFilter, searchQuery));
-    let sortedSql = string.concat(filteredSql, adminSortOrderSql(sortOrder));
-    let finalSql = string.concat(sortedSql, " LIMIT ? OFFSET ?");
+    let filteredSql = `${pageSelectSql()}${buildAdminFilterWhere(statusFilter, searchQuery)}`;
+    let sortedSql = `${filteredSql}${adminSortOrderSql(sortOrder)}`;
+    let finalSql = `${sortedSql} LIMIT ? OFFSET ?`;
     mut params = buildAdminFilterParams(statusFilter, searchQuery);
     params.append(limit);
     params.append(offset);
@@ -163,7 +163,7 @@ export func countFiltered(dbUrl: string, statusFilter: string, searchQuery: stri
     }
 
     let sql = "SELECT COUNT(*) FROM pages";
-    let finalSql = string.concat(sql, buildAdminFilterWhere(statusFilter, searchQuery));
+    let finalSql = `${sql}${buildAdminFilterWhere(statusFilter, searchQuery)}`;
     let rows = db.queryParams(conn, finalSql, buildAdminFilterParams(statusFilter, searchQuery));
     if rows == -1 {
         db.close(conn);
@@ -186,7 +186,7 @@ export func listPublished(dbUrl: string) -> [object] {
     }
 
     let rows = db.query(conn,
-        string.concat(pageSelectSql(), " WHERE pages.status = 'published' ORDER BY pages.nav_order ASC, pages.updated_at DESC, pages.id DESC")
+        `${pageSelectSql()} WHERE pages.status = 'published' ORDER BY pages.nav_order ASC, pages.updated_at DESC, pages.id DESC`
     );
     if rows == -1 {
         db.close(conn);
@@ -209,7 +209,7 @@ export func listPublishedForNav(dbUrl: string) -> [object] {
     }
 
     let rows = db.query(conn,
-        string.concat(pageSelectSql(), " WHERE pages.status = 'published' AND pages.show_in_nav = 1 ORDER BY pages.nav_order ASC, pages.updated_at DESC, pages.id DESC")
+        `${pageSelectSql()} WHERE pages.status = 'published' AND pages.show_in_nav = 1 ORDER BY pages.nav_order ASC, pages.updated_at DESC, pages.id DESC`
     );
     if rows == -1 {
         db.close(conn);
@@ -232,7 +232,7 @@ export func findById(dbUrl: string, id: int) -> object? {
     }
 
     let rows = db.queryParams(conn,
-        string.concat(pageSelectSql(), " WHERE pages.id = ? LIMIT 1"),
+        `${pageSelectSql()} WHERE pages.id = ? LIMIT 1`,
         [id]
     );
     if rows == -1 {
@@ -253,7 +253,7 @@ export async func findByIdAsync(dbUrl: string, id: int) -> any {
     let conn = openConn(dbUrl);
     if conn == -1 { return null; }
     let queryTask: any = db.queryParamsAsync(conn,
-        string.concat(pageSelectSql(), " WHERE pages.id = ? LIMIT 1"), [id]);
+        `${pageSelectSql()} WHERE pages.id = ? LIMIT 1`, [id]);
     let rowsValue: any = await queryTask;
     let rows = rowsValue as int;
     if rows == -1 {
@@ -274,7 +274,7 @@ export func findBySlug(dbUrl: string, slug: string) -> object? {
     }
 
     let rows = db.queryParams(conn,
-        string.concat(pageSelectSql(), " WHERE pages.slug = ? LIMIT 1"),
+        `${pageSelectSql()} WHERE pages.slug = ? LIMIT 1`,
         [slug]
     );
     if rows == -1 {
@@ -298,7 +298,7 @@ export func findPublishedBySlug(dbUrl: string, slug: string) -> object? {
     }
 
     let rows = db.queryParams(conn,
-        string.concat(pageSelectSql(), " WHERE pages.slug = ? AND pages.status = 'published' LIMIT 1"),
+        `${pageSelectSql()} WHERE pages.slug = ? AND pages.status = 'published' LIMIT 1`,
         [slug]
     );
     if rows == -1 {
@@ -325,7 +325,7 @@ export async func findPublishedBySlugAsync(dbUrl: string, slug: string) -> any {
     }
 
     let queryTask: any = db.queryParamsAsync(conn,
-        string.concat(pageSelectSql(), " WHERE pages.slug = ? AND pages.status = 'published' LIMIT 1"),
+        `${pageSelectSql()} WHERE pages.slug = ? AND pages.status = 'published' LIMIT 1`,
         [slug]
     );
     let rowsValue: any = await queryTask;
@@ -388,8 +388,8 @@ export func createPage(dbUrl: string, title: string, slug: string, excerpt: stri
     }
 
     let ok = db.execParams(conn,
-        "INSERT INTO pages (title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, updated_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+        `INSERT INTO pages (title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, updated_at) \
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
         [title, slug, excerpt, bodySource, bodyHtml, status, showInNav, navOrder, navLabel, coverMediaId, seoTitle, seoDescription]
     ) >= 0;
     if !ok {
@@ -498,8 +498,8 @@ export func createRevision(dbUrl: string, pageId: int, title: string, slug: stri
     }
 
     let ok = db.execParams(conn,
-        "INSERT INTO page_revisions (page_id, title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, editor_user_id, editor_username, editor_display_name) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        `INSERT INTO page_revisions (page_id, title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, editor_user_id, editor_username, editor_display_name) \
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [pageId, title, slug, excerpt, bodySource, bodyHtml, status, showInNav, navOrder, navLabel, coverMediaId, seoTitle, seoDescription, editorUserId, editorUsername, editorDisplayName]
     ) >= 0;
     db.close(conn);
@@ -513,8 +513,8 @@ export func listRevisionsByPageId(dbUrl: string, pageId: int, limit: int) -> [ob
     }
 
     let rows = db.queryParams(conn,
-        "SELECT id, page_id, title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, COALESCE(editor_user_id, 0), COALESCE(editor_username, ''), COALESCE(editor_display_name, ''), created_at " +
-        "FROM page_revisions WHERE page_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+        `SELECT id, page_id, title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, COALESCE(editor_user_id, 0), COALESCE(editor_username, ''), COALESCE(editor_display_name, ''), created_at \
+FROM page_revisions WHERE page_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`,
         [pageId, limit]
     );
     if rows == -1 {
@@ -539,8 +539,8 @@ export func findRevisionById(dbUrl: string, revisionId: int) -> object? {
     }
 
     let rows = db.queryParams(conn,
-        "SELECT id, page_id, title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, COALESCE(editor_user_id, 0), COALESCE(editor_username, ''), COALESCE(editor_display_name, ''), created_at " +
-        "FROM page_revisions WHERE id = ? LIMIT 1",
+        `SELECT id, page_id, title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, COALESCE(editor_user_id, 0), COALESCE(editor_username, ''), COALESCE(editor_display_name, ''), created_at \
+FROM page_revisions WHERE id = ? LIMIT 1`,
         [revisionId]
     );
     if rows == -1 {

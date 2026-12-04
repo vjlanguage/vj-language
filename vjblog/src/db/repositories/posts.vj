@@ -137,7 +137,7 @@ func rowToArchivePeriod(rows: int) -> object {
         year: db.getStr(rows, 0),
         month: db.getStr(rows, 1),
         post_count: string.str(db.getInt(rows, 2)),
-        label: string.concat(db.getStr(rows, 0), string.concat("-", db.getStr(rows, 1))),
+        label: `${db.getStr(rows, 0)}-${db.getStr(rows, 1)}`,
     };
 }
 
@@ -270,11 +270,11 @@ export func listPublic(dbUrl: string) -> [object] {
         return [];
     }
 
-    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), " +
-        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at " +
-        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id " +
-        "WHERE posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP) " +
-        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC";
+    let sql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), \
+COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at \
+FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id \
+WHERE posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP) \
+ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC`;
 
     let rows = db.query(conn, sql);
     if rows == -1 {
@@ -306,12 +306,12 @@ export func listPublicPageResult(dbUrl: string, limit: int, offset: int) -> Publ
         return publicListResult("error", []);
     }
 
-    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), " +
-        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at " +
-        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id " +
-        "WHERE posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP) " +
-        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
-        "LIMIT ? OFFSET ?";
+    let sql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), \
+COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at \
+FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id \
+WHERE posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP) \
+ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC \
+LIMIT ? OFFSET ?`;
 
     let rows = db.queryParams(conn, sql, [limit, offset]);
     if rows == -1 {
@@ -336,19 +336,19 @@ export func listPublicPageWithTotalResult(dbUrl: string, limit: int, offset: int
         return publicPagedListResult("error", [], 0);
     }
 
-    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, " +
-        "COALESCE(posts.published_at, posts.created_at), COALESCE(posts.cover_media_id, 0), " +
-        "COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), " +
-        "COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), " +
-        "COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), " +
-        "COALESCE(users.display_name, ''), posts.created_at, posts.updated_at, COUNT(*) OVER() " +
-        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id " +
-        "LEFT JOIN users ON users.id = posts.author_id " +
-        "WHERE posts.status = 'published' OR " +
-        "(posts.status = 'scheduled' AND posts.published_at IS NOT NULL " +
-        "AND posts.published_at <= CURRENT_TIMESTAMP) " +
-        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
-        "LIMIT ? OFFSET ?";
+    let sql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, \
+COALESCE(posts.published_at, posts.created_at), COALESCE(posts.cover_media_id, 0), \
+COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), \
+COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), \
+COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), \
+COALESCE(users.display_name, ''), posts.created_at, posts.updated_at, COUNT(*) OVER() \
+FROM posts LEFT JOIN media ON media.id = posts.cover_media_id \
+LEFT JOIN users ON users.id = posts.author_id \
+WHERE posts.status = 'published' OR \
+(posts.status = 'scheduled' AND posts.published_at IS NOT NULL \
+AND posts.published_at <= CURRENT_TIMESTAMP) \
+ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC \
+LIMIT ? OFFSET ?`;
 
     let rows = db.queryParams(conn, sql, [limit, offset]);
     if rows == -1 {
@@ -384,19 +384,19 @@ export func listPublicSummaryPageWithTotalResult(dbUrl: string, limit: int, offs
         return publicSummaryPagedListResult(1, posts, 0, 0);
     }
 
-    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, " +
-        "COALESCE(posts.published_at, posts.created_at), " +
-        "COALESCE(users.username, ''), COALESCE(users.display_name, ''), " +
-        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), " +
-        "COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), " +
-        "posts.updated_at, COUNT(*) OVER() " +
-        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id " +
-        "LEFT JOIN users ON users.id = posts.author_id " +
-        "WHERE posts.status = 'published' OR " +
-        "(posts.status = 'scheduled' AND posts.published_at IS NOT NULL " +
-        "AND posts.published_at <= CURRENT_TIMESTAMP) " +
-        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
-        "LIMIT ? OFFSET ?";
+    let sql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, \
+COALESCE(posts.published_at, posts.created_at), \
+COALESCE(users.username, ''), COALESCE(users.display_name, ''), \
+COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), \
+COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), \
+posts.updated_at, COUNT(*) OVER() \
+FROM posts LEFT JOIN media ON media.id = posts.cover_media_id \
+LEFT JOIN users ON users.id = posts.author_id \
+WHERE posts.status = 'published' OR \
+(posts.status = 'scheduled' AND posts.published_at IS NOT NULL \
+AND posts.published_at <= CURRENT_TIMESTAMP) \
+ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC \
+LIMIT ? OFFSET ?`;
 
     let rows = db.queryParams(conn, sql, [limit, offset]);
     if rows == -1 {
@@ -426,19 +426,19 @@ export func listPublicSummaryPageWithTotalResult(dbUrl: string, limit: int, offs
 /// database wait crosses the worker boundary.
 export async func listPublicSummaryPageWithTotalResultAsync(
     dbUrl: string, limit: int, offset: int) -> int {
-    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, " +
-        "COALESCE(posts.published_at, posts.created_at), " +
-        "COALESCE(users.username, ''), COALESCE(users.display_name, ''), " +
-        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), " +
-        "COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), " +
-        "posts.updated_at, COUNT(*) OVER() " +
-        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id " +
-        "LEFT JOIN users ON users.id = posts.author_id " +
-        "WHERE posts.status = 'published' OR " +
-        "(posts.status = 'scheduled' AND posts.published_at IS NOT NULL " +
-        "AND posts.published_at <= CURRENT_TIMESTAMP) " +
-        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
-        "LIMIT ? OFFSET ?";
+    let sql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, \
+COALESCE(posts.published_at, posts.created_at), \
+COALESCE(users.username, ''), COALESCE(users.display_name, ''), \
+COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), \
+COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), \
+posts.updated_at, COUNT(*) OVER() \
+FROM posts LEFT JOIN media ON media.id = posts.cover_media_id \
+LEFT JOIN users ON users.id = posts.author_id \
+WHERE posts.status = 'published' OR \
+(posts.status = 'scheduled' AND posts.published_at IS NOT NULL \
+AND posts.published_at <= CURRENT_TIMESTAMP) \
+ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC \
+LIMIT ? OFFSET ?`;
 
     let queryTask: any = db.queryUrlParamsI64PairAsync(dbUrl, sql, limit, offset);
     let rowsAny: any = await queryTask;
@@ -483,8 +483,8 @@ export func countPublicSearch(dbUrl: string, query: string) -> int {
 /// only for the out-of-range paging correction in the async public list path.
 export async func countPublicAsync(dbUrl: string) -> int {
     let queryTask: any = db.queryUrlAsync(dbUrl,
-        "SELECT COUNT(*) FROM posts WHERE status = 'published' OR " +
-        "(status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)");
+        `SELECT COUNT(*) FROM posts WHERE status = 'published' OR \
+(status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)`);
     let rowsAny: any = await queryTask;
     let rows = rowsAny as int;
     if rows < 0 {
@@ -505,10 +505,10 @@ export func countPublicSearchResult(dbUrl: string, query: string) -> object {
     }
 
     let term = string.trim(query);
-    mut pattern = string.concat("%", string.concat(term, "%"));
-    let sql = "SELECT COUNT(*) FROM posts " +
-        "WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
-        "AND (title LIKE ? OR excerpt LIKE ? OR body_source LIKE ? OR body_html LIKE ?)";
+    mut pattern = `%${term}%`;
+    let sql = `SELECT COUNT(*) FROM posts \
+WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) \
+AND (title LIKE ? OR excerpt LIKE ? OR body_source LIKE ? OR body_html LIKE ?)`;
 
     let rows = db.queryParams(conn, sql, [pattern, pattern, pattern, pattern]);
     if rows == -1 {
@@ -533,9 +533,9 @@ export async func countPublicSearchAsync(dbUrl: string, query: string) -> int {
         return -1;
     }
     let term = string.trim(query);
-    let pattern = string.concat("%", string.concat(term, "%"));
-    let sql = "SELECT COUNT(*) FROM posts WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
-        "AND (title LIKE ? OR excerpt LIKE ? OR body_source LIKE ? OR body_html LIKE ?)";
+    let pattern = `%${term}%`;
+    let sql = `SELECT COUNT(*) FROM posts WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) \
+AND (title LIKE ? OR excerpt LIKE ? OR body_source LIKE ? OR body_html LIKE ?)`;
     let queryTask: any = db.queryParamsAsync(conn, sql, [pattern, pattern, pattern, pattern]);
     let rowsValue: any = await queryTask;
     let rows = rowsValue as int;
@@ -567,14 +567,14 @@ export func searchPublicPageResult(dbUrl: string, query: string, limit: int, off
     }
 
     let term = string.trim(query);
-    mut pattern = string.concat("%", string.concat(term, "%"));
-    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), " +
-        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at " +
-        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id " +
-        "WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
-        "AND (posts.title LIKE ? OR posts.excerpt LIKE ? OR posts.body_source LIKE ? OR posts.body_html LIKE ?) " +
-        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
-        "LIMIT ? OFFSET ?";
+    mut pattern = `%${term}%`;
+    let sql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), \
+COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at \
+FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id \
+WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) \
+AND (posts.title LIKE ? OR posts.excerpt LIKE ? OR posts.body_source LIKE ? OR posts.body_html LIKE ?) \
+ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC \
+LIMIT ? OFFSET ?`;
 
     let rows = db.queryParams(conn, sql, [pattern, pattern, pattern, pattern, limit, offset]);
     if rows == -1 {
@@ -599,13 +599,13 @@ export async func searchPublicPageAsync(dbUrl: string, query: string, limit: int
         return [];
     }
     let term = string.trim(query);
-    let pattern = string.concat("%", string.concat(term, "%"));
-    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), " +
-        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at " +
-        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id " +
-        "WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
-        "AND (posts.title LIKE ? OR posts.excerpt LIKE ? OR posts.body_source LIKE ? OR posts.body_html LIKE ?) " +
-        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ? OFFSET ?";
+    let pattern = `%${term}%`;
+    let sql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), \
+COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at \
+FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id \
+WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) \
+AND (posts.title LIKE ? OR posts.excerpt LIKE ? OR posts.body_source LIKE ? OR posts.body_html LIKE ?) \
+ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ? OFFSET ?`;
     let queryTask: any = db.queryParamsAsync(conn, sql, [pattern, pattern, pattern, pattern, limit, offset]);
     let rowsValue: any = await queryTask;
     let rows = rowsValue as int;
@@ -637,11 +637,11 @@ export func findPublicBySlugDetailOnConnection(conn: int, slug: string) -> Publi
         return emptyPublicDetailLookupResult("error", detailLookupStatusError);
     }
 
-    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), " +
-        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at " +
-        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id " +
-        "WHERE posts.slug = ? AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
-        "LIMIT 1";
+    let sql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), \
+COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at \
+FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id \
+WHERE posts.slug = ? AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) \
+LIMIT 1`;
 
     let rows = db.queryParams(conn, sql, [slug]);
     if rows == -1 {
@@ -668,11 +668,11 @@ export async func findPublicBySlugDetailAsync(dbUrl: string, slug: string) -> Pu
         return emptyPublicDetailLookupResult("error", detailLookupStatusError);
     }
 
-    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), " +
-        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at " +
-        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id " +
-        "WHERE posts.slug = ? AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
-        "LIMIT 1";
+    let sql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), \
+COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at \
+FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id \
+WHERE posts.slug = ? AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) \
+LIMIT 1`;
     let queryTask: any = db.queryParamsAsync(conn, sql, [slug]);
     let rowsValue: any = await queryTask;
     let rows = rowsValue as int;
@@ -742,8 +742,8 @@ export func countPublicByAuthorUsernameResult(dbUrl: string, username: string) -
         return publicCountResult("error", 0);
     }
 
-    let sql = "SELECT COUNT(*) FROM posts JOIN users ON users.id = posts.author_id " +
-        "WHERE users.username = ? AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))";
+    let sql = `SELECT COUNT(*) FROM posts JOIN users ON users.id = posts.author_id \
+WHERE users.username = ? AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))`;
 
     let rows = db.queryParams(conn, sql, [username]);
     if rows == -1 {
@@ -775,13 +775,13 @@ export func listPublicByAuthorUsernamePageResult(dbUrl: string, username: string
         return publicListResult("error", []);
     }
 
-    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), " +
-        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at " +
-        "FROM posts JOIN users ON users.id = posts.author_id " +
-        "LEFT JOIN media ON media.id = posts.cover_media_id " +
-        "WHERE users.username = ? AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
-        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
-        "LIMIT ? OFFSET ?";
+    let sql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), \
+COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at \
+FROM posts JOIN users ON users.id = posts.author_id \
+LEFT JOIN media ON media.id = posts.cover_media_id \
+WHERE users.username = ? AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) \
+ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC \
+LIMIT ? OFFSET ?`;
 
     let rows = db.queryParams(conn, sql, [username, limit, offset]);
     if rows == -1 {
@@ -805,9 +805,9 @@ export func findPublicNeighborsBySlug(dbUrl: string, slug: string) -> object {
         return { previous: null, next: null };
     }
 
-    let currentSql = "SELECT id, COALESCE(published_at, created_at) FROM posts " +
-        "WHERE slug = ? AND (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
-        "LIMIT 1";
+    let currentSql = `SELECT id, COALESCE(published_at, created_at) FROM posts \
+WHERE slug = ? AND (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) \
+LIMIT 1`;
     let currentRows = db.queryParams(conn, currentSql, [slug]);
     if currentRows == -1 {
         db.close(conn);
@@ -826,10 +826,10 @@ export func findPublicNeighborsBySlug(dbUrl: string, slug: string) -> object {
         return { previous: null, next: null };
     }
 
-    mut prevSql = "SELECT title, slug FROM posts " +
-        "WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
-        "AND (COALESCE(published_at, created_at) < ? OR (COALESCE(published_at, created_at) = ? AND id < ?)) " +
-        "ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT 1";
+    mut prevSql = `SELECT title, slug FROM posts \
+WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) \
+AND (COALESCE(published_at, created_at) < ? OR (COALESCE(published_at, created_at) = ? AND id < ?)) \
+ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT 1`;
     mut prevRows = db.queryParams(conn, prevSql, [currentMoment, currentMoment, currentId]);
     mut previous: object? = null;
     if prevRows >= 0 {
@@ -839,10 +839,10 @@ export func findPublicNeighborsBySlug(dbUrl: string, slug: string) -> object {
         db.resultFree(prevRows);
     }
 
-    mut nextSql = "SELECT title, slug FROM posts " +
-        "WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
-        "AND (COALESCE(published_at, created_at) > ? OR (COALESCE(published_at, created_at) = ? AND id > ?)) " +
-        "ORDER BY COALESCE(published_at, created_at) ASC, id ASC LIMIT 1";
+    mut nextSql = `SELECT title, slug FROM posts \
+WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) \
+AND (COALESCE(published_at, created_at) > ? OR (COALESCE(published_at, created_at) = ? AND id > ?)) \
+ORDER BY COALESCE(published_at, created_at) ASC, id ASC LIMIT 1`;
     mut nextRows = db.queryParams(conn, nextSql, [currentMoment, currentMoment, currentId]);
     mut next: object? = null;
     if nextRows >= 0 {
@@ -862,14 +862,14 @@ export func listRelatedPublicByCategory(dbUrl: string, postId: int, limit: int) 
         return [];
     }
 
-    let sql = "SELECT DISTINCT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at) " +
-        "FROM posts " +
-        "JOIN post_categories ON post_categories.post_id = posts.id " +
-        "WHERE post_categories.category_id IN (SELECT category_id FROM post_categories WHERE post_id = ?) " +
-        "AND posts.id != ? " +
-        "AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
-        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
-        "LIMIT ?";
+    let sql = `SELECT DISTINCT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at) \
+FROM posts \
+JOIN post_categories ON post_categories.post_id = posts.id \
+WHERE post_categories.category_id IN (SELECT category_id FROM post_categories WHERE post_id = ?) \
+AND posts.id != ? \
+AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) \
+ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC \
+LIMIT ?`;
 
     let rows = db.queryParams(conn, sql, [postId, postId, limit]);
     if rows == -1 {
@@ -947,10 +947,10 @@ export func countPublicByYearMonth(dbUrl: string, year: string, month: string) -
         return 0;
     }
 
-    let sql = "SELECT COUNT(*) FROM posts " +
-        "WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
-        "AND strftime('%Y', COALESCE(published_at, created_at)) = ? " +
-        "AND strftime('%m', COALESCE(published_at, created_at)) = ?";
+    let sql = `SELECT COUNT(*) FROM posts \
+WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) \
+AND strftime('%Y', COALESCE(published_at, created_at)) = ? \
+AND strftime('%m', COALESCE(published_at, created_at)) = ?`;
 
     let rows = db.queryParams(conn, sql, [year, month]);
     if rows == -1 {
@@ -973,9 +973,9 @@ export func countPublicByYear(dbUrl: string, year: string) -> int {
         return 0;
     }
 
-    let sql = "SELECT COUNT(*) FROM posts " +
-        "WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
-        "AND strftime('%Y', COALESCE(published_at, created_at)) = ?";
+    let sql = `SELECT COUNT(*) FROM posts \
+WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) \
+AND strftime('%Y', COALESCE(published_at, created_at)) = ?`;
 
     let rows = db.queryParams(conn, sql, [year]);
     if rows == -1 {
@@ -999,13 +999,13 @@ export func listPublicByYearMonthPage(dbUrl: string, year: string, month: string
         return [];
     }
 
-    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '') " +
-        "FROM posts LEFT JOIN users ON users.id = posts.author_id " +
-        "WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
-        "AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? " +
-        "AND strftime('%m', COALESCE(posts.published_at, posts.created_at)) = ? " +
-        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
-        "LIMIT ? OFFSET ?";
+    let sql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '') \
+FROM posts LEFT JOIN users ON users.id = posts.author_id \
+WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) \
+AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? \
+AND strftime('%m', COALESCE(posts.published_at, posts.created_at)) = ? \
+ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC \
+LIMIT ? OFFSET ?`;
 
     let rows = db.queryParams(conn, sql, [year, month, limit, offset]);
     if rows == -1 {
@@ -1029,12 +1029,12 @@ export func listPublicByYearPage(dbUrl: string, year: string, limit: int, offset
         return [];
     }
 
-    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '') " +
-        "FROM posts LEFT JOIN users ON users.id = posts.author_id " +
-        "WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
-        "AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? " +
-        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
-        "LIMIT ? OFFSET ?";
+    let sql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '') \
+FROM posts LEFT JOIN users ON users.id = posts.author_id \
+WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) \
+AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? \
+ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC \
+LIMIT ? OFFSET ?`;
 
     let rows = db.queryParams(conn, sql, [year, limit, offset]);
     if rows == -1 {
@@ -1120,12 +1120,12 @@ export func listPublicArchivePeriods(dbUrl: string) -> [object] {
         return [];
     }
 
-    let sql = "SELECT strftime('%Y', COALESCE(published_at, created_at)), " +
-        "strftime('%m', COALESCE(published_at, created_at)), COUNT(*) " +
-        "FROM posts " +
-        "WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
-        "GROUP BY strftime('%Y', COALESCE(published_at, created_at)), strftime('%m', COALESCE(published_at, created_at)) " +
-        "ORDER BY strftime('%Y', COALESCE(published_at, created_at)) DESC, strftime('%m', COALESCE(published_at, created_at)) DESC";
+    let sql = `SELECT strftime('%Y', COALESCE(published_at, created_at)), \
+strftime('%m', COALESCE(published_at, created_at)), COUNT(*) \
+FROM posts \
+WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) \
+GROUP BY strftime('%Y', COALESCE(published_at, created_at)), strftime('%m', COALESCE(published_at, created_at)) \
+ORDER BY strftime('%Y', COALESCE(published_at, created_at)) DESC, strftime('%m', COALESCE(published_at, created_at)) DESC`;
 
     let rows = db.query(conn, sql);
     if rows == -1 {
@@ -1149,12 +1149,12 @@ export async func listPublicArchivePeriodsAsync(dbUrl: string) -> any {
         return [];
     }
 
-    let sql = "SELECT strftime('%Y', COALESCE(published_at, created_at)), " +
-        "strftime('%m', COALESCE(published_at, created_at)), COUNT(*) " +
-        "FROM posts " +
-        "WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
-        "GROUP BY strftime('%Y', COALESCE(published_at, created_at)), strftime('%m', COALESCE(published_at, created_at)) " +
-        "ORDER BY strftime('%Y', COALESCE(published_at, created_at)) DESC, strftime('%m', COALESCE(published_at, created_at)) DESC";
+    let sql = `SELECT strftime('%Y', COALESCE(published_at, created_at)), \
+strftime('%m', COALESCE(published_at, created_at)), COUNT(*) \
+FROM posts \
+WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) \
+GROUP BY strftime('%Y', COALESCE(published_at, created_at)), strftime('%m', COALESCE(published_at, created_at)) \
+ORDER BY strftime('%Y', COALESCE(published_at, created_at)) DESC, strftime('%m', COALESCE(published_at, created_at)) DESC`;
     let queryTask: any = db.queryAsync(conn, sql);
     let rowsValue: any = await queryTask;
     let rows = rowsValue as int;
@@ -1178,12 +1178,12 @@ export func listPublicAuthors(dbUrl: string) -> [object] {
         return [];
     }
 
-    let sql = "SELECT users.username, COALESCE(users.display_name, '') " +
-        "FROM posts JOIN users ON users.id = posts.author_id " +
-        "WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
-        "AND COALESCE(users.username, '') != '' " +
-        "GROUP BY users.username, COALESCE(users.display_name, '') " +
-        "ORDER BY LOWER(users.username) ASC";
+    let sql = `SELECT users.username, COALESCE(users.display_name, '') \
+FROM posts JOIN users ON users.id = posts.author_id \
+WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) \
+AND COALESCE(users.username, '') != '' \
+GROUP BY users.username, COALESCE(users.display_name, '') \
+ORDER BY LOWER(users.username) ASC`;
 
     let rows = db.query(conn, sql);
     if rows == -1 {
@@ -1262,7 +1262,7 @@ func adminSearchPattern(searchQuery: string) -> string {
     if string.len(term) == 0 {
         return "";
     }
-    return string.concat("%", string.concat(term, "%"));
+    return `%${term}%`;
 }
 
 func adminSortValue(sortOrder: string) -> string {
@@ -1302,11 +1302,11 @@ func buildAdminFilterWhere(statusFilter: string, searchQuery: string) -> string 
     }
     if string.len(searchPattern) > 0 {
         if string.len(whereSql) > 0 {
-            whereSql = string.concat(whereSql, " AND ");
+            whereSql = `${whereSql} AND `;
         } else {
             whereSql = " WHERE ";
         }
-        whereSql = string.concat(whereSql, "(posts.title LIKE ? OR posts.slug LIKE ? OR posts.excerpt LIKE ? OR posts.body_source LIKE ?)");
+        whereSql = `${whereSql}(posts.title LIKE ? OR posts.slug LIKE ? OR posts.excerpt LIKE ? OR posts.body_source LIKE ?)`;
     }
     return whereSql;
 }
@@ -1363,12 +1363,12 @@ export func listAllFilteredPage(dbUrl: string, statusFilter: string, searchQuery
         return [];
     }
 
-    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.status, COALESCE(posts.published_at, ''), posts.created_at, posts.updated_at, " +
-        "posts.body_source, posts.body_html, COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), posts.seo_title, posts.seo_description, COALESCE(users.username, ''), COALESCE(users.display_name, '') " +
-        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id";
-    let filteredSql = string.concat(sql, buildAdminFilterWhere(statusFilter, searchQuery));
-    let sortedSql = string.concat(filteredSql, adminSortOrderSql(sortOrder));
-    let finalSql = string.concat(sortedSql, " LIMIT ? OFFSET ?");
+    let sql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.status, COALESCE(posts.published_at, ''), posts.created_at, posts.updated_at, \
+posts.body_source, posts.body_html, COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), posts.seo_title, posts.seo_description, COALESCE(users.username, ''), COALESCE(users.display_name, '') \
+FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id`;
+    let filteredSql = `${sql}${buildAdminFilterWhere(statusFilter, searchQuery)}`;
+    let sortedSql = `${filteredSql}${adminSortOrderSql(sortOrder)}`;
+    let finalSql = `${sortedSql} LIMIT ? OFFSET ?`;
     mut params = buildAdminFilterParams(statusFilter, searchQuery);
     params.append(limit);
     params.append(offset);
@@ -1395,7 +1395,7 @@ export func countAllFiltered(dbUrl: string, statusFilter: string, searchQuery: s
     }
 
     let sql = "SELECT COUNT(*) FROM posts";
-    let finalSql = string.concat(sql, buildAdminFilterWhere(statusFilter, searchQuery));
+    let finalSql = `${sql}${buildAdminFilterWhere(statusFilter, searchQuery)}`;
     let rows = db.queryParams(conn, finalSql, buildAdminFilterParams(statusFilter, searchQuery));
     if rows == -1 {
         db.close(conn);
@@ -1419,9 +1419,9 @@ export func findPostById(dbUrl: string, id: int) -> object? {
         return null;
     }
 
-    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.status, COALESCE(posts.published_at, ''), posts.created_at, posts.updated_at, " +
-        "posts.body_source, posts.body_html, COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), posts.seo_title, posts.seo_description, COALESCE(users.username, ''), COALESCE(users.display_name, '') " +
-        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id WHERE posts.id = " + string.str(id) + " LIMIT 1";
+    let sql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.status, COALESCE(posts.published_at, ''), posts.created_at, posts.updated_at, \
+posts.body_source, posts.body_html, COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), posts.seo_title, posts.seo_description, COALESCE(users.username, ''), COALESCE(users.display_name, '') \
+FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id WHERE posts.id = ${string.str(id)} LIMIT 1`;
 
     let rows = db.query(conn, sql);
     if rows == -1 {
@@ -1541,8 +1541,8 @@ export func createRevision(dbUrl: string, postId: int, title: string, slug: stri
     }
 
     let rc = db.execParams(conn,
-        "INSERT INTO post_revisions (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv, editor_user_id, editor_username, editor_display_name) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        `INSERT INTO post_revisions (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv, editor_user_id, editor_username, editor_display_name) \
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [postId, title, slug, excerpt, bodySource, bodyHtml, status, coverMediaId, seoTitle, seoDescription, publishedAt, categoryIdsCsv, tagIdsCsv, editorUserId, editorUsername, editorDisplayName]
     );
     db.close(conn);
@@ -1556,8 +1556,8 @@ export func listRevisionsByPostId(dbUrl: string, postId: int, limit: int) -> [ob
     }
 
     let rows = db.queryParams(conn,
-        "SELECT id, post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, COALESCE(published_at, ''), COALESCE(category_ids_csv, ''), COALESCE(tag_ids_csv, ''), COALESCE(editor_user_id, 0), COALESCE(editor_username, ''), COALESCE(editor_display_name, ''), created_at " +
-        "FROM post_revisions WHERE post_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+        `SELECT id, post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, COALESCE(published_at, ''), COALESCE(category_ids_csv, ''), COALESCE(tag_ids_csv, ''), COALESCE(editor_user_id, 0), COALESCE(editor_username, ''), COALESCE(editor_display_name, ''), created_at \
+FROM post_revisions WHERE post_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`,
         [postId, limit]
     );
     if rows == -1 {
@@ -1582,8 +1582,8 @@ export func findRevisionById(dbUrl: string, revisionId: int) -> object? {
     }
 
     let rows = db.queryParams(conn,
-        "SELECT id, post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, COALESCE(published_at, ''), COALESCE(category_ids_csv, ''), COALESCE(tag_ids_csv, ''), COALESCE(editor_user_id, 0), COALESCE(editor_username, ''), COALESCE(editor_display_name, ''), created_at " +
-        "FROM post_revisions WHERE id = ? LIMIT 1",
+        `SELECT id, post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, COALESCE(published_at, ''), COALESCE(category_ids_csv, ''), COALESCE(tag_ids_csv, ''), COALESCE(editor_user_id, 0), COALESCE(editor_username, ''), COALESCE(editor_display_name, ''), created_at \
+FROM post_revisions WHERE id = ? LIMIT 1`,
         [revisionId]
     );
     if rows == -1 {
@@ -1659,8 +1659,8 @@ export func createPostWithCoverMediaId(dbUrl: string, title: string, slug: strin
         return -1;
     }
 
-    let sql = "INSERT INTO posts (title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, author_id, updated_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM users WHERE username = 'admin' LIMIT 1), CURRENT_TIMESTAMP)";
+    let sql = `INSERT INTO posts (title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, author_id, updated_at) \
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM users WHERE username = 'admin' LIMIT 1), CURRENT_TIMESTAMP)`;
 
     let params = buildPostValues(title, slug, excerpt, bodySource, bodyHtml, status, coverMediaId, seoTitle, seoDescription, publishedAt);
     let rc = db.execParams(conn, sql, params);
@@ -1685,9 +1685,9 @@ export func updatePostWithCoverMediaId(dbUrl: string, id: int, title: string, sl
         return false;
     }
 
-    let sql = "UPDATE posts SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?, " +
-        "status = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, published_at = ?, updated_at = CURRENT_TIMESTAMP " +
-        "WHERE id = ?";
+    let sql = `UPDATE posts SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?, \
+status = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, published_at = ?, updated_at = CURRENT_TIMESTAMP \
+WHERE id = ?`;
 
     mut params = buildPostValues(title, slug, excerpt, bodySource, bodyHtml, status, coverMediaId, seoTitle, seoDescription, publishedAt);
     params.append(id);
@@ -1730,8 +1730,8 @@ export func publishDueScheduledPosts(dbUrl: string) -> int {
 
     let rc = db.exec(
         conn,
-        "UPDATE posts SET status = 'published', updated_at = CURRENT_TIMESTAMP " +
-        "WHERE status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP"
+        `UPDATE posts SET status = 'published', updated_at = CURRENT_TIMESTAMP \
+WHERE status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP`
     );
     db.close(conn);
     return rc;
@@ -1841,9 +1841,9 @@ export func getPostCategoryIdsCsv(dbUrl: string, postId: int) -> string {
     if rows >= 0 {
         while db.next(rows) {
             if string.len(result) > 0 {
-                result = string.concat(result, ",");
+                result = `${result},`;
             }
-            result = string.concat(result, string.str(db.getInt(rows, 0)));
+            result = `${result}${string.str(db.getInt(rows, 0))}`;
         }
         db.resultFree(rows);
     }
@@ -1863,9 +1863,9 @@ export func getPostTagIdsCsv(dbUrl: string, postId: int) -> string {
     if rows >= 0 {
         while db.next(rows) {
             if string.len(result) > 0 {
-                result = string.concat(result, ",");
+                result = `${result},`;
             }
-            result = string.concat(result, string.str(db.getInt(rows, 0)));
+            result = `${result}${string.str(db.getInt(rows, 0))}`;
         }
         db.resultFree(rows);
     }

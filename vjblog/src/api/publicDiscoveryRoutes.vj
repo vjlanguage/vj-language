@@ -37,19 +37,19 @@ export func publicOrigin(environment: string) -> string {
     let hostAndPort = strings.split(authority, ":")
     if hostAndPort.length == 0 || hostAndPort.length > 2 { return ""; }
     let host = hostAndPort[0]
-    if host == "" || !strings.allAsciiIn(host, ALPHABET + ".-") { return ""; }
+    if host == "" || !strings.allAsciiIn(host, `${ALPHABET}.-`) { return ""; }
     for label in strings.split(host, ".") {
         if label == "" || strings.startsWith(label, "-") || strings.endsWith(label, "-") {
             return ""
         }
     }
-    let origin = strings.substring(normalized, 0, schemeLength) + strings.toLower(host)
+    let origin = `${strings.substring(normalized, 0, schemeLength)}${strings.toLower(host)}`
     if hostAndPort.length == 2 {
         let port = url.positiveQueryInteger(hostAndPort[1], 0)
         if port == 0 || port > 65535 || !strings.allAsciiIn(hostAndPort[1], "0123456789") {
             return ""
         }
-        if port != defaultPort { return origin + ":" + strings.fromInt(port); }
+        if port != defaultPort { return `${origin}:${strings.fromInt(port)}`; }
     }
     return origin
 }
@@ -75,7 +75,7 @@ export func pathSegment(value: string) -> string {
         } else {
             let high = octet / 16
             let low = octet % 16
-            parts.append("%" + strings.substring(HEX, high, high + 1) + strings.substring(HEX, low, low + 1))
+            parts.append(`%${strings.substring(HEX, high, high + 1)}${strings.substring(HEX, low, low + 1)}`)
         }
         index = index + 1
     }
@@ -121,11 +121,11 @@ func databaseUnavailable() -> Response {
 }
 
 func xmlTag(name: string, value: string) -> string {
-    return "<" + name + ">" + xml.xmlEscape(value) + "</" + name + ">\n"
+    return `<${name}>${xml.xmlEscape(value)}</${name}>\n`
 }
 
 func rssItem(row: [SqlValue], origin: string) -> string {
-    let link = origin + "/posts/" + pathSegment(text(row[1]))
+    let link = `${origin}/posts/${pathSegment(text(row[1]))}`
     let date = xml.toRfc822(text(row[3]))
     let cover = text(row[4])
     let mime = text(row[5])
@@ -134,8 +134,7 @@ func rssItem(row: [SqlValue], origin: string) -> string {
     if date != "" { parts.append(xmlTag("pubDate", date)); }
     if strings.startsWith(mime, "image/") &&
         (strings.startsWith(cover, "/media/oss/") || strings.startsWith(cover, "/media/uploads/")) {
-        parts.append("<media:content url=\"" + xml.xmlEscape(origin + cover) +
-            "\" type=\"" + xml.xmlEscape(mime) + "\" medium=\"image\" />\n")
+        parts.append(`<media:content url="${xml.xmlEscape(`${origin}${cover}`)}" type="${xml.xmlEscape(mime)}" medium="image" />\n`)
     }
     parts.append("</item>\n")
     return strings.concatParts(parts)
@@ -150,29 +149,28 @@ async func handleRss(database: Database, origin: string) -> Response {
     let site = settings ?? []
     if site.length == 0 { return databaseUnavailable(); }
     let rows = await db.queryOrNull(database,
-        "SELECT posts.title, posts.slug, posts.excerpt, datetime(COALESCE(posts.published_at, posts.created_at)), COALESCE(media.storage_path, ''), COALESCE(media.mime_type, '') FROM posts LEFT JOIN media ON media.id = posts.cover_media_id WHERE " +
-        feed.publicFeedPostCondition() + " ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT 20", [])
+        `SELECT posts.title, posts.slug, posts.excerpt, datetime(COALESCE(posts.published_at, posts.created_at)), COALESCE(media.storage_path, ''), COALESCE(media.mime_type, '') FROM posts LEFT JOIN media ON media.id = posts.cover_media_id WHERE ${feed.publicFeedPostCondition()} ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT 20`, [])
     if rows == null { return databaseUnavailable(); }
     mut title = text(site[0][0])
     if title == "" { title = "VJ Blog"; }
     mut parts = [XML_HEADER, "<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\" xmlns:media=\"http://search.yahoo.com/mrss/\"><channel>\n",
-        xmlTag("title", title), xmlTag("link", origin + "/"), xmlTag("description", text(site[0][1])),
-        "<atom:link href=\"" + xml.xmlEscape(origin + "/rss.xml") + "\" rel=\"self\" type=\"application/rss+xml\" />\n"]
+        xmlTag("title", title), xmlTag("link", `${origin}/`), xmlTag("description", text(site[0][1])),
+        `<atom:link href="${xml.xmlEscape(`${origin}/rss.xml`)}" rel="self" type="application/rss+xml" />\n`]
     for row in rows ?? [] { parts.append(rssItem(row, origin)); }
     parts.append("</channel></rss>\n")
     return content(200, "application/rss+xml; charset=utf-8", strings.concatParts(parts))
 }
 
 func sitemapEntry(location: string, updatedAt: string) -> string {
-    if updatedAt == "" { return "<url>\n" + xmlTag("loc", location) + "</url>\n"; }
-    return "<url>\n" + xmlTag("loc", location) + xmlTag("lastmod", updatedAt) + "</url>\n"
+    if updatedAt == "" { return `<url>\n${xmlTag("loc", location)}</url>\n`; }
+    return `<url>\n${xmlTag("loc", location)}${xmlTag("lastmod", updatedAt)}</url>\n`
 }
 
 func sitemapIndex(origin: string, totalPages: int) -> Response {
-    mut parts = [XML_HEADER, "<sitemapindex xmlns=\"" + SITEMAP_NS + "\">\n"]
+    mut parts = [XML_HEADER, `<sitemapindex xmlns="${SITEMAP_NS}">\n`]
     mut page = 1
     while page <= totalPages {
-        parts.append("<sitemap>\n" + xmlTag("loc", origin + "/sitemap.xml?page=" + strings.fromInt(page)) + "</sitemap>\n")
+        parts.append(`<sitemap>\n${xmlTag("loc", `${origin}/sitemap.xml?page=${strings.fromInt(page)}`)}</sitemap>\n`)
         page = page + 1
     }
     parts.append("</sitemapindex>\n")
@@ -190,16 +188,15 @@ async func handleSitemap(database: Database, origin: string, request: Request) -
             return discoveryError(400, "invalid_page", "Sitemap page must be a positive integer.")
         }
     }
-    let listedPosts = "WITH listed_posts AS MATERIALIZED (SELECT posts.id, posts.slug, posts.updated_at, COALESCE(posts.published_at, posts.created_at) AS published FROM posts WHERE " +
-        feed.publicFeedPostCondition() + ") "
+    let listedPosts = `WITH listed_posts AS MATERIALIZED (SELECT posts.id, posts.slug, posts.updated_at, COALESCE(posts.published_at, posts.created_at) AS published FROM posts WHERE ${feed.publicFeedPostCondition()}) `
     let publicPages = "pages.status = 'published' AND pages.is_private = 0 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id)"
-    let entries = "SELECT 0 AS kind, id, slug, COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', updated_at), '') AS lastmod FROM listed_posts " +
-        "UNION ALL SELECT 1, id, slug, COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', updated_at), '') FROM pages WHERE " + publicPages +
-        " UNION ALL SELECT 2, categories.id, categories.slug, '' FROM categories WHERE EXISTS (SELECT 1 FROM post_categories JOIN listed_posts ON listed_posts.id = post_categories.post_id WHERE category_id = categories.id) " +
-        "UNION ALL SELECT 3, tags.id, tags.slug, '' FROM tags WHERE EXISTS (SELECT 1 FROM post_tags JOIN listed_posts ON listed_posts.id = post_tags.post_id WHERE tag_id = tags.id) " +
-        "UNION ALL SELECT 4, 0, strftime('%Y', published), '' FROM listed_posts WHERE strftime('%Y', published) IS NOT NULL GROUP BY strftime('%Y', published) " +
-        "UNION ALL SELECT 5, 0, strftime('%Y/%m', published), '' FROM listed_posts WHERE strftime('%Y/%m', published) IS NOT NULL GROUP BY strftime('%Y/%m', published)"
-    let counts = await db.queryOrNull(database, listedPosts + "SELECT COUNT(*) FROM (" + entries + ")", [])
+    let entries = `SELECT 0 AS kind, id, slug, COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', updated_at), '') AS lastmod FROM listed_posts \
+UNION ALL SELECT 1, id, slug, COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', updated_at), '') FROM pages WHERE ${publicPages}\
+ UNION ALL SELECT 2, categories.id, categories.slug, '' FROM categories WHERE EXISTS (SELECT 1 FROM post_categories JOIN listed_posts ON listed_posts.id = post_categories.post_id WHERE category_id = categories.id) \
+UNION ALL SELECT 3, tags.id, tags.slug, '' FROM tags WHERE EXISTS (SELECT 1 FROM post_tags JOIN listed_posts ON listed_posts.id = post_tags.post_id WHERE tag_id = tags.id) \
+UNION ALL SELECT 4, 0, strftime('%Y', published), '' FROM listed_posts WHERE strftime('%Y', published) IS NOT NULL GROUP BY strftime('%Y', published) \
+UNION ALL SELECT 5, 0, strftime('%Y/%m', published), '' FROM listed_posts WHERE strftime('%Y/%m', published) IS NOT NULL GROUP BY strftime('%Y/%m', published)`
+    let counts = await db.queryOrNull(database, `${listedPosts}SELECT COUNT(*) FROM (${entries})`, [])
     if counts == null { return databaseUnavailable(); }
     let countRows = counts ?? []
     if countRows.length == 0 { return databaseUnavailable(); }
@@ -214,12 +211,12 @@ async func handleSitemap(database: Database, origin: string, request: Request) -
         limit = limit - sitePaths.length
     }
     let rows = await db.queryOrNull(database,
-        listedPosts + "SELECT kind, slug, lastmod FROM (" + entries + ") ORDER BY kind, id, slug LIMIT ? OFFSET ?",
+        `${listedPosts}SELECT kind, slug, lastmod FROM (${entries}) ORDER BY kind, id, slug LIMIT ? OFFSET ?`,
         [SqlValue::Integer(limit), SqlValue::Integer(offset)])
     if rows == null { return databaseUnavailable(); }
-    mut parts = [XML_HEADER, "<urlset xmlns=\"" + SITEMAP_NS + "\">\n"]
+    mut parts = [XML_HEADER, `<urlset xmlns="${SITEMAP_NS}">\n`]
     if page == 1 {
-        for path in sitePaths { parts.append(sitemapEntry(origin + path, "")); }
+        for path in sitePaths { parts.append(sitemapEntry(`${origin}${path}`, "")); }
     }
     for row in rows ?? [] {
         let slug = text(row[1])
@@ -232,7 +229,7 @@ async func handleSitemap(database: Database, origin: string, request: Request) -
             if kind > 3 { section = "/archive/"; }
             mut segment = pathSegment(slug)
             if kind > 3 { segment = slug; }
-            let location = origin + section + segment
+            let location = `${origin}${section}${segment}`
             if strings.byteLen(location) < 2048 { parts.append(sitemapEntry(location, text(row[2]))); }
         }
     }
@@ -243,7 +240,7 @@ async func handleSitemap(database: Database, origin: string, request: Request) -
 async func handleRobots(origin: string) -> Response {
     if origin == "" { return originUnavailable(); }
     return content(200, "text/plain; charset=utf-8",
-        "User-agent: *\nDisallow: /admin\nDisallow: /api/\nSitemap: " + origin + "/sitemap.xml\n")
+        `User-agent: *\nDisallow: /admin\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`)
 }
 
 export func publicDiscoveryRoutes(database: Database, origin: string) -> [Route] {

@@ -127,9 +127,9 @@ func replaceParagraphBreaks(html: string) -> string {
     // opening attributes, or unbalanced paragraph count keeps the generic
     // stateful scanner below as the correctness fallback.
     if !strings.contains(html, "<blockquote") && !strings.contains(html, "<p ") &&
-        !strings.contains(html, strings.concat("<p", "\t")) &&
-        !strings.contains(html, strings.concat("<p", "\n")) &&
-        !strings.contains(html, strings.concat("<p", "\r")) &&
+        !strings.contains(html, `<p\t`) &&
+        !strings.contains(html, `<p\n`) &&
+        !strings.contains(html, `<p\r`) &&
         strings.contains(html, "<p>") &&
         countSubstring(html, "<p>") == countSubstring(html, "</p>") {
         return replaceFlatParagraphBreaks(html)
@@ -281,7 +281,7 @@ func rewriteHeadings(html: string) -> string {
             cursor = start + 1
             continue
         }
-        let closingTag = strings.concat("</", strings.concat(tag.name, ">"))
+        let closingTag = `</${tag.name}>`
         let closing = strings.indexOfFrom(html, closingTag, tag.end)
         if closing < 0 {
             parts.append(strings.substring(html, cursor, strings.len(html)))
@@ -304,7 +304,7 @@ func rewriteHeadings(html: string) -> string {
 }
 
 func attributeValue(tag: string, name: string) -> string {
-    let prefix = strings.concat(" ", strings.concat(name, "=\""))
+    let prefix = ` ${name}="`
     let found = strings.indexOf(tag, prefix)
     if found < 0 { return ""; }
     let start = found + strings.len(prefix)

@@ -35,7 +35,7 @@ func safeNavOrder(value: string) -> string {
 
 export func buildStaticPageFormRecord(title: string, slug: string, excerpt: string, bodySource: string, status: string, showInNav: string, navOrder: string, navLabel: string, coverMediaId: string, seoTitle: string, seoDescription: string, _coverAlt: string, _bodyAlt: string, bodyMediaIds: string) -> object {
     mut mediaState = "";
-    if string.len(string.trim(bodyMediaIds)) > 0 { mediaState = string.concat("ids:", string.trim(bodyMediaIds)); }
+    if string.len(string.trim(bodyMediaIds)) > 0 { mediaState = `ids:${string.trim(bodyMediaIds)}`; }
     return { title: string.trim(title), slug: string.trim(slug), excerpt: excerpt, body_source: bodySource, status: safeStatus(status), show_in_nav: safeShowInNav(showInNav), nav_order: safeNavOrder(navOrder), nav_label: string.trim(navLabel), cover_media_id: string.str(parseInt(coverMediaId)), seo_title: seoTitle, seo_description: seoDescription, body_media_existing_ids_state: mediaState };
 }
 

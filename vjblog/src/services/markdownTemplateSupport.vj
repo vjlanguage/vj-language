@@ -27,15 +27,15 @@ export func trimTrailingNewlines(value: string) -> string {
     return trimmed;
 }
 
-export func appendTemplateResult(out: string, value: MarkdownRenderResult) -> string { return string.concat(out, resultBody(value)); }
-export func appendTemplateResultOrFallback(out: string, value: MarkdownRenderResult, fallback: string) -> string { return string.concat(out, resultBodyOrFallback(value, fallback)); }
-export func appendTemplateResultWithSuffix(out: string, value: MarkdownRenderResult, suffix: string) -> string { if !hasResultBody(value) { return out; } return string.concat(appendTemplateResult(out, value), suffix); }
+export func appendTemplateResult(out: string, value: MarkdownRenderResult) -> string { return `${out}${resultBody(value)}`; }
+export func appendTemplateResultOrFallback(out: string, value: MarkdownRenderResult, fallback: string) -> string { return `${out}${resultBodyOrFallback(value, fallback)}`; }
+export func appendTemplateResultWithSuffix(out: string, value: MarkdownRenderResult, suffix: string) -> string { if !hasResultBody(value) { return out; } return `${appendTemplateResult(out, value)}${suffix}`; }
 export func replaceTextWithTemplateResultSuffix(value: string, search: string, replacement: MarkdownRenderResult, suffix: string) -> string {
     if !hasResultBody(replacement) || string.len(search) == 0 { return value; }
-    return string.replace(value, search, string.concat(resultBody(replacement), suffix));
+    return string.replace(value, search, `${resultBody(replacement)}${suffix}`);
 }
 export func removeResultText(value: string, replacement: MarkdownRenderResult) -> string { if !hasResultBody(replacement) { return value; } return string.replace(value, resultBody(replacement), ""); }
-export func removeResultTextWithSuffix(value: string, replacement: MarkdownRenderResult, suffix: string) -> string { if !hasResultBody(replacement) { return value; } return string.replace(value, string.concat(resultBody(replacement), suffix), ""); }
+export func removeResultTextWithSuffix(value: string, replacement: MarkdownRenderResult, suffix: string) -> string { if !hasResultBody(replacement) { return value; } return string.replace(value, `${resultBody(replacement)}${suffix}`, ""); }
 
 export func orderedListSplitMarkerResult() -> MarkdownRenderResult { return result("<!-- vjblog-ol-split -->", "markdownOrderedListSplitMarker"); }
 export func rawHtmlOmissionCommentResult() -> MarkdownRenderResult { return emptyResult("rawHtmlOmissionComment"); }
@@ -47,9 +47,9 @@ export func markdownMoreSeparatorSourcePatterns() -> [string] {
 }
 export func renderMarkdownLineBreakResult() -> MarkdownRenderResult { return result("<br>", "markdownLineBreak"); }
 export func renderMarkdownHorizontalRuleResult() -> MarkdownRenderResult { return result("<hr>", "markdownHorizontalRule"); }
-export func renderMarkdownParagraphResult(contentHtml: string) -> MarkdownRenderResult { return result(string.concat("<p>", string.concat(contentHtml, "</p>")), "markdownParagraph"); }
+export func renderMarkdownParagraphResult(contentHtml: string) -> MarkdownRenderResult { return result(`<p>${contentHtml}</p>`, "markdownParagraph"); }
 export func renderMarkdownParagraphWithNormalizedLineBreaksResult(contentHtml: string) -> MarkdownRenderResult { return renderMarkdownParagraphResult(string.replace(contentHtml, "\n", "<br>\n")); }
-export func renderMarkdownListItemResult(contentHtml: string) -> MarkdownRenderResult { return result(string.concat("<li>", string.concat(contentHtml, "</li>")), "markdownListItem"); }
+export func renderMarkdownListItemResult(contentHtml: string) -> MarkdownRenderResult { return result(`<li>${contentHtml}</li>`, "markdownListItem"); }
 export func markdownTaskListClassSourcePatterns() -> [string] {
     mut patterns: [string] = [];
     patterns.append(" class=\"contains-task-list\"");
@@ -74,21 +74,21 @@ export func renderNormalizedTaskListInputOpeningTagResult(openingTag: string) ->
 }
 export func renderMarkdownInlineUploadedMediaResult(kind: string, src: string, title: string) -> MarkdownRenderResult {
     let safeSrc = htmlSupport.escapeHtml(src); let safeTitle = htmlSupport.escapeHtml(title);
-    if kind == "audio" { return result(string.concat("<audio controls preload=\"metadata\" src=\"", string.concat(safeSrc, string.concat("\" title=\"", string.concat(safeTitle, "\"></audio>")))), "markdownInlineUploadedMedia"); }
-    if kind == "video" { return result(string.concat("<video controls preload=\"metadata\" src=\"", string.concat(safeSrc, string.concat("\" title=\"", string.concat(safeTitle, "\"></video>")))), "markdownInlineUploadedMedia"); }
+    if kind == "audio" { return result(`<audio controls preload="metadata" src="${safeSrc}" title="${safeTitle}"></audio>`, "markdownInlineUploadedMedia"); }
+    if kind == "video" { return result(`<video controls preload="metadata" src="${safeSrc}" title="${safeTitle}"></video>`, "markdownInlineUploadedMedia"); }
     return emptyResult("markdownInlineUploadedMedia");
 }
 export func renderMarkdownExternalLinkResult(href: string, titleAttr: string, innerHtml: string) -> MarkdownRenderResult {
     let safeHref = htmlSupport.escapeHtml(href); let safeTitle = htmlSupport.escapeHtml(titleAttr); mut title = "";
-    if string.len(titleAttr) > 0 { title = string.concat(" title=\"", string.concat(safeTitle, "\"")); }
-    return result(string.concat("<a href=\"", string.concat(safeHref, string.concat("\"", string.concat(title, string.concat(" target=\"_blank\" rel=\"noreferrer\">", string.concat(innerHtml, "</a>")))))), "markdownExternalLink");
+    if string.len(titleAttr) > 0 { title = ` title="${safeTitle}"`; }
+    return result(`<a href="${safeHref}"${title} target="_blank" rel="noreferrer">${innerHtml}</a>`, "markdownExternalLink");
 }
 export func renderMarkdownImageTagResult(src: string, alt: string, titleAttr: string, showReferrerPolicy: bool) -> MarkdownRenderResult {
     let safeSrc = htmlSupport.escapeHtml(src); let safeAlt = htmlSupport.escapeHtml(alt); let safeTitle = htmlSupport.escapeHtml(titleAttr); mut title = ""; mut referrer = "";
-    if string.len(titleAttr) > 0 { title = string.concat(" title=\"", string.concat(safeTitle, "\"")); }
+    if string.len(titleAttr) > 0 { title = ` title="${safeTitle}"`; }
     if showReferrerPolicy { referrer = " referrerpolicy=\"no-referrer\""; }
-    return result(string.concat("<img src=\"", string.concat(safeSrc, string.concat("\" alt=\"", string.concat(safeAlt, string.concat("\"", string.concat(title, string.concat(" loading=\"lazy\" decoding=\"async\"", string.concat(referrer, ">")))))))), "markdownImageTag");
+    return result(`<img src="${safeSrc}" alt="${safeAlt}"${title} loading="lazy" decoding="async"${referrer}>`, "markdownImageTag");
 }
 export func renderMarkdownHeadingTagResult(tagName: string, headingId: string, contentHtml: string) -> MarkdownRenderResult {
-    return result(string.concat("<", string.concat(tagName, string.concat(" id=\"", string.concat(headingId, string.concat("\">", string.concat(contentHtml, string.concat("</", string.concat(tagName, ">")))))))), "markdownHeadingTag");
+    return result(`<${tagName} id="${headingId}">${contentHtml}</${tagName}>`, "markdownHeadingTag");
 }

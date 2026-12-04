@@ -24,7 +24,7 @@ export func supportedUploadSummary() -> string { return "PNG, JPEG, WEBP, GIF, P
 export func uploadFileRequiredMessage() -> string { return "A browser-selected file is required."; }
 export func uploadFilenameRequiredMessage() -> string { return "Every uploaded file must have a browser-provided filename."; }
 export func uploadPayloadEmptyMessage() -> string { return "The uploaded file payload was empty."; }
-export func unsupportedUploadTypeMessage(summary: string) -> string { return string.concat("Unsupported upload type. Allowed types: ", summary); }
+export func unsupportedUploadTypeMessage(summary: string) -> string { return `Unsupported upload type. Allowed types: ${summary}`; }
 export func uploadTooLargeMessage() -> string { return "Uploaded file exceeds the 10 MB limit."; }
 export func uploadWriteFailedMessage() -> string { return "Could not write the uploaded file to disk."; }
 export func createMediaMetadataFailedMessage() -> string { return "Could not persist media metadata."; }
@@ -102,8 +102,8 @@ func fileName(path: string) -> string {
 }
 
 export func absoluteStoragePath(rootDir: string, storagePath: string) -> string {
-    if string.startsWith(storagePath, "/") { return string.concat(rootDir, storagePath); }
-    return string.concat(rootDir, string.concat("/", storagePath));
+    if string.startsWith(storagePath, "/") { return `${rootDir}${storagePath}`; }
+    return `${rootDir}/${storagePath}`;
 }
 
-export func relativeStoragePathForStoredUpload(storagePath: string) -> string { return string.concat("/media/uploads/", fileName(storagePath)); }
+export func relativeStoragePathForStoredUpload(storagePath: string) -> string { return `/media/uploads/${fileName(storagePath)}`; }

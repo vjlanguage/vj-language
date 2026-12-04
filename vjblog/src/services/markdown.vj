@@ -44,7 +44,7 @@ func stripMoreSeparators(value: string) -> string {
             i = i + markerLen;
             continue;
         }
-        out = string.concat(out, string.substring(value, i, i + 1));
+        out = `${out}${string.substring(value, i, i + 1)}`;
         i = i + 1;
     }
     return out;
@@ -148,9 +148,9 @@ func previousNonEmptyLineIndex(lines: [string], start: int) -> int {
 }
 
 func appendJoinedLine(out: string, line: string, hasFollowingLine: bool) -> string {
-    mut nextOut = string.concat(out, line);
+    mut nextOut = `${out}${line}`;
     if hasFollowingLine {
-        nextOut = string.concat(nextOut, "\n");
+        nextOut = `${nextOut}\n`;
     }
     return nextOut;
 }
@@ -197,7 +197,7 @@ func prepareBlockquoteHardBreaks(value: string) -> string {
         mut nextOutLine = line;
         if isBlockquoteLine(line) && isBlockquoteLine(nextLine) {
             if !string.endsWith(line, "  ") {
-                nextOutLine = string.concat(nextOutLine, "  ");
+                nextOutLine = `${nextOutLine}  `;
             }
         }
         out = appendJoinedLine(out, nextOutLine, i + 1 < (lines).length);
@@ -238,7 +238,7 @@ func plainTextInlineMarkdown(value: string) -> string {
             if altEnd > i + 1 && altEnd + 1 < string.len(value) && string.substring(value, altEnd + 1, altEnd + 2) == "(" {
                 let urlEnd = markdownTagScanner.findSubstringFrom(value, ")", altEnd + 2);
                 if urlEnd > altEnd + 2 {
-                    text = string.concat(text, string.substring(value, i + 2, altEnd));
+                    text = `${text}${string.substring(value, i + 2, altEnd)}`;
                     i = urlEnd + 1;
                     continue;
                 }
@@ -249,7 +249,7 @@ func plainTextInlineMarkdown(value: string) -> string {
             if labelEnd > i && labelEnd + 1 < string.len(value) && string.substring(value, labelEnd + 1, labelEnd + 2) == "(" {
                 let urlEnd = markdownTagScanner.findSubstringFrom(value, ")", labelEnd + 2);
                 if urlEnd > labelEnd + 2 {
-                    text = string.concat(text, string.substring(value, i + 1, labelEnd));
+                    text = `${text}${string.substring(value, i + 1, labelEnd)}`;
                     i = urlEnd + 1;
                     continue;
                 }
@@ -258,7 +258,7 @@ func plainTextInlineMarkdown(value: string) -> string {
         if string.substring(value, i, i + 1) == "`" {
             let codeEnd = markdownTagScanner.findSubstringFrom(value, "`", i + 1);
             if codeEnd > i + 1 {
-                text = string.concat(text, string.substring(value, i + 1, codeEnd));
+                text = `${text}${string.substring(value, i + 1, codeEnd)}`;
                 i = codeEnd + 1;
                 continue;
             }
@@ -266,7 +266,7 @@ func plainTextInlineMarkdown(value: string) -> string {
         if i + 1 < string.len(value) && string.substring(value, i, i + 2) == "~~" {
             let strikeEnd = markdownTagScanner.findSubstringFrom(value, "~~", i + 2);
             if strikeEnd > i + 2 {
-                text = string.concat(text, string.substring(value, i + 2, strikeEnd));
+                text = `${text}${string.substring(value, i + 2, strikeEnd)}`;
                 i = strikeEnd + 2;
                 continue;
             }
@@ -274,7 +274,7 @@ func plainTextInlineMarkdown(value: string) -> string {
         if i + 1 < string.len(value) && string.substring(value, i, i + 2) == "**" {
             let strongEnd = markdownTagScanner.findSubstringFrom(value, "**", i + 2);
             if strongEnd > i + 2 {
-                text = string.concat(text, string.substring(value, i + 2, strongEnd));
+                text = `${text}${string.substring(value, i + 2, strongEnd)}`;
                 i = strongEnd + 2;
                 continue;
             }
@@ -282,16 +282,16 @@ func plainTextInlineMarkdown(value: string) -> string {
         if string.substring(value, i, i + 1) == "*" {
             let emEnd = markdownTagScanner.findSubstringFrom(value, "*", i + 1);
             if emEnd > i + 1 {
-                text = string.concat(text, string.substring(value, i + 1, emEnd));
+                text = `${text}${string.substring(value, i + 1, emEnd)}`;
                 i = emEnd + 1;
                 continue;
             }
         }
         let ch = string.substring(value, i, i + 1);
         if ch == "\n" {
-            text = string.concat(text, " ");
+            text = `${text} `;
         } else {
-            text = string.concat(text, ch);
+            text = `${text}${ch}`;
         }
         i = i + 1;
     }
@@ -307,10 +307,10 @@ func collapseWhitespace(value: string) -> string {
         mut isSpace = ch == " " || ch == "\n" || ch == "\t" || ch == "\r";
         if isSpace {
             if !prevSpace {
-                out = string.concat(out, " ");
+                out = `${out} `;
             }
         } else {
-            out = string.concat(out, ch);
+            out = `${out}${ch}`;
         }
         prevSpace = isSpace;
         i = i + 1;
@@ -348,9 +348,9 @@ export func excerptFromBodySource(bodySource: string) -> string {
             let plain = collapseWhitespace(plainTextInlineMarkdown(normalizeHeadingText(block)));
             if string.len(plain) > 0 {
                 if string.len(excerpt) > 0 {
-                    excerpt = string.concat(excerpt, " ");
+                    excerpt = `${excerpt} `;
                 }
-                excerpt = string.concat(excerpt, plain);
+                excerpt = `${excerpt}${plain}`;
             }
         }
         i = i + 1;

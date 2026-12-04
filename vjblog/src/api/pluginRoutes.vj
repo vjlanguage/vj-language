@@ -162,9 +162,7 @@ func pluginDescriptor(id: string, name: string, capability: string, enabled: boo
         boolField("toggle_enabled", toggleEnabled)]
 }
 
-const PENDING_OSS_CLEANUP: string = "FROM media_upload_reservations AS reservation WHERE expires_at <= unixepoch() " +
-    "AND NOT EXISTS (SELECT 1 FROM media_storage WHERE provider = 'oss' AND object_key = reservation.object_key) " +
-    "AND NOT EXISTS (SELECT 1 FROM private_attachments WHERE object_key = reservation.object_key)"
+const PENDING_OSS_CLEANUP: string = "FROM media_upload_reservations AS reservation WHERE expires_at <= unixepoch() AND NOT EXISTS (SELECT 1 FROM media_storage WHERE provider = 'oss' AND object_key = reservation.object_key) AND NOT EXISTS (SELECT 1 FROM private_attachments WHERE object_key = reservation.object_key)"
 
 const OSS_CLEANUP_FAILED: string = "EXISTS (SELECT 1 FROM media_cleanup_failures WHERE object_key = reservation.object_key)"
 
@@ -173,7 +171,7 @@ async func pluginResponse(database: Database, root: string, selection: MediaPlug
     let local = object(pluginDescriptor("local", "Local filesystem", "media-storage", selection.localEnabled, localReady, false))
     mut ossFields = pluginDescriptor("oss", "Alibaba Cloud OSS", "media-storage", selection.ossEnabled, ossStorage.configured(), false)
     let cleanup = await db.queryOrNull(database,
-        "SELECT COUNT(*), COUNT(CASE WHEN " + OSS_CLEANUP_FAILED + " THEN 1 END) " + PENDING_OSS_CLEANUP, []) ?? []
+        `SELECT COUNT(*), COUNT(CASE WHEN ${OSS_CLEANUP_FAILED} THEN 1 END) ${PENDING_OSS_CLEANUP}`, []) ?? []
     if cleanup.length == 1 {
         match cleanup[0][0] {
             SqlValue::Integer(count) => { ossFields.append(stringField("pending_cleanup", strings.fromInt(count))); }
@@ -242,11 +240,11 @@ async func ossCleanupQueue(database: Database, config: LoginConfig, request: Req
     mut order = "object_key"
     if query.sort == "recent_failure" { order = "failed_at DESC, object_key ASC"; }
     return await admin.adminListPage(database, query,
-        "SELECT reservation.object_key, CASE WHEN expires_at = 0 THEN 'queued' ELSE 'expired' END AS state, " +
-        "COALESCE(datetime(NULLIF(expires_at, 0), 'unixepoch'), '') AS expired_at, " +
-        "COALESCE((SELECT datetime(failed_at, 'unixepoch') FROM media_cleanup_failures WHERE object_key = reservation.object_key), '') AS failed_at " + PENDING_OSS_CLEANUP +
-        " AND (? = '' OR instr(lower(reservation.object_key), lower(?)) > 0) " +
-        "AND (? = '' OR ? = CASE WHEN expires_at = 0 THEN 'queued' ELSE 'expired' END OR (? = 'failed' AND " + OSS_CLEANUP_FAILED + "))",
+        `SELECT reservation.object_key, CASE WHEN expires_at = 0 THEN 'queued' ELSE 'expired' END AS state, \
+COALESCE(datetime(NULLIF(expires_at, 0), 'unixepoch'), '') AS expired_at, \
+COALESCE((SELECT datetime(failed_at, 'unixepoch') FROM media_cleanup_failures WHERE object_key = reservation.object_key), '') AS failed_at ${PENDING_OSS_CLEANUP}\
+ AND (? = '' OR instr(lower(reservation.object_key), lower(?)) > 0) \
+AND (? = '' OR ? = CASE WHEN expires_at = 0 THEN 'queued' ELSE 'expired' END OR (? = 'failed' AND ${OSS_CLEANUP_FAILED}))`,
         order, [search, search, status, status, status], ["object_key", "state", "expired_at", "failed_at"])
 }
 
@@ -372,7 +370,7 @@ async func runOssCleanup(database: Database, root: string, config: LoginConfig, 
         return errorResponse(503, "storage_unavailable", "Could not run the OSS cleanup worker.")
     }
     let snapshot = await db.queryOrNull(database,
-        "SELECT COUNT(*), COUNT(CASE WHEN " + OSS_CLEANUP_FAILED + " THEN 1 END) " + PENDING_OSS_CLEANUP, []) ?? []
+        `SELECT COUNT(*), COUNT(CASE WHEN ${OSS_CLEANUP_FAILED} THEN 1 END) ${PENDING_OSS_CLEANUP}`, []) ?? []
     if snapshot.length == 1 {
         match snapshot[0][0] {
             SqlValue::Integer(remaining) => {
@@ -399,7 +397,7 @@ async func retryOssCleanup(database: Database, root: string, config: LoginConfig
         return errorResponse(400, "validation_error", "Provide an OSS cleanup object key.")
     }
     let pending = await db.queryOrNull(database,
-        "SELECT 1 " + PENDING_OSS_CLEANUP + " AND reservation.object_key = ?",
+        `SELECT 1 ${PENDING_OSS_CLEANUP} AND reservation.object_key = ?`,
         [SqlValue::String(key)])
     if pending == null { return errorResponse(500, "internal_error", "Could not read the OSS cleanup queue."); }
     if (pending ?? []).length == 0 { return errorResponse(404, "not_found", "This object is no longer awaiting cleanup."); }

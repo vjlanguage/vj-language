@@ -13,10 +13,10 @@ func slugifyHeadingId(value: string) -> string {
     while i < string.len(lower) {
         let ch = string.substring(lower, i, i + 1);
         if string.indexOf("abcdefghijklmnopqrstuvwxyz0123456789", ch) >= 0 {
-            slug = string.concat(slug, ch);
+            slug = `${slug}${ch}`;
         } else if ch == " " || ch == "-" || ch == "_" {
             if string.len(slug) > 0 && string.substring(slug, string.len(slug) - 1, string.len(slug)) != "-" {
-                slug = string.concat(slug, "-");
+                slug = `${slug}-`;
             }
         }
         i = i + 1;

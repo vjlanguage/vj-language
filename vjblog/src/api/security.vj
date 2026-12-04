@@ -3,11 +3,11 @@
 /// client controls its own asset policy and the JSON API does not render HTML.
 export func securityHeadersForEnvironment(environment: string) -> string {
     mut headers = "X-Content-Type-Options: nosniff\r\n";
-    headers = headers + "X-Frame-Options: SAMEORIGIN\r\n";
-    headers = headers + "Referrer-Policy: strict-origin-when-cross-origin\r\n";
-    headers = headers + "Permissions-Policy: camera=(), microphone=(), geolocation=()\r\n";
+    headers = `${headers}X-Frame-Options: SAMEORIGIN\r\n`;
+    headers = `${headers}Referrer-Policy: strict-origin-when-cross-origin\r\n`;
+    headers = `${headers}Permissions-Policy: camera=(), microphone=(), geolocation=()\r\n`;
     if environment == "production" {
-        headers = headers + "Strict-Transport-Security: max-age=31536000; includeSubDomains\r\n";
+        headers = `${headers}Strict-Transport-Security: max-age=31536000; includeSubDomains\r\n`;
     }
     return headers;
 }

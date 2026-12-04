@@ -235,9 +235,9 @@ async func updateNavigation(database: Database, config: LoginConfig, request: Re
     let parentSlug = SqlValue::String(parent)
     let transaction: Transaction = await db.begin(database)
     let changed = await db.executeTransactionOrNull(transaction,
-        "UPDATE pages SET show_in_nav = ?, nav_order = ?, nav_label = ?, nav_parent_id = (SELECT id FROM pages WHERE slug = NULLIF(?, '')), updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f','now'), strftime('%Y-%m-%d %H:%M:%f',updated_at,'+0.001 seconds')) WHERE id = ? AND updated_at = ? AND (? = '0' OR status = 'published') AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) " +
-        "AND (? = '' OR (EXISTS (SELECT 1 FROM pages parent WHERE parent.slug = ? AND parent.id != pages.id AND parent.status = 'published' AND parent.is_private = 0 AND parent.show_in_nav != 0 AND parent.nav_parent_id IS NULL) " +
-        "AND NOT EXISTS (SELECT 1 FROM pages child WHERE child.nav_parent_id = pages.id)))",
+        `UPDATE pages SET show_in_nav = ?, nav_order = ?, nav_label = ?, nav_parent_id = (SELECT id FROM pages WHERE slug = NULLIF(?, '')), updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f','now'), strftime('%Y-%m-%d %H:%M:%f',updated_at,'+0.001 seconds')) WHERE id = ? AND updated_at = ? AND (? = '0' OR status = 'published') AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) \
+AND (? = '' OR (EXISTS (SELECT 1 FROM pages parent WHERE parent.slug = ? AND parent.id != pages.id AND parent.status = 'published' AND parent.is_private = 0 AND parent.show_in_nav != 0 AND parent.nav_parent_id IS NULL) \
+AND NOT EXISTS (SELECT 1 FROM pages child WHERE child.nav_parent_id = pages.id)))`,
         [visible, SqlValue::Integer(position), SqlValue::String(label), parentSlug, pageId, SqlValue::String(version), visible, parentSlug, parentSlug])
     if (changed ?? 0) != 1 {
         await db.rollback(transaction)
@@ -286,7 +286,7 @@ async func savePageEdit(database: Database, id: int, form: PageForm, expectedUpd
          SqlValue::String(form.navLabel), SqlValue::Integer(form.coverMediaId), SqlValue::String(form.seoTitle),
          SqlValue::String(form.seoDescription), SqlValue::String(form.privacy), SqlValue::Integer(id)]
     if expectedUpdatedAt != "" {
-        updateSql = updateSql + " AND updated_at = ?"
+        updateSql = `${updateSql} AND updated_at = ?`
         updateParameters.append(SqlValue::String(expectedUpdatedAt))
     }
     let transaction: Transaction = await db.begin(database)
@@ -302,7 +302,7 @@ async func savePageEdit(database: Database, id: int, form: PageForm, expectedUpd
         await db.rollback(transaction)
         return errorResponse(409, "private_attachment_reference", "Remove private attachment links before publishing publicly.")
     }
-    let changed = await db.queryTransactionOrNull(transaction, updateSql + " AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) RETURNING id, slug, status, updated_at", updateParameters)
+    let changed = await db.queryTransactionOrNull(transaction, `${updateSql} AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) RETURNING id, slug, status, updated_at`, updateParameters)
     let rows = changed ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
     if failed(rows) {
         await db.rollback(transaction)
@@ -391,8 +391,7 @@ async func updatePageTrash(database: Database, id: int, expected: string, recove
     mut status = "'draft'"
     if recover { status = "(SELECT previous_status FROM page_trash WHERE page_id = pages.id)"; }
     let changed = await db.executeTransactionOrNull(transaction,
-        "UPDATE pages SET status = " + status + ", updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f','now'), strftime('%Y-%m-%d %H:%M:%f',updated_at,'+0.001 seconds')) " +
-        "WHERE id = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id)", [key, version])
+        `UPDATE pages SET status = ${status}, updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f','now'), strftime('%Y-%m-%d %H:%M:%f',updated_at,'+0.001 seconds')) WHERE id = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id)`, [key, version])
     if (changed ?? 0) != 1 {
         await db.rollback(transaction)
         if changed == null { return errorResponse(500, "internal_error", "Page Trash state could not be saved."); }

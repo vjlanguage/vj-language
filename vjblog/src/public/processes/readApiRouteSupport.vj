@@ -46,24 +46,24 @@ export func metadataPath() -> string {
 
 export func registeredGetRoutes() -> string {
     mut routes = postsListPath();
-    routes = string.concat(routes, ", ");
-    routes = string.concat(routes, postRoutePattern());
-    routes = string.concat(routes, ", ");
-    routes = string.concat(routes, pageRoutePattern());
-    routes = string.concat(routes, ", ");
-    routes = string.concat(routes, categoriesListPath());
-    routes = string.concat(routes, ", ");
-    routes = string.concat(routes, tagsListPath());
-    routes = string.concat(routes, ", ");
-    routes = string.concat(routes, searchPath());
-    routes = string.concat(routes, ", ");
-    routes = string.concat(routes, archivePath());
-    routes = string.concat(routes, ", ");
-    routes = string.concat(routes, archiveYearRoutePattern());
-    routes = string.concat(routes, ", ");
-    routes = string.concat(routes, archiveMonthRoutePattern());
-    routes = string.concat(routes, ", ");
-    routes = string.concat(routes, feedPath());
-    routes = string.concat(routes, ", ");
-    return string.concat(routes, metadataPath());
+    routes = `${routes}, `;
+    routes = `${routes}${postRoutePattern()}`;
+    routes = `${routes}, `;
+    routes = `${routes}${pageRoutePattern()}`;
+    routes = `${routes}, `;
+    routes = `${routes}${categoriesListPath()}`;
+    routes = `${routes}, `;
+    routes = `${routes}${tagsListPath()}`;
+    routes = `${routes}, `;
+    routes = `${routes}${searchPath()}`;
+    routes = `${routes}, `;
+    routes = `${routes}${archivePath()}`;
+    routes = `${routes}, `;
+    routes = `${routes}${archiveYearRoutePattern()}`;
+    routes = `${routes}, `;
+    routes = `${routes}${archiveMonthRoutePattern()}`;
+    routes = `${routes}, `;
+    routes = `${routes}${feedPath()}`;
+    routes = `${routes}, `;
+    return `${routes}${metadataPath()}`;
 }

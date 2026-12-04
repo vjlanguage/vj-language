@@ -4,7 +4,7 @@ import bytes from "std.bytes"
 import crypto from "std.crypto"
 
 export func publicPath(key: string) -> string {
-    return "/media/uploads/" + key
+    return `/media/uploads/${key}`
 }
 
 func filePath(root: string, path: string) -> string {
@@ -13,16 +13,16 @@ func filePath(root: string, path: string) -> string {
     let key = strings.substring(path, strings.len(prefix), strings.len(path))
     if key == "" || strings.contains(key, "/") || strings.contains(key, "\\") ||
         strings.startsWith(key, ".") { return ""; }
-    return root + path
+    return `${root}${path}`
 }
 
 export async func ready(root: string) -> bool {
-    return await fs.isDirectoryAsync(root + "/media/uploads")
+    return await fs.isDirectoryAsync(`${root}/media/uploads`)
 }
 
 export async func probe(root: string) -> bool {
     if !await ready(root) { return false; }
-    let path = root + "/media/uploads/.storage-probe-" + crypto.uuid()
+    let path = `${root}/media/uploads/.storage-probe-${crypto.uuid()}`
     let payload = bytes.fromString("VJ Blog local storage probe")
     if !await fs.writeBytesNewAsync(path, payload) { return false; }
     let metadata = fs.metadata(path)
@@ -32,8 +32,8 @@ export async func probe(root: string) -> bool {
 
 export async func store(root: string, path: string, payload: Bytes) -> bool {
     let file = filePath(root, path)
-    if file == "" || !await fs.createDirectoryAsync(root + "/media") ||
-        !await fs.createDirectoryAsync(root + "/media/uploads") { return false; }
+    if file == "" || !await fs.createDirectoryAsync(`${root}/media`) ||
+        !await fs.createDirectoryAsync(`${root}/media/uploads`) { return false; }
     return await fs.writeBytesNewAsync(file, payload)
 }
 

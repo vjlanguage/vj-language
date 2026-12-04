@@ -153,8 +153,8 @@ func excerptFromBody(source: string) -> string {
                     let destination = strings.substring(content, labelEnd + 2, strings.len(content))
                     let destinationEndOffset = strings.indexOf(destination, ")")
                     if destinationEndOffset >= 0 {
-                        if pendingSpace && output != "" { output = strings.concat(output, " "); }
-                        output = strings.concat(output, strings.substring(content, labelStart, labelEnd))
+                        if pendingSpace && output != "" { output = `${output} `; }
+                        output = `${output}${strings.substring(content, labelStart, labelEnd)}`
                         pendingSpace = false
                         index = labelEnd + 3 + destinationEndOffset
                         continue
@@ -166,8 +166,8 @@ func excerptFromBody(source: string) -> string {
             index = index + 1
             continue
         }
-        if pendingSpace && output != "" { output = strings.concat(output, " "); }
-        output = strings.concat(output, current)
+        if pendingSpace && output != "" { output = `${output} `; }
+        output = `${output}${current}`
         pendingSpace = false
         index = index + 1
     }
@@ -480,11 +480,11 @@ async func savePostEdit(database: Database, postId: int, value: PostForm, editor
          SqlValue::Integer(postId)]
     mut statement = updateSql
     if value.expectedUpdatedAt != "" {
-        statement = statement + " AND updated_at = ?"
+        statement = `${statement} AND updated_at = ?`
         updateParameters.append(SqlValue::String(value.expectedUpdatedAt))
     }
     if author {
-        statement = statement + " AND author_id = ? AND status = 'draft' AND NOT EXISTS (SELECT 1 FROM post_reviews WHERE post_id = posts.id AND post_version = posts.updated_at AND state IN ('submitted', 'approved'))"
+        statement = `${statement} AND author_id = ? AND status = 'draft' AND NOT EXISTS (SELECT 1 FROM post_reviews WHERE post_id = posts.id AND post_version = posts.updated_at AND state IN ('submitted', 'approved'))`
         updateParameters.append(owner)
     }
     let transaction: Transaction = await db.begin(database)
@@ -500,7 +500,7 @@ async func savePostEdit(database: Database, postId: int, value: PostForm, editor
         return errorResponse(409, "private_attachment_reference", "Remove private attachment links before publishing publicly.")
     }
     let updated = await db.queryTransactionOrNull(transaction,
-        statement + " RETURNING id, slug, status, updated_at", updateParameters)
+        `${statement} RETURNING id, slug, status, updated_at`, updateParameters)
     let rows = updated ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
     if rowsFailed(rows) {
         await db.rollback(transaction)
@@ -660,8 +660,8 @@ async func batchPostTaxonomy(database: Database, config: LoginConfig, request: R
         links = "post_tags"
         termColumn = "tag_id"
     }
-    mut statement = "INSERT INTO " + links + " (post_id, " + termColumn + ") VALUES (?, ?) ON CONFLICT DO NOTHING"
-    if operation == "remove" { statement = "DELETE FROM " + links + " WHERE post_id = ? AND " + termColumn + " = ?"; }
+    mut statement = `INSERT INTO ${links} (post_id, ${termColumn}) VALUES (?, ?) ON CONFLICT DO NOTHING`
+    if operation == "remove" { statement = `DELETE FROM ${links} WHERE post_id = ? AND ${termColumn} = ?`; }
     let editor = SqlValue::Integer(authenticatedUserId(checked))
     let term = SqlValue::Integer(termId)
     mut results: [JsonValue] = []
@@ -675,7 +675,7 @@ async func batchPostTaxonomy(database: Database, config: LoginConfig, request: R
 async func changePostTerm(database: Database, targetId: int, version: string, editor: SqlValue, terms: string, term: SqlValue, statement: string) -> Response {
     let id = SqlValue::Integer(targetId)
     let transaction: Transaction = await db.begin(database)
-    let available = await db.queryTransactionOrNull(transaction, "SELECT 1 FROM " + terms + " WHERE id = ?", [term])
+    let available = await db.queryTransactionOrNull(transaction, `SELECT 1 FROM ${terms} WHERE id = ?`, [term])
     if available == null {
         await db.rollback(transaction)
         return errorResponse(500, "internal_error", "The selected term could not be loaded.")
@@ -734,9 +734,9 @@ async func updateTrash(database: Database, id: int, expected: string, recover: b
     let transaction: Transaction = await db.begin(database)
     if owner > 0 {
         let allowed = await db.queryTransactionOrNull(transaction,
-            "SELECT 1 FROM posts WHERE id = ? AND author_id = ? AND " +
-            "(status = 'draft' OR EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id AND previous_status = 'draft')) " +
-            "AND NOT EXISTS (SELECT 1 FROM post_reviews WHERE post_id = posts.id AND post_version = posts.updated_at AND state IN ('submitted','approved'))",
+            `SELECT 1 FROM posts WHERE id = ? AND author_id = ? AND \
+(status = 'draft' OR EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id AND previous_status = 'draft')) \
+AND NOT EXISTS (SELECT 1 FROM post_reviews WHERE post_id = posts.id AND post_version = posts.updated_at AND state IN ('submitted','approved'))`,
             [idParam, SqlValue::Integer(owner)])
         if (allowed ?? []).length == 0 {
             await db.rollback(transaction)
@@ -757,7 +757,7 @@ async func updateTrash(database: Database, id: int, expected: string, recover: b
     mut statusExpr = "'archived'"
     if recover { statusExpr = "(SELECT previous_status FROM post_trash WHERE post_id = posts.id)"; }
     let changed = await db.queryTransactionOrNull(transaction,
-        "UPDATE posts SET status = " + statusExpr + ", updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) RETURNING id, slug, status, updated_at",
+        `UPDATE posts SET status = ${statusExpr}, updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) RETURNING id, slug, status, updated_at`,
         [idParam, SqlValue::String(expected)])
     let rows = changed ?? []
     if rows.length == 0 {
@@ -817,11 +817,11 @@ async func setPostAuthor(database: Database, config: LoginConfig, request: Reque
     }
     let author = SqlValue::Integer(authorId)
     let rows = await db.queryOrNull(database,
-        "UPDATE posts SET author_id = NULLIF(?, 0), updated_at = CASE WHEN author_id IS NULLIF(?, 0) THEN updated_at " +
-        "ELSE MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) END " +
-        "WHERE id = ? AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) " +
-        "AND EXISTS (SELECT 1 FROM users WHERE id = ? AND is_active = 1 AND role IN ('admin', 'editor')) " +
-        "AND (? = 0 OR EXISTS (SELECT 1 FROM users WHERE id = ? AND is_active = 1)) RETURNING updated_at",
+        `UPDATE posts SET author_id = NULLIF(?, 0), updated_at = CASE WHEN author_id IS NULLIF(?, 0) THEN updated_at \
+ELSE MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) END \
+WHERE id = ? AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) \
+AND EXISTS (SELECT 1 FROM users WHERE id = ? AND is_active = 1 AND role IN ('admin', 'editor')) \
+AND (? = 0 OR EXISTS (SELECT 1 FROM users WHERE id = ? AND is_active = 1)) RETURNING updated_at`,
         [author, author, SqlValue::Integer(id), SqlValue::String(version), SqlValue::Integer(authenticatedUserId(checked)), author, author])
     if rows == null { return errorResponse(500, "internal_error", "The post author could not be updated."); }
     let changed = rows ?? []

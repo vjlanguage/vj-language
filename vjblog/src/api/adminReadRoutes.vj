@@ -134,18 +134,18 @@ func settingText(row: [SqlValue], index: int, fallback: string) -> string {
 
 export async func settingsValue(database: Database, userId: string) -> JsonValue {
     let rows = await queryRows(database,
-        "SELECT MAX(CASE key WHEN 'site_title' THEN value END), " +
-        "MAX(CASE key WHEN 'site_tagline' THEN value END), " +
-        "MAX(CASE key WHEN 'site_description' THEN value END), " +
-        "MAX(CASE key WHEN 'site_footer_text' THEN value END), " +
-        "MAX(CASE key WHEN 'site_about_url' THEN value END), " +
-        "MAX(CASE key WHEN 'site_github_url' THEN value END), " +
-        "MAX(CASE key WHEN 'site_x_url' THEN value END), " +
-        "MAX(CASE key WHEN 'site_logo_media_id' THEN value END), " +
-        "MAX(CASE key WHEN 'site_favicon_media_id' THEN value END), " +
-        "MAX(CASE key WHEN 'public_theme' THEN value END), MAX(CASE key WHEN 'public_article_page_size' THEN value END), MAX(CASE WHEN key = 'home_page_id' AND EXISTS (SELECT 1 FROM pages AS home WHERE home.id = site_settings.value AND home.status = 'published' AND home.is_private = 0 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = home.id)) THEN value END) " +
-        ", MAX(CASE key WHEN 'public_comment_page_size' THEN value END), MAX(CASE key WHEN 'default_accepting_comments' THEN value END), MAX(CASE key WHEN 'navigation_links' THEN value END), MAX(CASE key WHEN 'settings_revision' THEN value END) " +
-        "FROM site_settings WHERE key IN ('site_title','site_tagline','site_description','site_footer_text','site_about_url','site_github_url','site_x_url','site_logo_media_id','site_favicon_media_id','public_theme','public_article_page_size','home_page_id','public_comment_page_size','default_accepting_comments','navigation_links','settings_revision')", [])
+        `SELECT MAX(CASE key WHEN 'site_title' THEN value END), \
+MAX(CASE key WHEN 'site_tagline' THEN value END), \
+MAX(CASE key WHEN 'site_description' THEN value END), \
+MAX(CASE key WHEN 'site_footer_text' THEN value END), \
+MAX(CASE key WHEN 'site_about_url' THEN value END), \
+MAX(CASE key WHEN 'site_github_url' THEN value END), \
+MAX(CASE key WHEN 'site_x_url' THEN value END), \
+MAX(CASE key WHEN 'site_logo_media_id' THEN value END), \
+MAX(CASE key WHEN 'site_favicon_media_id' THEN value END), \
+MAX(CASE key WHEN 'public_theme' THEN value END), MAX(CASE key WHEN 'public_article_page_size' THEN value END), MAX(CASE WHEN key = 'home_page_id' AND EXISTS (SELECT 1 FROM pages AS home WHERE home.id = site_settings.value AND home.status = 'published' AND home.is_private = 0 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = home.id)) THEN value END) \
+, MAX(CASE key WHEN 'public_comment_page_size' THEN value END), MAX(CASE key WHEN 'default_accepting_comments' THEN value END), MAX(CASE key WHEN 'navigation_links' THEN value END), MAX(CASE key WHEN 'settings_revision' THEN value END) \
+FROM site_settings WHERE key IN ('site_title','site_tagline','site_description','site_footer_text','site_about_url','site_github_url','site_x_url','site_logo_media_id','site_favicon_media_id','public_theme','public_article_page_size','home_page_id','public_comment_page_size','default_accepting_comments','navigation_links','settings_revision')`, [])
     mut row: [SqlValue] = []
     if rows.length > 0 { row = rows[0]; }
     let logoMediaId = settingText(row, 7, "0")
@@ -236,18 +236,18 @@ export async func adminListPage(database: Database, query: AdminListQuery, selec
 }
 
 async func listPage(database: Database, query: AdminListQuery, selection: string, order: string, filters: [SqlValue], keys: [string], mode: string) -> Response {
-    mut matched = "matched AS MATERIALIZED (" + selection + "), "
+    mut matched = `matched AS MATERIALIZED (${selection}), `
     mut countsColumn = ""
     mut referenceColumn = ""
     if mode == "media_references" {
-        referenceColumn = ", CASE WHEN " + currentMediaReferences() +
-            " THEN 'referenced' WHEN " + revisionMediaReferences() +
-            " THEN 'revision_only' ELSE 'no_current_reference' END"
+        referenceColumn = `, CASE WHEN ${currentMediaReferences()}\
+ THEN 'referenced' WHEN ${revisionMediaReferences()}\
+ THEN 'revision_only' ELSE 'no_current_reference' END`
     }
     mut parameters = filters
     if mode == "status" {
-        matched = "eligible AS MATERIALIZED (" + selection + "), " +
-            "matched AS MATERIALIZED (SELECT * FROM eligible WHERE CASE WHEN ? = '' THEN status != 'trash' ELSE status = ? END), "
+        matched = `eligible AS MATERIALIZED (${selection}), \
+matched AS MATERIALIZED (SELECT * FROM eligible WHERE CASE WHEN ? = '' THEN status != 'trash' ELSE status = ? END), `
         let status = SqlValue::String(query.status)
         parameters.append(status)
         parameters.append(status)
@@ -257,14 +257,14 @@ async func listPage(database: Database, query: AdminListQuery, selection: string
     }
 
     // Matching rows, totals and the clamped page share a single SQLite snapshot.
-    let sql = "WITH " + matched +
-        "parameters AS (SELECT CAST(? AS INTEGER) AS requested, CAST(? AS INTEGER) AS size), " +
-        "counts AS (SELECT COUNT(*) AS total FROM matched), " +
-        "bounds AS (SELECT total, requested, size, 1 + (MAX(total, 1) - 1) / size AS pages FROM counts CROSS JOIN parameters), " +
-        "stats AS (SELECT total, size, pages, MIN(requested, pages) AS page FROM bounds), " +
-        "selected AS (SELECT * FROM matched ORDER BY " + order +
-        " LIMIT (SELECT size FROM stats) OFFSET (SELECT (page - 1) * size FROM stats)) " +
-        "SELECT selected.*" + referenceColumn + ", stats.page, stats.total, stats.pages" + countsColumn + " FROM stats LEFT JOIN selected ON 1 ORDER BY " + order
+    let sql = `WITH ${matched}\
+parameters AS (SELECT CAST(? AS INTEGER) AS requested, CAST(? AS INTEGER) AS size), \
+counts AS (SELECT COUNT(*) AS total FROM matched), \
+bounds AS (SELECT total, requested, size, 1 + (MAX(total, 1) - 1) / size AS pages FROM counts CROSS JOIN parameters), \
+stats AS (SELECT total, size, pages, MIN(requested, pages) AS page FROM bounds), \
+selected AS (SELECT * FROM matched ORDER BY ${order}\
+ LIMIT (SELECT size FROM stats) OFFSET (SELECT (page - 1) * size FROM stats)) \
+SELECT selected.*${referenceColumn}, stats.page, stats.total, stats.pages${countsColumn} FROM stats LEFT JOIN selected ON 1 ORDER BY ${order}`
     parameters.append(SqlValue::Integer(query.requestedPage))
     parameters.append(SqlValue::Integer(query.pageSize))
     let result = await db.queryOrNull(database, sql, parameters)
@@ -321,18 +321,18 @@ async func postSummaries(database: Database, raw: string, ownerId: string) -> Re
     let throughDay = url.first(parameters, "published_through")
     let dates = await dateRangeStatus(database, fromDay, throughDay)
     if dates != 200 { return dateRangeError(dates); }
-    let selection = "SELECT posts.id, title, slug, CASE WHEN post_trash.post_id IS NULL THEN posts.status ELSE 'trash' END AS status, updated_at, EXISTS (SELECT 1 FROM post_discussion WHERE post_id = posts.id) AS accepting_comments, " +
-        "COALESCE((SELECT state FROM post_reviews WHERE post_id = posts.id AND post_version = posts.updated_at), '') AS review_state, " +
-        "COALESCE(CAST(posts.author_id AS TEXT), '') AS author_id, " +
-        "COALESCE((SELECT COALESCE(NULLIF(display_name, ''), username) FROM users WHERE id = posts.author_id), '') AS author_name, posts.is_private " +
-        "FROM posts LEFT JOIN post_trash ON post_trash.post_id = posts.id " +
-        "WHERE (? = '' OR (posts.author_id = ? AND (posts.status = 'draft' OR post_trash.previous_status = 'draft'))) " +
-        "AND (? = '' OR instr(lower(title), lower(?)) > 0 OR instr(lower(slug), lower(?)) > 0) " +
-        "AND (? = '' OR EXISTS (SELECT 1 FROM post_categories WHERE post_id = posts.id AND category_id = ?)) " +
-        "AND (? = '' OR EXISTS (SELECT 1 FROM post_tags WHERE post_id = posts.id AND tag_id = ?)) " +
-        "AND (? = '' OR ? = CASE posts.is_private WHEN 1 THEN 'private' ELSE 'public' END) " +
-        "AND (? = '' OR posts.author_id = ? OR (? = 'unassigned' AND posts.author_id IS NULL)) " +
-        "AND (? = '' OR datetime(posts.published_at) >= datetime(?)) AND (? = '' OR date(posts.published_at) <= date(?))"
+    let selection = `SELECT posts.id, title, slug, CASE WHEN post_trash.post_id IS NULL THEN posts.status ELSE 'trash' END AS status, updated_at, EXISTS (SELECT 1 FROM post_discussion WHERE post_id = posts.id) AS accepting_comments, \
+COALESCE((SELECT state FROM post_reviews WHERE post_id = posts.id AND post_version = posts.updated_at), '') AS review_state, \
+COALESCE(CAST(posts.author_id AS TEXT), '') AS author_id, \
+COALESCE((SELECT COALESCE(NULLIF(display_name, ''), username) FROM users WHERE id = posts.author_id), '') AS author_name, posts.is_private \
+FROM posts LEFT JOIN post_trash ON post_trash.post_id = posts.id \
+WHERE (? = '' OR (posts.author_id = ? AND (posts.status = 'draft' OR post_trash.previous_status = 'draft'))) \
+AND (? = '' OR instr(lower(title), lower(?)) > 0 OR instr(lower(slug), lower(?)) > 0) \
+AND (? = '' OR EXISTS (SELECT 1 FROM post_categories WHERE post_id = posts.id AND category_id = ?)) \
+AND (? = '' OR EXISTS (SELECT 1 FROM post_tags WHERE post_id = posts.id AND tag_id = ?)) \
+AND (? = '' OR ? = CASE posts.is_private WHEN 1 THEN 'private' ELSE 'public' END) \
+AND (? = '' OR posts.author_id = ? OR (? = 'unassigned' AND posts.author_id IS NULL)) \
+AND (? = '' OR datetime(posts.published_at) >= datetime(?)) AND (? = '' OR date(posts.published_at) <= date(?))`
     let search = SqlValue::String(query.search)
     let category = SqlValue::String(categoryId)
     let tag = SqlValue::String(tagId)
@@ -354,8 +354,8 @@ async func post(database: Database, config: LoginConfig, request: Request, param
     mut rows: [[SqlValue]] = []
     if id > 0 {
         let owner = SqlValue::String(access.body)
-        rows = await queryRows(database, postSelect() +
-            " WHERE posts.id = ? AND (? = '' OR (posts.author_id = ? AND posts.status = 'draft')) LIMIT 1",
+        rows = await queryRows(database, `${postSelect()}\
+ WHERE posts.id = ? AND (? = '' OR (posts.author_id = ? AND posts.status = 'draft')) LIMIT 1`,
             [SqlValue::Integer(id), owner, owner])
     }
     if rows.length == 0 { return errorResponse(404, "not_found", "Post not found."); }
@@ -413,15 +413,15 @@ async func pages(database: Database, config: LoginConfig, request: Request) -> R
     let navigation = url.first(params, "navigation")
     let visibility = SqlValue::String(url.first(params, "visibility"))
     let navVisibility = SqlValue::String(navigation)
-    let selection = "SELECT id, title, slug, CASE WHEN page_trash.page_id IS NULL THEN pages.status ELSE 'trash' END AS status, updated_at, show_in_nav, nav_order, nav_label, pages.is_private, COALESCE((SELECT slug FROM pages parent WHERE parent.id = pages.nav_parent_id), '') AS nav_parent_slug FROM pages LEFT JOIN page_trash ON page_trash.page_id = pages.id " +
-        "WHERE (? = '' OR instr(lower(title), lower(?)) > 0 OR instr(lower(slug), lower(?)) > 0 OR (? = 'top-level' AND instr(lower(nav_label), lower(?)) > 0)) " +
-    "AND (? = '' OR ? = CASE pages.is_private WHEN 1 THEN 'private' ELSE 'public' END) " +
-    "AND (? NOT IN ('visible', 'top-level') OR (pages.status = 'published' AND pages.is_private = 0 AND show_in_nav != 0 " +
-        "AND page_trash.page_id IS NULL AND (pages.nav_parent_id IS NULL OR EXISTS (" +
-        "SELECT 1 FROM pages AS parent WHERE parent.id = pages.nav_parent_id AND parent.status = 'published' " +
-        "AND parent.is_private = 0 AND parent.show_in_nav != 0 AND parent.nav_parent_id IS NULL " +
-        "AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = parent.id))))) " +
-        "AND (? != 'top-level' OR pages.nav_parent_id IS NULL)"
+    let selection = `SELECT id, title, slug, CASE WHEN page_trash.page_id IS NULL THEN pages.status ELSE 'trash' END AS status, updated_at, show_in_nav, nav_order, nav_label, pages.is_private, COALESCE((SELECT slug FROM pages parent WHERE parent.id = pages.nav_parent_id), '') AS nav_parent_slug FROM pages LEFT JOIN page_trash ON page_trash.page_id = pages.id \
+WHERE (? = '' OR instr(lower(title), lower(?)) > 0 OR instr(lower(slug), lower(?)) > 0 OR (? = 'top-level' AND instr(lower(nav_label), lower(?)) > 0)) \
+AND (? = '' OR ? = CASE pages.is_private WHEN 1 THEN 'private' ELSE 'public' END) \
+AND (? NOT IN ('visible', 'top-level') OR (pages.status = 'published' AND pages.is_private = 0 AND show_in_nav != 0 \
+AND page_trash.page_id IS NULL AND (pages.nav_parent_id IS NULL OR EXISTS (\
+SELECT 1 FROM pages AS parent WHERE parent.id = pages.nav_parent_id AND parent.status = 'published' \
+AND parent.is_private = 0 AND parent.show_in_nav != 0 AND parent.nav_parent_id IS NULL \
+AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = parent.id))))) \
+AND (? != 'top-level' OR pages.nav_parent_id IS NULL)`
     let search = SqlValue::String(query.search)
     mut order = "nav_order ASC, updated_at DESC, id DESC"
     if query.sort == "navigation" { order = "nav_order ASC, id ASC"; }
@@ -437,7 +437,7 @@ async func page(database: Database, config: LoginConfig, request: Request, param
     if access.status != 200 { return access; }
     let id = positiveRouteId(parameter(parameters, "id"))
     mut rows: [[SqlValue]] = []
-    if id > 0 { rows = await queryRows(database, pageSelect() + " WHERE pages.id = ? LIMIT 1", [SqlValue::Integer(id)]); }
+    if id > 0 { rows = await queryRows(database, `${pageSelect()} WHERE pages.id = ? LIMIT 1`, [SqlValue::Integer(id)]); }
     if rows.length == 0 { return errorResponse(404, "not_found", "Page not found."); }
     let trash = await db.queryOrNull(database, "SELECT 1 FROM page_trash WHERE page_id = ?", [SqlValue::Integer(id)])
     if trash == null { return errorResponse(500, "internal_error", "Page status could not be loaded."); }
@@ -469,10 +469,10 @@ async func taxonomyList(database: Database, raw: string, selection: string) -> R
             }
             ids.append(JsonValue::Integer(id))
         }
-        whereSql = whereSql + " AND id IN (SELECT value FROM json_each(?))"
+        whereSql = `${whereSql} AND id IN (SELECT value FROM json_each(?))`
         filters.append(SqlValue::String(json.stringifyValue(JsonValue::Array(ids))))
     }
-    return await adminListPage(database, query, selection + whereSql, order, filters,
+    return await adminListPage(database, query, `${selection}${whereSql}`, order, filters,
         ["id", "name", "slug", "description"])
 }
 
@@ -516,13 +516,13 @@ async func media(database: Database, config: LoginConfig, request: Request) -> R
     let throughDay = url.first(rawQuery, "uploaded_through")
     let dates = await dateRangeStatus(database, fromDay, throughDay)
     if dates != 200 { return dateRangeError(dates); }
-    mut selection = "SELECT media.id, storage_path, original_name, mime_type, size_bytes, alt_text, created_at, COALESCE(media_storage.provider, 'local') AS storage_provider, media.caption " +
-        "FROM media LEFT JOIN media_storage ON media_storage.media_id = media.id " +
-        "WHERE (? = '' OR COALESCE(media_storage.provider, 'local') = ?) " +
-        "AND (? = '' OR mime_type = ? OR instr(mime_type, ? || '/') = 1) " +
-        "AND (? = '' OR instr(lower(original_name), lower(?)) > 0 OR instr(lower(alt_text), lower(?)) > 0 OR instr(lower(media.caption), lower(?)) > 0) " +
-        "AND (? = '' OR datetime(created_at) >= datetime(?)) AND (? = '' OR date(created_at) <= date(?))"
-    if author { selection = selection + " AND instr(mime_type, 'image/') = 1"; }
+    mut selection = `SELECT media.id, storage_path, original_name, mime_type, size_bytes, alt_text, created_at, COALESCE(media_storage.provider, 'local') AS storage_provider, media.caption \
+FROM media LEFT JOIN media_storage ON media_storage.media_id = media.id \
+WHERE (? = '' OR COALESCE(media_storage.provider, 'local') = ?) \
+AND (? = '' OR mime_type = ? OR instr(mime_type, ? || '/') = 1) \
+AND (? = '' OR instr(lower(original_name), lower(?)) > 0 OR instr(lower(alt_text), lower(?)) > 0 OR instr(lower(media.caption), lower(?)) > 0) \
+AND (? = '' OR datetime(created_at) >= datetime(?)) AND (? = '' OR date(created_at) <= date(?))`
+    if author { selection = `${selection} AND instr(mime_type, 'image/') = 1`; }
     let provider = SqlValue::String(query.provider)
     let mime = SqlValue::String(query.mime)
     let search = SqlValue::String(query.search)
@@ -539,15 +539,15 @@ async func media(database: Database, config: LoginConfig, request: Request) -> R
         if reference != "referenced" && reference != "revision_only" && reference != "no_current_reference" {
             return errorResponse(400, "invalid_reference_filter", "Choose a supported media reference filter.")
         }
-        let predicate = "(" + currentMediaReferences() + ")"
+        let predicate = `(${currentMediaReferences()})`
         mut condition = predicate
-        if reference == "revision_only" { condition = "NOT " + predicate + " AND (" + revisionMediaReferences() + ")"; }
-        if reference == "no_current_reference" { condition = "NOT " + predicate + " AND NOT (" + revisionMediaReferences() + ")"; }
+        if reference == "revision_only" { condition = `NOT ${predicate} AND (${revisionMediaReferences()})`; }
+        if reference == "no_current_reference" { condition = `NOT ${predicate} AND NOT (${revisionMediaReferences()})`; }
         keys.append("reference_status")
         mut referenceFilters = [SqlValue::String(reference)]
         for filter in filters { referenceFilters.append(filter); }
         return await adminListPage(database, query,
-            "SELECT selected.*, ? AS reference_status FROM (" + selection + ") AS selected WHERE " + condition,
+            `SELECT selected.*, ? AS reference_status FROM (${selection}) AS selected WHERE ${condition}`,
             order, referenceFilters, keys)
     }
     if !author && url.first(rawQuery, "references") == "1" {
@@ -587,19 +587,19 @@ async func mediaReferences(database: Database, config: LoginConfig, request: Req
     if (media ?? []).length != 1 { return errorResponse(404, "not_found", "Media not found."); }
     let content = mediaContentReference()
     let target = " CROSS JOIN selected "
-    let references = "SELECT 'post' AS kind, posts.id AS id, title AS label, CASE WHEN EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) THEN 'trash' ELSE status END AS state FROM posts" + target + "WHERE " + content +
-        " UNION ALL SELECT 'page', pages.id, title, CASE WHEN EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) THEN 'trash' ELSE status END FROM pages" + target + "WHERE " + content +
-        " UNION ALL SELECT 'post_history', posts.id, posts.title, '' FROM posts" + target +
-        "WHERE EXISTS (SELECT 1 FROM post_revisions WHERE post_id = posts.id AND " + content + ")" +
-        " UNION ALL SELECT 'page_history', pages.id, pages.title, '' FROM pages" + target +
-        "WHERE EXISTS (SELECT 1 FROM page_revisions WHERE page_id = pages.id AND " + content + ")" +
-        " UNION ALL SELECT 'profile', users.id, username, '' FROM users" + target + "WHERE avatar_media_id = selected.id" +
-        " UNION ALL SELECT 'setting', site_settings.key, CASE WHEN site_settings.key = 'site_logo_media_id' THEN 'Site logo' ELSE 'Site icon' END, '' FROM site_settings" + target + "WHERE " + mediaSiteSettingReference() +
-        " UNION ALL SELECT 'working_copy', working_copies.user_id || ':' || document_kind || ':' || document_key, " +
-        "CASE WHEN document_kind = 'posts' THEN 'Article working copy' ELSE 'Page working copy' END, '' FROM working_copies" + target + "WHERE " + mediaWorkingCopyReference() +
-        " UNION ALL SELECT 'template', markdown_templates.id, name, '' FROM markdown_templates" + target + "WHERE " + mediaMarkdownReference("body_source")
+    let references = `SELECT 'post' AS kind, posts.id AS id, title AS label, CASE WHEN EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) THEN 'trash' ELSE status END AS state FROM posts${target}WHERE ${content}\
+ UNION ALL SELECT 'page', pages.id, title, CASE WHEN EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) THEN 'trash' ELSE status END FROM pages${target}WHERE ${content}\
+ UNION ALL SELECT 'post_history', posts.id, posts.title, '' FROM posts${target}\
+WHERE EXISTS (SELECT 1 FROM post_revisions WHERE post_id = posts.id AND ${content})\
+ UNION ALL SELECT 'page_history', pages.id, pages.title, '' FROM pages${target}\
+WHERE EXISTS (SELECT 1 FROM page_revisions WHERE page_id = pages.id AND ${content})\
+ UNION ALL SELECT 'profile', users.id, username, '' FROM users${target}WHERE avatar_media_id = selected.id\
+ UNION ALL SELECT 'setting', site_settings.key, CASE WHEN site_settings.key = 'site_logo_media_id' THEN 'Site logo' ELSE 'Site icon' END, '' FROM site_settings${target}WHERE ${mediaSiteSettingReference()}\
+ UNION ALL SELECT 'working_copy', working_copies.user_id || ':' || document_kind || ':' || document_key, \
+CASE WHEN document_kind = 'posts' THEN 'Article working copy' ELSE 'Page working copy' END, '' FROM working_copies${target}WHERE ${mediaWorkingCopyReference()}\
+ UNION ALL SELECT 'template', markdown_templates.id, name, '' FROM markdown_templates${target}WHERE ${mediaMarkdownReference("body_source")}`
     return await adminListPage(database, adminListQuery(request.query),
-        "SELECT * FROM (WITH selected AS (SELECT id, storage_path FROM media WHERE id = ?) " + references + ")",
+        `SELECT * FROM (WITH selected AS (SELECT id, storage_path FROM media WHERE id = ?) ${references})`,
         "kind ASC, id ASC", [SqlValue::Integer(id)], ["kind", "id", "label", "state"])
 }
 
@@ -624,11 +624,11 @@ async func wordpressAttachmentTransfers(database: Database, config: LoginConfig,
                         return errorResponse(400, "invalid_request", "Invalid attachment transfer result.")
                     }
                     let saved = await db.executeTransactionOrNull(transaction,
-                        "INSERT INTO wxr_attachment_transfers(source,source_id,status,failure_stage) VALUES(?,?,?,?) " +
-                        "ON CONFLICT(source,source_id) DO UPDATE SET status=excluded.status, failure_stage=excluded.failure_stage, updated_at=CURRENT_TIMESTAMP " +
-                        "WHERE excluded.status <> 'failed' OR wxr_attachment_transfers.status = 'failed' OR NOT EXISTS (" +
-                        "SELECT 1 FROM media WHERE substr(original_name, 1, length(excluded.source) + length(excluded.source_id) + 6) " +
-                        "= 'wxr-' || excluded.source || '-' || excluded.source_id || '.')",
+                        `INSERT INTO wxr_attachment_transfers(source,source_id,status,failure_stage) VALUES(?,?,?,?) \
+ON CONFLICT(source,source_id) DO UPDATE SET status=excluded.status, failure_stage=excluded.failure_stage, updated_at=CURRENT_TIMESTAMP \
+WHERE excluded.status <> 'failed' OR wxr_attachment_transfers.status = 'failed' OR NOT EXISTS (\
+SELECT 1 FROM media WHERE substr(original_name, 1, length(excluded.source) + length(excluded.source_id) + 6) \
+= 'wxr-' || excluded.source || '-' || excluded.source_id || '.')`,
                         [SqlValue::String(source), SqlValue::String(sourceId), SqlValue::String(status), SqlValue::String(stage)])
                     if saved == null {
                         await db.rollback(transaction)
@@ -646,9 +646,9 @@ async func wordpressAttachmentTransfers(database: Database, config: LoginConfig,
     let search = SqlValue::String(query.search)
     let stage = SqlValue::String(url.first(url.parseQuery(request.query), "failure_stage"))
     return await adminListPage(database, query,
-        "SELECT source,source_id,status,failure_stage,updated_at FROM wxr_attachment_transfers " +
-        "WHERE (? = '' OR status = ?) AND (? = '' OR instr(source, lower(?)) > 0 OR source_id = ?) " +
-        "AND (? = '' OR (status = 'failed' AND failure_stage = ?))",
+        `SELECT source,source_id,status,failure_stage,updated_at FROM wxr_attachment_transfers \
+WHERE (? = '' OR status = ?) AND (? = '' OR instr(source, lower(?)) > 0 OR source_id = ?) \
+AND (? = '' OR (status = 'failed' AND failure_stage = ?))`,
         "updated_at DESC, source ASC, source_id ASC", [status, status, search, search, search, stage, stage],
         ["source", "source_id", "status", "failure_stage", "updated_at"])
 }
@@ -662,14 +662,14 @@ async func wordpressImports(database: Database, config: LoginConfig, request: Re
     let status = SqlValue::String(query.status)
     let search = SqlValue::String(query.search)
     return await adminListPage(database, query,
-        "SELECT source, source_id, kind, content_id, source_status, source_published_at, " +
-        "COALESCE(posts.title,pages.title,'') AS title, " +
-        "CASE WHEN post_trash.post_id IS NOT NULL OR page_trash.page_id IS NOT NULL THEN 'trash' ELSE COALESCE(posts.status,pages.status,'removed') END AS current_status " +
-        "FROM wxr_imports i LEFT JOIN posts ON i.kind = 'post' AND posts.id = i.content_id " +
-        "LEFT JOIN pages ON i.kind = 'page' AND pages.id = i.content_id " +
-        "LEFT JOIN post_trash ON post_trash.post_id = posts.id LEFT JOIN page_trash ON page_trash.page_id = pages.id " +
-        "WHERE (? = '' OR kind = ?) AND (? = '' OR source_status = ?) " +
-        "AND (? = '' OR instr(lower(source), lower(?)) > 0 OR source_id = ? OR instr(lower(COALESCE(posts.title,pages.title,'')), lower(?)) > 0)",
+        `SELECT source, source_id, kind, content_id, source_status, source_published_at, \
+COALESCE(posts.title,pages.title,'') AS title, \
+CASE WHEN post_trash.post_id IS NOT NULL OR page_trash.page_id IS NOT NULL THEN 'trash' ELSE COALESCE(posts.status,pages.status,'removed') END AS current_status \
+FROM wxr_imports i LEFT JOIN posts ON i.kind = 'post' AND posts.id = i.content_id \
+LEFT JOIN pages ON i.kind = 'page' AND pages.id = i.content_id \
+LEFT JOIN post_trash ON post_trash.post_id = posts.id LEFT JOIN page_trash ON page_trash.page_id = pages.id \
+WHERE (? = '' OR kind = ?) AND (? = '' OR source_status = ?) \
+AND (? = '' OR instr(lower(source), lower(?)) > 0 OR source_id = ? OR instr(lower(COALESCE(posts.title,pages.title,'')), lower(?)) > 0)`,
         "source COLLATE NOCASE ASC, source ASC, source_id ASC", [kind, kind, status, status, search, search, search, search],
         ["source", "source_id", "kind", "content_id", "source_status", "source_published_at", "title", "current_status"])
 }
@@ -690,9 +690,9 @@ async func publicationRuns(database: Database, config: LoginConfig, request: Req
     mut order = "created_at DESC, id DESC"
     if query.sort == "oldest" { order = "created_at ASC, id ASC"; }
     return await adminListPage(database, query,
-        "SELECT id, status, published_count, message, created_at FROM publication_runs WHERE (? = '' OR status = ?) " +
-        "AND (? = '' OR instr(lower(message), lower(?)) > 0) " +
-        "AND (? = '' OR datetime(created_at) >= datetime(?)) AND (? = '' OR date(created_at) <= date(?))",
+        `SELECT id, status, published_count, message, created_at FROM publication_runs WHERE (? = '' OR status = ?) \
+AND (? = '' OR instr(lower(message), lower(?)) > 0) \
+AND (? = '' OR datetime(created_at) >= datetime(?)) AND (? = '' OR date(created_at) <= date(?))`,
         order, [status, status, search, search, fromValue, fromValue, throughValue, throughValue],
         ["id", "status", "published_count", "message", "created_at"])
 }
@@ -719,12 +719,12 @@ async func mediaUploadHistory(database: Database, config: LoginConfig, request: 
     let fromValue = SqlValue::String(fromDay)
     let throughValue = SqlValue::String(throughDay)
     return await adminListPage(database, query,
-        "SELECT id, original_name, provider, outcome, " +
-        "COALESCE((SELECT media.id FROM media WHERE media.id = media_upload_history.media_id " +
-        "AND media.original_name = media_upload_history.original_name), 0), created_at FROM media_upload_history " +
-        "WHERE (? = '' OR outcome = ? OR (? = 'needs_review' AND outcome IN ('metadata_failed','confirmation_failed'))) " +
-        "AND (? = '' OR provider = ?) AND (? = '' OR instr(lower(original_name), lower(?)) > 0) " +
-        "AND (? = '' OR datetime(created_at) >= datetime(?)) AND (? = '' OR date(created_at) <= date(?))",
+        `SELECT id, original_name, provider, outcome, \
+COALESCE((SELECT media.id FROM media WHERE media.id = media_upload_history.media_id \
+AND media.original_name = media_upload_history.original_name), 0), created_at FROM media_upload_history \
+WHERE (? = '' OR outcome = ? OR (? = 'needs_review' AND outcome IN ('metadata_failed','confirmation_failed'))) \
+AND (? = '' OR provider = ?) AND (? = '' OR instr(lower(original_name), lower(?)) > 0) \
+AND (? = '' OR datetime(created_at) >= datetime(?)) AND (? = '' OR date(created_at) <= date(?))`,
         "id DESC", [status, status, status, provider, provider, search, search, fromValue, fromValue, throughValue, throughValue],
         ["id", "original_name", "provider", "outcome", "media_id", "created_at"])
 }
@@ -734,10 +734,10 @@ export async func privateAttachmentAccess(database: Database, config: LoginConfi
     if access.status != 200 { return access; }
     let id = positiveRouteId(parameter(parameters, "id"))
     let rows = await queryRows(database,
-        "SELECT private_attachments.object_key, private_attachments.mime_type FROM private_attachments " +
-        "LEFT JOIN posts ON posts.id = private_attachments.post_id LEFT JOIN pages ON pages.id = private_attachments.page_id " +
-        "WHERE private_attachments.id = ? AND ((posts.is_private = 1 AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)) " +
-        "OR (pages.is_private = 1 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id)))",
+        `SELECT private_attachments.object_key, private_attachments.mime_type FROM private_attachments \
+LEFT JOIN posts ON posts.id = private_attachments.post_id LEFT JOIN pages ON pages.id = private_attachments.page_id \
+WHERE private_attachments.id = ? AND ((posts.is_private = 1 AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)) \
+OR (pages.is_private = 1 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id)))`,
         [SqlValue::Integer(id)])
     if rows.length != 1 { return errorResponse(404, "not_found", "Private attachment not found."); }
     return Response {
@@ -761,8 +761,8 @@ async func privateAttachmentList(database: Database, config: LoginConfig, reques
     let query = adminListQuery(request.query)
     let search = SqlValue::String(query.search)
     return await adminListPage(database, query,
-        "SELECT private_attachments.id AS id, original_name, mime_type, size_bytes, '/media/private/' || private_attachments.id AS storage_path FROM private_attachments " +
-        owners + " AND document.id = ? AND (? = '' OR instr(lower(original_name), lower(?)) > 0)",
+        `SELECT private_attachments.id AS id, original_name, mime_type, size_bytes, '/media/private/' || private_attachments.id AS storage_path FROM private_attachments \
+${owners} AND document.id = ? AND (? = '' OR instr(lower(original_name), lower(?)) > 0)`,
         "id DESC", [SqlValue::Integer(id), search, search], ["id", "original_name", "mime_type", "size_bytes", "storage_path"])
 }
 
@@ -770,17 +770,17 @@ async func adminOverview(database: Database, config: LoginConfig, request: Reque
     let access = await auth.authorize(database, config, request)
     if access.status != 200 { return access; }
     let rows = await db.queryOrNull(database,
-        "SELECT COUNT(CASE WHEN status = 'draft' THEN 1 END), COUNT(CASE WHEN status = 'scheduled' THEN 1 END), " +
-        "(SELECT COUNT(*) FROM comments JOIN posts ON posts.id = comments.post_id " +
-        "LEFT JOIN comment_moderation ON comment_moderation.comment_id = comments.id WHERE COALESCE(comment_moderation.status, comments.status) = 'pending'), " +
-        "(SELECT COUNT(*) FROM media_upload_history WHERE outcome = 'storage_failed'), " +
-        "COUNT(CASE WHEN posts.status = 'draft' AND review.state = 'submitted' THEN 1 END), " +
-        "COUNT(CASE WHEN posts.status = 'draft' AND review.state = 'approved' THEN 1 END), " +
-        "(SELECT COUNT(*) FROM publication_runs WHERE status = 'error'), " +
-        "(SELECT COUNT(*) FROM wxr_attachment_transfers WHERE status = 'failed'), " +
-        "(SELECT COUNT(*) FROM media_upload_history WHERE outcome IN ('metadata_failed','confirmation_failed')) " +
-        "FROM posts LEFT JOIN post_reviews AS review ON review.post_id = posts.id AND review.post_version = posts.updated_at " +
-        "WHERE NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)", [])
+        `SELECT COUNT(CASE WHEN status = 'draft' THEN 1 END), COUNT(CASE WHEN status = 'scheduled' THEN 1 END), \
+(SELECT COUNT(*) FROM comments JOIN posts ON posts.id = comments.post_id \
+LEFT JOIN comment_moderation ON comment_moderation.comment_id = comments.id WHERE COALESCE(comment_moderation.status, comments.status) = 'pending'), \
+(SELECT COUNT(*) FROM media_upload_history WHERE outcome = 'storage_failed'), \
+COUNT(CASE WHEN posts.status = 'draft' AND review.state = 'submitted' THEN 1 END), \
+COUNT(CASE WHEN posts.status = 'draft' AND review.state = 'approved' THEN 1 END), \
+(SELECT COUNT(*) FROM publication_runs WHERE status = 'error'), \
+(SELECT COUNT(*) FROM wxr_attachment_transfers WHERE status = 'failed'), \
+(SELECT COUNT(*) FROM media_upload_history WHERE outcome IN ('metadata_failed','confirmation_failed')) \
+FROM posts LEFT JOIN post_reviews AS review ON review.post_id = posts.id AND review.post_version = posts.updated_at \
+WHERE NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)`, [])
     if rows == null || (rows ?? []).length != 1 {
         return errorResponse(503, "database_unavailable", "Could not load the administration overview.")
     }

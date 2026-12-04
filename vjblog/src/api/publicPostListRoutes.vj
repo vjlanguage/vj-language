@@ -1,3 +1,4 @@
+import { expandScheduledVisibilitySql } from "./scheduledVisibilitySql"
 import feed from "vjblog/src/api/publicFeedRoutes"
 import paging from "vjblog/src/api/publicDirectoryPaging"
 import clock from "std.clock"
@@ -78,12 +79,7 @@ func listSql(pageSize: int) -> string {
     if boundedPageSize > 50 { boundedPageSize = 50; }
     let publicCondition = feed.publicFeedPostCondition()
     // Count all visible posts, but join author and media only for the selected page.
-    return "WITH selected AS MATERIALIZED (SELECT posts.id FROM posts WHERE " + publicCondition +
-        PUBLIC_POST_LIST_ORDER + " LIMIT " + strings.fromInt(boundedPageSize) + " OFFSET ?) " +
-        PUBLIC_POST_LIST_COLUMNS + ", (SELECT COUNT(*) FROM posts WHERE " + publicCondition + ") AS total " +
-        "FROM selected JOIN posts ON posts.id = selected.id " +
-        "LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id" +
-        PUBLIC_POST_LIST_ORDER
+    return `WITH selected AS MATERIALIZED (SELECT posts.id FROM posts WHERE ${publicCondition}${PUBLIC_POST_LIST_ORDER} LIMIT ${strings.fromInt(boundedPageSize)} OFFSET ?) ${PUBLIC_POST_LIST_COLUMNS}, (SELECT COUNT(*) FROM posts WHERE ${publicCondition}) AS total FROM selected JOIN posts ON posts.id = selected.id LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id${PUBLIC_POST_LIST_ORDER}`
 }
 
 async func queryPage(database: Database, pageSize: int, page: int) -> [[SqlValue]] {
@@ -92,7 +88,7 @@ async func queryPage(database: Database, pageSize: int, page: int) -> [[SqlValue
 }
 
 async func countPublicPosts(database: Database) -> int {
-    let rows = await db.query(database, "SELECT COUNT(*) FROM posts WHERE " + feed.publicFeedPostCondition(), [])
+    let rows = await db.query(database, `SELECT COUNT(*) FROM posts WHERE ${feed.publicFeedPostCondition()}`, [])
     if rows.length == 0 { return 0; }
     return integer(rows[0][0])
 }
@@ -156,116 +152,59 @@ struct PublicPostsSnapshot {
 const UNBOUNDED_POSTS_EARLIEST: int = -1000000000000
 const UNBOUNDED_POSTS_LATEST: int = 1000000000000
 
-const POST_VERSION_PREFIX: string = "SELECT CAST(revision AS TEXT) || COALESCE(':' || (SELECT published_at "
-const POST_VERSION_SUFFIX: string = " ORDER BY published_at DESC LIMIT 1),'') AS key FROM public_posts_revision WHERE id=1 AND revision>0"
-const PUBLIC_POST_SCHEDULE_FILTER: string = " WHERE is_private=0 AND status='scheduled' AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id=posts.id)"
-const PUBLIC_POST_SCHEDULE_SOURCE: string = " FROM posts" + PUBLIC_POST_SCHEDULE_FILTER
-const PUBLIC_POST_SCHEDULE_DUE: string = " AND published_at<=CURRENT_TIMESTAMP"
-const DEFAULT_POST_VERSION_SQL: string = POST_VERSION_PREFIX +
-    PUBLIC_POST_SCHEDULE_SOURCE + PUBLIC_POST_SCHEDULE_DUE + POST_VERSION_SUFFIX
-const POST_SIZE_SETTING: string = "(SELECT value FROM site_settings WHERE key='public_article_page_size')"
-const POST_SNAPSHOT_METADATA: string = "), metadata AS MATERIALIZED (SELECT key, " +
-    POST_SIZE_SETTING + " AS raw_size, "
-const POST_SNAPSHOT_COUNT: string = "(SELECT COUNT(*) FROM posts WHERE (posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)))"
-const POST_SNAPSHOT_SELECT: string = " AS total FROM version WHERE key<>?1), selected AS MATERIALIZED ("
-const POST_SNAPSHOT_WINDOW: string = ", bounds AS MATERIALIZED (SELECT " +
-    "(SELECT MAX(published_at)" + PUBLIC_POST_SCHEDULE_SOURCE + PUBLIC_POST_SCHEDULE_DUE + ") AS lower_stamp, " +
-    "(SELECT MIN(published_at)" + PUBLIC_POST_SCHEDULE_SOURCE + " AND published_at>CURRENT_TIMESTAMP) AS upper_stamp " +
-    "FROM metadata) "
-const POST_SNAPSHOT_EARLIEST: string = "CASE WHEN lower_stamp IS NULL THEN NULL WHEN strftime('%Y-%m-%d %H:%M:%S',lower_stamp)=lower_stamp THEN unixepoch(lower_stamp) ELSE 'invalid' END"
-const POST_SNAPSHOT_LATEST: string = "CASE WHEN upper_stamp IS NULL THEN NULL WHEN strftime('%Y-%m-%d %H:%M:%S',upper_stamp)=upper_stamp THEN unixepoch(upper_stamp) ELSE 'invalid' END"
-// Keep the hit marker on a separate branch so it bypasses the page joins and sort.
-const POST_SNAPSHOT_COLUMNS: string = ")" + POST_SNAPSHOT_WINDOW +
-    "SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,NULL,NULL FROM version WHERE key=?1 UNION ALL SELECT * FROM (SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), ''), metadata.key, metadata.raw_size, metadata.total, 0, " + POST_SNAPSHOT_EARLIEST + ", " + POST_SNAPSHOT_LATEST + " FROM metadata CROSS JOIN bounds LEFT JOIN selected ON 1 LEFT JOIN posts ON posts.id=selected.id LEFT JOIN media ON media.id=posts.cover_media_id LEFT JOIN users ON users.id=posts.author_id ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC)"
-const EXACT_POST_SIZE: string = "CASE WHEN raw_size IS NULL THEN 10 " +
-    "WHEN typeof(raw_size)='text' AND CAST(raw_size AS INTEGER) BETWEEN 1 AND 50 " +
-    "AND raw_size COLLATE BINARY=CAST(CAST(raw_size AS INTEGER) AS TEXT) " +
-    "THEN CAST(raw_size AS INTEGER) END"
-// Keep the full bounded page for other spellings so the VJ parser decides their size.
-const POST_SNAPSHOT_LIMIT: string = "COALESCE((SELECT COALESCE(" + EXACT_POST_SIZE + ",50) FROM metadata),0)"
+func postsSnapshot(database: Database, observed: int, version: string, result: Response,
+    lower: SqlValue, upper: SqlValue) -> PublicPostsSnapshot {
+    mut revision = db.observeRevision(database) ?? -1
+    if revision != observed { revision = -1; }
+    mut earliest = UNBOUNDED_POSTS_EARLIEST
+    mut latest = UNBOUNDED_POSTS_LATEST
+    match lower {
+        SqlValue::Integer(value) => { earliest = value; }
+        SqlValue::Null => {}
+        _ => { revision = -1; }
+    }
+    match upper {
+        SqlValue::Integer(value) => { latest = value; }
+        SqlValue::Null => {}
+        _ => { revision = -1; }
+    }
+    return PublicPostsSnapshot {
+        version: version, response: result, revision: revision, earliest: earliest, latest: latest,
+    }
+}
 
-const DEFAULT_POST_SNAPSHOT_SQL: string = "WITH version AS MATERIALIZED (" + DEFAULT_POST_VERSION_SQL +
-    POST_SNAPSHOT_METADATA + POST_SNAPSHOT_COUNT + POST_SNAPSHOT_SELECT +
-    "SELECT posts.id FROM posts WHERE (posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)) ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT " + POST_SNAPSHOT_LIMIT + POST_SNAPSHOT_COLUMNS
+func legacyPageSize(raw: SqlValue) -> int {
+    match raw {
+        SqlValue::String(value) => {
+            let configured = url.positiveQueryInteger(value, 10)
+            if configured <= 50 { return configured; }
+        }
+        _ => {}
+    }
+    return 10
+}
 
-const PROJECTED_SCHEDULED_COUNT: string = "(SELECT COUNT(*)" + PUBLIC_POST_SCHEDULE_SOURCE + PUBLIC_POST_SCHEDULE_DUE + ")"
-const PROJECTED_PUBLISHED_COUNT: string = "(SELECT published FROM public_post_stats WHERE id=1)"
-const PROJECTED_POST_COUNT: string = PROJECTED_PUBLISHED_COUNT + " + " + PROJECTED_SCHEDULED_COUNT
-const PROJECTED_PUBLISHED_POSTS: string = "SELECT id, COALESCE(published_at,created_at) AS stamp FROM posts INDEXED BY idx_posts_public_published_order WHERE is_private=0 AND status='published' AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id=posts.id)"
-const PROJECTED_SCHEDULED_SOURCE: string = " FROM posts INDEXED BY idx_posts_public_scheduled_order" +
-    PUBLIC_POST_SCHEDULE_FILTER + PUBLIC_POST_SCHEDULE_DUE
-const PROJECTED_SCHEDULED_POSTS: string = "SELECT id,published_at AS stamp" + PROJECTED_SCHEDULED_SOURCE
-const PROJECTED_POST_VERSION_SQL: string = POST_VERSION_PREFIX + PROJECTED_SCHEDULED_SOURCE + POST_VERSION_SUFFIX
-const PROJECTED_POST_MERGE: string = "SELECT id FROM (" + PROJECTED_PUBLISHED_POSTS + " UNION ALL " +
-    PROJECTED_SCHEDULED_POSTS
-const PROJECTED_POST_ORDER: string = PROJECTED_POST_MERGE + " ORDER BY stamp DESC,id)"
-const PROJECTED_POST_REVERSE_ORDER: string = PROJECTED_POST_MERGE + " ORDER BY stamp ASC,id DESC)"
-
-const SCHEDULED_PREFIX_COUNT: string =
-    "(WITH depths(d) AS (VALUES (1),(2),(3),(4),(6),(7),(9),(10),(12),(13),(15),(16),(18),(19)) " +
-    "SELECT COALESCE(SUM(n),0) FROM depths CROSS JOIN public_scheduled_prefix WHERE depth=d " +
-    "AND prefix>=substr(CURRENT_TIMESTAMP,1,d-1)||'0' AND prefix<=CASE WHEN d=19 THEN CURRENT_TIMESTAMP " +
-    "WHEN substr(CURRENT_TIMESTAMP,d,1)='0' THEN '' ELSE substr(CURRENT_TIMESTAMP,1,d-1)||" +
-    "(CAST(substr(CURRENT_TIMESTAMP,d,1) AS INTEGER)-1) END)"
-const SCHEDULED_EXCEPTION_COUNT: string = "(SELECT COUNT(*) FROM posts INDEXED BY idx_posts_public_scheduled_exception" +
-    PUBLIC_POST_SCHEDULE_FILTER + PUBLIC_POST_SCHEDULE_DUE +
-    " AND published_at IS NOT NULL AND NOT (length(CAST(published_at AS BLOB))=19 AND " +
-    "published_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]'))"
-const SCHEDULED_RANK_COUNT: string = SCHEDULED_PREFIX_COUNT + " + " + SCHEDULED_EXCEPTION_COUNT
-// The version key contains a colon only when at least one scheduled post is due.
-const PROJECTED_POST_RANK_COUNT: string = PROJECTED_PUBLISHED_COUNT +
-    " + CASE WHEN instr(key, ':')=0 THEN 0 ELSE " + SCHEDULED_RANK_COUNT + " END"
-const PROJECTED_POST_SNAPSHOT_START: string = "WITH version AS MATERIALIZED (" + PROJECTED_POST_VERSION_SQL + POST_SNAPSHOT_METADATA
-const PROJECTED_POST_SNAPSHOT_END: string = POST_SNAPSHOT_SELECT + PROJECTED_POST_ORDER +
-    " LIMIT " + POST_SNAPSHOT_LIMIT + POST_SNAPSHOT_COLUMNS
-const PROJECTED_POST_SNAPSHOT_SQL: string = PROJECTED_POST_SNAPSHOT_START + PROJECTED_POST_COUNT + PROJECTED_POST_SNAPSHOT_END
-const PROJECTED_POST_RANK_SNAPSHOT_SQL: string = PROJECTED_POST_SNAPSHOT_START + PROJECTED_POST_RANK_COUNT + PROJECTED_POST_SNAPSHOT_END
-
-const PROJECTED_POST_PAGE_START: string =
-    "WITH settings AS MATERIALIZED (SELECT CASE WHEN ?1=0 THEN " + POST_SIZE_SETTING + " END AS raw_size), " +
-    "sizing AS MATERIALIZED (SELECT raw_size, CASE WHEN ?1>0 THEN ?1 ELSE " + EXACT_POST_SIZE + " END AS size FROM settings), " +
-    "counts AS MATERIALIZED (SELECT raw_size, size, CASE WHEN size IS NOT NULL THEN "
-const PROJECTED_POST_PAGE_END: string = " END AS scheduled FROM sizing), " +
-    "totals AS MATERIALIZED (SELECT raw_size, size, scheduled, CASE WHEN size IS NOT NULL THEN " + PROJECTED_PUBLISHED_COUNT + " + scheduled END AS total FROM counts), " +
-    "paging AS MATERIALIZED (SELECT raw_size, size, scheduled, total, MIN(?2, MAX(1, (total+size-1)/size)) AS page FROM totals), " +
-    "bounds AS MATERIALIZED (SELECT scheduled, (page-1)*size AS first, MAX(0,total-page*size) AS tail, MIN(size,total-(page-1)*size) AS take FROM paging), " +
-    "from_front AS (" + PROJECTED_POST_ORDER +
-    " LIMIT (SELECT CASE WHEN scheduled>0 AND first<=tail THEN take ELSE 0 END FROM bounds) OFFSET (SELECT COALESCE(first,0) FROM bounds)), " +
-    "from_tail AS (" + PROJECTED_POST_REVERSE_ORDER +
-    " LIMIT (SELECT CASE WHEN scheduled>0 AND tail<first THEN take ELSE 0 END FROM bounds) OFFSET (SELECT COALESCE(tail,0) FROM bounds)), " +
-    "published_front AS (" + PROJECTED_PUBLISHED_POSTS + " ORDER BY stamp DESC,id" +
-    " LIMIT (SELECT CASE WHEN scheduled=0 AND first<=tail THEN take ELSE 0 END FROM bounds) OFFSET (SELECT COALESCE(first,0) FROM bounds)), " +
-    "published_tail AS (" + PROJECTED_PUBLISHED_POSTS + " ORDER BY stamp ASC,id DESC" +
-    " LIMIT (SELECT CASE WHEN scheduled=0 AND tail<first THEN take ELSE 0 END FROM bounds) OFFSET (SELECT COALESCE(tail,0) FROM bounds)), " +
-    "selected AS MATERIALIZED (SELECT id FROM from_front UNION ALL SELECT id FROM from_tail UNION ALL " +
-    "SELECT id FROM published_front UNION ALL SELECT id FROM published_tail) " +
-    PUBLIC_POST_LIST_COLUMNS + ", paging.total, paging.page, paging.size, paging.raw_size FROM paging LEFT JOIN selected ON 1 " +
-    "LEFT JOIN posts ON posts.id=selected.id LEFT JOIN media ON media.id=posts.cover_media_id " +
-    "LEFT JOIN users ON users.id=posts.author_id" + PUBLIC_POST_LIST_ORDER
-
-const PROJECTED_POST_PAGE_SQL: string = PROJECTED_POST_PAGE_START + PROJECTED_SCHEDULED_COUNT + PROJECTED_POST_PAGE_END
-const PROJECTED_POST_RANK_PAGE_SQL: string = PROJECTED_POST_PAGE_START +
-    "CASE WHEN EXISTS (SELECT 1" + PROJECTED_SCHEDULED_SOURCE + ") THEN " + SCHEDULED_RANK_COUNT + " ELSE 0 END" +
-    PROJECTED_POST_PAGE_END
-
-async func projectedPostsPage(database: Database, pagination: PostPagination, scheduledPostCounts: bool) -> Response {
-    mut sql = PROJECTED_POST_PAGE_SQL
-    if scheduledPostCounts { sql = PROJECTED_POST_RANK_PAGE_SQL; }
+async func projectedPostsPage(database: Database, pagination: PostPagination, sql: string, packedSql: string) -> Response {
     mut size = pagination.pageSize
     if size > 50 { size = 50; }
+    mut packed = await db.queryOrNull(database, packedSql,
+        [SqlValue::Integer(size), SqlValue::Integer(pagination.page)]) ?? []
+    if packed.length == 1 && integer(packed[0][1]) == 0 {
+        size = legacyPageSize(packed[0][2])
+        packed = await db.queryOrNull(database, packedSql,
+            [SqlValue::Integer(size), SqlValue::Integer(pagination.page)]) ?? []
+    }
+    if packed.length == 1 {
+        match packed[0][0] {
+            SqlValue::String(body) => { return postListResponse(body); }
+            _ => {}
+        }
+    }
     mut rows = await db.queryOrNull(database, sql,
         [SqlValue::Integer(size), SqlValue::Integer(pagination.page)]) ?? []
     if rows.length == 0 { return await handlePosts(database, pagination.page, pagination.pageSize); }
     if integer(rows[0][15]) == 0 {
-        // Legacy setting spellings still use the shared VJ parser.
-        size = 10
-        match rows[0][16] {
-            SqlValue::String(raw) => {
-                let configured = url.positiveQueryInteger(raw, 10)
-                if configured <= 50 { size = configured; }
-            }
-            _ => {}
-        }
+        size = legacyPageSize(rows[0][16])
         rows = await db.queryOrNull(database, sql,
             [SqlValue::Integer(size), SqlValue::Integer(pagination.page)]) ?? []
         if rows.length == 0 { return await handlePosts(database, pagination.page, pagination.pageSize); }
@@ -282,12 +221,144 @@ async func projectedPostsPage(database: Database, pagination: PostPagination, sc
 }
 
 export func publicPostListRoutes(database: Database, projected: bool, scheduledPostCounts: bool) -> [Route] {
+    let postVersionPrefix: string = "SELECT CAST(revision AS TEXT) || COALESCE(':' || (SELECT published_at "
+    let postVersionSuffix: string = " ORDER BY published_at DESC LIMIT 1),'') AS key FROM public_posts_revision WHERE id=1 AND revision>0"
+    let publicPostScheduleFilter: string = " WHERE is_private=0 AND status='scheduled' AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id=posts.id)"
+    let publicPostScheduleSource: string = ` FROM posts${publicPostScheduleFilter}`
+    let publicPostScheduleDue: string = " AND published_at<=CURRENT_TIMESTAMP"
+    let defaultPostVersionSql: string = `${postVersionPrefix}${publicPostScheduleSource}${publicPostScheduleDue}${postVersionSuffix}`
+    let postSizeSetting: string = "(SELECT value FROM site_settings WHERE key='public_article_page_size')"
+    let postSnapshotMetadata: string = `), metadata AS MATERIALIZED (SELECT key, \
+${postSizeSetting} AS raw_size, `
+    let postSnapshotCount: string = "(SELECT COUNT(*) FROM posts WHERE (posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)))"
+    let postSnapshotSelect: string = " AS total FROM version WHERE key<>?1), selected AS MATERIALIZED ("
+    let postSnapshotWindow: string = `, stamps AS MATERIALIZED (SELECT \
+(SELECT MAX(published_at)${publicPostScheduleSource}${publicPostScheduleDue}) AS lower_stamp, \
+(SELECT MIN(published_at)${publicPostScheduleSource} AND published_at>CURRENT_TIMESTAMP) AS upper_stamp \
+FROM metadata), bounds AS MATERIALIZED (SELECT \
+(SELECT @scheduledBoundEpoch@ FROM (SELECT lower_stamp AS stamp)) AS earliest, \
+(SELECT @scheduledBoundEpoch@ FROM (SELECT upper_stamp AS stamp)) AS latest FROM stamps) `
+    // Keep the hit marker on a separate branch so it bypasses the page joins and sort.
+    let postSnapshotColumns: string = `)${postSnapshotWindow}\
+SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,NULL,NULL FROM version WHERE key=?1 UNION ALL SELECT * FROM (SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), ''), metadata.key, metadata.raw_size, metadata.total, 0, bounds.earliest, bounds.latest FROM metadata CROSS JOIN bounds LEFT JOIN selected ON 1 LEFT JOIN posts ON posts.id=selected.id LEFT JOIN media ON media.id=posts.cover_media_id LEFT JOIN users ON users.id=posts.author_id ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC)`
+    let exactPostSize: string = `CASE WHEN raw_size IS NULL THEN 10 \
+WHEN typeof(raw_size)='text' AND CAST(raw_size AS INTEGER) BETWEEN 1 AND 50 \
+AND raw_size COLLATE BINARY=CAST(CAST(raw_size AS INTEGER) AS TEXT) \
+THEN CAST(raw_size AS INTEGER) END`
+    // Keep the full bounded page for other spellings so the VJ parser decides their size.
+    let postSnapshotLimit: string = `COALESCE((SELECT COALESCE(${exactPostSize},50) FROM metadata),0)`
+
+    let defaultPostSnapshotSql: string = `WITH version AS MATERIALIZED (${defaultPostVersionSql}\
+${postSnapshotMetadata}${postSnapshotCount}${postSnapshotSelect}\
+SELECT posts.id FROM posts WHERE (posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)) ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ${postSnapshotLimit}${postSnapshotColumns}`
+
+    let projectedScheduledCount: string = `(SELECT COUNT(*)${publicPostScheduleSource}${publicPostScheduleDue})`
+    let projectedPublishedCount: string = "(SELECT published FROM public_post_stats WHERE id=1)"
+    let projectedPostCount: string = `${projectedPublishedCount} + ${projectedScheduledCount}`
+    let projectedPublishedPosts: string = "SELECT id, COALESCE(published_at,created_at) AS stamp FROM posts INDEXED BY idx_posts_public_published_order WHERE is_private=0 AND status='published' AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id=posts.id)"
+    let projectedScheduledSource: string = ` FROM posts INDEXED BY idx_posts_public_scheduled_order\
+${publicPostScheduleFilter}${publicPostScheduleDue}`
+    let projectedScheduledPosts: string = `SELECT id,published_at AS stamp${projectedScheduledSource}`
+    let projectedPostVersionSql: string = `${postVersionPrefix}${projectedScheduledSource}${postVersionSuffix}`
+    let projectedPostMerge: string = `SELECT id FROM (${projectedPublishedPosts} UNION ALL \
+${projectedScheduledPosts}`
+    let projectedPostOrder: string = `${projectedPostMerge} ORDER BY stamp DESC,id)`
+    let projectedPostReverseOrder: string = `${projectedPostMerge} ORDER BY stamp ASC,id DESC)`
+
+    let scheduledPrefixCount: string =
+        `(WITH depths(d) AS (VALUES (1),(2),(3),(4),(6),(7),(9),(10),(12),(13),(15),(16),(18),(19)) \
+SELECT COALESCE(SUM(n),0) FROM depths CROSS JOIN public_scheduled_prefix WHERE depth=d \
+AND prefix>=substr(CURRENT_TIMESTAMP,1,d-1)||'0' AND prefix<=CASE WHEN d=19 THEN CURRENT_TIMESTAMP \
+WHEN substr(CURRENT_TIMESTAMP,d,1)='0' THEN '' ELSE substr(CURRENT_TIMESTAMP,1,d-1)||\
+(CAST(substr(CURRENT_TIMESTAMP,d,1) AS INTEGER)-1) END)`
+    let scheduledExceptionCount: string = `(SELECT COUNT(*) FROM posts INDEXED BY idx_posts_public_scheduled_exception\
+${publicPostScheduleFilter}${publicPostScheduleDue}\
+ AND published_at IS NOT NULL AND NOT (length(CAST(published_at AS BLOB))=19 AND \
+published_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]'))`
+    let scheduledRankCount: string = `${scheduledPrefixCount} + ${scheduledExceptionCount}`
+    // The version key contains a colon only when at least one scheduled post is due.
+    let projectedPostRankCount: string = `${projectedPublishedCount}\
+ + CASE WHEN instr(key, ':')=0 THEN 0 ELSE ${scheduledRankCount} END`
+    let projectedPostSnapshotStart: string = `WITH version AS MATERIALIZED (${projectedPostVersionSql}${postSnapshotMetadata}`
+    let projectedPostSnapshotEnd: string = `${postSnapshotSelect}${projectedPostOrder}\
+ LIMIT ${postSnapshotLimit}${postSnapshotColumns}`
+    let projectedPostSnapshotSql: string = `${projectedPostSnapshotStart}${projectedPostCount}${projectedPostSnapshotEnd}`
+    let projectedPostRankSnapshotSql: string = `${projectedPostSnapshotStart}${projectedPostRankCount}${projectedPostSnapshotEnd}`
+
+    let projectedPostPageStart: string =
+        `WITH settings AS MATERIALIZED (SELECT CASE WHEN ?1=0 THEN ${postSizeSetting} END AS raw_size), \
+sizing AS MATERIALIZED (SELECT raw_size, CASE WHEN ?1>0 THEN ?1 ELSE ${exactPostSize} END AS size FROM settings), \
+counts AS MATERIALIZED (SELECT raw_size, size, CASE WHEN size IS NOT NULL THEN `
+    let projectedPostPageEnd: string = ` END AS scheduled FROM sizing), \
+totals AS MATERIALIZED (SELECT raw_size, size, scheduled, CASE WHEN size IS NOT NULL THEN ${projectedPublishedCount} + scheduled END AS total FROM counts), \
+paging AS MATERIALIZED (SELECT raw_size, size, scheduled, total, MIN(?2, MAX(1, (total+size-1)/size)) AS page FROM totals), \
+bounds AS MATERIALIZED (SELECT scheduled, (page-1)*size AS first, MAX(0,total-page*size) AS tail, MIN(size,total-(page-1)*size) AS take FROM paging), \
+from_front AS (${projectedPostOrder}\
+ LIMIT (SELECT CASE WHEN scheduled>0 AND first<=tail THEN take ELSE 0 END FROM bounds) OFFSET (SELECT COALESCE(first,0) FROM bounds)), \
+from_tail AS (${projectedPostReverseOrder}\
+ LIMIT (SELECT CASE WHEN scheduled>0 AND tail<first THEN take ELSE 0 END FROM bounds) OFFSET (SELECT COALESCE(tail,0) FROM bounds)), \
+published_front AS (${projectedPublishedPosts} ORDER BY stamp DESC,id\
+ LIMIT (SELECT CASE WHEN scheduled=0 AND first<=tail THEN take ELSE 0 END FROM bounds) OFFSET (SELECT COALESCE(first,0) FROM bounds)), \
+published_tail AS (${projectedPublishedPosts} ORDER BY stamp ASC,id DESC\
+ LIMIT (SELECT CASE WHEN scheduled=0 AND tail<first THEN take ELSE 0 END FROM bounds) OFFSET (SELECT COALESCE(tail,0) FROM bounds)), \
+selected AS MATERIALIZED (SELECT id FROM from_front UNION ALL SELECT id FROM from_tail UNION ALL \
+SELECT id FROM published_front UNION ALL SELECT id FROM published_tail) \
+${PUBLIC_POST_LIST_COLUMNS}, paging.total, paging.page, paging.size, paging.raw_size FROM paging LEFT JOIN selected ON 1 \
+LEFT JOIN posts ON posts.id=selected.id LEFT JOIN media ON media.id=posts.cover_media_id \
+LEFT JOIN users ON users.id=posts.author_id${PUBLIC_POST_LIST_ORDER}`
+
+    let projectedPostPageSql: string = `${projectedPostPageStart}${projectedScheduledCount}${projectedPostPageEnd}`
+    let projectedPostRankPageSql: string = `${projectedPostPageStart}\
+CASE WHEN EXISTS (SELECT 1${projectedScheduledSource}) THEN ${scheduledRankCount} ELSE 0 END\
+${projectedPostPageEnd}`
+
+    let packedPostFields: string =
+        `WITH raw(id,title,slug,excerpt,published_at,author_username,author_display_name,cover_media_id,\
+cover_storage_path,cover_alt_text,cover_mime_type,updated_at,cover_intrinsic_width,`
+    let packedPostPageStart: string = `${packedPostFields}total,page,size,raw_size) AS (`
+    // Match summary's text, integer, and NULL conversions. Let the row path
+    // handle other storage classes, including real numbers in integer columns.
+    let packedPostCompatible: string =
+        `size>0 AND typeof(total)='integer' AND NOT MAX(\
+typeof(title) NOT IN ('text','null') OR typeof(slug) NOT IN ('text','null') OR \
+typeof(excerpt) NOT IN ('text','null') OR typeof(published_at) NOT IN ('text','null') OR \
+typeof(author_username) NOT IN ('text','null') OR typeof(author_display_name) NOT IN ('text','null') OR \
+typeof(cover_media_id) NOT IN ('integer','null') OR typeof(cover_storage_path) NOT IN ('text','null') OR \
+typeof(cover_alt_text) NOT IN ('text','null') OR typeof(cover_mime_type) NOT IN ('text','null') OR \
+typeof(updated_at) NOT IN ('text','null'))`
+    let packedPostBody: string =
+        `json_object('items',json_group_array(json_object('id',CAST(id AS TEXT),'title',COALESCE(title,''),'slug',COALESCE(slug,''),\
+'excerpt',COALESCE(excerpt,''),'published_at',COALESCE(published_at,''),'author_username',COALESCE(author_username,''),\
+'author_display_name',COALESCE(author_display_name,''),'cover_media_id',COALESCE(CAST(cover_media_id AS TEXT),''),\
+'cover_storage_path',COALESCE(cover_storage_path,''),'cover_alt_text',COALESCE(cover_alt_text,''),\
+'cover_mime_type',COALESCE(cover_mime_type,''),'updated_at',COALESCE(updated_at,''),\
+'cover_intrinsic_width',COALESCE(cover_intrinsic_width,'')) ORDER BY published_at DESC,id) FILTER (WHERE id IS NOT NULL),\
+'page',CAST(page AS TEXT),'page_size',CAST(size AS TEXT),'total_items',CAST(total AS TEXT),\
+'total_pages',CAST(MAX(1,(total+size-1)/size) AS TEXT))`
+    let packedPostPageEnd: string = `) SELECT CASE WHEN ${packedPostCompatible} THEN \
+${packedPostBody} END, COALESCE(size,0), raw_size FROM raw`
+    let packedProjectedPostPageSql: string = `${packedPostPageStart}${projectedPostPageSql}${packedPostPageEnd}`
+
+    let packedPostSnapshotStart: string = `${packedPostFields}key,raw_size,total,hit,earliest,latest) AS MATERIALIZED (`
+    // The packed body occupies the integer ID column. An unpackable snapshot
+    // returns the original ordered rows from the same read.
+    let packedPostSnapshotEnd: string = `), sized AS (SELECT *, 1 AS page, ${exactPostSize} AS size FROM raw), \
+packed AS MATERIALIZED (SELECT CASE WHEN hit=0 AND COUNT(id)<=total AND ${packedPostCompatible} THEN \
+${packedPostBody} END AS body,key,hit,earliest,latest FROM sized HAVING COUNT(*)>0) \
+SELECT body AS id,NULL,NULL,NULL,NULL AS published_at,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,key,NULL,NULL,hit,earliest,latest \
+FROM packed WHERE body IS NOT NULL OR hit=1 UNION ALL \
+SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND hit=0) ORDER BY published_at DESC,id`
+    let projectedPageSql = scheduledPostCounts ? projectedPostRankPageSql : projectedPostPageSql
     mut snapshot = PublicPostsSnapshot { version: "", response: postListResponse(""), revision: -1, earliest: UNBOUNDED_POSTS_EARLIEST, latest: UNBOUNDED_POSTS_LATEST }
-    mut snapshotSql = DEFAULT_POST_SNAPSHOT_SQL
+    mut snapshotTemplate = defaultPostSnapshotSql
     if projected {
-        snapshotSql = PROJECTED_POST_SNAPSHOT_SQL
-        if scheduledPostCounts { snapshotSql = PROJECTED_POST_RANK_SNAPSHOT_SQL; }
+        snapshotTemplate = projectedPostSnapshotSql
+        if scheduledPostCounts {
+            snapshotTemplate = projectedPostRankSnapshotSql
+        }
     }
+    let snapshotSql = expandScheduledVisibilitySql(snapshotTemplate)
+    let packedSql = `${packedPostSnapshotStart}${snapshotSql}${packedPostSnapshotEnd}`
     return [Route {
         method: "GET",
         pattern: "/api/posts",
@@ -295,7 +366,7 @@ export func publicPostListRoutes(database: Database, projected: bool, scheduledP
             if request.query != "" && request.query != "page=1" {
                 let pagination = postPagination(url.parseQuery(request.query))
                 if pagination.page != 1 || pagination.pageSize != 0 {
-                    if projected { return await projectedPostsPage(database, pagination, scheduledPostCounts); }
+                    if projected { return await projectedPostsPage(database, pagination, projectedPageSql, packedProjectedPostPageSql); }
                     return await handlePosts(database, pagination.page, pagination.pageSize);
                 }
             }
@@ -313,8 +384,26 @@ export func publicPostListRoutes(database: Database, projected: bool, scheduledP
             }
             mut lookupVersion = cached.version
             if observed >= 0 && cached.revision < 0 { lookupVersion = ""; }
-            let rows = await db.queryOrNull(database, snapshotSql, [SqlValue::String(lookupVersion)]) ?? []
-            if rows.length == 0 { return await handlePosts(database, 1, 0); }
+            mut rows = await db.queryOrNull(database, packedSql, [SqlValue::String(lookupVersion)]) ?? []
+            if rows.length == 0 {
+                rows = await db.queryOrNull(database, snapshotSql, [SqlValue::String(lookupVersion)]) ?? []
+                if rows.length == 0 { return await handlePosts(database, 1, 0); }
+            }
+            if rows.length == 1 {
+                match rows[0][0] {
+                    SqlValue::String(body) => {
+                        match rows[0][13] {
+                            SqlValue::String(version) => {
+                                let result = postListResponse(body)
+                                snapshot = postsSnapshot(database, observed, version, result, rows[0][17], rows[0][18])
+                                return result;
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
             if integer(rows[0][16]) == 1 {
                 // A stable observer token proves the content-key hit also covers this database revision.
                 if cached.revision >= 0 && observed >= 0 && observed != cached.revision {
@@ -333,14 +422,7 @@ export func publicPostListRoutes(database: Database, projected: bool, scheduledP
                 SqlValue::String(value) => { version = value; }
                 _ => { return await handlePosts(database, 1, 0); }
             }
-            mut size = 10
-            match rows[0][14] {
-                SqlValue::String(raw) => {
-                    let configured = url.positiveQueryInteger(raw, 10)
-                    if configured <= 50 { size = configured; }
-                }
-                _ => {}
-            }
+            let size = legacyPageSize(rows[0][14])
             mut total = 0
             match rows[0][15] {
                 SqlValue::Integer(value) => { total = value; }
@@ -353,23 +435,7 @@ export func publicPostListRoutes(database: Database, projected: bool, scheduledP
                 index = index + 1
             }
             let result = response(page, 1, size, total)
-            mut revision = db.observeRevision(database) ?? -1
-            if revision != observed { revision = -1; }
-            mut earliest = UNBOUNDED_POSTS_EARLIEST
-            mut latest = UNBOUNDED_POSTS_LATEST
-            match rows[0][17] {
-                SqlValue::Integer(value) => { earliest = value; }
-                SqlValue::Null => {}
-                _ => { revision = -1; }
-            }
-            match rows[0][18] {
-                SqlValue::Integer(value) => { latest = value; }
-                SqlValue::Null => {}
-                _ => { revision = -1; }
-            }
-            snapshot = PublicPostsSnapshot {
-                version: version, response: result, revision: revision, earliest: earliest, latest: latest,
-            }
+            snapshot = postsSnapshot(database, observed, version, result, rows[0][17], rows[0][18])
             return result;
         },
     }]

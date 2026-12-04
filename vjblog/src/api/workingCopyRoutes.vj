@@ -94,9 +94,7 @@ func validDocumentKey(key: string) -> bool {
     return true
 }
 
-const editableAuthorPost: string = "SELECT 1 FROM posts WHERE id = ?3 AND author_id = ?1 AND status = 'draft' " +
-    "AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) " +
-    "AND NOT EXISTS (SELECT 1 FROM post_reviews WHERE post_id = posts.id AND post_version = posts.updated_at AND state IN ('submitted','approved'))"
+const editableAuthorPost: string = "SELECT 1 FROM posts WHERE id = ?3 AND author_id = ?1 AND status = 'draft' AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) AND NOT EXISTS (SELECT 1 FROM post_reviews WHERE post_id = posts.id AND post_version = posts.updated_at AND state IN ('submitted','approved'))"
 
 async func saveCopy(database: Database, owner: string, kind: string, key: string, input: DraftInput, author: bool) -> Response {
     if input.version == "" || !input.hasContent {
@@ -106,15 +104,15 @@ async func saveCopy(database: Database, owner: string, kind: string, key: string
     let content = json.stringifyValue(input.content)
     let nextVersion = crypto.uuid()
     mut scope = ""
-    if author { scope = " AND (?3 = 'new' OR EXISTS (" + editableAuthorPost + "))"; }
+    if author { scope = ` AND (?3 = 'new' OR EXISTS (${editableAuthorPost}))`; }
     mut rows: [[SqlValue]]? = null
     if input.version == "0" {
         rows = await db.queryOrNull(database,
-            "INSERT INTO working_copies (user_id, document_kind, document_key, content, version) SELECT ?1, ?2, ?3, ?4, ?5 WHERE (?3 = 'new' OR (?2 = 'posts' AND EXISTS (SELECT 1 FROM posts WHERE id = ?3)) OR (?2 = 'pages' AND EXISTS (SELECT 1 FROM pages WHERE id = ?3)))" + scope + " ON CONFLICT DO NOTHING RETURNING content, version, updated_at",
+            `INSERT INTO working_copies (user_id, document_kind, document_key, content, version) SELECT ?1, ?2, ?3, ?4, ?5 WHERE (?3 = 'new' OR (?2 = 'posts' AND EXISTS (SELECT 1 FROM posts WHERE id = ?3)) OR (?2 = 'pages' AND EXISTS (SELECT 1 FROM pages WHERE id = ?3)))${scope} ON CONFLICT DO NOTHING RETURNING content, version, updated_at`,
             [SqlValue::String(owner), SqlValue::String(kind), SqlValue::String(key), SqlValue::String(content), SqlValue::String(nextVersion)])
     } else {
         rows = await db.queryOrNull(database,
-            "UPDATE working_copies SET content = ?4, version = ?5, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?1 AND document_kind = ?2 AND document_key = ?3 AND version = ?6" + scope + " RETURNING content, version, updated_at",
+            `UPDATE working_copies SET content = ?4, version = ?5, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?1 AND document_kind = ?2 AND document_key = ?3 AND version = ?6${scope} RETURNING content, version, updated_at`,
             [SqlValue::String(owner), SqlValue::String(kind), SqlValue::String(key), SqlValue::String(content), SqlValue::String(nextVersion), SqlValue::String(input.version)])
     }
     if rows == null { return errorResponse(500, "internal_error", "The working copy could not be saved."); }

@@ -141,7 +141,7 @@ async func create(database: Database, config: LoginConfig, request: Request, kin
     if name == "" { return errorResponse(400, "validation_error", "Name is required."); }
     if slug == "" { slug = slugify(name); }
     let target = table(kind)
-    let existing = await db.queryOrNull(database, "SELECT 1 FROM " + target + " WHERE slug = ? LIMIT 1", [SqlValue::String(slug)]) ?? [[SqlValue::String(DATABASE_READ_FAILURE_MARKER)]]
+    let existing = await db.queryOrNull(database, `SELECT 1 FROM ${target} WHERE slug = ? LIMIT 1`, [SqlValue::String(slug)]) ?? [[SqlValue::String(DATABASE_READ_FAILURE_MARKER)]]
     if isDatabaseReadFailure(existing) { return errorResponse(500, "internal_error", "The taxonomy item could not be created."); }
     if existing.length > 0 {
         return errorResponse(409, "conflict", "Slug already in use.");
@@ -166,7 +166,7 @@ async func update(database: Database, config: LoginConfig, request: Request, par
     let id = positiveId(parameter(parameters, "id"))
     let target = table(kind)
     mut exists: [[SqlValue]] = []
-    if id > 0 { exists = await db.queryOrNull(database, "SELECT id FROM " + target + " WHERE id = ? LIMIT 1", [SqlValue::Integer(id)]) ?? [[SqlValue::String(DATABASE_READ_FAILURE_MARKER)]]; }
+    if id > 0 { exists = await db.queryOrNull(database, `SELECT id FROM ${target} WHERE id = ? LIMIT 1`, [SqlValue::Integer(id)]) ?? [[SqlValue::String(DATABASE_READ_FAILURE_MARKER)]]; }
     if isDatabaseReadFailure(exists) { return errorResponse(500, "internal_error", "The taxonomy item could not be updated."); }
     if exists.length == 0 { return errorResponse(404, "not_found", "Taxonomy not found."); }
     if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
@@ -212,7 +212,7 @@ async func remove(database: Database, config: LoginConfig, request: Request, par
     let id = positiveId(parameter(parameters, "id"))
     let target = table(kind)
     mut exists: [[SqlValue]] = []
-    if id > 0 { exists = await db.queryOrNull(database, "SELECT id FROM " + target + " WHERE id = ? LIMIT 1", [SqlValue::Integer(id)]) ?? [[SqlValue::String(DATABASE_READ_FAILURE_MARKER)]]; }
+    if id > 0 { exists = await db.queryOrNull(database, `SELECT id FROM ${target} WHERE id = ? LIMIT 1`, [SqlValue::Integer(id)]) ?? [[SqlValue::String(DATABASE_READ_FAILURE_MARKER)]]; }
     if isDatabaseReadFailure(exists) { return errorResponse(500, "internal_error", "The taxonomy item could not be deleted."); }
     if exists.length == 0 { return errorResponse(404, "not_found", "Taxonomy not found."); }
     let transaction: Transaction = await db.begin(database)

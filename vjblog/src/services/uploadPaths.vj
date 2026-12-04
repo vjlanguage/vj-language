@@ -41,11 +41,11 @@ func slugifyUploadName(value: string, fallback: string) -> string {
     while i < string.len(s) {
         let ch = string.substring(s, i, i + 1);
         if string.indexOf("abcdefghijklmnopqrstuvwxyz0123456789", ch) >= 0 {
-            out = string.concat(out, ch);
+            out = `${out}${ch}`;
         } else if ch == "." || ch == "-" || ch == "_" {
-            out = string.concat(out, ch);
+            out = `${out}${ch}`;
         } else if ch == " " {
-            out = string.concat(out, "-");
+            out = `${out}-`;
         }
         i = i + 1;
     }
@@ -86,8 +86,8 @@ export func uniqueUploadStoragePath(uploadsDir: string, originalName: string, fa
     let base = slugifyUploadName(splitBaseName(safeName), fallback);
     let ext = splitExtension(safeName);
     mut id = crypto.nanoid();
-    let fullName = string.concat(string.concat(base, "-"), string.concat(id, ext));
-    return string.concat(uploadsDir, string.concat("/", fullName));
+    let fullName = `${base}-${id}${ext}`;
+    return `${uploadsDir}/${fullName}`;
 }
 
 /// Fallback filename when the browser omits multipart filename but bytes are present.

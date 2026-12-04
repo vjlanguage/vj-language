@@ -29,10 +29,10 @@ export func normalizeParagraphLineBreaks(html: string) -> string {
     while i < htmlLength {
         let blockquote = markdownTagScanner.nextWrappedTagSlice(html, i, "blockquote");
         if !sliceSupport.sliceFound(blockquote) {
-            out = string.concat(out, normalizeParagraphLineBreaksInParagraphs(string.substring(html, i, htmlLength)));
+            out = `${out}${normalizeParagraphLineBreaksInParagraphs(string.substring(html, i, htmlLength))}`;
             break;
         }
-        out = string.concat(out, normalizeParagraphLineBreaksInParagraphs(string.substring(html, i, sliceSupport.sliceStart(blockquote))));
+        out = `${out}${normalizeParagraphLineBreaksInParagraphs(string.substring(html, i, sliceSupport.sliceStart(blockquote)))}`;
         out = sliceSupport.appendFullSlice(out, blockquote);
         i = sliceSupport.advancePastSlice(blockquote);
     }
@@ -78,7 +78,7 @@ export func normalizeNestedListSpacing(html: string) -> string {
                 continue;
             }
         }
-        out = string.concat(out, string.substring(html, i, i + 1));
+        out = `${out}${string.substring(html, i, i + 1)}`;
         i = i + 1;
     }
     return out;

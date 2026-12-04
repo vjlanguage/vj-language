@@ -1,0 +1,11 @@
+import strings from "std.string"
+
+// A schedule becomes visible at the first UTC second whose SQLite text is
+// at least its stored timestamp. For noncanonical text, find that second
+// using the same ordering as the visibility predicate.
+const SCHEDULED_BOUND_EPOCH_SQL: string =
+    "CASE WHEN stamp IS NULL THEN NULL WHEN datetime(unixepoch(stamp),'unixepoch')=stamp COLLATE BINARY THEN unixepoch(stamp) ELSE (WITH RECURSIVE search(lo,hi) AS (SELECT -62167219200,253402300799 WHERE datetime(253402300799,'unixepoch')>=stamp COLLATE BINARY UNION ALL SELECT CASE WHEN datetime(lo+(hi-lo)/2,'unixepoch')<stamp COLLATE BINARY THEN lo+(hi-lo)/2+1 ELSE lo END,CASE WHEN datetime(lo+(hi-lo)/2,'unixepoch')<stamp COLLATE BINARY THEN hi ELSE lo+(hi-lo)/2 END FROM search WHERE lo<hi) SELECT lo FROM search WHERE lo=hi) END"
+
+export func expandScheduledVisibilitySql(template: string) -> string {
+    return strings.replace(template, "@scheduledBoundEpoch@", SCHEDULED_BOUND_EPOCH_SQL);
+}

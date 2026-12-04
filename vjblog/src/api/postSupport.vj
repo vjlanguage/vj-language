@@ -51,7 +51,7 @@ func parseOptionalMediaId(value: string) -> int {
 func bodyMediaState(value: string) -> string {
     let trimmed = string.trim(value);
     if string.len(trimmed) == 0 { return ""; }
-    return string.concat("ids:", trimmed);
+    return `ids:${trimmed}`;
 }
 
 export func buildPostFormRecord(title: string, slugValue: string, excerpt: string, bodySource: string, statusValue: string, coverMediaId: string, seoTitle: string, seoDescription: string, publishedAt: string, _coverAlt: string, _bodyAlt: string, bodyMediaIds: string) -> object {

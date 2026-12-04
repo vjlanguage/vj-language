@@ -54,7 +54,7 @@ async func saveTemplate(database: Database, config: LoginConfig, request: Reques
         parameters.append(SqlValue::String(json.objectGetString(body, "expected_body_source")))
         parameters.append(SqlValue::String(name))
     }
-    let saved = await db.queryOrNull(database, statement + " RETURNING CAST(id AS TEXT)", parameters)
+    let saved = await db.queryOrNull(database, `${statement} RETURNING CAST(id AS TEXT)`, parameters)
     if saved == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"Template could not be saved.\"}"); }
     let rows = saved ?? []
     if rows.length == 0 && id != "" { return response(409, "{\"error\":\"template_conflict\",\"message\":\"The template changed or the name is already in use. Reload the template before saving.\"}"); }

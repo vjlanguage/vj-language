@@ -26,7 +26,7 @@ func searchPattern(searchQuery: string) -> string {
     if string.len(trimmed) == 0 {
         return "";
     }
-    return string.concat("%", string.concat(trimmed, "%"));
+    return `%${trimmed}%`;
 }
 
 export func createRow(dbUrl: string, name: string, email: string, subject: string, message: string) -> int {
@@ -105,18 +105,18 @@ export func countFiltered(dbUrl: string, statusFilter: string, searchQuery: stri
     if string.len(normalizedStatus) > 0 {
         if string.len(pattern) > 0 {
             rows = db.queryParams(conn,
-                baseCount + " WHERE status = ? AND (name LIKE ? OR email LIKE ? OR subject LIKE ? OR message LIKE ?)",
+                `${baseCount} WHERE status = ? AND (name LIKE ? OR email LIKE ? OR subject LIKE ? OR message LIKE ?)`,
                 [normalizedStatus, pattern, pattern, pattern, pattern]
             );
         } else {
             rows = db.queryParams(conn,
-                baseCount + " WHERE status = ?",
+                `${baseCount} WHERE status = ?`,
                 [normalizedStatus]
             );
         }
     } else if string.len(pattern) > 0 {
         rows = db.queryParams(conn,
-            baseCount + " WHERE name LIKE ? OR email LIKE ? OR subject LIKE ? OR message LIKE ?",
+            `${baseCount} WHERE name LIKE ? OR email LIKE ? OR subject LIKE ? OR message LIKE ?`,
             [pattern, pattern, pattern, pattern]
         );
     } else {
@@ -187,22 +187,22 @@ export func listFilteredPage(dbUrl: string, statusFilter: string, searchQuery: s
     if string.len(normalizedStatus) > 0 {
         if string.len(pattern) > 0 {
             rows = db.queryParams(conn,
-                baseSelect + " WHERE status = ? AND (name LIKE ? OR email LIKE ? OR subject LIKE ? OR message LIKE ?)" + orderBy,
+                `${baseSelect} WHERE status = ? AND (name LIKE ? OR email LIKE ? OR subject LIKE ? OR message LIKE ?)${orderBy}`,
                 [normalizedStatus, pattern, pattern, pattern, pattern, limit, offset]
             );
         } else {
             rows = db.queryParams(conn,
-                baseSelect + " WHERE status = ?" + orderBy,
+                `${baseSelect} WHERE status = ?${orderBy}`,
                 [normalizedStatus, limit, offset]
             );
         }
     } else if string.len(pattern) > 0 {
         rows = db.queryParams(conn,
-            baseSelect + " WHERE name LIKE ? OR email LIKE ? OR subject LIKE ? OR message LIKE ?" + orderBy,
+            `${baseSelect} WHERE name LIKE ? OR email LIKE ? OR subject LIKE ? OR message LIKE ?${orderBy}`,
             [pattern, pattern, pattern, pattern, limit, offset]
         );
     } else {
-        rows = db.queryParams(conn, baseSelect + orderBy, [limit, offset]);
+        rows = db.queryParams(conn, `${baseSelect}${orderBy}`, [limit, offset]);
     }
     if rows == -1 {
         db.close(conn);

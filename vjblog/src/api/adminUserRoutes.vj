@@ -63,10 +63,10 @@ async func users(database: Database, config: LoginConfig, request: Request) -> R
     if query.sort == "newest" { order = "created_at DESC, id DESC"; }
     if query.sort == "oldest" { order = "created_at ASC, id ASC"; }
     return await lists.adminListPage(database, query,
-        "SELECT id, username, display_name, role, is_active, created_at FROM users " +
-        "WHERE (? = '' OR (? = 'active' AND is_active = 1) OR (? = 'inactive' AND is_active = 0)) " +
-        "AND (? = '' OR instr(lower(username),lower(?)) > 0 OR instr(lower(display_name),lower(?)) > 0) " +
-        "AND (? = '' OR role = ?)",
+        `SELECT id, username, display_name, role, is_active, created_at FROM users \
+WHERE (? = '' OR (? = 'active' AND is_active = 1) OR (? = 'inactive' AND is_active = 0)) \
+AND (? = '' OR instr(lower(username),lower(?)) > 0 OR instr(lower(display_name),lower(?)) > 0) \
+AND (? = '' OR role = ?)`,
         order, [status, status, status, search, search, search, role, role],
         ["id", "username", "display_name", "role", "is_active", "created_at"])
 }
@@ -81,8 +81,8 @@ async func authors(database: Database, config: LoginConfig, request: Request) ->
     mut scope = "EXISTS (SELECT 1 FROM posts WHERE author_id = users.id)"
     if url.first(parameters, "assignable") == "1" { scope = "is_active = 1"; }
     return await lists.adminListPage(database, query,
-        "SELECT id, username, display_name FROM users WHERE " + scope + " " +
-        "AND (? = '' OR users.id = ?) AND (? = '' OR instr(lower(username),lower(?)) > 0 OR instr(lower(display_name),lower(?)) > 0)",
+        `SELECT id, username, display_name FROM users WHERE ${scope} \
+AND (? = '' OR users.id = ?) AND (? = '' OR instr(lower(username),lower(?)) > 0 OR instr(lower(display_name),lower(?)) > 0)`,
         "display_name COLLATE NOCASE ASC, username COLLATE NOCASE ASC, id ASC", [id, id, search, search, search],
         ["id", "username", "display_name"])
 }
@@ -130,8 +130,8 @@ async func setActive(database: Database, config: LoginConfig, request: Request, 
     let requested = SqlValue::String(active)
     let transaction: Transaction = await db.begin(database)
     let updated = await db.executeTransactionOrNull(transaction,
-        "UPDATE users SET is_active = ?, auth_version = auth_version + CASE WHEN is_active <> CAST(? AS INTEGER) THEN 1 ELSE 0 END " +
-        "WHERE id = ? AND EXISTS (SELECT 1 FROM users AS actor WHERE actor.id = ? AND actor.role = 'admin' AND actor.is_active = 1)",
+        `UPDATE users SET is_active = ?, auth_version = auth_version + CASE WHEN is_active <> CAST(? AS INTEGER) THEN 1 ELSE 0 END \
+WHERE id = ? AND EXISTS (SELECT 1 FROM users AS actor WHERE actor.id = ? AND actor.role = 'admin' AND actor.is_active = 1)`,
         [requested, requested, target, SqlValue::String(checked.body)])
     if (updated ?? 0) != 1 {
         await db.rollback(transaction)
@@ -166,8 +166,8 @@ async func setRole(database: Database, config: LoginConfig, request: Request, ra
     let target = SqlValue::Integer(id)
     let transaction = await db.begin(database)
     let changed = await db.executeTransactionOrNull(transaction,
-        "UPDATE users SET role = ?, auth_version = auth_version + CASE WHEN role != ? THEN 1 ELSE 0 END " +
-        "WHERE id = ? AND role = ? AND EXISTS (SELECT 1 FROM users AS actor WHERE actor.id = ? AND actor.role = 'admin' AND actor.is_active = 1)",
+        `UPDATE users SET role = ?, auth_version = auth_version + CASE WHEN role != ? THEN 1 ELSE 0 END \
+WHERE id = ? AND role = ? AND EXISTS (SELECT 1 FROM users AS actor WHERE actor.id = ? AND actor.role = 'admin' AND actor.is_active = 1)`,
         [SqlValue::String(role), SqlValue::String(role), target, SqlValue::String(expected), SqlValue::String(checked.body)])
     if (changed ?? 0) != 1 {
         await db.rollback(transaction)
@@ -197,8 +197,8 @@ async func resetPassword(database: Database, config: LoginConfig, request: Reque
     let target = SqlValue::Integer(id)
     let transaction: Transaction = await db.begin(database)
     let changed = await db.executeTransactionOrNull(transaction,
-        "UPDATE users SET password_hash = ?, auth_version = auth_version + 1 " +
-        "WHERE id = ? AND EXISTS (SELECT 1 FROM users AS actor WHERE actor.id = ? AND actor.role = 'admin' AND actor.is_active = 1)",
+        `UPDATE users SET password_hash = ?, auth_version = auth_version + 1 \
+WHERE id = ? AND EXISTS (SELECT 1 FROM users AS actor WHERE actor.id = ? AND actor.role = 'admin' AND actor.is_active = 1)`,
         [SqlValue::String(passwordHash), target, SqlValue::String(checked.body)])
     if (changed ?? 0) != 1 {
         await db.rollback(transaction)

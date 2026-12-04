@@ -6,7 +6,7 @@ export func openingTagHasAttribute(tagSlice: string, attribute: string) -> bool 
 }
 
 export func openingTagAttributeValue(tagSlice: string, attribute: string) -> string {
-    let marker = string.concat(attribute, "=\"");
+    let marker = `${attribute}="`;
     let start = string.indexOf(tagSlice, marker);
     if start < 0 {
         return "";

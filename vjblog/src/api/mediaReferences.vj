@@ -3,27 +3,27 @@ import discovery from "vjblog/src/api/publicDiscoveryRoutes"
 func mediaReferencePaths() -> string {
     let origin = discovery.publicOrigin("production")
     let relative = "(SELECT selected.storage_path AS media_path"
-    if origin == "" { return relative + ")"; }
-    return relative + " UNION ALL SELECT '" + origin + "' || selected.storage_path)"
+    if origin == "" { return `${relative})`; }
+    return `${relative} UNION ALL SELECT '${origin}' || selected.storage_path)`
 }
 
 export func mediaContentReference() -> string {
-    let rendered = "EXISTS (SELECT 1 FROM (SELECT ' src=' AS attr UNION ALL SELECT ' href=') CROSS JOIN " +
-        "(SELECT char(34) AS delimiter UNION ALL SELECT '?' UNION ALL SELECT '#') CROSS JOIN " + mediaReferencePaths() +
-        " WHERE instr(body_html, attr || char(34) || media_path || delimiter) > 0)"
-    return "(cover_media_id = selected.id OR " + rendered + " OR (body_html = '' AND " + mediaMarkdownReference("body_source") + "))"
+    let rendered = `EXISTS (SELECT 1 FROM (SELECT ' src=' AS attr UNION ALL SELECT ' href=') CROSS JOIN \
+(SELECT char(34) AS delimiter UNION ALL SELECT '?' UNION ALL SELECT '#') CROSS JOIN ${mediaReferencePaths()}\
+ WHERE instr(body_html, attr || char(34) || media_path || delimiter) > 0)`
+    return `(cover_media_id = selected.id OR ${rendered} OR (body_html = '' AND ${mediaMarkdownReference("body_source")}))`
 }
 
 export func mediaMarkdownReference(source: string) -> string {
-    return "EXISTS (SELECT 1 FROM " +
-        "(SELECT '](' AS opening UNION ALL SELECT '](<' UNION ALL SELECT ']: ' UNION ALL SELECT ']: <') CROSS JOIN " +
-        "(SELECT ')' AS ending UNION ALL SELECT '>' UNION ALL SELECT ' ' UNION ALL SELECT '?' UNION ALL SELECT '#' UNION ALL SELECT char(10)) CROSS JOIN " +
-        mediaReferencePaths() + " WHERE instr(" + source + " || char(10), opening || media_path || ending) > 0)"
+    return `EXISTS (SELECT 1 FROM \
+(SELECT '](' AS opening UNION ALL SELECT '](<' UNION ALL SELECT ']: ' UNION ALL SELECT ']: <') CROSS JOIN \
+(SELECT ')' AS ending UNION ALL SELECT '>' UNION ALL SELECT ' ' UNION ALL SELECT '?' UNION ALL SELECT '#' UNION ALL SELECT char(10)) CROSS JOIN \
+${mediaReferencePaths()} WHERE instr(${source} || char(10), opening || media_path || ending) > 0)`
 }
 
 export func mediaWorkingCopyReference() -> string {
-    return "(CAST(json_extract(content, '$.cover_media_id') AS TEXT) = CAST(selected.id AS TEXT) OR " +
-        mediaMarkdownReference("json_extract(content, '$.body_source')") + ")"
+    return `(CAST(json_extract(content, '$.cover_media_id') AS TEXT) = CAST(selected.id AS TEXT) OR \
+${mediaMarkdownReference("json_extract(content, '$.body_source')")})`
 }
 
 export func mediaSiteSettingReference() -> string {
@@ -32,16 +32,16 @@ export func mediaSiteSettingReference() -> string {
 
 export func currentMediaReferences() -> string {
     let content = mediaContentReference()
-    return "EXISTS (SELECT 1 FROM posts WHERE " + content +
-        ") OR EXISTS (SELECT 1 FROM pages WHERE " + content +
-        ") OR EXISTS (SELECT 1 FROM users WHERE avatar_media_id = selected.id)" +
-        " OR EXISTS (SELECT 1 FROM site_settings WHERE " + mediaSiteSettingReference() + ")" +
-        " OR EXISTS (SELECT 1 FROM working_copies WHERE " + mediaWorkingCopyReference() + ")" +
-        " OR EXISTS (SELECT 1 FROM markdown_templates WHERE " + mediaMarkdownReference("body_source") + ")"
+    return `EXISTS (SELECT 1 FROM posts WHERE ${content}\
+) OR EXISTS (SELECT 1 FROM pages WHERE ${content}\
+) OR EXISTS (SELECT 1 FROM users WHERE avatar_media_id = selected.id)\
+ OR EXISTS (SELECT 1 FROM site_settings WHERE ${mediaSiteSettingReference()})\
+ OR EXISTS (SELECT 1 FROM working_copies WHERE ${mediaWorkingCopyReference()})\
+ OR EXISTS (SELECT 1 FROM markdown_templates WHERE ${mediaMarkdownReference("body_source")})`
 }
 
 export func revisionMediaReferences() -> string {
     let content = mediaContentReference()
-    return "EXISTS (SELECT 1 FROM post_revisions WHERE EXISTS (SELECT 1 FROM posts WHERE posts.id = post_revisions.post_id) AND " + content +
-        ") OR EXISTS (SELECT 1 FROM page_revisions WHERE EXISTS (SELECT 1 FROM pages WHERE pages.id = page_revisions.page_id) AND " + content + ")"
+    return `EXISTS (SELECT 1 FROM post_revisions WHERE EXISTS (SELECT 1 FROM posts WHERE posts.id = post_revisions.post_id) AND ${content}\
+) OR EXISTS (SELECT 1 FROM page_revisions WHERE EXISTS (SELECT 1 FROM pages WHERE pages.id = page_revisions.page_id) AND ${content})`
 }

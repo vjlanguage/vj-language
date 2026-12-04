@@ -51,10 +51,10 @@ func recordField(record: JsonValue, key: string) -> string {
 
 export func imageStylesPath(root: string) -> string {
     mut path = strings.trim(env.get("VJBLOG_OSS_IMAGE_STYLES_FILE"))
-    if path == "" { path = root + "/config/oss-image-styles.json"; }
+    if path == "" { path = `${root}/config/oss-image-styles.json`; }
     let resources = strings.trim(env.get("VJ_BUNDLE_RESOURCES"))
     if resources != "" && !fs.isFile(path) {
-        return resources + "/config/oss-image-styles.json"
+        return `${resources}/config/oss-image-styles.json`
     }
     return path
 }
@@ -112,8 +112,8 @@ func fileResponse(reply: ObjectResponse, fallbackMime: string, privateMedia: boo
 
 async func publicMedia(database: Database, root: string, request: Request, key: string, head: bool, styles: [string]) -> Response {
     let rows = await db.queryOrNull(database,
-        "SELECT media.mime_type FROM media_storage JOIN media ON media.id = media_storage.media_id " +
-        "WHERE provider = 'oss' AND object_key = ? LIMIT 1", [SqlValue::String(key)])
+        `SELECT media.mime_type FROM media_storage JOIN media ON media.id = media_storage.media_id \
+WHERE provider = 'oss' AND object_key = ? LIMIT 1`, [SqlValue::String(key)])
     if rows == null { return terminal(503); }
     let found = rows ?? []
     if found.length != 1 { return terminal(404); }
@@ -140,7 +140,7 @@ async func privateMedia(database: Database, root: string, config: LoginConfig, r
 }
 
 func mediaKey(parameters: [PathParameter]) -> string {
-    return parameter(parameters, "folder") + "/" + parameter(parameters, "key")
+    return `${parameter(parameters, "folder")}/${parameter(parameters, "key")}`
 }
 
 export func ossMediaRoutes(database: Database, root: string, config: LoginConfig) -> [Route] {

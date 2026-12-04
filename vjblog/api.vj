@@ -60,7 +60,7 @@ func runtimeConfig() -> RuntimeConfig {
         environment: environment,
         host: configuredValue("VJBLOG_HOST", "0.0.0.0"),
         port: port,
-        databaseUrl: "sqlite:" + root + "/data/vjblog.db",
+        databaseUrl: `sqlite:${root}/data/vjblog.db`,
     }
 }
 
@@ -84,10 +84,10 @@ func ensureDirectory(path: string) -> bool {
 }
 
 func ensureApplicationDirectories(root: string) -> bool {
-    let dataReady = ensureDirectory(root + "/data")
-    let contentReady = ensureDirectory(root + "/content")
-    let uploadsReady = ensureDirectory(root + "/media/uploads")
-    let derivedReady = ensureDirectory(root + "/media/derived")
+    let dataReady = ensureDirectory(`${root}/data`)
+    let contentReady = ensureDirectory(`${root}/content`)
+    let uploadsReady = ensureDirectory(`${root}/media/uploads`)
+    let derivedReady = ensureDirectory(`${root}/media/derived`)
     return dataReady && contentReady && uploadsReady && derivedReady
 }
 
@@ -159,7 +159,7 @@ func shouldListen(environment: string) -> bool {
 func startupMark(enabled: bool, phase: string, startedAtMs: int) -> void {
     if enabled {
         let elapsedMs = clock.monotonicTimeMilliseconds() - startedAtMs
-        io.print("[VJ_API_STARTUP] phase=" + phase + " elapsed_ms=" + strings.fromInt(elapsedMs))
+        io.print(`[VJ_API_STARTUP] phase=${phase} elapsed_ms=${strings.fromInt(elapsedMs)}`)
     }
 }
 
@@ -209,9 +209,9 @@ async func main() -> int {
         )
         let bundleResources = strings.trim(env.get("VJ_BUNDLE_RESOURCES"))
         let configuredDist = strings.trim(env.get("VJBLOG_CLIENT_DIST"))
-        mut clientDist = fs.absolutePath(configuredValue("VJBLOG_CLIENT_DIST", config.rootDir + "/client/dist"))
-        if bundleResources != "" { clientDist = bundleResources + "/client"; }
-        let indexPath = clientDist + "/index.html"
+        mut clientDist = fs.absolutePath(configuredValue("VJBLOG_CLIENT_DIST", `${config.rootDir}/client/dist`))
+        if bundleResources != "" { clientDist = `${bundleResources}/client`; }
+        let indexPath = `${clientDist}/index.html`
         let clientReady = fs.isFile(indexPath)
         if (configuredDist != "" || bundleResources != "") && !clientReady {
             await db.close(database)

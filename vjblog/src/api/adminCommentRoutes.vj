@@ -26,12 +26,12 @@ async func queue(database: Database, config: LoginConfig, request: Request) -> R
     let status = SqlValue::String(query.status)
     let search = SqlValue::String(query.search)
     let post = SqlValue::String(url.first(parameters, "post_id"))
-    let selection = "SELECT comments.id, posts.id AS post_id, posts.title AS post_title, posts.slug AS post_slug, comments.parent_comment_id, comments.author_name, comments.body, " +
-        "COALESCE(comment_moderation.status, comments.status) AS status, comments.created_at, CASE WHEN " + feed.publicFeedPostCondition() +
-        " AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) THEN '1' ELSE '0' END AS post_is_public, " + COMMENT_VERSION + " AS version FROM comments JOIN posts ON posts.id = comments.post_id " +
-        "LEFT JOIN comment_moderation ON comment_moderation.comment_id = comments.id " +
-        "WHERE (? = '' OR posts.id = ?) AND (? = '' OR COALESCE(comment_moderation.status, comments.status) = ?) " +
-        "AND (? = '' OR instr(lower(comments.body), lower(?)) > 0 OR instr(lower(comments.author_name), lower(?)) > 0 OR instr(lower(posts.title), lower(?)) > 0)"
+    let selection = `SELECT comments.id, posts.id AS post_id, posts.title AS post_title, posts.slug AS post_slug, comments.parent_comment_id, comments.author_name, comments.body, \
+COALESCE(comment_moderation.status, comments.status) AS status, comments.created_at, CASE WHEN ${feed.publicFeedPostCondition()}\
+ AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) THEN '1' ELSE '0' END AS post_is_public, ${COMMENT_VERSION} AS version FROM comments JOIN posts ON posts.id = comments.post_id \
+LEFT JOIN comment_moderation ON comment_moderation.comment_id = comments.id \
+WHERE (? = '' OR posts.id = ?) AND (? = '' OR COALESCE(comment_moderation.status, comments.status) = ?) \
+AND (? = '' OR instr(lower(comments.body), lower(?)) > 0 OR instr(lower(comments.author_name), lower(?)) > 0 OR instr(lower(posts.title), lower(?)) > 0)`
     return await lists.adminListPage(database, query, selection, "id DESC", [post, post, status, status, search, search, search, search],
         ["id", "post_id", "post_title", "post_slug", "parent_comment_id", "author_name", "body", "status", "created_at", "post_is_public", "version"])
 }
@@ -64,8 +64,7 @@ async func change(database: Database, id: int, expected: string, status: string)
         arguments = [key, current]
     }
     let updated = await db.executeTransactionOrNull(transaction,
-        "UPDATE comments SET " + assignments +
-        " WHERE id = ? AND (SELECT " + COMMENT_VERSION + " FROM posts LEFT JOIN comment_moderation ON comment_moderation.comment_id = comments.id WHERE posts.id = comments.post_id) = ?",
+        `UPDATE comments SET ${assignments} WHERE id = ? AND (SELECT ${COMMENT_VERSION} FROM posts LEFT JOIN comment_moderation ON comment_moderation.comment_id = comments.id WHERE posts.id = comments.post_id) = ?`,
         arguments)
     if (updated ?? 0) != 1 {
         await db.rollback(transaction)
@@ -125,12 +124,12 @@ async func reply(database: Database, config: LoginConfig, request: Request, rawI
         return failure(400, "{\"error\":\"validation_error\",\"message\":\"Provide a reply of up to 4000 characters.\"}")
     }
     let inserted = await db.executeOrNull(database,
-        "INSERT INTO comments(post_id, parent_comment_id, author_name, author_email, body, status) " +
-        "SELECT posts.id, comments.id, COALESCE(NULLIF(users.display_name, ''), users.username), '', ?, 'approved' " +
-        "FROM comments JOIN posts ON posts.id = comments.post_id JOIN users ON users.id = ? " +
-        "LEFT JOIN comment_moderation ON comment_moderation.comment_id = comments.id " +
-        "WHERE comments.id = ? AND comments.parent_comment_id = 0 AND comments.status = 'approved' AND " + feed.publicFeedPostCondition() +
-        " AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) AND " + COMMENT_VERSION + " = ?",
+        `INSERT INTO comments(post_id, parent_comment_id, author_name, author_email, body, status) \
+SELECT posts.id, comments.id, COALESCE(NULLIF(users.display_name, ''), users.username), '', ?, 'approved' \
+FROM comments JOIN posts ON posts.id = comments.post_id JOIN users ON users.id = ? \
+LEFT JOIN comment_moderation ON comment_moderation.comment_id = comments.id \
+WHERE comments.id = ? AND comments.parent_comment_id = 0 AND comments.status = 'approved' AND ${feed.publicFeedPostCondition()}\
+ AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) AND ${COMMENT_VERSION} = ?`,
         [SqlValue::String(body), SqlValue::String(checked.body), SqlValue::Integer(id), SqlValue::String(version)])
     if inserted == null { return failure(500, "{\"error\":\"internal_error\",\"message\":\"Reply could not be published.\"}"); }
     if (inserted ?? 0) != 1 {
@@ -179,12 +178,12 @@ async func exportComments(database: Database, config: LoginConfig, request: Requ
         return failure(400, "{\"error\":\"validation_error\",\"message\":\"Provide a positive post ID.\"}")
     }
     let rows = await db.queryOrNull(database,
-        "SELECT json_object('post_id', CAST(posts.id AS TEXT), 'post_title', posts.title, 'post_slug', posts.slug, " +
-        "'items', json((SELECT json_group_array(json_object('id', CAST(comments.id AS TEXT), 'parent_id', CAST(comments.parent_comment_id AS TEXT), " +
-        "'author_name', comments.author_name, 'author_email', comments.author_email, 'author_url', comments.author_url, 'author_ip', comments.author_ip, " +
-        "'body', comments.body, 'status', COALESCE(comment_moderation.status, comments.status), 'created_at', comments.created_at) ORDER BY comments.id) " +
-        "FROM comments LEFT JOIN comment_moderation ON comment_moderation.comment_id = comments.id WHERE comments.post_id = posts.id))) " +
-        "FROM posts WHERE posts.id = ?", [SqlValue::Integer(postId)])
+        `SELECT json_object('post_id', CAST(posts.id AS TEXT), 'post_title', posts.title, 'post_slug', posts.slug, \
+'items', json((SELECT json_group_array(json_object('id', CAST(comments.id AS TEXT), 'parent_id', CAST(comments.parent_comment_id AS TEXT), \
+'author_name', comments.author_name, 'author_email', comments.author_email, 'author_url', comments.author_url, 'author_ip', comments.author_ip, \
+'body', comments.body, 'status', COALESCE(comment_moderation.status, comments.status), 'created_at', comments.created_at) ORDER BY comments.id) \
+FROM comments LEFT JOIN comment_moderation ON comment_moderation.comment_id = comments.id WHERE comments.post_id = posts.id))) \
+FROM posts WHERE posts.id = ?`, [SqlValue::Integer(postId)])
     if rows == null { return failure(500, "{\"error\":\"internal_error\",\"message\":\"Comments could not be exported.\"}"); }
     let result = rows ?? []
     if result.length == 0 { return failure(404, "{\"error\":\"not_found\",\"message\":\"Post not found.\"}"); }

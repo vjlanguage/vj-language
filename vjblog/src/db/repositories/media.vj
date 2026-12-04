@@ -34,7 +34,7 @@ func mediaSearchPattern(searchQuery: string) -> string {
     if string.len(term) == 0 {
         return "";
     }
-    return string.concat("%", string.concat(term, "%"));
+    return `%${term}%`;
 }
 
 func mediaKindFilter(kindFilter: string) -> string {
@@ -75,11 +75,11 @@ func buildFilterWhere(searchQuery: string, kindFilter: string, altFilter: string
             clause = "mime_type LIKE 'image/%'";
         }
         if string.len(whereSql) > 0 {
-            whereSql = string.concat(whereSql, " AND ");
+            whereSql = `${whereSql} AND `;
         } else {
             whereSql = " WHERE ";
         }
-        whereSql = string.concat(whereSql, clause);
+        whereSql = `${whereSql}${clause}`;
     }
     if string.len(alt) > 0 {
         mut clause = "TRIM(COALESCE(alt_text, '')) != ''";
@@ -87,11 +87,11 @@ func buildFilterWhere(searchQuery: string, kindFilter: string, altFilter: string
             clause = "TRIM(COALESCE(alt_text, '')) = ''";
         }
         if string.len(whereSql) > 0 {
-            whereSql = string.concat(whereSql, " AND ");
+            whereSql = `${whereSql} AND `;
         } else {
             whereSql = " WHERE ";
         }
-        whereSql = string.concat(whereSql, clause);
+        whereSql = `${whereSql}${clause}`;
     }
     return whereSql;
 }
@@ -145,8 +145,8 @@ export func listFilteredPage(dbUrl: string, searchQuery: string, kindFilter: str
     }
 
     let sql = "SELECT id, storage_path, original_name, mime_type, size_bytes, alt_text, created_at FROM media";
-    let filteredSql = string.concat(sql, buildFilterWhere(searchQuery, kindFilter, altFilter));
-    let finalSql = string.concat(string.concat(filteredSql, buildSortClause(sortOrder)), " LIMIT ? OFFSET ?");
+    let filteredSql = `${sql}${buildFilterWhere(searchQuery, kindFilter, altFilter)}`;
+    let finalSql = `${filteredSql}${buildSortClause(sortOrder)} LIMIT ? OFFSET ?`;
     mut params = buildFilterParams(searchQuery, kindFilter, altFilter);
     params.append(limit);
     params.append(offset);
@@ -173,7 +173,7 @@ export func countFiltered(dbUrl: string, searchQuery: string, kindFilter: string
     }
 
     let sql = "SELECT COUNT(*) FROM media";
-    let finalSql = string.concat(sql, buildFilterWhere(searchQuery, kindFilter, altFilter));
+    let finalSql = `${sql}${buildFilterWhere(searchQuery, kindFilter, altFilter)}`;
     let rows = db.queryParams(conn, finalSql, buildFilterParams(searchQuery, kindFilter, altFilter));
     if rows == -1 {
         db.close(conn);
@@ -197,8 +197,8 @@ export func findById(dbUrl: string, mediaId: int) -> object? {
     }
 
     let rows = db.queryParams(conn,
-        "SELECT id, storage_path, original_name, mime_type, size_bytes, alt_text, created_at " +
-        "FROM media WHERE id = ? LIMIT 1",
+        `SELECT id, storage_path, original_name, mime_type, size_bytes, alt_text, created_at \
+FROM media WHERE id = ? LIMIT 1`,
         [mediaId]
     );
     if rows == -1 {
@@ -241,8 +241,8 @@ export func listUsageReferences(dbUrl: string, mediaId: int) -> [object] {
                 "post_cover",
                 "Post cover",
                 title,
-                string.concat("/admin/posts/", postId),
-                string.concat("/post/", slug)
+                `/admin/posts/${postId}`,
+                `/post/${slug}`
             );
         }
         db.resultFree(postRows);
@@ -263,8 +263,8 @@ export func listUsageReferences(dbUrl: string, mediaId: int) -> [object] {
                 "page_cover",
                 "Static page cover",
                 title,
-                string.concat("/admin/pages/", pageId),
-                string.concat("/page/", slug)
+                `/admin/pages/${pageId}`,
+                `/page/${slug}`
             );
         }
         db.resultFree(pageRows);
@@ -341,13 +341,13 @@ export func deleteById(dbUrl: string, mediaId: int) -> bool {
         mediaIdParam
     );
     let clearLogo = db.execParams(conn,
-        "UPDATE site_settings SET value = '0', updated_at = CURRENT_TIMESTAMP " +
-        "WHERE key = 'site_logo_media_id' AND value = ?",
+        `UPDATE site_settings SET value = '0', updated_at = CURRENT_TIMESTAMP \
+WHERE key = 'site_logo_media_id' AND value = ?`,
         mediaIdTextParam
     );
     let clearFavicon = db.execParams(conn,
-        "UPDATE site_settings SET value = '0', updated_at = CURRENT_TIMESTAMP " +
-        "WHERE key = 'site_favicon_media_id' AND value = ?",
+        `UPDATE site_settings SET value = '0', updated_at = CURRENT_TIMESTAMP \
+WHERE key = 'site_favicon_media_id' AND value = ?`,
         mediaIdTextParam
     );
     let rc = db.execParams(conn, "DELETE FROM media WHERE id = ?", mediaIdParam);

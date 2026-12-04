@@ -60,16 +60,16 @@ async func revisions(database: Database, config: LoginConfig, request: Request, 
     mut source = revisionSource(kind)
     if access.body != "" {
         if kind != "posts" { return response(403, [field("error", "forbidden")]); }
-        source = source + " AND posts.author_id = ? AND posts.status = 'draft'"
+        source = `${source} AND posts.author_id = ? AND posts.status = 'draft'`
         parameters.append(SqlValue::String(access.body))
     }
-    let parent = await db.queryOrNull(database, "SELECT 1" + source + " LIMIT 1", parameters)
+    let parent = await db.queryOrNull(database, `SELECT 1${source} LIMIT 1`, parameters)
     if parent == null { return readFailed(); }
     if (parent ?? []).length == 0 {
         return response(404, [field("error", "not_found"), field("message", "Content not found.")])
     }
     return await admin.adminListPage(database, admin.adminListQuery(request.query),
-        REVISION_COLUMNS + source + " AND r.id IS NOT NULL", "id DESC", parameters,
+        `${REVISION_COLUMNS}${source} AND r.id IS NOT NULL`, "id DESC", parameters,
         ["id", "title", "slug", "status", "created_at", "editor_display_name", "editor_username", "excerpt"])
 }
 
@@ -80,12 +80,12 @@ async func revision(database: Database, config: LoginConfig, request: Request, i
     mut parameters = [SqlValue::String(id)]
     if access.body != "" {
         if kind != "posts" { return response(403, [field("error", "forbidden")]); }
-        source = source + " AND posts.author_id = ? AND posts.status = 'draft'"
+        source = `${source} AND posts.author_id = ? AND posts.status = 'draft'`
         parameters.append(SqlValue::String(access.body))
     }
     parameters.append(SqlValue::String(revisionId))
     let queried = await db.queryOrNull(database,
-        REVISION_COLUMNS + ", r.body_source" + source + " AND r.id = ? LIMIT 1", parameters)
+        `${REVISION_COLUMNS}, r.body_source${source} AND r.id = ? LIMIT 1`, parameters)
     if queried == null { return readFailed(); }
     let rows = queried ?? []
     if rows.length == 0 {
@@ -109,16 +109,16 @@ async func publicationActivity(database: Database, config: LoginConfig, request:
     let state = SqlValue::String(query.status)
     let search = SqlValue::String(query.search)
     return await admin.adminListPage(database, query,
-        "SELECT kind, revision_id, content_id, title, status, previous_status, actor, created_at FROM (" +
-        "SELECT 'post' AS kind, id AS revision_id, post_id AS content_id, title, status, " +
-        "CASE WHEN editor_user_id = 0 AND editor_display_name = 'Scheduled publisher' THEN editor_display_name ELSE editor_username END AS actor, created_at, " +
-        "CASE WHEN editor_user_id = 0 AND editor_display_name = 'Scheduled publisher' THEN 'scheduled' ELSE previous_status END AS previous_status FROM post_revisions " +
-        "UNION ALL SELECT 'page', id, page_id, title, status, editor_username, created_at, " +
-        "previous_status FROM page_revisions" +
-        ") WHERE status != previous_status AND (previous_status != '' OR status != 'draft') AND actor != '' " +
-        "AND (? = '' OR kind = ?) AND (? = '' OR status = ?) " +
-        "AND (? = '' OR instr(lower(title), lower(?)) > 0 OR instr(lower(actor), lower(?)) > 0) " +
-        "AND (? = '' OR date(created_at) >= ?) AND (? = '' OR date(created_at) <= ?)",
+        `SELECT kind, revision_id, content_id, title, status, previous_status, actor, created_at FROM (\
+SELECT 'post' AS kind, id AS revision_id, post_id AS content_id, title, status, \
+CASE WHEN editor_user_id = 0 AND editor_display_name = 'Scheduled publisher' THEN editor_display_name ELSE editor_username END AS actor, created_at, \
+CASE WHEN editor_user_id = 0 AND editor_display_name = 'Scheduled publisher' THEN 'scheduled' ELSE previous_status END AS previous_status FROM post_revisions \
+UNION ALL SELECT 'page', id, page_id, title, status, editor_username, created_at, \
+previous_status FROM page_revisions\
+) WHERE status != previous_status AND (previous_status != '' OR status != 'draft') AND actor != '' \
+AND (? = '' OR kind = ?) AND (? = '' OR status = ?) \
+AND (? = '' OR instr(lower(title), lower(?)) > 0 OR instr(lower(actor), lower(?)) > 0) \
+AND (? = '' OR date(created_at) >= ?) AND (? = '' OR date(created_at) <= ?)`,
         "created_at DESC, kind ASC, revision_id DESC", [kind, kind, state, state, search, search, search,
             lowerBound, lowerBound, upperBound, upperBound],
         ["kind", "revision_id", "content_id", "title", "status", "previous_status", "actor", "created_at"])

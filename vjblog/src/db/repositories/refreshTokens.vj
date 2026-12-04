@@ -52,9 +52,9 @@ export func lookupActive(dbUrl: string, token: string) -> object? {
         return null;
     }
     let rows = db.queryParams(conn,
-        "SELECT id, family_id, user_id FROM refresh_tokens " +
-        "WHERE token_hash = ? AND used_at = '' AND revoked_at = '' " +
-        "AND expires_at > CURRENT_TIMESTAMP LIMIT 1",
+        `SELECT id, family_id, user_id FROM refresh_tokens \
+WHERE token_hash = ? AND used_at = '' AND revoked_at = '' \
+AND expires_at > CURRENT_TIMESTAMP LIMIT 1`,
         [hash]);
     if rows == -1 {
         db.close(conn);
@@ -80,9 +80,9 @@ export async func lookupActiveAsync(dbUrl: string, token: string) -> any {
     if string.len(hash) == 0 { return null; }
     let queryTask: any = db.queryUrlParamsAsync(
         dbUrl,
-        "SELECT id, family_id, user_id FROM refresh_tokens " +
-        "WHERE token_hash = ? AND used_at = '' AND revoked_at = '' " +
-        "AND expires_at > CURRENT_TIMESTAMP LIMIT 1",
+        `SELECT id, family_id, user_id FROM refresh_tokens \
+WHERE token_hash = ? AND used_at = '' AND revoked_at = '' \
+AND expires_at > CURRENT_TIMESTAMP LIMIT 1`,
         [hash]);
     let rowsValue: any = await queryTask;
     let rows = rowsValue as int;
@@ -114,9 +114,9 @@ export func rotate(dbUrl: string, presentedToken: string, replacementToken: stri
     }
 
     let rows = db.queryParams(conn,
-        "SELECT id, family_id, user_id FROM refresh_tokens " +
-        "WHERE token_hash = ? AND used_at = '' AND revoked_at = '' " +
-        "AND expires_at > CURRENT_TIMESTAMP LIMIT 1",
+        `SELECT id, family_id, user_id FROM refresh_tokens \
+WHERE token_hash = ? AND used_at = '' AND revoked_at = '' \
+AND expires_at > CURRENT_TIMESTAMP LIMIT 1`,
         [presentedHash]);
     if rows == -1 {
         let _ = db.rollback(conn);

@@ -100,12 +100,11 @@ async func preference(database: Database, config: LoginConfig, request: Request,
         mut fields = "user_id, collection, page_size"
         mut placeholders = "?, ?, ?"
         if option != "page_size" {
-            fields = fields + ", " + option
+            fields = `${fields}, ${option}`
             placeholders = "?, ?, 20, ?"
         }
         let saved = await db.executeOrNull(database,
-            "INSERT INTO admin_list_preferences (" + fields + ") VALUES (" + placeholders +
-            ") ON CONFLICT (user_id, collection) DO UPDATE SET " + option + " = excluded." + option,
+            `INSERT INTO admin_list_preferences (${fields}) VALUES (${placeholders}) ON CONFLICT (user_id, collection) DO UPDATE SET ${option} = excluded.${option}`,
             [owner, screen, SqlValue::String(value)])
         if saved == null {
             return response(500, [field("error", "internal_error"), field("message", "List preferences could not be saved.")])
@@ -114,7 +113,7 @@ async func preference(database: Database, config: LoginConfig, request: Request,
     }
 
     let queried = await db.queryOrNull(database,
-        "SELECT CAST(" + option + " AS TEXT) FROM admin_list_preferences WHERE user_id = ? AND collection = ?",
+        `SELECT CAST(${option} AS TEXT) FROM admin_list_preferences WHERE user_id = ? AND collection = ?`,
         [owner, screen])
     if queried == null {
         return response(500, [field("error", "internal_error"), field("message", "List preferences could not be loaded.")])

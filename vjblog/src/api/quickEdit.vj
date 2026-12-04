@@ -55,9 +55,9 @@ export async func save(database: Database, id: int, editor: string, edit: QuickE
     mut importKind = "'page'"
     if isPost { importKind = "'post'"; }
     let inspected = await db.queryTransactionOrNull(transaction,
-        "SELECT updated_at = ?, status, " + trash + ", EXISTS (SELECT 1 FROM " + table + " AS other WHERE other.slug = ? AND other.id != " + table + ".id), " +
-        "(length(trim(body_source)) > 0 AND length(trim(body_html)) = 0 AND EXISTS (SELECT 1 FROM wxr_imports WHERE kind = " + importKind + " AND content_id = " + table + ".id)), " +
-        "(is_private = 0 AND (instr(body_html, 'src=\"/media/private/') > 0 OR instr(body_html, 'href=\"/media/private/') > 0)) FROM " + table + " WHERE id = ?",
+        `SELECT updated_at = ?, status, ${trash}, EXISTS (SELECT 1 FROM ${table} AS other WHERE other.slug = ? AND other.id != ${table}.id), \
+(length(trim(body_source)) > 0 AND length(trim(body_html)) = 0 AND EXISTS (SELECT 1 FROM wxr_imports WHERE kind = ${importKind} AND content_id = ${table}.id)), \
+(is_private = 0 AND (instr(body_html, 'src="/media/private/') > 0 OR instr(body_html, 'href="/media/private/') > 0)) FROM ${table} WHERE id = ?`,
         [SqlValue::String(edit.version), SqlValue::String(edit.slug), idValue])
     if inspected == null {
         await db.rollback(transaction)
@@ -75,8 +75,8 @@ export async func save(database: Database, id: int, editor: string, edit: QuickE
     }
     if edit.requiresApproval {
         let approval = await db.queryTransactionOrNull(transaction,
-            "SELECT 1 FROM post_reviews JOIN posts ON posts.id = post_reviews.post_id " +
-            "WHERE posts.id = ? AND posts.status = 'draft' AND post_reviews.state = 'approved' AND post_reviews.post_version = posts.updated_at",
+            `SELECT 1 FROM post_reviews JOIN posts ON posts.id = post_reviews.post_id \
+WHERE posts.id = ? AND posts.status = 'draft' AND post_reviews.state = 'approved' AND post_reviews.post_version = posts.updated_at`,
             [idValue])
         if approval == null {
             await db.rollback(transaction)
@@ -107,7 +107,7 @@ export async func save(database: Database, id: int, editor: string, edit: QuickE
     mut assignments = "status = ?"
     mut parameters: [SqlValue] = []
     if !edit.statusOnly {
-        assignments = "title = ?, slug = ?, " + assignments
+        assignments = `title = ?, slug = ?, ${assignments}`
         parameters.append(SqlValue::String(edit.title))
         parameters.append(SqlValue::String(edit.slug))
     }
@@ -118,9 +118,8 @@ export async func save(database: Database, id: int, editor: string, edit: QuickE
     }
     parameters.append(idValue)
     parameters.append(SqlValue::String(edit.version))
-    let updated = await db.executeTransactionOrNull(transaction, "UPDATE " + table +
-        " SET " + assignments + publication +
-        ", updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id = ? AND updated_at = ?", parameters)
+    let updated = await db.executeTransactionOrNull(transaction, `UPDATE ${table} SET ${assignments}${publication}\
+, updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id = ? AND updated_at = ?`, parameters)
     if (updated ?? 0) != 1 {
         await db.rollback(transaction)
         if updated == null { return failure(500, "internal_error", "Content could not be updated."); }
@@ -133,8 +132,8 @@ export async func save(database: Database, id: int, editor: string, edit: QuickE
     }
     if edit.requiresApproval {
         let recorded = await db.executeTransactionOrNull(transaction,
-            "INSERT INTO post_review_history(post_id,post_version,state,actor,changed_at,return_note) " +
-            "SELECT ?,?,'published',username,CURRENT_TIMESTAMP,'' FROM users WHERE id = ?",
+            `INSERT INTO post_review_history(post_id,post_version,state,actor,changed_at,return_note) \
+SELECT ?,?,'published',username,CURRENT_TIMESTAMP,'' FROM users WHERE id = ?`,
             [idValue, SqlValue::String(edit.version), SqlValue::String(editor)])
         if (recorded ?? 0) != 1 {
             await db.rollback(transaction)

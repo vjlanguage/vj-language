@@ -80,11 +80,11 @@ func taxonomyResponse(status: int, fields: [JsonField]) -> Response {
 
 async func handleTaxonomy(database: Database, kind: TaxonomyKind, request: Request) -> Response {
     let query = taxonomyQuery(kind)
-    let source = query.joins + " WHERE " + feed.publicFeedPostCondition()
+    let source = `${query.joins} WHERE ${feed.publicFeedPostCondition()}`
     let options = paging.directoryPaging(request)
-    let countRows = await db.query(database, "SELECT COUNT(DISTINCT " + query.slug + ")" + source, [])
+    let countRows = await db.query(database, `SELECT COUNT(DISTINCT ${query.slug})${source}`, [])
     let total = paging.countValue(countRows)
-    let listSql = "SELECT " + query.fields + ", COUNT(DISTINCT posts.id)" + source + query.group + query.order + " LIMIT ? OFFSET ?"
+    let listSql = `SELECT ${query.fields}, COUNT(DISTINCT posts.id)${source}${query.group}${query.order} LIMIT ? OFFSET ?`
     let rows = await db.query(database, listSql, paging.directoryParameters(options, total))
     mut items: [JsonValue] = []
     for row in rows { items.append(taxonomyItem(row)); }
@@ -96,9 +96,9 @@ async func handleTaxonomy(database: Database, kind: TaxonomyKind, request: Reque
 async func handleTerm(database: Database, kind: TaxonomyKind, request: Request, parameters: [PathParameter]) -> Response {
     let query = taxonomyQuery(kind)
     let slug = httpRouter.parameter(parameters, "slug")
-    let eligibility = " WHERE " + feed.publicFeedPostCondition() + " AND " + query.slug + " = ?"
+    let eligibility = ` WHERE ${feed.publicFeedPostCondition()} AND ${query.slug} = ?`
     let termRows = await db.query(database,
-        "SELECT " + query.fields + ", COUNT(DISTINCT posts.id)" + query.joins + eligibility + query.group,
+        `SELECT ${query.fields}, COUNT(DISTINCT posts.id)${query.joins}${eligibility}${query.group}`,
         [SqlValue::String(slug)])
     if termRows.length == 0 {
         return taxonomyResponse(404, [
@@ -112,10 +112,10 @@ async func handleTerm(database: Database, kind: TaxonomyKind, request: Request, 
     mut listParameters: [SqlValue] = [SqlValue::String(slug)]
     for parameter in paging.directoryParameters(options, total) { listParameters.append(parameter); }
     let postRows = await db.query(database,
-        "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), " +
-        "COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), '')" +
-        query.joins + " LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id" + eligibility +
-        " ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ? OFFSET ?",
+        `SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), \
+COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), '')\
+${query.joins} LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id${eligibility}\
+ ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ? OFFSET ?`,
         listParameters)
     mut items: [JsonValue] = []
     for row in postRows { items.append(archive.archivePost(row)); }

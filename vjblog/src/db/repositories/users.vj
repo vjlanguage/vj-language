@@ -71,8 +71,8 @@ export func findByUsername(dbUrl: string, username: string) -> object? {
     }
 
     let rows = db.queryParams(conn,
-        "SELECT users.id, users.username, users.password_hash, users.role, COALESCE(users.display_name, ''), COALESCE(users.bio, ''), COALESCE(users.website_url, ''), COALESCE(users.github_url, ''), COALESCE(users.x_url, ''), COALESCE(users.avatar_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(users.is_active, 1), COALESCE(users.auth_version, 0) " +
-        "FROM users LEFT JOIN media ON media.id = users.avatar_media_id WHERE users.username = ? LIMIT 1",
+        `SELECT users.id, users.username, users.password_hash, users.role, COALESCE(users.display_name, ''), COALESCE(users.bio, ''), COALESCE(users.website_url, ''), COALESCE(users.github_url, ''), COALESCE(users.x_url, ''), COALESCE(users.avatar_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(users.is_active, 1), COALESCE(users.auth_version, 0) \
+FROM users LEFT JOIN media ON media.id = users.avatar_media_id WHERE users.username = ? LIMIT 1`,
         [username]);
     if rows == -1 {
         db.close(conn);
@@ -97,8 +97,8 @@ export func findById(dbUrl: string, userId: int) -> object? {
     }
 
     let rows = db.queryParams(conn,
-        "SELECT users.id, users.username, users.role, COALESCE(users.display_name, ''), COALESCE(users.bio, ''), COALESCE(users.website_url, ''), COALESCE(users.github_url, ''), COALESCE(users.x_url, ''), COALESCE(users.avatar_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(users.is_active, 1), COALESCE(users.auth_version, 0) " +
-        "FROM users LEFT JOIN media ON media.id = users.avatar_media_id WHERE users.id = ? LIMIT 1",
+        `SELECT users.id, users.username, users.role, COALESCE(users.display_name, ''), COALESCE(users.bio, ''), COALESCE(users.website_url, ''), COALESCE(users.github_url, ''), COALESCE(users.x_url, ''), COALESCE(users.avatar_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(users.is_active, 1), COALESCE(users.auth_version, 0) \
+FROM users LEFT JOIN media ON media.id = users.avatar_media_id WHERE users.id = ? LIMIT 1`,
         [userId]);
     if rows == -1 {
         db.close(conn);
@@ -139,8 +139,8 @@ export func findPublicByUsername(dbUrl: string, username: string) -> object? {
     }
 
     let rows = db.queryParams(conn,
-        "SELECT users.id, users.username, users.role, COALESCE(users.display_name, ''), COALESCE(users.bio, ''), COALESCE(users.website_url, ''), COALESCE(users.github_url, ''), COALESCE(users.x_url, ''), COALESCE(users.avatar_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(users.is_active, 1), COALESCE(users.auth_version, 0) " +
-        "FROM users LEFT JOIN media ON media.id = users.avatar_media_id WHERE users.username = ? LIMIT 1",
+        `SELECT users.id, users.username, users.role, COALESCE(users.display_name, ''), COALESCE(users.bio, ''), COALESCE(users.website_url, ''), COALESCE(users.github_url, ''), COALESCE(users.x_url, ''), COALESCE(users.avatar_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(users.is_active, 1), COALESCE(users.auth_version, 0) \
+FROM users LEFT JOIN media ON media.id = users.avatar_media_id WHERE users.username = ? LIMIT 1`,
         [username]);
     if rows == -1 {
         db.close(conn);
@@ -182,9 +182,9 @@ export func listAll(dbUrl: string) -> [object] {
     }
 
     let rows = db.query(conn,
-        "SELECT users.id, users.username, users.role, COALESCE(users.display_name, ''), COALESCE(users.bio, ''), COALESCE(users.website_url, ''), COALESCE(users.github_url, ''), COALESCE(users.x_url, ''), COALESCE(users.avatar_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(users.is_active, 1), COALESCE(users.auth_version, 0) " +
-        "FROM users LEFT JOIN media ON media.id = users.avatar_media_id " +
-        "ORDER BY COALESCE(users.is_active, 1) DESC, CASE users.role WHEN 'admin' THEN 0 ELSE 1 END, users.username ASC"
+        `SELECT users.id, users.username, users.role, COALESCE(users.display_name, ''), COALESCE(users.bio, ''), COALESCE(users.website_url, ''), COALESCE(users.github_url, ''), COALESCE(users.x_url, ''), COALESCE(users.avatar_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(users.is_active, 1), COALESCE(users.auth_version, 0) \
+FROM users LEFT JOIN media ON media.id = users.avatar_media_id \
+ORDER BY COALESCE(users.is_active, 1) DESC, CASE users.role WHEN 'admin' THEN 0 ELSE 1 END, users.username ASC`
     );
     if rows == -1 {
         db.close(conn);

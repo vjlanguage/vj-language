@@ -95,13 +95,13 @@ func origin(raw: string, allowTrailingSlash: bool) -> Origin {
             host = strings.substring(authority, 0, colon)
             port = strings.substring(authority, colon, strings.len(authority))
         }
-        if host == "" || !strings.allAsciiIn(host, ALPHANUMERIC + ".-") { return noOrigin(); }
+        if host == "" || !strings.allAsciiIn(host, `${ALPHANUMERIC}.-`) { return noOrigin(); }
         for label in strings.split(host, ".") {
             if label == "" || strings.startsWith(label, "-") || strings.endsWith(label, "-") {
                 return noOrigin()
             }
         }
-        pathStyle = strings.allAsciiIn(host, DIGITS + ".") || strings.toLower(host) == "host.docker.internal"
+        pathStyle = strings.allAsciiIn(host, `${DIGITS}.`) || strings.toLower(host) == "host.docker.internal"
     }
     if port != "" {
         if !strings.startsWith(port, ":") { return noOrigin(); }
@@ -113,7 +113,7 @@ func origin(raw: string, allowTrailingSlash: bool) -> Origin {
 }
 
 func setting(name: string) -> string {
-    return strings.trim(env.get("VJBLOG_OSS_" + name))
+    return strings.trim(env.get(`VJBLOG_OSS_${name}`))
 }
 
 func configuration() -> Configuration {
@@ -152,12 +152,12 @@ export func configured() -> bool {
 }
 
 export func publicPath(key: string) -> string {
-    return "/media/oss/" + key
+    return `/media/oss/${key}`
 }
 
 func validFileName(name: string) -> bool {
     if name == "" || !strings.allAsciiIn(strings.substring(name, 0, 1), NAME_CHARS) ||
-        !strings.allAsciiIn(name, NAME_CHARS + ".") { return false; }
+        !strings.allAsciiIn(name, `${NAME_CHARS}.`) { return false; }
     let parts = strings.split(name, ".")
     return parts.length >= 2 && parts[parts.length - 1] != "" &&
         strings.allAsciiIn(parts[parts.length - 1], ALPHANUMERIC)
@@ -208,14 +208,14 @@ func timestamp() -> string {
 }
 
 func originPath(config: Configuration, key: string) -> string {
-    let object = config.prefix + "/" + key
-    if config.endpoint.pathStyle { return signature.objectPath(config.bucket + "/" + object); }
+    let object = `${config.prefix}/${key}`
+    if config.endpoint.pathStyle { return signature.objectPath(`${config.bucket}/${object}`); }
     return signature.objectPath(object)
 }
 
 func upstreamOrigin(config: Configuration) -> string {
     if config.endpoint.pathStyle { return config.endpoint.value; }
-    return "https://" + config.bucket + "." + strings.substring(config.endpoint.value, 8, strings.len(config.endpoint.value))
+    return `https://${config.bucket}.${strings.substring(config.endpoint.value, 8, strings.len(config.endpoint.value))}`
 }
 
 func transportError() -> TransportResponse {
@@ -226,29 +226,29 @@ async func transfer(root: string, config: Configuration, source: Credentials, me
     parameters: [QueryParameter], headers: [Header], payload: Bytes, deadline: int) -> TransportResponse {
     let directory = credentials.scratchDirectory(root)
     if !await fs.createDirectoryAsync(directory) { return transportError(); }
-    let base = directory + "/" + crypto.uuid()
-    let metadataPath = base + ".result"
+    let base = `${directory}/${crypto.uuid()}`
+    let metadataPath = `${base}.result`
     mut requestBody = ""
     mut responseBody = ""
     if !await fs.writeBytesNewAsync(metadataPath, bytes.fromString("")) { return transportError(); }
     if method == "PUT" {
-        requestBody = base + ".bin"
+        requestBody = `${base}.bin`
         if !await fs.writeBytesNewAsync(requestBody, payload) {
             let _ = await fs.removeFileAsync(metadataPath)
             return transportError()
         }
     }
     if method == "GET" {
-        responseBody = base + ".bin"
+        responseBody = `${base}.bin`
         if !await fs.writeBytesNewAsync(responseBody, bytes.fromString("")) {
             let _ = await fs.removeFileAsync(metadataPath)
             return transportError()
         }
     }
-    let resource = signature.objectPath(config.bucket + "/" + config.prefix + "/" + key)
+    let resource = signature.objectPath(`${config.bucket}/${config.prefix}/${key}`)
     let query = signature.canonicalQuery(parameters)
-    mut target = upstreamOrigin(config) + originPath(config, key)
-    if query != "" { target = target + "?" + query; }
+    mut target = `${upstreamOrigin(config)}${originPath(config, key)}`
+    if query != "" { target = `${target}?${query}`; }
     let signed = signature.authorize(source, config.region, timestamp(), method, resource, query, headers)
     let transferred = await https.transfer(method, target, signed, requestBody, responseBody, metadataPath, MAX_OBJECT_BYTES, deadline)
     mut metadata = JsonValue::Null
@@ -294,7 +294,7 @@ export async func ready(database: Database, root: string) -> bool {
     if !config.valid { return false; }
     let source = await credentials.resolve(root, config.bucket, config.prefix, config.source, config.role, config.stsEndpoint)
     if source.accessKeyId == "" { return false; }
-    let key = ".probe/" + crypto.uuid() + ".txt"
+    let key = `.probe/${crypto.uuid()}.txt`
     let rows = await db.queryOrNull(database,
         "INSERT INTO media_upload_reservations (object_key, expires_at) VALUES (?, unixepoch() + 120) RETURNING expires_at",
         [SqlValue::String(key)]) ?? []
@@ -342,12 +342,12 @@ export async func read(root: string, key: string, head: bool, style: string, ran
     if head { method = "HEAD"; }
     mut parameters: [QueryParameter] = []
     if !privateObject && style != "" && strings.len(style) <= 64 && strings.allAsciiIn(style, NAME_CHARS) {
-        parameters.append(QueryParameter { name: "x-oss-process", value: "style/" + style })
+        parameters.append(QueryParameter { name: "x-oss-process", value: `style/${style}` })
     }
     if !privateObject && config.publicOrigin != "" {
-        let resource = signature.objectPath(config.bucket + "/" + config.prefix + "/" + key)
+        let resource = signature.objectPath(`${config.bucket}/${config.prefix}/${key}`)
         let query = signature.presign(source, config.region, timestamp(), method, resource, parameters, 300)
-        return objectStatus(307, config.publicOrigin + originPath(config, key) + "?" + query)
+        return objectStatus(307, `${config.publicOrigin}${originPath(config, key)}?${query}`)
     }
     mut headers: [Header] = []
     if !privateObject {
@@ -355,7 +355,7 @@ export async func read(root: string, key: string, head: bool, style: string, ran
         if validHeaderValue(etag) { headers.append(Header { name: "if-none-match", value: etag }); }
         if validHeaderValue(modified) { headers.append(Header { name: "if-modified-since", value: modified }); }
     } else if !head {
-        headers.append(Header { name: "range", value: "bytes=0-" + strings.fromInt(MAX_OBJECT_BYTES) })
+        headers.append(Header { name: "range", value: `bytes=0-${strings.fromInt(MAX_OBJECT_BYTES)}` })
     }
     let response = await transfer(root, config, source, method, key, parameters, headers, bytes.fromString(""), 0)
     if response.status == 304 || response.status == 404 || response.status == 416 {
@@ -385,13 +385,13 @@ export async func read(root: string, key: string, head: bool, style: string, ran
 async func cleanupBatch(database: Database, root: string, key: string) -> bool {
     if !configured() { return false; }
     let cleaned = await db.queryOrNull(database,
-        "UPDATE media_upload_reservations SET expires_at = 0 WHERE object_key IN (" +
-        "SELECT reservation.object_key FROM media_upload_reservations AS reservation WHERE reservation.expires_at <= unixepoch() " +
-        "AND (? = '' OR reservation.object_key = ?) " +
-        "AND NOT EXISTS (SELECT 1 FROM media_storage WHERE provider = 'oss' AND object_key = reservation.object_key) " +
-        "AND NOT EXISTS (SELECT 1 FROM private_attachments WHERE object_key = reservation.object_key) " +
-        "ORDER BY COALESCE((SELECT failed_at FROM media_cleanup_failures WHERE object_key = reservation.object_key), 0), reservation.object_key LIMIT 4) " +
-        "RETURNING object_key", [SqlValue::String(key), SqlValue::String(key)])
+        `UPDATE media_upload_reservations SET expires_at = 0 WHERE object_key IN (\
+SELECT reservation.object_key FROM media_upload_reservations AS reservation WHERE reservation.expires_at <= unixepoch() \
+AND (? = '' OR reservation.object_key = ?) \
+AND NOT EXISTS (SELECT 1 FROM media_storage WHERE provider = 'oss' AND object_key = reservation.object_key) \
+AND NOT EXISTS (SELECT 1 FROM private_attachments WHERE object_key = reservation.object_key) \
+ORDER BY COALESCE((SELECT failed_at FROM media_cleanup_failures WHERE object_key = reservation.object_key), 0), reservation.object_key LIMIT 4) \
+RETURNING object_key`, [SqlValue::String(key), SqlValue::String(key)])
     if cleaned == null { return false; }
     mut succeeded = true
     for row in cleaned ?? [] {

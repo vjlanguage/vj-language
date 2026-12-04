@@ -66,7 +66,7 @@ func validYear(value: string) -> bool {
 func normalizedMonth(value: string) -> string {
     let trimmed = strings.trim(value)
     if strings.len(trimmed) == 1 && trimmed >= "1" && trimmed <= "9" {
-        return strings.concat("0", trimmed)
+        return `0${trimmed}`
     }
     return trimmed
 }
@@ -122,11 +122,11 @@ func archivePage(rows: [[SqlValue]], page: int, pageSize: int, total: int, year:
 }
 
 async func handleArchiveIndex(database: Database, request: Request) -> Response {
-    let periods = "SELECT strftime('%Y', COALESCE(posts.published_at, posts.created_at)) AS year, strftime('%m', COALESCE(posts.published_at, posts.created_at)) AS month, COUNT(*) AS post_count FROM posts WHERE " + feed.publicFeedPostCondition() + " GROUP BY year, month"
+    let periods = `SELECT strftime('%Y', COALESCE(posts.published_at, posts.created_at)) AS year, strftime('%m', COALESCE(posts.published_at, posts.created_at)) AS month, COUNT(*) AS post_count FROM posts WHERE ${feed.publicFeedPostCondition()} GROUP BY year, month`
     let options = paging.directoryPaging(request)
-    let countRows = await db.query(database, "SELECT COUNT(*) FROM (" + periods + ")", [])
+    let countRows = await db.query(database, `SELECT COUNT(*) FROM (${periods})`, [])
     let total = paging.countValue(countRows)
-    let listSql = periods + " ORDER BY year DESC, month DESC LIMIT ? OFFSET ?"
+    let listSql = `${periods} ORDER BY year DESC, month DESC LIMIT ? OFFSET ?`
     let rows = await db.query(database, listSql, paging.directoryParameters(options, total))
     mut items: [JsonValue] = []
     for row in rows {
@@ -136,7 +136,7 @@ async func handleArchiveIndex(database: Database, request: Request) -> Response 
             field("year", year),
             field("month", month),
             field("post_count", text(row[2])),
-            field("label", strings.concat(year, strings.concat("-", month))),
+            field("label", `${year}-${month}`),
         ]))
     }
     mut fields: [JsonField] = [JsonField { key: "items", value: JsonValue::Array(items) }]
@@ -161,9 +161,9 @@ async func handleArchivePeriod(database: Database, request: Request, year: strin
     let normalized = normalizedMonth(month)
     mut countSql = ""
     if hasMonth {
-        countSql = "SELECT COUNT(*) FROM posts WHERE " + feed.publicFeedPostCondition() + " AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? AND strftime('%m', COALESCE(posts.published_at, posts.created_at)) = ?"
+        countSql = `SELECT COUNT(*) FROM posts WHERE ${feed.publicFeedPostCondition()} AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? AND strftime('%m', COALESCE(posts.published_at, posts.created_at)) = ?`
     } else {
-        countSql = "SELECT COUNT(*) FROM posts WHERE " + feed.publicFeedPostCondition() + " AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ?"
+        countSql = `SELECT COUNT(*) FROM posts WHERE ${feed.publicFeedPostCondition()} AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ?`
     }
     mut countParameters: [SqlValue] = [SqlValue::String(normalizedYear)]
     if hasMonth { countParameters.append(SqlValue::String(normalized)); }
@@ -183,15 +183,15 @@ async func handleArchivePeriod(database: Database, request: Request, year: strin
     mut page = requested
     if page > totalPages { page = totalPages; }
     let offset = (page - 1) * pageSize
-    mut listSql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), " +
-        "COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(media.storage_path, ''), " +
-        "COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), '') FROM posts " +
-        "LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id " +
-        "WHERE " + feed.publicFeedPostCondition() + " AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ?"
+    mut listSql = `SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), \
+COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(media.storage_path, ''), \
+COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), '') FROM posts \
+LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id \
+WHERE ${feed.publicFeedPostCondition()} AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ?`
     if hasMonth {
-        listSql = listSql + " AND strftime('%m', COALESCE(posts.published_at, posts.created_at)) = ?"
+        listSql = `${listSql} AND strftime('%m', COALESCE(posts.published_at, posts.created_at)) = ?`
     }
-    listSql = listSql + " ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ? OFFSET ?"
+    listSql = `${listSql} ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ? OFFSET ?`
     mut listParameters: [SqlValue] = [SqlValue::String(normalizedYear)]
     if hasMonth { listParameters.append(SqlValue::String(normalized)); }
     listParameters.append(SqlValue::Integer(pageSize))

@@ -26,11 +26,11 @@ async func queue(database: Database, config: LoginConfig, request: Request) -> R
     let state = SqlValue::String(query.status)
     let search = SqlValue::String(query.search)
     return await admin.adminListPage(database, query,
-        "SELECT * FROM (SELECT p.id, p.title, p.slug, p.updated_at, " +
-        "CASE WHEN r.post_version = p.updated_at THEN r.state ELSE 'changed' END AS state, " +
-        "r.actor, r.changed_at, r.return_note FROM post_reviews r JOIN posts p ON p.id = r.post_id " +
-        "WHERE p.status = 'draft' AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = p.id)) " +
-        "WHERE (? = '' OR state = ?) AND (? = '' OR instr(lower(title), lower(?)) > 0)",
+        `SELECT * FROM (SELECT p.id, p.title, p.slug, p.updated_at, \
+CASE WHEN r.post_version = p.updated_at THEN r.state ELSE 'changed' END AS state, \
+r.actor, r.changed_at, r.return_note FROM post_reviews r JOIN posts p ON p.id = r.post_id \
+WHERE p.status = 'draft' AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = p.id)) \
+WHERE (? = '' OR state = ?) AND (? = '' OR instr(lower(title), lower(?)) > 0)`,
         "changed_at DESC, id DESC", [state, state, search, search],
         ["id", "title", "slug", "updated_at", "state", "actor", "changed_at", "return_note"])
 }
@@ -73,20 +73,20 @@ async func transition(database: Database, config: LoginConfig, request: Request,
     mut result: int? = null
     if action == "submit" {
         result = await db.executeTransactionOrNull(transaction,
-            "INSERT INTO post_reviews(post_id,post_version,state,actor) " +
-            "SELECT p.id,p.updated_at,'submitted',u.username FROM posts p JOIN users u ON u.id = ? " +
-            "WHERE p.id = ? AND p.updated_at = ? AND p.status = 'draft' AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = p.id) " +
-            "AND u.is_active = 1 AND (u.role IN ('admin','editor') OR (u.role = 'author' AND p.author_id = u.id)) " +
-            "ON CONFLICT(post_id) DO UPDATE SET post_version = excluded.post_version, state = 'submitted', actor = excluded.actor, changed_at = CURRENT_TIMESTAMP, return_note = '' " +
-            "WHERE post_reviews.post_version != excluded.post_version", [actor, post, expected])
+            `INSERT INTO post_reviews(post_id,post_version,state,actor) \
+SELECT p.id,p.updated_at,'submitted',u.username FROM posts p JOIN users u ON u.id = ? \
+WHERE p.id = ? AND p.updated_at = ? AND p.status = 'draft' AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = p.id) \
+AND u.is_active = 1 AND (u.role IN ('admin','editor') OR (u.role = 'author' AND p.author_id = u.id)) \
+ON CONFLICT(post_id) DO UPDATE SET post_version = excluded.post_version, state = 'submitted', actor = excluded.actor, changed_at = CURRENT_TIMESTAMP, return_note = '' \
+WHERE post_reviews.post_version != excluded.post_version`, [actor, post, expected])
     } else {
         mut next = "returned"
         if action == "approve" { next = "approved"; }
         result = await db.executeTransactionOrNull(transaction,
-            "UPDATE post_reviews SET state = ?, return_note = ?, actor = (SELECT username FROM users WHERE id = ?), changed_at = CURRENT_TIMESTAMP " +
-            "WHERE post_id = ? AND post_version = ? AND state = 'submitted' " +
-            "AND EXISTS (SELECT 1 FROM posts WHERE id = post_reviews.post_id AND status = 'draft' AND updated_at = post_reviews.post_version) " +
-            "AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = post_reviews.post_id)",
+            `UPDATE post_reviews SET state = ?, return_note = ?, actor = (SELECT username FROM users WHERE id = ?), changed_at = CURRENT_TIMESTAMP \
+WHERE post_id = ? AND post_version = ? AND state = 'submitted' \
+AND EXISTS (SELECT 1 FROM posts WHERE id = post_reviews.post_id AND status = 'draft' AND updated_at = post_reviews.post_version) \
+AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = post_reviews.post_id)`,
             [SqlValue::String(next), SqlValue::String(note), actor, post, expected])
     }
     if result == null {
@@ -98,8 +98,8 @@ async func transition(database: Database, config: LoginConfig, request: Request,
         return response(409, "{\"error\":\"review_conflict\",\"message\":\"The draft or review changed. Reload before trying again.\"}")
     }
     let recorded = await db.executeTransactionOrNull(transaction,
-        "INSERT INTO post_review_history(post_id,post_version,state,actor,changed_at,return_note) " +
-        "SELECT post_id,post_version,state,actor,changed_at,return_note FROM post_reviews WHERE post_id = ?", [post])
+        `INSERT INTO post_review_history(post_id,post_version,state,actor,changed_at,return_note) \
+SELECT post_id,post_version,state,actor,changed_at,return_note FROM post_reviews WHERE post_id = ?`, [post])
     if (recorded ?? 0) != 1 {
         await db.rollback(transaction)
         return response(500, "{\"error\":\"internal_error\",\"message\":\"Review history could not be saved.\"}")
@@ -113,8 +113,8 @@ async func history(database: Database, config: LoginConfig, request: Request, id
     if checked.status != 200 { return checked; }
     let owner = SqlValue::String(checked.body)
     return await admin.adminListPage(database, admin.adminListQuery(request.query),
-        "SELECT id, post_version, state, actor, changed_at, return_note FROM post_review_history WHERE post_id = ? " +
-        "AND (? = '' OR EXISTS (SELECT 1 FROM posts WHERE id = post_review_history.post_id AND author_id = ?))",
+        `SELECT id, post_version, state, actor, changed_at, return_note FROM post_review_history WHERE post_id = ? \
+AND (? = '' OR EXISTS (SELECT 1 FROM posts WHERE id = post_review_history.post_id AND author_id = ?))`,
         "id DESC", [SqlValue::String(id), owner, owner], ["id", "post_version", "state", "actor", "changed_at", "return_note"])
 }
 

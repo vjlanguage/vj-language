@@ -64,7 +64,7 @@ func mediaStoragePath(conn: int, mediaId: string) -> string {
     if string.len(trimmed) == 0 || trimmed == "0" {
         return "";
     }
-    let rows = db.query(conn, string.concat("SELECT storage_path FROM media WHERE id = ", trimmed));
+    let rows = db.query(conn, `SELECT storage_path FROM media WHERE id = ${trimmed}`);
     if rows == -1 {
         return "";
     }
@@ -93,8 +93,8 @@ export func baselineDefaults() -> object {
 
 func writeKey(conn: int, key: string, value: string) -> bool {
     return db.execParams(conn,
-        "INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) " +
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP",
+        `INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) \
+ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`,
         [key, value]
     ) >= 0;
 }
@@ -107,9 +107,9 @@ export func loadBaseline(dbUrl: string) -> object {
     }
 
     let rows = db.query(conn,
-        "SELECT key, value FROM site_settings " +
-        "WHERE key IN ('site_title','site_tagline','site_description','site_footer_text','site_about_url','site_github_url','site_x_url','site_logo_media_id','site_favicon_media_id','public_theme') " +
-        "ORDER BY key"
+        `SELECT key, value FROM site_settings \
+WHERE key IN ('site_title','site_tagline','site_description','site_footer_text','site_about_url','site_github_url','site_x_url','site_logo_media_id','site_favicon_media_id','public_theme') \
+ORDER BY key`
     );
     if rows == -1 {
         db.close(conn);
@@ -179,9 +179,9 @@ export func loadBaselineTyped(dbUrl: string) -> BaselineSettings {
     }
 
     let rows = db.query(conn,
-        "SELECT key, value FROM site_settings " +
-        "WHERE key IN ('site_title','site_tagline','site_description','site_footer_text','site_about_url','site_github_url','site_x_url','site_logo_media_id','site_favicon_media_id','public_theme') " +
-        "ORDER BY key"
+        `SELECT key, value FROM site_settings \
+WHERE key IN ('site_title','site_tagline','site_description','site_footer_text','site_about_url','site_github_url','site_x_url','site_logo_media_id','site_favicon_media_id','public_theme') \
+ORDER BY key`
     );
     if rows == -1 {
         db.close(conn);

@@ -229,9 +229,9 @@ func safeOriginalName(value: string) -> string {
     while index < strings.len(lowered) {
         let character = strings.substring(lowered, index, index + 1)
         if strings.indexOf("abcdefghijklmnopqrstuvwxyz0123456789._-", character) >= 0 {
-            safe = strings.concat(safe, character)
+            safe = `${safe}${character}`
         } else if character == " " {
-            safe = strings.concat(safe, "-")
+            safe = `${safe}-`
         }
         index = index + 1
     }
@@ -253,15 +253,15 @@ func storageFileName(originalName: string) -> string {
     while index < strings.len(lowered) {
         let character = strings.substring(lowered, index, index + 1)
         if strings.indexOf("abcdefghijklmnopqrstuvwxyz0123456789._-", character) >= 0 {
-            slug = strings.concat(slug, character)
+            slug = `${slug}${character}`
         } else if character == " " {
-            slug = strings.concat(slug, "-")
+            slug = `${slug}-`
         }
         index = index + 1
     }
     while strings.contains(slug, "--") { slug = strings.replace(slug, "--", "-"); }
     if slug == "" { slug = "media-upload"; }
-    return strings.concat(strings.concat(slug, "-"), strings.concat(crypto.uuid(), extension))
+    return `${slug}-${crypto.uuid()}${extension}`
 }
 
 func mediaField(request: Request, fieldName: string) -> string {
@@ -492,13 +492,13 @@ async func createMedia(database: Database, rootDir: string, config: LoginConfig,
         }
         mut key = storageFileName(storedName)
         if destination.provider == "oss" && destination.uploadFolder != "" {
-            key = destination.uploadFolder + "/" + key
+            key = `${destination.uploadFolder}/${key}`
         }
         if isWordPressTransfer {
             let claimed = await db.executeOrNull(database,
-                "INSERT INTO wxr_attachment_upload_claims (prefix, owner, expires_at) " +
-                "SELECT ?, ?, unixepoch() + 120 WHERE NOT EXISTS (SELECT 1 FROM media WHERE substr(original_name, 1, length(?)) = ?) " +
-                "ON CONFLICT(prefix) DO UPDATE SET owner = excluded.owner, expires_at = excluded.expires_at WHERE wxr_attachment_upload_claims.expires_at <= unixepoch()",
+                `INSERT INTO wxr_attachment_upload_claims (prefix, owner, expires_at) \
+SELECT ?, ?, unixepoch() + 120 WHERE NOT EXISTS (SELECT 1 FROM media WHERE substr(original_name, 1, length(?)) = ?) \
+ON CONFLICT(prefix) DO UPDATE SET owner = excluded.owner, expires_at = excluded.expires_at WHERE wxr_attachment_upload_claims.expires_at <= unixepoch()`,
                 [SqlValue::String(attachmentPrefix), SqlValue::String(key), SqlValue::String(attachmentPrefix), SqlValue::String(attachmentPrefix)])
             if claimed == null { return errorResponse(500, "internal_error", "Could not claim the attachment upload."); }
             if (claimed ?? 0) == 0 {
@@ -651,9 +651,9 @@ async func deleteReferencesAndRow(transaction: Transaction, id: int) -> bool {
 async func retireMedia(database: Database, rootDir: string, id: int) -> string {
     let transaction: Transaction = await db.begin(database)
     let rows = await db.queryTransactionOrNull(transaction,
-        "SELECT selected.storage_path, COALESCE(media_storage.provider, 'local'), COALESCE(media_storage.object_key, ''), " +
-        "CASE WHEN " + currentMediaReferences() + " OR " + revisionMediaReferences() + " THEN 1 ELSE 0 END FROM media AS selected " +
-        "LEFT JOIN media_storage ON media_storage.media_id = selected.id WHERE selected.id = ?",
+        `SELECT selected.storage_path, COALESCE(media_storage.provider, 'local'), COALESCE(media_storage.object_key, ''), \
+CASE WHEN ${currentMediaReferences()} OR ${revisionMediaReferences()} THEN 1 ELSE 0 END FROM media AS selected \
+LEFT JOIN media_storage ON media_storage.media_id = selected.id WHERE selected.id = ?`,
         [SqlValue::Integer(id)])
     if (rows ?? []).length != 1 {
         await db.rollback(transaction)
@@ -792,8 +792,7 @@ async func createPrivateAttachment(database: Database, rootDir: string, config: 
         table = "posts"
         column = "post_id"
     }
-    let document = "SELECT id FROM " + table + " WHERE id = ? AND is_private = 1 AND NOT EXISTS (SELECT 1 FROM " +
-        kind + "_trash WHERE " + column + " = " + table + ".id)"
+    let document = `SELECT id FROM ${table} WHERE id = ? AND is_private = 1 AND NOT EXISTS (SELECT 1 FROM ${kind}_trash WHERE ${column} = ${table}.id)`
     let owner = SqlValue::Integer(id)
     let matches = await db.queryOrNull(database, document, [owner]) ?? []
     if matches.length != 1 { return errorResponse(404, "not_found", "Private document not found."); }
@@ -809,25 +808,24 @@ async func createPrivateAttachment(database: Database, rootDir: string, config: 
     let validation = validateUpload(name, file.contentType ?? "", file.bytes)
     if !validation.ok { return errorResponse(415, "unsupported_media_type", "Unsupported attachment type."); }
     if !ossStorage.configured() { return errorResponse(503, "storage_unavailable", "Configure OSS before uploading private attachments."); }
-    let key = ".private/" + crypto.uuid() + fileExtension(name)
+    let key = `.private/${crypto.uuid()}${fileExtension(name)}`
     let objectKey = SqlValue::String(key)
     let reserved = await db.queryOrNull(database,
-        "INSERT INTO media_upload_reservations (object_key, expires_at) SELECT ?, unixepoch() + 120 " +
-        "WHERE COALESCE((SELECT oss_enabled FROM media_plugin_settings WHERE id = 1), 1) = 1 RETURNING expires_at",
+        `INSERT INTO media_upload_reservations (object_key, expires_at) SELECT ?, unixepoch() + 120 \
+WHERE COALESCE((SELECT oss_enabled FROM media_plugin_settings WHERE id = 1), 1) = 1 RETURNING expires_at`,
         [objectKey]) ?? []
     if reserved.length != 1 || !await storage.store(rootDir, "oss", key, "", validation.mime, file.bytes, sqlString(reserved[0][0])) {
         return errorResponse(503, "storage_unavailable", "Could not store the private attachment in OSS.")
     }
     let saved = await db.queryOrNull(database,
-        "INSERT INTO private_attachments (object_key, original_name, mime_type, size_bytes, " + column + ") " +
-        "SELECT ?, ?, ?, ?, id FROM (" + document + ") WHERE EXISTS (SELECT 1 FROM media_upload_reservations WHERE object_key = ? AND expires_at > unixepoch()) RETURNING id",
+        `INSERT INTO private_attachments (object_key, original_name, mime_type, size_bytes, ${column}) SELECT ?, ?, ?, ?, id FROM (${document}) WHERE EXISTS (SELECT 1 FROM media_upload_reservations WHERE object_key = ? AND expires_at > unixepoch()) RETURNING id`,
         [objectKey, SqlValue::String(safeOriginalName(name)), SqlValue::String(validation.mime), SqlValue::Integer(length), owner, objectKey]) ?? []
     if saved.length != 1 { return errorResponse(409, "conflict", "Could not attach the file to the private document."); }
     let _ = await db.executeOrNull(database, "DELETE FROM media_upload_reservations WHERE object_key = ?", [objectKey])
     let attachmentId = sqlString(saved[0][0])
     return response(201, JsonValue::Object([
         stringField("id", attachmentId),
-        stringField("storage_path", "/media/private/" + attachmentId),
+        stringField("storage_path", `/media/private/${attachmentId}`),
         stringField("mime_type", validation.mime),
     ]))
 }
@@ -837,14 +835,14 @@ async func retirePrivateAttachment(database: Database, config: LoginConfig, requ
     if access.status != 200 { return access; }
     let id = positiveId(idText)
     if id <= 0 { return errorResponse(404, "not_found", "Private attachment not found."); }
-    let path = "*/media/private/" + strings.fromInt(id)
+    let path = `*/media/private/${strings.fromInt(id)}`
     let transaction: Transaction = await db.begin(database)
     let references = await db.queryTransactionOrNull(transaction,
-        "SELECT 1 FROM (SELECT body_source AS body FROM posts UNION ALL SELECT body_source FROM pages " +
-        "UNION ALL SELECT body_source FROM post_revisions UNION ALL SELECT body_source FROM page_revisions " +
-        "UNION ALL SELECT content FROM working_copies UNION ALL SELECT body_source FROM markdown_templates) " +
-        "WHERE body GLOB ? OR body GLOB ? LIMIT 1",
-        [SqlValue::String(path), SqlValue::String(path + "[^0-9]*")])
+        `SELECT 1 FROM (SELECT body_source AS body FROM posts UNION ALL SELECT body_source FROM pages \
+UNION ALL SELECT body_source FROM post_revisions UNION ALL SELECT body_source FROM page_revisions \
+UNION ALL SELECT content FROM working_copies UNION ALL SELECT body_source FROM markdown_templates) \
+WHERE body GLOB ? OR body GLOB ? LIMIT 1`,
+        [SqlValue::String(path), SqlValue::String(`${path}[^0-9]*`)])
     if references == null || (references ?? []).length > 0 {
         await db.rollback(transaction)
         if references == null { return errorResponse(500, "internal_error", "Could not check attachment references."); }

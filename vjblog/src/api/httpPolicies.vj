@@ -21,7 +21,7 @@ func safeRequestId(value: string) -> bool {
     return strings.allAsciiIn(value, SAFE_REQUEST_ID_CHARS)
 }
 
-func requestMetadata(request: Request) -> ApiRequestMetadata {
+func requestMetadata(headers: [Header], production: bool) -> ApiRequestMetadata {
     mut suppliedId = ""
     mut hasSuppliedId = false
     mut correlationId = ""
@@ -30,7 +30,7 @@ func requestMetadata(request: Request) -> ApiRequestMetadata {
     mut hasOrigin = false
     mut host = ""
     mut hasHost = false
-    for header in request.headers {
+    for header in headers {
         let name = header.name
         if name == "x-request-id" && !hasSuppliedId {
             suppliedId = header.value
@@ -42,7 +42,7 @@ func requestMetadata(request: Request) -> ApiRequestMetadata {
             origin = strings.trim(header.value)
             hasOrigin = true
         } else if name == "host" && !hasHost {
-            host = strings.trim(header.value)
+            host = header.value
             hasHost = true
         }
         // Each policy lookup keeps only the first occurrence. Once all four
@@ -63,6 +63,8 @@ func requestMetadata(request: Request) -> ApiRequestMetadata {
         if safeRequestId(candidate) { id = candidate; }
     }
     if id == "" { id = crypto.uuid(); }
+    if production || origin != "" { host = strings.trim(host); }
+    else { host = ""; }
     return ApiRequestMetadata { requestId: id, origin: origin, host: host }
 }
 
@@ -88,7 +90,7 @@ func errorResponse(status: int, code: string, message: string) -> Response {
     return Response {
         status: status,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
-        body: "{\"error\":\"" + code + "\",\"message\":\"" + message + "\"}",
+        body: `{"error":"${code}","message":"${message}"}`,
         filePath: "", removeFileAfterOpen: false,
     }
 }
@@ -212,7 +214,7 @@ func withPolicies(response: Response, policy: ApiResponsePolicy, corsEnabled: bo
 }
 
 func isLocalHttpsIngress(request: Request, host: string, publicOrigin: string) -> bool {
-    if host == "" || publicOrigin != "https://" + host { return false; }
+    if host == "" || publicOrigin != `https://${host}` { return false; }
     if request.remoteAddress != "127.0.0.1" && request.remoteAddress != "::1" { return false; }
     for header in request.headers {
         if header.name == "x-forwarded-proto" { return header.value == "https"; }
@@ -265,14 +267,14 @@ func rateLimited(retryAfterMilliseconds: int) -> Response {
 }
 
 async func applyApiPolicies(next: Handler, request: Request, policy: ApiResponsePolicy, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int) -> Response {
-    let metadata = requestMetadata(request)
+    let isProduction = policy.production
+    let metadata = requestMetadata(request.headers, isProduction)
     let id = metadata.requestId
     let origin = metadata.origin
-    let isProduction = policy.production
     let corsEnabled = corsOrigin != "" && origin == corsOrigin
     let originAllowed = origin == "" ||
-        (metadata.host != "" && (origin == "https://" + metadata.host ||
-            (!isProduction && origin == "http://" + metadata.host))) ||
+        (metadata.host != "" && (origin == `https://${metadata.host}` ||
+            (!isProduction && origin == `http://${metadata.host}`))) ||
         corsEnabled ||
         (corsOrigin == "" && !isProduction && isLocalDevelopmentOrigin(origin))
     let localHttpsIngress = isProduction && isLocalHttpsIngress(request, metadata.host, publicOrigin)

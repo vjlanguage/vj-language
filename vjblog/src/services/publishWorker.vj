@@ -7,12 +7,6 @@ import io from "std.io";
 import oss from "vjblog/src/services/ossMediaStorage";
 
 const publishableSql: string = " FROM posts p WHERE p.status = 'scheduled' AND p.published_at IS NOT NULL AND p.published_at <= ? AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = p.id)";
-const revisionSql: string =
-    "INSERT INTO post_revisions (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv, editor_display_name, created_at) " +
-    "SELECT p.id, p.title, p.slug, p.excerpt, p.body_source, p.body_html, 'published', COALESCE(p.cover_media_id, 0), p.seo_title, p.seo_description, p.published_at, " +
-    "COALESCE((SELECT group_concat(category_id) FROM post_categories WHERE post_id = p.id), ''), COALESCE((SELECT group_concat(tag_id) FROM post_tags WHERE post_id = p.id), ''), 'Scheduled publisher', ?" + publishableSql;
-const publishSql: string =
-    "UPDATE posts SET status = 'published', updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id IN (SELECT p.id" + publishableSql + ")";
 
 func runResult(status: string, publishedCount: int, message: string) -> JsonValue {
     return JsonValue::Object([
@@ -46,6 +40,12 @@ export async func runOnceOnDatabase(database: Database, recordEmptyRun: bool) ->
     let transaction = await db.begin(database);
     let observed = await db.queryTransactionOrNull(transaction, "SELECT CURRENT_TIMESTAMP", []);
     let rows = observed ?? [];
+    let revisionSql: string =
+        `INSERT INTO post_revisions (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv, editor_display_name, created_at) \
+SELECT p.id, p.title, p.slug, p.excerpt, p.body_source, p.body_html, 'published', COALESCE(p.cover_media_id, 0), p.seo_title, p.seo_description, p.published_at, \
+COALESCE((SELECT group_concat(category_id) FROM post_categories WHERE post_id = p.id), ''), COALESCE((SELECT group_concat(tag_id) FROM post_tags WHERE post_id = p.id), ''), 'Scheduled publisher', ?${publishableSql}`;
+    let publishSql: string =
+        `UPDATE posts SET status = 'published', updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id IN (SELECT p.id${publishableSql})`;
     if rows.length != 1 {
         await db.rollback(transaction);
         return await publicationFailure(database, "Failed to read the publication cutoff.");

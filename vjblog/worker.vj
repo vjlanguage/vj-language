@@ -27,11 +27,11 @@ async func main() -> int {
     if string.len(root) == 0 { root = fs.entryDirectory(); }
     root = fs.absolutePath(root);
     let _ = fs.createDirectory(root);
-    let dataDir = string.concat(root, "/data");
+    let dataDir = `${root}/data`;
     let _data = fs.createDirectory(dataDir);
-    let dbUrl = string.concat("sqlite:", string.concat(dataDir, "/vjblog.db"));
+    let dbUrl = `sqlite:${dataDir}/vjblog.db`;
     io.print("=== VJ Blog Publish Worker ===");
-    io.print(string.concat("Root: ", root));
+    io.print(`Root: ${root}`);
 
     let database = await db.open(dbUrl);
     let ready = await schema.schemaReady(database);
@@ -44,7 +44,7 @@ async func main() -> int {
     let delay = intervalMs();
     if delay > 0 {
         await db.close(database);
-        io.print(string.concat("Starting background publish loop (interval_ms=", string.concat(string.fromInt(delay), ")")));
+        io.print(`Starting background publish loop (interval_ms=${string.fromInt(delay)})`);
         await publishWorker.runLoop(dbUrl, delay, root);
         return 0;
     }
@@ -52,7 +52,7 @@ async func main() -> int {
     let result = await publishWorker.runOnceOnDatabase(database, false);
     if oss.configured() { await oss.runMaintenance(database, root); }
     await db.close(database);
-    io.print(string.concat("[publish-worker] ", json.stringifyValue(result)));
+    io.print(`[publish-worker] ${json.stringifyValue(result)}`);
     if json.objectGetString(result, "status") != "ok" { return 1; }
     return 0;
 }
