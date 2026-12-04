@@ -159,10 +159,14 @@ fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, tar
     }, .flags = cpp_flags });
     // Product and component builds consume one SQLite policy before the
     // amalgamation emits its compile-option table and global defaults.
-    const sqlite_flags = b.allocator.alloc([]const u8, c_flags.len + 2) catch @panic("oom");
+    const sqlite_uses_glibc_memset = target.os.tag == .linux and
+        target.cpu.arch == .aarch64 and target.abi == .gnu;
+    const sqlite_extra_flags: usize = if (sqlite_uses_glibc_memset) 3 else 2;
+    const sqlite_flags = b.allocator.alloc([]const u8, c_flags.len + sqlite_extra_flags) catch @panic("oom");
     @memcpy(sqlite_flags[0..c_flags.len], c_flags);
     sqlite_flags[c_flags.len] = "-include";
     sqlite_flags[c_flags.len + 1] = b.pathFromRoot("engine/cpp/include/vj/sqlite_build_policy.h");
+    if (sqlite_uses_glibc_memset) sqlite_flags[c_flags.len + 2] = "-DVJ_SQLITE_USE_GLIBC_MEMSET=1";
     artifact.root_module.addCSourceFile(.{
         .file = b.path("src/vendor/sqlite/amalgamation/sqlite3.c"),
         .flags = sqlite_flags,
