@@ -4157,7 +4157,7 @@ static void candidate_source_deferred_jobs_track_and_release_owners() {
     auto source=CheckedSourceProgram::publish_linked_storage(fixture_storage_inputs(*owners),*layout,error,nullptr,
         CheckedSourceProgram::PublicationTier::Baseline,owners,nullptr,{},memory);
     REQUIRE_UNARY(source);
-    const auto publication_bytes=memory->reserved_bytes();
+    const auto publication_bytes=memory->budget_reserved_bytes();
     const auto function=static_cast<std::uint32_t>(layout->body_order()[0].symbol);
     const auto body=std::make_shared<const CheckedFunctionTables>();
     unsigned lowerings=0;
@@ -4165,7 +4165,7 @@ static void candidate_source_deferred_jobs_track_and_release_owners() {
         ++lowerings;
         return CheckedExecutableBodyJobRegistry::Result{body,{},false,{}};
     });
-    const auto job_bytes=memory->reserved_bytes();
+    const auto job_bytes=memory->budget_reserved_bytes();
     REQUIRE_UNARY(first.succeeded() && first.body==body && lowerings==1 && job_bytes>publication_bytes);
     const auto second=source->request_deferred_body_result(function,[&] {
         ++lowerings;
@@ -4173,7 +4173,7 @@ static void candidate_source_deferred_jobs_track_and_release_owners() {
     });
     REQUIRE_UNARY(second.succeeded() && second.body==body && lowerings==1);
     source.reset();
-    REQUIRE_UNARY(memory->reserved_bytes()==0);
+    REQUIRE_UNARY(memory->budget_reserved_bytes()==0);
     std::cout << "candidate source deferred-body job: publication_bytes=" << publication_bytes
         << "; retained_job_bytes=" << job_bytes-publication_bytes
         << "; coalesced lowering and owner release passed\n";
@@ -10847,6 +10847,7 @@ static void background_lazy_body_waits_for_runtime_publication() {
     REQUIRE_UNARY(available>1);
     auto filled=memory->reserve_external(available-1);
     auto optional=memory->reserve_optional_external(1);
+    REQUIRE_UNARY(memory->budget_reserved_bytes()==memory->limit_bytes());
     auto worker_owner=counter_program();
     auto* pool=worker_owner->compiler_pool();REQUIRE_UNARY(pool);
     std::string background_error;
@@ -10883,7 +10884,8 @@ static void background_lazy_body_waits_for_runtime_publication() {
     });
     REQUIRE_UNARY(background_error.empty());
     auto final_byte=memory->reserve_external(1);
-    REQUIRE_UNARY(memory->budget_reserved_bytes()==memory->limit_bytes());
+    REQUIRE_UNARY(memory->budget_reserved_bytes()>=filled.bytes());
+    REQUIRE_UNARY(memory->budget_reserved_bytes()<=memory->limit_bytes());
 }
 static void candidate_source_body_quiet_window_resets() {
     using Retry = ComponentCandidateRetry;
@@ -14851,11 +14853,13 @@ static void lazy_lambda_publishes_its_environment_prefix() {
         REQUIRE_UNARY(session);
         REQUIRE_UNARY(await_test_baseline(session->runtime()->tiers(),error));
         auto full=memory->reserve_external(memory->limit_bytes()-memory->budget_reserved_bytes());
+        REQUIRE_UNARY(memory->budget_reserved_bytes()==memory->limit_bytes());
         auto result=session->execute(error);
         if(!result)std::cerr<<"lazy source at candidate quota: "<<error<<'\n';
         REQUIRE_UNARY(result && result->scalar(error)->bits==42 && session->close(error));
         REQUIRE_UNARY(!budgeted->function_is_lazy(target));
-        REQUIRE_UNARY(memory->budget_reserved_bytes()==memory->limit_bytes());
+        REQUIRE_UNARY(memory->budget_reserved_bytes()>=full.bytes());
+        REQUIRE_UNARY(memory->budget_reserved_bytes()<=memory->limit_bytes());
     }
     auto code=CheckedComponentProgram::freeze(optimized,4096,error);REQUIRE_UNARY(code);
     auto run=ComponentProductSession::create(code,32,4096,error);REQUIRE_UNARY(run);

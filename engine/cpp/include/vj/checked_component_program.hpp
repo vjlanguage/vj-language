@@ -900,6 +900,7 @@ private:
     // private optimized generations; ordinary freeze/restore keeps defaults.
     std::shared_ptr<ComponentCandidateMemory> candidate_memory_;
     mutable std::shared_ptr<ComponentCandidateMemory> runtime_memory_;
+    mutable std::mutex runtime_activation_mutex_;
     mutable std::mutex promotion_memory_mutex_;
     mutable std::shared_ptr<ComponentCandidateMemory> promotion_memory_;
     std::shared_ptr<const CheckedSourceProgram> source_;
@@ -3753,9 +3754,12 @@ public:
         return memory ? memory : candidate_memory_;
     }
     void activate_runtime_allocations() const {
-        if (!candidate_memory_ || std::atomic_load_explicit(&runtime_memory_, std::memory_order_acquire)) return;
-        auto memory = std::make_shared<ComponentCandidateMemory>(std::numeric_limits<std::size_t>::max());
-        if (!source_->transfer_runtime_budget(memory)) throw std::bad_alloc{};
+        if (!candidate_memory_) return;
+        std::lock_guard guard(runtime_activation_mutex_);
+        if (std::atomic_load_explicit(&runtime_memory_, std::memory_order_acquire)) return;
+        auto memory=source_->runtime_budget_owner(
+            std::make_shared<ComponentCandidateMemory>(std::numeric_limits<std::size_t>::max()));
+        if (!memory) throw std::bad_alloc{};
         direct_sites_.set_future_allocation_owner(memory);
         closure_sites_.set_future_allocation_owner(memory);
         indirect_sites_.set_future_allocation_owner(memory);
@@ -3815,7 +3819,11 @@ public:
         std::lock_guard lock(compiler_pool_mutex_);
         if (!runtime_compiler_pool_)
             runtime_compiler_pool_=component_candidate_make_shared<CompilerPool>(memory,memory);
-        return runtime_compiler_pool_->available() ? runtime_compiler_pool_.get() : nullptr;
+        if (!runtime_compiler_pool_->available()) {
+            runtime_compiler_pool_.reset();
+            throw std::bad_alloc{};
+        }
+        return runtime_compiler_pool_.get();
     }
     [[nodiscard]] bool materialize_deferred_body(std::uint32_t function,
         std::string& error) const {
@@ -3902,8 +3910,6 @@ public:
         if (!source_->lowering_context() && !linked_location) {
             error="linked deferred body has no retained storage location"; return false;
         }
-        const auto linked_literal_base=linked_location ? linked_location->bases.literal : 0;
-        const auto linked_capture_base=linked_location ? linked_location->bases.capture : 0;
         const auto lower_body = [this, function, &error, linked_location, allocation_memory]()
             -> CheckedExecutableBodyJobRegistry::Result {
             CheckedExecutableBodyJobRegistry::Result result;
@@ -3971,14 +3977,20 @@ public:
         // relocating private pools and publishing the authenticated body.
         std::lock_guard publication_guard(deferred_publication_mutex_);
         std::optional<CheckedFunctionTables> relocated_deferred_body;
-        if (lowered.body) relocated_deferred_body = *lowered.body;
-        if (relocated_deferred_body && linked_location) {
+        if (linked_location) {
             // Registries retain the same placement-independent private job as
             // the compiler leaf. Placement belongs to this publication only.
+            // Literals and captures remain local until the source appends
+            // their private pools at the actual publication offsets.
+            auto bases = linked_location->bases;
+            bases.literal = 0;
+            bases.capture = 0;
             relocated_deferred_body = CheckedProgramTablesLinker::relocate_function(
                 *lowered.body, lowered.resources.literals ? lowered.resources.literals->strings().size() : 0,
-                linked_location->bases, error, lowered.resources.captures ? lowered.resources.captures->size() : 0);
+                bases, error, lowered.resources.captures ? lowered.resources.captures->size() : 0);
             if (!relocated_deferred_body) return false;
+        } else {
+            relocated_deferred_body.emplace(*lowered.body);
         }
         if (relocated_deferred_body && !source_->lowering_context()) {
             // Package-owned lowering keeps type identities in the package
@@ -4000,39 +4012,6 @@ public:
                 return false;
             }
             const auto& owner_remap = linked_type_remap_table[owner_graph];
-            if (lowered.resources.literals) {
-                for (auto& instruction : relocated_deferred_body->instructions) {
-                    if (instruction.opcode != VJ_CPP_OPCODE_STRING_CONSTANT) continue;
-                    if (instruction.immediate < static_cast<std::int64_t>(linked_literal_base)) {
-                        error = "linked deferred body literal identity precedes its relocation base";
-                        return false;
-                    }
-                    const auto local = static_cast<std::size_t>(instruction.immediate -
-                        static_cast<std::int64_t>(linked_literal_base));
-                    if (local >= lowered.resources.literals->strings().size()) {
-                        error = "linked deferred body literal identity exceeds its publication table";
-                        return false;
-                    }
-                    instruction.immediate = static_cast<std::int64_t>(local);
-                }
-            }
-            if (lowered.resources.captures) {
-                for (auto& instruction : relocated_deferred_body->instructions) {
-                    if (instruction.opcode != VJ_CPP_OPCODE_MAKE_CLOSURE) continue;
-                    if (instruction.reserved < linked_capture_base) {
-                        error = "linked deferred body capture identity precedes its relocation base";
-                        return false;
-                    }
-                    const auto local = static_cast<std::size_t>(instruction.reserved - linked_capture_base);
-                    if (local > lowered.resources.captures->size() ||
-                        instruction.reserved2 > lowered.resources.captures->size() - local ||
-                        local > static_cast<std::size_t>(UINT32_MAX)) {
-                        error = "linked deferred body capture identity exceeds its publication table";
-                        return false;
-                    }
-                    instruction.reserved = static_cast<std::uint32_t>(local);
-                }
-            }
             const auto relocate_root = [&](std::uint32_t root) -> std::optional<std::uint32_t> {
                 if (!root) return 0u;
                 const auto source_node=source_types.canonical_node(root);
@@ -4116,7 +4095,7 @@ public:
             }
         }
         if (relocated_deferred_body &&
-            !source_->publish_materialized_body_impl(function, *relocated_deferred_body, lowered.resources, error,
+            !source_->publish_materialized_body_impl(function, std::move(*relocated_deferred_body), lowered.resources, error,
                 false, std::move(references),body_origin)) {
             return false;
         }

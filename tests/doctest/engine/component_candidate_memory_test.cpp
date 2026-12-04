@@ -50,6 +50,7 @@ TEST_CASE("transferable_owner_keeps_addresses_and_budget_accounting") {
     auto runtime=std::make_shared<ComponentCandidateMemory>(8192);
     auto owner=ComponentCandidateMemory::create_transferable_child_owner(candidate);
     REQUIRE_UNARY(owner && !ComponentCandidateMemory::create_child_owner(owner));
+    REQUIRE_UNARY(!owner->transfer_budget_to(candidate));
     auto* value=static_cast<std::uint64_t*>(owner->allocate(sizeof(std::uint64_t),alignof(std::uint64_t)));
     *value=1234;
     const auto candidate_before=candidate->budget_reserved_bytes();
@@ -57,6 +58,10 @@ TEST_CASE("transferable_owner_keeps_addresses_and_budget_accounting") {
     REQUIRE_UNARY(!owner->transfer_budget_to(runtime));
     optional.reset();
     REQUIRE_UNARY(owner->transfer_budget_to(runtime));
+    auto different_runtime=std::make_shared<ComponentCandidateMemory>(8192);
+    REQUIRE_UNARY(owner->transfer_budget_to(runtime));
+    REQUIRE_UNARY(!owner->transfer_budget_to(different_runtime));
+    REQUIRE_UNARY(owner->transferred_budget_owner()==runtime);
     REQUIRE_UNARY(*value==1234 && candidate->budget_reserved_bytes()==candidate_before-sizeof(std::uint64_t));
     REQUIRE_UNARY(runtime->budget_reserved_bytes()==sizeof(std::uint64_t));
     owner->deallocate(value,sizeof(std::uint64_t),alignof(std::uint64_t));
@@ -111,6 +116,41 @@ TEST_CASE("transferable_owner_accounts_concurrent_allocate_and_free") {
     worker.join();
     REQUIRE_UNARY(transferred && !failed.load() && completed.load()>before);
     REQUIRE_UNARY(owner->reserved_bytes()==0 && runtime->budget_reserved_bytes()==0);
+    owner.reset();
+    REQUIRE_UNARY(candidate->budget_reserved_bytes()==0);
+}
+
+TEST_CASE("transfer_wakes_waiters_without_releasing_other_optional_leases") {
+    auto candidate=std::make_shared<ComponentCandidateMemory>(4096);
+    auto runtime=std::make_shared<ComponentCandidateMemory>(8192);
+    auto owner=ComponentCandidateMemory::create_transferable_child_owner(candidate);
+    REQUIRE_UNARY(owner);
+    const auto available=candidate->limit_bytes()-candidate->budget_reserved_bytes();
+    REQUIRE_UNARY(available>1);
+    auto full=candidate->reserve_external(available-1);
+    auto optional=candidate->reserve_optional_external(1);
+    std::atomic<bool> completed{false}, failed{false};
+    std::thread waiter([&] {
+        try {
+            void* value=owner->allocate(64);
+            owner->deallocate(value,64);
+            completed.store(true);
+        } catch(...) { failed.store(true); }
+    });
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    while(candidate->core_admission_waiters()==0 && std::chrono::steady_clock::now()<deadline)
+        std::this_thread::yield();
+    const bool registered=candidate->core_admission_waiters()==1;
+    const bool transferred=owner->transfer_budget_to(runtime);
+    const auto wake_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    while(!completed.load() && !failed.load() && std::chrono::steady_clock::now()<wake_deadline)
+        std::this_thread::yield();
+    const bool woke_before_optional_release=completed.load();
+    optional.reset();
+    waiter.join();
+    REQUIRE_UNARY(registered && transferred && woke_before_optional_release && !failed.load());
+    REQUIRE_UNARY(candidate->core_admission_waiters()==0 && runtime->budget_reserved_bytes()==0);
+    full.reset();
     owner.reset();
     REQUIRE_UNARY(candidate->budget_reserved_bytes()==0);
 }

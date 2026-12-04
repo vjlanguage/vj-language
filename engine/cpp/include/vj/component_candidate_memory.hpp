@@ -125,8 +125,10 @@ public:
             owner_optional_reserved_.load(std::memory_order_acquire)!=0) return false;
         std::unique_lock guard(owner_budget_mutex_);
         if (owner_optional_reserved_.load(std::memory_order_acquire)!=0) return false;
-        if (budget_transferred_) return true;
-        if (budget_==target->budget_) return true;
+        if (budget_transferred_) return transferred_target_==target;
+        if (budget_==target->budget_) return false;
+        auto old_budget=budget_;
+        std::unique_lock admission(old_budget->admission_mutex);
         const auto amount=owner_reserved_.load(std::memory_order_acquire);
         auto current=target->budget_->reserved.load(std::memory_order_relaxed);
         for (;;) {
@@ -138,11 +140,21 @@ public:
         auto peak=target->budget_->peak.load(std::memory_order_relaxed);
         while(peak<total && !target->budget_->peak.compare_exchange_weak(peak,total,
                 std::memory_order_relaxed,std::memory_order_relaxed)) {}
-        budget_->reserved.fetch_sub(amount,std::memory_order_release);
+        old_budget->reserved.fetch_sub(amount,std::memory_order_release);
         budget_=target->budget_;
         limit_=target->limit_;
+        transferred_target_=target;
         budget_transferred_=true;
+        owner_budget_epoch_.fetch_add(1,std::memory_order_release);
+        admission.unlock();
+        old_budget->optional_released.notify_all();
         return true;
+    }
+
+    [[nodiscard]] std::shared_ptr<ComponentCandidateMemory> transferred_budget_owner() const {
+        if (!transferable_) return {};
+        std::shared_lock guard(owner_budget_mutex_);
+        return transferred_target_;
     }
 
     [[nodiscard]] std::size_t limit_bytes() const noexcept {
@@ -229,24 +241,63 @@ private:
     }
 
     void reserve(std::size_t bytes) {
-        std::shared_lock owner_guard(owner_budget_mutex_,std::defer_lock);
-        if(transferable_)owner_guard.lock();
-        if (try_reserve(bytes)) return;
-        std::unique_lock lock(budget_->admission_mutex);
-        const auto current_thread = budget_->optional_by_thread.find(std::this_thread::get_id());
-        if (current_thread != budget_->optional_by_thread.end() && current_thread->second != 0)
-            throw_limit(bytes);
-        if (budget_->optional_reserved == 0) {
+        if (!transferable_) {
             if (try_reserve(bytes)) return;
-            throw_limit(bytes);
+            std::unique_lock lock(budget_->admission_mutex);
+            const auto current_thread=budget_->optional_by_thread.find(std::this_thread::get_id());
+            if (current_thread!=budget_->optional_by_thread.end() && current_thread->second!=0)
+                throw_limit(bytes);
+            if (budget_->optional_reserved==0) {
+                if (try_reserve(bytes)) return;
+                throw_limit(bytes);
+            }
+            ++budget_->core_waiters;
+            budget_->optional_released.wait(lock,[&] { return budget_->optional_reserved==0; });
+            const bool reserved=try_reserve(bytes);
+            --budget_->core_waiters;
+            lock.unlock();
+            budget_->optional_released.notify_all();
+            if (!reserved) throw_limit(bytes);
+            return;
         }
-        ++budget_->core_waiters;
-        budget_->optional_released.wait(lock, [&] { return budget_->optional_reserved == 0; });
-        const bool reserved = try_reserve(bytes);
-        --budget_->core_waiters;
-        lock.unlock();
-        budget_->optional_released.notify_all();
-        if (!reserved) throw_limit(bytes);
+        std::shared_lock owner_guard(owner_budget_mutex_);
+        for (;;) {
+            if (try_reserve(bytes)) return;
+            auto observed=budget_;
+            const auto epoch=owner_budget_epoch_.load(std::memory_order_acquire);
+            std::unique_lock lock(observed->admission_mutex);
+            const auto current_thread = observed->optional_by_thread.find(std::this_thread::get_id());
+            if (current_thread != observed->optional_by_thread.end() && current_thread->second != 0)
+                throw_limit(bytes);
+            if (observed->optional_reserved == 0) {
+                if (try_reserve(bytes)) return;
+                throw_limit(bytes);
+            }
+            ++observed->core_waiters;
+            owner_guard.unlock();
+            try {
+                observed->optional_released.wait(lock,[&] {
+                    return observed->optional_reserved==0 ||
+                        owner_budget_epoch_.load(std::memory_order_acquire)!=epoch;
+                });
+            } catch (...) {
+                --observed->core_waiters;
+                lock.unlock();
+                observed->optional_released.notify_all();
+                throw;
+            }
+            lock.unlock();
+            owner_guard.lock();
+            lock.lock();
+            --observed->core_waiters;
+            const bool same_budget=budget_==observed;
+            const bool ready=observed->optional_reserved==0;
+            const bool reserved=same_budget && ready && try_reserve(bytes);
+            lock.unlock();
+            observed->optional_released.notify_all();
+            if (reserved) return;
+            if (same_budget && ready) throw_limit(bytes);
+        }
     }
 
     void reserve_optional(std::size_t bytes, std::thread::id thread) {
@@ -319,6 +370,8 @@ private:
     const bool transferable_ = false;
     mutable std::shared_mutex owner_budget_mutex_;
     bool budget_transferred_ = false;
+    std::shared_ptr<ComponentCandidateMemory> transferred_target_;
+    std::atomic<std::uint64_t> owner_budget_epoch_{0};
     std::atomic<std::size_t> owner_optional_reserved_{0};
     std::atomic<std::size_t> owner_reserved_{0};
     std::atomic<std::size_t> owner_peak_{0};

@@ -1525,7 +1525,10 @@ private:
         program.product_entry_admitted_ = program.owned_.entry_ < program.admitted_functions_->size() &&
             !(*program.admitted_functions_)[program.owned_.entry_].closure_code &&
             (*program.admitted_functions_)[program.owned_.entry_].parameters.empty();
-        if (program.candidate_memory_owner_) program.rebind_private_mutable_storage();
+        if (program.candidate_memory_owner_ && tier==PublicationTier::Baseline &&
+            std::any_of(program.owned_.functions_.begin(),program.owned_.functions_.end(),
+                [](const auto& body) { return body.descriptor.entry_block==VJ_CPP_LAZY_FUNCTION_ENTRY; }))
+            program.rebind_private_mutable_storage();
         return component_candidate_make_shared<CheckedSourceProgram>(
             candidate_memory, std::move(program));
     }
@@ -1745,11 +1748,16 @@ private:
         for(auto& row:admitted_storage_types_)transfer(row);
         admitted_types_.memory_owner=memory;
     }
-    [[nodiscard]] bool transfer_runtime_budget(const std::shared_ptr<ComponentCandidateMemory>& memory) const {
-        return !candidate_memory_owner_ || candidate_memory_owner_->transfer_budget_to(memory);
+    [[nodiscard]] std::shared_ptr<ComponentCandidateMemory> runtime_budget_owner(
+        const std::shared_ptr<ComponentCandidateMemory>& proposed) const {
+        if (!candidate_memory_owner_) return proposed;
+        if (auto existing=candidate_memory_owner_->transferred_budget_owner()) return existing;
+        if (candidate_memory_owner_->transfer_budget_to(proposed)) return proposed;
+        return candidate_memory_owner_->transferred_budget_owner();
     }
+    template<class Body>
     [[nodiscard]] bool publish_materialized_body_impl(std::uint32_t function,
-        const CheckedFunctionTables& body, const CheckedExecutableBodyResources& resources,
+        Body&& body, const CheckedExecutableBodyResources& resources,
         std::string& error, bool resources_relocated,
         std::shared_ptr<const CheckedFunctionRelocationCatalog> references,
         std::shared_ptr<const BodyOrigin> origin) const {
@@ -1779,7 +1787,7 @@ private:
         }
         auto relocated = candidate_memory_owner_
             ? body.clone_into(candidate_memory_owner_)
-            : body;
+            : CheckedFunctionTables(std::forward<Body>(body));
         // These bases and their appends are one source-generation transaction;
         // different components can publish into the same owner concurrently.
         const auto literal_base = owned_.literals_.strings().size();
