@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <limits>
 #include <mutex>
+#include <thread>
 #ifndef _WIN32
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -528,16 +529,21 @@ void mark_reserved_admission_phase_recorded(StartupTraceState* state, const char
 
 void write_phase_record(StartupTraceState* state, const char* phase, double duration_ms) {
     if (!state || !phase) return;
+    const auto observed = std::chrono::steady_clock::now();
     const double elapsed_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - state->started).count();
+        observed - state->started).count();
     char record[2048];
     const int size = std::snprintf(record, sizeof(record),
         "{\"schema\":\"vj.startup.v1\",\"phase\":\"%s\","
         "\"elapsed_ms\":%.3f,\"duration_ms\":%.3f,\"trace_pid\":%ld,"
-        "\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
+        "\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld,"
+        "\"steady_us\":%lld,\"thread_key\":%llu}\n",
         phase, elapsed_ms, duration_ms, trace_process_id(),
         static_cast<long long>(wall_unix_microseconds()),
-        static_cast<long long>(process_entry_unix_microseconds()));
+        static_cast<long long>(process_entry_unix_microseconds()),
+        static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(
+            observed.time_since_epoch()).count()),
+        static_cast<unsigned long long>(std::hash<std::thread::id>{}(std::this_thread::get_id())));
     if (size > 0 && static_cast<std::size_t>(size) < sizeof(record))
         write_record(state, record, static_cast<std::size_t>(size));
 }
@@ -588,10 +594,16 @@ void write_event(StartupTraceState* state, const char* phase, double duration_ms
             break;
         }
     }
+    // Collection pauses need individual timestamps for request correlation.
+    if (std::strcmp(phase, "cpp.component-gc.collect.complete") == 0) {
+        write_phase_record(state, phase, duration_ms);
+        return;
+    }
     // Semantic provenance records carry identities and encoded paths that
     // cannot fit in the fixed repeated-phase table. Preserve each record
     // under the trace's existing byte and event limits.
     constexpr const char* provenance_prefixes[] = {
+        "cpp.component-gc.interval.",
         "cpp.component-tier.trace-longest-safe-run.value.",
         "cpp.component-tier.trace-longest-resume-run.value.",
         "cpp.package.checked-provider.admitted.",
