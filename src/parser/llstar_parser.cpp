@@ -12,6 +12,7 @@ using enum ASTExprType;
 using enum ASTStmtType;
 #include "vj/parser_comments.hpp"
 #include "vj/token.hpp"
+#include "vj/template_string.hpp"
 
 using enum Visibility;
 using enum ASTPatternKind;
@@ -3141,6 +3142,7 @@ static ASTExpr* llstar_parse_interpolated_string_direct(LLStarParser* parser) {
     }
 
     ParserTokenLocation const loc = first_view.location;
+    const bool is_template = !first_view.lexeme.empty() && first_view.lexeme.front() == '`';
     size_t capacity = 8;
     size_t count = 0;
     ASTInterpPart* parts = static_cast<ASTInterpPart*>(
@@ -3242,7 +3244,22 @@ static ASTExpr* llstar_parse_interpolated_string_direct(LLStarParser* parser) {
         return nullptr;
     }
 
-    return ast_interpolated_str_impl(parser->arena, parts, count, loc);
+    for (size_t i = 0; i < count; ++i) {
+        if (parts[i].is_literal) {
+            std::size_t error_offset = 0;
+            if (!vj_decode_template_text({parts[i].as.string.value, parts[i].as.string.length}, is_template,
+                                         &error_offset)) {
+                const auto* failure = parts[i].as.string.value + error_offset;
+                vj::parser::llstar_error_in_source_impl(parser, loc,
+                    {first_view.lexeme.data(), static_cast<std::size_t>(failure - first_view.lexeme.data())},
+                    "Invalid template escape");
+                return nullptr;
+            }
+        }
+    }
+    ASTExpr* result = ast_interpolated_str_impl(parser->arena, parts, count, loc);
+    if (result) result->as.interpolated.is_template = is_template;
+    return result;
 }
 
 static bool llstar_primary_starts_lambda(LLStarParser* parser) {
@@ -8188,6 +8205,44 @@ Token* llstar_lookahead_impl(LLStarParser* parser, int k) {
 // ============================================================================
 // Error Handling
 // ============================================================================
+
+void llstar_error_in_source_impl(LLStarParser* parser, ParserTokenLocation start,
+                                 std::string_view prefix, const char* message) {
+    if (!parser || !parser->state || !message) return;
+    ErrorContext* errors = llstar_context(parser);
+    if (!errors) return;
+    ParserTokenLocation location = start;
+    const Lexer* lexer = vj::parser::token_stream_lexer_impl(ParseStateView(parser->state).stream());
+    if (lexer && lexer->source && start.offset <= std::strlen(lexer->source) &&
+        prefix.data() == lexer->source + start.offset) {
+        location = {1, 1, 0};
+        for (std::size_t i = 0; i < start.offset; ++i) {
+            ++location.offset;
+            if (lexer->source[i] == '\n') { ++location.line; location.column = 1; }
+            else ++location.column;
+        }
+    }
+    for (char ch : prefix) {
+        ++location.offset;
+        if (ch == '\n') { ++location.line; location.column = 1; }
+        else ++location.column;
+    }
+    const char* lexeme = prefix.data() + prefix.size();
+    if (llstar_is_speculating(parser)) {
+        if (!errors->pending_speculative_error_valid) {
+            errors->pending_speculative_error_message = message;
+            errors->pending_speculative_error_lexeme = lexeme;
+            errors->pending_speculative_error_lexeme_length = 1;
+            errors->pending_speculative_error_location = location;
+            errors->pending_speculative_error_valid = true;
+        }
+        return;
+    }
+    llstar_clear_pending_speculative_error(parser);
+    error_context_record_first(errors, location, lexeme, 1, message);
+    error_report(errors, 0, location, "Parse error at line %d near '%c': %s",
+                 static_cast<int>(location.line), *lexeme, message);
+}
 
 void llstar_error_impl(LLStarParser* parser, const char* message) {
     if (!parser || !parser->state || !message) {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <span>
@@ -27,19 +28,30 @@ class HttpRouteIndex final {
         }
     };
     using Edges = std::unordered_map<std::string, std::size_t, TextHash, std::equal_to<>>;
+    using Terminals = std::vector<std::pair<std::size_t, std::size_t>>;
+    struct ExactTerminal {
+        std::string method;
+        std::size_t index;
+    };
+    using Paths = std::unordered_map<std::string, std::vector<ExactTerminal>, TextHash, std::equal_to<>>;
     struct Node {
         Edges literals;
         std::optional<std::size_t> parameter;
-        std::optional<std::size_t> terminal;
+        Terminals terminals;
     };
     struct PatternShape {
         std::vector<bool> parameters;
     };
-    struct MethodRoutes {
-        Edges exact;
-        std::optional<std::size_t> parameter_root;
-    };
 public:
+    struct Resolution {
+        std::optional<std::size_t> index;
+        bool path_exists = false;
+        [[nodiscard]] std::int64_t encoded(bool distinguish_method_misses) const noexcept {
+            return index ? static_cast<std::int64_t>(*index) :
+                (distinguish_method_misses && path_exists ? -2 : -1);
+        }
+    };
+
     class Scratch final {
         friend class HttpRouteIndex;
         std::vector<std::string_view> segments;
@@ -53,7 +65,11 @@ public:
         for (std::size_t index = 0; index < routes.size(); ++index) {
             const auto& route = routes[index];
             if (!route.pattern.starts_with(':') && route.pattern.find("/:") == std::string::npos) {
-                methods_[route.method].exact.try_emplace(route.pattern, index);
+                auto& terminals = exact_[route.pattern];
+                if (std::none_of(terminals.begin(), terminals.end(), [&](const auto& entry) {
+                        return entry.method == route.method;
+                    }))
+                    terminals.push_back({route.method, index});
                 continue;
             }
             split(route.pattern, segments);
@@ -65,12 +81,8 @@ public:
                 if (parameter && segment.size() == 1) valid = false;
             }
             if (!valid) continue;
-            auto& root = methods_[route.method].parameter_root;
-            if (!root) {
-                root = nodes_.size();
-                nodes_.emplace_back();
-            }
-            auto node = *root;
+            if (nodes_.empty()) nodes_.emplace_back();
+            std::size_t node = 0;
             for (auto segment : segments) {
                 if (segment.starts_with(':')) {
                     if (!nodes_[node].parameter) {
@@ -94,17 +106,25 @@ public:
             // Equivalent shapes differ only in parameter names. A later
             // duplicate cannot replace the earlier registration under the
             // strict specificity relation, even after an intervening match.
-            if (!nodes_[node].terminal) nodes_[node].terminal = index;
+            register_terminal(nodes_[node].terminals, method_id(route.method), index);
         }
     }
 
     std::optional<std::size_t> match(std::string_view method, std::string_view path,
                                     Scratch& scratch) const {
-        const auto routes = methods_.find(method);
-        if (routes == methods_.end()) return std::nullopt;
-        const auto exact = routes->second.exact.find(path);
-        if (exact != routes->second.exact.end()) return exact->second;
-        if (!routes->second.parameter_root) return std::nullopt;
+        return resolve(method, path, scratch).index;
+    }
+
+    Resolution resolve(std::string_view method, std::string_view path, Scratch& scratch) const {
+        const auto exact = exact_.find(path);
+        Resolution result{std::nullopt, exact != exact_.end()};
+        if (result.path_exists) {
+            for (const auto& terminal : exact->second)
+                if (terminal.method == method) return {terminal.index, true};
+        }
+        const auto method_entry = methods_.find(method);
+        if (nodes_.empty() || (result.path_exists && method_entry == methods_.end()))
+            return result;
 
         scratch.segments.clear();
         scratch.pending.clear();
@@ -114,12 +134,17 @@ public:
             ~EndBorrow() { scratch.segments.clear(); }
         } end_borrow{scratch};
         split(path, scratch.segments);
-        scratch.pending.emplace_back(*routes->second.parameter_root, 0);
+        scratch.pending.emplace_back(0, 0);
         while (!scratch.pending.empty()) {
             const auto [node, position] = scratch.pending.back();
             scratch.pending.pop_back();
             if (position == scratch.segments.size()) {
-                if (nodes_[node].terminal) scratch.candidates.push_back(*nodes_[node].terminal);
+                const auto& terminals = nodes_[node].terminals;
+                if (terminals.empty()) continue;
+                result.path_exists = true;
+                if (method_entry == methods_.end()) return result;
+                if (auto index = terminal_for(terminals, method_entry->second))
+                    scratch.candidates.push_back(*index);
                 continue;
             }
             const auto segment = scratch.segments[position];
@@ -130,13 +155,24 @@ public:
                 scratch.pending.emplace_back(*nodes_[node].parameter, position + 1);
         }
         std::sort(scratch.candidates.begin(), scratch.candidates.end());
-        std::optional<std::size_t> selected;
         for (auto index : scratch.candidates) {
-            if (!selected || more_specific(shapes_[index], shapes_[*selected])) selected = index;
+            if (!result.index || more_specific(shapes_[index], shapes_[*result.index]))
+                result.index = index;
         }
-        return selected;
+        return result;
     }
 private:
+    std::size_t method_id(const std::string& method) {
+        return methods_.try_emplace(method, methods_.size()).first->second;
+    }
+    static std::optional<std::size_t> terminal_for(const Terminals& terminals, std::size_t method) {
+        for (const auto& [registered_method, index] : terminals)
+            if (registered_method == method) return index;
+        return std::nullopt;
+    }
+    static void register_terminal(Terminals& terminals, std::size_t method, std::size_t index) {
+        if (!terminal_for(terminals, method)) terminals.emplace_back(method, index);
+    }
     static void split(std::string_view text, std::vector<std::string_view>& output) {
         output.clear();
         std::size_t position = 0;
@@ -158,7 +194,8 @@ private:
         }
         return strict;
     }
-    std::unordered_map<std::string, MethodRoutes, TextHash, std::equal_to<>> methods_;
+    Edges methods_;
+    Paths exact_;
     std::vector<Node> nodes_;
     std::vector<PatternShape> shapes_;
 };

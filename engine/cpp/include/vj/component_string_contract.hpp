@@ -8,7 +8,7 @@ public:
     static bool supports(VJCompilerHostIdentity id) noexcept {
         using I=VJCompilerHostIdentity;
         switch(id){
-        case I::StringEqual:case I::StringNotEqual:case I::StringCompare:case I::StringConcat:
+        case I::StringEqual:case I::StringNotEqual:case I::StringCompare:case I::StringConcat:case I::StringIntegerToString:case I::StringFloatToString:
         case I::StringHostByteLength:case I::StringHostScalarLength:case I::StringHostSliceScalars:case I::StringHostConcat:
         case I::StringHostTrim:case I::StringHostToLower:case I::StringHostToUpper:case I::StringHostContains:
         case I::StringHostStartsWith:case I::StringHostEndsWith:case I::StringHostIndexOf:case I::StringHostReplace:
@@ -20,7 +20,7 @@ public:
     static bool allocates(VJCompilerHostIdentity id) noexcept {
         using I=VJCompilerHostIdentity;
         switch(id){
-        case I::StringConcat:case I::StringHostSliceScalars:case I::StringHostConcat:case I::StringHostTrim:
+        case I::StringConcat:case I::StringIntegerToString:case I::StringFloatToString:case I::StringHostSliceScalars:case I::StringHostConcat:case I::StringHostTrim:
         case I::StringHostToLower:case I::StringHostToUpper:case I::StringHostReplace:case I::StringHostSplit:
         case I::StringHostIntegerToString:case I::StringHostConcatParts:return true;
         default:return false;

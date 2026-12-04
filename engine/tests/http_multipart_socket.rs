@@ -183,3 +183,65 @@ async func main() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn configured_request_limit_accepts_file_larger_than_ten_mib() {
+    crate::isolate_test!(
+        configured_request_limit_accepts_file_larger_than_ten_mib,
+        __isolated_body_configured_request_limit_accepts_file_larger_than_ten_mib
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_configured_request_limit_accepts_file_larger_than_ten_mib() {
+    let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+    let source = r#"
+import bytes from "std.bytes"
+import { Header, Request, Response, ServerConfig } from "std.http"
+import { PathParameter, Route } from "std.httpRouter"
+import httpRouter from "std.httpRouter"
+async func handle(request: Request, _parameters: [PathParameter]) -> Response {
+    mut body = "multipart-mismatch"
+    if request.multipartError == null && request.multipartParts.length == 1 {
+        let payload = request.multipartParts[0].bytes
+        if bytes.len(payload) == 10485761 && (bytes.at(payload, 0) ?? -1) == 0 && (bytes.at(payload, 5242880) ?? -1) == 255 && (bytes.at(payload, 10485760) ?? -1) == 122 { body = "multipart-ok"; }
+    }
+    return Response { status: 200, headers: [], body: body, filePath: "", removeFileAfterOpen: false }
+}
+async func main() {
+    let routes: [Route] = [Route { method: "POST", pattern: "/upload", handler: handle }]
+    await httpRouter.serve(ServerConfig { host: "127.0.0.1", port: PORT, maxRequestBodyBytes: 12582912 }, routes)
+}
+"#.replace("PORT", &port.to_string());
+    let package = TemporaryPackage::new(&source);
+    let mut server = KillOnDrop(Some(Command::new(env!("CARGO_BIN_EXE_vj"))
+        .arg("run").arg(package.entry()).env("VJ_CACHE_DIR", package.0.join("cache"))
+        .stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap()));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut stream = loop {
+        if let Some(status) = server.0.as_mut().unwrap().try_wait().unwrap() {
+            let output = server.0.take().unwrap().wait_with_output().unwrap();
+            panic!("VJ multipart server exited ({status}): {}", String::from_utf8_lossy(&output.stderr));
+        }
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(stream) => break stream,
+            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            Err(error) => panic!("VJ multipart listener did not become ready: {error}"),
+        }
+    };
+    stream.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+    let mut body = b"--VjBoundary\r\nContent-Disposition: form-data; name=file; filename=file.bin\r\n\r\n".to_vec();
+    body.resize(body.len() + 10 * 1024 * 1024 + 1, b'x');
+    let payload_start = body.len() - (10 * 1024 * 1024 + 1);
+    body[payload_start] = 0;
+    body[payload_start + 5242880] = 255;
+    body[payload_start + 10485760] = 122;
+    body.extend_from_slice(b"\r\n--VjBoundary--\r\n");
+    write!(stream, "POST /upload HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary=VjBoundary\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+    stream.write_all(&body).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n") && response.ends_with("multipart-ok"), "{response}");
+}

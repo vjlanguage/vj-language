@@ -338,6 +338,7 @@ TEST_CASE("expr_extended_families_detect_leaf_mutation") {
         arena_alloc(&source, sizeof(ASTStructField)));
     fields[0] = ASTStructField{
         "text", 4, ast_interpolated_str(&source, parts, 1, loc), false, false};
+    fields[0].value->as.interpolated.is_template = true;
     ASTExpr** args = static_cast<ASTExpr**>(arena_alloc(&source, sizeof(ASTExpr*)));
     args[0] = ast_comptime_expr(
         &source, ast_struct_lit(&source, "Message", 7, fields, 1, loc), nullptr, false, loc);
@@ -345,6 +346,12 @@ TEST_CASE("expr_extended_families_detect_leaf_mutation") {
     ASTExpr const* copy = ast_clone_expr(&cloned, original, AST_CLONE_DEFAULT);
 
     REQUIRE(ast_expr_equal(original, copy, AST_CMP_DEFAULT));
+    ASTExpr* copied_template = copy->as.macro_call.args[0]
+                                   ->as.comptime.expr->as.struct_lit.fields[0].value;
+    REQUIRE(copied_template->as.interpolated.is_template);
+    copied_template->as.interpolated.is_template = false;
+    REQUIRE(!(ast_expr_equal(original, copy, AST_CMP_DEFAULT)));
+    copied_template->as.interpolated.is_template = true;
     ASTExpr* copied_scope = copy->as.macro_call.args[0]
                                 ->as.comptime.expr->as.struct_lit.fields[0]
                                 .value->as.interpolated.parts[0].as.expr;

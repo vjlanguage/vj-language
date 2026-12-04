@@ -23,7 +23,7 @@ struct RootSource;
 enum class ValueKind : std::uint8_t {
     Bool, Int, Float, String, Record, NullableString, NullableRecord, Array, NullableArray,
     Bytes, NullableBytes, NullableBool, NullableInt, NullableFloat,
-    Function, Variant, NullableVariant,
+    Function, Variant, NullableVariant, Any,
 };
 
 struct ValueType {

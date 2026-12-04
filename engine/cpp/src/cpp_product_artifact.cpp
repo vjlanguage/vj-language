@@ -8,6 +8,9 @@
 #include "cpp_product_diagnostics.hpp"
 #include <exception>
 #include <new>
+#if defined(__linux__) && defined(__aarch64__)
+#include <sched.h>
+#endif
 #ifdef __APPLE__
 #include <crt_externs.h>
 #include <spawn.h>
@@ -279,6 +282,16 @@ std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> vj_cpp_product_p
     if (aot_package) {
         StartupPhaseTimer image_phase(startup_trace_event, startup_trace_context,
             "cpp.source-component.emit-native-image");
+#if defined(__linux__) && defined(__aarch64__)
+        // Preserve body-and-plan order while removing per-body handoffs
+        // when the process can actually schedule on more than one CPU.
+        cpu_set_t available{};
+        if (::sched_getaffinity(0, sizeof(available), &available) == 0 &&
+            CPU_COUNT(&available) > 1 && !component->prepare_deferred_source_aot_plans(error)) {
+            set_error(error_buffer, error_buffer_size, error);
+            return {};
+        }
+#endif
         auto image = ComponentBaselineCode::emit_image(component, error);
         image_phase.finish();
         if (!image) {

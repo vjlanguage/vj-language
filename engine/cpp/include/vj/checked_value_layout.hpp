@@ -269,7 +269,7 @@ private:
                     case IR_TYPE_F32: case IR_TYPE_F64:
                         layout.words = 1;
                         break;
-                    case IR_TYPE_STRING: case IR_TYPE_BYTES: case IR_TYPE_ARRAY:
+                    case IR_TYPE_STRING: case IR_TYPE_BYTES: case IR_TYPE_ARRAY: case IR_TYPE_ANY:
                     case IR_TYPE_FUNCTION: case IR_TYPE_TASK:
                         layout.kind = ValueLayoutKind::Reference;
                         layout.words = 1;
@@ -302,7 +302,7 @@ private:
                     // A source pointer does not prove whether its payload is a
                     // GC reference, foreign resource or native capability.
                     // Require an explicit owner contract before supporting it.
-                    case IR_TYPE_PTR: case IR_TYPE_ANY:
+                    case IR_TYPE_PTR:
                     default:
                         error = "checked value layout lacks a representation contract for type kind " +
                             std::to_string(node.kind);

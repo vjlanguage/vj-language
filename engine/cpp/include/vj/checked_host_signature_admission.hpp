@@ -21,8 +21,9 @@ template<class NominalMap>
         case VJCompilerHostTypeKind::Bool: return node.kind == IR_TYPE_I1;
         case VJCompilerHostTypeKind::Void: return node.kind == IR_TYPE_VOID;
         case VJCompilerHostTypeKind::Int: return node.kind == IR_TYPE_I64;
+        case VJCompilerHostTypeKind::Float: return node.kind == IR_TYPE_F64;
         case VJCompilerHostTypeKind::Bytes: return node.kind == IR_TYPE_BYTES;
-        case VJCompilerHostTypeKind::Any: return false; // Erased ANY never enters this graph.
+        case VJCompilerHostTypeKind::Any: return node.kind == IR_TYPE_ANY;
         case VJCompilerHostTypeKind::Nominal: case VJCompilerHostTypeKind::Enum: {
             const auto found = nominal_anchors.find(static_cast<std::uint32_t>(identity));
             if (found != nominal_anchors.end() && graph.equivalent(index, found->second)) return true;

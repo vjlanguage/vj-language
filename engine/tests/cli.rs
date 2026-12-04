@@ -94,6 +94,71 @@ fn run_package(package: &TemporaryPackage) -> Command {
 }
 
 #[test]
+fn split_with_empty_delimiter_returns_unicode_scalars() {
+    crate::isolate_test!(
+        split_with_empty_delimiter_returns_unicode_scalars,
+        __isolated_body_split_with_empty_delimiter_returns_unicode_scalars
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_split_with_empty_delimiter_returns_unicode_scalars() {
+    let package = TemporaryPackage::new(r#"
+import strings from "std.string"
+func main() -> int {
+    let parts = strings.split("a你😀", "")
+    if parts.length != 3 || parts[0] != "a" || parts[1] != "你" || parts[2] != "😀" { return 1; }
+    if strings.split("", "").length != 0 { return 2; }
+    return 0
+}
+"#);
+    let output = run_package(&package).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn template_literals_render_and_reject_invalid_input() {
+    crate::isolate_test!(
+        template_literals_render_and_reject_invalid_input,
+        __isolated_body_template_literals_render_and_reject_invalid_input
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_template_literals_render_and_reject_invalid_input() {
+    let package = TemporaryPackage::new(r#"
+import io from "std.io"
+func main() -> int {
+    let name = "VJ"
+    io.print(`hello ${name} ${1 + 2}`)
+    io.print(`line\nnext`)
+    io.print(`literal \${name} and \`tick\``)
+    io.print(`outer ${`inner ${name}`}`)
+    io.print(`\u4f60\u{1f600}\x21 ${name}`)
+    io.print(`first
+second`)
+    return 0
+}
+"#);
+    let result = run_package(&package).output().unwrap();
+    assert_eq!(result.status.code(), Some(0), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(result.stdout, "hello VJ 3\nline\nnext\nliteral ${name} and `tick`\nouter inner VJ\n你😀! VJ\nfirst\nsecond\n".as_bytes());
+
+    for source in ["func main() -> int { let x = `open", "func main() -> int { let x = `${1` }"] {
+        let package = TemporaryPackage::new(source);
+        let result = run_package(&package).output().unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("unterminated template"));
+    }
+    for source in [r"func main() -> int { let x = `\u12xz`; return 0; }", r"func main() -> int { let x = `\u{110000}`; return 0; }"] {
+        let package = TemporaryPackage::new(source);
+        let result = run_package(&package).output().unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("invalid template escape"));
+    }
+}
+
+#[test]
 fn http_worker_setting_keeps_non_http_entry_single() {
     crate::isolate_test!(
         http_worker_setting_keeps_non_http_entry_single,

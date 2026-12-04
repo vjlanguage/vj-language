@@ -200,7 +200,7 @@ impl HttpDispatcher {
                 &content_type,
                 raw_body.clone(),
                 max_request_body_bytes,
-                crate::multipart_runtime::MAX_PART_BYTES,
+                crate::http_request_limits::effective_limit(max_request_body_bytes),
             )
             .await
             {

@@ -1183,6 +1183,56 @@ TEST_CASE("concurrent_cold_entry_publication_keeps_one_allocation") {
     concurrent_cold_entry_publication_keeps_one_allocation();
 }
 
+#if defined(__aarch64__) || defined(__arm64__)
+static void shared_aot_entries_keep_worker_trace_versions_private(bool image_backed) {
+    Invocation invocation(Scenario::Trace, false);
+    std::shared_ptr<const ComponentBaselineCode> base;
+    std::weak_ptr<const ComponentNativeImage> image_lifetime;
+    if (image_backed) {
+        auto image = ComponentBaselineCode::emit_image(invocation.program, invocation.error);
+        REQUIRE_UNARY(image);
+        const auto owned = std::make_shared<const ComponentNativeImage>(std::move(*image));
+        image_lifetime = owned;
+        base = ComponentBaselineCode::load_image(invocation.program, owned, invocation.error);
+    } else {
+        base = ComponentBaselineCode::compile(invocation.program, invocation.error, nullptr, nullptr, true);
+    }
+    REQUIRE_UNARY(base);
+    auto first = ComponentBaselineCode::create_worker_catalog(base, invocation.error);
+    auto second = ComponentBaselineCode::create_worker_catalog(base, invocation.error);
+    REQUIRE_UNARY(first);
+    REQUIRE_UNARY(second);
+    base.reset();
+    if (image_backed) CHECK_FALSE(image_lifetime.expired());
+    REQUIRE_UNARY(ComponentNativeInvocationFixture::install_trace(*first, invocation.error, nullptr, 3));
+    invocation.selected_tier = ComponentNativeEntryTier::Trace;
+    invocation.frame.trace_attempt = +[](void* raw) noexcept {
+        ++static_cast<Invocation*>(raw)->trace_attempts;
+    };
+    invocation.code = std::move(first);
+    invocation.run();
+    CHECK(invocation.trace_attempts == 1);
+    CHECK(invocation.control.exit == ComponentNativeExit::Return);
+    CHECK(invocation.word(2) == 42);
+
+    invocation.code = std::move(second);
+    invocation.cursor = {};
+    invocation.control = ComponentNativeControl{10};
+    invocation.word(2) = 0;
+    invocation.run();
+    CHECK(invocation.trace_attempts == 1);
+    CHECK(invocation.control.exit == ComponentNativeExit::Return);
+    CHECK(invocation.word(2) == 42);
+    invocation.code.reset();
+    if (image_backed) CHECK(image_lifetime.expired());
+}
+
+TEST_CASE("shared_aot_entries_keep_worker_trace_versions_private") {
+    shared_aot_entries_keep_worker_trace_versions_private(false);
+    shared_aot_entries_keep_worker_trace_versions_private(true);
+}
+#endif
+
 TEST_CASE("concurrent_version_publication_keeps_old_code_alive") {
     concurrent_version_publication_keeps_old_code_alive(false);
     concurrent_version_publication_keeps_old_code_alive(true);

@@ -1,5 +1,5 @@
 import io from "std.io"
-import { compileRoutes, matchRoute } from "intrinsic.httpRouter"
+import { compileRoutes, matchRoute, resolveRoute } from "intrinsic.httpRouter"
 
 func main() -> int {
     let first = compileRoutes(["GET", "GET", "POST"], ["/:x/b", "/a/:y", "/a/b"])
@@ -17,6 +17,15 @@ func main() -> int {
     if matchRoute(special, "GET", "/a/") != 0 { return 7 }
     if matchRoute(special, "GET", "/") != -1 { return 8 }
     if matchRoute(special, "GET", "/%ZZ") != 2 { return 9 }
+    if resolveRoute(copied, "GET", "/a/b") != 0 { return 10 }
+    if resolveRoute(copied, "HEAD", "/a/b") != -2 { return 11 }
+    if resolveRoute(copied, "GET", "/absent") != -1 { return 12 }
+    if resolveRoute(special, "POST", "/:") != -2 { return 13 }
+    let invalid = compileRoutes(["GET"], ["/:"])
+    if resolveRoute(invalid, "HEAD", "/a") != -1 { return 14 }
+    let wildcard = compileRoutes(["*"], ["/a"])
+    if resolveRoute(wildcard, "*", "/a") != 0 { return 15 }
+    if resolveRoute(wildcard, "GET", "/a") != -2 { return 16 }
     io.print("ROUTE_INDEX_PASS")
     return 0
 }

@@ -10,6 +10,7 @@
 #include <memory_resource>
 #include <mutex>
 #include <new>
+#include <shared_mutex>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
@@ -116,8 +117,39 @@ public:
 
     [[nodiscard]] static std::shared_ptr<ComponentCandidateMemory> create_child_owner(
         const std::shared_ptr<ComponentCandidateMemory>& parent);
+    [[nodiscard]] static std::shared_ptr<ComponentCandidateMemory> create_transferable_child_owner(
+        const std::shared_ptr<ComponentCandidateMemory>& parent);
 
-    [[nodiscard]] std::size_t limit_bytes() const noexcept { return limit_; }
+    [[nodiscard]] bool transfer_budget_to(const std::shared_ptr<ComponentCandidateMemory>& target) {
+        if (!transferable_ || !target || target.get()==this || target->transferable_ ||
+            owner_optional_reserved_.load(std::memory_order_acquire)!=0) return false;
+        std::unique_lock guard(owner_budget_mutex_);
+        if (owner_optional_reserved_.load(std::memory_order_acquire)!=0) return false;
+        if (budget_transferred_) return true;
+        if (budget_==target->budget_) return true;
+        const auto amount=owner_reserved_.load(std::memory_order_acquire);
+        auto current=target->budget_->reserved.load(std::memory_order_relaxed);
+        for (;;) {
+            if (amount>target->limit_ || current>target->limit_-amount) return false;
+            if (target->budget_->reserved.compare_exchange_weak(current,current+amount,
+                    std::memory_order_acq_rel,std::memory_order_relaxed)) break;
+        }
+        const auto total=current+amount;
+        auto peak=target->budget_->peak.load(std::memory_order_relaxed);
+        while(peak<total && !target->budget_->peak.compare_exchange_weak(peak,total,
+                std::memory_order_relaxed,std::memory_order_relaxed)) {}
+        budget_->reserved.fetch_sub(amount,std::memory_order_release);
+        budget_=target->budget_;
+        limit_=target->limit_;
+        budget_transferred_=true;
+        return true;
+    }
+
+    [[nodiscard]] std::size_t limit_bytes() const noexcept {
+        std::shared_lock guard(owner_budget_mutex_,std::defer_lock);
+        if(transferable_)guard.lock();
+        return limit_;
+    }
     [[nodiscard]] std::size_t reserved_bytes() const noexcept {
         return owner_reserved_.load(std::memory_order_acquire);
     }
@@ -125,16 +157,24 @@ public:
         return owner_peak_.load(std::memory_order_acquire);
     }
     [[nodiscard]] std::size_t budget_reserved_bytes() const noexcept {
+        std::shared_lock guard(owner_budget_mutex_,std::defer_lock);
+        if(transferable_)guard.lock();
         return budget_->reserved.load(std::memory_order_acquire);
     }
     [[nodiscard]] std::size_t budget_peak_reserved_bytes() const noexcept {
+        std::shared_lock guard(owner_budget_mutex_,std::defer_lock);
+        if(transferable_)guard.lock();
         return budget_->peak.load(std::memory_order_acquire);
     }
     [[nodiscard]] std::size_t optional_reserved_bytes() const {
+        std::shared_lock owner_guard(owner_budget_mutex_,std::defer_lock);
+        if(transferable_)owner_guard.lock();
         std::lock_guard lock(budget_->admission_mutex);
         return budget_->optional_reserved;
     }
     [[nodiscard]] std::size_t core_admission_waiters() const {
+        std::shared_lock owner_guard(owner_budget_mutex_,std::defer_lock);
+        if(transferable_)owner_guard.lock();
         std::lock_guard lock(budget_->admission_mutex);
         return budget_->core_waiters;
     }
@@ -158,10 +198,10 @@ public:
 
     ComponentCandidateMemory(ChildOwnerToken, std::shared_ptr<Budget> budget,
         std::size_t limit, std::pmr::memory_resource* upstream,
-        std::shared_ptr<ComponentCandidateMemory> parent) noexcept
+        std::shared_ptr<ComponentCandidateMemory> parent, bool transferable = false) noexcept
         : budget_(std::move(budget)), limit_(limit),
           upstream_(upstream ? upstream : std::pmr::new_delete_resource()),
-          parent_(std::move(parent)) {}
+          parent_(std::move(parent)), transferable_(transferable) {}
 
 private:
     bool try_reserve(std::size_t bytes) {
@@ -189,6 +229,8 @@ private:
     }
 
     void reserve(std::size_t bytes) {
+        std::shared_lock owner_guard(owner_budget_mutex_,std::defer_lock);
+        if(transferable_)owner_guard.lock();
         if (try_reserve(bytes)) return;
         std::unique_lock lock(budget_->admission_mutex);
         const auto current_thread = budget_->optional_by_thread.find(std::this_thread::get_id());
@@ -208,6 +250,8 @@ private:
     }
 
     void reserve_optional(std::size_t bytes, std::thread::id thread) {
+        std::shared_lock owner_guard(owner_budget_mutex_,std::defer_lock);
+        if(transferable_)owner_guard.lock();
         std::lock_guard lock(budget_->admission_mutex);
         if (budget_->core_waiters != 0) throw_limit(bytes);
         auto [thread_reservation, inserted] = budget_->optional_by_thread.try_emplace(thread, 0);
@@ -217,10 +261,13 @@ private:
         }
         thread_reservation->second += bytes;
         budget_->optional_reserved += bytes;
+        owner_optional_reserved_.fetch_add(bytes,std::memory_order_release);
     }
 
     void release_external(std::size_t bytes, bool optional = false,
         std::thread::id optional_thread = {}) noexcept {
+        std::shared_lock owner_guard(owner_budget_mutex_,std::defer_lock);
+        if(transferable_)owner_guard.lock();
         if (optional) {
             std::lock_guard lock(budget_->admission_mutex);
             if (budget_->optional_reserved < bytes) std::terminate();
@@ -230,6 +277,7 @@ private:
             thread_reservation->second -= bytes;
             if (thread_reservation->second == 0) budget_->optional_by_thread.erase(thread_reservation);
             budget_->optional_reserved -= bytes;
+            owner_optional_reserved_.fetch_sub(bytes,std::memory_order_release);
             owner_reserved_.fetch_sub(bytes, std::memory_order_release);
             budget_->reserved.fetch_sub(bytes, std::memory_order_release);
             if (budget_->optional_reserved == 0) budget_->optional_released.notify_all();
@@ -265,9 +313,13 @@ private:
     }
 
     std::shared_ptr<Budget> budget_;
-    const std::size_t limit_;
+    std::size_t limit_;
     std::pmr::memory_resource* const upstream_;
     std::shared_ptr<ComponentCandidateMemory> parent_;
+    const bool transferable_ = false;
+    mutable std::shared_mutex owner_budget_mutex_;
+    bool budget_transferred_ = false;
+    std::atomic<std::size_t> owner_optional_reserved_{0};
     std::atomic<std::size_t> owner_reserved_{0};
     std::atomic<std::size_t> owner_peak_{0};
 };
@@ -304,10 +356,18 @@ public:
 
 inline std::shared_ptr<ComponentCandidateMemory> ComponentCandidateMemory::create_child_owner(
     const std::shared_ptr<ComponentCandidateMemory>& parent) {
-    if (!parent) return {};
+    if (!parent || parent->transferable_) return {};
     return std::allocate_shared<ComponentCandidateMemory>(
         ComponentCandidateOwnerAllocator<ComponentCandidateMemory>{parent},
         ChildOwnerToken{}, parent->budget_, parent->limit_, parent->upstream_, parent);
+}
+
+inline std::shared_ptr<ComponentCandidateMemory> ComponentCandidateMemory::create_transferable_child_owner(
+    const std::shared_ptr<ComponentCandidateMemory>& parent) {
+    if (!parent || parent->transferable_) return {};
+    return std::allocate_shared<ComponentCandidateMemory>(
+        ComponentCandidateOwnerAllocator<ComponentCandidateMemory>{parent},
+        ChildOwnerToken{}, parent->budget_, parent->limit_, parent->upstream_, parent, true);
 }
 
 } // namespace vj::engine::cpp

@@ -573,6 +573,7 @@ static void clone_expr_match(Arena* arena, ASTExpr* clone, const ASTExpr* expr,
 static bool clone_expr_interpolated(Arena* arena, ASTExpr* clone, const ASTExpr* expr,
                                     ASTCloneFlags flags) {
     clone->as.interpolated.part_count = expr->as.interpolated.part_count;
+    clone->as.interpolated.is_template = expr->as.interpolated.is_template;
     if (expr->as.interpolated.part_count == 0 || !expr->as.interpolated.parts) {
         return true;
     }

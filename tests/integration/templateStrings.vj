@@ -1,0 +1,63 @@
+import io from "std.io"
+import bytes from "std.bytes"
+
+struct TemplatePoint { x: int }
+
+func main() -> int {
+    let name = "VJ"
+    if `hello ${name} ${1 + 2} ${true} ${false} ${1.25}` != "hello VJ 3 true false 1.25" {
+        return 1
+    }
+    if `line\n${name}` != "line\nVJ" {
+        return 2
+    }
+    if `\u4f60\u{1f600}\x21 ${name}` != "你😀! VJ" {
+        return 3
+    }
+    if `\u4f60\u{1f600}\x21` != "你😀!" {
+        return 9
+    }
+    if `\uD83D\uDE00` != "😀" || `\uD83D\uDE00 ${name}` != "😀 VJ" {
+        return 13
+    }
+    if `\u{D83D}\u{DE00}` != "😀" || `\uD83D\u{DE00}` != "😀" || `\u{D83D}\uDE00` != "😀" {
+        return 15
+    }
+    if `\${name} ${name}` != ("$" + "{name} VJ") {
+        return 4
+    }
+    if `outer ${`inner ${name}`}` != "outer inner VJ" {
+        return 5
+    }
+    if `first
+second` != "first\nsecond" {
+        return 6
+    }
+    if `${0.0000001}` != "0.0000001" || `${1000000000000000.0}` != "1000000000000000" {
+        return 7
+    }
+    if `${-0.0}` != "-0" || `${0.0}` != "0" || `${-1.25}` != "-1.25" {
+        return 14
+    }
+    let key = "page"
+    let page = "42"
+    if `?${key}=${page}` != ("?" + key + "=" + page) {
+        return 8
+    }
+    let values = [1, 2]
+    let missing: int? = null
+    let point = TemplatePoint { x: 1 }
+    if `${values}` != "1,2" || `${missing}` != "null" || `${point}` != "[object Object]" {
+        return 10
+    }
+    let present: int? = 7
+    let nested = [[1, 2], [3, 4]]
+    let flags = [true, false]
+    if `${present}` != "7" || `${nested}` != "1,2,3,4" || `${flags}` != "true,false" {
+        return 11
+    }
+    let data = bytes.fromString("abc")
+    if `${data}` != "[bytes 3]" { return 12 }
+    io.print("template strings ok")
+    return 0
+}

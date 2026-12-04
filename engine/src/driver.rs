@@ -464,17 +464,32 @@ fn execute_http_worker_group(
         fn drop(&mut self) { let _ = self.0.send(()); }
     }
     let rate_limits = Arc::new(Mutex::new(crate::http_rate_limit::RateLimitTable::default()));
+    #[cfg(feature = "solution-native-baseline")]
+    let native_compilation = (count > 1)
+        .then(|| crate::native_baseline::NativeHttpCompilation::new(cfg, entry))
+        .transpose()
+        .map_err(|error| format!("HTTP execution worker failed: {:?}", RunFailure::Runtime(error)))?;
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..count).map(|_| {
             let register = register.clone();
             let rate_limits = rate_limits.clone();
             let finished = finished.clone();
+            #[cfg(feature = "solution-native-baseline")]
+            let native_compilation = native_compilation.as_ref();
             scope.spawn(move || {
                 let _exit = WorkerExit(finished);
                 let mut host = crate::host::ProcessHost::default();
                 host.configure_entry_source(source)?;
                 host.configure_http_execution_worker(register, rate_limits);
-                match execute_cfg_entry(cfg, entry, &mut host, true) {
+                #[cfg(feature = "solution-native-baseline")]
+                let result = if let Some(compilation) = native_compilation {
+                    compilation.run(&mut host).map_err(RunFailure::Runtime).and_then(validate_cfg_result)
+                } else {
+                    execute_cfg_entry(cfg, entry, &mut host, true)
+                };
+                #[cfg(not(feature = "solution-native-baseline"))]
+                let result = execute_cfg_entry(cfg, entry, &mut host, true);
+                match result {
                     Ok(RuntimeValue::Null | RuntimeValue::Integer(0)) => Ok(()),
                     Ok(value) => Err(format!("HTTP execution worker returned {value:?}")),
                     Err(error) => Err(format!("HTTP execution worker failed: {error:?}")),
@@ -535,6 +550,10 @@ fn execute_cfg_entry(
 ) -> Result<RuntimeValue, RunFailure> {
     let result = crate::execution_backend::execute_entry(cfg, entry, host, complete_async_entry)
         .map_err(RunFailure::Runtime)?;
+    validate_cfg_result(result)
+}
+
+fn validate_cfg_result(result: RuntimeValue) -> Result<RuntimeValue, RunFailure> {
     if runtime_value_contains_interpreter_owned_state(&result) {
         return Err(RunFailure::RuntimeValueEscapesInterpreter);
     }
@@ -647,7 +666,7 @@ fn try_run_cached_entry(
     startup_trace.record("artifact.cache.restore", ",\"accepted\":true");
     let entry = parts.entry_declaration();
     let program = parts.program();
-    if crate::cfg_liveness::analyze_cfg_async_liveness(&program).is_err() {
+    if program.suspension_liveness_index().is_err() {
         startup_trace.record(
             "artifact.cache.async_liveness",
             ",\"accepted\":false",
@@ -1186,7 +1205,7 @@ mod tests {
         observe_response: Option<(usize, usize)>,
         route_module: Option<usize>,
         compile_routes: Option<usize>,
-        match_route: Option<usize>,
+        resolve_route: Option<usize>,
         http_module: Option<usize>,
         serve_http: Option<usize>,
         callback: Option<HostCallbackHandle>,
@@ -1220,7 +1239,7 @@ mod tests {
                 observe_response: None,
                 route_module: None,
                 compile_routes: None,
-                match_route: None,
+                resolve_route: None,
                 http_module: None,
                 serve_http: None,
                 callback: None,
@@ -1292,11 +1311,11 @@ mod tests {
                             .functions
                             .iter()
                             .position(|function| function.name == "compileRoutes");
-                        self.match_route = module
+                        self.resolve_route = module
                             .spec
                             .functions
                             .iter()
-                            .position(|function| function.name == "matchRoute");
+                            .position(|function| function.name == "resolveRoute");
                     }
                     "intrinsic.http" => {
                         self.http_module = Some(module.id.index());
@@ -1332,7 +1351,7 @@ mod tests {
             if self.query.is_some()
                 && self.route_module.is_some()
                 && self.compile_routes.is_some()
-                && self.match_route.is_some()
+                && self.resolve_route.is_some()
                 && self.http_module.is_some()
                 && self.serve_http.is_some()
             {
@@ -5761,6 +5780,20 @@ async func main() -> int {
                 liveness.function == crate::cfg_liveness::CfgFunctionIdentity::Declaration(main)
             })
             .expect("async entry has liveness facts");
+        let index = cfg.suspension_liveness_index().expect("indexes suspensions");
+        let clone = cfg.clone();
+        let shared = clone.suspension_liveness_index().expect("shares suspensions");
+        assert!(std::sync::Arc::ptr_eq(&index, &shared));
+        for suspension in &main_liveness.suspensions {
+            assert_eq!(
+                index.get(&(main_liveness.function, suspension.block)),
+                Some(suspension)
+            );
+        }
+        let mut changed = clone;
+        std::sync::Arc::make_mut(&mut changed.modules).clear();
+        assert!(changed.suspension_liveness_index().unwrap().is_empty());
+        assert!(!index.is_empty());
         let frame_layouts =
             crate::native_frame_layout::NativeFrameLayoutRegistry::from_program(&cfg)
                 .expect("async record has checked frame layout");
@@ -8822,7 +8855,7 @@ func main() -> int {
             starts_with_ordinal: Option<usize>,
             route_index_module: Option<usize>,
             compile_routes_ordinal: Option<usize>,
-            match_route_ordinal: Option<usize>,
+            resolve_route_ordinal: Option<usize>,
             http_module: Option<usize>,
             serve_http_ordinal: Option<usize>,
             filesystem_calls: usize,
@@ -8853,11 +8886,11 @@ func main() -> int {
                                 .functions
                                 .iter()
                                 .position(|function| function.name == "compileRoutes");
-                            self.match_route_ordinal = module
+                            self.resolve_route_ordinal = module
                                 .spec
                                 .functions
                                 .iter()
-                                .position(|function| function.name == "matchRoute");
+                                .position(|function| function.name == "resolveRoute");
                         }
                         "intrinsic.string" => {
                             self.string_module = Some(module.id.index());
@@ -8887,7 +8920,7 @@ func main() -> int {
                     && self.create_directory_ordinal.is_some()
                     && self.route_index_module.is_some()
                     && self.compile_routes_ordinal.is_some()
-                    && self.match_route_ordinal.is_some()
+                    && self.resolve_route_ordinal.is_some()
                     && self.string_module.is_some()
                     && self.split_ordinal.is_some()
                     && self.starts_with_ordinal.is_some()
@@ -8974,9 +9007,9 @@ func main() -> int {
                         .map_err(|error| format!("{error:?}"));
                 }
                 if Some(id.module().index()) == self.route_index_module
-                    && Some(id.ordinal()) == self.match_route_ordinal
+                    && Some(id.ordinal()) == self.resolve_route_ordinal
                 {
-                    self.call_order.push("httpRouter.matchRoute");
+                    self.call_order.push("httpRouter.resolveRoute");
                     return Ok(RuntimeValue::Integer(-1));
                 }
                 if Some(id.module().index()) == self.http_module
@@ -9064,7 +9097,7 @@ func main() -> int {{
             native_host.call_order
         );
         assert_eq!(native_host.filesystem_calls, 1);
-        assert_eq!(native_host.compile_routes_calls, 2);
+        assert_eq!(native_host.compile_routes_calls, 1);
         assert!(
             native_host.call_order.contains(&"httpRouter.compileRoutes")
                 && native_host.call_order.contains(&"http.serveHttp")
@@ -9088,7 +9121,7 @@ func main() -> int {{
                 if message == "test stops before HTTP listener startup"
         ));
         assert_eq!(interpreter_host.filesystem_calls, 1);
-        assert_eq!(interpreter_host.compile_routes_calls, 2);
+        assert_eq!(interpreter_host.compile_routes_calls, 1);
         assert!(
             interpreter_host
                 .call_order
@@ -13335,6 +13368,17 @@ async func main() -> int {
                         name: "matchRoute".to_owned(),
                         signature: ExternalFunctionSignature {
                             parameters: vec![
+                                route_index.clone(),
+                                ExternalType::Builtin(BuiltinType::String),
+                                ExternalType::Builtin(BuiltinType::String),
+                            ],
+                            result: ExternalType::Builtin(BuiltinType::Int),
+                        },
+                    },
+                    HostFunctionSpec {
+                        name: "resolveRoute".to_owned(),
+                        signature: ExternalFunctionSignature {
+                            parameters: vec![
                                 route_index,
                                 ExternalType::Builtin(BuiltinType::String),
                                 ExternalType::Builtin(BuiltinType::String),
@@ -14327,6 +14371,17 @@ async func main() -> int {
                         name: "matchRoute".to_owned(),
                         signature: ExternalFunctionSignature {
                             parameters: vec![
+                                route_index.clone(),
+                                ExternalType::Builtin(BuiltinType::String),
+                                ExternalType::Builtin(BuiltinType::String),
+                            ],
+                            result: ExternalType::Builtin(BuiltinType::Int),
+                        },
+                    },
+                    HostFunctionSpec {
+                        name: "resolveRoute".to_owned(),
+                        signature: ExternalFunctionSignature {
+                            parameters: vec![
                                 route_index,
                                 ExternalType::Builtin(BuiltinType::String),
                                 ExternalType::Builtin(BuiltinType::String),
@@ -14597,7 +14652,7 @@ async func main() -> int {
             decode_path_segment: Option<usize>,
             route_module: Option<usize>,
             compile_routes: Option<usize>,
-            match_route: Option<usize>,
+            resolve_route: Option<usize>,
             http_module: Option<usize>,
             serve_http: Option<usize>,
             callback: Option<HostCallbackHandle>,
@@ -14647,11 +14702,11 @@ async func main() -> int {
                                 .functions
                                 .iter()
                                 .position(|function| function.name == "compileRoutes");
-                            self.match_route = module
+                            self.resolve_route = module
                                 .spec
                                 .functions
                                 .iter()
-                                .position(|function| function.name == "matchRoute");
+                                .position(|function| function.name == "resolveRoute");
                         }
                         "intrinsic.url" => {
                             self.url_module = Some(module.id.index());
@@ -14681,14 +14736,14 @@ async func main() -> int {
                     && self.decode_path_segment.is_some()
                     && self.route_module.is_some()
                     && self.compile_routes.is_some()
-                    && self.match_route.is_some()
+                    && self.resolve_route.is_some()
                     && self.http_module.is_some()
                     && self.serve_http.is_some()
                 {
                     Ok(())
                 } else {
                     Err(format!(
-                        "serve-path test host ABI is incomplete (string={:?}, split={:?}, startsWith={:?}, scalarLength={:?}, sliceScalars={:?}, url={:?}, decodePathSegment={:?}, router={:?}, compileRoutes={:?}, matchRoute={:?}, http={:?}, serveHttp={:?})",
+                        "serve-path test host ABI is incomplete (string={:?}, split={:?}, startsWith={:?}, scalarLength={:?}, sliceScalars={:?}, url={:?}, decodePathSegment={:?}, router={:?}, compileRoutes={:?}, resolveRoute={:?}, http={:?}, serveHttp={:?})",
                         self.string_module,
                         self.split,
                         self.starts_with,
@@ -14698,7 +14753,7 @@ async func main() -> int {
                         self.decode_path_segment,
                         self.route_module,
                         self.compile_routes,
-                        self.match_route,
+                        self.resolve_route,
                         self.http_module,
                         self.serve_http,
                     ))
@@ -14778,7 +14833,7 @@ async func main() -> int {
                         .map_err(|error| format!("{error:?}"));
                 }
                 if Some(id.module().index()) == self.route_module
-                    && Some(id.ordinal()) == self.match_route
+                    && Some(id.ordinal()) == self.resolve_route
                 {
                     let [
                         RuntimeValue::HttpRouteIndex(index),
@@ -14786,7 +14841,7 @@ async func main() -> int {
                         RuntimeValue::String(path),
                     ] = arguments
                     else {
-                        return Err("matchRoute arguments are malformed".to_owned());
+                        return Err("resolveRoute arguments are malformed".to_owned());
                     };
                     if !tasks.owns_http_route_index(index) {
                         return Err(
@@ -14794,11 +14849,8 @@ async func main() -> int {
                         );
                     }
                     let result = index
-                        .match_route(method, path)
-                        .map(i64::try_from)
-                        .transpose()
-                        .map_err(|_| "HTTP route index exceeds the VJ integer range".to_owned())?
-                        .unwrap_or(-1);
+                        .resolve(method, path)
+                        .ok_or_else(|| "HTTP route index exceeds the VJ integer range".to_owned())?;
                     return Ok(RuntimeValue::Integer(result));
                 }
                 if Some(id.module().index()) == self.string_module
@@ -15676,16 +15728,16 @@ async func main() -> int {
 
     #[cfg(feature = "solution-native-baseline")]
     #[test]
-    fn native_preflight_rejects_reachable_template_before_execution() {
+    fn native_preflight_rejects_invalid_template_span_before_execution() {
         crate::isolate_test!(
-            native_preflight_rejects_reachable_template_before_execution,
-            __isolated_body_native_preflight_rejects_reachable_template_before_execution
+            native_preflight_rejects_invalid_template_span_before_execution,
+            __isolated_body_native_preflight_rejects_invalid_template_span_before_execution
         );
     }
 
     #[cfg(feature = "solution-native-baseline")]
     #[allow(dead_code)]
-    fn __isolated_body_native_preflight_rejects_reachable_template_before_execution() {
+    fn __isolated_body_native_preflight_rejects_invalid_template_span_before_execution() {
         fn audit_module_spec() -> HostModuleSpec {
             HostModuleSpec {
                 key: HostModuleKey {
@@ -15797,7 +15849,7 @@ async func main() -> int {
             })
             .expect("helper has a string literal");
         literal.kind = crate::cfg_ir::CfgInstructionKind::Template(vec![
-            crate::cfg_ir::CfgTemplatePart::Text(template_span),
+            crate::cfg_ir::CfgTemplatePart::Text(crate::syntax::Span { start: usize::MAX, end: template_span.end }),
         ]);
 
         let mut host = AuditHost::default();
@@ -15808,7 +15860,7 @@ async func main() -> int {
                 Err(crate::execution::RuntimeError {
                     kind: RuntimeErrorKind::NativeBackendCompile(ref message),
                     ..
-                }) if message.contains("does not lower template interpolation")
+                }) if message.contains("native template has an unsupported checked part")
             ),
             "unexpected execution result: {result:?}"
         );
@@ -16043,6 +16095,97 @@ async func main() -> int {
             "unexpected execution result: {result:?}"
         );
         assert_eq!(host.calls, 0, "preflight runs before application effects");
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[test]
+    fn native_template_any_survives_runtime_collection() {
+        crate::isolate_test!(native_template_any_survives_runtime_collection, __isolated_body_native_template_any_survives_runtime_collection);
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    #[allow(dead_code)]
+    fn __isolated_body_native_template_any_survives_runtime_collection() {
+        let package = TempPackage::new(r#"
+func main() -> int {
+    let value: any = "kept"
+    mut index = 0
+    let mut latest: func(int) -> int = (amount: int) => amount
+    while index < 2200 {
+        mut captured = index
+        let churn: func(int) -> int = (amount: int) => {
+            captured = captured + amount
+            return captured
+        }
+        latest = churn
+        index = index + 1
+    }
+    if `${value}` != "kept" { return 1 }
+    return latest(1)
+}
+"#);
+        let resolver = PackageResolver::load(package.entry(), package.stdlib(), []).expect("package resolves");
+        let session = CompilationSession::load(package.entry(), &VjSourceParser, &resolver).expect("package loads");
+        let checked = CheckedProgram::check(&session, &PreludeSymbols::default()).expect("program checks");
+        let main = checked.module_analysis().module_symbols[session.graph().entry().index()]
+            .declaration("main").expect("main exists");
+        let cfg = checked.lower_typed_cfg().expect("program lowers");
+        let mut backend = crate::native_baseline::NativeBaselineBackend;
+        let mut host = NoHostFunctions;
+        let mut native = crate::execution_backend::ExecutionBackend::create_session(&mut backend, &cfg, &mut host)
+            .expect("native session starts");
+        let result = crate::execution_backend::ExecutionSession::run_application(&mut native, main, false)
+            .expect("native executes Any after collection");
+        let (collections, reclaimed) = native.runtime_heap_gc_stats();
+        assert!(collections > 0 && reclaimed > 0, "collections={collections}, reclaimed={reclaimed}");
+        assert_eq!(result, RuntimeValue::Integer(2200));
+
+        let package = TempPackage::new(r#"
+async func main() -> int {
+    let value: any = "kept"
+    let ready = await fetch()
+    mut index = 0
+    let mut latest: func(int) -> int = (amount: int) => amount
+    while index < 2200 {
+        mut captured = index
+        let churn: func(int) -> int = (amount: int) => {
+            captured = captured + amount
+            return captured
+        }
+        latest = churn
+        index = index + 1
+    }
+    if `${value}` != "kept" { return 1 }
+    return latest(1) + ready
+}
+"#);
+        let resolver = PackageResolver::load(package.entry(), package.stdlib(), []).expect("async package resolves");
+        let session = CompilationSession::load(package.entry(), &VjSourceParser, &resolver).expect("async package loads");
+        let checked = CheckedProgram::check(&session, &async_entry_prelude()).expect("async program checks");
+        let main = checked.module_analysis().module_symbols[session.graph().entry().index()]
+            .declaration("main").expect("async main exists");
+        let cfg = checked.lower_typed_cfg().expect("async program lowers");
+        let mut backend = crate::native_baseline::NativeBaselineBackend;
+        let mut host = DelayedAsyncEntryHost {
+            inner: AsyncEntryHost {
+                pending: None,
+                outcome: Some(Ok(HostValue::Integer(3))),
+                provides_events: true,
+                return_invalid_value: false,
+                observed_scope: None,
+                cancel_on_wait: false,
+            },
+            wait_calls: 0,
+        };
+        let mut native = crate::execution_backend::ExecutionBackend::create_session(&mut backend, &cfg, &mut host)
+            .expect("async native session starts");
+        let result = crate::execution_backend::ExecutionSession::run_application(&mut native, main, true)
+            .expect("native executes Any after await and collection");
+        let (collections, reclaimed) = native.runtime_heap_gc_stats();
+        assert!(collections > 0 && reclaimed > 0, "async collections={collections}, reclaimed={reclaimed}");
+        assert_eq!(result, RuntimeValue::Integer(2203));
+        drop(native);
+        assert_eq!(host.wait_calls, 1);
     }
 
     #[cfg(feature = "solution-native-baseline")]

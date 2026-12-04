@@ -122,8 +122,6 @@ public:
         CheckedTypeGraph graph;
         std::unordered_map<const IRType*, std::uint32_t> ids;
         std::vector<const IRType*> pending;
-        std::vector<std::optional<std::uint32_t>> parents;
-        std::optional<std::uint32_t> current_parent;
         const auto intern = [&](const IRType* source) -> std::optional<std::uint32_t> {
             if (!source) {
                 error = "checked type graph contains a missing type";
@@ -137,7 +135,6 @@ public:
             const auto id = static_cast<std::uint32_t>(pending.size());
             ids.emplace(source, id);
             pending.push_back(source);
-            parents.push_back(current_parent);
             graph.nodes_.emplace_back(graph.resource());
             return id;
         };
@@ -149,7 +146,6 @@ public:
         // Iterative publication handles cycles and deep graphs without native
         // stack recursion. Build a local node: interning can reallocate nodes_.
         for (std::size_t cursor = 0; cursor < pending.size(); ++cursor) {
-            current_parent = static_cast<std::uint32_t>(cursor);
             const IRType& source = *pending[cursor];
             if (source.kind < IR_TYPE_VOID || source.kind > IR_TYPE_BYTES) {
                 error = "checked type graph contains an invalid kind";
@@ -254,16 +250,7 @@ public:
                                node.children)) return std::nullopt;
                     break;
                 case IR_TYPE_ANY:
-                    error = "checked type shape is erased or unsupported";
-                    // Retain the discovery chain so a nested erased type is
-                    // attributed to its owning declaration, not just a host.
-                    for (auto owner = parents[cursor]; owner; owner = parents[*owner]) {
-                        const IRType& parent = *pending[*owner];
-                        error += " <- kind " + std::to_string(parent.kind);
-                        if (parent.name)
-                            error += " (" + std::string(parent.name, parent.name_length) + ")";
-                    }
-                    return std::nullopt;
+                    break;
             }
             graph.nodes_[cursor] = std::move(node);
         }
@@ -404,6 +391,7 @@ public:
                 case TYPE_FLOAT: node.kind = IR_TYPE_F64; break;
                 case TYPE_STRING: node.kind = IR_TYPE_STRING; break;
                 case TYPE_BYTES: node.kind = IR_TYPE_BYTES; break;
+                case TYPE_ANY: node.kind = IR_TYPE_ANY; break;
                 case TYPE_NULL: node.kind = IR_TYPE_NULL; break;
                 case TYPE_ARRAY:
                     node.kind = IR_TYPE_ARRAY;
@@ -867,7 +855,7 @@ private:
         std::pmr::map<NominalKey, std::uint32_t> declarations{resource()};
         for (std::size_t index = 0; index < nodes_.size(); ++index) {
             const auto& node = nodes_[index];
-            if (node.kind < IR_TYPE_VOID || node.kind > IR_TYPE_BYTES || node.kind == IR_TYPE_ANY)
+            if (node.kind < IR_TYPE_VOID || node.kind > IR_TYPE_BYTES)
                 return reject("owned type kind is invalid or erased");
             if (node.metadata_kind > VJ_TYPE_COUNT || node.visibility > VJ_METADATA_INTERNAL)
                 return reject("owned type reflection metadata is invalid");

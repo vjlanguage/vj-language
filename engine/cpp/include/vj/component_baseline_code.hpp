@@ -25,6 +25,10 @@ class ComponentBaselineCode final {
     explicit ComponentBaselineCode(std::shared_ptr<const CheckedComponentProgram> program);
     static std::shared_ptr<ComponentBaselineCode> create_owner(
         std::shared_ptr<const CheckedComponentProgram> program);
+    static std::shared_ptr<const ComponentBaselineCode> admit_image(
+        std::shared_ptr<const CheckedComponentProgram> program,
+        const ComponentNativeImage& image, std::shared_ptr<const ComponentNativeImage> owner,
+        std::string& error, VjCppStartupTraceEventFn trace, void* trace_context);
     bool ensure_compiled(std::uint32_t function, std::string& error) const;
     [[nodiscard]] std::string_view function_name(std::uint32_t function) const noexcept;
 public:
@@ -35,6 +39,9 @@ public:
         std::shared_ptr<const CheckedComponentProgram> program, std::string& error,
         VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr,
         bool eager = false);
+    static std::shared_ptr<const ComponentBaselineCode> create_worker_catalog(
+        std::shared_ptr<const ComponentBaselineCode> shared_base, std::string& error,
+        VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr);
     class Version;
 private:
     std::shared_ptr<const Version> prepare_version(std::uint32_t function,
@@ -49,6 +56,12 @@ public:
     static std::shared_ptr<const ComponentBaselineCode> load_image(
         std::shared_ptr<const CheckedComponentProgram> program,
         const ComponentNativeImage& image, std::string& error,
+        VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr);
+    // The catalog may retain this immutable image. Use the borrowed overload
+    // when a caller still owns a writable alias.
+    static std::shared_ptr<const ComponentBaselineCode> load_image(
+        std::shared_ptr<const CheckedComponentProgram> program,
+        std::shared_ptr<const ComponentNativeImage> image, std::string& error,
         VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr);
     bool run(std::uint32_t function, ComponentNativeFrame& frame,
         ComponentNativeCursor& cursor, ComponentNativeControl& control, std::string& error,

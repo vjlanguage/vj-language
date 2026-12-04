@@ -145,6 +145,9 @@ struct CheckedExpressionStructure final {
     bool lambda_asynchronous = false;
     std::vector<const ASTExpr*> operands;
     std::vector<std::uint32_t> operand_expression_indices;
+    std::vector<std::string> template_parts;
+    std::vector<bool> template_part_is_expression;
+    bool template_is_backtick = false;
     // Receiver-normalized call arguments. These are copied during sealing so
     // lowering does not consult ASTCallExpr::checked_arguments.
     std::vector<const ASTExpr*> checked_arguments;
@@ -247,18 +250,20 @@ struct CheckedBodyFactStorage final {
     using PublicationIndex = std::unordered_map<CheckedBodyFactKey, std::size_t, CheckedBodyFactKeyHash>;
     std::vector<CheckedBodyFact> records;
     PublicationIndex index;
+    bool non_expression_index_ready = false;
 
     PublicationIndex& publication_index() {
-        if (index.empty() && !records.empty()) {
+        if (index.empty() && !records.empty() && !non_expression_index_ready) {
             PublicationIndex rebuilt;
-            rebuilt.reserve(records.size());
             for (std::size_t i = 0; i < records.size(); ++i) {
                 const auto& fact = records[i];
+                if (fact.kind == CheckedBodyFact::Kind::Expression) continue;
                 rebuilt.emplace(CheckedBodyFactKey{
                     fact.kind, fact.owner, fact.expression, fact.declaration, fact.pattern}, i);
             }
             index.swap(rebuilt);
         }
+        non_expression_index_ready = true;
         return index;
     }
 };
@@ -277,7 +282,9 @@ struct CheckedBodySummary final {
         return *fact_storage;
     }
     void release_fact_publication_index() {
-        if (fact_storage) CheckedBodyFactStorage::PublicationIndex{}.swap(fact_storage->index);
+        if (!fact_storage) return;
+        CheckedBodyFactStorage::PublicationIndex{}.swap(fact_storage->index);
+        fact_storage->non_expression_index_ready = false;
     }
     [[nodiscard]] std::span<const CheckedBodyFact> facts() const noexcept {
         return fact_storage ? std::span<const CheckedBodyFact>(fact_storage->records)
@@ -309,19 +316,22 @@ struct CheckedBodySummary final {
     std::unordered_map<const ASTStmt*, std::uint32_t> statement_ids;
     std::vector<CheckedStatementFact> control_flow;
     std::vector<CheckedStatementStructure> statement_structures;
-    std::unordered_set<const ASTStmt*> statement_structure_keys;
     // Expressions are published in the semantic visit order. This order is
     // part of the immutable body product; consumers must not rediscover it by
     // walking the source AST after validation.
     std::vector<const ASTExpr*> expression_order;
     std::vector<CheckedExpressionStructure> expression_structures;
     // Positions remain stable when the structure vector reallocates.
-    std::unordered_map<const ASTExpr*, std::size_t> expression_structure_index;
+    struct ExpressionPosition {
+        std::size_t structure;
+        std::size_t fact = SIZE_MAX;
+    };
+    std::unordered_map<const ASTExpr*, ExpressionPosition> expression_structure_index;
     // Allocate identity before recursive checking without copying provisional
     // semantic payloads. Completion fills this same structure position.
-    std::size_t register_expression(const ASTExpr* expression) {
+    ExpressionPosition& register_expression(const ASTExpr* expression) {
         const auto [position, inserted] = expression_structure_index.emplace(
-            expression, expression_structures.size());
+            expression, ExpressionPosition{expression_structures.size()});
         if (!inserted) return position->second;
         expression_order.push_back(expression);
         CheckedExpressionStructure pending{};

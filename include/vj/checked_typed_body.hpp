@@ -2,6 +2,7 @@
 
 #include "vj/checked_body_fact.hpp"
 #include "vj/type_view.hpp"
+#include <algorithm>
 #include <memory>
 #include <span>
 #include <string>
@@ -141,13 +142,10 @@ struct CheckedTypedBody final {
         result->owner = owner;
         result->initializer_owner = initializer_owner;
         const auto expression_order_started = std::chrono::steady_clock::now();
-        std::unordered_map<const ASTExpr*, std::size_t> expression_index;
         std::unordered_map<const ASTLambdaExpr*, std::size_t> lambda_structure_index;
-        std::unordered_map<const ASTStmt*, std::size_t> statement_structure_index;
         std::unordered_map<const ASTPattern*, std::size_t> pattern_index;
         result->expression_structures.reserve(summary.expression_structures.size());
         result->statements.reserve(summary.control_flow.size());
-        statement_structure_index.reserve(summary.statement_structures.size());
         std::size_t expression_fact_count = 0;
         std::size_t pattern_fact_count = 0;
         for (const auto& fact : facts) {
@@ -156,14 +154,13 @@ struct CheckedTypedBody final {
             if (fact.kind == CheckedBodyFact::Kind::Pattern && fact.pattern) ++pattern_fact_count;
         }
         result->expressions.reserve(expression_fact_count);
-        expression_index.reserve(expression_fact_count);
         result->patterns.reserve(pattern_fact_count);
         pattern_index.reserve(pattern_fact_count);
         // These index vectors are populated once below from immutable summary
         // cardinalities. Reserve them before sealing so source-cold lowering
         // does not repeatedly grow the same checked-body buffers while the
         // semantic product is being copied into its runtime-owned form.
-        result->expression_order_indices.reserve(summary.expression_order.size());
+        result->expression_order_indices.assign(summary.expression_order.size(), UINT32_MAX);
         result->statement_structure_indices.reserve(summary.statements.size());
         result->callable_expression_indices.reserve(summary.callable_uses.size());
         result->discovery_lambdas.reserve(summary.lambda_bodies.size());
@@ -190,7 +187,7 @@ struct CheckedTypedBody final {
             const auto* expression = result->expression_structures[index].expression;
             const auto admitted = summary.expression_structure_index.find(expression);
             if (!expression || summary.expression_order[index] != expression ||
-                admitted == summary.expression_structure_index.end() || admitted->second != index) {
+                admitted == summary.expression_structure_index.end() || admitted->second.structure != index) {
                 error = "typed body seal found an invalid expression structure index";
                 return {};
             }
@@ -235,18 +232,21 @@ struct CheckedTypedBody final {
         const auto statement_structure_index_started = std::chrono::steady_clock::now();
         if (!summary.lambda_bodies.empty())
             lambda_structure_index.reserve(summary.lambda_bodies.size());
+        result->statement_structure_indices.assign(result->statements.size(), UINT32_MAX);
         for (std::size_t index = 0; index < result->statement_structures.size(); ++index) {
-            const auto* statement = result->statement_structures[index].statement;
-            if (!statement || !summary.statement_ids.contains(statement) ||
-                !summary.statement_structure_keys.contains(statement)) {
-                error = "typed body seal found a statement structure outside the checked statement product";
+            auto& structure = result->statement_structures[index];
+            const auto owner_id = summary.statement_ids.find(structure.statement);
+            if (owner_id == summary.statement_ids.end() ||
+                result->statements[owner_id->second].kind != structure.kind) {
+                error = "typed body seal found a statement structure with a mismatched semantic fact";
                 return {};
             }
-            if (!statement_structure_index.emplace(statement, index).second) {
+            auto& structure_index = result->statement_structure_indices[owner_id->second];
+            if (index >= UINT32_MAX || structure_index != UINT32_MAX) {
                 error = "typed body seal found a duplicate statement structure owner";
                 return {};
             }
-            auto& structure = result->statement_structures[index];
+            structure_index = static_cast<std::uint32_t>(index);
             structure.child_statement_indices.clear();
             structure.child_statement_indices.reserve(structure.children.size());
             for (const auto* child : structure.children) {
@@ -268,20 +268,19 @@ struct CheckedTypedBody final {
                 return {};
             }
             if (structure.kind == ASTStmtType::STMT_DEFER) {
-                const auto owner_id = summary.statement_ids.find(structure.statement);
                 const auto child_id = structure.child_statement_indices.front();
-                if (owner_id == summary.statement_ids.end() || child_id >= result->statements.size() ||
+                if (child_id >= result->statements.size() ||
                     result->statements[child_id].parent_index != owner_id->second ||
-                    child_id == owner_id->second || index > UINT32_MAX) {
+                    child_id == owner_id->second) {
                     error = "typed body seal requires a defer cleanup body owned by its defer statement";
                     return {};
                 }
                 result->cleanup_regions.push_back({
-                    static_cast<std::uint32_t>(index), child_id,
+                    owner_id->second, child_id,
                     result->statements[owner_id->second].parent_index});
             }
         }
-        if (summary.statement_structure_keys.size() != summary.statement_structures.size()) {
+        if (result->statement_structures.size() != result->statements.size()) {
             error = "typed body seal requires a complete statement structure index";
             return {};
         }
@@ -333,12 +332,21 @@ struct CheckedTypedBody final {
                 error = "typed body seal found an expression fact without a checked type";
                 return {};
             }
-            const bool expression_inserted =
-                expression_index.emplace(fact.expression, result->expressions.size()).second;
-            if (!expression_inserted) {
+            const auto position = summary.expression_structure_index.find(fact.expression);
+            if (position == summary.expression_structure_index.end()) {
+                error = "typed body seal found an expression fact outside the checked topology";
+                return {};
+            }
+            auto& id = result->expression_order_indices[position->second.structure];
+            if (id != UINT32_MAX) {
                 error = "typed body seal found a duplicate expression fact";
                 return {};
             }
+            if (result->expressions.size() >= UINT32_MAX) {
+                error = "typed body expression order exceeds index limits";
+                return {};
+            }
+            id = static_cast<std::uint32_t>(result->expressions.size());
             result->expressions.push_back({fact.expression, fact.expression_kind, fact.checked_type,
                 fact.binding, fact.call_target, fact.call_signature});
         }
@@ -376,17 +384,17 @@ struct CheckedTypedBody final {
         // typed-body product. Do not recover fields from the source AST here:
         // that would make executable lowering depend on an unauthenticated
         // mutable representation and preserve the duplicate AST path.
-        for (const auto* expression : summary.expression_order) {
-            if (!expression || !expression_index.contains(expression)) {
+        for (const auto id : result->expression_order_indices) {
+            if (id == UINT32_MAX) {
                 error = "typed body seal found an expression without a published semantic fact";
                 return {};
             }
         }
-        for (const auto* expression : summary.expression_order) {
-            const auto id = expression_index.at(expression);
-            if (id > UINT32_MAX) { error = "typed body expression order exceeds index limits"; return {}; }
-            result->expression_order_indices.push_back(static_cast<std::uint32_t>(id));
-        }
+        const auto expression_id = [&](const ASTExpr* expression) {
+            const auto found = summary.expression_structure_index.find(expression);
+            return found == summary.expression_structure_index.end() ? UINT32_MAX
+                : result->expression_order_indices[found->second.structure];
+        };
         const auto topology_finalize_started = std::chrono::steady_clock::now();
         result->expression_structure_indices.assign(result->expressions.size(), UINT32_MAX);
         for (std::size_t structure_index = 0;
@@ -396,22 +404,21 @@ struct CheckedTypedBody final {
                 error = "typed body seal found an incomplete checked call instantiation";
                 return {};
             }
-            const auto expression = expression_index.find(structure.expression);
-            if (expression == expression_index.end() ||
-                result->expressions[expression->second].kind != structure.kind) {
+            const auto expression = result->expression_order_indices[structure_index];
+            if (result->expressions[expression].kind != structure.kind) {
                 error = "typed body seal found an expression structure with a mismatched semantic fact";
                 return {};
             }
             if (structure_index > UINT32_MAX ||
-                result->expression_structure_indices[expression->second] != UINT32_MAX) {
+                result->expression_structure_indices[expression] != UINT32_MAX) {
                 error = "typed body seal found a non-unique expression structure identity";
                 return {};
             }
-            result->expression_structure_indices[expression->second] =
+            result->expression_structure_indices[expression] =
                 static_cast<std::uint32_t>(structure_index);
             // The copied type anchor is part of the immutable lowering
             // product; consumers must not recover it from the source node.
-            structure.checked_type = result->expressions[expression->second].type;
+            structure.checked_type = result->expressions[expression].type;
             structure.source_offset = structure.expression->location.offset;
             const auto validate_conversions = [&](const std::vector<CheckedConversionRecord>& conversions) {
                 for (const auto& conversion : conversions)
@@ -425,8 +432,11 @@ struct CheckedTypedBody final {
                 error = "typed body seal found an incomplete checked conversion chain";
                 return {};
             }
+            structure.operand_expression_indices.clear();
+            structure.operand_expression_indices.reserve(structure.operands.size());
             for (const auto* operand : structure.operands) {
-                if (!operand || !expression_index.contains(operand)) {
+                const auto id = expression_id(operand);
+                if (id == UINT32_MAX) {
                     error = "typed body seal found an operand without a published semantic fact";
                     error += " (owner=";
                     if (owner && owner->name) error.append(owner->name, owner->name_length);
@@ -445,6 +455,7 @@ struct CheckedTypedBody final {
                     error += ")";
                     return {};
                 }
+                structure.operand_expression_indices.push_back(id);
             }
         }
         const auto expression_topology_started = std::chrono::steady_clock::now();
@@ -459,6 +470,13 @@ struct CheckedTypedBody final {
         for (auto& structure : result->expression_structures) {
             if (!structure.borrowable_access_chain_complete) {
                 error = "typed body seal found an incomplete borrowability product";
+                return {};
+            }
+            if (structure.kind == ASTExprType::EXPR_INTERPOLATED &&
+                (structure.template_parts.size() != structure.template_part_is_expression.size() ||
+                 static_cast<std::size_t>(std::count(structure.template_part_is_expression.begin(),
+                     structure.template_part_is_expression.end(), true)) != structure.operands.size())) {
+                error = "typed body seal found an incomplete template product";
                 return {};
             }
             if (structure.kind == ASTExprType::EXPR_ARRAY &&
@@ -508,12 +526,12 @@ struct CheckedTypedBody final {
                     }
                 }
                 if (structure.lambda_is_expression) {
-                    const auto body = expression_index.find(structure.lambda_body_expression);
-                    if (body == expression_index.end() || body->second > UINT32_MAX) {
+                    const auto body = expression_id(structure.lambda_body_expression);
+                    if (body == UINT32_MAX) {
                         error = "typed body seal could not assign the lambda body expression identity";
                         return {};
                     }
-                    structure.lambda_body_expression_index = static_cast<std::uint32_t>(body->second);
+                    structure.lambda_body_expression_index = body;
                     structure.lambda_body_statement_index = UINT32_MAX;
                 } else {
                     const auto body = summary.statement_ids.find(structure.lambda_body_block);
@@ -541,28 +559,15 @@ struct CheckedTypedBody final {
                     }
                 }
             }
-            structure.operand_expression_indices.clear();
-            structure.operand_expression_indices.reserve(structure.operands.size());
-            for (const auto* operand : structure.operands) {
-                const auto found = expression_index.find(operand);
-                if (found == expression_index.end() || found->second > UINT32_MAX) {
-                    error = "typed body seal found an operand outside the checked expression product (owner=" +
-                        std::to_string(static_cast<unsigned>(structure.kind)) + ", operand=" +
-                        std::to_string(static_cast<unsigned>(operand ? operand->type : ASTExprType::EXPR_INTEGER)) +
-                        ", offset=" + std::to_string(operand ? operand->location.offset : 0) + ")";
-                    return {};
-                }
-                structure.operand_expression_indices.push_back(static_cast<std::uint32_t>(found->second));
-            }
             structure.checked_argument_expression_indices.clear();
             structure.checked_argument_expression_indices.reserve(structure.checked_arguments.size());
             for (const auto* argument : structure.checked_arguments) {
-                const auto found = expression_index.find(argument);
-                if (found == expression_index.end() || found->second > UINT32_MAX) {
+                const auto found = expression_id(argument);
+                if (found == UINT32_MAX) {
                     error = "typed body seal found a normalized call argument outside the checked expression product";
                     return {};
                 }
-                structure.checked_argument_expression_indices.push_back(static_cast<std::uint32_t>(found->second));
+                structure.checked_argument_expression_indices.push_back(found);
             }
             if (structure.kind == ASTExprType::EXPR_CALL &&
                 structure.checked_argument_expression_indices.size() != structure.call_checked_argument_count) {
@@ -584,65 +589,40 @@ struct CheckedTypedBody final {
                     arm.pattern_index = static_cast<std::uint32_t>(pattern_found->second);
                     const auto* value = arm.value;
                     if (value) {
-                        const auto value_found = expression_index.find(value);
-                        if (value_found == expression_index.end() || value_found->second > UINT32_MAX) {
+                        const auto value_found = expression_id(value);
+                        if (value_found == UINT32_MAX) {
                             error = "typed body seal found a match value outside the checked product";
                             return {};
                         }
-                        arm.value_index = static_cast<std::uint32_t>(value_found->second);
+                        arm.value_index = value_found;
                     } else arm.value_index = UINT32_MAX;
                     const auto* body = arm.body;
                     if (body) {
-                        const auto body_found = statement_structure_index.find(body);
-                        if (body_found == statement_structure_index.end() || body_found->second > UINT32_MAX) {
+                        const auto body_found = summary.statement_ids.find(body);
+                        if (body_found == summary.statement_ids.end()) {
                             error = "typed body seal found a match body outside the checked product";
                             return {};
                         }
-                        arm.body_index = static_cast<std::uint32_t>(body_found->second);
+                        arm.body_index = body_found->second;
                     } else arm.body_index = UINT32_MAX;
                 }
             }
         }
-        result->statement_structure_indices.assign(result->statements.size(), UINT32_MAX);
-        for (std::size_t structure_index = 0;
-             structure_index < result->statement_structures.size(); ++structure_index) {
-            auto& structure = result->statement_structures[structure_index];
-            const auto statement = summary.statement_ids.find(structure.statement);
-            if (statement == summary.statement_ids.end() ||
-                result->statements[statement->second].kind != structure.kind) {
-                error = "typed body seal found a statement structure with a mismatched semantic fact";
-                return {};
-            }
-            if (structure_index > UINT32_MAX ||
-                result->statement_structure_indices[statement->second] != UINT32_MAX) {
-                error = "typed body seal found a non-unique statement structure identity";
-                return {};
-            }
-            result->statement_structure_indices[statement->second] =
-                static_cast<std::uint32_t>(structure_index);
-            const auto validate_expression = [&](const ASTExpr* expression) {
-                return !expression || expression_index.contains(expression);
-            };
+        for (auto& structure : result->statement_structures) {
             const auto seal_expression_index = [&](const ASTExpr* expression, std::uint32_t& index) {
                 if (!expression) {
                     index = UINT32_MAX;
                     return true;
                 }
-                const auto found = expression_index.find(expression);
-                if (found == expression_index.end() || found->second > UINT32_MAX) return false;
-                index = static_cast<std::uint32_t>(found->second);
+                const auto found = expression_id(expression);
+                if (found == UINT32_MAX) return false;
+                index = found;
                 return true;
             };
-            if (!validate_expression(structure.primary_expression) ||
-                !validate_expression(structure.secondary_expression) ||
-                !validate_expression(structure.tertiary_expression)) {
-                error = "typed body seal found a statement expression without a published semantic fact";
-                return {};
-            }
             if (!seal_expression_index(structure.primary_expression, structure.primary_expression_index) ||
                 !seal_expression_index(structure.secondary_expression, structure.secondary_expression_index) ||
                 !seal_expression_index(structure.tertiary_expression, structure.tertiary_expression_index)) {
-                error = "typed body seal could not assign a statement expression identity";
+                error = "typed body seal found a statement expression without a published semantic fact";
                 return {};
             }
             if (structure.kind == ASTStmtType::STMT_DECL) {
@@ -662,14 +642,9 @@ struct CheckedTypedBody final {
                     error += ")";
                     return {};
                 }
-                if (structure.declaration_initializer &&
-                    !expression_index.contains(structure.declaration_initializer)) {
-                    error = "typed body seal found a declaration initializer outside the checked product";
-                    return {};
-                }
                 if (!seal_expression_index(structure.declaration_initializer,
                                             structure.declaration_initializer_expression_index)) {
-                    error = "typed body seal could not assign a declaration initializer identity";
+                    error = "typed body seal found a declaration initializer outside the checked product";
                     return {};
                 }
             }
@@ -679,14 +654,9 @@ struct CheckedTypedBody final {
                     error = "typed body seal found an incomplete for-in range product";
                     return {};
                 }
-                if (!expression_index.contains(structure.range_start) ||
-                    (structure.range_end && !expression_index.contains(structure.range_end))) {
-                    error = "typed body seal found a for-in range outside the checked product";
-                    return {};
-                }
                 if (!seal_expression_index(structure.range_start, structure.range_start_expression_index) ||
                     !seal_expression_index(structure.range_end, structure.range_end_expression_index)) {
-                    error = "typed body seal could not assign a for-in range identity";
+                    error = "typed body seal found a for-in range outside the checked product";
                     return {};
                 }
             }
@@ -713,14 +683,6 @@ struct CheckedTypedBody final {
             error = "typed body seal produced no structural statements";
             return {};
         }
-        if (result->statement_structures.size() != summary.statements.size()) {
-            error = "typed body seal lost a checked statement structure entry";
-            return {};
-        }
-        if (statement_structure_index.size() != summary.statement_ids.size()) {
-            error = "typed body seal requires complete expression and statement structures";
-            return {};
-        }
         const auto discovery_index_started = std::chrono::steady_clock::now();
         result->discovery_roots = summary.roots;
         result->host_signatures = summary.host_signatures;
@@ -736,15 +698,15 @@ struct CheckedTypedBody final {
         std::unordered_set<std::uint32_t> callable_ids;
         for (const auto* use : summary.callable_uses) {
             const auto found = summary.expression_structure_index.find(use);
-            const auto expression = expression_index.find(use);
-            if (!use || found == summary.expression_structure_index.end() || found->second > UINT32_MAX ||
-                expression == expression_index.end() || expression->second > UINT32_MAX ||
-                !result->expression_structures[found->second].binding ||
-                !callable_ids.insert(static_cast<std::uint32_t>(found->second)).second) {
+            const auto expression = expression_id(use);
+            if (!use || found == summary.expression_structure_index.end() || found->second.structure > UINT32_MAX ||
+                expression == UINT32_MAX ||
+                !result->expression_structures[found->second.structure].binding ||
+                !callable_ids.insert(static_cast<std::uint32_t>(found->second.structure)).second) {
                 error = "typed body seal found an invalid callable discovery identity";
                 return {};
             }
-            result->callable_expression_indices.push_back(static_cast<std::uint32_t>(expression->second));
+            result->callable_expression_indices.push_back(expression);
         }
         std::unordered_set<const ASTLambdaExpr*> lambdas;
         for (const auto* identity : summary.lambda_bodies) {
@@ -754,12 +716,12 @@ struct CheckedTypedBody final {
                 return {};
             }
             const auto& structure = result->expression_structures[found->second];
-            const auto use = expression_index.find(structure.expression);
-            if (use == expression_index.end() || use->second > UINT32_MAX) {
+            const auto use = expression_id(structure.expression);
+            if (use == UINT32_MAX) {
                 error = "typed body seal found a lambda without an expression identity"; return {};
             }
             result->discovery_lambdas.push_back({identity, structure.source_offset,
-                static_cast<std::uint32_t>(use->second)});
+                use});
         }
         if (timing) timing->discovery_index_ms += std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - discovery_index_started).count();

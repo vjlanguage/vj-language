@@ -10787,7 +10787,8 @@ static void primary_package_selection_requires_authenticated_identity() {
     }
     std::cout << "primary package identity/canonical resolver selection: nine cases passed\n";
 }
-static std::shared_ptr<const CheckedComponentProgram> projected_lazy_component() {
+static std::shared_ptr<const CheckedComponentProgram> projected_lazy_component(
+    std::shared_ptr<ComponentCandidateMemory> memory = {}) {
     std::string error;
     auto graph = CheckedTypeGraph::admit_owned({fixture::node(IR_TYPE_I64), fixture::node(IR_TYPE_FUNCTION, {0})}, {1}, error);
     REQUIRE_UNARY(graph);
@@ -10813,7 +10814,7 @@ static std::shared_ptr<const CheckedComponentProgram> projected_lazy_component()
     auto source = CheckedSourceProgram::publish_linked_storage(fixture_storage_inputs(*packages),*metadata,error,nullptr,
         CheckedSourceProgram::PublicationTier::Baseline,packages);
     if (!source) std::cerr << error << '\n'; REQUIRE_UNARY(source);
-    auto program = CheckedComponentProgram::freeze(source, 4096, error);
+    auto program = CheckedComponentProgram::freeze(source, 4096, error, nullptr, {}, std::move(memory));
     if (!program) std::cerr << error << '\n'; REQUIRE_UNARY(program);
     REQUIRE_UNARY(program->ensure_function_plan(2, error));
     REQUIRE_UNARY(!program->functions()[2].executable->closure_code);
@@ -10836,6 +10837,53 @@ static std::shared_ptr<const CheckedComponentProgram> projected_lazy_component()
         source->admitted_storage_types()[1].end(), expected_storage.begin(), expected_storage.end()));
     REQUIRE_UNARY(!std::atomic_load(&program->functions()[1].certificate->body));
     return program;
+}
+static void background_lazy_body_waits_for_runtime_publication() {
+    std::string error;
+    auto memory=std::make_shared<ComponentCandidateMemory>(64U*1024U*1024U);
+    auto program=projected_lazy_component(memory);
+    program->activate_runtime_allocations();
+    const auto available=memory->limit_bytes()-memory->budget_reserved_bytes();
+    REQUIRE_UNARY(available>1);
+    auto filled=memory->reserve_external(available-1);
+    auto optional=memory->reserve_optional_external(1);
+    auto worker_owner=counter_program();
+    auto* pool=worker_owner->compiler_pool();REQUIRE_UNARY(pool);
+    std::string background_error;
+    (void)pool->submit([&] {
+        REQUIRE_UNARY(!program->function_plan(1,background_error));
+        return CheckedExecutableBodyJobRegistry::Result{};
+    });
+    REQUIRE_UNARY(background_error==CheckedComponentProgram::optional_body_deferred);
+    auto plan=program->function_plan(1,error);
+    REQUIRE_UNARY(plan && error.empty());
+    std::atomic<bool> rejected{false};
+    auto background=pool->submit_async([&] {
+        try { (void)program->ensure_call_site(1,1,background_error); }
+        catch (const ComponentCandidateMemory::LimitExceeded&) { rejected.store(true); }
+        return CheckedExecutableBodyJobRegistry::Result{};
+    });
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    while(memory->core_admission_waiters()==0 && std::chrono::steady_clock::now()<deadline)
+        std::this_thread::yield();
+    const bool worker_waited=memory->core_admission_waiters()!=0;
+    std::string foreground_error;
+    auto foreground=std::async(std::launch::async,[&] {
+        return program->ensure_call_site(1,1,foreground_error);
+    });
+    const bool foreground_waited=foreground.wait_for(std::chrono::milliseconds(20))==std::future_status::timeout;
+    optional.reset();
+    (void)background.get();
+    const bool foreground_succeeded=foreground.get();
+    REQUIRE_UNARY(worker_waited && foreground_waited && rejected.load());
+    REQUIRE_UNARY(foreground_succeeded && foreground_error.empty());
+    (void)pool->submit([&] {
+        REQUIRE_UNARY(program->function_plan(1,background_error));
+        return CheckedExecutableBodyJobRegistry::Result{};
+    });
+    REQUIRE_UNARY(background_error.empty());
+    auto final_byte=memory->reserve_external(1);
+    REQUIRE_UNARY(memory->budget_reserved_bytes()==memory->limit_bytes());
 }
 static void candidate_source_body_quiet_window_resets() {
     using Retry = ComponentCandidateRetry;
@@ -13313,7 +13361,6 @@ static void expression_structure_index_is_authenticated() {
     CheckedStatementStructure root_structure{};
     root_structure.statement = &root; root_structure.kind = ASTStmtType::STMT_BLOCK;
     summary.statement_structures.push_back(root_structure);
-    summary.statement_structure_keys.insert(&root);
     summary.execution_structure_validated = true;
     summary.expression_order = {&expression};
     CheckedExpressionStructure structure;
@@ -13323,7 +13370,7 @@ static void expression_structure_index_is_authenticated() {
     structure.integer_value = 7;
     structure.borrowable_access_chain_complete = true;
     summary.expression_structures.push_back(structure);
-    summary.expression_structure_index.emplace(&expression, 0);
+    summary.expression_structure_index.emplace(&expression, CheckedBodySummary::ExpressionPosition{0});
     CheckedBodyFact fact;
     fact.owner = &owner;
     fact.expression = &expression;
@@ -13339,7 +13386,7 @@ static void expression_structure_index_is_authenticated() {
     REQUIRE_UNARY(error == "typed body seal requires a unique checked statement index");
 
     auto invalid = summary;
-    invalid.expression_structure_index[&expression] = 1;
+    invalid.expression_structure_index[&expression].structure = 1;
     REQUIRE_UNARY(!CheckedTypedBody::seal(&owner, invalid, facts, error));
     REQUIRE_UNARY(error == "typed body seal found an invalid expression structure index");
     invalid = summary;
@@ -13349,7 +13396,7 @@ static void expression_structure_index_is_authenticated() {
     ASTExpr foreign{};
     invalid = summary;
     invalid.expression_structure_index.clear();
-    invalid.expression_structure_index.emplace(&foreign, 0);
+    invalid.expression_structure_index.emplace(&foreign, CheckedBodySummary::ExpressionPosition{0});
     REQUIRE_UNARY(!CheckedTypedBody::seal(&owner, invalid, facts, error));
     REQUIRE_UNARY(error == "typed body seal found an invalid expression structure index");
 
@@ -13358,22 +13405,27 @@ static void expression_structure_index_is_authenticated() {
     summary.expression_order.push_back(&second);
     structure.expression = &second;
     summary.expression_structures.push_back(structure);
-    summary.expression_structure_index.emplace(&second, 1);
+    summary.expression_structure_index.emplace(&second, CheckedBodySummary::ExpressionPosition{1});
     auto second_fact = fact;
     second_fact.expression = &second;
     const CheckedBodyFact two_facts[]{fact, second_fact};
     REQUIRE_UNARY(CheckedTypedBody::seal(&owner, summary, two_facts, error));
+    const CheckedBodyFact reversed_facts[]{second_fact, fact};
+    const auto reversed = CheckedTypedBody::seal(&owner, summary, reversed_facts, error);
+    REQUIRE_UNARY(reversed);
+    REQUIRE_UNARY(reversed->expressions[0].source == &second);
+    REQUIRE_UNARY((reversed->expression_order_indices == std::vector<std::uint32_t>{1, 0}));
     auto repeated_order = summary;
     repeated_order.expression_order[1] = &expression;
     REQUIRE_UNARY(!CheckedTypedBody::seal(&owner, repeated_order, two_facts, error));
     REQUIRE_UNARY(error == "typed body seal found an invalid expression structure index");
     auto permuted = summary;
     std::swap(permuted.expression_structures[0], permuted.expression_structures[1]);
-    permuted.expression_structure_index[&expression] = 1;
-    permuted.expression_structure_index[&second] = 0;
+    permuted.expression_structure_index[&expression].structure = 1;
+    permuted.expression_structure_index[&second].structure = 0;
     REQUIRE_UNARY(!CheckedTypedBody::seal(&owner, permuted, two_facts, error));
     REQUIRE_UNARY(error == "typed body seal found an invalid expression structure index");
-    summary.expression_structure_index[&second] = 0;
+    summary.expression_structure_index[&second].structure = 0;
     REQUIRE_UNARY(!CheckedTypedBody::seal(&owner, summary, two_facts, error));
     REQUIRE_UNARY(error == "typed body seal found an invalid expression structure index");
 }
@@ -13410,9 +13462,6 @@ static void defer_cleanup_topology_is_authenticated() {
     CheckedStatementStructure cleanup_structure{};
     cleanup_structure.statement = &cleanup; cleanup_structure.kind = ASTStmtType::STMT_EMPTY;
     summary.statement_structures = {root_structure, defer_structure, cleanup_structure};
-    summary.statement_structure_keys.insert(&root);
-    summary.statement_structure_keys.insert(&defer);
-    summary.statement_structure_keys.insert(&cleanup);
     summary.execution_structure_validated = true;
     std::string error;
     const auto sealed = CheckedTypedBody::seal(&owner, summary, {}, error);
@@ -13421,6 +13470,15 @@ static void defer_cleanup_topology_is_authenticated() {
     REQUIRE_UNARY(sealed->cleanup_regions[0].statement_index == 1);
     REQUIRE_UNARY(sealed->cleanup_regions[0].body_statement_index == 2);
     REQUIRE_UNARY(sealed->cleanup_regions[0].parent_statement_index == 0);
+
+    auto reordered = summary;
+    std::swap(reordered.statement_structures[1], reordered.statement_structures[2]);
+    const auto reordered_sealed = CheckedTypedBody::seal(&owner, reordered, {}, error);
+    REQUIRE_UNARY(reordered_sealed);
+    REQUIRE_UNARY(reordered_sealed->statement_structure_indices[1] == 2);
+    REQUIRE_UNARY(reordered_sealed->cleanup_regions.size() == 1);
+    REQUIRE_UNARY(reordered_sealed->cleanup_regions[0].statement_index == 1);
+    REQUIRE_UNARY(reordered_sealed->cleanup_regions[0].body_statement_index == 2);
 
     auto invalid = summary;
     invalid.statement_structures[1].children.clear();
@@ -13433,17 +13491,19 @@ static void defer_cleanup_topology_is_authenticated() {
 }
 static void semantic_fact_storage_is_body_owned() {
     ASTFuncDecl first_owner{}, second_owner{};
-    ASTExpr first_expression{}, second_expression{};
+    ASTDecl first_declaration{}, second_declaration{};
     CheckedBodySummary first, second;
     CheckedBodyFact first_fact, second_fact;
-    first_fact.owner = &first_owner; first_fact.expression = &first_expression;
-    second_fact.owner = &second_owner; second_fact.expression = &second_expression;
+    first_fact.kind = CheckedBodyFact::Kind::Declaration;
+    first_fact.owner = &first_owner; first_fact.declaration = &first_declaration;
+    second_fact.kind = CheckedBodyFact::Kind::Declaration;
+    second_fact.owner = &second_owner; second_fact.declaration = &second_declaration;
     first.mutable_facts().records.push_back(first_fact);
     first.mutable_facts().index.emplace(CheckedBodyFactKey{
-        first_fact.kind, first_fact.owner, first_fact.expression, nullptr, nullptr}, 0);
+        first_fact.kind, first_fact.owner, nullptr, first_fact.declaration, nullptr}, 0);
     second.mutable_facts().records.push_back(second_fact);
     second.mutable_facts().index.emplace(CheckedBodyFactKey{
-        second_fact.kind, second_fact.owner, second_fact.expression, nullptr, nullptr}, 0);
+        second_fact.kind, second_fact.owner, nullptr, second_fact.declaration, nullptr}, 0);
     first.execution_structure_validated = true;
     auto snapshot = first;
     const auto* second_records = second.facts().data();
@@ -13454,7 +13514,7 @@ static void semantic_fact_storage_is_body_owned() {
     auto& rebuilt = first.mutable_facts().publication_index();
     REQUIRE_UNARY(rebuilt.size() == 1);
     REQUIRE_UNARY(rebuilt.at(CheckedBodyFactKey{
-        first_fact.kind, first_fact.owner, first_fact.expression, nullptr, nullptr}) == 0);
+        first_fact.kind, first_fact.owner, nullptr, first_fact.declaration, nullptr}) == 0);
     first = CheckedBodySummary{};
     REQUIRE_UNARY(first.facts().empty() && !first.execution_structure_validated);
     first.mutable_facts().records.push_back(first_fact);
@@ -13470,9 +13530,9 @@ static void expression_registration_preserves_preorder_without_publishing() {
     parent.type=ASTExprType::EXPR_GROUPING;
     child.type=ASTExprType::EXPR_INTEGER;
     CheckedBodySummary summary;
-    REQUIRE_UNARY(summary.register_expression(&parent)==0);
-    REQUIRE_UNARY(summary.register_expression(&child)==1);
-    REQUIRE_UNARY(summary.register_expression(&parent)==0);
+    REQUIRE_UNARY(summary.register_expression(&parent).structure==0);
+    REQUIRE_UNARY(summary.register_expression(&child).structure==1);
+    REQUIRE_UNARY(summary.register_expression(&parent).structure==0);
     REQUIRE_UNARY(summary.expression_order.size()==2 && summary.expression_structures.size()==2);
     REQUIRE_UNARY(summary.expression_order[0]==&parent && summary.expression_order[1]==&child);
     REQUIRE_UNARY(summary.expression_structures[0].expression==&parent);
@@ -14777,6 +14837,26 @@ static void lazy_lambda_publishes_its_environment_prefix() {
     if (!optimized) std::cerr << "lazy environment optimized republish: " << error << '\n';
     REQUIRE_UNARY(optimized && optimized->function_is_lazy(target));
     REQUIRE_UNARY(evidence.moved_rows && evidence.reused_aggregate_host);
+    {
+        auto memory=std::make_shared<ComponentCandidateMemory>(64U*1024U*1024U);
+        auto budgeted=linked->republish_optimized(error,nullptr,{},std::pmr::new_delete_resource(),memory);
+        REQUIRE_UNARY(budgeted && budgeted->function_is_lazy(target));
+        auto checked=CheckedComponentProgram::freeze(budgeted,4096,error,nullptr,{},memory);
+        REQUIRE_UNARY(checked);
+        const auto borrowed=budgeted->admitted_value_roots_view(linked->entry_function());
+        const auto* original_address=borrowed.data();
+        checked->activate_runtime_allocations();
+        REQUIRE_UNARY(budgeted->admitted_value_roots_view(linked->entry_function()).data()==original_address);
+        auto session=ComponentProductSession::create(checked,32,4096,error);
+        REQUIRE_UNARY(session);
+        REQUIRE_UNARY(await_test_baseline(session->runtime()->tiers(),error));
+        auto full=memory->reserve_external(memory->limit_bytes()-memory->budget_reserved_bytes());
+        auto result=session->execute(error);
+        if(!result)std::cerr<<"lazy source at candidate quota: "<<error<<'\n';
+        REQUIRE_UNARY(result && result->scalar(error)->bits==42 && session->close(error));
+        REQUIRE_UNARY(!budgeted->function_is_lazy(target));
+        REQUIRE_UNARY(memory->budget_reserved_bytes()==memory->limit_bytes());
+    }
     auto code=CheckedComponentProgram::freeze(optimized,4096,error);REQUIRE_UNARY(code);
     auto run=ComponentProductSession::create(code,32,4096,error);REQUIRE_UNARY(run);
     auto result=run->execute(error);REQUIRE_UNARY(result && result->scalar(error)->bits==42);
@@ -16074,6 +16154,37 @@ static void run_product_lifecycle_module() {
     std::cout<<"typed product sessions, initialization, interleaved roots, terminal failure and retained managed results passed\n";
 }
 
+static void published_candidate_keeps_execution_plans_available_at_candidate_quota() {
+    std::string error;
+    auto original=counter_program();REQUIRE_UNARY(original);
+    auto memory=std::make_shared<ComponentCandidateMemory>(64U*1024U*1024U);
+    auto derivation=CheckedOptimizedGeneration::prepare_derived_candidate(original,4096,error,{},memory);
+    REQUIRE_UNARY(derivation);
+    auto candidate=derivation->program();
+    auto mapping=CheckedOptimizedGeneration::prepare_closure_map(original,candidate,error,{},memory);
+    REQUIRE_UNARY(mapping);
+    REQUIRE_UNARY(!candidate->current_function_plan(0));
+    const auto borrowed=candidate->source()->admitted_value_roots_view(0);
+    const auto* original_address=borrowed.data();
+    const std::vector<std::uint32_t> original_roots(borrowed.begin(),borrowed.end());
+    candidate->activate_runtime_allocations();
+    const auto after=candidate->source()->admitted_value_roots_view(0);
+    REQUIRE_UNARY(after.data()==original_address && std::equal(after.begin(),after.end(),original_roots.begin(),original_roots.end()));
+    auto filled=memory->reserve_external(memory->limit_bytes()-memory->budget_reserved_bytes());
+    auto* pool=original->compiler_pool();REQUIRE_UNARY(pool);
+    CheckedOptimizedGeneration::ClosureMap::FunctionPlanFailure failure;
+    (void)pool->submit([&] {
+        REQUIRE_UNARY(!mapping->function_plan(*candidate,0,&failure));
+        return CheckedExecutableBodyJobRegistry::Result{};
+    });
+    REQUIRE_UNARY(failure.reason==CheckedOptimizedGeneration::ClosureMap::FunctionPlanFailureReason::CandidateQuota);
+    const auto plan=mapping->function_plan(*candidate,0);
+    REQUIRE_UNARY(plan && plan->frame && mapping->authorizes_function_plan(*candidate,0,plan.get()));
+    REQUIRE_UNARY(candidate->ensure_call_sites(0,error));
+    REQUIRE_UNARY(candidate->root_liveness(0,error));
+    REQUIRE_UNARY(memory->budget_reserved_bytes()==memory->limit_bytes());
+}
+
 static void closure_map_keeps_non_closure_candidate_plans_lazy() {
     std::string error;
     auto original=counter_program();REQUIRE_UNARY(original);
@@ -16257,6 +16368,10 @@ TEST_CASE("closure_map_keeps_non_closure_candidate_plans_lazy") {
     closure_map_keeps_non_closure_candidate_plans_lazy();
 }
 
+TEST_CASE("published_candidate_keeps_execution_plans_available_at_candidate_quota") {
+    published_candidate_keeps_execution_plans_available_at_candidate_quota();
+}
+
 TEST_CASE("closure_map_admits_only_candidate_closure_callers") {
     closure_map_admits_only_candidate_closure_callers();
 }
@@ -16275,6 +16390,10 @@ TEST_CASE("source_component_layouts_retain_the_source_type_graph") {
 
 TEST_CASE("candidate_source_body_quiet_window_resets") {
     candidate_source_body_quiet_window_resets();
+}
+
+TEST_CASE("background_lazy_body_waits_for_runtime_publication") {
+    background_lazy_body_waits_for_runtime_publication();
 }
 
 TEST_CASE("candidate_incomplete_lazy_storage_rejected") {

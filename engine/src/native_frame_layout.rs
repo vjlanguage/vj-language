@@ -121,13 +121,19 @@ impl NativeFrameLayoutRegistry {
                             .map(|(name, _, field_type)| (name, field_type))
                             .collect(),
                     };
-                    if schemas
-                        .get(&result.ty)
-                        .is_some_and(|existing| existing != &schema)
-                    {
-                        return Err(NativeFrameLayoutError::ConflictingRecordShape);
+                    if let Some(existing) = schemas.get(&result.ty) {
+                        if existing.declaration != schema.declaration
+                            || existing.fields.len() != schema.fields.len()
+                            || existing.fields.iter().zip(&schema.fields).any(|((expected_name, expected_type), (actual_name, actual_type))| {
+                                expected_name != actual_name || (expected_type != actual_type
+                                    && !matches!(program.types().get(*expected_type), Ok(TypeKind::Builtin(BuiltinType::Any))))
+                            })
+                        {
+                            return Err(NativeFrameLayoutError::ConflictingRecordShape);
+                        }
+                    } else {
+                        schemas.insert(result.ty, schema);
                     }
-                    schemas.entry(result.ty).or_insert(schema);
                 }
             }
         }

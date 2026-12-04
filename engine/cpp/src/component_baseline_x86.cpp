@@ -1001,6 +1001,9 @@ const CheckedComponentProgram::FunctionPlan* ComponentBaselineCode::version_plan
     return version.plan.get();
 }
 struct ComponentBaselineCode::Storage {
+    // Keeps the executable entries and their unwind registrations alive.
+    std::shared_ptr<const ComponentBaselineCode> shared_base;
+    bool eager = false;
     struct Slot {
         std::unique_ptr<DirectCodeAllocation> allocation;
         std::shared_ptr<const CheckedComponentProgram::FunctionPlan> plan;
@@ -1115,8 +1118,38 @@ std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::compile(std:
     owner->storage_->trace = trace;
     owner->storage_->trace_context = trace_context;
     if (owner->storage_->functions.empty()) { error = "x86 component baseline requires an admitted function"; return {}; }
-    if (eager) for (std::uint32_t i = 0; i < owner->storage_->functions.size(); ++i) if (!owner->ensure_compiled(i, error)) return {};
+    if (eager) {
+        for (std::uint32_t i = 0; i < owner->storage_->functions.size(); ++i)
+            if (!owner->ensure_compiled(i, error)) return {};
+        owner->storage_->eager = true;
+    }
     return owner;
+}
+
+std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::create_worker_catalog(
+    std::shared_ptr<const ComponentBaselineCode> shared_base, std::string& error,
+    VjCppStartupTraceEventFn trace, void* trace_context) {
+    error.clear();
+    if (!shared_base || !shared_base->storage_->eager) {
+        error = "component worker catalog requires an eager baseline or admitted image";
+        return {};
+    }
+    auto memory = DirectCodeMemory::create(error, shared_base->program_->candidate_memory_owner());
+    if (!memory) return {};
+    auto worker = create_owner(shared_base->program_);
+    auto& storage = *worker->storage_;
+    storage.memory = std::move(memory);
+    storage.trace = trace;
+    storage.trace_context = trace_context;
+    storage.functions.reserve(shared_base->storage_->functions.size());
+    for (const auto& source : shared_base->storage_->functions) {
+        const auto entry = source.entry.load(std::memory_order_acquire);
+        auto& slot = storage.functions.emplace_back(worker->program_->candidate_memory_owner());
+        slot.plan = source.plan;
+        slot.entry.store(entry, std::memory_order_relaxed);
+    }
+    storage.shared_base = std::move(shared_base);
+    return worker;
 }
 
 std::shared_ptr<const ComponentBaselineCode::Version> ComponentBaselineCode::prepare_version(
@@ -1309,6 +1342,17 @@ std::optional<ComponentNativeImage> ComponentBaselineCode::emit_image(std::share
     return image;
 }
 
+std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(
+    std::shared_ptr<const CheckedComponentProgram> program,
+    std::shared_ptr<const ComponentNativeImage> image, std::string& error,
+    VjCppStartupTraceEventFn trace, void* trace_context) {
+    if (!image) {
+        error = "component native image has no owner";
+        return {};
+    }
+    return load_image(std::move(program), *image, error, trace, trace_context);
+}
+
 std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(std::shared_ptr<const CheckedComponentProgram> program, const ComponentNativeImage& image, std::string& error, VjCppStartupTraceEventFn, void*) {
     error.clear(); if (!program || image.emitter_version != ComponentNativeImage::current_emitter_version || image.functions.size() != program->functions().size()) { error = "x86 component image does not match its checked program"; return {}; }
     auto memory = DirectCodeMemory::create(error, program->candidate_memory_owner()); if (!memory) return {};
@@ -1369,6 +1413,7 @@ std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(s
         slot.allocation = std::move(allocation);
         slot.entry.store(entry, std::memory_order_release);
     }
+    owner->storage_->eager = true;
     return owner;
 }
 

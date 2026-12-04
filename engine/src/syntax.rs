@@ -1551,6 +1551,8 @@ impl Parser<'_> {
             }
             if bytes[cursor] == b'$' && bytes.get(cursor + 1) == Some(&b'{') {
                 if text_start < cursor {
+                    decode_template_text(&self.source[text_start..cursor], text_start)
+                        .map_err(|error| vec![error])?;
                     parts.push(TemplatePart::Text(Span {
                         start: text_start,
                         end: cursor,
@@ -1575,6 +1577,8 @@ impl Parser<'_> {
             cursor += 1;
         }
         if text_start < content_end {
+            decode_template_text(&self.source[text_start..content_end], text_start)
+                .map_err(|error| vec![error])?;
             parts.push(TemplatePart::Text(Span {
                 start: text_start,
                 end: content_end,
@@ -1868,6 +1872,87 @@ fn decode_string(raw: &str, start: usize) -> Result<String, ParseError> {
             '"' => '"',
             other => other,
         });
+    }
+    Ok(output)
+}
+
+pub(crate) fn decode_template_text(raw: &str, start: usize) -> Result<String, ParseError> {
+    let mut output = String::with_capacity(raw.len());
+    let mut chars = raw.char_indices().peekable();
+    while let Some((index, character)) = chars.next() {
+        if character != '\\' {
+            output.push(character);
+            continue;
+        }
+        let Some((_, escaped)) = chars.next() else {
+            return Err(ParseError { byte_offset: Some(start + index), message: "unterminated template escape".to_owned() });
+        };
+        if ('1'..='9').contains(&escaped)
+            || (escaped == '0' && chars.peek().is_some_and(|(_, ch)| ch.is_ascii_digit()))
+        {
+            return Err(ParseError { byte_offset: Some(start + index), message: "invalid template escape".to_owned() });
+        }
+        match escaped {
+            'x' | 'u' => {
+                let braced = escaped == 'u' && chars.peek().is_some_and(|(_, ch)| *ch == '{');
+                if braced { chars.next(); }
+                let required = if escaped == 'x' { 2 } else { 4 };
+                let mut value = 0_u32;
+                let mut count = 0;
+                while let Some(&(_, ch)) = chars.peek() {
+                    if braced && ch == '}' { break; }
+                    if !braced && count == required { break; }
+                    let Some(digit) = ch.to_digit(16) else { break; };
+                    value = value.checked_mul(16).and_then(|v| v.checked_add(digit)).unwrap_or(u32::MAX);
+                    chars.next();
+                    count += 1;
+                }
+                let valid = if braced {
+                    let close = chars.next();
+                    count > 0 && close.is_some_and(|(_, ch)| ch == '}')
+                } else { count == required };
+                if valid && escaped == 'u' && (0xd800..=0xdbff).contains(&value) {
+                    let slash = chars.next();
+                    let marker = chars.next();
+                    let mut low = 0_u32;
+                    let mut low_valid = slash.is_some_and(|(_, ch)| ch == '\\')
+                        && marker.is_some_and(|(_, ch)| ch == 'u');
+                    let low_braced = chars.peek().is_some_and(|(_, ch)| *ch == '{');
+                    if low_braced { chars.next(); }
+                    let mut digits = 0;
+                    while let Some(&(_, ch)) = chars.peek() {
+                        if (low_braced && ch == '}') || (!low_braced && digits == 4) { break; }
+                        let Some(digit) = ch.to_digit(16) else { break; };
+                        low = low.checked_mul(16).and_then(|v| v.checked_add(digit)).unwrap_or(u32::MAX);
+                        chars.next();
+                        digits += 1;
+                    }
+                    low_valid &= if low_braced {
+                        digits > 0 && chars.next().is_some_and(|(_, ch)| ch == '}')
+                    } else { digits == 4 };
+                    if low_valid && (0xdc00..=0xdfff).contains(&low) {
+                        value = 0x10000 + ((value - 0xd800) << 10) + (low - 0xdc00);
+                    }
+                }
+                let decoded = if valid { char::from_u32(value) } else { None };
+                let Some(decoded) = decoded else {
+                    return Err(ParseError { byte_offset: Some(start + index), message: "invalid template escape".to_owned() });
+                };
+                output.push(decoded);
+            }
+            '\n' => {},
+            '\r' => { if chars.peek().is_some_and(|(_, ch)| *ch == '\n') { chars.next(); } },
+            other => output.push(match other {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                'b' => '\u{0008}',
+                'f' => '\u{000c}',
+                'v' => '\u{000b}',
+                '0' => '\0',
+                ch => ch,
+            }),
+        }
     }
     Ok(output)
 }

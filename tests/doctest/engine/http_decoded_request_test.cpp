@@ -76,6 +76,23 @@ TEST_CASE("HTTP decoded request applies UTF-8 replacement and body BOM policy") 
           std::vector<std::uint8_t>(embedded_bom.begin(), embedded_bom.end()));
 }
 
+TEST_CASE("HTTP multipart decoding accepts a configured larger part") {
+    using namespace vj::engine::cpp;
+
+    HttpTransportRequest request;
+    request.headers.emplace_back("Content-Type", "multipart/form-data; boundary=b");
+    request.body = "--b\r\nContent-Disposition: form-data; name=file; filename=x.bin\r\n\r\n";
+    constexpr std::size_t payload_size = 10 * 1024 * 1024 + 1;
+    request.body.append(payload_size, 'x');
+    request.body += "\r\n--b--";
+    vj::cpp_runtime::HttpMultipartFramingLimits limits;
+    limits.maximum_part_bytes = request.body.size();
+    const auto decoded = http_decode_request(std::move(request), limits);
+    REQUIRE_FALSE(decoded.multipart_error.has_value());
+    REQUIRE(decoded.multipart_parts.size() == 1);
+    CHECK(decoded.multipart_parts[0].bytes.size() == payload_size);
+}
+
 TEST_CASE("HTTP request decoding consumes the ordered header buffer") {
     using namespace vj::engine::cpp;
 

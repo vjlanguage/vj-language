@@ -416,6 +416,7 @@ struct ASTInterpPart {
 struct ASTInterpolatedStr {
     ASTInterpPart* parts;   // Array of string parts and expressions
     size_t part_count;
+    bool is_template;
 };
 
 /**

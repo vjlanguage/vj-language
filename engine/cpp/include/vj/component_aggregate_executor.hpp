@@ -6,6 +6,7 @@
 #include "vj/component_heap.hpp"
 #include "vj/variant_runtime.hpp"
 #include "vj/optional_runtime.hpp"
+#include "vj/template_float_format.hpp"
 #include <optional>
 #include <unordered_set>
 
@@ -27,6 +28,57 @@ class ComponentAggregateExecutor final {
     std::unordered_set<std::uint32_t> aggregate_traced_functions_;
     struct Busy { bool& flag; explicit Busy(bool& value) : flag(value) { flag = true; } ~Busy() { flag = false; } };
     using Kind=ComponentOperationPlan::Kind;
+    bool display_any_value(std::uint32_t shape, std::span<const std::uint64_t> words,
+        std::string& output, std::string& error) const {
+        const auto& shapes = *program_->shapes();
+        if (shape >= shapes.graph().nodes().size() ||
+            words.size() != shapes.layouts()[shape].words) {
+            error = "Any display has invalid or recursive dynamic shape"; return false;
+        }
+        const auto& node = shapes.graph().nodes()[shape];
+        const auto reference = [&](std::uint64_t payload) { return VjValue{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), payload}; };
+        switch (node.kind) {
+        case IR_TYPE_NULL: case IR_TYPE_VOID: output += "null"; return true;
+        case IR_TYPE_I1: output += words[0] ? "true" : "false"; return true;
+        case IR_TYPE_I64: output += std::to_string(std::bit_cast<std::int64_t>(words[0])); return true;
+        case IR_TYPE_F64: {
+            const auto formatted = format_template_float(std::bit_cast<double>(words[0]));
+            if (!formatted) { error = "Any float could not be formatted"; return false; }
+            output += *formatted; return true;
+        }
+        case IR_TYPE_STRING: {
+            const auto value = heap_->string(reference(words[0]), error); if (!value) return false;
+            output.append(value->data(), value->size()); return true;
+        }
+        case IR_TYPE_BYTES: {
+            const auto value = heap_->bytes(reference(words[0]), error); if (!value) return false;
+            output += "[bytes "; output += std::to_string(value->size()); output += ']'; return true;
+        }
+        case IR_TYPE_FUNCTION: output += "[function]"; return true;
+        case IR_TYPE_TASK: output += "[task]"; return true;
+        case IR_TYPE_STRUCT: output += node.is_variant ? "[enum]" : "[object Object]"; return true;
+        case IR_TYPE_ANY: {
+            const auto value = heap_->any_view(shape, reference(words[0]), error); if (!value) return false;
+            return display_any_value(value->dynamic_type_word - 1, value->words, output, error);
+        }
+        case IR_TYPE_ARRAY: {
+            const auto value = heap_->array_view(shape, reference(words[0]), error); if (!value) return false;
+            for (std::size_t i = 0; i < value->size(); ++i) {
+                if (i) output += ',';
+                const auto item = value->get(i); if (!item || !display_any_value(node.children[0], *item, output, error)) return false;
+            }
+            return true;
+        }
+        case IR_TYPE_NULLABLE: case IR_TYPE_UNION: {
+            const auto alternative = component_alternative(node, words[0], error); if (!alternative) return false;
+            if (*alternative == UINT32_MAX) { output += "null"; return true; }
+            const auto child = node.children[*alternative];
+            return display_any_value(child, words.subspan(shapes.layouts()[shape].child_offsets[*alternative],
+                shapes.layouts()[child].words), output, error);
+        }
+        default: error = "Any display does not support the dynamic type"; return false;
+        }
+    }
     void trace_aggregate_function(const ComponentOperationPlan& operation) {
         if (!vj::runtime::startup_trace_process_enabled() ||
             !aggregate_traced_functions_.insert(operation.function()).second) return;
@@ -184,7 +236,7 @@ private:
                 error="synchronous aggregate execution requires its exact borrowed frame owner";return false;
             }
         }
-        const bool allocating_kernel=operation.kind()==Kind::ArrayBuild || operation.kind()==Kind::ArrayUpdate || operation.kind()==Kind::ArrayAppend || operation.kind()==Kind::ArrayExtend || operation.kind()==Kind::Literal;
+        const bool allocating_kernel=operation.kind()==Kind::ArrayBuild || operation.kind()==Kind::ArrayUpdate || operation.kind()==Kind::ArrayAppend || operation.kind()==Kind::ArrayExtend || operation.kind()==Kind::Literal || operation.kind()==Kind::AnyBox || operation.kind()==Kind::AnyDisplay;
         if(!trusted_admitted && ((!operation.nonallocating() && !(allocating && allocating_kernel)) || operation.kind()==Kind::String)){
             error = "borrowed aggregate operation is outside its nonallocating contract (function=" +
                 std::to_string(operation.function()) + ", instruction=" +
@@ -308,6 +360,38 @@ private:
                 arguments.push_back(admitted ? frame.read_admitted(id,
                     operation.frame()->ranges().values[id],*admitted_key,error) : frame.read(id, error));
                 if (!error.empty()) return false;
+            }
+            if (kind == Kind::AnyBox) {
+                const auto result_word = shapes.graph().identity(result_shape);
+                const auto dynamic_word = shapes.graph().identity(operation.aggregate_shape());
+                if (!result_word || !dynamic_word || arguments.size() != 1) { error = "Any box lacks checked shapes"; return false; }
+                const auto value = heap_->make_any(*result_word, *dynamic_word, arguments[0], error);
+                if (!value) return false;
+                output = {value->payload};
+                return publish(std::span<const std::uint64_t>(output), error);
+            }
+            if (kind == Kind::AnyDisplay) {
+                if (arguments.size() != 1) { error = "Any display lacks its operand"; return false; }
+                std::string text;
+                if (!display_any_value(operation.aggregate_shape(), arguments[0], text, error)) return false;
+                const auto result_word = shapes.graph().identity(result_shape);
+                if (!result_word) { error = "Any display lacks its String shape"; return false; }
+                const auto value = heap_->make_string_owned(*result_word, std::move(text), error);
+                if (!value) return false;
+                output = {value->payload};
+                return publish(std::span<const std::uint64_t>(output), error);
+            }
+            if (kind == Kind::AnyUnbox) {
+                if (arguments.size() != 1 || arguments[0].size() != 1) {
+                    error = "Any cast lacks its operand"; return false;
+                }
+                const auto value = heap_->any_view(operation.aggregate_shape(),
+                    {VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), arguments[0][0]}, error);
+                if (!value) return false;
+                if (!shapes.graph().equivalent(value->dynamic_type_word - 1, result_shape)) {
+                    error = "Any cast target differs from its dynamic type"; return false;
+                }
+                return publish(value->words, error);
             }
             if(kind>=Kind::VariantBuild && kind<=Kind::OptionalUnwrap){
                 std::optional<std::uint32_t> projection;std::span<const std::uint64_t> projected_words;

@@ -99,9 +99,8 @@ public:
         if (!method) return std::nullopt;
         auto path = values.string_view(arguments[2], error);
         if (!path) return std::nullopt;
-        const auto selected = resource->index().match(*method, *path, scratch);
-        return VjValue{VJ_VALUE_INT, 0, selected ? static_cast<std::uint64_t>(*selected)
-            : std::bit_cast<std::uint64_t>(std::int64_t{-1})};
+        const auto result = resource->index().resolve(*method, *path, scratch).encoded(false);
+        return VjValue{VJ_VALUE_INT, 0, std::bit_cast<std::uint64_t>(result)};
     }
 private:
     HttpRouteIndexValues(std::uint32_t owner, CheckedHostRecordBinding<1> binding)

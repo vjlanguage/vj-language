@@ -24,6 +24,7 @@ using enum ASTStmtType;
 #include "vj/vj_grammar.hpp"
 #include "vj/llstar_parser.hpp"
 #include "vj/platform.hpp"
+#include "vj/template_string.hpp"
 
 using enum Visibility;
 using enum ASTGrammarPayloadKind;
@@ -1933,12 +1934,29 @@ static ASTExpr* action_build_literal_from_token(LLStarParser* parser,
         case parser_token_kind(TOKEN_CHAR): {
             const char* raw_value = token.lexeme.data();
             size_t raw_length = token.lexeme.size();
+            const bool is_template = raw_length >= 2 && raw_value[0] == '`' && raw_value[raw_length - 1] == '`';
             if (raw_length >= 2 &&
                 ((raw_value[0] == '"' && raw_value[raw_length - 1] == '"') ||
                  (raw_value[0] == '\'' && raw_value[raw_length - 1] == '\'') ||
                  (raw_value[0] == '`' && raw_value[raw_length - 1] == '`'))) {
                 raw_value++;
                 raw_length -= 2;
+            }
+            if (is_template) {
+                std::size_t error_offset = 0;
+                const auto decoded = vj_decode_template_text({raw_value, raw_length}, true, &error_offset);
+                if (!decoded) {
+                    llstar_error_in_source_impl(parser, token.location,
+                        {token.lexeme.data(), static_cast<std::size_t>(raw_value - token.lexeme.data()) + error_offset},
+                        "Invalid template escape");
+                    return nullptr;
+                }
+                char* value = static_cast<char*>(arena_alloc(parser->arena, decoded->size() + 1));
+                if (!value) return nullptr;
+                std::memcpy(value, decoded->data(), decoded->size());
+                value[decoded->size()] = '\0';
+                expr = ast_string_lit_impl(parser->arena, value, decoded->size(), loc);
+                break;
             }
             size_t unescaped_len;
             const char* value = unescape_string_lit(parser->arena, raw_value, raw_length,

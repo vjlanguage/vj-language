@@ -438,6 +438,9 @@ static ASTCompareResult ast_expr_compare_literal_kind(
             }
             break;
         case EXPR_INTERPOLATED:
+            if (a->as.interpolated.is_template != b->as.interpolated.is_template) {
+                RETURN_DIFF("interpolated string quote kind mismatch", a, b, depth);
+            }
             if (a->as.interpolated.part_count != b->as.interpolated.part_count) {
                 RETURN_DIFF("interpolated string part count mismatch", a, b, depth);
             }

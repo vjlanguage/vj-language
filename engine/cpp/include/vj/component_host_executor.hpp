@@ -245,6 +245,7 @@ public:
         const bool inline_bytes = host_module == vj_bytes_host_module &&
             (identity == VJCompilerHostIdentity::BytesFromString ||
              identity == VJCompilerHostIdentity::BytesLength ||
+             identity == VJCompilerHostIdentity::TemplateBytesLength ||
              identity == VJCompilerHostIdentity::BytesSlice ||
              identity == VJCompilerHostIdentity::BytesStartsWith ||
              identity == VJCompilerHostIdentity::BytesContains ||
@@ -292,7 +293,8 @@ public:
         const bool url_decode = host_module == vj_url_host_module &&
             identity == VJCompilerHostIdentity::UrlDecodePathSegment;
         const bool route_match = host_module == vj_http_router_host_module &&
-            identity == VJCompilerHostIdentity::HttpRouteMatch;
+            (identity == VJCompilerHostIdentity::HttpRouteMatch ||
+             identity == VJCompilerHostIdentity::HttpRouteResolve);
         const bool route_compile = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
             host_module == vj_http_router_host_module &&
             identity == VJCompilerHostIdentity::HttpRouteCompile;
@@ -565,7 +567,7 @@ public:
                 return ComponentInlineHostResult::Failed;
             }
             const auto binding = bindings_.find(binding_key(vj_http_router_host_module,
-                static_cast<unsigned>(VJCompilerHostIdentity::HttpRouteMatch)));
+                static_cast<unsigned>(identity)));
             if (binding == bindings_.end() || binding->second.parameters.size() != 3) {
                 error = "inline route matching lacks its admitted binding";
                 return ComponentInlineHostResult::Failed;
@@ -594,8 +596,8 @@ public:
             if (!method) return ComponentInlineHostResult::Failed;
             const auto path = heap_->string(*path_value, error);
             if (!path) return ComponentInlineHostResult::Failed;
-            const auto selected = resource->index().match(*method, *path, route_scratch_);
-            const auto result = selected ? static_cast<std::int64_t>(*selected) : std::int64_t{-1};
+            const auto result = resource->index().resolve(*method, *path, route_scratch_)
+                .encoded(identity == VJCompilerHostIdentity::HttpRouteResolve);
             if (!frame.publish_scalar(instruction.result, std::bit_cast<std::uint64_t>(result), error))
                 return ComponentInlineHostResult::Failed;
             return ComponentInlineHostResult::Completed;
@@ -1027,7 +1029,7 @@ public:
                 Binding{std::move(parameters),owner->rate_limit_result_word_,vj_http_host_module,false});
         }
         for (const auto identity : {VJCompilerHostIdentity::HttpRouteCompile,
-                VJCompilerHostIdentity::HttpRouteMatch}) {
+                VJCompilerHostIdentity::HttpRouteMatch, VJCompilerHostIdentity::HttpRouteResolve}) {
             const auto ordinal = static_cast<unsigned>(identity);
             const auto signature = source.host_signature({vj_http_router_host_module, ordinal});
             if (!signature) continue;
@@ -1486,6 +1488,18 @@ public:
         }
         auto found=admitted_binding ? bindings_.end() :
             bindings_.find(binding_key(host.module_index, host.function_ordinal));
+        if (!admitted_binding && found == bindings_.end() && host.module_index == vj_bytes_host_module &&
+            host.function_ordinal == static_cast<unsigned>(VJCompilerHostIdentity::TemplateBytesLength)) {
+            const auto& ranges = frame.layout()->ranges().values;
+            Binding binding;
+            binding.module = host.module_index;
+            for (std::size_t i = 0; i < op.call_argument_count; ++i) {
+                const auto value = expected_body->call_arguments[op.first_call_argument + i].value;
+                binding.parameters.push_back(*program_->shapes()->graph().identity(ranges[value].shape));
+            }
+            binding.result_word = *program_->shapes()->graph().identity(ranges[op.result].shape);
+            found = bindings_.emplace(binding_key(host.module_index, host.function_ordinal), std::move(binding)).first;
+        }
         if (!admitted_binding && found == bindings_.end() && host.module_index == 1 &&
             host.function_ordinal >= static_cast<unsigned>(VJCompilerHostIdentity::EnvironmentGet) &&
             host.function_ordinal <= static_cast<unsigned>(VJCompilerHostIdentity::EnvironmentRemove)) {
@@ -1567,7 +1581,7 @@ public:
             }
             const auto input = read_bytes(0);
             if (!input) return false;
-            if (identity == VJCompilerHostIdentity::BytesLength) {
+            if (identity == VJCompilerHostIdentity::BytesLength || identity == VJCompilerHostIdentity::TemplateBytesLength) {
                 if (input->size() > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
                     error = "Bytes length exceeds the integer range";
                     return false;
@@ -1979,7 +1993,8 @@ public:
             return publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
         }
         if (host.module_index == vj_http_router_host_module &&
-            identity == VJCompilerHostIdentity::HttpRouteMatch) {
+            (identity == VJCompilerHostIdentity::HttpRouteMatch ||
+             identity == VJCompilerHostIdentity::HttpRouteResolve)) {
             if (binding.parameters.size() != 3 || op.call_argument_count != 3) {
                 error = "job route matching requires an index, method and path";
                 return false;
@@ -1999,8 +2014,8 @@ public:
             if (!method) return false;
             const auto path = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), path_words[0]}, error);
             if (!path) return false;
-            const auto selected = resource->index().match(*method, *path, route_scratch_);
-            const auto result = selected ? static_cast<std::int64_t>(*selected) : std::int64_t{-1};
+            const auto result = resource->index().resolve(*method, *path, route_scratch_)
+                .encoded(identity == VJCompilerHostIdentity::HttpRouteResolve);
             return publish(op.result, std::array<std::uint64_t, 1>{std::bit_cast<std::uint64_t>(result)}, error);
         }
         if(host.module_index==vj_url_host_module && identity==VJCompilerHostIdentity::UrlParseQueryPairs){

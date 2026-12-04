@@ -10,6 +10,7 @@
 #include "vj/variant_runtime.hpp"
 #include "vj/optional_runtime.hpp"
 #include "vj/integer_runtime.hpp"
+#include "vj/any_runtime.hpp"
 #include "vj/startup_trace_event.h"
 #include <algorithm>
 #include <chrono>
@@ -693,6 +694,16 @@ struct CheckedTypeTransferResult {
                     // closure relocation.
                     break;
                 case Opcode::CallHost: {
+                    if (op.host_module_index == any_runtime_module) {
+                        if (op.host_function_ordinal == static_cast<uint32_t>(AnyOperation::Box)) {
+                            if (!bind(value(f, op.call_arguments[0]), op.host_result_type_index)) return std::nullopt;
+                        } else if (op.host_function_ordinal == static_cast<uint32_t>(AnyOperation::Display)) {
+                            primitive(value(f, op.result), PrimitiveKind::String);
+                        } else if (op.host_function_ordinal == static_cast<uint32_t>(AnyOperation::Unbox)) {
+                            if (!bind(value(f, op.result), op.host_result_type_index)) return std::nullopt;
+                        }
+                        break;
+                    }
                     if (op.host_module_index == integer_runtime_module) {
                         if (!unify(value(f, op.result), value(f, op.call_arguments[0])) ||
                             !unify(value(f, op.result), value(f, op.call_arguments[1]))) return std::nullopt;

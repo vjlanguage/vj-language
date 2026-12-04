@@ -5,9 +5,10 @@
 
 use crate::cfg_ir::{
     CfgBlockId, CfgCapture, CfgInstruction, CfgInstructionKind, CfgLiteral, CfgTemplatePart,
-    CfgTerminator, CfgValue, CfgValueId, LocalSlotId, TypedCfgFunction, TypedCfgProgram,
+    CfgTerminator, CfgValue, CfgValueId, LocalSlotId, SuspensionLivenessIndex, TypedCfgFunction,
+    TypedCfgProgram,
 };
-use crate::cfg_liveness::{CfgFunctionIdentity, CfgSuspensionLiveness, analyze_cfg_async_liveness};
+use crate::cfg_liveness::{CfgFunctionIdentity, CfgSuspensionLiveness};
 use crate::constant_analysis::ConstantValue;
 use crate::managed_heap::{HeapError, HeapId, ManagedHeap};
 use crate::module_graph::{HostModule, ModuleId};
@@ -206,8 +207,12 @@ impl HttpRouteIndexValue {
         self.owner == owner
     }
 
-    pub(crate) fn match_route(&self, method: &str, path: &str) -> Option<usize> {
-        self.index.match_route(method, path)
+    pub(crate) fn resolve(&self, method: &str, path: &str) -> Option<i64> {
+        let (index, path_exists) = self.index.resolve(method, path);
+        match index {
+            Some(index) => i64::try_from(index).ok(),
+            None => Some(if path_exists { -2 } else { -1 }),
+        }
     }
 
     pub(crate) fn route_count(&self) -> usize {
@@ -728,7 +733,7 @@ pub(crate) struct ExecutionState<'program> {
     native_inline_depth: usize,
     callback_task_settlements: Option<VecDeque<TaskId>>,
     scheduler_running: bool,
-    suspension_liveness: HashMap<(CfgFunctionIdentity, CfgBlockId), CfgSuspensionLiveness>,
+    suspension_liveness: Arc<SuspensionLivenessIndex>,
     active_cancellation_scope: Option<CancellationScope>,
     active_callers: Vec<ActiveCaller<'program>>,
     recycled_frames: RefCell<RecycledFramePool>,
@@ -1249,17 +1254,9 @@ impl<'program> ExecutionState<'program> {
             .flat_map(|module| &module.closures)
             .filter_map(|closure| closure.closure_code.map(|id| (id, closure)))
             .collect();
-        let suspension_liveness = analyze_cfg_async_liveness(program)
-            .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidControlFlow))?
-            .into_iter()
-            .flat_map(|function| {
-                let identity = function.function;
-                function
-                    .suspensions
-                    .into_iter()
-                    .map(move |suspension| ((identity, suspension.block), suspension))
-            })
-            .collect();
+        let suspension_liveness = program
+            .suspension_liveness_index()
+            .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidControlFlow))?;
         Ok(Self {
             #[cfg(feature = "solution-native-baseline")]
             program,
@@ -1775,6 +1772,16 @@ impl<'program> ExecutionState<'program> {
     #[cfg(any(feature = "solution-native-baseline",))]
     pub(crate) fn native_task_arena_id(&self) -> u32 {
         self.tasks.id
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn box_native_any(
+        &mut self,
+        value: RuntimeValue,
+    ) -> Result<crate::native_abi::VjValue, RuntimeError> {
+        self.native_values
+            .insert(value)
+            .map_err(|_| RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle))
     }
 
     #[cfg(any(feature = "solution-native-baseline",))]
@@ -8064,9 +8071,10 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 for part in parts {
                     match part {
                         CfgTemplatePart::Text(span) => result.push_str(
-                            self.program
+                            &crate::syntax::decode_template_text(self.program
                                 .source_text(function.module, *span)
-                                .ok_or_else(|| fail(RuntimeErrorKind::InvalidControlFlow))?,
+                                .ok_or_else(|| fail(RuntimeErrorKind::InvalidControlFlow))?, span.start)
+                                .map_err(|_| fail(RuntimeErrorKind::InvalidControlFlow))?,
                         ),
                         CfgTemplatePart::Value(value) => {
                             let value = Self::borrow_value(
@@ -9561,7 +9569,7 @@ fn index_value(
         .ok_or(RuntimeErrorKind::InvalidIndex)
 }
 
-fn display_value(value: &RuntimeValue) -> String {
+pub(crate) fn display_value(value: &RuntimeValue) -> String {
     match value {
         RuntimeValue::Null => "null".to_owned(),
         RuntimeValue::Boolean(value) => value.to_string(),

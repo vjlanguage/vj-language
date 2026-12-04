@@ -251,8 +251,9 @@ public:
         VjCppStartupTraceEventFn trace=nullptr,void* trace_context=nullptr,bool aot=false,
         std::shared_ptr<const ComponentNativeImage> native_image={},
         std::shared_ptr<SharedHttpRateLimits> shared_rate_limits={},
-        std::shared_ptr<SqliteWorkerQueue::ExecutionPool> sqlite_executor={}){
-        auto runtime=ComponentJobRuntime::create(program,entries,words,error,storage,output,entry_path,trace,trace_context,aot,std::move(native_image),std::move(shared_rate_limits),std::move(sqlite_executor));
+        std::shared_ptr<SqliteWorkerQueue::ExecutionPool> sqlite_executor={},
+        std::shared_ptr<const ComponentBaselineCode> shared_aot_base={}){
+        auto runtime=ComponentJobRuntime::create(program,entries,words,error,storage,output,entry_path,trace,trace_context,aot,std::move(native_image),std::move(shared_rate_limits),std::move(sqlite_executor),std::move(shared_aot_base));
         if(!runtime)return {};
         auto session=std::unique_ptr<ComponentProductSession>(new ComponentProductSession(std::move(program),std::move(runtime)));
         ComponentRuntimeGenerationOwner::Retired retired;

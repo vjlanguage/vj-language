@@ -166,6 +166,7 @@ std::optional<int> vj_cpp_product_run_process(
     bool standalone_signal_shutdown = false,
     VjCppSqliteProfile sqlite_profile = VjCppSqliteProfile::RollbackFull,
     bool aot_package = false,
-    std::shared_ptr<const vj::engine::cpp::ComponentNativeImage> native_image = {});
+    std::shared_ptr<const vj::engine::cpp::ComponentNativeImage> native_image = {},
+    bool source_launch = false);
 
 #endif

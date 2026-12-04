@@ -24,6 +24,7 @@ inline bool vj_ir_matches_host_type(const IRModule& module, const IRType* type,
         case VJCompilerHostTypeKind::Bool: return actual->kind == IR_TYPE_I1;
         case VJCompilerHostTypeKind::Void: return actual->kind == IR_TYPE_VOID;
         case VJCompilerHostTypeKind::Int: return actual->kind == IR_TYPE_I64;
+        case VJCompilerHostTypeKind::Float: return actual->kind == IR_TYPE_F64;
         case VJCompilerHostTypeKind::Bytes: return actual->kind == IR_TYPE_BYTES;
         case VJCompilerHostTypeKind::Array:
             return actual->kind == IR_TYPE_ARRAY && !actual->array.fixed_length &&

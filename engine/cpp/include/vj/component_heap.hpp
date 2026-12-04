@@ -175,7 +175,11 @@ private:
             return {std::get<ArrayChunkPtr>(storage)};
         }
     };
-    using Data = std::variant<String, std::vector<std::uint8_t>, Array, std::shared_ptr<NativeResource>>;
+    struct BoxedAny {
+        std::uint32_t dynamic_shape;
+        std::vector<std::uint64_t> words;
+    };
+    using Data = std::variant<String, std::vector<std::uint8_t>, Array, BoxedAny, std::shared_ptr<NativeResource>>;
     struct Entry { std::uint32_t shape; Data data; };
     static_assert(std::is_nothrow_move_constructible_v<Data>);
     struct Slot { std::uint32_t generation = 1; std::optional<Entry> entry; };
@@ -281,7 +285,8 @@ private:
                 if (bytes_allocations_ != UINT64_MAX) ++bytes_allocations_;
             } else if (std::holds_alternative<Array>(slot.entry->data)) {
                 if (array_allocations_ != UINT64_MAX) ++array_allocations_;
-            } else if (resource_allocations_ != UINT64_MAX) {
+            } else if (std::holds_alternative<std::shared_ptr<NativeResource>>(slot.entry->data) &&
+                       resource_allocations_ != UINT64_MAX) {
                 ++resource_allocations_;
             }
         }
@@ -450,6 +455,34 @@ public:
         const auto id = shape(word, error); if (!id) return {};
         if (shapes_->graph().nodes()[*id].kind != IR_TYPE_BYTES) { error = "typed bytes require Bytes shape"; return {}; }
         return publish(*id, std::vector<std::uint8_t>(value.begin(), value.end()), error);
+    }
+    std::optional<VjValue> make_any(std::uint32_t word, std::uint32_t dynamic_word,
+        std::span<const std::uint64_t> value, std::string& error) {
+        error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
+        const auto id = shape(word, error), dynamic = shape(dynamic_word, error);
+        if (!id || !dynamic) return {};
+        if (shapes_->graph().nodes()[*id].kind != IR_TYPE_ANY ||
+            value.size() != shapes_->layouts()[*dynamic].words || value.size() > max_words_) {
+            error = "typed Any requires its admitted shape and complete dynamic value"; return {};
+        }
+        BoxedAny pending{*dynamic, {value.begin(), value.end()}};
+        if (!walk_component_value(*shapes_, *dynamic, pending.words, {}, true, scratch_,
+            [&](std::uint32_t child, IRTypeKind kind, std::uint64_t payload) {
+                return validate_edge(child, kind, payload, error);
+            }, error)) return {};
+        return publish(*id, std::move(pending), error);
+    }
+    struct AnyView {
+        std::uint32_t dynamic_type_word;
+        std::span<const std::uint64_t> words;
+    };
+    // As with ArrayView, the caller ends the borrow before collection.
+    std::optional<AnyView> any_view(std::uint32_t expected_shape, VjValue value, std::string& error) const {
+        error.clear();
+        const auto* entry = resolve_checked(expected_shape, value, error); if (!entry) return {};
+        const auto* boxed = std::get_if<BoxedAny>(&entry->data);
+        if (!boxed) { error = "typed reference is not an Any box"; return {}; }
+        return AnyView{*shapes_->graph().identity(boxed->dynamic_shape), boxed->words};
     }
     // Let native producers check limits before allocating temporary element storage.
     std::optional<std::size_t> array_component_count(std::uint32_t word, std::size_t count, std::string& error) const {

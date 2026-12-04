@@ -11,6 +11,33 @@ using enum ASTExprType;
 #include <cstring>
 #include <cstdio>
 
+TEST_CASE("invalid_template_escape_reports_its_source_location") {
+    struct Case { const char* source; std::size_t line, column, offset; };
+    const Case cases[]{
+        {"func main() -> int { let x = `abc\\u12xz`; return 0; }", 1, 34, 33},
+        {"func main() -> int {\n  let x = `hello\n  bad \\u12xz`;\n  return 0;\n}", 3, 7, 44},
+        {"func main() -> int { let x = `a ${1} bad \\u12xz`; return 0; }", 1, 42, 41},
+        {"func main() -> int {\n let x = `pre ${1}\n more \\xG1`; return 0;\n}", 3, 7, 46},
+    };
+    for (const auto& test : cases) {
+        Arena* arena = arena_create(1024 * 1024);
+        REQUIRE(arena != nullptr);
+        auto* parser = vj::parser::ParserSession::create(test.source, arena);
+        REQUIRE(parser != nullptr);
+        parser->set_suppress_diagnostics(true);
+        parser->parse_program();
+        REQUIRE(parser->has_errors());
+        REQUIRE(parser->diagnostic().message == "Invalid template escape");
+        const auto location = parser->error_location();
+        CHECK(location.line == test.line);
+        CHECK(location.column == test.column);
+        CHECK(location.offset == test.offset);
+        CHECK(parser->diagnostic().lexeme == "\\");
+        vj::parser::ParserSession::destroy(parser);
+        arena_destroy(arena);
+    }
+}
+
 static void assert_basic_interpolation(const ASTVarDecl* var) {
     REQUIRE_MESSAGE(var->initializer != nullptr, "Expected initializer");
     REQUIRE_MESSAGE(var->initializer->type == EXPR_INTERPOLATED, "Expected interpolated string");

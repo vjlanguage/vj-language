@@ -11,7 +11,7 @@ pub(crate) struct HttpRoutePattern {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct HttpRouteIndex {
-    methods: HashMap<String, usize>,
+    exact: HashMap<String, HashMap<String, usize>>,
     nodes: Vec<Node>,
     shapes: Vec<PatternShape>,
 }
@@ -20,7 +20,7 @@ pub(crate) struct HttpRouteIndex {
 struct Node {
     literals: HashMap<String, usize>,
     parameter: Option<usize>,
-    terminal: Option<usize>,
+    terminals: HashMap<String, usize>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -31,11 +31,21 @@ struct PatternShape {
 impl HttpRouteIndex {
     pub(crate) fn new(routes: &[HttpRoutePattern]) -> Self {
         let mut result = Self {
-            methods: HashMap::new(),
+            exact: HashMap::new(),
             nodes: Vec::new(),
             shapes: Vec::with_capacity(routes.len()),
         };
         for (index, route) in routes.iter().enumerate() {
+            if !route.pattern.starts_with(':') && !route.pattern.contains("/:") {
+                result.shapes.push(PatternShape::default());
+                result
+                    .exact
+                    .entry(route.pattern.clone())
+                    .or_default()
+                    .entry(route.method.clone())
+                    .or_insert(index);
+                continue;
+            }
             let segments = split(&route.pattern);
             let shape = PatternShape {
                 parameters: segments
@@ -51,14 +61,10 @@ impl HttpRouteIndex {
                 continue;
             }
 
-            let mut node = if let Some(node) = result.methods.get(&route.method) {
-                *node
-            } else {
-                let node = result.nodes.len();
+            if result.nodes.is_empty() {
                 result.nodes.push(Node::default());
-                result.methods.insert(route.method.clone(), node);
-                node
-            };
+            }
+            let mut node = 0;
             for segment in segments {
                 if segment.starts_with(':') {
                     let child = if let Some(child) = result.nodes[node].parameter {
@@ -84,32 +90,39 @@ impl HttpRouteIndex {
                     node = child;
                 }
             }
-            if result.nodes[node].terminal.is_none() {
-                result.nodes[node].terminal = Some(index);
-            }
+            result.nodes[node]
+                .terminals
+                .entry(route.method.clone())
+                .or_insert(index);
         }
         result
     }
 
+    #[cfg(test)]
     pub(crate) fn match_route(&self, method: &str, path: &str) -> Option<usize> {
-        let root = *self.methods.get(method)?;
+        self.resolve(method, path).0
+    }
+
+    /// Return the selected registration and whether any method matches the path.
+    pub(crate) fn resolve(&self, method: &str, path: &str) -> (Option<usize>, bool) {
+        let exact = self.exact.get(path);
+        if let Some(index) = exact.and_then(|methods| methods.get(method)) {
+            return (Some(*index), true);
+        }
+        let mut path_exists = exact.is_some();
+        if self.nodes.is_empty() {
+            return (None, path_exists);
+        }
+
         let segments = split(path);
-
-        let mut literal = Some(root);
-        for segment in &segments {
-            let Some(node) = literal else { break };
-            literal = self.nodes[node].literals.get(*segment).copied();
-        }
-        if let Some(index) = literal.and_then(|node| self.nodes[node].terminal) {
-            return Some(index);
-        }
-
-        let mut pending = vec![(root, 0usize)];
+        let mut pending = vec![(0usize, 0usize)];
         let mut candidates = Vec::new();
         while let Some((node, position)) = pending.pop() {
             if position == segments.len() {
-                if let Some(index) = self.nodes[node].terminal {
-                    candidates.push(index);
+                let terminals = &self.nodes[node].terminals;
+                path_exists |= !terminals.is_empty();
+                if let Some(index) = terminals.get(method) {
+                    candidates.push(*index);
                 }
                 continue;
             }
@@ -132,7 +145,7 @@ impl HttpRouteIndex {
                 selected = Some(index);
             }
         }
-        selected
+        (selected, path_exists)
     }
 
     pub(crate) fn route_count(&self) -> usize {
@@ -228,6 +241,18 @@ mod tests {
                     }
                 }
 
+                let methods_and_paths = HttpRouteIndex::new(&[
+                    route("POST", "/a/b"),
+                    route("GET", "/a/:value"),
+                    route("*", "/asterisk"),
+                    route("POST", "/:"),
+                ]);
+                assert_eq!(methods_and_paths.resolve("GET", "/a/b"), (Some(1), true));
+                assert_eq!(methods_and_paths.resolve("HEAD", "/a/b"), (None, true));
+                assert_eq!(methods_and_paths.resolve("GET", "/asterisk"), (None, true));
+                assert_eq!(methods_and_paths.resolve("*", "/asterisk"), (Some(2), true));
+                assert_eq!(methods_and_paths.resolve("POST", "/missing"), (None, false));
+                assert_eq!(methods_and_paths.route_count(), 4);
                 let empty = HttpRouteIndex::new(&[]);
                 assert_eq!(empty.match_route("GET", "/a"), None);
                 let deep = "/a".repeat(4096);

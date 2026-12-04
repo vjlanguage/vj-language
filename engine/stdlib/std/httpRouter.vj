@@ -1,7 +1,7 @@
 import { Header, Handler, Request, Response, ServerConfig, serve as serveHttp } from "std.http"
-import { len as stringLen, split as stringSplit, startsWith, substring } from "std.string"
+import { contains, len as stringLen, split as stringSplit, startsWith, substring } from "std.string"
 import { RouteIndex } from "std.httpRouterTypes"
-import { compileRoutes as compileRouteIndex, matchRoute as matchRouteIndex } from "intrinsic.httpRouter"
+import { compileRoutes as compileRouteIndex, resolveRoute as resolveRouteIndex } from "intrinsic.httpRouter"
 import url from "std.url"
 
 /// One named value extracted from a dynamic path segment.
@@ -24,9 +24,6 @@ export struct Route {
 }
 
 struct CompiledRoute {
-    method: string,
-    pattern: string,
-    segments: [string],
     parameterSegmentIndices: [int],
     parameterNames: [string],
     exact: bool,
@@ -36,8 +33,7 @@ struct CompiledRoute {
 /// Compiled route table preserving registration order for ambiguous patterns.
 struct Router {
     routes: [CompiledRoute],
-    methodIndex: RouteIndex,
-    pathIndex: RouteIndex,
+    index: RouteIndex,
 }
 
 struct RouteParameterResult {
@@ -46,6 +42,14 @@ struct RouteParameterResult {
 }
 
 func compileRoute(route: Route) -> CompiledRoute {
+    if !contains(route.pattern, ":") {
+        return CompiledRoute {
+            parameterSegmentIndices: [],
+            parameterNames: [],
+            exact: true,
+            handler: route.handler,
+        }
+    }
     let segments = stringSplit(route.pattern, "/")
     mut parameterSegmentIndices: [int] = []
     mut parameterNames: [string] = []
@@ -59,9 +63,6 @@ func compileRoute(route: Route) -> CompiledRoute {
         index = index + 1
     }
     return CompiledRoute {
-        method: route.method,
-        pattern: route.pattern,
-        segments: segments,
         parameterSegmentIndices: parameterSegmentIndices,
         parameterNames: parameterNames,
         exact: parameterSegmentIndices.length == 0,
@@ -73,79 +74,17 @@ func compileRoutes(routes: [Route]) -> Router {
     mut compiled: [CompiledRoute] = []
     mut methods: [string] = []
     mut patterns: [string] = []
-    mut pathMethods: [string] = []
     for route in routes {
         compiled.append(compileRoute(route))
         methods.append(route.method)
         patterns.append(route.pattern)
-        pathMethods.append("*")
     }
-    // Publish immutable method and path tries once. The VJ route table still
-    // owns handlers and parameter names; the native indexes own only matching
-    // structure and return the original registration index.
+    // The native index matches paths and methods together. The VJ route table
+    // owns handlers and parameter names in the original registration order.
     return Router {
         routes: compiled,
-        methodIndex: compileRouteIndex(methods, patterns),
-        pathIndex: compileRouteIndex(pathMethods, patterns),
+        index: compileRouteIndex(methods, patterns),
     }
-}
-
-func pathMatches(segments: [string], pathParts: [string]) -> bool {
-    if segments.length != pathParts.length { return false }
-    mut part = 0
-    while part < segments.length {
-        let expected = segments[part]
-        if !startsWith(expected, ":") && expected != pathParts[part] { return false }
-        part = part + 1
-    }
-    return true
-}
-
-func matchCompiledRoute(routes: [CompiledRoute], method: string, pathParts: [string]) -> int {
-    mut index = 0
-    mut selected = -1
-    mut selectedExact = false
-    while index < routes.length {
-        let route = routes[index]
-        if route.method == method && pathMatches(route.segments, pathParts) {
-            let exact = route.exact
-            if selected < 0 || (exact && !selectedExact) {
-                selected = index
-                selectedExact = exact
-            }
-        }
-        index = index + 1
-    }
-    return selected
-}
-
-func matchExactRoute(routes: [CompiledRoute], method: string, path: string) -> int {
-    mut index = 0
-    while index < routes.length {
-        let route = routes[index]
-        if route.exact && route.method == method && route.pattern == path { return index }
-        index = index + 1
-    }
-    return -1
-}
-
-func exactPathExists(routes: [CompiledRoute], path: string) -> bool {
-    mut index = 0
-    while index < routes.length {
-        let route = routes[index]
-        if route.exact && route.pattern == path { return true }
-        index = index + 1
-    }
-    return false
-}
-
-func pathExists(routes: [CompiledRoute], pathParts: [string]) -> bool {
-    mut index = 0
-    while index < routes.length {
-        if pathMatches(routes[index].segments, pathParts) { return true }
-        index = index + 1
-    }
-    return false
 }
 
 func routeParameters(route: CompiledRoute, pathSegments: [string]) -> RouteParameterResult {
@@ -181,7 +120,7 @@ export func parameter(parameters: [PathParameter], name: string) -> string {
 }
 
 async func dispatch(router: Router, request: Request) -> Response {
-    let selectedIndex = matchRouteIndex(router.methodIndex, request.method, request.path)
+    let selectedIndex = resolveRouteIndex(router.index, request.method, request.path)
     if selectedIndex >= 0 {
         let route = router.routes[selectedIndex]
         if route.exact {
@@ -200,7 +139,7 @@ async func dispatch(router: Router, request: Request) -> Response {
         return await route.handler(request, decoded.parameters)
     }
 
-    if matchRouteIndex(router.pathIndex, "*", request.path) >= 0 {
+    if selectedIndex == -2 {
         return Response {
             filePath: "", removeFileAfterOpen: false,
             status: 405,

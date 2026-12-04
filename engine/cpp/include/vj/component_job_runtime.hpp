@@ -96,6 +96,7 @@ class ComponentJobRuntime final {
                         self.program->functions()[value.payload].signature-1, shape)){
                     error="function reference is not an admitted canonical job callable (payload="+
                         std::to_string(value.payload)+", shape="+std::to_string(shape)+
+                        ", tag="+std::to_string(value.tag)+", arena="+std::to_string(value.auxiliary)+
                         ", functions="+std::to_string(self.program->functions().size())+
                         ", closure="+std::to_string(value.payload<self.program->functions().size() &&
                             self.program->functions()[value.payload].closure_code)+")";
@@ -310,11 +311,16 @@ public:
         VjCppStartupTraceEventFn trace=nullptr, void* trace_context=nullptr,
         bool aot=false, std::shared_ptr<const ComponentNativeImage> native_image={},
         std::shared_ptr<SharedHttpRateLimits> shared_rate_limits={},
-        std::shared_ptr<SqliteWorkerQueue::ExecutionPool> sqlite_executor={}) {
+        std::shared_ptr<SqliteWorkerQueue::ExecutionPool> sqlite_executor={},
+        std::shared_ptr<const ComponentBaselineCode> shared_aot_base={}) {
         error.clear();
         if(!program || !program->source()->product_entry_admitted() || !entries || !words || !output ||
             !sqlite_storage_policy(storage.profile) || storage.busy_timeout_milliseconds<0){
             error="job runtime requires admitted product code, positive capacities and valid storage";
+            return {};
+        }
+        if (shared_aot_base && (!aot || native_image || shared_aot_base->program() != program)) {
+            error = "shared AOT baseline requires its exact source program";
             return {};
         }
         auto runtime=std::shared_ptr<ComponentJobRuntime>(new ComponentJobRuntime);
@@ -398,10 +404,14 @@ public:
         std::shared_ptr<const ComponentBaselineCode> packaged_code;
         {
             StartupPhase phase(trace,trace_context,
+                shared_aot_base ? "cpp.component-runtime.aot-worker-catalog" :
                 aot ? "cpp.component-runtime.aot" : "cpp.component-runtime.native-image");
-            if (native_image) {
+            if (shared_aot_base) {
+                packaged_code = ComponentBaselineCode::create_worker_catalog(
+                    std::move(shared_aot_base),error,trace,trace_context);
+            } else if (native_image) {
                 packaged_code = ComponentBaselineCode::load_image(
-                    runtime->program_,*native_image,error,trace,trace_context);
+                    runtime->program_,native_image,error,trace,trace_context);
                 if (!packaged_code) {
                     // A package with a valid outer digest can still carry a
                     // native image from an incompatible emitter revision.
@@ -875,8 +885,11 @@ public:
         try{
             auto candidate_tiers=ComponentExecutionTiers::create(derivation->program(),{},error,trace_,trace_context_);
             if(!candidate_tiers)return false;
-            if(!candidate_tiers->inherit_generation_feedback(*tiers_,*map) ||
-               !tiers_->forward_async_continuation_feedback_to(candidate_tiers,*map)){
+            if(!candidate_tiers->inherit_generation_feedback(*tiers_,*map)){
+                error="optimized candidate cannot inherit async continuation feedback";return false;
+            }
+            derivation->program()->activate_runtime_allocations();
+            if(!tiers_->forward_async_continuation_feedback_to(candidate_tiers,*map)){
                 error="optimized candidate cannot inherit async continuation feedback";return false;
             }
             auto candidate_operations=component_candidate_make_shared<ComponentJobOperations>(

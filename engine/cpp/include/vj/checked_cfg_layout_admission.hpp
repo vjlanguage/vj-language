@@ -18,7 +18,7 @@ namespace vj::engine::cpp {
     case ValueKind::NullableString: case ValueKind::NullableRecord: case ValueKind::NullableArray:
     case ValueKind::NullableBytes: case ValueKind::NullableBool: case ValueKind::NullableInt:
     case ValueKind::NullableFloat: case ValueKind::NullableVariant: return ScalarType::NullableHandle;
-    case ValueKind::Record: case ValueKind::Array: case ValueKind::Bytes: case ValueKind::Variant:
+    case ValueKind::Record: case ValueKind::Array: case ValueKind::Bytes: case ValueKind::Variant: case ValueKind::Any:
         return ScalarType::Handle;
     }
     return ScalarType::Void;

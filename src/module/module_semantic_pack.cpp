@@ -30,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <optional>
 #include <string_view>
 #include <unordered_set>
 #include <iterator>
@@ -1598,6 +1599,8 @@ bool module_loader_checked_context_identities(const VJModuleLoader* loader,
     if (!loader) { error = "dependency export requires a canonical module owner"; return false; }
     std::unordered_map<const VJModule*, std::string> memo;
     std::unordered_set<const VJModule*> active;
+    std::unordered_map<const VJModuleLoader*, VjResolutionInputs> resolution_inputs;
+    std::optional<std::filesystem::path> standard_root;
     std::function<bool(const VJModule*, std::string&)> visit;
     visit = [&](const VJModule* current, std::string& result) {
         if (!current || !current->resolved_path) {
@@ -1625,7 +1628,8 @@ bool module_loader_checked_context_identities(const VJModuleLoader* loader,
         std::string owner = "canonical/" + path.generic_string();
         bool standard = false;
         if (loader->config.std_lib_path) {
-            const auto relative = path.lexically_relative(weak_canonical(loader->config.std_lib_path));
+            if (!standard_root) standard_root = weak_canonical(loader->config.std_lib_path);
+            const auto relative = path.lexically_relative(*standard_root);
             if (!relative.empty() && *relative.begin() != "..") {
                 owner = "std/" + relative.generic_string(); standard = true;
             }
@@ -1634,12 +1638,12 @@ bool module_loader_checked_context_identities(const VJModuleLoader* loader,
         if (intrinsic) owner = intrinsic->import_path;
         std::string manifest_bytes, manifest_root;
         if (!standard && !intrinsic) {
-            VjResolutionInputs inputs;
             const auto* authority = current->semantic_analyzer ? current->semantic_analyzer->module_loader : loader;
-            if (!module_loader_resolution_inputs(authority, inputs)) {
+            const auto [inputs, inserted] = resolution_inputs.try_emplace(authority);
+            if (inserted && !module_loader_resolution_inputs(authority, inputs->second)) {
                 error = "dependency export context has no admitted package resolution"; return false;
             }
-            for (const auto& [root, manifest] : inputs.manifests) {
+            for (const auto& [root, manifest] : inputs->second.manifests) {
                 const auto relative = path.lexically_relative(root);
                 if (!relative.empty() && *relative.begin() != ".." && root.size() > manifest_root.size()) {
                     manifest_root = root; manifest_bytes = manifest->source_bytes;

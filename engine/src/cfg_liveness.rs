@@ -109,6 +109,17 @@ impl LiveSet {
         self.locals.retain(|item| !defs.locals.contains(item));
         self.values.retain(|item| !defs.values.contains(item));
     }
+
+    fn union_successor(&mut self, successor: &Self, phi_defs: &HashSet<CfgValueId>) {
+        self.locals.extend(successor.locals.iter().copied());
+        self.values.extend(
+            successor
+                .values
+                .iter()
+                .copied()
+                .filter(|value| !phi_defs.contains(value)),
+        );
+    }
 }
 
 #[derive(Default)]
@@ -284,14 +295,10 @@ fn expected_call_argument_transfers(
         queued[index] = false;
         let mut out = LiveSet::default();
         for successor in function.blocks[index].terminator.successors() {
-            let mut edge_live = live_in[successor.0].clone();
-            edge_live
-                .values
-                .retain(|value| !facts[successor.0].phi_defs.contains(value));
+            out.union_successor(&live_in[successor.0], &facts[successor.0].phi_defs);
             if let Some(phi_uses) = facts[successor.0].phi_edge_uses.get(&CfgBlockId(index)) {
-                edge_live.union_with(phi_uses);
+                out.union_with(phi_uses);
             }
-            out.union_with(&edge_live);
         }
         let mut input = out.clone();
         input.remove_defs(&facts[index].defs);
@@ -363,6 +370,11 @@ fn analyze_function(
     if function.blocks.is_empty() || function.entry.0 >= function.blocks.len() {
         return Err(CfgLivenessError::InvalidControlFlow);
     }
+    let local_by_slot = function
+        .locals
+        .iter()
+        .map(|local| (local.slot, local))
+        .collect::<HashMap<_, _>>();
     // Storing through a shared capture reads the slot's cell handle.
     let mut shared_cell_slots = HashSet::new();
     for capture in &function.captures {
@@ -453,14 +465,10 @@ fn analyze_function(
         queued[index] = false;
         let mut out = LiveSet::default();
         for successor in function.blocks[index].terminator.successors() {
-            let mut edge_live = live_in[successor.0].clone();
-            edge_live
-                .values
-                .retain(|value| !facts[successor.0].phi_defs.contains(value));
+            out.union_successor(&live_in[successor.0], &facts[successor.0].phi_defs);
             if let Some(phi_uses) = facts[successor.0].phi_edge_uses.get(&CfgBlockId(index)) {
-                edge_live.union_with(phi_uses);
+                out.union_with(phi_uses);
             }
-            out.union_with(&edge_live);
         }
         let mut input = out.clone();
         input.remove_defs(&facts[index].defs);
@@ -500,10 +508,8 @@ fn analyze_function(
         let locals = live_slots
             .iter()
             .map(|slot| {
-                function
-                    .locals
-                    .iter()
-                    .find(|local| local.slot == *slot)
+                local_by_slot
+                    .get(slot)
                     .map(|local| local.binding)
                     .ok_or(CfgLivenessError::MissingLocalType)
             })
@@ -547,10 +553,8 @@ fn analyze_function(
             let live_slots = live_slots
                 .into_iter()
                 .map(|slot| {
-                    function
-                        .locals
-                        .iter()
-                        .find(|local| local.slot == slot)
+                    local_by_slot
+                        .get(&slot)
                         .map(|local| CfgLocalSlot {
                             binding: local.binding,
                             slot,
@@ -586,10 +590,8 @@ fn analyze_function(
                 let live_slots = live_slots
                     .iter()
                     .map(|slot| {
-                        function
-                            .locals
-                            .iter()
-                            .find(|local| local.slot == *slot)
+                        local_by_slot
+                            .get(slot)
                             .map(|local| CfgLocalSlot {
                                 binding: local.binding,
                                 slot: *slot,
@@ -654,10 +656,8 @@ fn analyze_function(
             let live_slots = live_slots
                 .into_iter()
                 .map(|slot| {
-                    function
-                        .locals
-                        .iter()
-                        .find(|local| local.slot == slot)
+                    local_by_slot
+                        .get(&slot)
                         .map(|local| CfgLocalSlot {
                             binding: local.binding,
                             slot,
@@ -693,10 +693,8 @@ fn analyze_function(
     let local_slots = all_live_locals
         .into_iter()
         .map(|slot| {
-            function
-                .locals
-                .iter()
-                .find(|local| local.slot == slot)
+            local_by_slot
+                .get(&slot)
                 .map(|local| CfgLocalSlot {
                     binding: local.binding,
                     slot,

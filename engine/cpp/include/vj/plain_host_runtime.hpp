@@ -92,6 +92,7 @@ inline VjStatus call_plain_host(ValueStore& values, std::uint32_t module,
         switch (static_cast<Identity>(ordinal)) {
         case Identity::BytesFromString: operation = Operation::FromString; break;
         case Identity::BytesLength: operation = Operation::Length; break;
+        case Identity::TemplateBytesLength: operation = Operation::Length; break;
         case Identity::BytesByteAt: operation = Operation::ByteAt; break;
         case Identity::BytesSlice: operation = Operation::Slice; break;
         case Identity::BytesStartsWith: operation = Operation::StartsWith; break;

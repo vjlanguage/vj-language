@@ -317,6 +317,8 @@ struct ValueStore::Impl {
             value.tag == VJ_VALUE_NULL && value.auxiliary == 0 && value.payload == 0)
             return true;
         switch (type.kind) {
+        case ValueKind::Any:
+            break;
         case ValueKind::Variant: case ValueKind::NullableVariant: {
             const auto* entry = resolve(value, error);
             if (!entry) return false;

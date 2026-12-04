@@ -930,20 +930,26 @@ static void format_expr(VjFormatter* fmt, ASTExpr* expr) { // NOLINT(readability
             }
             break;
 
-        case EXPR_INTERPOLATED:
-            emit_char(fmt, '"');
+        case EXPR_INTERPOLATED: {
+            char quote = '"';
+            if (fmt->source && expr->location.offset < std::strlen(fmt->source)) {
+                const char original = fmt->source[expr->location.offset];
+                if (original == '`' || original == '\'' || original == '"') quote = original;
+            }
+            emit_char(fmt, quote);
             for (size_t i = 0; i < expr->as.interpolated.part_count; i++) {
                 ASTInterpPart const* part = &expr->as.interpolated.parts[i];
                 if (part->is_literal) {
-                    emit_escaped_string(fmt, part->as.string.value, part->as.string.length);
+                    emit_str(fmt, part->as.string.value, part->as.string.length);
                 } else {
                     emit(fmt, "${");
                     format_expr(fmt, part->as.expr);
                     emit_char(fmt, '}');
                 }
             }
-            emit_char(fmt, '"');
+            emit_char(fmt, quote);
             break;
+        }
 
         case EXPR_BOOL:
             emit(fmt, expr->as.bool_lit.value ? "true" : "false");

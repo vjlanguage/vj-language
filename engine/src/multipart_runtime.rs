@@ -13,7 +13,6 @@ const MAX_FILES: usize = 256;
 const MAX_FIELDS: usize = 256;
 const MAX_PART_HEADERS: usize = 32;
 const MAX_PART_HEADER_BYTES: usize = 64 * 1024;
-pub(crate) const MAX_PART_BYTES: usize = 10 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MultipartPart {
@@ -610,7 +609,7 @@ mod tests {
     use bytes::Bytes;
 
     use super::{
-        MAX_FIELDS, MAX_FILES, MAX_PART_BYTES, MAX_PART_HEADER_BYTES, MAX_PART_HEADERS, MAX_PARTS,
+        MAX_FIELDS, MAX_FILES, MAX_PART_HEADER_BYTES, MAX_PART_HEADERS, MAX_PARTS,
         MultipartError, parse,
     };
 
@@ -661,8 +660,8 @@ mod tests {
     #[allow(dead_code)]
     async fn __isolated_body_enforces_matching_part_file_and_field_count_limits() {
         assert_eq!(
-            (MAX_PARTS, MAX_FILES, MAX_FIELDS, MAX_PART_BYTES),
-            (512, 256, 256, 10 * 1024 * 1024)
+            (MAX_PARTS, MAX_FILES, MAX_FIELDS),
+            (512, 256, 256)
         );
         let within_limits = parse(CONTENT_TYPE, counted_parts(512, 256), 1 << 20, 128)
             .await

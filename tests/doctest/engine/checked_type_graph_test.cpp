@@ -141,7 +141,7 @@ TEST_CASE("checked type graph preserves recursive source identity") {
     auto large = CheckedTypeGraph::capture(deep_roots, error);
     REQUIRE((large && large->nodes().size() == deep.size()));
 
-    IRType invalid{}; invalid.kind = IR_TYPE_ANY;
+    IRType invalid{}; invalid.kind = static_cast<IRTypeKind>(IR_TYPE_BYTES + 1);
     const IRType* invalid_roots[] = {&invalid};
     REQUIRE((!CheckedTypeGraph::capture(invalid_roots, error) && !error.empty()));
     invalid.kind = IR_TYPE_NULLABLE;

@@ -102,7 +102,7 @@ static void test_checked_typed_body_seal_is_fail_closed() {
     expression_structure.integer_value = 1;
     expression_structure.borrowable_access_chain_complete = true;
     summary.expression_structures.push_back(std::move(expression_structure));
-    summary.expression_structure_index.emplace(&expression, 0);
+    summary.expression_structure_index.emplace(&expression, CheckedBodySummary::ExpressionPosition{0});
 
     CheckedBodyFact fact;
     fact.owner = &owner;
@@ -148,7 +148,6 @@ static void test_checked_typed_body_seal_is_fail_closed() {
     statement_structure.kind = STMT_EXPRESSION;
     statement_structure.primary_expression = &missing_statement_expression;
     statement_summary.statement_structures.push_back(std::move(statement_structure));
-    statement_summary.statement_structure_keys.insert(&statement);
     error.clear();
     sealed = CheckedTypedBody::seal(&owner, statement_summary, {}, error);
     assert(!sealed);

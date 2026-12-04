@@ -41,7 +41,7 @@ class ArmComponentEmitter final {
     bool trace_operation_ = false;
     std::uint32_t trace_inline_instruction_ = UINT32_MAX;
     bool opcode_attempt_ = false;
-    CandidateVector<ComponentNativeImageRelocation> relocations_;
+    ComponentNativeImageFunction::Relocations* image_relocations_;
     DirectFunctionRange range_{};
     Label exit_, handoff_, trace_budget_handoff_, yield_, activation_, continue_, return_, await_, uninitialized_, invalid_, rejected_;
     void check(asmjit::Error status) {
@@ -61,8 +61,13 @@ class ArmComponentEmitter final {
     }
     void pointer(ComponentNativeImageRelocationKind kind, std::uint32_t index,
                  std::uint32_t auxiliary, std::uintptr_t value) {
-        relocations_.push_back({static_cast<std::uint32_t>(a_.offset()), kind,
-                                function_id_, index, auxiliary});
+        if (image_relocations_) {
+            image_relocations_->push_back({static_cast<std::uint32_t>(a_.offset()), kind,
+                                           function_id_, index, auxiliary});
+            constexpr std::uint8_t placeholder[16]{};
+            check(a_.embed(placeholder, sizeof(placeholder)));
+            return;
+        }
         imm_full(x1, value);
     }
     Mem address(Gp base, std::uint64_t offset, unsigned width) {
@@ -747,11 +752,12 @@ class ArmComponentEmitter final {
 public:
     ArmComponentEmitter(asmjit::CodeHolder& code,std::string& error,std::uint32_t function_id,
         bool optimizing = false, const ComponentTracePlan* trace = nullptr,
-        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {})
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {},
+        ComponentNativeImageFunction::Relocations* image_relocations = nullptr)
         :native_errors_(error,"baseline encoding"),a_(),error_(error),
          candidate_memory_(std::move(candidate_memory)),
          function_id_(function_id),optimizing_(optimizing),trace_(trace),
-         relocations_(ComponentCandidateAllocator<ComponentNativeImageRelocation>{candidate_memory_}),
+         image_relocations_(image_relocations),
          range_(0,0,candidate_memory_){
         a_.set_error_handler(&native_errors_);
         check(code.attach(&a_));
@@ -912,7 +918,6 @@ public:
         for(std::size_t id=0;id<resumes.size();++id)check(a_.embed_label_delta(resumes[id],block_table,4));
         return range_;
     }
-    const auto& relocations() const noexcept { return relocations_; }
 };
 } // namespace
 
@@ -944,6 +949,9 @@ const CheckedComponentProgram::FunctionPlan* ComponentBaselineCode::version_plan
 }
 
 struct ComponentBaselineCode::Storage {
+    // Keeps the executable entries and their unwind registrations alive.
+    std::shared_ptr<const ComponentBaselineCode> shared_base;
+    bool eager = false;
     std::unique_ptr<DirectCodeMemory> memory;
     struct Function {
         std::unique_ptr<DirectCodeAllocation> allocation;
@@ -1031,6 +1039,18 @@ bool ComponentBaselineCode::ensure_compiled(std::uint32_t function, std::string&
         error = "component baseline function is outside its generation"; return false;
     }
     if (storage_->functions[function].entry.load(std::memory_order_acquire)) return true;
+    if (const auto& base = storage_->shared_base) {
+        if (!base->ensure_compiled(function, error)) return false;
+        const auto& source = base->storage_->functions[function];
+        const auto entry = source.entry.load(std::memory_order_acquire);
+        std::lock_guard lock(storage_->mutex);
+        auto& slot = storage_->functions[function];
+        if (!slot.entry.load(std::memory_order_relaxed)) {
+            slot.plan = source.plan;
+            slot.entry.store(entry, std::memory_order_release);
+        }
+        return true;
+    }
     // Baseline code generation consumes the checked body and operation plan;
     // it does not need the mutable call-site catalog. Publish that catalog
     // only when execution reaches an actual call, closure, or indirect-call
@@ -1063,13 +1083,18 @@ bool ComponentBaselineCode::ensure_compiled(std::uint32_t function, std::string&
             ComponentCandidateAllocator<DirectPointerPatch>{candidate_memory}};
         patches.reserve(source.relocations.size());
         std::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>, ComponentCandidateAllocator<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>>> relocation_plans{
-            ComponentCandidateAllocator<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>>{program_->candidate_memory_owner()}};
-        relocation_plans.reserve(source.relocations.size());
+            ComponentCandidateAllocator<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>>{candidate_memory}};
+        // The function slot already pins its own plan. Keep extra owners
+        // only for relocated addresses into another function's plan.
         for (const auto& relocation : source.relocations) {
-            const auto target_owner=relocation.function==function ? plan_owner : program_->function_plan(relocation.function,error);
-            if(!target_owner)return false;
-            relocation_plans.push_back(target_owner);
-            const auto& target = *target_owner;
+            const auto* target_plan = plan_owner.get();
+            if (relocation.function != function) {
+                auto target_owner = program_->function_plan(relocation.function, error);
+                if (!target_owner) return false;
+                target_plan = target_owner.get();
+                relocation_plans.push_back(std::move(target_owner));
+            }
+            const auto& target = *target_plan;
             std::uintptr_t address = 0;
             switch (relocation.kind) {
                 case ComponentNativeImageRelocationKind::Operation:
@@ -1278,8 +1303,37 @@ std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::compile(std:
         for (std::uint32_t function = 0; function < owner->storage_->functions.size(); ++function) {
             if (!owner->ensure_compiled(function, error)) return {};
         }
+        owner->storage_->eager = true;
     }
     return owner;
+}
+
+std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::create_worker_catalog(
+    std::shared_ptr<const ComponentBaselineCode> shared_base, std::string& error,
+    VjCppStartupTraceEventFn trace, void* trace_context) {
+    error.clear();
+    if (!shared_base || (!shared_base->storage_->eager && !shared_base->storage_->deferred_image)) {
+        error = "component worker catalog requires an eager baseline or admitted image";
+        return {};
+    }
+    auto memory = DirectCodeMemory::create(error, shared_base->program_->candidate_memory_owner());
+    if (!memory) return {};
+    auto worker = create_owner(shared_base->program_);
+    auto& storage = *worker->storage_;
+    storage.memory = std::move(memory);
+    storage.trace = trace;
+    storage.trace_context = trace_context;
+    storage.functions.reserve(shared_base->storage_->functions.size());
+    for (const auto& source : shared_base->storage_->functions) {
+        const auto entry = source.entry.load(std::memory_order_acquire);
+        auto& slot = storage.functions.emplace_back(worker->program_->candidate_memory_owner());
+        if (entry) {
+            slot.plan = source.plan;
+            slot.entry.store(entry, std::memory_order_relaxed);
+        }
+    }
+    storage.shared_base = std::move(shared_base);
+    return worker;
 }
 
 std::shared_ptr<const ComponentBaselineCode::Version> ComponentBaselineCode::prepare_version(
@@ -1415,14 +1469,19 @@ std::optional<ComponentNativeImage> ComponentBaselineCode::emit_image(
     const auto candidate_memory = program->candidate_memory_owner();
     ComponentNativeImage image{candidate_memory};
     image.functions.reserve(program->functions().size());
+    CandidateCodeHolder candidate_code(candidate_memory);
+    auto& code = candidate_code.get();
     for (std::uint32_t function = 0; function < program->functions().size(); ++function) {
-        CandidateCodeHolder candidate_code(program->candidate_memory_owner());
-        auto& code = candidate_code.get();
-        if (native_code_error(code.init(memory->environment()), "image assembler initialization", error)) {
+        // Release scratch between functions when it shares the image's quota.
+        if (candidate_memory) code.reset(asmjit::ResetPolicy::kHard);
+        const auto initialized = code.is_initialized()
+            ? code.reinit() : code.init(memory->environment());
+        if (native_code_error(initialized, "image assembler initialization", error)) {
             return std::nullopt;
         }
+        ComponentNativeImageFunction function_image{candidate_memory};
         ArmComponentEmitter emitter(code, error, function, false, nullptr,
-            program->candidate_memory_owner());
+            candidate_memory, &function_image.relocations);
         const auto plan_owner=program->function_plan(function,error);
         if(!plan_owner)return std::nullopt;
         const auto body_owner=plan_owner->body_owner;
@@ -1437,7 +1496,6 @@ std::optional<ComponentNativeImage> ComponentBaselineCode::emit_image(
         }
         const auto size = code.code_size();
         if (!size || size > UINT32_MAX) { error = "component native image function is empty or oversized"; return std::nullopt; }
-        ComponentNativeImageFunction function_image{candidate_memory};
         function_image.code.resize(size);
         if (native_code_error(code.copy_flattened_data(function_image.code.data(), size,
                 asmjit::CopySectionFlags::kPadSectionBuffer), "image copy", error)) {
@@ -1447,14 +1505,12 @@ std::optional<ComponentNativeImage> ComponentBaselineCode::emit_image(
         for (const auto& step : range.cfi)
             function_image.cfi.push_back({static_cast<std::uint32_t>(step.code_offset),
                 static_cast<std::uint8_t>(step.kind), step.dwarf_register, step.offset});
-        function_image.relocations.assign(emitter.relocations().begin(), emitter.relocations().end());
         for (const auto& relocation : function_image.relocations) {
             if (relocation.code_offset % 4 || relocation.code_offset > function_image.code.size() ||
                 16 > function_image.code.size() - relocation.code_offset) {
                 error = "component native image relocation is outside emitted code";
                 return std::nullopt;
             }
-            std::fill_n(function_image.code.begin() + relocation.code_offset, 16, std::uint8_t{0});
         }
         image.functions.push_back(std::move(function_image));
     }
@@ -1463,7 +1519,25 @@ std::optional<ComponentNativeImage> ComponentBaselineCode::emit_image(
 
 std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(
     std::shared_ptr<const CheckedComponentProgram> program,
+    std::shared_ptr<const ComponentNativeImage> image, std::string& error,
+    VjCppStartupTraceEventFn trace, void* trace_context) {
+    if (!image) {
+        error = "component native image has no owner";
+        return {};
+    }
+    return admit_image(std::move(program), *image, image, error, trace, trace_context);
+}
+
+std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(
+    std::shared_ptr<const CheckedComponentProgram> program,
     const ComponentNativeImage& image, std::string& error,
+    VjCppStartupTraceEventFn trace, void* trace_context) {
+    return admit_image(std::move(program), image, {}, error, trace, trace_context);
+}
+
+std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::admit_image(
+    std::shared_ptr<const CheckedComponentProgram> program, const ComponentNativeImage& image,
+    std::shared_ptr<const ComponentNativeImage> owned_image, std::string& error,
     VjCppStartupTraceEventFn trace, void* trace_context) {
     error.clear();
     if (!program || image.emitter_version != ComponentNativeImage::current_emitter_version || image.functions.size() != program->functions().size()) {
@@ -1486,11 +1560,19 @@ std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(
     owner->storage_->functions.reserve(owner->program_->functions().size());
     for (std::size_t i=0; i<owner->program_->functions().size(); ++i)
         owner->storage_->functions.emplace_back(owner->program_->candidate_memory_owner());
+    const auto candidate_memory = owner->program_->candidate_memory_owner();
+    bool retain_image = owned_image && image.functions.get_allocator().memory() == candidate_memory;
     // Validate all semantic relocation indexes before publishing the image,
     // but defer address formation and executable memory allocation until a
     // function is actually entered.
     for (std::uint32_t function = 0; function < image.functions.size(); ++function) {
         const auto& source = image.functions[function];
+        const auto source_plan = owner->program_->function_plan(function, error);
+        if (!source_plan) return {};
+        retain_image = retain_image &&
+            source.code.get_allocator().memory() == candidate_memory &&
+            source.cfi.get_allocator().memory() == candidate_memory &&
+            source.relocations.get_allocator().memory() == candidate_memory;
         if (!source.code.size() || source.code.size() > UINT32_MAX) {
             error = "component native image function is empty or oversized";
             return {};
@@ -1511,9 +1593,11 @@ std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(
                 error = "component native image relocation targets a foreign function";
                 return {};
             }
-            const auto target_owner=owner->program_->function_plan(relocation.function,error);
-            if(!target_owner)return {};
-            const auto& target = *target_owner;
+            const auto foreign_plan = relocation.function == function
+                ? nullptr : owner->program_->function_plan(relocation.function, error);
+            const auto* target_plan = relocation.function == function ? source_plan.get() : foreign_plan.get();
+            if (!target_plan) return {};
+            const auto& target = *target_plan;
             switch (relocation.kind) {
                 case ComponentNativeImageRelocationKind::Operation:
                 case ComponentNativeImageRelocationKind::OperationBatch:
@@ -1543,7 +1627,10 @@ std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(
     }
     owner->storage_->trace = trace;
     owner->storage_->trace_context = trace_context;
-    auto candidate_memory = owner->program_->candidate_memory_owner();
+    if (retain_image) {
+        owner->storage_->deferred_image = std::move(owned_image);
+        return owner;
+    }
     ComponentNativeImage retained_image{candidate_memory};
     retained_image.emitter_version = image.emitter_version;
     retained_image.functions.reserve(image.functions.size());

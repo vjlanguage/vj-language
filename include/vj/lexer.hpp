@@ -48,6 +48,8 @@ struct Lexer {
     int line_indent;            /**< Indentation of the current physical line */
     int layout_header_indent;   /**< Parent indentation captured when a layout header ends */
     bool workflow_header_candidate; /**< Contextual workflow header before ':' */
+    char interp_saved_quotes[512];
+    int interp_saved_braces[512];
 };
 
 /**

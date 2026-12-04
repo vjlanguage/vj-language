@@ -75,6 +75,8 @@ class Lexer {
     int line_indent_ = 0;
     int layout_header_indent_ = 0;
     bool workflow_header_candidate_ = false;
+    char interp_saved_quotes_[512] = {0};
+    int interp_saved_braces_[512] = {0};
 
     // ── Private scanning helpers ──────────────────────────────────────────
     [[nodiscard]] char peek() const noexcept;

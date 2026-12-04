@@ -62,6 +62,13 @@ public:
         if (!result.append_from(strings(), error)) throw std::length_error(error);
         return result;
     }
+    void rebind_private_allocator(const std::shared_ptr<ComponentCandidateMemory>& memory) {
+        Strings replacement{ComponentCandidateAllocator<String>{memory}};
+        replacement.reserve(strings_.capacity());
+        for (auto& value : strings_) replacement.push_back(std::move(value));
+        strings_.swap(replacement);
+        memory_ = memory;
+    }
     [[nodiscard]] CheckedProgramLiterals prefix(std::size_t count) const {
         if (count > strings_.size()) throw std::out_of_range("literal prefix exceeds pool size");
         CheckedProgramLiterals result{memory_};

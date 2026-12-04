@@ -1064,23 +1064,23 @@ bool PackageTypedProduct::compute_identity(VJModuleLoader* loader, std::string_v
                 feed(package_state, edge->importer);
                 feed(package_state, edge->specifier);
                 feed(package_state, edge->target);
-                const auto dependency = std::find_if(modules_.begin(), modules_.end(),
-                    [&](const auto& module) { return module.canonical_path == edge->target; });
-                if (dependency == modules_.end()) {
+                const auto found = index_.find(edge->target);
+                if (found == index_.end()) {
                     error_ = "typed package identity has an unresolved outgoing dependency";
                     return false;
                 }
-                feed(package_state, dependency->external ? "external" : "source");
-                if (dependency->external) {
-                    feed(package_state, dependency->owner->checked_context_identity
-                        ? dependency->owner->checked_context_identity : "");
-                    feed(package_state, dependency->owner->interface_fingerprint
-                        ? dependency->owner->interface_fingerprint : "");
-                    feed(package_state, dependency->owner->dependency_interface_fingerprint
-                        ? dependency->owner->dependency_interface_fingerprint : "");
+                const auto& dependency = modules_[found->second];
+                feed(package_state, dependency.external ? "external" : "source");
+                if (dependency.external) {
+                    feed(package_state, dependency.owner->checked_context_identity
+                        ? dependency.owner->checked_context_identity : "");
+                    feed(package_state, dependency.owner->interface_fingerprint
+                        ? dependency.owner->interface_fingerprint : "");
+                    feed(package_state, dependency.owner->dependency_interface_fingerprint
+                        ? dependency.owner->dependency_interface_fingerprint : "");
                 } else {
-                    feed(package_state, std::string_view(dependency->owner->source ? dependency->owner->source : "",
-                                                         dependency->owner->source ? dependency->owner->source_length : 0));
+                    feed(package_state, std::string_view(dependency.owner->source ? dependency.owner->source : "",
+                                                         dependency.owner->source ? dependency.owner->source_length : 0));
                 }
             }
         } else {

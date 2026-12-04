@@ -180,6 +180,7 @@ private:
     VjValue source_task_{};
     unsigned source_result_word_=0;
     unsigned handler_signature_=0;
+    vj::cpp_runtime::HttpMultipartFramingLimits multipart_limits_;
     VjValue handler_{};
     std::optional<ComponentJobScheduler::CallablePlan> handler_plan_;
     State state_=State::New;
@@ -263,11 +264,11 @@ private:
         return true;
     }
     static bool same(const ComponentJobScheduler::Id& left,const ComponentJobScheduler::Id& right) noexcept {return left==right;}
-    static std::string log_field(std::string_view value){
+    static std::string log_field(std::string_view value, std::size_t limit=128){
         std::string result;
-        result.reserve(std::min<std::size_t>(value.size(),128));
+        result.reserve(std::min(value.size(),limit));
         for(const char c:value){
-            if(result.size()>=128)break;
+            if(result.size()>=limit)break;
             const bool safe=(c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.'||c==':'||c=='/';
             result.push_back(safe?c:'_');
         }
@@ -397,6 +398,7 @@ private:
             handler_=VjValue{VJ_VALUE_FUNCTION_ID,runtime_.references()->value_arena,words[0]};return true;
         },error))return false;
         auto listen=values_->read_config(*config,error);if(!listen)return false;
+        multipart_limits_.maximum_part_bytes=listen->body_limit;
         if(!handler_word || !runtime_.references()->validate(runtime_.references()->context.get(),*runtime_.program()->shapes(),handler_word-1,handler_,error))return false;
         handler_signature_=handler_word;
         service_task_=ComponentServiceTask::create(runtime_.program()->shapes(),runtime_.references(),runtime_.roots(),runtime_.tasks(),task_word,error);
@@ -449,7 +451,7 @@ private:
                 for(const auto& [name,value]:request.headers)
                     if(http_ascii_lower(name)=="x-request-id")request_id=value;
             }
-            auto decoded_request = http_decode_request(std::move(request));
+            auto decoded_request = http_decode_request(std::move(request),multipart_limits_);
             auto sealed=values_->make_request(std::move(decoded_request),error);
             if(!sealed){
                 if(error.empty())error="request value construction failed";else error="request value: "+error;
@@ -665,14 +667,14 @@ private:
                     log_field(found->method).c_str(), log_field(found->path).c_str(),
                     log_field(found->request_id).c_str(),
                     static_cast<unsigned long long>(found->transport_id),
-                    log_field(*detail).c_str());
+                    log_field(*detail,512).c_str());
             } else if (!pump_.terminal_error().empty()) {
                 std::fprintf(stderr,
                     "[component-http] request scheduler failed: method=%s path=%s req=%s transport=%llu error=%s\n",
                     log_field(found->method).c_str(), log_field(found->path).c_str(),
                     log_field(found->request_id).c_str(),
                     static_cast<unsigned long long>(found->transport_id),
-                    log_field(pump_.terminal_error()).c_str());
+                    log_field(pump_.terminal_error(),512).c_str());
             }
             const auto transport_id=found->transport_id;
             const bool responded=transport_ && transport_->respond(transport_id,

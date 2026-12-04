@@ -50,10 +50,10 @@ inline constexpr const char* vj_compiler_host_source_owner(std::uint32_t module)
 }
 
 // These result identities are shared by semantic publication and host binding.
-enum class VJCompilerHostType : std::uint32_t { String = 1, Bool = 2, Void = 3, NullableString = 4, Int = 5, StringArray = 6, StringPairArray = 7, Bytes = 8, NullableInt = 9, HttpServerConfig = 10, HttpRateLimitDecision = 11, HttpHeader = 12, HttpRequest = 13, HttpMultipartPart = 14, HttpResponse = 15, HttpResponseTask = 16, VoidTask = 17, HttpHandler = 18, FsMetadata = 19, DbDatabase = 20, DbTransaction = 21, DbSqlValue = 22, DbSqlValues = 23, DbRows = 24, DbNullableRows = 25, DbDatabaseTask = 26, DbTransactionTask = 27, DbRowsTask = 28, DbNullableRowsTask = 29, IntTask = 30, NullableIntTask = 31, CryptoSigningKey = 32, CryptoVerificationKey = 33, BoolTask = 34, Any = 35, JsonValue = 36, JsonField = 37, HttpRouteIndex = 38 };
+enum class VJCompilerHostType : std::uint32_t { String = 1, Bool = 2, Void = 3, NullableString = 4, Int = 5, StringArray = 6, StringPairArray = 7, Bytes = 8, NullableInt = 9, HttpServerConfig = 10, HttpRateLimitDecision = 11, HttpHeader = 12, HttpRequest = 13, HttpMultipartPart = 14, HttpResponse = 15, HttpResponseTask = 16, VoidTask = 17, HttpHandler = 18, FsMetadata = 19, DbDatabase = 20, DbTransaction = 21, DbSqlValue = 22, DbSqlValues = 23, DbRows = 24, DbNullableRows = 25, DbDatabaseTask = 26, DbTransactionTask = 27, DbRowsTask = 28, DbNullableRowsTask = 29, IntTask = 30, NullableIntTask = 31, CryptoSigningKey = 32, CryptoVerificationKey = 33, BoolTask = 34, Any = 35, JsonValue = 36, JsonField = 37, HttpRouteIndex = 38, Float = 39 };
 // IDs are stable host ABI identities; compound shapes are edges rather than
 // independent rules in the semantic checker and execution binder.
-enum class VJCompilerHostTypeKind { String, Bool, Void, Int, Bytes, Array, Nullable, Nominal, Task, Function, Enum, Any };
+enum class VJCompilerHostTypeKind { String, Bool, Void, Int, Bytes, Array, Nullable, Nominal, Task, Function, Enum, Any, Float };
 struct VJCompilerHostTypeNode {
     VJCompilerHostTypeKind kind;
     VJCompilerHostType child{}; // Constructor inner type or Function result.
@@ -103,6 +103,7 @@ inline constexpr VJCompilerHostTypeNode vj_compiler_host_type_nodes[]{
     {VJCompilerHostTypeKind::Enum, {}, {}, "std.jsonValue", "JsonValue"},
     {VJCompilerHostTypeKind::Nominal, {}, {}, "std.jsonValue", "JsonField"},
     {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpRouterTypes", "RouteIndex", true},
+    {VJCompilerHostTypeKind::Float},
 };
 inline constexpr const VJCompilerHostTypeNode* vj_compiler_host_type_node(
     VJCompilerHostType identity) {
@@ -122,7 +123,7 @@ inline constexpr bool vj_compiler_host_type_graph_valid(
         const auto index = id - 1;
         const auto* node = &nodes[index];
         if (node->kind < VJCompilerHostTypeKind::String ||
-            node->kind > VJCompilerHostTypeKind::Any) return false;
+            node->kind > VJCompilerHostTypeKind::Float) return false;
         if (node->native_resource && node->kind != VJCompilerHostTypeKind::Nominal) return false;
         if (state[index] == 1) return false;
         if (state[index] == 2) return true;
@@ -198,6 +199,8 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::StringNotEqual, "@vj.runtime.string.notEqual", 2, T::Bool, {T::String, T::String}, P::CompilerPrivate},
         {I::StringCompare, "@vj.runtime.string.compare", 2, T::Int, {T::String, T::String}, P::CompilerPrivate},
         {I::StringConcat, "@vj.runtime.string.concat", 2, T::String, {T::String, T::String}, P::CompilerPrivate},
+        {I::StringIntegerToString, "@vj.runtime.string.integerToString", 2, T::String, {T::Int}, P::CompilerPrivate},
+        {I::StringFloatToString, "@vj.runtime.string.floatToString", 2, T::String, {T::Float}, P::CompilerPrivate},
         {I::WriteStdout, "_vjWriteStdout", vj_stdout_host_module, T::Void, {T::String}, P::SourceIntrinsic},
         {I::StringHostByteLength, "_vjStringByteLength", vj_string_host_module, T::Int, {T::String}, P::SourceIntrinsic},
         {I::StringHostScalarLength, "_vjStringScalarLength", vj_string_host_module, T::Int, {T::String}, P::SourceIntrinsic},
@@ -220,6 +223,7 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::UrlDecodePathSegment, "_vjUrlDecodePathSegment", vj_url_host_module, T::NullableString, {T::String}, P::SourceIntrinsic},
         {I::BytesFromString, "_vjBytesFromString", vj_bytes_host_module, T::Bytes, {T::String}, P::SourceIntrinsic},
         {I::BytesLength, "_vjBytesLength", vj_bytes_host_module, T::Int, {T::Bytes}, P::SourceIntrinsic},
+        {I::TemplateBytesLength, "@vj.runtime.bytes.templateLength", vj_bytes_host_module, T::Int, {T::Bytes}, P::CompilerPrivate},
         {I::BytesByteAt, "_vjBytesByteAt", vj_bytes_host_module, T::NullableInt, {T::Bytes, T::Int}, P::SourceIntrinsic},
         {I::BytesSlice, "_vjBytesSlice", vj_bytes_host_module, T::Bytes, {T::Bytes, T::Int, T::Int}, P::SourceIntrinsic},
         {I::BytesStartsWith, "_vjBytesStartsWith", vj_bytes_host_module, T::Bool, {T::Bytes, T::Bytes}, P::SourceIntrinsic},
@@ -231,6 +235,8 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::HttpRouteCompile, "_vjHttpRouteCompile", vj_http_router_host_module,
             T::HttpRouteIndex, {T::StringArray, T::StringArray}, P::SourceIntrinsic},
         {I::HttpRouteMatch, "_vjHttpRouteMatch", vj_http_router_host_module,
+            T::Int, {T::HttpRouteIndex, T::String, T::String}, P::SourceIntrinsic},
+        {I::HttpRouteResolve, "_vjHttpRouteResolve", vj_http_router_host_module,
             T::Int, {T::HttpRouteIndex, T::String, T::String}, P::SourceIntrinsic},
         {I::FsEntryDirectory, "_vjFsEntryDirectory", vj_fs_host_module, T::String, {}, P::SourceIntrinsic},
         {I::FsCurrentDirectory, "_vjFsCurrentDirectory", vj_fs_host_module, T::String, {}, P::SourceIntrinsic},

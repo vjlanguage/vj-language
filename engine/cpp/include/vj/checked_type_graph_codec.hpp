@@ -75,7 +75,7 @@ private:
         for (std::uint64_t index = 0; index < node_count; ++index) {
             CheckedTypeNode node(memory ? memory.get() : std::pmr::get_default_resource());
             std::uint64_t kind, metadata, visibility, flags, reserved, offset, length, declaration, alternative;
-            if (!reader.number(4, kind) || kind > IR_TYPE_BYTES || kind == IR_TYPE_ANY ||
+            if (!reader.number(4, kind) || kind > IR_TYPE_BYTES ||
                 !reader.number(1, metadata) || metadata > VJ_TYPE_COUNT ||
                 !reader.number(1, visibility) || visibility > VJ_METADATA_INTERNAL ||
                 !reader.number(1, flags) || flags > 15 || !reader.number(1, reserved) || reserved ||

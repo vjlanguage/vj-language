@@ -328,16 +328,19 @@ Token Lexer::scan_string(char quote) noexcept {
         // Interpolation start: ${
         if (peek() == '$' && peek_next() == '{') {
             std::size_t const content_before = static_cast<std::size_t>(current_ - start_ - 1);
+            if (interp_depth_ >= 512) return error_token("String interpolation nesting limit exceeded");
+            if (interp_depth_ > 0) {
+                interp_saved_quotes_[interp_depth_ - 1] = interp_quote_;
+                interp_saved_braces_[interp_depth_ - 1] = interp_brace_depth_;
+            }
+            ++interp_depth_;
+            interp_quote_ = quote;
+            interp_brace_depth_ = 0;
             if (content_before > 0) {
-                interp_depth_ = 1;
-                interp_quote_ = quote;
                 return make_token(TokenType::STRING_PART);
             }
             advance();  // $
             advance();  // {
-            interp_depth_ = 1;
-            interp_quote_ = quote;
-            interp_brace_depth_ = 0;
             return make_token(TokenType::INTERP_START);
         }
         if (peek() == '\\') {
@@ -387,7 +390,13 @@ Token Lexer::scan_string_continuation() noexcept {
     }
     advance();  // closing quote
     interp_depth_--;
-    interp_quote_ = '\0';
+    if (interp_depth_ > 0) {
+        interp_quote_ = interp_saved_quotes_[interp_depth_ - 1];
+        interp_brace_depth_ = interp_saved_braces_[interp_depth_ - 1];
+    } else {
+        interp_quote_ = '\0';
+        interp_brace_depth_ = 0;
+    }
     return make_token(TokenType::STRING);
 }
 

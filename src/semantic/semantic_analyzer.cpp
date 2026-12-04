@@ -1601,6 +1601,7 @@ public:
             case VJCompilerHostTypeKind::Bool: result = type_bool(analyzer->type_ctx); break;
             case VJCompilerHostTypeKind::Void: result = type_void(analyzer->type_ctx); break;
             case VJCompilerHostTypeKind::Int: result = type_int(analyzer->type_ctx); break;
+            case VJCompilerHostTypeKind::Float: result = type_float(analyzer->type_ctx); break;
             case VJCompilerHostTypeKind::Bytes: result = analyzer->type_ctx->type_bytes; break;
             case VJCompilerHostTypeKind::Array:
             case VJCompilerHostTypeKind::Nullable:

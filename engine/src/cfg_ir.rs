@@ -4,6 +4,9 @@
 //! control-flow terminators, typed temporary values, and local/global slots.
 //! No source-name resolution or type inference occurs in this phase.
 
+use crate::cfg_liveness::{
+    CfgFunctionIdentity, CfgLivenessError, CfgSuspensionLiveness, analyze_cfg_async_liveness,
+};
 use crate::module_graph::{HostModule, ModuleId};
 use crate::semantic::{DeclarationId, LocalBindingId, ModuleBinding, ResolvedValue};
 use crate::syntax::Span;
@@ -27,6 +30,14 @@ pub struct CfgValueId(pub usize);
 pub struct CfgValue {
     pub id: CfgValueId,
     pub ty: TypeId,
+}
+
+pub(crate) type SuspensionLivenessIndex =
+    HashMap<(CfgFunctionIdentity, CfgBlockId), CfgSuspensionLiveness>;
+
+struct CheckedSuspensionLiveness {
+    modules: Arc<Vec<TypedCfgModule>>,
+    index: Result<Arc<SuspensionLivenessIndex>, CfgLivenessError>,
 }
 
 #[derive(Clone)]
@@ -53,6 +64,7 @@ pub struct TypedCfgProgram {
     )>,
     #[cfg(feature = "solution-native-baseline")]
     pub(crate) native_struct_sites: Arc<OnceLock<crate::native_baseline::NativeStructSites>>,
+    suspension_liveness: Arc<OnceLock<CheckedSuspensionLiveness>>,
     types: Arc<TypeStore>,
 }
 
@@ -104,6 +116,35 @@ impl TypedCfgProgram {
             module.closures.get(function_index)
         } else {
             module.functions.get(function_index)
+        }
+    }
+
+    pub(crate) fn suspension_liveness_index(
+        &self,
+    ) -> Result<Arc<SuspensionLivenessIndex>, CfgLivenessError> {
+        let analyze = || {
+            analyze_cfg_async_liveness(self).map(|functions| {
+                Arc::new(
+                    functions
+                        .into_iter()
+                        .flat_map(|function| {
+                            let identity = function.function;
+                            function.suspensions.into_iter().map(move |suspension| {
+                                ((identity, suspension.block), suspension)
+                            })
+                        })
+                        .collect(),
+                )
+            })
+        };
+        let cached = self.suspension_liveness.get_or_init(|| CheckedSuspensionLiveness {
+            modules: Arc::clone(&self.modules),
+            index: analyze(),
+        });
+        if Arc::ptr_eq(&cached.modules, &self.modules) {
+            cached.index.clone()
+        } else {
+            analyze()
         }
     }
 
@@ -210,6 +251,7 @@ impl TypedCfgProgram {
             )),
             enum_variant_payload_counts: Arc::new(enum_variant_payload_counts),
             declaration_index: OnceLock::new(),
+            suspension_liveness: Arc::new(OnceLock::new()),
             #[cfg(feature = "solution-native-baseline")]
             native_struct_sites: Arc::new(OnceLock::new()),
             types,
@@ -245,6 +287,7 @@ impl TypedCfgProgram {
             )),
             enum_variant_payload_counts,
             declaration_index: OnceLock::new(),
+            suspension_liveness: Arc::new(OnceLock::new()),
             #[cfg(feature = "solution-native-baseline")]
             native_struct_sites: Arc::new(OnceLock::new()),
             types,
@@ -694,6 +737,7 @@ pub fn lower_typed_hir<'checked, 'session>(
         enum_variant_payload_counts: Arc::new(enum_variant_payload_counts),
         enum_payload_layouts: Arc::new(enum_payload_layouts),
         declaration_index: OnceLock::new(),
+        suspension_liveness: Arc::new(OnceLock::new()),
         #[cfg(feature = "solution-native-baseline")]
         native_struct_sites: Arc::new(OnceLock::new()),
         types: Arc::clone(hir.type_owner()),

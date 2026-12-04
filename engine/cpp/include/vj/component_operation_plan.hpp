@@ -4,6 +4,7 @@
 #include "vj/component_string_contract.hpp"
 #include "vj/variant_runtime.hpp"
 #include "vj/optional_runtime.hpp"
+#include "vj/any_runtime.hpp"
 #include "vj/language_runtime.hpp"
 #include "vj/component_scalar_cfg_abi.h"
 #include "vj/component_candidate_allocator.hpp"
@@ -26,7 +27,7 @@ public:
         RecordUpdate, RecordCopy, ArrayBuild, ArrayRead, ArrayUpdate, ArrayCopy,
         ArrayLength, ArrayAppend, VariantBuild, VariantTag, VariantPayload,
         VariantCopy, VariantIs, OptionalNone, OptionalWrap, OptionalHas,
-        OptionalUnwrap, String, ArrayExtend };
+        OptionalUnwrap, String, ArrayExtend, AnyBox, AnyDisplay, AnyUnbox };
     // The artifact loader has already authenticated the complete operation
     // record and its frame relation. This constructor only binds that
     // immutable record to the execution frame; it is intentionally separate
@@ -125,6 +126,13 @@ private:
                 case OptionalOperation::Unwrap:p.kind_=Kind::OptionalUnwrap;break;
                 default:error="optional plan has an unsupported admitted operation";return {};
                 }
+            } else if (op.host_module_index == any_runtime_module) {
+                switch (static_cast<AnyOperation>(op.host_function_ordinal)) {
+                case AnyOperation::Box: p.kind_ = Kind::AnyBox; break;
+                case AnyOperation::Display: p.kind_ = Kind::AnyDisplay; break;
+                case AnyOperation::Unbox: p.kind_ = Kind::AnyUnbox; break;
+                default: error = "Any plan has an unsupported admitted operation"; return {};
+                }
             } else {
                 const auto string=static_cast<VJCompilerHostIdentity>(op.host_function_ordinal);
                 const auto* c=vj_compiler_host_contract(string);
@@ -165,6 +173,23 @@ private:
         p.result_=op.result;p.result_shape_=ranges[op.result].shape;
         for(const auto arg:p.operands_)if(arg.value>=ranges.size()){
             error="operation plan operand is outside its admitted frame";return {};
+        }
+        if (p.kind_ == Kind::AnyBox || p.kind_ == Kind::AnyDisplay || p.kind_ == Kind::AnyUnbox) {
+            if (p.operands_.size() != 1) { error = "Any plan requires one operand"; return {}; }
+            const auto& graph = frame.owner()->graph();
+            const auto source = ranges[p.operands_[0].value].shape;
+            const auto destination = p.result_shape_;
+            const auto required_source = p.kind_ != Kind::AnyBox ? IR_TYPE_ANY : graph.nodes()[source].kind;
+            const auto required_result = p.kind_ == Kind::AnyBox ? IR_TYPE_ANY : p.kind_ == Kind::AnyDisplay ? IR_TYPE_STRING : graph.nodes()[destination].kind;
+            if (graph.nodes()[source].kind != required_source || graph.nodes()[destination].kind != required_result) {
+                error = "Any plan disagrees with its checked source or destination"; return {};
+            }
+            if (p.kind_ == Kind::AnyBox && graph.identity(source) != std::optional<std::uint32_t>(op.host_result_type_index)) {
+                error = "Any box source differs from its dynamic checked identity"; return {};
+            }
+            if (p.kind_ == Kind::AnyUnbox && graph.identity(destination) != std::optional<std::uint32_t>(op.host_result_type_index)) {
+                error = "Any cast destination differs from its checked identity"; return {};
+            }
         }
         if(p.kind_!=Kind::Literal && p.kind_!=Kind::String) {
             const bool construct=p.kind_==Kind::RecordBuild || p.kind_==Kind::ArrayBuild ||
@@ -220,6 +245,18 @@ public:
             error = "execution image operation operand differs from its frame";
             return {};
         }
+        if (kind == Kind::AnyBox || kind == Kind::AnyDisplay || kind == Kind::AnyUnbox) {
+            if (module != any_runtime_module || operands.size() != 1 || result >= ranges.size()) {
+                error = "execution image Any operation has an invalid owner or arity"; return {};
+            }
+            const auto source = ranges[operands[0].value].shape;
+            const auto& graph = frame.owner()->graph();
+            if (source != aggregate_shape || source >= graph.nodes().size() || result_shape >= graph.nodes().size() ||
+                (kind != Kind::AnyUnbox && graph.nodes()[result_shape].kind != (kind == Kind::AnyBox ? IR_TYPE_ANY : IR_TYPE_STRING)) ||
+                (kind != Kind::AnyBox && graph.nodes()[source].kind != IR_TYPE_ANY)) {
+                error = "execution image Any operation has incompatible checked shapes"; return {};
+            }
+        }
         p.operands_ = operands;
         return p;
     }
@@ -231,7 +268,8 @@ public:
         switch(kind_){
         case Kind::Literal:return true;
         case Kind::String:return ComponentStringContract::allocates(string_identity());
-        case Kind::ArrayBuild:case Kind::ArrayUpdate:case Kind::ArrayAppend:case Kind::ArrayExtend:return true;
+        case Kind::ArrayBuild:case Kind::ArrayUpdate:case Kind::ArrayAppend:case Kind::ArrayExtend:
+        case Kind::AnyBox:case Kind::AnyDisplay:return true;
         default:return false;
         }
     }

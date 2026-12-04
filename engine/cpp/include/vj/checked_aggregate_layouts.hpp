@@ -90,6 +90,9 @@ public:
                     case IR_TYPE_BYTES:
                         field.kind = nullable ? ValueKind::NullableBytes : ValueKind::Bytes;
                         break;
+                    case IR_TYPE_ANY:
+                        field.kind = ValueKind::Any;
+                        break;
                     case IR_TYPE_FUNCTION: {
                         if (nullable) {
                             error = "checked nullable callable fields require an explicit optional contract";

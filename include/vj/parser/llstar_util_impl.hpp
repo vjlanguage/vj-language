@@ -14,6 +14,8 @@ void llstar_consume_impl(LLStarParser* parser);
 Token* llstar_current_token_impl(LLStarParser* parser);
 Token* llstar_lookahead_impl(LLStarParser* parser, int k);
 void llstar_error_impl(LLStarParser* parser, const char* message);
+void llstar_error_in_source_impl(LLStarParser* parser, ParserTokenLocation start,
+                                 std::string_view prefix, const char* message);
 void llstar_error_expected_impl(LLStarParser* parser, ParserTokenKind expected);
 bool llstar_recover_impl(LLStarParser* parser);
 bool llstar_has_errors_impl(LLStarParser* parser);

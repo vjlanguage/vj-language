@@ -214,7 +214,8 @@ std::optional<int> vj_cpp_product_run_process(
     std::shared_ptr<const CheckedComponentProgram> program,const char* path,
     char* buffer,std::size_t size,VjCppStartupTraceEventFn trace,void* context,bool standalone,
     VjCppSqliteProfile storage,bool aot_package,
-    std::shared_ptr<const vj::engine::cpp::ComponentNativeImage> native_image) {
+    std::shared_ptr<const vj::engine::cpp::ComponentNativeImage> native_image,
+    [[maybe_unused]] bool source_launch) {
     if(!program || !program->source()){
         set_error(buffer,size,"process entry requires an authenticated component program");return {};
     }
@@ -247,13 +248,37 @@ std::optional<int> vj_cpp_product_run_process(
                     vj::runtime::startup_trace_process_event(phase, duration_ms);
                 }
                 : nullptr;
+            std::shared_ptr<const vj::engine::cpp::ComponentBaselineCode> shared_aot_base;
+            if (source_launch && aot_package) {
+                try {
+                    StartupPhaseTimer phase(worker_trace, nullptr, "cpp.component-runtime.aot-shared-catalog");
+                    if (native_image) {
+                        shared_aot_base = vj::engine::cpp::ComponentBaselineCode::load_image(
+                            program, native_image, error, worker_trace, nullptr);
+                        if (!shared_aot_base && worker_trace)
+                            worker_trace(nullptr, "cpp.component-native-image.fallback", 0.0);
+                    }
+                    if (!shared_aot_base)
+                        shared_aot_base = vj::engine::cpp::ComponentBaselineCode::compile(
+                            program, error, worker_trace, nullptr, true);
+                } catch (const std::exception& exception) {
+                    set_error(buffer,size,exception.what());
+                    return {};
+                }
+                if (!shared_aot_base) {
+                    set_error(buffer,size,error);
+                    return {};
+                }
+                native_image.reset();
+            }
             const bool served = vj::engine::cpp::run_http_workers(
                 worker_count, connection_queue_capacity,
                 [&](std::shared_ptr<vj::engine::cpp::SharedHttpRateLimits> rate_limits,
                     std::shared_ptr<vj::engine::cpp::SqliteWorkerQueue::ExecutionPool> sqlite_executor, std::string& detail) {
                     return ComponentProductSession::create(program, kProductComponentEntryCapacity,
                         16 * 1024 * 1024, detail, {storage, kProductSqliteBusyTimeoutMs}, stdout,
-                        path, worker_trace, nullptr, aot_package, native_image, std::move(rate_limits), std::move(sqlite_executor));
+                        path, worker_trace, nullptr, aot_package, native_image, std::move(rate_limits),
+                        std::move(sqlite_executor), shared_aot_base);
                 }, {}, error);
             set_error(buffer, size, error);
             return served ? std::optional<int>(0) : std::nullopt;

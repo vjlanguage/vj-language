@@ -344,10 +344,17 @@ static bool checked_borrowable_access_chain(const ASTExpr* node, size_t depth = 
     return false;
 }
 
+struct CheckedExpressionPublication {
+    CheckedBodySummary* summary = nullptr;
+    CheckedBodySummary::ExpressionPosition* position = nullptr;
+};
+
 static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kind kind,
                                       const ASTExpr* expression, const ASTDecl* declaration,
-                                      const ASTPattern* pattern);
-static void register_checked_expression(TypeChecker* checker, const ASTExpr* expression);
+                                      const ASTPattern* pattern,
+                                      const CheckedExpressionPublication* publication = nullptr);
+static CheckedExpressionPublication register_checked_expression(
+    TypeChecker* checker, const ASTExpr* expression);
 static bool publish_checked_formals(TypeChecker* checker, const ASTParam* parameters,
     size_t parameter_count, const Type* signature, bool implicit_receiver,
     const Symbol* receiver_binding, const Symbol* receiver_alias,
@@ -4104,7 +4111,7 @@ static Type* type_check_expr_with_expected(TypeChecker* checker, const ASTExpr* 
     // Contextual checking handles aggregate and lambda expressions without
     // entering the ordinary dispatcher. Reserve the same stable identity;
     // completed semantic payloads are published after checking.
-    register_checked_expression(checker, expr);
+    const auto publication = register_checked_expression(checker, expr);
     // Unknown is an inference placeholder, never an executable conversion target.
     if (expected_type && type_is_unknown(expected_type)) expected_type = nullptr;
     const_cast<ASTExpr*>(expr)->checked_conversion = nullptr;
@@ -4275,7 +4282,7 @@ static Type* type_check_expr_with_expected(TypeChecker* checker, const ASTExpr* 
     // This check owns completion after retaining the final expected conversion.
     // Delegated ordinary checking publishes its children, not this expression.
     publish_checked_body_fact(checker, CheckedBodyFact::Kind::Expression,
-                              expr, nullptr, nullptr);
+                              expr, nullptr, nullptr, &publication);
     return result;
 }
 
@@ -5213,9 +5220,28 @@ static CheckedBodySummary* active_checked_summary(TypeChecker* checker) {
     return nullptr;
 }
 
+static bool copy_checked_conversion_chain(
+    const ASTCheckedConversion* conversion, std::vector<CheckedConversionRecord>& output) {
+    if (!conversion) return true;
+    std::array<const ASTCheckedConversion*, 64> reverse;
+    size_t count = 0;
+    for (auto* current = conversion; current; current = current->previous) {
+        if (count == reverse.size()) return false;
+        reverse[count++] = current;
+    }
+    output.reserve(count);
+    while (count) {
+        const auto* current = reverse[--count];
+        output.push_back({current->kind, current->source_type,
+            current->target_type, current->storage_binding});
+    }
+    return true;
+}
+
 static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kind kind,
                                       const ASTExpr* expression, const ASTDecl* declaration,
-                                      const ASTPattern* pattern) {
+                                      const ASTPattern* pattern,
+                                      const CheckedExpressionPublication* publication) {
     if (!checker) return;
     const auto call_has_callee_operand = [](const ASTExpr* call_expression) {
         if (!call_expression || call_expression->type != ASTExprType::EXPR_CALL) return false;
@@ -5255,7 +5281,8 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
         return nullptr;
     };
     const ASTFuncDecl* owner = checker->current_function_decl;
-    CheckedBodySummary* active_summary = active_checked_summary(checker);
+    CheckedBodySummary* active_summary = publication ? publication->summary
+                                                     : active_checked_summary(checker);
     if (!active_summary) return;
     struct PublicationCost {
         TypeChecker* checker;
@@ -5269,20 +5296,6 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
     } cost{checker, checker->observe_body_publication ? std::chrono::steady_clock::now()
                                                     : std::chrono::steady_clock::time_point{}};
     if (checker->observe_body_publication) ++checker->body_publication_attempts;
-    const auto add_root = [&](const Type* type) {
-        if (type && active_summary->root_keys.emplace(type).second) active_summary->roots.push_back(type);
-    };
-    const auto add_conversion = [&](const ASTCheckedConversion* conversion) {
-        for (size_t depth = 0; conversion && depth++ < 64; conversion = conversion->previous) {
-            add_root(conversion->source_type);
-            add_root(conversion->target_type);
-        }
-    };
-    if (expression) {
-        add_conversion(expression->checked_conversion);
-        if (expression->type == ASTExprType::EXPR_ASSIGNMENT)
-            add_conversion(expression->as.assign.checked_storage_conversion);
-    }
     auto& body_facts = active_summary->mutable_facts();
     const CheckedBodyFactKey key{kind, owner, expression, declaration, pattern};
     CheckedBodyFact fact{};
@@ -5338,156 +5351,128 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
         }
         fact.pattern_topology = std::move(topology);
     }
-    auto& publication_index = body_facts.publication_index();
-    const auto [position, inserted] = publication_index.emplace(key, body_facts.records.size());
-    if (!inserted) {
+    const auto next_fact = body_facts.records.size();
+    auto* expression_position = publication ? publication->position
+        : expression ? &active_summary->register_expression(expression) : nullptr;
+    std::size_t fact_position;
+    if (expression_position) {
+        fact_position = expression_position->fact;
+        if (fact_position == SIZE_MAX) {
+            fact_position = next_fact;
+            expression_position->fact = fact_position;
+        }
+    } else {
+        fact_position = body_facts.publication_index().try_emplace(key, next_fact).first->second;
+    }
+    if (fact_position != next_fact) {
         if (checker->observe_body_publication) ++checker->body_publication_refreshes;
-        // Contextual checking may publish the same expression before and
-        // after its final type/call target is known. Refresh the existing
-        // fact instead of retaining the provisional null fields.
-        auto& existing = body_facts.records.at(position->second);
-        existing = std::move(fact);
-        if (active_summary && expression) {
-            auto& summary = *active_summary;
-            const auto found = summary.expression_structure_index.find(expression);
-            if (found != summary.expression_structure_index.end() &&
-                found->second < summary.expression_structures.size()) {
-                auto& structure = summary.expression_structures[found->second];
-                structure.kind = expression->type;
-                structure.borrowable_access_chain = checked_borrowable_access_chain(expression);
-                structure.borrowable_access_chain_complete = true;
-                structure.conversions.clear();
-                structure.storage_conversions.clear();
-                const auto copy_conversion_chain = [](const ASTCheckedConversion* conversion,
-                                                       std::vector<CheckedConversionRecord>& output) {
-                    std::array<CheckedConversionRecord, 64> reverse{};
-                    size_t count = 0;
-                    for (auto* current = conversion; current; current = current->previous) {
-                        if (count == reverse.size()) return false;
-                        reverse[count++] = {current->kind, current->source_type,
-                            current->target_type, current->storage_binding};
-                    }
-                    output.reserve(count);
-                    while (count) output.push_back(reverse[--count]);
-                    return true;
-                };
-                structure.conversion_chain_complete = copy_conversion_chain(
-                    expression->checked_conversion, structure.conversions);
-                if (expression->type == ASTExprType::EXPR_ASSIGNMENT)
-                    structure.storage_conversion_chain_complete = copy_conversion_chain(
-                        expression->as.assign.checked_storage_conversion, structure.storage_conversions);
-                if (expression->type == ASTExprType::EXPR_LAMBDA) {
-                    structure.lambda_parameter_count = static_cast<std::uint32_t>(expression->as.lambda.param_count);
-                    structure.lambda_is_expression = expression->as.lambda.is_expression;
-                    structure.lambda_asynchronous = expression->as.lambda.is_async;
-                    structure.lambda_body_expression = expression->as.lambda.body_expr;
-                    structure.lambda_body_block = expression->as.lambda.body_block;
-                    structure.lambda_formals.clear();
-                    for (size_t index = 0; index < expression->as.lambda.checked_formal_count; ++index) {
-                        const auto& formal = expression->as.lambda.checked_formals[index];
-                        structure.lambda_formals.push_back({formal.binding, formal.type, formal.alias});
-                    }
-                    structure.captures.clear();
-                    for (size_t index = 0; index < expression->as.lambda.capture_count; ++index) {
-                        const auto& capture = expression->as.lambda.captures[index];
-                        structure.captures.push_back({capture.checked_binding, capture.is_mutable});
-                    }
+        body_facts.records.at(fact_position) = std::move(fact);
+        if (expression_position) {
+            auto& structure = active_summary->expression_structures.at(expression_position->structure);
+            structure.kind = expression->type;
+            structure.borrowable_access_chain = checked_borrowable_access_chain(expression);
+            structure.borrowable_access_chain_complete = true;
+            structure.conversions.clear();
+            structure.storage_conversions.clear();
+            structure.conversion_chain_complete = copy_checked_conversion_chain(
+                expression->checked_conversion, structure.conversions);
+            if (expression->type == ASTExprType::EXPR_ASSIGNMENT)
+                structure.storage_conversion_chain_complete = copy_checked_conversion_chain(
+                    expression->as.assign.checked_storage_conversion, structure.storage_conversions);
+            if (expression->type == ASTExprType::EXPR_LAMBDA) {
+                structure.lambda_parameter_count = static_cast<std::uint32_t>(expression->as.lambda.param_count);
+                structure.lambda_is_expression = expression->as.lambda.is_expression;
+                structure.lambda_asynchronous = expression->as.lambda.is_async;
+                structure.lambda_body_expression = expression->as.lambda.body_expr;
+                structure.lambda_body_block = expression->as.lambda.body_block;
+                structure.lambda_formals.clear();
+                for (size_t index = 0; index < expression->as.lambda.checked_formal_count; ++index) {
+                    const auto& formal = expression->as.lambda.checked_formals[index];
+                    structure.lambda_formals.push_back({formal.binding, formal.type, formal.alias});
                 }
-                if (expression->type == ASTExprType::EXPR_IDENTIFIER)
-                    structure.binding = expression->as.identifier.checked_binding;
-                else if (expression->type == ASTExprType::EXPR_MEMBER) {
-                    structure.binding = expression->as.member.checked_binding;
-                    structure.member_operation = expression->as.member.checked_operation;
-                    structure.operands.clear();
-                    const auto* object = expression->as.member.object;
-                    const auto* object_binding = object && object->type == ASTExprType::EXPR_IDENTIFIER
-                        ? object->as.identifier.checked_binding : nullptr;
-                    const auto* object_type = object_binding && object_binding->type
-                        ? type_resolve(object_binding->type) : nullptr;
-                    const bool module_namespace = object_binding && object_binding->kind == SYMBOL_MODULE;
-                    const bool enum_namespace = object_binding && object_binding->kind == SYMBOL_ENUM;
-                    const bool enum_type = object_type && object_type->kind == TypeKind::TYPE_STRUCT &&
-                        object_type->as.structure.enum_declaration;
-                    const bool enum_member = expression->as.member.checked_binding &&
-                        (expression->as.member.checked_binding->enum_variant ||
-                         expression->as.member.checked_binding->enum_decl);
-                if (object && !module_namespace && !enum_namespace && !enum_type && !enum_member)
-                        structure.operands.push_back(object);
-                } else if (expression->type == ASTExprType::EXPR_SCOPE_ACCESS) {
-                    structure.binding = expression->as.scope.checked_binding;
-                    structure.operands.clear();
-                    const auto* object = expression->as.scope.object;
-                    const auto* object_binding = object && object->type == ASTExprType::EXPR_IDENTIFIER
-                        ? object->as.identifier.checked_binding : nullptr;
-                    const auto* object_type = object_binding && object_binding->type
-                        ? type_resolve(object_binding->type) : nullptr;
-                    const bool module_namespace = object_binding && object_binding->kind == SYMBOL_MODULE;
-                    const bool enum_namespace = object_binding && object_binding->kind == SYMBOL_ENUM;
-                    const bool enum_type = object_type && object_type->kind == TypeKind::TYPE_STRUCT &&
-                        object_type->as.structure.enum_declaration;
-                    const bool enum_member = expression->as.scope.checked_binding &&
-                        (expression->as.scope.checked_binding->enum_variant ||
-                         expression->as.scope.checked_binding->enum_decl);
-                    if (object && !module_namespace && !enum_namespace && !enum_type && !enum_member)
-                        structure.operands.push_back(object);
-                }
-                else if (expression->type == ASTExprType::EXPR_CALL) {
-                    structure.call_target = expression->as.call.checked_target;
-                    structure.call_signature = expression->as.call.checked_signature;
-                    structure.call_receiver_parameter_count = static_cast<std::uint32_t>(
-                        expression->as.call.checked_receiver_parameter_count);
-                    structure.call_argument_count = static_cast<std::uint32_t>(expression->as.call.arg_count);
-                    structure.call_checked_argument_count = static_cast<std::uint32_t>(
-                        expression->as.call.checked_argument_count);
-                    structure.call_has_type_arguments = expression->as.call.type_arg_count != 0;
-                    structure.call_has_workflow_input = expression->as.call.workflow_with_expr != nullptr;
-                    structure.operands.clear();
-                    const auto* callee = expression->as.call.callee;
-                    const bool retain_callee = call_has_callee_operand(expression);
-                    structure.call_has_callee_operand = retain_callee;
-                    structure.call_instantiation = CheckedCallInstantiation::publish(expression->as.call, retain_callee);
-                    structure.call_variant = call_variant_for(expression);
-                    if (retain_callee) structure.operands.push_back(callee);
-                    structure.checked_arguments.clear();
-                    if (expression->as.call.checked_arguments) {
-                        for (size_t index = 0; index < expression->as.call.checked_argument_count; ++index) {
-                            const auto* argument = expression->as.call.checked_arguments[index];
-                            if (argument) {
-                                structure.operands.push_back(argument);
-                                structure.checked_arguments.push_back(argument);
-                            }
-                        }
-                    } else {
-                        for (size_t index = 0; index < expression->as.call.arg_count; ++index)
-                            if (expression->as.call.arguments[index])
-                                structure.operands.push_back(expression->as.call.arguments[index]);
-                    }
-                } else if (expression->type == ASTExprType::EXPR_MATCH) {
-                    structure.match_arms.clear();
-                    structure.match_arms.reserve(expression->as.match.arm_count);
-                    for (size_t index = 0; index < expression->as.match.arm_count; ++index) {
-                        const auto& arm = expression->as.match.arms[index];
-                        structure.match_arms.push_back({arm.pattern, arm.is_block ? nullptr : arm.value,
-                            arm.is_block ? arm.body : nullptr, arm.is_block});
-                    }
+                structure.captures.clear();
+                for (size_t index = 0; index < expression->as.lambda.capture_count; ++index) {
+                    const auto& capture = expression->as.lambda.captures[index];
+                    structure.captures.push_back({capture.checked_binding, capture.is_mutable});
                 }
             }
-        }
-        if (active_summary && declaration) {
-            auto& summary = *active_summary;
-            for (auto& structure : summary.statement_structures) {
-                if (structure.declaration != declaration ||
-                    declaration->type != ASTDeclType::DECL_VARIABLE) continue;
-                const auto& variable = declaration->as.var;
-                structure.declaration_kind = declaration->type;
-                structure.declaration_binding = variable.checked_binding;
-                structure.declaration_type = variable.checked_binding
-                    ? variable.checked_binding->type : nullptr;
-                structure.declaration_initializer = variable.initializer;
-                structure.declaration_is_mutable = variable.is_mutable;
-                structure.declaration_is_workflow_input = variable.is_workflow_input;
-                structure.primary_expression = variable.initializer;
-                break;
+            if (expression->type == ASTExprType::EXPR_IDENTIFIER)
+                structure.binding = expression->as.identifier.checked_binding;
+            else if (expression->type == ASTExprType::EXPR_MEMBER) {
+                structure.binding = expression->as.member.checked_binding;
+                structure.member_operation = expression->as.member.checked_operation;
+                structure.operands.clear();
+                const auto* object = expression->as.member.object;
+                const auto* object_binding = object && object->type == ASTExprType::EXPR_IDENTIFIER
+                    ? object->as.identifier.checked_binding : nullptr;
+                const auto* object_type = object_binding && object_binding->type
+                    ? type_resolve(object_binding->type) : nullptr;
+                const bool module_namespace = object_binding && object_binding->kind == SYMBOL_MODULE;
+                const bool enum_namespace = object_binding && object_binding->kind == SYMBOL_ENUM;
+                const bool enum_type = object_type && object_type->kind == TypeKind::TYPE_STRUCT &&
+                    object_type->as.structure.enum_declaration;
+                const bool enum_member = expression->as.member.checked_binding &&
+                    (expression->as.member.checked_binding->enum_variant ||
+                     expression->as.member.checked_binding->enum_decl);
+            if (object && !module_namespace && !enum_namespace && !enum_type && !enum_member)
+                    structure.operands.push_back(object);
+            } else if (expression->type == ASTExprType::EXPR_SCOPE_ACCESS) {
+                structure.binding = expression->as.scope.checked_binding;
+                structure.operands.clear();
+                const auto* object = expression->as.scope.object;
+                const auto* object_binding = object && object->type == ASTExprType::EXPR_IDENTIFIER
+                    ? object->as.identifier.checked_binding : nullptr;
+                const auto* object_type = object_binding && object_binding->type
+                    ? type_resolve(object_binding->type) : nullptr;
+                const bool module_namespace = object_binding && object_binding->kind == SYMBOL_MODULE;
+                const bool enum_namespace = object_binding && object_binding->kind == SYMBOL_ENUM;
+                const bool enum_type = object_type && object_type->kind == TypeKind::TYPE_STRUCT &&
+                    object_type->as.structure.enum_declaration;
+                const bool enum_member = expression->as.scope.checked_binding &&
+                    (expression->as.scope.checked_binding->enum_variant ||
+                     expression->as.scope.checked_binding->enum_decl);
+                if (object && !module_namespace && !enum_namespace && !enum_type && !enum_member)
+                    structure.operands.push_back(object);
+            }
+            else if (expression->type == ASTExprType::EXPR_CALL) {
+                structure.call_target = expression->as.call.checked_target;
+                structure.call_signature = expression->as.call.checked_signature;
+                structure.call_receiver_parameter_count = static_cast<std::uint32_t>(
+                    expression->as.call.checked_receiver_parameter_count);
+                structure.call_argument_count = static_cast<std::uint32_t>(expression->as.call.arg_count);
+                structure.call_checked_argument_count = static_cast<std::uint32_t>(
+                    expression->as.call.checked_argument_count);
+                structure.call_has_type_arguments = expression->as.call.type_arg_count != 0;
+                structure.call_has_workflow_input = expression->as.call.workflow_with_expr != nullptr;
+                structure.operands.clear();
+                const auto* callee = expression->as.call.callee;
+                const bool retain_callee = call_has_callee_operand(expression);
+                structure.call_has_callee_operand = retain_callee;
+                structure.call_instantiation = CheckedCallInstantiation::publish(expression->as.call, retain_callee);
+                structure.call_variant = call_variant_for(expression);
+                if (retain_callee) structure.operands.push_back(callee);
+                structure.checked_arguments.clear();
+                if (expression->as.call.checked_arguments) {
+                    for (size_t index = 0; index < expression->as.call.checked_argument_count; ++index) {
+                        const auto* argument = expression->as.call.checked_arguments[index];
+                        if (argument) {
+                            structure.operands.push_back(argument);
+                            structure.checked_arguments.push_back(argument);
+                        }
+                    }
+                } else {
+                    for (size_t index = 0; index < expression->as.call.arg_count; ++index)
+                        if (expression->as.call.arguments[index])
+                            structure.operands.push_back(expression->as.call.arguments[index]);
+                }
+            } else if (expression->type == ASTExprType::EXPR_MATCH) {
+                structure.match_arms.clear();
+                structure.match_arms.reserve(expression->as.match.arm_count);
+                for (size_t index = 0; index < expression->as.match.arm_count; ++index) {
+                    const auto& arm = expression->as.match.arms[index];
+                    structure.match_arms.push_back({arm.pattern, arm.is_block ? nullptr : arm.value,
+                        arm.is_block ? arm.body : nullptr, arm.is_block});
+                }
             }
         }
         return;
@@ -5496,28 +5481,13 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
     if (checker->observe_body_publication) ++checker->body_publication_inserts;
     auto& summary = *active_summary;
     if (expression) {
-        const auto structure_position = summary.register_expression(expression);
-        CheckedExpressionStructure structure;
-        structure.expression = expression;
+        auto& structure = summary.expression_structures.at(expression_position->structure);
         structure.kind = expression->type;
         structure.borrowable_access_chain = checked_borrowable_access_chain(expression);
         structure.borrowable_access_chain_complete = true;
-        const auto copy_conversion_chain = [](const ASTCheckedConversion* conversion,
-                                               std::vector<CheckedConversionRecord>& output) {
-            std::array<CheckedConversionRecord, 64> reverse{};
-            size_t count = 0;
-            for (auto* current = conversion; current; current = current->previous) {
-                if (count == reverse.size()) return false;
-                reverse[count++] = {current->kind, current->source_type,
-                    current->target_type, current->storage_binding};
-            }
-            output.reserve(count);
-            while (count) output.push_back(reverse[--count]);
-            return true;
-        };
-        structure.conversion_chain_complete = copy_conversion_chain(expression->checked_conversion, structure.conversions);
+        structure.conversion_chain_complete = copy_checked_conversion_chain(expression->checked_conversion, structure.conversions);
         if (expression->type == ASTExprType::EXPR_ASSIGNMENT)
-            structure.storage_conversion_chain_complete = copy_conversion_chain(
+            structure.storage_conversion_chain_complete = copy_checked_conversion_chain(
                 expression->as.assign.checked_storage_conversion, structure.storage_conversions);
         switch (expression->type) {
             case ASTExprType::EXPR_INTEGER:
@@ -5559,6 +5529,19 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
             if (child) structure.operands.push_back(child);
         };
         switch (expression->type) {
+            case ASTExprType::EXPR_INTERPOLATED:
+                structure.template_is_backtick = expression->as.interpolated.is_template;
+                for (size_t index = 0; index < expression->as.interpolated.part_count; ++index) {
+                    const auto& part = expression->as.interpolated.parts[index];
+                    structure.template_part_is_expression.push_back(!part.is_literal);
+                    if (part.is_literal) {
+                        structure.template_parts.emplace_back(part.as.string.value, part.as.string.length);
+                    } else {
+                        structure.template_parts.emplace_back();
+                        add(part.as.expr);
+                    }
+                }
+                break;
             case ASTExprType::EXPR_BINARY: structure.operation = expression->as.binary.op; add(expression->as.binary.left); add(expression->as.binary.right); break;
             case ASTExprType::EXPR_UNARY: structure.operation = expression->as.unary.op; add(expression->as.unary.operand); break;
             case ASTExprType::EXPR_TERNARY: add(expression->as.ternary.condition); add(expression->as.ternary.then_expr); add(expression->as.ternary.else_expr); break;
@@ -5681,48 +5664,6 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
             case ASTExprType::EXPR_CAST: add(expression->as.cast.operand); break;
             default: break;
         }
-        summary.expression_structures.at(structure_position) = std::move(structure);
-    }
-    if (expression) {
-        const Symbol* binding = nullptr;
-        switch (expression->type) {
-            case ASTExprType::EXPR_IDENTIFIER: binding = expression->as.identifier.checked_binding; break;
-            case ASTExprType::EXPR_MEMBER: binding = expression->as.member.checked_binding; break;
-            case ASTExprType::EXPR_SCOPE_ACCESS: binding = expression->as.scope.checked_binding; break;
-            case ASTExprType::EXPR_CALL: binding = expression->as.call.checked_target; break;
-            default: break;
-        }
-        if (binding) {
-            const bool checked_call = expression->type == ASTExprType::EXPR_CALL &&
-                expression->as.call.checked_signature;
-            if (!checked_call) add_root(binding->type);
-            if (binding->kind == SYMBOL_FUNCTION && binding->compiler_host_identity)
-                summary.host_signatures.emplace(binding->compiler_host_identity, binding->type);
-            else if (binding->kind == SYMBOL_FUNCTION && expression->type != ASTExprType::EXPR_CALL &&
-                     summary.callable_use_keys.emplace(expression).second)
-                summary.callable_uses.push_back(expression);
-        }
-        if (expression->type != ASTExprType::EXPR_CALL)
-            add_root(expression->inferred_type);
-        if (expression->type == ASTExprType::EXPR_CALL)
-            add_root(expression->as.call.checked_signature);
-        if (expression->type == ASTExprType::EXPR_LAMBDA) {
-            const auto* lambda = &expression->as.lambda;
-            if (summary.lambda_keys.emplace(lambda).second) summary.lambda_bodies.push_back(lambda);
-            add_root(lambda->inferred_type);
-            for (size_t i = 0; i < lambda->capture_count; ++i)
-                if (lambda->captures[i].checked_binding)
-                    add_root(lambda->captures[i].checked_binding->type);
-            for (size_t i = 0; i < lambda->param_count; ++i)
-                if (lambda->params[i].checked_binding)
-                    add_root(lambda->params[i].checked_binding->type);
-        }
-    } else if (declaration && declaration->type == ASTDeclType::DECL_VARIABLE &&
-               declaration->as.var.checked_binding) {
-        add_root(declaration->as.var.checked_binding->type);
-    } else if (pattern) {
-        add_root(pattern->checked_type);
-        if (pattern->checked_binding) add_root(pattern->checked_binding->type);
     }
 }
 
@@ -5746,8 +5687,7 @@ static void finalize_checked_body_execution_metadata(CheckedBodySummary& summary
             if (callee) static_callees.emplace(callee);
         }
     }
-    // Early publication may include provisional callee/template types. Replace
-    // construction roots from the existing fact stream, without an AST walk.
+    // Collect execution metadata from the final facts, without another AST walk.
     summary.roots.clear(); summary.root_keys.clear();
     summary.lambda_bodies.clear(); summary.lambda_keys.clear();
     summary.callable_uses.clear(); summary.callable_use_keys.clear();
@@ -5868,9 +5808,11 @@ static void clear_checked_function_publication(TypeChecker* checker, const ASTFu
     cost.complete = true;
 }
 
-static void register_checked_expression(TypeChecker* checker, const ASTExpr* expression) {
-    if (auto* summary = active_checked_summary(checker); summary && expression)
-        summary->register_expression(expression);
+static CheckedExpressionPublication register_checked_expression(
+    TypeChecker* checker, const ASTExpr* expression) {
+    if (auto* summary = active_checked_summary(checker))
+        return {summary, &summary->register_expression(expression)};
+    return {};
 }
 
 Type* type_check_expr(TypeChecker* checker, const ASTExpr* expr) {
@@ -5882,7 +5824,9 @@ static Type* check_expression(TypeChecker* checker, const ASTExpr* expr,
     if (!checker || !expr) {
         return checker ? type_error(checker->types) : nullptr;
     }
-    register_checked_expression(checker, expr);
+    CheckedExpressionPublication publication;
+    if (completion_owner == ExpressionCompletionOwner::CurrentCheck)
+        publication = register_checked_expression(checker, expr);
     // Contextual records describe a particular checked use, not a cached type.
     const_cast<ASTExpr*>(expr)->checked_conversion = nullptr;
 
@@ -6048,42 +5992,11 @@ static Type* check_expression(TypeChecker* checker, const ASTExpr* expr,
         const_cast<ASTExpr*>(expr)->inferred_type = result;
     }
 
-    // Register identity before recursion, then retain the final checked roots
-    // before publishing the completed semantic payload.
-    if (auto* active = active_checked_summary(checker); active && result &&
-        !type_is_error(result)) {
-        auto& summary = *active;
-        const auto add_root = [&](const Type* type) {
-            if (type && summary.root_keys.emplace(type).second) summary.roots.push_back(type);
-        };
-        add_root(result);
-        const Symbol* binding = expr->type == EXPR_IDENTIFIER ? expr->as.identifier.checked_binding
-            : expr->type == EXPR_MEMBER ? expr->as.member.checked_binding
-            : expr->type == EXPR_SCOPE_ACCESS ? expr->as.scope.checked_binding
-            : expr->type == EXPR_CALL ? expr->as.call.checked_target : nullptr;
-        const bool checked_call = expr->type == EXPR_CALL && expr->as.call.checked_signature;
-        if (binding && !checked_call) add_root(binding->type);
-        if (binding && binding->kind == SYMBOL_FUNCTION && binding->compiler_host_identity)
-            summary.host_signatures.emplace(binding->compiler_host_identity, binding->type);
-        else if (binding && binding->kind == SYMBOL_FUNCTION && !checked_call &&
-                 summary.callable_use_keys.emplace(expr).second)
-            summary.callable_uses.push_back(expr);
-        if (checked_call) add_root(expr->as.call.checked_signature);
-        if (expr->type == EXPR_LAMBDA) {
-            const auto* lambda = &expr->as.lambda;
-            if (summary.lambda_keys.emplace(lambda).second) summary.lambda_bodies.push_back(lambda);
-            add_root(lambda->inferred_type);
-            for (size_t i = 0; i < lambda->capture_count; ++i)
-                if (lambda->captures[i].checked_binding) add_root(lambda->captures[i].checked_binding->type);
-            for (size_t i = 0; i < lambda->param_count; ++i)
-                if (lambda->params[i].checked_binding) add_root(lambda->params[i].checked_binding->type);
-        }
-    }
-
     // Expected checking owns the final conversion and publication for this
     // expression. Child checks keep their independent completion boundary.
     if (completion_owner == ExpressionCompletionOwner::CurrentCheck)
-        publish_checked_body_fact(checker, CheckedBodyFact::Kind::Expression, expr, nullptr, nullptr);
+        publish_checked_body_fact(checker, CheckedBodyFact::Kind::Expression,
+                                  expr, nullptr, nullptr, &publication);
     return result;
 }
 
@@ -11695,7 +11608,6 @@ bool type_check_stmt(TypeChecker* checker, const ASTStmt* stmt) {
                         break;
                     default: break;
                 }
-                summary.statement_structure_keys.emplace(statement);
                 summary.statement_structures.push_back(std::move(structure));
             }
             checker->checked_statement_stack->push_back(statement);
@@ -11854,10 +11766,24 @@ bool type_check_stmt(TypeChecker* checker, const ASTStmt* stmt) {
                 stmt->location, nullptr, nullptr);
             return false;
 
-        case STMT_DECL:
-            // Declaration statements are handled by the semantic analyzer
-            // which adds them to the symbol table before type checking
-            return type_check_decl(checker, stmt->as.decl_stmt.decl);
+        case STMT_DECL: {
+            const auto* declaration = stmt->as.decl_stmt.decl;
+            const bool checked = type_check_decl(checker, declaration);
+            if (declaration && declaration->type == DECL_VARIABLE &&
+                checker->checked_body_summaries && checker->current_function_decl) {
+                auto& summary = checker->checked_body_summaries->at(checker->current_function_decl);
+                auto& structure = summary.statement_structures.at(summary.statement_ids.at(stmt));
+                const auto& variable = declaration->as.var;
+                structure.declaration_binding = variable.checked_binding;
+                structure.declaration_type = variable.checked_binding
+                    ? variable.checked_binding->type : nullptr;
+                structure.declaration_initializer = variable.initializer;
+                structure.declaration_is_mutable = variable.is_mutable;
+                structure.declaration_is_workflow_input = variable.is_workflow_input;
+                structure.primary_expression = variable.initializer;
+            }
+            return checked;
+        }
 
         default:
             return false;
@@ -12260,11 +12186,9 @@ bool type_check_if_stmt(TypeChecker* checker, const ASTStmt* stmt) {
         const_cast<ASTStmt*>(stmt)->as.if_stmt.checked_binding = binding_sym;
         if (checker->checked_body_summaries && checker->current_function_decl) {
             auto& summary = (*checker->checked_body_summaries)[checker->current_function_decl];
-            for (auto& structure : summary.statement_structures) {
-                if (structure.statement == stmt) {
-                    structure.conditional_binding = binding_sym;
-                    break;
-                }
+            if (const auto position = summary.statement_ids.find(stmt);
+                position != summary.statement_ids.end()) {
+                summary.statement_structures.at(position->second).conditional_binding = binding_sym;
             }
         }
 
@@ -12282,6 +12206,7 @@ bool type_check_if_stmt(TypeChecker* checker, const ASTStmt* stmt) {
     }
 
     // Check condition is boolean
+    const size_t errors_before_condition = checker->error_count;
     Type const* cond_type = type_check_expr(checker, stmt->as.if_stmt.condition);
     if (!type_is_logical(cond_type)) {
         type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_TYPE_MISMATCH,
@@ -12307,9 +12232,23 @@ bool type_check_if_stmt(TypeChecker* checker, const ASTStmt* stmt) {
                                ? condition->as.binary.right
                                : condition->as.binary.left;
         }
-        Type* original = guarded_expr ? type_resolve(type_check_expr(
-                                            checker, guarded_expr))
-                                      : nullptr;
+        Type* original = nullptr;
+        if (guarded_expr) {
+            const bool direct_null_comparison =
+                guard->kind == GUARD_NULL_CHECK && condition->type == EXPR_BINARY &&
+                (condition->as.binary.op == ASTTokenKind::EQUAL ||
+                 condition->as.binary.op == ASTTokenKind::NOT_EQUAL) &&
+                (condition->as.binary.left->type == EXPR_NULL ||
+                 condition->as.binary.right->type == EXPR_NULL);
+            // A successful direct comparison has already checked both operands
+            // without an expected type in the current narrowing scope.
+            const bool reuse_operand = direct_null_comparison &&
+                !type_is_error(cond_type) && type_is_logical(cond_type) &&
+                checker->error_count == errors_before_condition &&
+                guarded_expr->inferred_type && !guarded_expr->checked_conversion;
+            original = type_resolve(reuse_operand ? guarded_expr->inferred_type
+                                                  : type_check_expr(checker, guarded_expr));
+        }
         if (original && type_is_nullable(original)) {
             then_narrowed = match_nonnullable_type(checker, original);
             else_narrowed = type_null(checker->types);
@@ -12912,8 +12851,7 @@ static bool check_declaration_body(TypeChecker* checker, const ASTDecl* decl) {
             const bool valid = type_check_var_decl(checker, &decl->as.var, decl->location);
             // Variable binding/type facts are only final after declaration
             // checking defines or updates the symbol. Republish the same
-            // declaration identity so the already-published statement
-            // topology receives the completed product.
+            // declaration identity with its completed checked binding.
             publish_checked_body_fact(checker, CheckedBodyFact::Kind::Declaration,
                                       nullptr, decl, nullptr);
             if (checker->checked_global_summaries) {

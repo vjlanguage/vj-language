@@ -28,6 +28,41 @@ struct RetirementProbe final : NativeResource {
     std::uint32_t kind() const noexcept override{return static_cast<std::uint32_t>(VJCompilerHostType::DbDatabase);}
     ~RetirementProbe(){std::string error;const std::uint64_t changed[]{99};*rejected=!frame->publish(0,changed,error);}
 };
+TEST_CASE("Any box preserves dynamic shape and traces contained references") {
+    std::string error;
+    auto graph = CheckedTypeGraph::admit_owned({node(IR_TYPE_ANY), node(IR_TYPE_STRING),
+        node(IR_TYPE_I64), node(IR_TYPE_STRUCT, {1, 2})}, {0, 1, 2, 3}, error);
+    REQUIRE(graph);
+    auto layout = CheckedValueLayouts::build(std::move(*graph), 64, error);
+    REQUIRE(layout);
+    auto shapes = std::make_shared<const CheckedValueLayouts>(std::move(*layout));
+    const auto word = [&](std::uint32_t id) { return *shapes->graph().identity(id); };
+    ComponentHeap heap(shapes, 16, 64);
+    const auto text = heap.make_string(word(1), "kept", error);
+    REQUIRE(text);
+    const std::uint64_t record[]{text->payload, 42};
+    const auto boxed = heap.make_any(word(0), word(3), record, error);
+    REQUIRE(boxed);
+    const auto view = heap.any_view(0, *boxed, error);
+    REQUIRE(view);
+    CHECK(view->dynamic_type_word == word(3));
+    REQUIRE(view->words.size() == 2);
+    CHECK(view->words[0] == text->payload);
+    CHECK(view->words[1] == 42);
+    CHECK_FALSE(heap.make_any(word(0), word(3), std::span(record, 1), error));
+    const std::uint64_t foreign[]{0, 42};
+    CHECK_FALSE(heap.make_any(word(0), word(3), foreign, error));
+    const RootSource root{nullptr, &*boxed, [](const void* context, RootSink sink, void* sink_context, std::string& detail) {
+        return sink(sink_context, std::span(static_cast<const VjValue*>(context), 1), detail);
+    }};
+    REQUIRE(heap.collect(&root, error));
+    const auto retained = heap.string(*text, error);
+    REQUIRE(retained);
+    CHECK(*retained == "kept");
+    REQUIRE(heap.collect(nullptr, error));
+    CHECK_FALSE(heap.any_view(0, *boxed, error));
+    CHECK_FALSE(heap.string(*text, error));
+}
 TEST_CASE("component heap arrays, roots, generations, and resources") {
     std::string error;
     auto resource = node(IR_TYPE_STRUCT, {3}); resource.name = "Database";

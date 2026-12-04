@@ -210,6 +210,7 @@ inline bool validate(const Image& image, const Schema& schema, std::string& erro
         if (!unique_nonnull(captures)) return fail("body image absent or duplicate capture");
         if (e.match_patterns.size() != e.match_values.size() || e.match_patterns.size() != e.match_bodies.size() ||
             e.match_patterns.size() != e.match_is_block.size() || e.field_names.size() != e.field_is_spread.size() ||
+            e.template_parts.size() != e.template_part_is_expression.size() ||
             (!e.operand_is_spread.empty() && e.operand_is_spread.size() != e.operands.size()))
             return fail("body image paired expression arrays");
         for (auto r : e.operands) if (r.empty()) return fail("body image absent operand");
@@ -321,7 +322,7 @@ inline std::optional<std::vector<std::uint8_t>> encode(const Image& image, const
     if (!validate(image, schema, error)) return std::nullopt;
     detail::Writer writer;
     for (auto c : detail::magic) writer.byte(c);
-    writer.field(std::uint32_t{2}); writer.field(image);
+    writer.field(std::uint32_t{4}); writer.field(image);
     if (!writer.good) { error = "body image wire size limit"; return std::nullopt; }
     return std::move(writer.bytes);
 }
@@ -337,11 +338,11 @@ inline std::optional<Image> read_image(Reader& reader, const Universe& expected,
     }
     std::uint32_t version = 0; reader.field(version);
     Image image; reader.field(image.universe);
-    if (!reader.good || (version != 1 && version != 2) || image.universe != expected) {
+    if (!reader.good || (version != 1 && version != 2 && version != 3 && version != 4) || image.universe != expected) {
         error = "body image version or authenticated universe mismatch"; return std::nullopt;
     }
     reader.field(image.entry);
-    if (version == 1) {
+    if (version <= 3) {
         std::uint32_t count = 0; reader.field(count);
         if (!reader.good || count > max_items - reader.elements || count > reader.bytes.size() - reader.position ||
             !reader.charge(count, sizeof(Expression))) {
@@ -363,13 +364,20 @@ inline std::optional<Image> read_image(Reader& reader, const Universe& expected,
             reader.field(e.conversions_complete); reader.field(e.storage_conversions_complete);
             reader.field(e.conversions); reader.field(e.storage_conversions); reader.field(e.captures);
             reader.field(e.lambda_formals); reader.field(e.lambda_expression); reader.field(e.lambda_statement);
-            reader.field(e.lambda_is_expression); reader.field(e.operands); reader.field(e.checked_arguments);
+            reader.field(e.lambda_is_expression);
+            if (version >= 2) reader.field(e.lambda_asynchronous);
+            reader.field(e.operands); reader.field(e.checked_arguments);
             reader.field(e.match_patterns); reader.field(e.match_values); reader.field(e.match_bodies);
             reader.field(e.match_is_block); reader.field(e.field_names); reader.field(e.field_is_spread);
             reader.field(e.operand_is_spread); reader.field(e.borrowable_access_chain);
             reader.field(e.borrowable_access_chain_complete); reader.field(e.integer_value);
             reader.field(e.float_bits); reader.field(e.bool_value); reader.field(e.string_value);
             reader.field(e.member_name); reader.field(e.has_literal_value);
+            if (version >= 3) {
+                reader.field(e.template_parts); reader.field(e.template_part_is_expression);
+                // Version 3 decoded all interpolated parts with template rules.
+                e.template_is_backtick = !e.template_parts.empty();
+            }
             if (!reader.good) break;
         }
         reader.field(image.statements); reader.field(image.patterns); reader.field(image.cleanup_regions);
@@ -388,7 +396,7 @@ inline std::optional<Image> read_image(Reader& reader, const Universe& expected,
 }
 inline void write_image(Writer& writer, const Image& image) {
     for (auto c : magic) writer.byte(c);
-    writer.field(std::uint32_t{2}); writer.field(image);
+    writer.field(std::uint32_t{4}); writer.field(image);
 }
 } // namespace detail
 

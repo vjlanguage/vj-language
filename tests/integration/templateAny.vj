@@ -1,0 +1,7 @@
+func main() -> int {
+    let value: any = 3
+    if `${value}` != "3" {
+        return 1
+    }
+    return 0
+}

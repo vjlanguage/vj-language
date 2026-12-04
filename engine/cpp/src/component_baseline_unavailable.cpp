@@ -29,6 +29,13 @@ std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::compile(
     return {};
 }
 
+std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::create_worker_catalog(
+    std::shared_ptr<const ComponentBaselineCode>, std::string& error,
+    VjCppStartupTraceEventFn, void*) {
+    error = "component baseline native code is unavailable for this target";
+    return {};
+}
+
 std::shared_ptr<const ComponentBaselineCode::Version>
 ComponentBaselineCode::prepare_version(std::uint32_t, std::string& error,
     std::shared_ptr<const ComponentTracePlan>) const {
@@ -50,6 +57,17 @@ std::optional<ComponentNativeImage> ComponentBaselineCode::emit_image(
     std::shared_ptr<const CheckedComponentProgram>, std::string& error) {
     error = "component native image emission is unavailable for this target";
     return std::nullopt;
+}
+
+std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(
+    std::shared_ptr<const CheckedComponentProgram> program,
+    std::shared_ptr<const ComponentNativeImage> image, std::string& error,
+    VjCppStartupTraceEventFn trace, void* trace_context) {
+    if (!image) {
+        error = "component native image has no owner";
+        return {};
+    }
+    return load_image(std::move(program), *image, error, trace, trace_context);
 }
 
 std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(

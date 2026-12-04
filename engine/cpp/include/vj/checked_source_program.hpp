@@ -489,6 +489,15 @@ public:
         captures->assign(owned_.captures_.begin(), owned_.captures_.end());
         return captures;
     }
+    [[nodiscard]] bool copy_capture_range(std::size_t first, std::size_t count,
+        CheckedExecutableBodyResources::CandidateCaptures& captures) const {
+        std::lock_guard guard(*materialized_body_mutex_);
+        if (first > owned_.captures_.size() || count > owned_.captures_.size() - first)
+            return false;
+        const auto begin = owned_.captures_.begin() + first;
+        captures.assign(begin, begin + count);
+        return true;
+    }
     // Lexical input sharing is a checked-owner fact, independent of when
     // the closure creator's executable body is materialized.
     template<class Allocator>
@@ -1434,7 +1443,7 @@ private:
             program.storage_bases_ = StorageRelocationBases{
                 ComponentCandidateAllocator<CheckedProgramTablesLinker::FunctionRelocationBases>{candidate_memory}};
             program.executable_body_jobs_ = component_candidate_make_shared<CheckedExecutableBodyJobRegistry>(
-                candidate_memory, candidate_memory);
+                program.candidate_memory_owner_, program.candidate_memory_owner_);
             if (!program.linked_metadata_ || storage_bases.size()!=storage_sources.size() ||
                 !storage_type_remaps || storage_type_remaps->size()!=storage_sources.size()) { error = "storage publication requires locked placement facts"; return {}; }
             std::pmr::unordered_set<const CheckedSourceProgram*> seen{scratch};
@@ -1516,6 +1525,7 @@ private:
         program.product_entry_admitted_ = program.owned_.entry_ < program.admitted_functions_->size() &&
             !(*program.admitted_functions_)[program.owned_.entry_].closure_code &&
             (*program.admitted_functions_)[program.owned_.entry_].parameters.empty();
+        if (program.candidate_memory_owner_) program.rebind_private_mutable_storage();
         return component_candidate_make_shared<CheckedSourceProgram>(
             candidate_memory, std::move(program));
     }
@@ -1718,6 +1728,26 @@ public:
     // the component can serialize an execution image.
 private:
     friend class CheckedComponentProgram;
+    void rebind_private_mutable_storage() {
+        const auto memory=candidate_memory_owner_;
+        const auto transfer = [&memory](auto& values) {
+            using Vector=std::remove_reference_t<decltype(values)>;
+            Vector replacement{typename Vector::allocator_type{memory}};
+            replacement.reserve(values.capacity());
+            for(auto& value:values)replacement.push_back(std::move(value));
+            values.swap(replacement);
+        };
+        transfer(owned_.captures_);
+        transfer(owned_.capture_types_);
+        owned_.literals_.rebind_private_allocator(memory);
+        for(auto& row:admitted_types_.values)transfer(row);
+        for(auto& row:admitted_types_.locals)transfer(row);
+        for(auto& row:admitted_storage_types_)transfer(row);
+        admitted_types_.memory_owner=memory;
+    }
+    [[nodiscard]] bool transfer_runtime_budget(const std::shared_ptr<ComponentCandidateMemory>& memory) const {
+        return !candidate_memory_owner_ || candidate_memory_owner_->transfer_budget_to(memory);
+    }
     [[nodiscard]] bool publish_materialized_body_impl(std::uint32_t function,
         const CheckedFunctionTables& body, const CheckedExecutableBodyResources& resources,
         std::string& error, bool resources_relocated,
@@ -3404,7 +3434,7 @@ inline CheckedSourceProgram::CheckedSourceProgram()
 
 inline CheckedSourceProgram::CheckedSourceProgram(
     std::shared_ptr<ComponentCandidateMemory> memory)
-    : candidate_memory_owner_(std::move(memory)),
+    : candidate_memory_owner_(memory ? ComponentCandidateMemory::create_transferable_child_owner(memory) : nullptr),
       materialized_body_mutex_(component_candidate_make_shared<std::mutex>(candidate_memory_owner_)),
       materialized_body_snapshots_(ComponentCandidateAllocator<MaterializedBody>{candidate_memory_owner_}),
       admitted_types_mutex_(component_candidate_make_shared<std::mutex>(candidate_memory_owner_)),
@@ -3413,7 +3443,9 @@ inline CheckedSourceProgram::CheckedSourceProgram(
           ? static_cast<std::pmr::memory_resource*>(candidate_memory_owner_.get())
           : std::pmr::get_default_resource()),
       body_owner_state_(component_candidate_make_shared<std::atomic<std::uint8_t>>(
-          candidate_memory_owner_, std::uint8_t{0})) {}
+          candidate_memory_owner_, std::uint8_t{0})) {
+    if (memory && !candidate_memory_owner_) throw std::bad_alloc{};
+}
 
 } // namespace vj::engine::cpp
 #endif

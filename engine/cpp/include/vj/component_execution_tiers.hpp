@@ -1091,7 +1091,9 @@ public:
                     const auto catalog = native_baseline();
                     const bool compiled = admitted && catalog && catalog->ensure_compiled(function,compile_error);
                     auto version = compiled ? catalog->prepare_version(function,compile_error) : nullptr;
-                    if (!version && compile_error == "allocation") outcome = BackgroundResult::Retryable;
+                    if (!version && (compile_error == "allocation" ||
+                        compile_error == CheckedComponentProgram::optional_body_deferred))
+                        outcome = BackgroundResult::Retryable;
                     if (compiled && !requested) {
                         requested = program_->current_function_plan(function);
                         std::lock_guard tasks_lock(jit_tasks_mutex_);
@@ -1490,6 +1492,8 @@ public:
                            std::chrono::duration<double, std::milli>(
                                std::chrono::steady_clock::now() - started).count());
                     if (!plan) {
+                        if (build_error == CheckedComponentProgram::optional_body_deferred)
+                            outcome = BackgroundResult::Retryable;
                         report_function(ComponentTracePlan::rejection_phase(status), function);
                         report_trace_build_rejection(status);
                         if (status == ComponentTracePlan::BuildStatus::NoRegion) {

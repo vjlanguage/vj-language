@@ -5,6 +5,10 @@
 #include "vj/integer_runtime.hpp"
 #include "vj/optional_runtime.hpp"
 #include "vj/variant_runtime.hpp"
+#include "vj/template_float_format.hpp"
+#include <array>
+#include <bit>
+#include <charconv>
 
 namespace vj::engine::cpp {
 // These operations are emitted by checked lowering, without a source host
@@ -34,6 +38,32 @@ inline VjStatus call_language_runtime(ValueStore& values, std::uint32_t module,
         return call_variant_runtime(values,
             static_cast<VariantOperation>(ordinal), result_word,
             arguments, result, error);
+    if (module == language_value_module && ordinal == static_cast<std::uint32_t>(Identity::StringFloatToString)) {
+        if (arguments.size() != 1 || arguments[0].tag != VJ_VALUE_FLOAT64 ||
+            result_word != static_cast<std::uint32_t>(VJCompilerHostType::String)) {
+            error = "C++ float string conversion signature mismatch"; return VJ_STATUS_FAILED;
+        }
+        const auto formatted = format_template_float(std::bit_cast<double>(arguments[0].payload));
+        if (!formatted) { error = "float formatting failed"; return VJ_STATUS_FAILED; }
+        const auto text = values.make_string(*formatted, error);
+        if (!text) return VJ_STATUS_FAILED;
+        result = *text;
+        return VJ_STATUS_OK;
+    }
+    if (module == language_value_module && ordinal == static_cast<std::uint32_t>(Identity::StringIntegerToString)) {
+        if (arguments.size() != 1 || arguments[0].tag != VJ_VALUE_INT ||
+            result_word != static_cast<std::uint32_t>(VJCompilerHostType::String)) {
+            error = "C++ integer string conversion signature mismatch"; return VJ_STATUS_FAILED;
+        }
+        std::array<char, 32> buffer{};
+        const auto converted = std::to_chars(buffer.data(), buffer.data() + buffer.size(),
+            std::bit_cast<std::int64_t>(arguments[0].payload));
+        if (converted.ec != std::errc{}) { error = "integer formatting failed"; return VJ_STATUS_FAILED; }
+        const auto text = values.make_string({buffer.data(), static_cast<std::size_t>(converted.ptr - buffer.data())}, error);
+        if (!text) return VJ_STATUS_FAILED;
+        result = *text;
+        return VJ_STATUS_OK;
+    }
     if (module == language_value_module && ordinal == static_cast<std::uint32_t>(Identity::StringConcat)) {
         if (arguments.size() != 2 || result_word != static_cast<std::uint32_t>(VJCompilerHostType::String)) {
             error = "C++ String concatenation primitive signature mismatch";

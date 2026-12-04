@@ -4,6 +4,7 @@
 #include "vj/checked_component_program.hpp"
 #include "vj/component_string_contract.hpp"
 #include "vj/string_unicode.hpp"
+#include "vj/template_float_format.hpp"
 #include <array>
 #include <bit>
 #include <charconv>
@@ -69,6 +70,7 @@ public:
             const auto& node = graph.nodes()[shape];
             return type == VJCompilerHostType::String ? node.kind == IR_TYPE_STRING :
                 type == VJCompilerHostType::Int ? node.kind == IR_TYPE_I64 :
+                type == VJCompilerHostType::Float ? node.kind == IR_TYPE_F64 :
                 type == VJCompilerHostType::Bool ? node.kind == IR_TYPE_I1 :
                 type == VJCompilerHostType::StringArray && node.kind == IR_TYPE_ARRAY &&
                     node.children.size() == 1 && graph.nodes()[node.children[0]].kind == IR_TYPE_STRING;
@@ -123,7 +125,7 @@ public:
             error="String plan differs from its bound module or frame";return false;
         }
         const auto category=[&](std::uint32_t shape,VJCompilerHostType type){const auto& node=graph.nodes()[shape];
-            return type==VJCompilerHostType::String?node.kind==IR_TYPE_STRING:type==VJCompilerHostType::Int?node.kind==IR_TYPE_I64:
+            return type==VJCompilerHostType::String?node.kind==IR_TYPE_STRING:type==VJCompilerHostType::Int?node.kind==IR_TYPE_I64:type==VJCompilerHostType::Float?node.kind==IR_TYPE_F64:
                 type==VJCompilerHostType::Bool?node.kind==IR_TYPE_I1:type==VJCompilerHostType::StringArray && node.kind==IR_TYPE_ARRAY && node.children.size()==1 && graph.nodes()[node.children[0]].kind==IR_TYPE_STRING;
         };
         if(graph.identity(plan.result_shape()) != facts.result ||
@@ -183,7 +185,11 @@ private:
         using I=VJCompilerHostIdentity;
         const auto scalar=[&](std::uint64_t n){output=n;return true;};
         const auto publish=[&](std::string_view text){const auto value=heap.make_string(result_word,text,error);return value && scalar(value->payload);};
-        if(identity==I::StringHostIntegerToString){
+        if(identity==I::StringFloatToString){
+            const auto text=format_template_float(std::bit_cast<double>(arguments[0][0]));
+            if(!text){error="float formatting failed";return false;}return publish(*text);
+        }
+        if(identity==I::StringHostIntegerToString || identity==I::StringIntegerToString){
             std::array<char,32> buffer{};const auto converted=std::to_chars(buffer.data(),buffer.data()+buffer.size(),std::bit_cast<std::int64_t>(arguments[0][0]));
             if(converted.ec!=std::errc{}){error="integer formatting failed";return false;}return publish({buffer.data(),static_cast<std::size_t>(converted.ptr-buffer.data())});
         }

@@ -1505,7 +1505,7 @@ impl ProcessHost {
                     )
                     .map_err(|error| format!("could not create HTTP route index: {:?}", error.kind))
             }
-            1 => {
+            1 | 2 => {
                 let [
                     RuntimeValue::HttpRouteIndex(index),
                     RuntimeValue::String(method),
@@ -1513,7 +1513,7 @@ impl ProcessHost {
                 ] = arguments
                 else {
                     return Err(
-                        "intrinsic.httpRouter.matchRoute expects a route index, method, and path"
+                        "intrinsic.httpRouter lookup expects a route index, method, and path"
                             .to_owned(),
                     );
                 };
@@ -1521,12 +1521,13 @@ impl ProcessHost {
                     return Err("HTTP route index has the wrong nominal type".to_owned());
                 }
                 let result = index
-                    .match_route(method, path)
-                    .map(i64::try_from)
-                    .transpose()
-                    .map_err(|_| "HTTP route index exceeds the VJ integer range".to_owned())?
-                    .unwrap_or(-1);
-                Ok(RuntimeValue::Integer(result))
+                    .resolve(method, path)
+                    .ok_or_else(|| "HTTP route index exceeds the VJ integer range".to_owned())?;
+                Ok(RuntimeValue::Integer(if function.ordinal() == 1 && result == -2 {
+                    -1
+                } else {
+                    result
+                }))
             }
             _ => Err("intrinsic.httpRouter function identity is invalid".to_owned()),
         }
@@ -2355,6 +2356,15 @@ fn http_router_module() -> HostModuleSpec {
             ),
             function(
                 "matchRoute",
+                vec![
+                    route_index.clone(),
+                    builtin(BuiltinType::String),
+                    builtin(BuiltinType::String),
+                ],
+                builtin(BuiltinType::Int),
+            ),
+            function(
+                "resolveRoute",
                 vec![
                     route_index,
                     builtin(BuiltinType::String),
@@ -3960,14 +3970,20 @@ fn call_string(
         12 if arguments.len() == 2 => {
             let delimiter = text(1)?;
             if delimiter.is_empty() {
-                return Err("string split delimiter cannot be empty".to_owned());
+                RuntimeValue::Array(Arc::new(
+                    text(0)?
+                        .chars()
+                        .map(|scalar| RuntimeValue::String(Arc::from(scalar.to_string())))
+                        .collect::<Vec<_>>(),
+                ))
+            } else {
+                RuntimeValue::Array(Arc::new(
+                    text(0)?
+                        .split(delimiter)
+                        .map(|part| RuntimeValue::String(Arc::from(part)))
+                        .collect::<Vec<_>>(),
+                ))
             }
-            RuntimeValue::Array(Arc::new(
-                text(0)?
-                    .split(delimiter)
-                    .map(|part| RuntimeValue::String(Arc::from(part)))
-                    .collect::<Vec<_>>(),
-            ))
         }
         13 if arguments.len() == 1 => match arguments.first() {
             Some(RuntimeValue::Integer(value)) => {

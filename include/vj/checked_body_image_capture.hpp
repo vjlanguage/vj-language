@@ -123,6 +123,8 @@ inline std::optional<Image> capture(const CheckedTypedBody& body, const Referenc
         e.integer_value = s.integer_value; e.float_bits = std::bit_cast<std::uint64_t>(s.float_value);
         e.bool_value = s.bool_value; e.string_value = s.string_value; e.member_name = s.member_name;
         e.has_literal_value = s.has_literal_value;
+        e.template_parts = s.template_parts; e.template_part_is_expression = s.template_part_is_expression;
+        e.template_is_backtick = s.template_is_backtick;
         result.expressions.push_back(std::move(e));
     }
     for (std::size_t i = 0; i < body.statements.size(); ++i) {

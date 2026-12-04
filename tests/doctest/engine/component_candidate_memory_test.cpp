@@ -25,6 +25,96 @@ class FailingResource final : public std::pmr::memory_resource {
     }
 };
 
+class BlockingFailResource final : public std::pmr::memory_resource {
+public:
+    std::atomic<bool> armed{false}, entered{false}, release{false};
+private:
+    void* do_allocate(std::size_t bytes, std::size_t alignment) override {
+        if (armed.load()) {
+            entered.store(true);
+            while (!release.load()) std::this_thread::yield();
+            throw std::bad_alloc{};
+        }
+        return std::pmr::new_delete_resource()->allocate(bytes,alignment);
+    }
+    void do_deallocate(void* value,std::size_t bytes,std::size_t alignment) override {
+        std::pmr::new_delete_resource()->deallocate(value,bytes,alignment);
+    }
+    bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override {
+        return this==&other;
+    }
+};
+
+TEST_CASE("transferable_owner_keeps_addresses_and_budget_accounting") {
+    auto candidate=std::make_shared<ComponentCandidateMemory>(4096);
+    auto runtime=std::make_shared<ComponentCandidateMemory>(8192);
+    auto owner=ComponentCandidateMemory::create_transferable_child_owner(candidate);
+    REQUIRE_UNARY(owner && !ComponentCandidateMemory::create_child_owner(owner));
+    auto* value=static_cast<std::uint64_t*>(owner->allocate(sizeof(std::uint64_t),alignof(std::uint64_t)));
+    *value=1234;
+    const auto candidate_before=candidate->budget_reserved_bytes();
+    auto optional=owner->reserve_optional_external(1);
+    REQUIRE_UNARY(!owner->transfer_budget_to(runtime));
+    optional.reset();
+    REQUIRE_UNARY(owner->transfer_budget_to(runtime));
+    REQUIRE_UNARY(*value==1234 && candidate->budget_reserved_bytes()==candidate_before-sizeof(std::uint64_t));
+    REQUIRE_UNARY(runtime->budget_reserved_bytes()==sizeof(std::uint64_t));
+    owner->deallocate(value,sizeof(std::uint64_t),alignof(std::uint64_t));
+    REQUIRE_UNARY(runtime->budget_reserved_bytes()==0 && owner->reserved_bytes()==0);
+    owner.reset();
+    REQUIRE_UNARY(candidate->budget_reserved_bytes()==0);
+}
+
+TEST_CASE("transferable_owner_releases_failed_inflight_allocation") {
+    BlockingFailResource upstream;
+    auto candidate=std::make_shared<ComponentCandidateMemory>(4096,&upstream);
+    auto runtime=std::make_shared<ComponentCandidateMemory>(8192);
+    auto owner=ComponentCandidateMemory::create_transferable_child_owner(candidate);
+    REQUIRE_UNARY(owner);
+    upstream.armed.store(true);
+    std::atomic<bool> failed{false};
+    std::thread worker([&] {
+        try { (void)owner->allocate(128); }
+        catch (const std::bad_alloc&) { failed.store(true); }
+    });
+    while(!upstream.entered.load())std::this_thread::yield();
+    const bool transferred=owner->transfer_budget_to(runtime);
+    upstream.release.store(true);
+    worker.join();
+    REQUIRE_UNARY(transferred && failed.load());
+    REQUIRE_UNARY(owner->reserved_bytes()==0 && runtime->budget_reserved_bytes()==0);
+    owner.reset();
+    REQUIRE_UNARY(candidate->budget_reserved_bytes()==0);
+}
+
+TEST_CASE("transferable_owner_accounts_concurrent_allocate_and_free") {
+    auto candidate=std::make_shared<ComponentCandidateMemory>(4096);
+    auto runtime=std::make_shared<ComponentCandidateMemory>(8192);
+    auto owner=ComponentCandidateMemory::create_transferable_child_owner(candidate);
+    REQUIRE_UNARY(owner);
+    std::atomic<unsigned> completed{0};
+    std::atomic<bool> stop{false}, failed{false};
+    std::thread worker([&] {
+        try {
+            while(!stop.load()) {
+                void* value=owner->allocate(32);
+                owner->deallocate(value,32);
+                completed.fetch_add(1);
+            }
+        } catch(...) { failed.store(true); }
+    });
+    while(completed.load()==0 && !failed.load())std::this_thread::yield();
+    const bool transferred=owner->transfer_budget_to(runtime);
+    const auto before=completed.load();
+    while(completed.load()==before && !failed.load())std::this_thread::yield();
+    stop.store(true);
+    worker.join();
+    REQUIRE_UNARY(transferred && !failed.load() && completed.load()>before);
+    REQUIRE_UNARY(owner->reserved_bytes()==0 && runtime->budget_reserved_bytes()==0);
+    owner.reset();
+    REQUIRE_UNARY(candidate->budget_reserved_bytes()==0);
+}
+
 TEST_CASE("module_outputs_have_distinct_owners") {
     const std::filesystem::path requested = "/evidence/profile.json";
     const auto first = vj::test::module_output_path(

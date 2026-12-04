@@ -8,6 +8,7 @@
 #include "vj/optional_runtime.hpp"
 #include "vj/variant_runtime.hpp"
 #include "vj/integer_runtime.hpp"
+#include "vj/any_runtime.hpp"
 #include <memory_resource>
 
 namespace vj::engine::cpp {
@@ -18,6 +19,7 @@ namespace vj::engine::cpp {
     switch (type->kind) {
     case VJCompilerHostTypeKind::Bool: return ScalarType::Bool;
     case VJCompilerHostTypeKind::Int: return ScalarType::Int;
+    case VJCompilerHostTypeKind::Float: return ScalarType::Float;
     case VJCompilerHostTypeKind::String: return ScalarType::String;
     case VJCompilerHostTypeKind::Void: return ScalarType::Void;
     case VJCompilerHostTypeKind::Function: return ScalarType::Function;
@@ -46,6 +48,7 @@ namespace vj::engine::cpp {
     const auto primitive = [](std::uint32_t module, std::uint32_t operation) {
         return (module == optional_runtime_module && operation >= 1 && operation <= 4) ||
             (module == variant_runtime_module && operation >= 1 && operation <= 5) ||
+            (module == any_runtime_module && operation >= 1 && operation <= 3) ||
             (module == integer_runtime_module && operation >= 1 && operation <= 2);
     };
     for (const auto& block : function.blocks) for (const auto& op : block.instructions) {
@@ -103,6 +106,24 @@ namespace vj::engine::cpp {
             if (args.size() != 2 || !matches(0, ScalarType::Int) || !matches(1, ScalarType::Int) ||
                 op.result_type != ScalarType::Int || op.host_result_type_index != VJ_CPP_SCALAR_INT)
                 return reject("checked integer helper signature is invalid");
+            continue;
+        }
+        if (module == any_runtime_module) {
+            const auto operation = static_cast<AnyOperation>(operation_id);
+            if (args.size() != 1 || args[0] >= function.value_types.size())
+                return reject("checked Any helper requires one admitted value");
+            if (operation == AnyOperation::Box) {
+                if (op.result_type != ScalarType::Handle || !op.host_result_type_index ||
+                    op.host_result_type_index > tables.checked_types_.nodes().size())
+                    return reject("checked Any boxing lacks its dynamic type identity");
+            } else if (operation == AnyOperation::Display) {
+                if (!matches(0, ScalarType::Handle) || op.result_type != ScalarType::String || op.host_result_type_index)
+                    return reject("checked Any display has an invalid signature");
+            } else if (operation == AnyOperation::Unbox) {
+                if (!matches(0, ScalarType::Handle) || !op.host_result_type_index ||
+                    op.host_result_type_index > tables.checked_types_.nodes().size())
+                    return reject("checked Any cast lacks its target identity");
+            } else return reject("checked Any helper is unknown");
             continue;
         }
         if (module == optional_runtime_module) {

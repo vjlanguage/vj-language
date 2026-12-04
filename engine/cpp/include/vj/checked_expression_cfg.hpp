@@ -12,12 +12,14 @@
 #include "vj/checked_source_type.hpp"
 #include "vj/checked_typed_body.hpp"
 #include "vj/compiler_host_contract.hpp"
+#include "vj/template_string.hpp"
 #include "vj/value_store.hpp"
 #include "vj/record_runtime.hpp"
 #include "vj/array_runtime.hpp"
 #include "vj/optional_runtime.hpp"
 #include "vj/variant_runtime.hpp"
 #include "vj/integer_runtime.hpp"
+#include "vj/any_runtime.hpp"
 #include "vj/component_string_contract.hpp"
 #include "vj/language_runtime.hpp"
 #include <bit>
@@ -351,7 +353,8 @@ private:
           blocks_(ComponentCandidateAllocator<Block>{memory}), bindings_(resource_for(memory)),
           locals_(resource_for(memory)), active_typed_expression_ids_(resource_for(memory)),
           fresh_owned_values_(resource_for(memory)), aggregate_parameter_slots_(resource_for(memory)),
-          capture_slots_(resource_for(memory)), loops_(resource_for(memory)) {
+          capture_slots_(resource_for(memory)), loops_(resource_for(memory)),
+          value_scalars_(resource_for(memory)) {
         blocks_.emplace_back(memory_);
     }
     static std::pmr::memory_resource* resource_for(const std::shared_ptr<ComponentCandidateMemory>& memory) {
@@ -576,7 +579,7 @@ private:
             tables_.instructions.insert(tables_.instructions.end(),
                 block.instructions.begin(), block.instructions.end());
         }
-        tables_.value_type_roots.resize(next_value_);
+        tables_.value_type_roots.resize(value_scalars_.size());
         tables_.local_type_roots.resize(next_local_);
         if (type_identities_) {
             // Constants and other scalar producer instructions do not carry a
@@ -674,7 +677,7 @@ private:
                 }
             }
         }
-        tables_.descriptor.value_count = next_value_;
+        tables_.descriptor.value_count = static_cast<uint32_t>(value_scalars_.size());
         tables_.descriptor.local_count = next_local_;
         // A finished CFG always starts at the producer's entry block. The
         // lazy declaration uses VJ_CPP_LAZY_FUNCTION_ENTRY explicitly; leaving
@@ -1129,14 +1132,54 @@ private:
                 }
                 const auto collection = range_start_id ? sealed_expression(*range_start_id, depth + 1)
                     : expression(range_start, depth + 1); if (!collection) return false;
-                const auto snapshot = copy_local_value(collection_checked_type, *collection, true); if (!snapshot) return false;
-                const uint32_t collection_args[]{*snapshot};
                 const auto layout = layouts_->at(collection_checked_type);
+                const uint32_t collection_args[]{*collection};
                 const auto length = aggregate_call(static_cast<uint32_t>(ArrayOperation::Length), layout,
                     VJ_CPP_SCALAR_INT, collection_args, array_runtime_module); if (!length) return false;
                 VjCppScalarCfgInstruction constant{};
-                constant.opcode = VJ_CPP_OPCODE_INT_CONSTANT; constant.result_type = VJ_CPP_SCALAR_INT;
+                constant.opcode = VJ_CPP_OPCODE_INT_CONSTANT;
+                constant.result_type = VJ_CPP_SCALAR_INT;
                 const auto zero = emit(constant); if (!zero) return false;
+                std::optional<uint32_t> bulk_exit;
+                const auto* destination = body_id && binding && collection_type->type->as.array.size < 0
+                    ? array_append_loop_destination(*body_id, binding, collection_checked_type) : nullptr;
+                if (destination) {
+                    // Bound the uninterrupted bulk helper; larger arrays retain
+                    // the loop's incremental execution and yield points.
+                    constant.immediate = 65;
+                    const auto limit = emit(constant);
+                    const auto nonempty = new_block(), bulk = new_block(), loop_entry = new_block();
+                    bulk_exit = new_block();
+                    if (!limit || !nonempty || !bulk || !loop_entry || !bulk_exit) return false;
+                    VjCppScalarCfgInstruction compare{};
+                    compare.opcode = VJ_CPP_OPCODE_EQUAL_INT; compare.result_type = VJ_CPP_SCALAR_BOOL;
+                    compare.left = *length; compare.right = *zero;
+                    const auto empty = emit(compare); if (!empty) return false;
+                    blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
+                        *empty, *bulk_exit, *nonempty, VJ_CPP_SCALAR_VOID, 0};
+                    active_ = *nonempty;
+                    compare.opcode = VJ_CPP_OPCODE_LESS_THAN_INT; compare.right = *limit;
+                    const auto small = emit(compare); if (!small) return false;
+                    blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
+                        *small, *bulk, *loop_entry, VJ_CPP_SCALAR_VOID, 0};
+                    active_ = *bulk;
+                    VjCppScalarCfgInstruction load{};
+                    load.opcode = VJ_CPP_OPCODE_LOAD_LOCAL; load.result_type = VJ_CPP_SCALAR_HANDLE;
+                    load.local_slot = locals_.at(destination);
+                    const auto* destination_type = resolve_type(destination->type);
+                    const auto current = publish_checked_root(emit(load), destination_type);
+                    if (!current) return false;
+                    const uint32_t arguments[]{*current, *collection};
+                    const auto extended = publish_checked_root(aggregate_call(
+                        static_cast<uint32_t>(ArrayOperation::Extend), layout, VJ_CPP_SCALAR_HANDLE,
+                        arguments, array_runtime_module), destination_type);
+                    if (!extended) return false;
+                    store(load.local_slot, VJ_CPP_SCALAR_HANDLE, *extended);
+                    jump(active_, *bulk_exit);
+                    active_ = *loop_entry;
+                }
+                const auto snapshot = copy_local_value(collection_checked_type, *collection, true);
+                if (!snapshot) return false;
                 constant.immediate = 1; const auto one = emit(constant); if (!one) return false;
                 const auto index_slot = next_local_++, item_slot = next_local_++;
                 store(index_slot, VJ_CPP_SCALAR_INT, *zero);
@@ -1171,6 +1214,7 @@ private:
                 const auto updated = emit(increment); if (!updated) return false;
                 store(index_slot, VJ_CPP_SCALAR_INT, *updated); jump(active_, *header);
                 active_ = *exit; terminated_ = false;
+                if (bulk_exit) { jump(active_, *bulk_exit); active_ = *bulk_exit; }
                 return true;
             }
             case STMT_WHILE: {
@@ -1340,6 +1384,43 @@ private:
         blocks_.emplace_back(memory_);
         return id;
     }
+    const Symbol* array_append_loop_destination(std::size_t body_id,
+        const Symbol* item, const Type* array_type) const {
+        using enum ASTExprType;
+        using enum ASTStmtType;
+        const auto* body = typed_statement_structure(body_id);
+        if (body && body->kind == STMT_BLOCK && body->child_statement_indices.size() == 1)
+            body = typed_statement_structure(body->child_statement_indices.front());
+        if (!body || body->kind != STMT_EXPRESSION) return nullptr;
+        const auto* call = typed_structure(body->primary_expression_index);
+        if (!call || call->kind != EXPR_CALL || !call->conversions.empty() ||
+            !call->call_has_callee_operand || call->call_argument_count != 1 ||
+            call->call_receiver_parameter_count || call->call_has_type_arguments ||
+            call->call_has_workflow_input || call->operand_expression_indices.size() != 2)
+            return nullptr;
+        const auto* callee = typed_structure(call->operand_expression_indices[0]);
+        const auto* argument = typed_structure(call->operand_expression_indices[1]);
+        if (!callee || callee->kind != EXPR_MEMBER ||
+            callee->member_operation != ASTMemberOperation::ArrayAppend ||
+            !callee->conversions.empty() || callee->operand_expression_indices.size() != 1 ||
+            !argument || argument->kind != EXPR_IDENTIFIER || argument->binding != item ||
+            !argument->conversions.empty())
+            return nullptr;
+        const auto* receiver = typed_structure(callee->operand_expression_indices.front());
+        const auto* binding = receiver ? receiver->binding : nullptr;
+        if (!receiver || receiver->kind != EXPR_IDENTIFIER || !receiver->conversions.empty() ||
+            !binding || binding == item || !(binding->flags & SYMBOL_FLAG_MUTABLE) ||
+            !locals_.contains(binding) || (globals_ && globals_->contains(binding)) ||
+            std::find(capture_slots_.begin(), capture_slots_.end(), locals_.at(binding)) != capture_slots_.end() ||
+            !same_checked_type(receiver->checked_type, binding->type) ||
+            !same_checked_type(binding->type, array_type))
+            return nullptr;
+        const auto* destination_type = resolve_type(binding->type);
+        if (!layouts_->contains(destination_type) ||
+            layouts_->at(destination_type) != layouts_->at(array_type))
+            return nullptr;
+        return binding;
+    }
     void jump(uint32_t from, uint32_t to) {
         blocks_[from].terminator = {VJ_CPP_TERMINATOR_BRANCH, 0, to, 0, VJ_CPP_SCALAR_VOID, 0};
     }
@@ -1386,6 +1467,7 @@ private:
             case VJCompilerHostTypeKind::Bool: return type->kind == TypeKind::TYPE_BOOL;
             case VJCompilerHostTypeKind::Void: return type->kind == TypeKind::TYPE_VOID;
             case VJCompilerHostTypeKind::Int: return type->kind == TypeKind::TYPE_INT;
+            case VJCompilerHostTypeKind::Float: return type->kind == TypeKind::TYPE_FLOAT;
             case VJCompilerHostTypeKind::Bytes: return type->kind == TypeKind::TYPE_BYTES;
             case VJCompilerHostTypeKind::Any: return type->kind == TypeKind::TYPE_ANY;
             case VJCompilerHostTypeKind::Array:
@@ -1429,6 +1511,7 @@ private:
     }
     static std::optional<uint32_t> host_scalar(VJCompilerHostType type) {
         if (type == VJCompilerHostType::Int) return VJ_CPP_SCALAR_INT;
+        if (type == VJCompilerHostType::Float) return VJ_CPP_SCALAR_FLOAT;
         if (type == VJCompilerHostType::Bool) return VJ_CPP_SCALAR_BOOL;
         if (type == VJCompilerHostType::String) return VJ_CPP_SCALAR_STRING;
         return std::nullopt;
@@ -1458,7 +1541,7 @@ private:
         if (resolved->nullable && inner->kind == TypeKind::TYPE_ARRAY && layouts_ && layouts_->contains(type))
             return VJ_CPP_SCALAR_NULLABLE_HANDLE;
         if (auto primitive = scalar(type)) return primitive;
-        if (!resolved->nullable && inner->kind == TypeKind::TYPE_BYTES) return VJ_CPP_SCALAR_HANDLE;
+        if (!resolved->nullable && (inner->kind == TypeKind::TYPE_BYTES || inner->kind == TypeKind::TYPE_ANY)) return VJ_CPP_SCALAR_HANDLE;
         if (!resolved->nullable && (inner->kind == TypeKind::TYPE_ARRAY || inner->kind == TypeKind::TYPE_STRUCT) && layouts_ && layouts_->contains(type))
             return VJ_CPP_SCALAR_HANDLE;
         return std::nullopt;
@@ -1550,13 +1633,10 @@ private:
         // Bytes and optional scalar boxes are immutable runtime values.
         type = resolve_type(type);
         const auto publish_root_for = [&](std::optional<uint32_t> result, const Type* root_type) -> std::optional<uint32_t> {
-            if (!result || !type_identities_) return result;
+            if (!result || *result == UINT32_MAX || !type_identities_) return result;
             const auto resolved_root = source_type(root_type);
-            std::optional<std::uint32_t> produced_scalar;
-            for (const auto& block : blocks_)
-                for (const auto& instruction : block.instructions)
-                    if (instruction.result == *result) produced_scalar = instruction.result_type;
-            if (resolved_root && resolved_root->nullable && resolved_root->type && produced_scalar) {
+            const auto produced_scalar = value_scalars_[*result];
+            if (resolved_root && resolved_root->nullable && resolved_root->type) {
                 for (const auto& [candidate_type, candidate_identity] : *type_identities_) {
                     const auto candidate = source_type(candidate_type);
                     if (!candidate || candidate->nullable || !candidate->type ||
@@ -1672,7 +1752,8 @@ private:
             tables_.phi_inputs.push_back({some_exit, *wrapped}); tables_.phi_inputs.push_back({*none, value});
             return publish_root(emit(phi));
         }
-        if (value_type(type) != VJ_CPP_SCALAR_HANDLE || resolved->type->kind == TypeKind::TYPE_BYTES) return value;
+        if (value_type(type) != VJ_CPP_SCALAR_HANDLE || resolved->type->kind == TypeKind::TYPE_BYTES ||
+            resolved->type->kind == TypeKind::TYPE_ANY) return value;
         const uint32_t arguments[]{value};
         if (resolved->type->kind == TypeKind::TYPE_STRUCT && resolved->type->as.structure.enum_declaration)
             return publish_root(aggregate_call(static_cast<uint32_t>(VariantOperation::Copy), layouts_->at(type),
@@ -1774,21 +1855,17 @@ private:
         error_ = std::move(message);
         return std::nullopt;
     }
-    std::optional<uint32_t> value() {
-        if (next_value_ == UINT32_MAX) return fail("direct CFG value table exceeds ABI limits");
-        return next_value_++;
-    }
     std::optional<uint32_t> emit(VjCppScalarCfgInstruction instruction) {
         if (instruction.result_type == VJ_CPP_SCALAR_VOID) {
             instruction.result = UINT32_MAX;
             blocks_[active_].instructions.push_back(instruction);
             return UINT32_MAX;
         }
-        const auto result = value();
-        if (!result) return std::nullopt;
-        instruction.result = *result;
+        if (value_scalars_.size() == UINT32_MAX) return fail("direct CFG value table exceeds ABI limits");
+        instruction.result = static_cast<uint32_t>(value_scalars_.size());
+        value_scalars_.push_back(instruction.result_type);
         blocks_[active_].instructions.push_back(instruction);
-        return result;
+        return instruction.result;
     }
     const VariantPayload* variant_payload(const Type* type, const Symbol* variant) const {
         if (!variant_payloads_ || !variant || !variant->enum_decl || !variant->enum_variant) return nullptr;
@@ -2337,7 +2414,16 @@ private:
             if (!source || !target) return fail("direct CFG checked conversion type is unresolved");
             const uint32_t arguments[]{value};
             std::optional<uint32_t> converted;
-            if (source->type && target->type && source->type->kind == TypeKind::TYPE_INT &&
+            if (record.kind == ASTCheckedConversionKind::Contextual &&
+                target->type->kind == TypeKind::TYPE_ANY && source->type->kind != TypeKind::TYPE_ANY) {
+                if (!type_identities_) return fail("direct CFG Any boxing lacks checked types");
+                const auto identity = type_identities_->find(resolve_type(record.source_type));
+                if (identity == type_identities_->end()) return fail("direct CFG Any boxing lacks a dynamic type identity");
+                if (value >= tables_.value_type_roots.size()) tables_.value_type_roots.resize(value + 1);
+                if (!tables_.value_type_roots[value]) tables_.value_type_roots[value] = identity->second;
+                converted = publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Box), identity->second,
+                    VJ_CPP_SCALAR_HANDLE, arguments, any_runtime_module), record.target_type);
+            } else if (source->type && target->type && source->type->kind == TypeKind::TYPE_INT &&
                 target->type->kind == TypeKind::TYPE_FLOAT &&
                 record.kind == ASTCheckedConversionKind::Contextual) {
                 VjCppScalarCfgInstruction cast{};
@@ -2365,7 +2451,7 @@ private:
                 if (!identity) return std::nullopt;
                 if (source->type->kind == TypeKind::TYPE_NULL) {
                     // Canonical absence already has the optional representation.
-                    converted = value;
+                    converted = publish_checked_root(value, record.target_type);
                 } else {
                     Type inner = *target->type;
                     inner.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
@@ -2399,7 +2485,16 @@ private:
             if (!source || !target) return fail("direct CFG checked conversion type is unresolved");
             const uint32_t arguments[]{value};
             std::optional<uint32_t> converted;
-            if (source->type && target->type && source->type->kind == TypeKind::TYPE_INT &&
+            if (record.kind == ASTCheckedConversionKind::Contextual &&
+                target->type->kind == TypeKind::TYPE_ANY && source->type->kind != TypeKind::TYPE_ANY) {
+                if (!type_identities_) return fail("direct CFG Any boxing lacks checked types");
+                const auto identity = type_identities_->find(resolve_type(record.source_type));
+                if (identity == type_identities_->end()) return fail("direct CFG Any boxing lacks a dynamic type identity");
+                if (value >= tables_.value_type_roots.size()) tables_.value_type_roots.resize(value + 1);
+                if (!tables_.value_type_roots[value]) tables_.value_type_roots[value] = identity->second;
+                converted = publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Box), identity->second,
+                    VJ_CPP_SCALAR_HANDLE, arguments, any_runtime_module), record.target_type);
+            } else if (source->type && target->type && source->type->kind == TypeKind::TYPE_INT &&
                 target->type->kind == TypeKind::TYPE_FLOAT &&
                 record.kind == ASTCheckedConversionKind::Contextual) {
                 VjCppScalarCfgInstruction cast{};
@@ -2425,7 +2520,7 @@ private:
             } else if (record.kind == ASTCheckedConversionKind::Contextual && target->nullable) {
                 const auto identity = optional_identity(record.target_type);
                 if (!identity) return std::nullopt;
-                if (source->type->kind == TypeKind::TYPE_NULL) converted = value;
+                if (source->type->kind == TypeKind::TYPE_NULL) converted = publish_checked_root(value, record.target_type);
                 else {
                     Type inner = *target->type;
                     inner.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
@@ -2555,11 +2650,8 @@ private:
             : expression_type(node);
         const Type* root_type = checked_type;
         const auto resolved_root = source_type(checked_type);
-        std::optional<std::uint32_t> produced_scalar;
-        for (const auto& block : blocks_)
-            for (const auto& instruction : block.instructions)
-                if (instruction.result == *result) produced_scalar = instruction.result_type;
-        if (resolved_root && resolved_root->nullable && resolved_root->type && produced_scalar &&
+        const auto produced_scalar = value_scalars_[*result];
+        if (resolved_root && resolved_root->nullable && resolved_root->type &&
             value_type(resolved_root->type) == produced_scalar) root_type = resolved_root->type;
         auto found = type_identities_->find(root_type);
         if (found == type_identities_->end() && root_type) {
@@ -2654,6 +2746,19 @@ private:
         using enum ASTExprType;
         using enum vj::lexer::TokenType;
         switch (sealed_structure ? sealed_structure->kind : expression_kind(node)) {
+            case EXPR_CAST: {
+                const auto source = operand_type(node, 0, sealed_structure);
+                const auto resolved = source_type(source);
+                if (!resolved || resolved->nullable || resolved->type->kind != TypeKind::TYPE_ANY)
+                    return fail("direct CFG cast source representation is not implemented");
+                const auto input = lower_operand(node, 0, depth + 1);
+                if (!input || !type_identities_) return std::nullopt;
+                const auto identity = type_identities_->find(resolve_type(current_input_type));
+                if (identity == type_identities_->end()) return fail("direct CFG Any cast lacks a target identity");
+                const uint32_t arguments[]{*input};
+                return publish_checked_root(aggregate_call(static_cast<uint32_t>(AnyOperation::Unbox),
+                    identity->second, *type, arguments, any_runtime_module), current_input_type);
+            }
             case EXPR_NULL:
                 return aggregate_call(static_cast<uint32_t>(OptionalOperation::None), 0,
                     VJ_CPP_SCALAR_NULLABLE_HANDLE, {}, optional_runtime_module);
@@ -2881,6 +2986,185 @@ private:
                 instruction.opcode = VJ_CPP_OPCODE_STRING_CONSTANT;
                 instruction.immediate = static_cast<int64_t>(*literal);
                 return emit(instruction);
+            }
+            case EXPR_INTERPOLATED: {
+                if (*type != VJ_CPP_SCALAR_STRING || !literals_ || !sealed_structure ||
+                    sealed_structure->template_parts.size() != sealed_structure->template_part_is_expression.size())
+                    return fail("direct CFG template lacks checked parts");
+                const auto* concat = vj_compiler_host_contract(VJCompilerHostIdentity::StringConcat);
+                const auto* integer = vj_compiler_host_contract(VJCompilerHostIdentity::StringIntegerToString);
+                const auto* floating = vj_compiler_host_contract(VJCompilerHostIdentity::StringFloatToString);
+                if (!concat || !integer || !floating) return fail("direct CFG template lacks string contracts");
+                auto constant = [&](std::string_view text) -> std::optional<uint32_t> {
+                    const auto id = literals_->append(text, error_);
+                    if (!id) return std::nullopt;
+                    VjCppScalarCfgInstruction item{};
+                    item.opcode = VJ_CPP_OPCODE_STRING_CONSTANT;
+                    item.result_type = VJ_CPP_SCALAR_STRING;
+                    item.immediate = static_cast<int64_t>(*id);
+                    return emit(item);
+                };
+                auto join = [&](uint32_t left, uint32_t right) -> std::optional<uint32_t> {
+                    const uint32_t args[]{left, right};
+                    return aggregate_call(static_cast<uint32_t>(concat->identity), static_cast<uint32_t>(concat->result),
+                        VJ_CPP_SCALAR_STRING, args, concat->module);
+                };
+                std::function<std::optional<uint32_t>(uint32_t, const Type*, bool)> display;
+                display = [&](uint32_t input, const Type* checked, bool unwrapped) -> std::optional<uint32_t> {
+                    const auto resolved = source_type(resolve_type(checked));
+                    if (!resolved) return fail("direct CFG template value lacks a checked type");
+                    const auto* inner = resolved->type;
+                    if (inner->kind == TypeKind::TYPE_ANY) {
+                        const uint32_t args[]{input};
+                        return aggregate_call(static_cast<uint32_t>(AnyOperation::Display), 0,
+                            VJ_CPP_SCALAR_STRING, args, any_runtime_module);
+                    }
+                    if (inner->kind == TypeKind::TYPE_NULL) return constant("null");
+                    if (resolved->nullable && !unwrapped) {
+                        const auto identity = optional_identity(checked);
+                        if (!identity) return std::nullopt;
+                        const uint32_t args[]{input};
+                        const auto present = aggregate_call(static_cast<uint32_t>(OptionalOperation::HasValue), *identity,
+                            VJ_CPP_SCALAR_BOOL, args, optional_runtime_module);
+                        const auto some = new_block(), none = new_block(), merge = new_block();
+                        if (!present || !some || !none || !merge) return std::nullopt;
+                        blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH, *present, *some, *none, VJ_CPP_SCALAR_VOID, 0};
+                        active_ = *some;
+                        uint32_t inner_type = VJ_CPP_SCALAR_HANDLE;
+                        if (inner->kind == TypeKind::TYPE_INT) inner_type = VJ_CPP_SCALAR_INT;
+                        else if (inner->kind == TypeKind::TYPE_BOOL) inner_type = VJ_CPP_SCALAR_BOOL;
+                        else if (inner->kind == TypeKind::TYPE_STRING) inner_type = VJ_CPP_SCALAR_STRING;
+                        const auto item = aggregate_call(static_cast<uint32_t>(OptionalOperation::Unwrap), *identity,
+                            inner_type, args, optional_runtime_module);
+                        if (!item) return std::nullopt;
+                        if (inner_type == VJ_CPP_SCALAR_HANDLE && type_identities_) {
+                            const Type* unwrapped_type = nullptr;
+                            for (const auto& [candidate_type, candidate_identity] : *type_identities_) {
+                                (void)candidate_identity;
+                                const auto candidate = source_type(candidate_type);
+                                if (!candidate || candidate->nullable || !candidate->type ||
+                                    candidate->type->kind != inner->kind || value_type(candidate_type) != inner_type) continue;
+                                if (inner->kind == TypeKind::TYPE_ARRAY &&
+                                    (!layouts_ || !layouts_->contains(checked) || !layouts_->contains(candidate_type) ||
+                                     layouts_->at(checked) != layouts_->at(candidate_type))) continue;
+                                unwrapped_type = candidate_type;
+                                break;
+                            }
+                            if (!unwrapped_type || !publish_checked_root(item, unwrapped_type))
+                                return fail("direct CFG template optional value lacks an unwrapped type anchor");
+                        }
+                        const auto yes = display(*item, checked, true); if (!yes) return std::nullopt;
+                        const auto yes_exit = active_; jump(yes_exit, *merge);
+                        active_ = *none; const auto no = constant("null"); if (!no) return std::nullopt;
+                        const auto no_exit = active_; jump(no_exit, *merge); active_ = *merge;
+                        VjCppScalarCfgInstruction phi{}; phi.opcode = VJ_CPP_OPCODE_PHI; phi.result_type = VJ_CPP_SCALAR_STRING;
+                        phi.first_phi_input = static_cast<uint32_t>(tables_.phi_inputs.size()); phi.phi_input_count = 2;
+                        tables_.phi_inputs.push_back({yes_exit, *yes}); tables_.phi_inputs.push_back({no_exit, *no});
+                        return emit(phi);
+                    }
+                    if (inner->kind == TypeKind::TYPE_STRING) return input;
+                    if (inner->kind == TypeKind::TYPE_INT || inner->kind == TypeKind::TYPE_FLOAT) {
+                        const auto* conversion = inner->kind == TypeKind::TYPE_INT ? integer : floating;
+                        const uint32_t args[]{input};
+                        return aggregate_call(static_cast<uint32_t>(conversion->identity), static_cast<uint32_t>(conversion->result),
+                            VJ_CPP_SCALAR_STRING, args, conversion->module);
+                    }
+                    if (inner->kind == TypeKind::TYPE_BOOL) {
+                        const auto yes_block = new_block(), no_block = new_block(), merge = new_block();
+                        if (!yes_block || !no_block || !merge) return std::nullopt;
+                        blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH, input, *yes_block, *no_block, VJ_CPP_SCALAR_VOID, 0};
+                        active_ = *yes_block; const auto yes = constant("true"); if (!yes) return std::nullopt;
+                        jump(active_, *merge); active_ = *no_block; const auto no = constant("false"); if (!no) return std::nullopt;
+                        jump(active_, *merge); active_ = *merge;
+                        VjCppScalarCfgInstruction phi{}; phi.opcode = VJ_CPP_OPCODE_PHI; phi.result_type = VJ_CPP_SCALAR_STRING;
+                        phi.first_phi_input = static_cast<uint32_t>(tables_.phi_inputs.size()); phi.phi_input_count = 2;
+                        tables_.phi_inputs.push_back({*yes_block, *yes}); tables_.phi_inputs.push_back({*no_block, *no});
+                        return emit(phi);
+                    }
+                    if (inner->kind == TypeKind::TYPE_STRUCT)
+                        return constant(inner->as.structure.enum_declaration ? "[enum]" : "[object Object]");
+                    if (inner->kind == TypeKind::TYPE_FUNCTION) return constant("[function]");
+                    if (inner->kind == TypeKind::TYPE_TASK) return constant("[task]");
+                    if (inner->kind == TypeKind::TYPE_BYTES) {
+                        const auto* length_contract = vj_compiler_host_contract(VJCompilerHostIdentity::TemplateBytesLength);
+                        if (!length_contract) return fail("direct CFG template bytes lacks a length contract");
+                        const uint32_t length_args[]{input};
+                        const auto length = aggregate_call(static_cast<uint32_t>(length_contract->identity),
+                            static_cast<uint32_t>(length_contract->result), VJ_CPP_SCALAR_INT, length_args,
+                            length_contract->module);
+                        if (!length) return std::nullopt;
+                        const uint32_t convert_args[]{*length};
+                        const auto count = aggregate_call(static_cast<uint32_t>(integer->identity),
+                            static_cast<uint32_t>(integer->result), VJ_CPP_SCALAR_STRING, convert_args, integer->module);
+                        const auto prefix = constant("[bytes "), suffix = constant("]");
+                        if (!count || !prefix || !suffix) return std::nullopt;
+                        const auto start = join(*prefix, *count);
+                        return start ? join(*start, *suffix) : std::nullopt;
+                    }
+                    if (inner->kind == TypeKind::TYPE_ARRAY) {
+                        if (!layouts_ || !layouts_->contains(checked) || next_local_ > UINT32_MAX - 2)
+                            return fail("direct CFG template array lacks a checked layout");
+                        const auto layout = layouts_->at(checked);
+                        const auto item_type = value_type(inner->as.array.element_type);
+                        if (!item_type) return fail("direct CFG template array item type is unsupported");
+                        const uint32_t length_args[]{input};
+                        const auto length = aggregate_call(static_cast<uint32_t>(ArrayOperation::Length), layout,
+                            VJ_CPP_SCALAR_INT, length_args, array_runtime_module);
+                        VjCppScalarCfgInstruction number{}; number.opcode = VJ_CPP_OPCODE_INT_CONSTANT; number.result_type = VJ_CPP_SCALAR_INT;
+                        const auto zero = emit(number); number.immediate = 1; const auto one = emit(number);
+                        const auto empty = constant("");
+                        const auto header = new_block(), body = new_block(), separator = new_block(), item_block = new_block(), exit = new_block();
+                        if (!length || !zero || !one || !empty || !header || !body || !separator || !item_block || !exit) return std::nullopt;
+                        const auto index_slot = next_local_++, text_slot = next_local_++;
+                        store(index_slot, VJ_CPP_SCALAR_INT, *zero); store(text_slot, VJ_CPP_SCALAR_STRING, *empty);
+                        jump(active_, *header); active_ = *header;
+                        VjCppScalarCfgInstruction load{}; load.opcode = VJ_CPP_OPCODE_LOAD_LOCAL; load.result_type = VJ_CPP_SCALAR_INT; load.local_slot = index_slot;
+                        const auto index = emit(load); if (!index) return std::nullopt;
+                        VjCppScalarCfgInstruction cmp{}; cmp.opcode = VJ_CPP_OPCODE_LESS_THAN_INT; cmp.result_type = VJ_CPP_SCALAR_BOOL; cmp.left = *index; cmp.right = *length;
+                        const auto more = emit(cmp); if (!more) return std::nullopt;
+                        blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH, *more, *body, *exit, VJ_CPP_SCALAR_VOID, 0};
+                        active_ = *body; cmp.left = *zero; cmp.right = *index; const auto nonfirst = emit(cmp); if (!nonfirst) return std::nullopt;
+                        blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH, *nonfirst, *separator, *item_block, VJ_CPP_SCALAR_VOID, 0};
+                        active_ = *separator; load.result_type = VJ_CPP_SCALAR_STRING; load.local_slot = text_slot;
+                        const auto previous = emit(load), comma = constant(","); if (!previous || !comma) return std::nullopt;
+                        const auto with_comma = join(*previous, *comma); if (!with_comma) return std::nullopt;
+                        store(text_slot, VJ_CPP_SCALAR_STRING, *with_comma); jump(active_, *item_block);
+                        active_ = *item_block; const uint32_t read_args[]{input, *index};
+                        const auto item = publish_checked_root(aggregate_call(static_cast<uint32_t>(ArrayOperation::Read), layout,
+                            *item_type, read_args, array_runtime_module), inner->as.array.element_type);
+                        if (!item) return std::nullopt;
+                        const auto text = display(*item, inner->as.array.element_type, false); if (!text) return std::nullopt;
+                        const auto current = emit(load); if (!current) return std::nullopt;
+                        const auto appended = join(*current, *text); if (!appended) return std::nullopt;
+                        store(text_slot, VJ_CPP_SCALAR_STRING, *appended);
+                        VjCppScalarCfgInstruction add{}; add.opcode = VJ_CPP_OPCODE_ADD_INT; add.result_type = VJ_CPP_SCALAR_INT; add.left = *index; add.right = *one;
+                        const auto next = emit(add); if (!next) return std::nullopt;
+                        store(index_slot, VJ_CPP_SCALAR_INT, *next); jump(active_, *header); active_ = *exit;
+                        return emit(load);
+                    }
+                    return fail("direct CFG template expression has an unsupported value type");
+                };
+                auto result = constant("");
+                if (!result) return std::nullopt;
+                std::size_t operand = 0;
+                for (std::size_t part = 0; part < sealed_structure->template_parts.size(); ++part) {
+                    std::optional<uint32_t> value;
+                    if (sealed_structure->template_part_is_expression[part]) {
+                        const auto* checked = operand_type(node, operand, sealed_structure);
+                        const auto input = lower_operand(node, operand++, depth + 1);
+                        if (!input) return std::nullopt;
+                        value = display(*input, checked, false);
+                    } else {
+                        const auto decoded = vj_decode_template_text(sealed_structure->template_parts[part],
+                            sealed_structure->template_is_backtick);
+                        if (!decoded) return fail("invalid template escape");
+                        value = constant(*decoded);
+                    }
+                    if (!value) return std::nullopt;
+                    result = join(*result, *value);
+                    if (!result) return std::nullopt;
+                }
+                return result;
             }
             case EXPR_BOOL:
                 if (*type != VJ_CPP_SCALAR_BOOL) return fail("direct CFG boolean type mismatch");
@@ -4100,7 +4384,7 @@ private:
     std::pmr::vector<Loop> loops_;
     bool terminated_ = false;
     uint32_t active_ = 0;
-    uint32_t next_value_ = 0;
+    std::pmr::vector<uint32_t> value_scalars_;
 };
 
 using CheckedExpressionCfg = CheckedExpressionCfgImpl<>;

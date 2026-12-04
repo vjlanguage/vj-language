@@ -39,7 +39,7 @@ namespace vj::engine::cpp {
     case IR_TYPE_STRING: return VJ_CPP_SCALAR_STRING;
     case IR_TYPE_FUNCTION: return VJ_CPP_SCALAR_FUNCTION;
     case IR_TYPE_TASK: return VJ_CPP_SCALAR_TASK;
-    case IR_TYPE_BYTES: case IR_TYPE_ARRAY: case IR_TYPE_STRUCT: return VJ_CPP_SCALAR_HANDLE;
+    case IR_TYPE_BYTES: case IR_TYPE_ARRAY: case IR_TYPE_STRUCT: case IR_TYPE_ANY: return VJ_CPP_SCALAR_HANDLE;
     default: return std::nullopt;
     }
 }

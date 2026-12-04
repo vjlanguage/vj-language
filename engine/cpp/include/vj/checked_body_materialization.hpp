@@ -282,6 +282,8 @@ inline std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
         s.integer_value = e.integer_value; s.float_value = std::bit_cast<double>(e.float_bits);
         s.bool_value = e.bool_value; s.string_value = e.string_value; s.member_name = e.member_name;
         s.has_literal_value = e.has_literal_value;
+        s.template_parts = e.template_parts; s.template_part_is_expression = e.template_part_is_expression;
+        s.template_is_backtick = e.template_is_backtick;
         body->expression_structure_indices.push_back(static_cast<std::uint32_t>(body->expression_structures.size()));
         body->expression_structures.push_back(std::move(s));
     }

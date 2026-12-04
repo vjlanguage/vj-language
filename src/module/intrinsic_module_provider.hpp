@@ -56,7 +56,8 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
     static constexpr char http_router_source[] =
         "import { RouteIndex } from \"std.httpRouterTypes\";\n"
         "export func compileRoutes(methods: [string], patterns: [string]) -> RouteIndex { return _vjHttpRouteCompile(methods, patterns); }\n"
-        "export func matchRoute(index: RouteIndex, method: string, path: string) -> int { return _vjHttpRouteMatch(index, method, path); }\n";
+        "export func matchRoute(index: RouteIndex, method: string, path: string) -> int { return _vjHttpRouteMatch(index, method, path); }\n"
+        "export func resolveRoute(index: RouteIndex, method: string, path: string) -> int { return _vjHttpRouteResolve(index, method, path); }\n";
     static constexpr char datetime_source[] =
         "export func formatUtc(unixSeconds: int, format: string) -> string { return _vjDatetimeFormatUtc(unixSeconds, format); }\n"
         "export func parseUtc(value: string, format: string) -> int? { return _vjDatetimeParseUtc(value, format); }\n";
@@ -205,6 +206,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
     static constexpr VJIntrinsicFunction http_router_functions[] = {
         {"compileRoutes", VJCompilerHostIdentity::HttpRouteCompile},
         {"matchRoute", VJCompilerHostIdentity::HttpRouteMatch},
+        {"resolveRoute", VJCompilerHostIdentity::HttpRouteResolve},
     };
     static constexpr VJIntrinsicFunction markdown_functions[] = {
         {"renderHtml", VJCompilerHostIdentity::MarkdownRenderHtml},
