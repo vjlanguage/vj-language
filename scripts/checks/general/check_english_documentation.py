@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 import sys
@@ -20,22 +21,21 @@ EXCLUDED_PARTS = {
 CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 
 
-def is_generated_path(path: Path) -> bool:
-    parts = path.relative_to(ROOT).parts
-    return bool(EXCLUDED_PARTS.intersection(parts)) or any(
-        part.startswith(".zig-cache-") or part.startswith(".vj-cache-")
-        for part in parts
-    )
+def is_excluded_name(name: str) -> bool:
+    return name in EXCLUDED_PARTS or name.startswith((".zig-cache-", ".vj-cache-"))
 
 
 def documentation_files() -> list[Path]:
-    return sorted(
-        path
-        for path in ROOT.rglob("*")
-        if path.is_file()
-        and path.suffix.lower() in DOCUMENT_SUFFIXES
-        and not is_generated_path(path)
-    )
+    documents = []
+    for directory, subdirectories, filenames in os.walk(ROOT):
+        subdirectories[:] = [name for name in subdirectories if not is_excluded_name(name)]
+        for name in filenames:
+            if is_excluded_name(name):
+                continue
+            path = Path(directory, name)
+            if path.suffix.lower() in DOCUMENT_SUFFIXES and path.is_file():
+                documents.append(path)
+    return sorted(documents)
 
 
 def main() -> int:

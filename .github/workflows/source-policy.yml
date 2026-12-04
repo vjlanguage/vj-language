@@ -1,0 +1,29 @@
+name: Source Policy
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  source-policy:
+    name: Source and test isolation policy
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Check project-owned C source paths
+      run: |
+        c_sources="$(git ls-files -- ':(glob)src/**/*.c' ':!src/vendor/**')"
+        if [[ -n "$c_sources" ]]; then
+          printf 'Project-owned C sources under src/ are unsupported:\n%s\n' "$c_sources" >&2
+          exit 1
+        fi
+
+    - name: Check Rust test process isolation
+      run: python3 scripts/quality/check_rust_test_isolation.py
+
+    - name: Check C++ doctest process isolation
+      run: python3 scripts/quality/check_cpp_doctest_isolation.py
+
+    - name: Test documentation traversal
+      run: python3 scripts/checks/general/test_english_documentation.py
