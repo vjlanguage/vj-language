@@ -51,6 +51,8 @@ pub struct TypedCfgProgram {
         Arc<Vec<TypedCfgModule>>,
         Arc<HashMap<DeclarationId, (usize, usize, bool)>>,
     )>,
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) native_struct_sites: Arc<OnceLock<crate::native_baseline::NativeStructSites>>,
     types: Arc<TypeStore>,
 }
 
@@ -208,6 +210,8 @@ impl TypedCfgProgram {
             )),
             enum_variant_payload_counts: Arc::new(enum_variant_payload_counts),
             declaration_index: OnceLock::new(),
+            #[cfg(feature = "solution-native-baseline")]
+            native_struct_sites: Arc::new(OnceLock::new()),
             types,
         }
     }
@@ -241,6 +245,8 @@ impl TypedCfgProgram {
             )),
             enum_variant_payload_counts,
             declaration_index: OnceLock::new(),
+            #[cfg(feature = "solution-native-baseline")]
+            native_struct_sites: Arc::new(OnceLock::new()),
             types,
         }
     }
@@ -507,7 +513,7 @@ pub struct CfgCallArgument {
 pub enum CfgLiteral {
     Integer(String),
     Float(String),
-    String(String),
+    String(Arc<str>),
     Boolean(bool),
     Null,
 }
@@ -688,6 +694,8 @@ pub fn lower_typed_hir<'checked, 'session>(
         enum_variant_payload_counts: Arc::new(enum_variant_payload_counts),
         enum_payload_layouts: Arc::new(enum_payload_layouts),
         declaration_index: OnceLock::new(),
+        #[cfg(feature = "solution-native-baseline")]
+        native_struct_sites: Arc::new(OnceLock::new()),
         types: Arc::clone(hir.type_owner()),
     })
 }
@@ -1576,7 +1584,7 @@ impl<'a> FunctionBuilder<'a> {
                 self.literal(expression, CfgLiteral::Float(value.clone()))
             }
             TypedExprKind::StringLiteral(value) => {
-                self.literal(expression, CfgLiteral::String(value.clone()))
+                self.literal(expression, CfgLiteral::String(Arc::from(value.as_str())))
             }
             TypedExprKind::BooleanLiteral(value) => {
                 self.literal(expression, CfgLiteral::Boolean(*value))

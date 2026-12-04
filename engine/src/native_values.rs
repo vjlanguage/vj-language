@@ -494,7 +494,7 @@ impl NativeValueStore {
         expected_element_type: crate::types::TypeId,
         value: VjValue,
     ) -> Result<Option<VjValue>, NativeValueError> {
-        let (mut values, element_type) = {
+        let (source, element_type) = {
             let slot = self.slot(handle)?;
             let array = match slot.value.as_ref() {
                 Some(StoredValue::NativeArray(array)) => array,
@@ -507,14 +507,16 @@ impl NativeValueStore {
             if array.element_type != expected_element_type {
                 return Err(NativeValueError::InvalidValue);
             }
-            (array.values.clone(), array.element_type)
+            (&array.values, array.element_type)
         };
         if self.array_element_count >= MAX_NATIVE_ARRAY_ELEMENTS_PER_SESSION
-            || values.len() >= MAX_NATIVE_INT_ARRAY_LENGTH
+            || source.len() >= MAX_NATIVE_INT_ARRAY_LENGTH
         {
             return Err(NativeValueError::CapacityExceeded);
         }
         self.referenced_native_root(value)?;
+        let mut values = Vec::with_capacity(source.len() + 1);
+        values.extend_from_slice(source);
         values.push(value);
         self.insert_native_array(element_type, values).map(Some)
     }

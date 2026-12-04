@@ -9,7 +9,7 @@ use crate::cfg_ir::{
     TypedCfgFunction, TypedCfgProgram,
 };
 use crate::semantic::{DeclarationId, LocalBindingId};
-use crate::typed_hir::ClosureCodeId;
+use crate::typed_hir::{CaptureMode, ClosureCodeId};
 use crate::types::TypeId;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -363,6 +363,17 @@ fn analyze_function(
     if function.blocks.is_empty() || function.entry.0 >= function.blocks.len() {
         return Err(CfgLivenessError::InvalidControlFlow);
     }
+    // Storing through a shared capture reads the slot's cell handle.
+    let mut shared_cell_slots = HashSet::new();
+    for capture in &function.captures {
+        if capture.mode == CaptureMode::SharedCell {
+            shared_cell_slots.insert(
+                function
+                    .slot_for_binding(capture.binding)
+                    .ok_or(CfgLivenessError::MissingLocalType)?,
+            );
+        }
+    }
     let mut value_types = HashMap::<CfgValueId, TypeId>::new();
     let mut facts = Vec::with_capacity(function.blocks.len());
     for block in &function.blocks {
@@ -402,6 +413,9 @@ fn analyze_function(
                 block_facts.uses.locals.insert(*slot);
             }
             if let CfgInstructionKind::StoreLocal { slot, .. } = &instruction.kind {
+                if shared_cell_slots.contains(slot) && !block_facts.defs.locals.contains(slot) {
+                    block_facts.uses.locals.insert(*slot);
+                }
                 block_facts.defs.locals.insert(*slot);
             }
             if let CfgInstructionKind::ArrayAppend { slot, .. }
@@ -612,7 +626,11 @@ fn analyze_function(
                     live.locals.insert(*slot);
                 }
                 CfgInstructionKind::StoreLocal { slot, .. } => {
-                    live.locals.remove(slot);
+                    if shared_cell_slots.contains(slot) {
+                        live.locals.insert(*slot);
+                    } else {
+                        live.locals.remove(slot);
+                    }
                 }
                 CfgInstructionKind::ArrayAppend { slot, .. }
                 | CfgInstructionKind::ArraySet { slot, .. }
@@ -1064,7 +1082,7 @@ mod ownership_tests {
                     0,
                     vec![instruction(
                         Some(value(1)),
-                        CfgInstructionKind::Literal(CfgLiteral::String("arg".to_owned())),
+                        CfgInstructionKind::Literal(CfgLiteral::String("arg".into())),
                     )],
                     CfgTerminator::Jump(CfgBlockId(1)),
                 ),

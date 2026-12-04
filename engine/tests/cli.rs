@@ -94,6 +94,35 @@ fn run_package(package: &TemporaryPackage) -> Command {
 }
 
 #[test]
+fn http_worker_setting_keeps_non_http_entry_single() {
+    crate::isolate_test!(
+        http_worker_setting_keeps_non_http_entry_single,
+        __isolated_body_http_worker_setting_keeps_non_http_entry_single
+    );
+}
+
+#[allow(dead_code)]
+fn __isolated_body_http_worker_setting_keeps_non_http_entry_single() {
+    let package = TemporaryPackage::new(
+        r#"
+import clock from "std.clock"
+import io from "std.io"
+async func main() -> int {
+    await clock.sleep(1)
+    io.print("completed once")
+    return 7
+}
+"#,
+    );
+    let result = run_package(&package)
+        .env("VJ_HTTP_EXECUTION_WORKERS", "2")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(7), "{:?}", result.stderr);
+    assert_eq!(result.stdout, b"completed once\n");
+}
+
+#[test]
 fn process_host_exposes_cpp_checked_component_gc_contract() {
     crate::isolate_test!(
         process_host_exposes_cpp_checked_component_gc_contract,
@@ -2867,17 +2896,17 @@ import {{ Middleware, PathParameter, Route }} from "std.httpRouter"
 import httpRouter from "std.httpRouter"
 
 async func health(_request: Request) -> Response {{
-    return Response {{ status: 200, headers: [], body: "ok" }}
+    return Response {{ filePath: "", removeFileAfterOpen: false, status: 200, headers: [], body: "ok" }}
 }}
 
 async func outerRequest(next: Handler, request: Request) -> Response {{
     let response = await next(request)
-    return Response {{ status: response.status, headers: response.headers, body: "outer(" + response.body + ")" }}
+    return Response {{ filePath: response.filePath, removeFileAfterOpen: response.removeFileAfterOpen, status: response.status, headers: response.headers, body: "outer(" + response.body + ")" }}
 }}
 
 async func innerRequest(next: Handler, request: Request) -> Response {{
     let response = await next(request)
-    return Response {{ status: response.status, headers: response.headers, body: "inner(" + response.body + ")" }}
+    return Response {{ filePath: response.filePath, removeFileAfterOpen: response.removeFileAfterOpen, status: response.status, headers: response.headers, body: "inner(" + response.body + ")" }}
 }}
 
 func outer(next: Handler) -> Handler {{

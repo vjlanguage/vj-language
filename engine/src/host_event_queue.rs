@@ -88,6 +88,7 @@ impl<T: Send + 'static> HostEventSender<T> {
             return Err(event);
         }
         state.events.push_back((event, permit));
+        drop(state);
         self.inner.available.notify_one();
         Ok(())
     }

@@ -227,9 +227,11 @@ pub fn run_http_worker_entry(
     if !(1..=4).contains(&worker_count) {
         return Err(RunFailure::Resolver("HTTP execution workers require a count from 1 to 4".to_owned()));
     }
+    let mut host = crate::host::ProcessHost::default();
+    host.enable_standalone_shutdown();
     run_entry_with_policy(
         entry_source, stdlib_root, crate::host::modules(), &PreludeSymbols::default(),
-        &mut crate::host::ProcessHost::default(), true, None, Some(worker_count),
+        &mut host, true, None, Some(worker_count),
     )
 }
 
@@ -409,11 +411,37 @@ fn run_entry_with_policy(
     }
     trace_execution_path("source compilation");
     startup_trace.record("runtime.execute.enter", "");
-    if let Some(count) = http_workers {
+    if let Some(count) = http_workers.filter(|_| cfg_uses_http_serve(cfg)) {
         let source = resolver.entry_source().unwrap_or(entry_source.as_ref());
         return execute_http_worker_group(cfg, entry, source, count).map_err(RunFailure::Resolver);
     }
     execute_cfg_entry(cfg, entry, host, executable_entry)
+}
+
+fn cfg_uses_http_serve(cfg: &crate::cfg_ir::TypedCfgProgram) -> bool {
+    use crate::cfg_ir::CfgInstructionKind;
+    use crate::module_graph::HostFunctionId;
+    use crate::semantic::{ModuleBinding, ResolvedValue};
+
+    let Some(serve) = cfg.host_modules.iter().find_map(|module| {
+        if module.spec.key.name != "intrinsic.http" {
+            return None;
+        }
+        module.spec.functions.iter().position(|function| function.name == "serveHttp")
+            .map(|ordinal| HostFunctionId::new(module.id, ordinal))
+    }) else {
+        return false;
+    };
+    cfg.modules.iter().flat_map(|module| {
+        module.functions.iter().chain(&module.closures).chain(module.initializer.iter())
+    })
+    .flat_map(|function| &function.blocks)
+    .flat_map(|block| &block.instructions)
+    .any(|instruction| matches!(
+        instruction.kind,
+        CfgInstructionKind::LoadResolved(ResolvedValue::Module(ModuleBinding::HostFunction(id)))
+            if id == serve
+    ))
 }
 
 fn execute_http_worker_group(
@@ -1153,6 +1181,7 @@ mod tests {
     #[cfg(feature = "solution-native-baseline")]
     struct TaxonomyHandlerHost {
         query: Option<(usize, usize)>,
+        query_or_null: Option<(usize, usize)>,
         make_bytes: Option<(usize, usize)>,
         observe_response: Option<(usize, usize)>,
         route_module: Option<usize>,
@@ -1186,6 +1215,7 @@ mod tests {
         fn default() -> Self {
             Self {
                 query: None,
+                query_or_null: None,
                 make_bytes: None,
                 observe_response: None,
                 route_module: None,
@@ -1233,6 +1263,12 @@ mod tests {
                             .functions
                             .iter()
                             .position(|function| function.name == "queryDatabase")
+                            .map(|ordinal| (module.id.index(), ordinal));
+                        self.query_or_null = module
+                            .spec
+                            .functions
+                            .iter()
+                            .position(|function| function.name == "queryDatabaseOrNull")
                             .map(|ordinal| (module.id.index(), ordinal));
                     }
                     "intrinsic.taxonomyTest" => {
@@ -1369,7 +1405,7 @@ mod tests {
                 self.response_bodies.push(body);
                 return Ok(RuntimeValue::Integer(status));
             }
-            if Some(identity) == self.query {
+            if Some(identity) == self.query || Some(identity) == self.query_or_null {
                 let [
                     RuntimeValue::Struct { fields, .. },
                     RuntimeValue::String(sql),
@@ -13908,6 +13944,7 @@ import policies from "vjblog/src/api/httpPolicies"
 import routes from "vjblog/src/api/applicationRoutes"
 import { ApplicationServices } from "vjblog/src/api/applicationRoutes"
 import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
+import { RuntimeSchema } from "vjblog/src/db/schemaTyped"
 import { ServerConfig } from "std.http"
 import { serveWithMiddleware } from "std.httpRouter"
 
@@ -13937,7 +13974,7 @@ async func main() -> int {
             environment: "test",
             loginConfig: loginConfig,
         },
-        true,
+        RuntimeSchema { ready: true, publicPosts: true, metadata: true, healthCount: true },
     )
     let policy = policies.apiPolicies("test", "", "", 1000)
     let ingress = web.webIngress("", "", "", "", "", policy)
@@ -13975,7 +14012,7 @@ async func main() -> int {
             assert!(host.callback_sent);
             assert!(host.callback_released);
             assert!(host.server_completion_sent);
-            assert_eq!(host.database_tokens, [23, 23]);
+            assert_eq!(host.database_tokens, [23, 23, 23]);
             let response = host
                 .callback_response
                 .as_ref()

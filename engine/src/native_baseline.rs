@@ -447,6 +447,13 @@ pub(crate) struct NativeCompiledDispatch {
 }
 
 #[cfg(feature = "solution-native-baseline")]
+#[derive(Clone)]
+pub(crate) struct NativePreparedTask {
+    pub(crate) entry: NativeTaskEntry,
+    pub(crate) direct_addresses: Arc<[(DeclarationId, usize)]>,
+}
+
+#[cfg(feature = "solution-native-baseline")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct NativeArrayKinds {
     pub(crate) int: bool,
@@ -560,7 +567,10 @@ impl NativeBaselineSession<'_, '_> {
 #[cfg(feature = "solution-native-baseline")]
 #[derive(Clone)]
 pub(crate) struct NativeCompilationOwner {
+    program: Arc<TypedCfgProgram>,
+    synchronous_tasks: Arc<std::sync::OnceLock<HashSet<DeclarationId>>>,
     state: Arc<Mutex<NativeCompilationOwnerState>>,
+    prepared_tasks: Arc<Mutex<HashMap<DeclarationId, Option<NativePreparedTask>>>>,
     lifecycle: Arc<AtomicU8>,
     worker: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
     #[cfg(test)]
@@ -604,10 +614,13 @@ impl NativeCompilationInput {
 impl NativeCompilationOwner {
     fn new_pending(input: NativeCompilationInput) -> Self {
         Self {
+            program: Arc::clone(&input.prepared.program),
+            synchronous_tasks: Arc::new(std::sync::OnceLock::new()),
             state: Arc::new(Mutex::new(NativeCompilationOwnerState::Pending(Some(
                 input,
             )))),
             lifecycle: Arc::new(AtomicU8::new(NATIVE_OWNER_UNPUBLISHED)),
+            prepared_tasks: Arc::default(),
             worker: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             jobs_started: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -759,6 +772,11 @@ impl NativeCompilationOwner {
         };
         match result {
             Ok(compiled) => {
+                let _ = self.synchronous_tasks.set(
+                    compiled.task_entry_templates.iter()
+                        .filter_map(|(&id, template)| template.allows_sync_call.then_some(id))
+                        .collect(),
+                );
                 if self
                     .lifecycle
                     .compare_exchange(
@@ -806,6 +824,83 @@ impl NativeCompilationOwner {
         } else {
             Ok(None)
         }
+    }
+
+    pub(crate) fn ready_or_schedule_task(
+        &self,
+        declaration: DeclarationId,
+    ) -> Option<NativePreparedTask> {
+        if !self.is_published() {
+            return None;
+        }
+        if let Some(task) = self.prepared_tasks.lock().ok()?.get(&declaration) {
+            return if self.is_published() {
+                task.clone()
+            } else {
+                None
+            };
+        }
+        {
+            let state = self.state.try_lock().ok()?;
+            let NativeCompilationOwnerState::Ready(compiled) = &*state else {
+                return None;
+            };
+            if !compiled.task_entry_templates.contains_key(&declaration) {
+                return None;
+            }
+        }
+        let mut worker = self.worker.try_lock().ok()?;
+        if worker.as_ref().is_some_and(|worker| !worker.is_finished()) || !self.is_published() {
+            return None;
+        }
+        if let Some(finished) = worker.take() {
+            let _ = finished.join();
+        }
+        if let Some(task) = self.prepared_tasks.lock().ok()?.get(&declaration) {
+            return if self.is_published() {
+                task.clone()
+            } else {
+                None
+            };
+        }
+        let owner = self.clone();
+        match std::thread::Builder::new()
+            .name("vj-native-baseline-task".to_owned())
+            .spawn(move || {
+                let prepared = {
+                    let Ok(mut state) = owner.state.lock() else {
+                        return;
+                    };
+                    let NativeCompilationOwnerState::Ready(compiled) = &mut *state else {
+                        return;
+                    };
+                    if !owner.is_published() {
+                        return;
+                    }
+                    let _struct_support_scope = NativeStructSupportScope::new();
+                    compiled.prepare_task(&owner.program, declaration)
+                };
+                let task = match prepared {
+                    Ok(task) => Some(task),
+                    Err(error) => {
+                        eprintln!("[VJ_NATIVE_BASELINE_COMPILE_FAILED] {error}");
+                        None
+                    }
+                };
+                if let Ok(mut tasks) = owner.prepared_tasks.lock() {
+                    tasks.insert(declaration, task);
+                }
+            })
+        {
+            Ok(handle) => *worker = Some(handle),
+            Err(error) => eprintln!("[VJ_NATIVE_BASELINE_COMPILE_FAILED] {error}"),
+        }
+        None
+    }
+
+    pub(crate) fn permits_synchronous_task(&self, declaration: DeclarationId) -> bool {
+        self.is_published()
+            && self.synchronous_tasks.get().is_some_and(|tasks| tasks.contains(&declaration))
     }
 
     #[cfg(test)]
@@ -1377,7 +1472,12 @@ pub(crate) struct NativeCompiledFunction {
     #[cfg(feature = "solution-native-baseline")]
     task_entry_templates: HashMap<DeclarationId, NativeTaskEntryTemplate>,
     #[cfg(feature = "solution-native-baseline")]
-    function_addresses: HashMap<DeclarationId, usize>,
+    compiled_code_slots: HashMap<DeclarationId, usize>,
+    #[cfg(feature = "solution-native-baseline")]
+    task_dependency_edges: HashMap<DeclarationId, Box<[DeclarationId]>>,
+    #[cfg(feature = "solution-native-baseline")]
+    native_activation_declarations: HashSet<DeclarationId>,
+    #[cfg(feature = "solution-native-baseline")]
     #[cfg(feature = "solution-native-baseline")]
     failed_compilations: HashMap<DeclarationId, String>,
     compiled_code: Vec<NativeCompiledCode>,
@@ -5071,10 +5171,16 @@ impl NativeCompiledFunction {
             #[cfg(feature = "solution-native-baseline")]
             task_entry_templates,
             #[cfg(feature = "solution-native-baseline")]
-            function_addresses: compiled_code
+            compiled_code_slots: compiled_code
                 .iter()
-                .map(|code| (code.declaration, code.address))
+                .enumerate()
+                .map(|(slot, code)| (code.declaration, slot))
                 .collect(),
+            #[cfg(feature = "solution-native-baseline")]
+            task_dependency_edges: HashMap::new(),
+            #[cfg(feature = "solution-native-baseline")]
+            native_activation_declarations,
+            #[cfg(feature = "solution-native-baseline")]
             #[cfg(feature = "solution-native-baseline")]
             failed_compilations: HashMap::new(),
             compiled_code,
@@ -5092,6 +5198,72 @@ impl NativeCompiledFunction {
     }
 
     #[cfg(feature = "solution-native-baseline")]
+    fn compiled_function(&self, declaration: DeclarationId) -> Option<&NativeCompiledCode> {
+        self.compiled_code_slots
+            .get(&declaration)
+            .map(|&slot| &self.compiled_code[slot])
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    fn prepare_task(
+        &mut self,
+        program: &TypedCfgProgram,
+        root: DeclarationId,
+    ) -> Result<NativePreparedTask, String> {
+        let mut pending = vec![root];
+        let mut seen = HashSet::new();
+        let mut order = Vec::new();
+        while let Some(declaration) = pending.pop() {
+            if !seen.insert(declaration) {
+                continue;
+            }
+            order.push(declaration);
+            if let Some(edges) = self.task_dependency_edges.get(&declaration) {
+                pending.extend(edges.iter().copied());
+                continue;
+            }
+            let function = find_declaration(program, declaration)
+                .ok_or_else(|| "native task dependency has no checked body".to_owned())?;
+            let code = self.pending_functions.get(&declaration).map(|pending| &pending.code)
+                .or_else(|| self.compiled_function(declaration))
+                .ok_or_else(|| "native task dependency is outside its compilation owner".to_owned())?;
+            let first_edge = pending.len();
+            for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
+                let CfgInstructionKind::Call { callee, .. } = &instruction.kind else {
+                    continue;
+                };
+                for target in code.callable_targets.get(&callee.id).into_iter().flatten().copied() {
+                    let function = find_declaration(program, target)
+                        .ok_or_else(|| "native call target has no checked body".to_owned())?;
+                    // Task calls have their own ready-or-interpreted boundary.
+                    if !native_target_uses_owner_argument(
+                        function, target, &self.native_activation_declarations,
+                    ) {
+                        pending.push(target);
+                    }
+                }
+            }
+            self.task_dependency_edges
+                .insert(declaration, pending[first_edge..].into());
+        }
+        let mut addresses = Vec::with_capacity(order.len());
+        for declaration in order.into_iter().rev() {
+            let dispatch = self.ensure_declaration_compiled(program, declaration)?
+                .ok_or_else(|| "native task dependency has no published address".to_owned())?;
+            addresses.push((declaration, dispatch.function_address));
+        }
+        let entry = self
+            .task_entries
+            .get(&root)
+            .cloned()
+            .ok_or_else(|| "native task has no published entry wrapper".to_owned())?;
+        Ok(NativePreparedTask {
+            entry,
+            direct_addresses: Arc::from(addresses),
+        })
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
     pub(crate) fn ensure_declaration_compiled(
         &mut self,
         program: &TypedCfgProgram,
@@ -5102,14 +5274,13 @@ impl NativeCompiledFunction {
         }
         let Some(mut pending) = self.pending_functions.remove(&declaration) else {
             return Ok(self
-                .function_addresses
-                .get(&declaration)
-                .copied()
-                .map(|address| NativeCompiledDispatch {
-                    function_address: address,
+                .compiled_function(declaration)
+                .map(|code| NativeCompiledDispatch {
+                    function_address: code.address,
                     task_entry: self.task_entries.get(&declaration).cloned(),
                 }));
         };
+        let _struct_support_scope = NativeStructSupportScope::new();
         let result: Result<NativeCompiledDispatch, String> = (|| {
             pending
                 .lowering
@@ -5199,8 +5370,9 @@ impl NativeCompiledFunction {
                 pending.function_id.as_u32(),
             );
             pending.code.address = address;
+            let slot = self.compiled_code.len();
             self.compiled_code.push(pending.code);
-            self.function_addresses.insert(declaration, address);
+            self.compiled_code_slots.insert(declaration, slot);
             Ok(NativeCompiledDispatch {
                 function_address: address,
                 task_entry: self.task_entries.get(&declaration).cloned(),
@@ -7780,15 +7952,13 @@ unsafe extern "C" fn native_array_append(
         },
         payload: value_payload as u64,
     };
-    let mut roots = vec![array_handle];
-    if value.tag == VJ_VALUE_HEAP_HANDLE {
-        roots.push(value);
-    }
+    let roots = [array_handle, value];
+    let root_count = if value.tag == VJ_VALUE_HEAP_HANDLE { 2 } else { 1 };
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         with_native_helper_roots(
             runtime_context,
             adapter.state,
-            &roots,
+            &roots[..root_count],
             "panic while appending to a native array",
             |state| {
                 let decoded =
@@ -8990,7 +9160,7 @@ unsafe extern "C" fn native_struct_field(
     };
     #[cfg(feature = "execution-diagnostics")]
     if let Some(field) = native_nominal_struct_fields(adapter.program, type_id)
-        .and_then(|fields| fields.get(field_index).cloned())
+        .and_then(|fields| fields.get(field_index))
     {
         adapter.state.note_native_struct_field_site(
             module_index,
@@ -9085,7 +9255,7 @@ unsafe extern "C" fn native_struct_fields(
     // SAFETY: generated code passes a stack array with exactly field_count
     // initialized descriptors; it remains live for this synchronous helper.
     let reads = unsafe { std::slice::from_raw_parts(field_reads, count) };
-    let mut schemas = HashMap::new();
+    let mut last_schema = None;
     let mut fields = Vec::with_capacity(count);
     for (output_index, read) in reads.iter().enumerate() {
         let owner_type = match native_struct_type_identity(
@@ -9116,14 +9286,14 @@ unsafe extern "C" fn native_struct_fields(
                 _ => return failure(adapter, "native struct nested owner order is invalid"),
             }
         };
-        let checked_fields = match schemas.entry(owner_type) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                let Some(checked) = native_nominal_struct_fields(adapter.program, owner_type)
-                else {
+        let checked_fields = match last_schema {
+            Some((ty, fields)) if ty == owner_type => fields,
+            _ => {
+                let Some(fields) = native_nominal_struct_fields(adapter.program, owner_type) else {
                     return failure(adapter, "native struct has no checked field layout");
                 };
-                entry.insert(checked)
+                last_schema = Some((owner_type, fields));
+                fields
             }
         };
         let field_index = match usize::try_from(read.field_index) {
@@ -10133,6 +10303,10 @@ unsafe extern "C" fn native_resolve_function(
         module: ModuleId::from_index(module_index),
         item_index,
     };
+    #[cfg(feature = "execution-diagnostics")]
+    if adapter.state.native_function_entry(&declaration).is_none() {
+        adapter.state.note_native_direct_compile_miss();
+    }
     if let Err(message) = adapter
         .state
         .ensure_native_declaration_compiled(declaration)
@@ -10205,23 +10379,6 @@ unsafe extern "C" fn native_create_task(
         runtime_context.status = VjStatus::FAILED.0;
         return 1;
     };
-    if let Err(message) = adapter
-        .state
-        .ensure_native_declaration_compiled(declaration)
-    {
-        adapter.error = Some(native_abi_error(&message));
-        runtime_context.status = VjStatus::FAILED.0;
-        return 1;
-    }
-    let Some(entry) = adapter.state.native_task_entry(&declaration) else {
-        adapter.error = Some(native_abi_error(&format!(
-            "native async-call target {}:{} was not compiled",
-            declaration.module.index(),
-            declaration.item_index
-        )));
-        runtime_context.status = VjStatus::FAILED.0;
-        return 1;
-    };
     let expected_argument_count = function
         .parameters
         .len()
@@ -10230,10 +10387,12 @@ unsafe extern "C" fn native_create_task(
     let call_result = runtime_context.defer_call_result == 1;
     runtime_context.defer_async_child = 0;
     runtime_context.defer_call_result = 0;
+    let synchronous_task = !function.asynchronous
+        && call_result && defer_child && adapter.state.permits_synchronous_native_task(declaration);
     let valid_activation_kind = if function.asynchronous {
         !call_result
     } else {
-        call_result && defer_child && entry.allows_sync_call
+        synchronous_task
     };
     if !valid_activation_kind || expected_argument_count != Some(argument_count) {
         adapter.error = Some(native_abi_error(&format!(
@@ -10241,11 +10400,12 @@ unsafe extern "C" fn native_create_task(
             declaration.module.index(),
             declaration.item_index,
             function.asynchronous,
-            entry.allows_sync_call,
+            synchronous_task,
         )));
         runtime_context.status = VjStatus::FAILED.0;
         return 1;
     }
+    let entry = adapter.state.ready_or_schedule_native_task(declaration);
     #[cfg(feature = "execution-diagnostics")]
     let task_creation_started = std::time::Instant::now();
     #[cfg(feature = "execution-diagnostics")]
@@ -10259,6 +10419,73 @@ unsafe extern "C" fn native_create_task(
             native.auxiliary = value_arena_id;
         }
         native
+    };
+    let Some(entry) = entry else {
+        let created = (|| {
+            let program = adapter.program;
+            let arguments = native_arguments[..function.parameters.len()]
+                .iter()
+                .copied()
+                .zip(&function.parameters)
+                .map(|(value, parameter)| {
+                    decode_native_typed_value(
+                        normalize_native_argument(value), parameter.ty, adapter.state, program,
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let captures = native_arguments[function.parameters.len()..]
+                .iter()
+                .copied()
+                .zip(&function.captures)
+                .map(|(value, capture)| {
+                    let value = normalize_native_argument(value);
+                    match capture.mode {
+                        crate::typed_hir::CaptureMode::Value =>
+                            decode_native_typed_value(value, capture.ty, adapter.state, program),
+                        crate::typed_hir::CaptureMode::SharedCell =>
+                            adapter.state.native_cell_reference(value, capture.ty, program.types()),
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            if defer_child && runtime_context.pending_async_child.is_some() {
+                return Err(RuntimeError::global(RuntimeErrorKind::InvalidControlFlow));
+            }
+            let roots = unsafe {
+                native_safepoint_values(
+                    std::ptr::null_mut(), &[], runtime_context.safepoint_roots,
+                    value_arena_id, task_arena_id,
+                )
+            }?;
+            adapter.state.begin_native_safepoint(roots);
+            let started = (|| {
+                let task = adapter.state.create_cold_native_child(
+                    function, arguments, captures, call_result,
+                )?;
+                let encoded = adapter.state.encode_native_task(task)?;
+                if defer_child {
+                    runtime_context.pending_async_child = Some(task);
+                    runtime_context.pending_call_result = u32::from(call_result);
+                    runtime_context.status = NATIVE_ACTIVATION_STATUS;
+                } else {
+                    crate::execution::start_task_immediately_from_native(adapter.state, adapter.host, task);
+                }
+                Ok(encoded)
+            })();
+            adapter.state.end_native_safepoint()?;
+            started
+        })();
+        return match created {
+            Ok(value) => {
+                // SAFETY: result points to the generated call's writable ABI slot.
+                unsafe { *result = value };
+                0
+            }
+            Err(error) => {
+                adapter.error = Some(error);
+                runtime_context.status = VjStatus::FAILED.0;
+                1
+            }
+        };
     };
     for (index, parameter) in function.parameters.iter().enumerate() {
         match validate_native_task_argument(
@@ -10387,12 +10614,7 @@ unsafe extern "C" fn native_create_task(
         runtime_context.pending_call_result = u32::from(call_result);
         runtime_context.status = NATIVE_ACTIVATION_STATUS;
     } else {
-        crate::execution::start_native_task_immediately(
-            adapter.program,
-            adapter.state,
-            adapter.host,
-            task,
-        );
+        crate::execution::start_task_immediately_from_native(adapter.state, adapter.host, task);
     }
     #[cfg(feature = "execution-diagnostics")]
     let native_task_initial_execution_ns = initial_execution_started.elapsed().as_nanos();
@@ -10987,23 +11209,18 @@ fn native_unit_enum_discriminant(
 fn native_nominal_struct_fields(
     program: &TypedCfgProgram,
     ty: crate::types::TypeId,
-) -> Option<Vec<crate::types::ExternalStructFieldLayout>> {
-    program
-        .types()
-        .source_nominal_layouts()
-        .find_map(|(layout_type, _, fields)| (layout_type == ty).then(|| fields.to_vec()))
-        .or_else(|| {
-            program
-                .types()
-                .external_nominal_layouts()
-                .find_map(|(layout_type, layout)| match layout_type == ty {
-                    true => match layout {
-                        crate::types::ExternalNominalLayout::Struct(fields) => Some(fields.clone()),
-                        crate::types::ExternalNominalLayout::Enum(_) => None,
-                    },
-                    false => None,
-                })
+) -> Option<&[crate::types::ExternalStructFieldLayout]> {
+    let types = program.types();
+    types.source_struct_fields(ty).or_else(|| {
+        types.external_nominal_layouts().find_map(|(layout_type, layout)| {
+            match layout {
+                crate::types::ExternalNominalLayout::Struct(fields) if layout_type == ty => {
+                    Some(fields.as_slice())
+                }
+                _ => None,
+            }
         })
+    })
 }
 
 fn encode_host_result(
@@ -11152,7 +11369,7 @@ fn encode_host_result(
                         ));
                     };
                     native_fields.push(crate::native_values::NativeStructField {
-                        name: layout.name,
+                        name: layout.name.clone(),
                         ty: layout.ty,
                         value: encode_host_result(
                             value.clone(),
@@ -20122,10 +20339,15 @@ fn is_native_generic_array(_program: &TypedCfgProgram, _ty: crate::types::TypeId
 thread_local! {
     static ACTIVE_NATIVE_STRUCT_SUPPORT: std::cell::RefCell<HashSet<(usize, crate::types::TypeId)>> =
         std::cell::RefCell::new(HashSet::new());
-    static NATIVE_STRUCT_SUPPORT_CACHE: std::cell::RefCell<Option<HashMap<(usize, crate::types::TypeId), Option<bool>>>> =
+    static NATIVE_STRUCT_SUPPORT_CACHE: std::cell::RefCell<Option<Vec<NativeStructSupportTable>>> =
         const { std::cell::RefCell::new(None) };
-    static NATIVE_ARRAY_ELEMENT_STRUCT_CACHE: std::cell::RefCell<Option<HashMap<(usize, crate::types::TypeId), bool>>> =
-        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "solution-native-baseline")]
+struct NativeStructSupportTable {
+    program_address: usize,
+    arena: u64,
+    entries: Vec<Option<Option<bool>>>,
 }
 
 #[cfg(feature = "solution-native-baseline")]
@@ -20139,17 +20361,12 @@ impl NativeStructSupportScope {
         let owns_cache = NATIVE_STRUCT_SUPPORT_CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
             if cache.is_none() {
-                *cache = Some(HashMap::new());
+                *cache = Some(Vec::new());
                 true
             } else {
                 false
             }
         });
-        if owns_cache {
-            NATIVE_ARRAY_ELEMENT_STRUCT_CACHE.with(|cache| {
-                cache.replace(Some(HashMap::new()));
-            });
-        }
         Self { owns_cache }
     }
 }
@@ -20161,31 +20378,43 @@ impl Drop for NativeStructSupportScope {
             NATIVE_STRUCT_SUPPORT_CACHE.with(|cache| {
                 cache.replace(None);
             });
-            NATIVE_ARRAY_ELEMENT_STRUCT_CACHE.with(|cache| {
-                cache.replace(None);
-            });
         }
     }
 }
 
 #[cfg(feature = "solution-native-baseline")]
 fn is_native_supported_struct(program: &TypedCfgProgram, ty: crate::types::TypeId) -> bool {
-    let key = (std::ptr::from_ref(program).addr(), ty);
-    let already_resolved = NATIVE_STRUCT_SUPPORT_CACHE.with(|cache| {
+    let types = program.types();
+    if types.type_id_at_index(ty.index()) != Some(ty) {
+        return false;
+    }
+    let address = std::ptr::from_ref(program).addr();
+    let key = (address, ty);
+    let index = ty.index() as usize;
+    let resolved = NATIVE_STRUCT_SUPPORT_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let Some(cache) = cache.as_mut() else {
-            return None;
-        };
-        match cache.get(&key).copied() {
-            Some(Some(supported)) => Some(Some(supported)),
-            Some(None) => Some(Some(false)),
+        let tables = cache.as_mut()?;
+        let table_index = tables
+            .iter()
+            .position(|table| table.program_address == address && table.arena == ty.arena_id())
+            .unwrap_or_else(|| {
+                tables.push(NativeStructSupportTable {
+                    program_address: address,
+                    arena: ty.arena_id(),
+                    entries: vec![None; types.len()],
+                });
+                tables.len() - 1
+            });
+        let entry = &mut tables[table_index].entries[index];
+        match *entry {
+            Some(result) => Some(result.unwrap_or(false)),
             None => {
-                cache.insert(key, None);
-                Some(None)
+                *entry = Some(None);
+                None
             }
         }
     });
-    if let Some(Some(supported)) = already_resolved {
+    if let Some(supported) = resolved {
         return supported;
     }
     if !ACTIVE_NATIVE_STRUCT_SUPPORT.with(|active| active.borrow_mut().insert(key)) {
@@ -20196,11 +20425,103 @@ fn is_native_supported_struct(program: &TypedCfgProgram, ty: crate::types::TypeI
         active.borrow_mut().remove(&key);
     });
     NATIVE_STRUCT_SUPPORT_CACHE.with(|cache| {
-        if let Some(cache) = cache.borrow_mut().as_mut() {
-            cache.insert(key, Some(supported));
+        if let Some(tables) = cache.borrow_mut().as_mut() {
+            let table = tables
+                .iter_mut()
+                .find(|table| table.program_address == address && table.arena == ty.arena_id())
+                .expect("active native type-support table");
+            table.entries[index] = Some(Some(supported));
         }
     });
     supported
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[derive(Clone)]
+pub(crate) struct NativeStructSites {
+    modules: Arc<Vec<crate::cfg_ir::TypedCfgModule>>,
+    constructors: HashMap<crate::types::TypeId, Vec<NativeStructSite>>,
+    projections: HashMap<crate::types::TypeId, Vec<NativeStructSite>>,
+    array_elements: HashSet<crate::types::TypeId>,
+}
+
+#[cfg(feature = "solution-native-baseline")]
+#[derive(Clone, Copy)]
+struct NativeStructSite {
+    module: usize,
+    function: usize,
+    block: usize,
+    instruction: usize,
+}
+
+#[cfg(feature = "solution-native-baseline")]
+impl NativeStructSite {
+    fn resolve(self, modules: &[crate::cfg_ir::TypedCfgModule]) -> (&TypedCfgFunction, &crate::cfg_ir::CfgInstruction) {
+        let module = &modules[self.module];
+        let function = module.functions.iter().chain(&module.closures)
+            .chain(module.initializer.iter()).nth(self.function).expect("indexed function");
+        (function, &function.blocks[self.block].instructions[self.instruction])
+    }
+}
+
+#[cfg(feature = "solution-native-baseline")]
+impl NativeStructSites {
+    fn for_program(program: &TypedCfgProgram) -> std::borrow::Cow<'_, Self> {
+        let cached = program.native_struct_sites.get_or_init(|| Self::collect(program));
+        if Arc::ptr_eq(&cached.modules, &program.modules) {
+            std::borrow::Cow::Borrowed(cached)
+        } else {
+            std::borrow::Cow::Owned(Self::collect(program))
+        }
+    }
+
+    fn collect(program: &TypedCfgProgram) -> Self {
+        let mut sites = Self {
+            modules: Arc::clone(&program.modules),
+            constructors: HashMap::new(),
+            projections: HashMap::new(),
+            array_elements: HashSet::new(),
+        };
+        for (module_index, module) in program.modules.iter().enumerate() {
+            for (function_index, function) in module.functions.iter().chain(&module.closures)
+                .chain(module.initializer.iter()).enumerate()
+            {
+                let is_initializer = function_index >= module.functions.len() + module.closures.len();
+                for (block_index, block) in function.blocks.iter().enumerate() {
+                    for (instruction_index, instruction) in block.instructions.iter().enumerate() {
+                        let Some(result) = instruction.result else { continue };
+                        let (index, ty) = match &instruction.kind {
+                            CfgInstructionKind::MakeStruct { declaration, fields } => {
+                                if !sites.array_elements.contains(&result.ty)
+                                    && matches!(program.types().get(result.ty),
+                                        Ok(TypeKind::Nominal { declaration: nominal, arguments })
+                                            if nominal == declaration && arguments.is_empty())
+                                    && fields.len() <= crate::native_values::MAX_NATIVE_STRUCT_FIELDS
+                                    && fields.iter().all(|(_, _, value)| {
+                                        native_leaf_struct_field_value_supported(program, function, value)
+                                    })
+                                {
+                                    sites.array_elements.insert(result.ty);
+                                }
+                                (&mut sites.constructors, result.ty)
+                            }
+                            CfgInstructionKind::StructField { receiver, .. } if !is_initializer => {
+                                (&mut sites.projections, receiver.ty)
+                            }
+                            _ => continue,
+                        };
+                        index.entry(ty).or_default().push(NativeStructSite {
+                            module: module_index,
+                            function: function_index,
+                            block: block_index,
+                            instruction: instruction_index,
+                        });
+                    }
+                }
+            }
+        }
+        sites
+    }
 }
 
 #[cfg(feature = "solution-native-baseline")]
@@ -20217,55 +20538,25 @@ fn is_native_supported_struct_inner(program: &TypedCfgProgram, ty: crate::types:
     else {
         return false;
     };
-    for module in program.modules.iter() {
-        for function in module
-            .functions
-            .iter()
-            .chain(&module.closures)
-            .chain(module.initializer.iter())
-        {
-            for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
-                let (
-                    Some(result),
-                    CfgInstructionKind::MakeStruct {
-                        declaration: made_declaration,
-                        fields,
-                    },
-                ) = (instruction.result, &instruction.kind)
-                else {
-                    continue;
-                };
-                if result.ty == ty
-                    && made_declaration == declaration
-                    && fields.len() <= crate::native_values::MAX_NATIVE_STRUCT_FIELDS
-                    && fields.iter().all(|(_, _, value)| {
-                        native_struct_field_value_supported(program, function, value)
-                    })
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    for function in program
-        .modules
-        .iter()
-        .flat_map(|module| module.functions.iter().chain(&module.closures))
-    {
-        for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
-            let (Some(result), CfgInstructionKind::StructField { receiver, .. }) =
-                (instruction.result, &instruction.kind)
-            else {
-                continue;
-            };
-            if receiver.ty == ty
-                && native_leaf_struct_field_value_supported(program, function, &result)
-            {
-                return true;
-            }
-        }
-    }
-    false
+    let sites = NativeStructSites::for_program(program);
+    sites.constructors.get(&ty).into_iter().flatten().any(|site| {
+        let (function, instruction) = site.resolve(&sites.modules);
+        let CfgInstructionKind::MakeStruct { declaration: made_declaration, fields } =
+            &instruction.kind
+        else {
+            unreachable!("indexed struct constructor");
+        };
+        made_declaration == declaration
+            && fields.len() <= crate::native_values::MAX_NATIVE_STRUCT_FIELDS
+            && fields.iter().all(|(_, _, value)| {
+                native_struct_field_value_supported(program, function, value)
+            })
+    }) || sites.projections.get(&ty).into_iter().flatten().any(|site| {
+        let (function, instruction) = site.resolve(&sites.modules);
+        native_leaf_struct_field_value_supported(
+            program, function, &instruction.result.expect("indexed struct projection"),
+        )
+    })
 }
 
 #[cfg(feature = "solution-native-baseline")]
@@ -20316,72 +20607,10 @@ fn is_native_supported_array_element_struct(
     program: &TypedCfgProgram,
     ty: crate::types::TypeId,
 ) -> bool {
-    let key = (std::ptr::from_ref(program).addr(), ty);
-    let cached = NATIVE_ARRAY_ELEMENT_STRUCT_CACHE.with(|cache| {
-        cache
-            .borrow()
-            .as_ref()
-            .and_then(|cache| cache.get(&key).copied())
-    });
-    if let Some(supported) = cached {
-        return supported;
-    }
-
-    let supported = native_supported_array_element_struct_uncached(program, ty);
-    NATIVE_ARRAY_ELEMENT_STRUCT_CACHE.with(|cache| {
-        if let Some(cache) = cache.borrow_mut().as_mut() {
-            cache.insert(key, supported);
-        }
-    });
-    supported
-}
-
-#[cfg(feature = "solution-native-baseline")]
-fn native_supported_array_element_struct_uncached(
-    program: &TypedCfgProgram,
-    ty: crate::types::TypeId,
-) -> bool {
-    let Ok(TypeKind::Nominal {
-        declaration,
-        arguments,
-    }) = program.types().get(ty)
-    else {
-        return false;
-    };
-    if !arguments.is_empty() {
+    if !matches!(program.types().get(ty), Ok(TypeKind::Nominal { arguments, .. }) if arguments.is_empty()) {
         return false;
     }
-    program.modules.iter().any(|module| {
-        module
-            .functions
-            .iter()
-            .chain(&module.closures)
-            .chain(module.initializer.iter())
-            .any(|function| {
-                function
-                    .blocks
-                    .iter()
-                    .flat_map(|block| &block.instructions)
-                    .any(|instruction| {
-                        let (
-                            Some(result),
-                            CfgInstructionKind::MakeStruct {
-                                declaration: made_declaration,
-                                fields,
-                            },
-                        ) = (instruction.result, &instruction.kind)
-                        else {
-                            return false;
-                        };
-                        result.ty == ty
-                            && made_declaration == declaration
-                            && fields.len() <= crate::native_values::MAX_NATIVE_STRUCT_FIELDS
-                            && fields.iter().all(|(_, _, value)| {
-                                native_leaf_struct_field_value_supported(program, function, value)
-                            })
-                    })
-            })
-    })
+    NativeStructSites::for_program(program).array_elements.contains(&ty)
 }
 
 #[cfg(not(feature = "solution-native-baseline"))]
@@ -26191,7 +26420,7 @@ mod tests {
         );
     }
 
-    fn scalar_catalog_test_program() -> (TypedCfgProgram, DeclarationId) {
+    fn scalar_catalog_test_program(asynchronous: bool) -> (TypedCfgProgram, DeclarationId) {
         let mut types = TypeStore::new().expect("type store starts");
         let int = types
             .intern(TypeKind::Builtin(BuiltinType::Int))
@@ -26205,7 +26434,7 @@ mod tests {
             module: module_id,
             declaration: Some(entry),
             closure_code: None,
-            asynchronous: false,
+            asynchronous,
             parameters: Vec::new(),
             captures: Vec::new(),
             result: Some(int),
@@ -26248,6 +26477,41 @@ mod tests {
     }
 
     #[test]
+    fn native_struct_site_index_reuses_checked_module_analysis() {
+        crate::isolate_test!(
+            native_struct_site_index_reuses_checked_module_analysis,
+            __isolated_body_native_struct_site_index_reuses_checked_module_analysis
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_native_struct_site_index_reuses_checked_module_analysis() {
+        use super::NativeStructSites;
+
+        let (mut program, declaration) = scalar_catalog_test_program(false);
+        let module = &mut Arc::make_mut(&mut program.modules)[0];
+        let instruction = &mut module.functions[0].blocks[0].instructions[0];
+        let ty = instruction.result.unwrap().ty;
+        instruction.kind = CfgInstructionKind::MakeStruct { declaration, fields: vec![] };
+        let first = NativeStructSites::for_program(&program);
+        assert_eq!(first.constructors[&ty].len(), 1);
+
+        let worker_program = program.clone();
+        std::thread::scope(|scope| {
+            let expected = &*first;
+            scope.spawn(move || {
+                let worker_index = NativeStructSites::for_program(&worker_program);
+                assert!(std::ptr::eq(&*worker_index, expected));
+            }).join().unwrap();
+        });
+
+        let mut replacement = program.clone();
+        Arc::make_mut(&mut replacement.modules)[0].functions.clear();
+        assert!(NativeStructSites::for_program(&replacement).constructors.is_empty());
+        assert_eq!(first.constructors[&ty].len(), 1);
+    }
+
+    #[test]
     fn native_compilation_owner_publishes_complete_catalog_atomically() {
         crate::isolate_test!(
             native_compilation_owner_publishes_complete_catalog_atomically,
@@ -26257,7 +26521,7 @@ mod tests {
 
     #[allow(dead_code)]
     fn __isolated_body_native_compilation_owner_publishes_complete_catalog_atomically() {
-        let (program, entry) = scalar_catalog_test_program();
+        let (program, entry) = scalar_catalog_test_program(false);
 
         let mut backend = NativeBaselineBackend;
         let mut host = NoHost;
@@ -26295,15 +26559,19 @@ mod tests {
                 panic!("worker publishes a complete compiler owner");
             };
             assert!(compiled.pending_functions.contains_key(&entry));
-            assert!(compiled.function_addresses.is_empty());
+            assert!(compiled.compiled_code_slots.is_empty());
         }
         let dispatch = owner
             .ensure_declaration_compiled(&program, entry)
             .expect("first-use code generation succeeds")
             .expect("complete catalog can compile its entry");
         assert_ne!(dispatch.function_address, 0);
+        let reused = owner.ensure_declaration_compiled(&program, entry).unwrap().unwrap();
+        assert_eq!(reused.function_address, dispatch.function_address);
 
         let failed_owner = super::NativeCompilationOwner {
+            program: Arc::clone(&owner.program),
+            synchronous_tasks: Arc::new(std::sync::OnceLock::new()),
             state: Arc::new(std::sync::Mutex::new(
                 super::NativeCompilationOwnerState::Compiling,
             )),
@@ -26312,6 +26580,7 @@ mod tests {
             )),
             worker: Arc::new(std::sync::Mutex::new(None)),
             jobs_started: Arc::new(std::sync::atomic::AtomicUsize::new(1)),
+            prepared_tasks: Arc::default(),
             publication_gate: Arc::new(std::sync::Mutex::new(None)),
         };
         failed_owner.complete_catalog(Err("controlled catalog preparation failure".to_owned()));
@@ -26330,6 +26599,57 @@ mod tests {
     }
 
     #[test]
+    fn native_prepared_task_lookup_survives_compiler_lock() {
+        crate::isolate_test!(
+            native_prepared_task_lookup_survives_compiler_lock,
+            __isolated_body_native_prepared_task_lookup_survives_compiler_lock
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_native_prepared_task_lookup_survives_compiler_lock() {
+        let (program, entry) = scalar_catalog_test_program(true);
+        let mut backend = NativeBaselineBackend;
+        let mut host = NoHost;
+        let mut session = backend.create_session(&program, &mut host).unwrap();
+        assert_eq!(
+            session.run_application(entry, true),
+            Ok(RuntimeValue::Integer(42))
+        );
+        let owner = session.compiled_entries.get(&entry).unwrap().clone();
+        owner.schedule_component_baseline().unwrap();
+        owner.join_worker();
+        assert!(owner.is_published());
+
+        let compiled = owner.ensure_declaration_compiled(&program, entry).unwrap().unwrap();
+        let _ = owner.ready_or_schedule_task(entry);
+        owner.join_worker();
+        let prepared = owner.ready_or_schedule_task(entry).expect("task was prepared");
+        assert_eq!(prepared.direct_addresses.as_ref(), &[(entry, compiled.function_address)]);
+
+        {
+            let mut state = owner.state.lock().unwrap();
+            let super::NativeCompilationOwnerState::Ready(compiled) = &mut *state else {
+                panic!("the compiler owner stays ready");
+            };
+            assert!(compiled.task_dependency_edges[&entry].is_empty());
+            let prepared_again = compiled.prepare_task(&owner.program, entry).unwrap();
+            assert_eq!(prepared_again.direct_addresses, prepared.direct_addresses);
+        }
+
+        {
+            let _compiler_state = owner.state.lock().unwrap();
+            let during_compile = owner
+                .ready_or_schedule_task(entry)
+                .expect("prepared task remains visible");
+            assert_eq!(during_compile.entry.step as usize, prepared.entry.step as usize);
+            assert_eq!(during_compile.direct_addresses, prepared.direct_addresses);
+        }
+        owner.retire();
+        assert!(owner.ready_or_schedule_task(entry).is_none());
+    }
+
+    #[test]
     fn native_compilation_owner_retirement_blocks_pending_publication() {
         crate::isolate_test!(
             native_compilation_owner_retirement_blocks_pending_publication,
@@ -26339,7 +26659,7 @@ mod tests {
 
     #[allow(dead_code)]
     fn __isolated_body_native_compilation_owner_retirement_blocks_pending_publication() {
-        let (program, entry) = scalar_catalog_test_program();
+        let (program, entry) = scalar_catalog_test_program(false);
         let mut backend = NativeBaselineBackend;
         let mut host = NoHost;
         let mut session = backend

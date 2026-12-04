@@ -443,6 +443,11 @@ impl TypeStore {
         Ok(())
     }
 
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn source_struct_fields(&self, id: TypeId) -> Option<&[ExternalStructFieldLayout]> {
+        Some(self.source_nominal_layouts.get(&id)?.fields.as_slice())
+    }
+
     pub(crate) fn source_nominal_layouts(
         &self,
     ) -> impl Iterator<Item = (TypeId, DeclarationId, &[ExternalStructFieldLayout])> + '_ {

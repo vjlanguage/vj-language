@@ -170,6 +170,14 @@ pub enum RuntimeValue {
     Task(TaskId),
 }
 
+fn shared_type_arguments(arguments: &[TypeId]) -> Arc<[TypeId]> {
+    if arguments.is_empty() {
+        Arc::default()
+    } else {
+        Arc::from(arguments)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HttpRouteIndexValue {
     declaration: DeclarationId,
@@ -457,7 +465,7 @@ impl HostCallContext<'_> {
         }
         Ok(RuntimeValue::Struct {
             declaration,
-            type_arguments: Arc::from(arguments.clone()),
+            type_arguments: shared_type_arguments(arguments),
             fields: Arc::from(canonical),
         })
     }
@@ -647,7 +655,10 @@ impl HostCallContext<'_> {
 /// scheduler tasks, and managed closure environments.
 pub struct Interpreter<'program, 'host> {
     program: &'program TypedCfgProgram,
+    #[cfg(not(feature = "solution-native-baseline"))]
     state: ExecutionState<'program>,
+    #[cfg(feature = "solution-native-baseline")]
+    state: InterpreterState<'program, 'host>,
     host: &'host mut dyn HostFunctions,
     #[cfg(feature = "solution-tiered-jit")]
     tiered_profiles: HashMap<DeclarationId, TieredCallProfile>,
@@ -655,6 +666,34 @@ pub struct Interpreter<'program, 'host> {
     tiered_code: HashMap<DeclarationId, crate::native_baseline::NativeCompiledFunction>,
     #[cfg(feature = "solution-tiered-jit")]
     tiered_rejected: HashSet<DeclarationId>,
+}
+
+#[cfg(feature = "solution-native-baseline")]
+enum InterpreterState<'program, 'owner> {
+    Owned(Box<ExecutionState<'program>>),
+    Borrowed(&'owner mut ExecutionState<'program>),
+}
+
+#[cfg(feature = "solution-native-baseline")]
+impl<'program> std::ops::Deref for InterpreterState<'program, '_> {
+    type Target = ExecutionState<'program>;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Owned(state) => state,
+            Self::Borrowed(state) => state,
+        }
+    }
+}
+
+#[cfg(feature = "solution-native-baseline")]
+impl std::ops::DerefMut for InterpreterState<'_, '_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match self {
+            Self::Owned(state) => state,
+            Self::Borrowed(state) => state,
+        }
+    }
 }
 
 #[cfg(feature = "solution-tiered-jit")]
@@ -739,6 +778,9 @@ struct ExecutionDiagnostics {
     native_task_inline_resumes: u64,
     native_task_returns: u64,
     native_task_creates: u64,
+    native_cold_task_creates: u64,
+    native_cold_sync_task_creates: u64,
+    native_direct_compile_misses: u64,
     native_deferred_task_creates: u64,
     native_deferred_task_create_cpu_ns: u128,
     native_task_create_boundary_ns: u128,
@@ -943,10 +985,24 @@ mod native_host_decode_site_tests {
 #[cfg(feature = "execution-diagnostics")]
 impl Drop for Interpreter<'_, '_> {
     fn drop(&mut self) {
+        #[cfg(feature = "solution-native-baseline")]
+        if matches!(self.state, InterpreterState::Borrowed(_)) {
+            return;
+        }
         let counters = &self.state.diagnostics;
         if counters.http_callbacks == 0 && counters.native_task_creates == 0 {
             return;
         }
+        if counters.native_cold_task_creates != 0 {
+            eprintln!(
+                "[VJ_NATIVE_COLD_TASKS_FINAL] creates={} synchronous={}",
+                counters.native_cold_task_creates, counters.native_cold_sync_task_creates
+            );
+        }
+        eprintln!(
+            "[VJ_NATIVE_DIRECT_COMPILE_MISSES_FINAL] count={}",
+            counters.native_direct_compile_misses
+        );
         eprintln!(
             "[VJ_EXECUTION_DIAGNOSTICS_FINAL] callbacks={} completions={} interpreted_cfg_calls={} task_advances={} task_suspensions={} native_task_advances={} native_task_steps={} native_task_initial_steps={} native_task_resume_steps={} native_task_step_ns={} native_task_initial_step_ns={} native_task_resume_step_ns={} native_code_invoke_ns={} native_task_suspensions={} native_task_inline_resumes={} native_task_returns={} native_task_creates={} native_task_create_boundary_ns={} native_task_argument_decode_ns={} native_task_activation_setup_ns={} native_task_record_insert_ns={} native_task_initial_execution_ns={} native_task_safepoint_cleanup_ns={} native_task_result_encode_ns={} native_deferred_task_creates={} native_deferred_task_create_cpu_ns={} interpreted_async_child_setup_cpu_ns={} native_host_adapter_calls={} native_host_decode_ns={} native_host_encode_ns={} host_calls={} host_call_ns={} native_value_sweeps={} native_value_sweep_ns={} native_value_runtime_gc_sweeps={}",
             counters.http_callbacks,
@@ -1378,7 +1434,17 @@ impl<'program> ExecutionState<'program> {
         arguments: Vec<RuntimeValue>,
         captures: Vec<RuntimeValue>,
     ) -> Result<TaskId, RuntimeError> {
-        if !function.asynchronous {
+        self.create_interpreted_activation(function, arguments, captures, false)
+    }
+
+    fn create_interpreted_activation(
+        &mut self,
+        function: &'program TypedCfgFunction,
+        arguments: Vec<RuntimeValue>,
+        captures: Vec<RuntimeValue>,
+        call_result: bool,
+    ) -> Result<TaskId, RuntimeError> {
+        if function.asynchronous == call_result {
             return Err(RuntimeError::at(
                 function.module,
                 UNKNOWN_SPAN,
@@ -1618,6 +1684,63 @@ impl<'program> ExecutionState<'program> {
         declaration: &DeclarationId,
     ) -> Option<crate::native_baseline::NativeTaskEntry> {
         self.native_task_entries.get(declaration).cloned()
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn ready_or_schedule_native_task(
+        &mut self,
+        declaration: DeclarationId,
+    ) -> Option<crate::native_baseline::NativeTaskEntry> {
+        if let Some(entry) = self.native_task_entry(&declaration) {
+            return Some(entry);
+        }
+        for owner in &self.native_compilation_owners {
+            if let Some(task) = owner.ready_or_schedule_task(declaration) {
+                for &(target, address) in task.direct_addresses.iter() {
+                    self.native_function_entries.entry(target).or_insert(address);
+                }
+                self.native_task_entries.insert(declaration, task.entry.clone());
+                return Some(task.entry);
+            }
+        }
+        None
+    }
+
+    #[cfg(all(feature = "solution-native-baseline", feature = "execution-diagnostics"))]
+    pub(crate) fn note_native_direct_compile_miss(&mut self) {
+        self.diagnostics.native_direct_compile_misses += 1;
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn create_cold_native_child(
+        &mut self,
+        function: &TypedCfgFunction,
+        arguments: Vec<RuntimeValue>,
+        captures: Vec<RuntimeValue>,
+        call_result: bool,
+    ) -> Result<TaskId, RuntimeError> {
+        let function = match function_identity(function) {
+            Some(CfgFunctionIdentity::Declaration(declaration)) => self.function(&declaration),
+            Some(CfgFunctionIdentity::Closure(closure)) => self.closure_function(&closure),
+            None => None,
+        }
+        .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::MissingFunction))?;
+        let task = self.create_interpreted_activation(function, arguments, captures, call_result)?;
+        #[cfg(feature = "execution-diagnostics")]
+        {
+            self.diagnostics.native_cold_task_creates += 1;
+            self.diagnostics.native_cold_sync_task_creates += u64::from(call_result);
+        }
+        Ok(task)
+    }
+
+    #[cfg(feature = "solution-native-baseline")]
+    pub(crate) fn permits_synchronous_native_task(&self, declaration: DeclarationId) -> bool {
+        if let Some(entry) = self.native_task_entries.get(&declaration) {
+            return entry.allows_sync_call;
+        }
+        self.native_compilation_owners.iter().any(|owner|
+            owner.permits_synchronous_task(declaration))
     }
 
     #[cfg(all(test, feature = "solution-native-baseline"))]
@@ -2970,7 +3093,7 @@ impl<'program> ExecutionState<'program> {
                             Ok(TypeKind::Nominal {
                                 declaration,
                                 arguments,
-                            }) => (*declaration, Arc::from(arguments.clone())),
+                            }) => (*declaration, shared_type_arguments(arguments)),
                             _ => {
                                 return Err(RuntimeError::global(
                                     RuntimeErrorKind::InvalidStructValue,
@@ -3796,6 +3919,33 @@ impl ExecutionFrame {
     fn retained_slot_capacity(&self) -> usize {
         self.locals.capacity() + self.values.capacity()
     }
+
+    fn retain_suspension_slots(&mut self, liveness: &CfgSuspensionLiveness) {
+        clear_dead_slots(
+            &mut self.locals.slots,
+            liveness.live_slots.iter().map(|slot| slot.0),
+        );
+        clear_dead_slots(
+            &mut self.values.slots,
+            liveness.live_values.iter().map(|value| value.id.0),
+        );
+    }
+}
+
+// Suspension liveness records contain unique, sorted slot indices.
+fn clear_dead_slots(slots: &mut [Option<RuntimeValue>], live: impl Iterator<Item = usize>) {
+    let clear = |range: &mut [Option<RuntimeValue>]| {
+        for slot in range.iter_mut().filter(|slot| slot.is_some()) {
+            *slot = None;
+        }
+    };
+    let mut next = 0;
+    let len = slots.len();
+    for slot in live.take_while(|&slot| slot < len) {
+        clear(&mut slots[next..slot]);
+        next = slot + 1;
+    }
+    clear(&mut slots[next..]);
 }
 
 /// Parked task state is owned by the execution strategy that produced it.
@@ -3911,17 +4061,6 @@ impl DenseLocalSlots {
         true
     }
 
-    fn retain(&mut self, mut keep: impl FnMut(LocalSlotId, &RuntimeValue) -> bool) {
-        for (index, value) in self.slots.iter_mut().enumerate() {
-            if value
-                .as_ref()
-                .is_some_and(|value| !keep(LocalSlotId(index), value))
-            {
-                *value = None;
-            }
-        }
-    }
-
     fn values(&self) -> impl Iterator<Item = &RuntimeValue> {
         self.slots.iter().filter_map(Option::as_ref)
     }
@@ -3964,17 +4103,6 @@ impl DenseValueSlots {
 
     fn remove(&mut self, id: &CfgValueId) -> Option<RuntimeValue> {
         self.slots.get_mut(id.0)?.take()
-    }
-
-    fn retain(&mut self, mut keep: impl FnMut(&CfgValueId, &mut RuntimeValue) -> bool) {
-        for (index, slot) in self.slots.iter_mut().enumerate() {
-            let Some(value) = slot else {
-                continue;
-            };
-            if !keep(&CfgValueId(index), value) {
-                *slot = None;
-            }
-        }
     }
 
     fn values(&self) -> impl Iterator<Item = &RuntimeValue> {
@@ -4028,7 +4156,7 @@ mod dense_value_slot_tests {
         assert!(slots.insert(CfgValueId(2), RuntimeValue::Integer(23)));
         assert!(!slots.insert(CfgValueId(3), RuntimeValue::Integer(31)));
         assert_eq!(slots.get(&CfgValueId(1)), Some(&RuntimeValue::Integer(17)));
-        slots.retain(|id, _| id.0 == 2);
+        super::clear_dead_slots(&mut slots.slots, [0, 2].into_iter());
         assert!(slots.get(&CfgValueId(1)).is_none());
         assert_eq!(slots.get(&CfgValueId(2)), Some(&RuntimeValue::Integer(23)));
         assert_eq!(
@@ -4813,7 +4941,10 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             .map_err(|error| RuntimeError::global(RuntimeErrorKind::HostLinkFailure(error)))?;
         Ok(Self {
             program,
+            #[cfg(not(feature = "solution-native-baseline"))]
             state: ExecutionState::new(program)?,
+            #[cfg(feature = "solution-native-baseline")]
+            state: InterpreterState::Owned(Box::new(ExecutionState::new(program)?)),
             host,
             #[cfg(feature = "solution-tiered-jit")]
             tiered_profiles: HashMap::new(),
@@ -4890,14 +5021,15 @@ impl<'program, 'host> Interpreter<'program, 'host> {
     /// Create a host-owned task that can be passed into checked async VJ code.
     /// The handle is stable for the lifetime of this interpreter.
     pub fn create_pending_task(&mut self, result_type: TypeId) -> Result<TaskId, RuntimeError> {
+        let state: &mut ExecutionState<'program> = &mut self.state;
         HostCallContext {
-            tasks: &mut self.state.tasks,
+            tasks: &mut state.tasks,
             types: self.program.types(),
-            heap: &self.state.heap,
-            closure_roots: &mut self.state.external_closure_roots,
-            callbacks: &mut self.state.callbacks,
+            heap: &state.heap,
+            closure_roots: &mut state.external_closure_roots,
+            callbacks: &mut state.callbacks,
             created: Vec::new(),
-            cancellation_scope: self.state.active_cancellation_scope.clone(),
+            cancellation_scope: state.active_cancellation_scope.clone(),
             call_result_type: None,
         }
         .create_pending_task(result_type)
@@ -5277,33 +5409,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             .get(&callback)
             .cloned()
             .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::ClosureNotExternallyRooted))?;
-        let closure = &closure;
-        let (function, span) = match closure {
-            RuntimeValue::Closure(handle) => {
-                let (module, span) = match self.state.heap.get(*handle).map_err(heap_error)? {
-                    RuntimeHeapObject::Closure { code, .. } => (code.module, code.span),
-                    RuntimeHeapObject::Cell(_) => {
-                        return Err(RuntimeError::global(RuntimeErrorKind::InvalidHeapHandle));
-                    }
-                };
-                (self.closure_target(*handle, module, span)?.0, span)
-            }
-            RuntimeValue::Function(declaration) => {
-                let function = self
-                    .state
-                    .function(declaration)
-                    .ok_or_else(|| RuntimeError::global(RuntimeErrorKind::MissingFunction))?;
-                let span = function
-                    .blocks
-                    .iter()
-                    .flat_map(|block| &block.instructions)
-                    .map(|instruction| instruction.source)
-                    .next()
-                    .unwrap_or(Span { start: 0, end: 0 });
-                (function, span)
-            }
-            _ => return Err(RuntimeError::global(RuntimeErrorKind::UnsupportedHostValue)),
-        };
+        let (function, span, captures) = self.resolve_callback(&closure)?;
         if arguments.len() != function.parameters.len() {
             return Err(RuntimeError::at(
                 function.module,
@@ -5325,7 +5431,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        self.invoke_closure_value_in_scope(scope, closure, values)
+        self.invoke_resolved_callback(Some(scope), &closure, function, span, captures, values)
     }
 
     #[cfg(feature = "execution-diagnostics")]
@@ -5521,11 +5627,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
     /// Keep a closure environment alive while the embedder retains its value.
     /// Pair each successful call with one `release_closure` call.
     pub fn retain_closure(&mut self, closure: &RuntimeValue) -> Result<(), RuntimeError> {
-        retain_external_closure(
-            &self.state.heap,
-            &mut self.state.external_closure_roots,
-            closure,
-        )
+        let state: &mut ExecutionState<'program> = &mut self.state;
+        retain_external_closure(&state.heap, &mut state.external_closure_roots, closure)
     }
 
     /// Release one embedder-owned closure root previously registered with
@@ -5552,11 +5655,6 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         closure: &RuntimeValue,
         arguments: Vec<RuntimeValue>,
     ) -> Result<RuntimeValue, RuntimeError> {
-        if scope.arena != self.state.tasks.id {
-            return Err(RuntimeError::global(
-                RuntimeErrorKind::ForeignCancellationScope,
-            ));
-        }
         self.invoke_closure_value_with_scope(Some(scope), closure, arguments)
     }
 
@@ -5566,7 +5664,20 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         closure: &RuntimeValue,
         arguments: Vec<RuntimeValue>,
     ) -> Result<RuntimeValue, RuntimeError> {
-        let (function, span, captures) = match closure {
+        if scope.is_some_and(|scope| scope.arena != self.state.tasks.id) {
+            return Err(RuntimeError::global(
+                RuntimeErrorKind::ForeignCancellationScope,
+            ));
+        }
+        let (function, span, captures) = self.resolve_callback(closure)?;
+        self.invoke_resolved_callback(scope, closure, function, span, captures, arguments)
+    }
+
+    fn resolve_callback(
+        &mut self,
+        closure: &RuntimeValue,
+    ) -> Result<(&'program TypedCfgFunction, Span, Vec<RuntimeValue>), RuntimeError> {
+        let target = match closure {
             RuntimeValue::Closure(handle) => {
                 let (module, span) = match self.state.heap.get(*handle).map_err(heap_error)? {
                     RuntimeHeapObject::Closure { code, .. } => (code.module, code.span),
@@ -5593,6 +5704,18 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             }
             _ => return Err(RuntimeError::global(RuntimeErrorKind::UnsupportedHostValue)),
         };
+        Ok(target)
+    }
+
+    fn invoke_resolved_callback(
+        &mut self,
+        scope: Option<&CancellationScope>,
+        closure: &RuntimeValue,
+        function: &'program TypedCfgFunction,
+        span: Span,
+        captures: Vec<RuntimeValue>,
+        arguments: Vec<RuntimeValue>,
+    ) -> Result<RuntimeValue, RuntimeError> {
         if arguments.len() != function.parameters.len() {
             return Err(RuntimeError::at(
                 function.module,
@@ -5634,7 +5757,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                             eprintln!("[VJ_NATIVE_BASELINE_COMPILE_FAILED] {error}");
                         }
                     }
-                    let _ = self.state.ensure_native_declaration_compiled(declaration);
+                    let _ = self.state.ready_or_schedule_native_task(declaration);
                 }
             }
             #[cfg(feature = "solution-native-baseline")]
@@ -5749,31 +5872,11 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                     }
                 }
             } else {
-                self.call_value(
-                    closure.clone(),
-                    arguments,
-                    function.module,
-                    span,
-                    if function.asynchronous {
-                        None
-                    } else {
-                        function.result
-                    },
-                )
+                self.call_resolved_callback(closure, function, span, arguments, captures)
             }
             #[cfg(not(feature = "solution-native-baseline"))]
             {
-                self.call_value(
-                    closure.clone(),
-                    arguments,
-                    function.module,
-                    span,
-                    if function.asynchronous {
-                        None
-                    } else {
-                        function.result
-                    },
-                )
+                self.call_resolved_callback(closure, function, span, arguments, captures)
             }
         };
         if scope.is_some() {
@@ -5850,18 +5953,16 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 ));
             }
         };
-        let capture_specs = self
+        let function = self
             .state
             .closure_function(&code)
-            .ok_or_else(|| RuntimeError::at(module, span, RuntimeErrorKind::MissingFunction))?
-            .captures
-            .clone();
+            .ok_or_else(|| RuntimeError::at(module, span, RuntimeErrorKind::MissingFunction))?;
         let capture_count = match &captures {
             RuntimeClosureCaptures::Interpreter(values) => values.len(),
             #[cfg(feature = "solution-native-baseline")]
             RuntimeClosureCaptures::Native(values) => values.len(),
         };
-        if capture_count != capture_specs.len() {
+        if capture_count != function.captures.len() {
             return Err(RuntimeError::at(
                 module,
                 span,
@@ -5874,7 +5975,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             RuntimeClosureCaptures::Native(captures) => captures
                 .iter()
                 .copied()
-                .zip(&capture_specs)
+                .zip(&function.captures)
                 .map(|(value, capture)| match capture.mode {
                     CaptureMode::Value => crate::native_baseline::decode_native_typed_value(
                         value,
@@ -5890,10 +5991,6 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| RuntimeError::at(module, span, error.kind))?,
         };
-        let function = self
-            .state
-            .closure_function(&code)
-            .ok_or_else(|| RuntimeError::at(module, span, RuntimeErrorKind::MissingFunction))?;
         Ok((function, captures))
     }
 
@@ -6368,16 +6465,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                         );
                         return;
                     };
-                    let live_slots = &liveness.live_slots;
-                    let live_values = &liveness.live_values;
-                    frame
-                        .locals
-                        .retain(|slot, _| live_slots.binary_search(&slot).is_ok());
-                    frame.values.retain(|value, _| {
-                        live_values
-                            .binary_search_by_key(value, |live| live.id)
-                            .is_ok()
-                    });
+                    frame.retain_suspension_slots(liveness);
                     if let Some(record) = self.state.tasks.get_mut(task) {
                         record.function = Some(suspending_identity);
                     }
@@ -7084,15 +7172,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 RuntimeErrorKind::InvalidControlFlow,
             ));
         };
-        frame
-            .locals
-            .retain(|slot, _| liveness.live_slots.binary_search(&slot).is_ok());
-        frame.values.retain(|value, _| {
-            liveness
-                .live_values
-                .binary_search_by_key(value, |live| live.id)
-                .is_ok()
-        });
+        frame.retain_suspension_slots(liveness);
         let RuntimeValue::Task(dependency) = awaited else {
             return Err(RuntimeError::at(
                 function.module,
@@ -7319,7 +7399,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                                 self.state.take_execution_frame_from_iter(
                                     callee_function,
                                     argument_values,
-                                    capture_values.iter().cloned(),
+                                    capture_values,
                                 )?
                             };
                             frame.next_instruction += 1;
@@ -7362,7 +7442,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                                 caller_function: active_function,
                                 function: callee_function,
                                 arguments: argument_values,
-                                captures: capture_values.iter().cloned().collect(),
+                                captures: capture_values,
                                 result,
                                 module: active_function.module,
                                 source: instruction.source,
@@ -7685,7 +7765,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                         .parse()
                         .map_err(|_| fail(RuntimeErrorKind::InvalidLiteral))?,
                 ),
-                CfgLiteral::String(text) => RuntimeValue::String(Arc::from(text.as_str())),
+                CfgLiteral::String(text) => RuntimeValue::String(Arc::clone(text)),
                 CfgLiteral::Boolean(value) => RuntimeValue::Boolean(*value),
                 CfgLiteral::Null => RuntimeValue::Null,
             }),
@@ -7847,7 +7927,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 None
             }
             CfgInstructionKind::Unary { operator, operand } => {
-                let operand = self.value(values, *operand, function.module, instruction.source)?;
+                let operand =
+                    Self::borrow_value(values, *operand, function.module, instruction.source)?;
                 Some(unary(operator, operand).map_err(&fail)?)
             }
             CfgInstructionKind::OptionalIntWrap(operand) => {
@@ -7864,8 +7945,9 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 left,
                 right,
             } => {
-                let left = self.value(values, *left, function.module, instruction.source)?;
-                let right = self.value(values, *right, function.module, instruction.source)?;
+                let left = Self::borrow_value(values, *left, function.module, instruction.source)?;
+                let right =
+                    Self::borrow_value(values, *right, function.module, instruction.source)?;
                 Some(binary(operator, left, right).map_err(&fail)?)
             }
             CfgInstructionKind::Call { callee, arguments } => {
@@ -7935,28 +8017,29 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 declaration,
                 fields,
             } => {
-                let mut values = fields
-                    .iter()
-                    .map(|(name, field_index, value)| {
-                        Ok((
-                            name.clone(),
-                            *field_index,
-                            self.value(values, *value, function.module, instruction.source)?,
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, RuntimeError>>()?;
-                values.sort_unstable_by_key(|(_, field_index, _)| *field_index);
-                if values
-                    .iter()
-                    .enumerate()
-                    .any(|(expected, (_, field_index, _))| expected != *field_index)
-                {
-                    return Err(fail(RuntimeErrorKind::InvalidStructValue));
-                }
-                let values = values
-                    .into_iter()
-                    .map(|(name, _, value)| (name, value))
-                    .collect::<Vec<_>>();
+                let resolve_field = |(name, _, value): &(String, usize, CfgValue)| {
+                    Ok((
+                        name.clone(),
+                        self.value(values, *value, function.module, instruction.source)?,
+                    ))
+                };
+                let canonical =
+                    |(index, (_, field_index, _)): (usize, &(String, usize, CfgValue))| {
+                        index == *field_index
+                    };
+                let fields = if fields.iter().enumerate().all(canonical) {
+                    fields.iter().map(resolve_field).collect::<Result<Vec<_>, _>>()?
+                } else {
+                    let mut ordered = fields.iter().collect::<Vec<_>>();
+                    ordered.sort_unstable_by_key(|(_, field_index, _)| *field_index);
+                    if !ordered.iter().copied().enumerate().all(canonical) {
+                        return Err(fail(RuntimeErrorKind::InvalidStructValue));
+                    }
+                    ordered
+                        .into_iter()
+                        .map(resolve_field)
+                        .collect::<Result<Vec<_>, _>>()?
+                };
                 let Some(result) = instruction.result else {
                     return Err(fail(RuntimeErrorKind::InvalidStructValue));
                 };
@@ -7972,8 +8055,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 }
                 Some(RuntimeValue::Struct {
                     declaration: *declaration,
-                    type_arguments: Arc::from(arguments.clone()),
-                    fields: Arc::from(values),
+                    type_arguments: shared_type_arguments(arguments),
+                    fields: Arc::from(fields),
                 })
             }
             CfgInstructionKind::Template(parts) => {
@@ -7986,9 +8069,13 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                                 .ok_or_else(|| fail(RuntimeErrorKind::InvalidControlFlow))?,
                         ),
                         CfgTemplatePart::Value(value) => {
-                            let value =
-                                self.value(values, *value, function.module, instruction.source)?;
-                            result.push_str(&display_value(&value));
+                            let value = Self::borrow_value(
+                                values,
+                                *value,
+                                function.module,
+                                instruction.source,
+                            )?;
+                            result.push_str(&display_value(value));
                         }
                     }
                 }
@@ -7996,13 +8083,14 @@ impl<'program, 'host> Interpreter<'program, 'host> {
             }
             CfgInstructionKind::Index { receiver, index } => {
                 let receiver =
-                    self.value(values, *receiver, function.module, instruction.source)?;
-                let index = self.value(values, *index, function.module, instruction.source)?;
+                    Self::borrow_value(values, *receiver, function.module, instruction.source)?;
+                let index =
+                    Self::borrow_value(values, *index, function.module, instruction.source)?;
                 Some(index_value(receiver, index).map_err(&fail)?)
             }
             CfgInstructionKind::ArrayLength(receiver) => {
                 let receiver =
-                    self.value(values, *receiver, function.module, instruction.source)?;
+                    Self::borrow_value(values, *receiver, function.module, instruction.source)?;
                 let RuntimeValue::Array(items) = receiver else {
                     return Err(fail(RuntimeErrorKind::InvalidOperand));
                 };
@@ -8014,7 +8102,7 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 field_index,
             } => {
                 let receiver =
-                    self.value(values, *receiver, function.module, instruction.source)?;
+                    Self::borrow_value(values, *receiver, function.module, instruction.source)?;
                 let field = match receiver {
                     RuntimeValue::Struct { fields, .. } => fields
                         .get(*field_index)
@@ -8039,7 +8127,8 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 variant_index,
                 payload_index,
             } => {
-                let value = self.value(values, *value, function.module, instruction.source)?;
+                let value =
+                    Self::borrow_value(values, *value, function.module, instruction.source)?;
                 let RuntimeValue::Enum {
                     declaration: actual_declaration,
                     variant,
@@ -8048,12 +8137,12 @@ impl<'program, 'host> Interpreter<'program, 'host> {
                 else {
                     return Err(fail(RuntimeErrorKind::InvalidEnumValue));
                 };
-                if actual_declaration != *declaration || variant != *variant_index {
+                if actual_declaration != declaration || variant != variant_index {
                     return Err(fail(RuntimeErrorKind::InvalidEnumValue));
                 }
                 let expected_count = self
                     .program
-                    .enum_variant_payload_count(actual_declaration, variant)
+                    .enum_variant_payload_count(*actual_declaration, *variant)
                     .ok_or_else(|| fail(RuntimeErrorKind::InvalidEnumValue))?;
                 if payload.len() != expected_count {
                     return Err(fail(RuntimeErrorKind::InvalidEnumValue));
@@ -8217,6 +8306,33 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         Ok(result)
     }
 
+    fn call_resolved_callback(
+        &mut self,
+        callback: &RuntimeValue,
+        function: &'program TypedCfgFunction,
+        span: Span,
+        arguments: Vec<RuntimeValue>,
+        captures: Vec<RuntimeValue>,
+    ) -> Result<RuntimeValue, RuntimeError> {
+        let result = match callback {
+            RuntimeValue::Function(declaration) => self.invoke(*declaration, arguments),
+            RuntimeValue::Closure(_) => self.invoke_resolved_closure(function, arguments, captures),
+            _ => unreachable!("resolved callback must be a function or closure"),
+        }?;
+        if !function.asynchronous
+            && function
+                .result
+                .is_some_and(|expected| !self.value_matches_type(&result, expected))
+        {
+            return Err(RuntimeError::at(
+                function.module,
+                span,
+                RuntimeErrorKind::CallResultTypeMismatch,
+            ));
+        }
+        Ok(result)
+    }
+
     fn invoke_closure(
         &mut self,
         handle: HeapId,
@@ -8225,6 +8341,15 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         span: Span,
     ) -> Result<RuntimeValue, RuntimeError> {
         let (function, captures) = self.closure_target(handle, module, span)?;
+        self.invoke_resolved_closure(function, arguments, captures)
+    }
+
+    fn invoke_resolved_closure(
+        &mut self,
+        function: &'program TypedCfgFunction,
+        arguments: Vec<RuntimeValue>,
+        captures: Vec<RuntimeValue>,
+    ) -> Result<RuntimeValue, RuntimeError> {
         if function.asynchronous {
             let task = self.start_async_task(function, arguments, captures)?;
             return Ok(RuntimeValue::Task(task));
@@ -8248,9 +8373,17 @@ impl<'program, 'host> Interpreter<'program, 'host> {
         module: ModuleId,
         span: Span,
     ) -> Result<RuntimeValue, RuntimeError> {
+        Self::borrow_value(values, value, module, span).cloned()
+    }
+
+    fn borrow_value(
+        values: &DenseValueSlots,
+        value: CfgValue,
+        module: ModuleId,
+        span: Span,
+    ) -> Result<&RuntimeValue, RuntimeError> {
         values
             .get(&value.id)
-            .cloned()
             .ok_or_else(|| RuntimeError::at(module, span, RuntimeErrorKind::MissingValue))
     }
 
@@ -8267,12 +8400,23 @@ impl<'program, 'host> Interpreter<'program, 'host> {
 }
 
 #[cfg(feature = "solution-native-baseline")]
-pub(crate) fn start_native_task_immediately<'program>(
-    program: &'program TypedCfgProgram,
+pub(crate) fn start_task_immediately_from_native<'program>(
     state: &mut ExecutionState<'program>,
     host: &mut dyn HostFunctions,
     task: TaskId,
 ) {
+    let program = state.program;
+    if state.tasks.get(task).is_some_and(|record| {
+        matches!(record.continuation, Some(TaskContinuation::Interpreted(_)))
+    }) {
+        Interpreter {
+            program,
+            state: InterpreterState::Borrowed(state),
+            host,
+        }
+        .advance_task(task);
+        return;
+    }
     let (function, activation, entry) = match state.tasks.get_mut(task) {
         Some(record) if matches!(record.state, RuntimeTaskState::Runnable) => {
             let Some(TaskContinuation::Native { activation, entry }) = record.continuation.take()
@@ -8407,6 +8551,27 @@ fn advance_native_task_with_owner<'program>(
                         break;
                     };
                     state.active_cancellation_scope = parent_scope;
+                    current = take_native_task_continuation(state, parent_task, parent_function);
+                    continue;
+                }
+                if state.tasks.get(child).is_some_and(|record| {
+                    matches!(record.continuation, Some(TaskContinuation::Interpreted(_)))
+                }) {
+                    start_task_immediately_from_native(state, host, child);
+                    let Some((parent_task, parent_function, parent_scope, wait_for_child_result)) =
+                        callers.pop()
+                    else {
+                        break;
+                    };
+                    state.active_cancellation_scope = parent_scope;
+                    if wait_for_child_result
+                        && !state
+                            .tasks
+                            .get(parent_task)
+                            .is_some_and(|record| matches!(record.state, RuntimeTaskState::Runnable))
+                    {
+                        break;
+                    }
                     current = take_native_task_continuation(state, parent_task, parent_function);
                     continue;
                 }
@@ -9065,7 +9230,7 @@ fn materialize_host_struct(
     }
     Some(RuntimeValue::Struct {
         declaration,
-        type_arguments: Arc::from(arguments.clone()),
+        type_arguments: shared_type_arguments(arguments),
         fields: Arc::from(result),
     })
 }
@@ -9267,12 +9432,11 @@ pub(crate) fn parse_integer(text: &str) -> Option<i64> {
     }
 }
 
-fn unary(operator: &str, value: RuntimeValue) -> Result<RuntimeValue, RuntimeErrorKind> {
+fn unary(operator: &str, value: &RuntimeValue) -> Result<RuntimeValue, RuntimeErrorKind> {
     match (operator, value) {
         ("!", RuntimeValue::Boolean(value)) => Ok(RuntimeValue::Boolean(!value)),
-        ("+", value @ RuntimeValue::Integer(_)) | ("+", value @ RuntimeValue::Float(_)) => {
-            Ok(value)
-        }
+        ("+", RuntimeValue::Integer(value)) => Ok(RuntimeValue::Integer(*value)),
+        ("+", RuntimeValue::Float(value)) => Ok(RuntimeValue::Float(*value)),
         ("-", RuntimeValue::Integer(value)) => Ok(RuntimeValue::Integer(value.wrapping_neg())),
         ("-", RuntimeValue::Float(value)) => Ok(RuntimeValue::Float(-value)),
         ("~", RuntimeValue::Integer(value)) => Ok(RuntimeValue::Integer(!value)),
@@ -9282,33 +9446,33 @@ fn unary(operator: &str, value: RuntimeValue) -> Result<RuntimeValue, RuntimeErr
 
 fn binary(
     operator: &str,
-    left: RuntimeValue,
-    right: RuntimeValue,
+    left: &RuntimeValue,
+    right: &RuntimeValue,
 ) -> Result<RuntimeValue, RuntimeErrorKind> {
     match (operator, left, right) {
         ("+", RuntimeValue::Integer(left), RuntimeValue::Integer(right)) => {
-            Ok(RuntimeValue::Integer(left.wrapping_add(right)))
+            Ok(RuntimeValue::Integer(left.wrapping_add(*right)))
         }
         ("-", RuntimeValue::Integer(left), RuntimeValue::Integer(right)) => {
-            Ok(RuntimeValue::Integer(left.wrapping_sub(right)))
+            Ok(RuntimeValue::Integer(left.wrapping_sub(*right)))
         }
         ("*", RuntimeValue::Integer(left), RuntimeValue::Integer(right)) => {
-            Ok(RuntimeValue::Integer(left.wrapping_mul(right)))
+            Ok(RuntimeValue::Integer(left.wrapping_mul(*right)))
         }
         ("/", RuntimeValue::Integer(_), RuntimeValue::Integer(0))
         | ("%", RuntimeValue::Integer(_), RuntimeValue::Integer(0)) => {
             Err(RuntimeErrorKind::DivisionByZero)
         }
         ("/", RuntimeValue::Integer(left), RuntimeValue::Integer(right)) => {
-            Ok(RuntimeValue::Integer(left.wrapping_div(right)))
+            Ok(RuntimeValue::Integer(left.wrapping_div(*right)))
         }
         ("%", RuntimeValue::Integer(left), RuntimeValue::Integer(right)) => {
-            Ok(RuntimeValue::Integer(left.wrapping_rem(right)))
+            Ok(RuntimeValue::Integer(left.wrapping_rem(*right)))
         }
         ("**", RuntimeValue::Integer(base), RuntimeValue::Integer(exponent))
-            if (0..=u32::MAX as i64).contains(&exponent) =>
+            if (0..=u32::MAX as i64).contains(exponent) =>
         {
-            Ok(RuntimeValue::Integer(base.wrapping_pow(exponent as u32)))
+            Ok(RuntimeValue::Integer(base.wrapping_pow(*exponent as u32)))
         }
         ("**", RuntimeValue::Integer(_), RuntimeValue::Integer(_)) => {
             Err(RuntimeErrorKind::InvalidExponent)
@@ -9329,12 +9493,12 @@ fn binary(
             Ok(RuntimeValue::Float(left % right))
         }
         ("**", RuntimeValue::Float(left), RuntimeValue::Float(right)) => {
-            Ok(RuntimeValue::Float(left.powf(right)))
+            Ok(RuntimeValue::Float(left.powf(*right)))
         }
         ("+", RuntimeValue::String(left), RuntimeValue::String(right)) => {
             let mut result = String::with_capacity(left.len() + right.len());
-            result.push_str(&left);
-            result.push_str(&right);
+            result.push_str(left);
+            result.push_str(right);
             Ok(RuntimeValue::String(Arc::from(result)))
         }
         ("==", left, right) => Ok(RuntimeValue::Boolean(left == right)),
@@ -9381,8 +9545,8 @@ fn binary(
 }
 
 fn index_value(
-    receiver: RuntimeValue,
-    index: RuntimeValue,
+    receiver: &RuntimeValue,
+    index: &RuntimeValue,
 ) -> Result<RuntimeValue, RuntimeErrorKind> {
     let RuntimeValue::Array(values) = receiver else {
         return Err(RuntimeErrorKind::InvalidOperand);
@@ -9390,7 +9554,7 @@ fn index_value(
     let RuntimeValue::Integer(index) = index else {
         return Err(RuntimeErrorKind::InvalidOperand);
     };
-    let index = usize::try_from(index).map_err(|_| RuntimeErrorKind::InvalidIndex)?;
+    let index = usize::try_from(*index).map_err(|_| RuntimeErrorKind::InvalidIndex)?;
     values
         .get(index)
         .cloned()
@@ -12298,6 +12462,74 @@ mod tests {
     }
 
     #[test]
+    fn nested_async_call_keeps_shared_and_value_captures_after_suspend() {
+        crate::isolate_test!(
+            nested_async_call_keeps_shared_and_value_captures_after_suspend,
+            __isolated_body_nested_async_call_keeps_shared_and_value_captures_after_suspend
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_nested_async_call_keeps_shared_and_value_captures_after_suspend() {
+        let tree = TempTree::new();
+        let session = tree.checked(
+            r#"
+            async func main(input: Task<int>) -> int {
+                let increment: int = 3;
+                var total: int = 0;
+                let update: func(Task<int>) -> Task<int> = async (pending: Task<int>) => {
+                    let value: int = await pending;
+                    total = total + value + increment;
+                    return total;
+                };
+                let first: int = await update(input);
+                let second: int = await update(input);
+                return first + second + total;
+            }
+            "#,
+        );
+        let checked = CheckedProgram::check(&session, &PreludeSymbols::default()).unwrap();
+        let cfg = checked.lower_typed_cfg().unwrap();
+        let function = &cfg.modules[0].functions[0];
+        let result_type = awaited_result_type(&cfg, &cfg.modules[0].closures[0]);
+        let mut host = NoHostFunctions;
+        let mut interpreter = Interpreter::new(&cfg, &mut host).unwrap();
+        let pending = interpreter.create_pending_task(result_type).unwrap();
+        #[cfg(not(feature = "solution-native-baseline"))]
+        let RuntimeValue::Task(parent) = interpreter
+            .invoke(function.declaration.unwrap(), vec![RuntimeValue::Task(pending)])
+            .unwrap()
+        else {
+            panic!("async entry returns a task");
+        };
+        #[cfg(feature = "solution-native-baseline")]
+        let parent = {
+            let parent = interpreter
+                .state
+                .create_interpreted_task(function, vec![RuntimeValue::Task(pending)], Vec::new())
+                .unwrap();
+            start_task_immediately_from_native(
+                &mut interpreter.state,
+                &mut *interpreter.host,
+                parent,
+            );
+            assert!(matches!(
+                interpreter.state.tasks.get(parent).unwrap().state,
+                RuntimeTaskState::Waiting
+            ));
+            parent
+        };
+        assert_eq!(interpreter.task_result(parent), None);
+        interpreter
+            .settle_task(pending, Ok(RuntimeValue::Integer(5)))
+            .unwrap();
+        assert_eq!(
+            interpreter.task_result(parent),
+            Some(Ok(RuntimeValue::Integer(40)))
+        );
+    }
+
+    #[test]
     fn closure_allocation_safepoint_keeps_live_closure_and_capture_cell_rooted() {
         crate::isolate_test!(
             closure_allocation_safepoint_keeps_live_closure_and_capture_cell_rooted,
@@ -12761,6 +12993,71 @@ mod tests {
     }
 
     #[test]
+    fn retained_async_closure_publishes_to_shared_capture_after_pending_await() {
+        crate::isolate_test!(
+            retained_async_closure_publishes_to_shared_capture_after_pending_await,
+            __isolated_body_retained_async_closure_publishes_to_shared_capture_after_pending_await
+        );
+    }
+
+    #[allow(dead_code)]
+    fn __isolated_body_retained_async_closure_publishes_to_shared_capture_after_pending_await() {
+        let tree = TempTree::new();
+        let session = tree.checked(
+            r#"
+            struct Snapshot { revision: int, body: string }
+            func main() -> func(Task<int>) -> Task<string> {
+                mut snapshot = Snapshot { revision: 0, body: "" }
+                return async (revisionTask: Task<int>) => {
+                    if snapshot.revision == 1 { return snapshot.body; }
+                    let revision = await revisionTask
+                    snapshot = Snapshot { revision: revision, body: "cached" }
+                    return "published"
+                }
+            }
+            "#,
+        );
+        let checked = CheckedProgram::check(&session, &PreludeSymbols::default()).unwrap();
+        let cfg = checked.lower_typed_cfg().unwrap();
+        let module = &cfg.modules[0];
+        let entry = module.functions[0].declaration.unwrap();
+        let mut host = NoHostFunctions;
+        let mut interpreter = Interpreter::new(&cfg, &mut host).unwrap();
+        let closure = interpreter.run_entry(entry, Vec::new()).unwrap();
+        interpreter.retain_closure(&closure).unwrap();
+        let pending = interpreter
+            .create_pending_task(awaited_result_type(&cfg, &module.closures[0]))
+            .unwrap();
+
+        let RuntimeValue::Task(first) = interpreter
+            .invoke_closure_value(&closure, vec![RuntimeValue::Task(pending)])
+            .unwrap()
+        else {
+            panic!("async closures return task handles");
+        };
+        assert_eq!(interpreter.task_result(first), None);
+        interpreter
+            .settle_task(pending, Ok(RuntimeValue::Integer(1)))
+            .unwrap();
+        assert_eq!(
+            interpreter.task_result(first),
+            Some(Ok(RuntimeValue::String(Arc::from("published"))))
+        );
+
+        let RuntimeValue::Task(second) = interpreter
+            .invoke_closure_value(&closure, vec![RuntimeValue::Task(pending)])
+            .unwrap()
+        else {
+            panic!("async closures return task handles");
+        };
+        assert_eq!(
+            interpreter.task_result(second),
+            Some(Ok(RuntimeValue::String(Arc::from("cached"))))
+        );
+        interpreter.release_closure(&closure).unwrap();
+    }
+
+    #[test]
     fn host_callback_can_root_a_route_closure_during_registration() {
         crate::isolate_test!(
             host_callback_can_root_a_route_closure_during_registration,
@@ -12798,8 +13095,9 @@ mod tests {
         }
 
         let tree = TempTree::new();
-        let session =
-            tree.checked("func main() -> void { register((value: int) => value + 1); }\n");
+        let session = tree.checked(
+            "func main() -> void { let delta = 1; register((value: int) => value + delta); }\n",
+        );
         let signature = ExternalFunctionSignature {
             parameters: vec![ExternalType::Function(
                 vec![ExternalType::Builtin(BuiltinType::Int)],
@@ -12823,6 +13121,16 @@ mod tests {
         );
         let callback = callback_storage.lock().unwrap().as_ref().unwrap().clone();
         assert_eq!(interpreter.collect_unreachable_runtime(), Ok((0, 0)));
+        let handle = HostCallbackHandle(0);
+        interpreter.state.callbacks.insert(handle, callback.clone());
+        let scope = interpreter.create_cancellation_scope();
+        assert_eq!(
+            interpreter
+                .invoke_host_callback(&scope, handle, vec![HostValue::Integer(41)])
+                .unwrap(),
+            RuntimeValue::Integer(42)
+        );
+        interpreter.state.callbacks.remove(&handle);
         assert_eq!(
             interpreter
                 .invoke_closure_value(&callback, vec![RuntimeValue::Integer(41)])
