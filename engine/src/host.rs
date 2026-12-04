@@ -1214,6 +1214,15 @@ impl ProcessHost {
                 let submitted = services.submit_database_batch_or_null(token, batch, scope, task);
                 settle_host_task_submission(tasks, task, submitted)?
             }
+            15 => {
+                let [capability] = arguments else {
+                    return Err("intrinsic.db.observeDatabaseRevision expects Database".to_owned());
+                };
+                let token = database_token(capability, abi)?;
+                services
+                    .observe_database_revision(token)
+                    .map_or(RuntimeValue::Null, RuntimeValue::Integer)
+            }
             1 | 2 | 5 | 6 | 9 | 10 | 11 | 12 => {
                 let [
                     capability,
@@ -2500,13 +2509,18 @@ fn database_module() -> HostModuleSpec {
             function(
                 "executeDatabaseBatchOrNull",
                 vec![
-                    database,
+                    database.clone(),
                     ExternalType::Array(Box::new(builtin(BuiltinType::String))),
                     ExternalType::Array(Box::new(parameters)),
                 ],
                 ExternalType::Task(Box::new(ExternalType::Optional(Box::new(builtin(
                     BuiltinType::Int,
                 ))))),
+            ),
+            function(
+                "observeDatabaseRevision",
+                vec![database],
+                ExternalType::Optional(Box::new(builtin(BuiltinType::Int))),
             ),
         ],
     }

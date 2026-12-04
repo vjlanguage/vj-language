@@ -206,6 +206,7 @@ pub(crate) struct HostServiceRuntime {
     sync_commands: Option<mpsc::Sender<HostServiceCommand>>,
     sync_command_receiver: Option<mpsc::Receiver<HostServiceCommand>>,
     thread: Option<JoinHandle<()>>,
+    database_pools: crate::database_runtime::Pools,
     next_database_token: AtomicI64,
     next_transaction_token: AtomicI64,
     filesystem_resources: Arc<Mutex<crate::filesystem_runtime::ScopedResources>>,
@@ -228,6 +229,7 @@ impl HostServiceRuntime {
             sync_commands: Some(sync_commands),
             sync_command_receiver: Some(sync_command_receiver),
             thread: None,
+            database_pools: crate::database_runtime::Pools::default(),
             next_database_token: AtomicI64::new(1),
             next_transaction_token: AtomicI64::new(1),
             filesystem_resources: Arc::new(Mutex::new(
@@ -384,6 +386,10 @@ impl HostServiceRuntime {
             scope,
             task,
         })
+    }
+
+    pub(crate) fn observe_database_revision(&self, token: i64) -> Option<i64> {
+        crate::database_runtime::observe_revision(&self.database_pools, token)
     }
 
     pub(crate) fn query_database_sync(
@@ -635,6 +641,7 @@ impl HostServiceRuntime {
         let event_sender = self.event_sender.clone();
         let filesystem_resources = self.filesystem_resources.clone();
         let standalone_shutdown = self.standalone_shutdown;
+        let pools = self.database_pools.clone();
         let (ready_tx, ready_rx) = std_mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("vj-host-services".to_owned())
@@ -666,6 +673,7 @@ impl HostServiceRuntime {
                         event_sender,
                         filesystem_resources,
                         shutdown_signal,
+                        pools,
                     ));
                 }
             })
@@ -716,8 +724,8 @@ async fn run_services(
     event_sender: HostEventSender<HostEvent>,
     filesystem_resources: Arc<Mutex<crate::filesystem_runtime::ScopedResources>>,
     shutdown_signal: Option<ShutdownSignal>,
+    pools: crate::database_runtime::Pools,
 ) {
-    let pools = crate::database_runtime::Pools::default();
     let transactions = crate::database_runtime::Transactions::default();
     let transaction_admission_index = crate::database_runtime::TransactionAdmissionIndex::default();
     let bcrypt_workers = std::thread::available_parallelism()

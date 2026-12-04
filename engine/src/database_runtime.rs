@@ -28,6 +28,7 @@ pub(crate) struct DatabasePool {
 struct DatabaseLifecycle {
     closing: bool,
     active_operations: usize,
+    revision_observer: Option<revision_observer::Observer>,
 }
 
 struct OperationLease {
@@ -204,6 +205,7 @@ pub(crate) async fn open(pools: &Pools, token: i64, url: String) -> Result<HostV
         )));
     let pool = SqlitePoolOptions::new()
         .max_connections(max_connections)
+        .test_before_acquire(false)
         .connect_with(options)
         .await
         .map_err(|error| format!("could not open SQLite database: {error}"))?;
@@ -211,7 +213,10 @@ pub(crate) async fn open(pools: &Pools, token: i64, url: String) -> Result<HostV
         token,
         Arc::new(DatabasePool {
             pool,
-            lifecycle: StdMutex::new(DatabaseLifecycle::default()),
+            lifecycle: StdMutex::new(DatabaseLifecycle {
+                revision_observer: revision_observer::Observer::open(filename),
+                ..DatabaseLifecycle::default()
+            }),
             idle: Notify::new(),
         }),
     );
@@ -219,6 +224,89 @@ pub(crate) async fn open(pools: &Pools, token: i64, url: String) -> Result<HostV
         nominal: database_key(),
         fields: vec![("token".to_owned(), HostValue::Integer(token))],
     })
+}
+
+pub(crate) fn observe_revision(pools: &Pools, token: i64) -> Option<i64> {
+    let pools = pools.try_read().ok()?;
+    let database = pools.get(&token)?;
+    let mut lifecycle = database.lifecycle.try_lock().ok()?;
+    if lifecycle.closing {
+        return None;
+    }
+    lifecycle.revision_observer.as_mut()?.read()
+}
+
+#[allow(unsafe_code)]
+mod revision_observer {
+    use libsqlite3_sys as sqlite;
+    use std::ffi::CString;
+    use std::ptr;
+
+    pub(super) struct Observer {
+        connection: *mut sqlite::sqlite3,
+        statement: *mut sqlite::sqlite3_stmt,
+    }
+
+    // The DatabaseLifecycle mutex owns every access. The handle never enters
+    // the pool, and exclusive ownership can move between execution threads.
+    unsafe impl Send for Observer {}
+
+    impl Observer {
+        pub(super) fn open(filename: &str) -> Option<Self> {
+            if filename == ":memory:" {
+                return None;
+            }
+            let filename = CString::new(filename).ok()?;
+            let mut observer = Self {
+                connection: ptr::null_mut(),
+                statement: ptr::null_mut(),
+            };
+            // The observer opens read-only and SQLite's default busy timeout is zero.
+            if unsafe {
+                sqlite::sqlite3_open_v2(
+                    filename.as_ptr(),
+                    &mut observer.connection,
+                    sqlite::SQLITE_OPEN_READONLY | sqlite::SQLITE_OPEN_NOMUTEX,
+                    ptr::null(),
+                )
+            } != sqlite::SQLITE_OK
+            {
+                return None;
+            }
+            if unsafe {
+                sqlite::sqlite3_prepare_v2(
+                    observer.connection,
+                    c"PRAGMA main.data_version".as_ptr(),
+                    -1,
+                    &mut observer.statement,
+                    ptr::null_mut(),
+                )
+            } != sqlite::SQLITE_OK
+            {
+                return None;
+            }
+            Some(observer)
+        }
+
+        pub(super) fn read(&mut self) -> Option<i64> {
+            let token = (unsafe { sqlite::sqlite3_step(self.statement) } == sqlite::SQLITE_ROW)
+                .then(|| unsafe { sqlite::sqlite3_column_int64(self.statement, 0) });
+            if unsafe { sqlite::sqlite3_reset(self.statement) } == sqlite::SQLITE_OK {
+                token
+            } else {
+                None
+            }
+        }
+    }
+
+    impl Drop for Observer {
+        fn drop(&mut self) {
+            unsafe {
+                sqlite::sqlite3_finalize(self.statement);
+                sqlite::sqlite3_close(self.connection);
+            }
+        }
+    }
 }
 
 fn sqlite_filename(url: &str) -> Result<&str, String> {
