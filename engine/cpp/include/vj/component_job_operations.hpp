@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/thread_identity.hpp"
 #include "vj/component_aggregate_executor.hpp"
 #include "vj/component_string.hpp"
 #include <unordered_map>
@@ -17,7 +18,7 @@ class ComponentJobOperations final {
     // concern.  Keep the proof by operation identity for the lifetime of this
     // serialized runtime owner; a fresh runtime gets a fresh admission set.
     std::unordered_map<const ComponentOperationPlan*,std::weak_ptr<const CheckedComponentProgram::FunctionPlan>> admitted_string_plans_;
-    const std::thread::id thread_=std::this_thread::get_id();
+    const std::thread::id thread_=current_thread_id();
     bool busy_=false;
     struct Busy { bool& flag;explicit Busy(bool& f):flag(f){flag=true;}~Busy(){flag=false;} };
     static std::shared_ptr<const CheckedComponentProgram> validate_program(std::shared_ptr<const CheckedComponentProgram> program,
@@ -27,7 +28,7 @@ class ComponentJobOperations final {
         return program;
     }
     bool matches(const CheckedComponentProgram& program,const ComponentReferenceOwner& references)const noexcept{
-        return thread_==std::this_thread::get_id() && !busy_ && program_.get()==&program && references_.get()==&references && heap_->belongs_to(references);
+        return thread_==current_thread_id() && !busy_ && program_.get()==&program && references_.get()==&references && heap_->belongs_to(references);
     }
     static bool allocating_kernel(const ComponentOperationPlan& operation) noexcept {
         return operation.requires_allocation();
@@ -69,7 +70,7 @@ class ComponentJobOperations final {
     }
     bool execute(const ComponentOperationPlan& operation,ComponentValueAccess& frame,std::string& error,bool allocating=false,
         std::shared_ptr<const CheckedComponentProgram::FunctionPlan> pinned_plan={}){
-        if(thread_!=std::this_thread::get_id() || busy_ || !roots_->belongs_to(*references_) || (!operation.nonallocating() && !(allocating && allocating_kernel(operation))) ||
+        if(thread_!=current_thread_id() || busy_ || !roots_->belongs_to(*references_) || (!operation.nonallocating() && !(allocating && allocating_kernel(operation))) ||
             frame.layout().get()!=operation.frame() || frame.references().get()!=references_.get()){
             error="job kernel requires its serialized noncollecting value access";return false;
         }
@@ -266,7 +267,7 @@ public:
 
     ComponentJobOperations(const ComponentJobOperations&)=delete;
     ComponentJobOperations& operator=(const ComponentJobOperations&)=delete;
-    ~ComponentJobOperations(){if(thread_!=std::this_thread::get_id() || busy_)std::terminate();}
+    ~ComponentJobOperations(){if(thread_!=current_thread_id() || busy_)std::terminate();}
     ComponentAggregateExecutor& aggregate() noexcept { return aggregate_; }
     RootSource root_source()const noexcept{return roots_->root_source();}
 };

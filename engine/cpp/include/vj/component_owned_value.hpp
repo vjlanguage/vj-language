@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/thread_identity.hpp"
 
 #include "vj/component_frame.hpp"
 
@@ -17,7 +18,7 @@ class ComponentOwnedValue final {
     std::weak_ptr<const ComponentReferenceOwner> references_;
     std::uint32_t shape_;
     std::vector<std::uint64_t> words_, scratch_;
-    const std::thread::id thread_ = std::this_thread::get_id();
+    const std::thread::id thread_ = current_thread_id();
     bool busy_ = false;
 
     ComponentOwnedValue(std::shared_ptr<const CheckedValueLayouts> layouts,
@@ -36,7 +37,7 @@ class ComponentOwnedValue final {
     template<class Visitor>
     bool visit(Visitor&& visitor, std::string& error) {
         error.clear();
-        if (thread_ != std::this_thread::get_id() || busy_) {
+        if (thread_ != current_thread_id() || busy_) {
             error = "owned component requires its idle execution thread"; return false;
         }
         auto references = references_.lock();
@@ -61,14 +62,14 @@ public:
     ComponentOwnedValue& operator=(const ComponentOwnedValue&) = delete;
     [[nodiscard]] bool belongs_to(const CheckedValueLayouts& layouts,
         const ComponentReferenceOwner& references, std::uint32_t type_word) const noexcept {
-        return thread_ == std::this_thread::get_id() && !busy_ && layouts_.get() == &layouts &&
+        return thread_ == current_thread_id() && !busy_ && layouts_.get() == &layouts &&
             references_.lock().get() == &references &&
             layouts_->graph().identity(shape_) == std::optional<std::uint32_t>(type_word);
     }
     // Callback must not collect, reenter, or retain the borrowed word span.
     template<class Reader>
     bool borrow(Reader&& reader, std::string& error) {
-        if (thread_ != std::this_thread::get_id() || busy_) {
+        if (thread_ != current_thread_id() || busy_) {
             error = "owned component requires its idle execution thread"; return false;
         }
         auto authority = references_.lock();

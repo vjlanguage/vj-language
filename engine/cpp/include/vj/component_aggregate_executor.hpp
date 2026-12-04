@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/thread_identity.hpp"
 
 #include "vj/component_literal_pool.hpp"
 #include <stdexcept>
@@ -20,7 +21,7 @@ class ComponentAggregateExecutor final {
     std::shared_ptr<ComponentHeap> heap_;
     std::shared_ptr<const ComponentReferenceOwner> references_;
     std::shared_ptr<ConstructionRoots> roots_;
-    const std::thread::id thread_ = std::this_thread::get_id();
+    const std::thread::id thread_ = current_thread_id();
     bool busy_ = false;
     std::unique_ptr<ComponentLiteralPool> literals_;
     std::vector<std::uint64_t> output_;
@@ -163,7 +164,7 @@ public:
 
     ComponentAggregateExecutor(const ComponentAggregateExecutor&) = delete;
     ComponentAggregateExecutor& operator=(const ComponentAggregateExecutor&) = delete;
-    ~ComponentAggregateExecutor() { if (thread_ != std::this_thread::get_id() || busy_) std::terminate(); }
+    ~ComponentAggregateExecutor() { if (thread_ != current_thread_id() || busy_) std::terminate(); }
 
     bool execute(const ComponentOperationPlan& operation,ComponentValueAccess& frame,std::string& error,
         std::shared_ptr<const CheckedComponentProgram::FunctionPlan> owner={}){
@@ -232,7 +233,7 @@ private:
                         bad_frame ? "frame" : "references");
                 return false;
             }
-            if(thread_!=std::this_thread::get_id() || busy_ || !program_ || !literals_){
+            if(thread_!=current_thread_id() || busy_ || !program_ || !literals_){
                 error="synchronous aggregate execution requires its exact borrowed frame owner";return false;
             }
         }

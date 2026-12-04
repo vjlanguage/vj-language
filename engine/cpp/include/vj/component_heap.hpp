@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/thread_identity.hpp"
 
 #include "vj/component_value_walk.hpp"
 #include "vj/component_frame.hpp"
@@ -200,7 +201,7 @@ private:
     // The component runtime is single-owner and collection holds busy guards.
     std::vector<VjValue> collection_pending_;
     std::vector<std::uint8_t> collection_heap_marked_;
-    std::thread::id thread_ = std::this_thread::get_id();
+    std::thread::id thread_ = current_thread_id();
     bool busy_ = false;
     std::uint64_t allocation_debt_ = 0;
     std::uint64_t string_allocations_ = 0;
@@ -223,7 +224,7 @@ private:
 
     struct Busy { bool& flag; explicit Busy(bool& value) : flag(value) { flag = true; } ~Busy() { flag = false; } };
     bool enter(std::string& error) const {
-        if (thread_ != std::this_thread::get_id() || busy_) {
+        if (thread_ != current_thread_id() || busy_) {
             error = "typed heap requires its idle execution owner"; return false;
         }
         return true;
@@ -236,7 +237,7 @@ private:
     }
     const Entry* resolve(VjValue value, std::string& error) const {
         const auto index = static_cast<std::uint32_t>(value.payload);
-        if (thread_ != std::this_thread::get_id() || value.tag != VJ_VALUE_HEAP_HANDLE ||
+        if (thread_ != current_thread_id() || value.tag != VJ_VALUE_HEAP_HANDLE ||
             value.auxiliary != arena_.id() || !index || index > slots_.size()) {
             error = "typed heap reference has a foreign owner or invalid slot"; return nullptr;
         }
@@ -364,15 +365,15 @@ public:
     }
     ComponentHeap(const ComponentHeap&) = delete;
     ComponentHeap& operator=(const ComponentHeap&) = delete;
-    ~ComponentHeap() { if (thread_ != std::this_thread::get_id()) std::terminate(); }
+    ~ComponentHeap() { if (thread_ != current_thread_id()) std::terminate(); }
     std::uint32_t arena_id() const noexcept { return arena_.id(); }
     const auto& shapes() const noexcept { return shapes_; }
     bool belongs_to(const ComponentReferenceOwner& references) const noexcept{
-        return thread_==std::this_thread::get_id() && !busy_ && references_bound_ && references_.lock().get()==&references;
+        return thread_==current_thread_id() && !busy_ && references_bound_ && references_.lock().get()==&references;
     }
 
     bool uses_native_policy(const ComponentNativePolicy& policy) const noexcept{
-        return thread_==std::this_thread::get_id() && !busy_ && native_.context.get()==policy.context.get() &&
+        return thread_==current_thread_id() && !busy_ && native_.context.get()==policy.context.get() &&
             native_.validate==policy.validate;
     }
 

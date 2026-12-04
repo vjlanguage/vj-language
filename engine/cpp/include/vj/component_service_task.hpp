@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/thread_identity.hpp"
 #include "vj/component_task_store.hpp"
 
 namespace vj::engine::cpp {
@@ -15,7 +16,7 @@ class ComponentServiceTask final {
     ConstructionRoots::Node registration_;
     unsigned completion_=0;
     bool pending_=false;
-    const std::thread::id thread_=std::this_thread::get_id();
+    const std::thread::id thread_=current_thread_id();
     ComponentServiceTask(std::shared_ptr<Counter> counter,std::shared_ptr<const CheckedValueLayouts> shapes,std::shared_ptr<ConstructionRoots> roots,std::shared_ptr<const ComponentReferenceOwner> references,std::shared_ptr<ComponentTaskStore> tasks)
         :counter_(std::move(counter)),shapes_(std::move(shapes)),roots_(std::move(roots)),references_(std::move(references)),tasks_(std::move(tasks)){}
     void publish(ComponentTaskStore::Publication publication,unsigned completion){
@@ -30,7 +31,7 @@ class ComponentServiceTask final {
     void settled() noexcept{pending_=false;if(counter_)--counter_->pending;}
     bool pending_owner(std::string& error) const {
         error.clear();
-        if(thread_!=std::this_thread::get_id() || !pending_ || !roots_->belongs_to(*references_)){
+        if(thread_!=current_thread_id() || !pending_ || !roots_->belongs_to(*references_)){
             error="service Task is not pending on its execution owner";return false;
         }
         return true;
@@ -59,7 +60,7 @@ class ComponentServiceTask final {
 public:
     ComponentServiceTask(const ComponentServiceTask&)=delete;
     ~ComponentServiceTask(){
-        if(thread_!=std::this_thread::get_id())std::terminate();
+        if(thread_!=current_thread_id())std::terminate();
         if(pending_)cancel();
         if(registration_.attached)roots_->detach(registration_);
     }
@@ -98,7 +99,7 @@ public:
         settled();return true;
     }
     void cancel() noexcept{
-        if(thread_!=std::this_thread::get_id())std::terminate();
+        if(thread_!=current_thread_id())std::terminate();
         if(!pending_)return;
         std::string error;if(!publication_.resolver->cancel(error))std::terminate();settled();
     }

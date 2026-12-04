@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/thread_identity.hpp"
 
 #include "vj/checked_component_program.hpp"
 #include "vj/value_construction.hpp"
@@ -57,10 +58,10 @@ private:
     std::unordered_map<std::uint64_t, std::unique_ptr<Closure>> closures_;
     std::vector<std::uint8_t> collection_cell_marked_;
     std::vector<std::uint64_t> traversal_;
-    const std::thread::id thread_ = std::this_thread::get_id();
+    const std::thread::id thread_ = current_thread_id();
     struct Busy { bool& flag; explicit Busy(bool& value) : flag(value) { flag = true; } ~Busy() { flag = false; } };
     bool enter(std::string& error) const {
-        if (thread_ != std::this_thread::get_id() || busy_) { error = "environment store requires its idle execution owner"; return false; }
+        if (thread_ != current_thread_id() || busy_) { error = "environment store requires its idle execution owner"; return false; }
         return true;
     }
     std::shared_ptr<ConstructionRoots> mutation(std::string& error) const {
@@ -73,7 +74,7 @@ private:
     }
     Cell* resolve_cell(VjValue value, std::string& error) const {
         const auto index = static_cast<std::uint32_t>(value.payload);
-        if (thread_ != std::this_thread::get_id() || value.tag != VJ_VALUE_HEAP_HANDLE ||
+        if (thread_ != current_thread_id() || value.tag != VJ_VALUE_HEAP_HANDLE ||
             value.auxiliary != cell_arena_.id() || !index || index > cells_.size()) {
             error = "internal cell has a foreign arena or slot"; return nullptr;
         }
@@ -84,7 +85,7 @@ private:
         return slot.cell.get();
     }
     const Closure* resolve_closure(VjValue value, std::string& error) const {
-        if (thread_ != std::this_thread::get_id()) { error = "closure requires its execution thread"; return nullptr; }
+        if (thread_ != current_thread_id()) { error = "closure requires its execution thread"; return nullptr; }
         const auto authority = references_.lock();
         if (!authority || value.tag != VJ_VALUE_FUNCTION_ID || value.auxiliary != authority->value_arena || !is_closure(value.payload)) {
             error = "closure has a foreign logical callable owner"; return nullptr;
@@ -118,7 +119,7 @@ private:
 public:
     ComponentEnvironmentStore(const ComponentEnvironmentStore&) = delete;
     ComponentEnvironmentStore& operator=(const ComponentEnvironmentStore&) = delete;
-    ~ComponentEnvironmentStore() { if (thread_ != std::this_thread::get_id() || busy_) std::terminate(); }
+    ~ComponentEnvironmentStore() { if (thread_ != current_thread_id() || busy_) std::terminate(); }
     static std::shared_ptr<ComponentEnvironmentStore> create(std::shared_ptr<const CheckedComponentProgram> program,
         std::uint32_t limit, std::string& error) {
         error.clear(); if (!program || !limit) { error = "environment store requires its admitted program and positive capacity"; return {}; }
@@ -134,7 +135,7 @@ public:
     }
     bool belongs_to(const CheckedComponentProgram& program, const ComponentReferenceOwner& refs,
         const ConstructionRoots& roots) const noexcept {
-        return thread_ == std::this_thread::get_id() && program_.get() == &program &&
+        return thread_ == current_thread_id() && program_.get() == &program &&
             references_.lock().get() == &refs && roots_.lock().get() == &roots;
     }
     bool allocation_blocked(bool cell, std::string& error) const {
@@ -222,7 +223,7 @@ public:
             :owner_(owner),plan_(plan),pending_(pending),authority_(std::move(authority)){}
         bool reject(std::string& error,const char* message){failed_=true;error=message;return false;}
         const CheckedComponentProgram::Capture* next(bool shared,std::string& error){
-            if(owner_.thread_!=std::this_thread::get_id()){error="capture writer requires its owner thread";return nullptr;}
+            if(owner_.thread_!=current_thread_id()){error="capture writer requires its owner thread";return nullptr;}
             const auto roots=owner_.roots_.lock();
             if(!owner_.busy_ || !roots || !roots->idle() || failed_ || cursor_>=plan_.captures.size() || plan_.captures[cursor_].shared!=shared){
                 reject(error,"capture writer has no matching next capture in its active owner scope");return nullptr;

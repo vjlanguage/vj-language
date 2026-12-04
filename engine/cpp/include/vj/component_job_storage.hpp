@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/thread_identity.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -34,7 +35,7 @@ private:
         for(;;){if(value==UINT64_MAX)throw std::overflow_error("job identity exhausted");
             if(identities_.compare_exchange_weak(value,value+1,std::memory_order_relaxed))return value;}
     }
-    const std::thread::id thread_=std::this_thread::get_id();
+    const std::thread::id thread_=current_thread_id();
     const std::uint64_t identity_=identity();
     const std::size_t limit_,segment_words_,frame_limit_;
     std::vector<Segment> segments_;
@@ -45,7 +46,7 @@ private:
     std::size_t retained_words_=0;
     std::uint64_t generation_=0;
     std::size_t borrow_depth_=0;
-    void on_thread()const{if(thread_!=std::this_thread::get_id())throw std::logic_error("job storage requires owner thread");}
+    void on_thread()const{if(thread_!=current_thread_id())throw std::logic_error("job storage requires owner thread");}
     void reserve_record(){
         if(records_.size()==records_.capacity()){
             const auto capacity=records_.capacity();
@@ -61,7 +62,7 @@ private:
         }
         Borrow(const Borrow&)=delete;
         Borrow& operator=(const Borrow&)=delete;
-        ~Borrow(){if(owner_.thread_!=std::this_thread::get_id() || !owner_.borrow_depth_)std::terminate();--owner_.borrow_depth_;}
+        ~Borrow(){if(owner_.thread_!=current_thread_id() || !owner_.borrow_depth_)std::terminate();--owner_.borrow_depth_;}
     };
     std::span<std::uint64_t> words(const Record& record) noexcept{
         return {segments_[record.segment].data.get()+record.offset,record.words};
@@ -77,7 +78,7 @@ public:
     }
     ComponentJobStorage(const ComponentJobStorage&)=delete;
     ComponentJobStorage& operator=(const ComponentJobStorage&)=delete;
-    ~ComponentJobStorage(){if(thread_!=std::this_thread::get_id() || borrow_depth_)std::terminate();}
+    ~ComponentJobStorage(){if(thread_!=current_thread_id() || borrow_depth_)std::terminate();}
     bool contains(const Handle& handle)const{on_thread();return matches(handle);}
     std::size_t depth()const{on_thread();return records_.size();}
     // Capacity is an ownership fact, not a performance hint.  A reusable

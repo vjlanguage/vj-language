@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/thread_identity.hpp"
 
 #include "vj/component_frame.hpp"
 #include "vj/component_owned_value.hpp"
@@ -25,12 +26,12 @@ class ConstructionRoots final {
     std::shared_ptr<const ComponentReferenceOwner> references_;
     const RootSource* base_;
     Node* head_ = nullptr;
-    const std::thread::id thread_ = std::this_thread::get_id();
+    const std::thread::id thread_ = current_thread_id();
     bool enumerating_ = false;
     bool collecting_ = false;
 
     bool idle() const noexcept { return on_thread() && !enumerating_ && !collecting_; }
-    bool on_thread() const noexcept { return thread_ == std::this_thread::get_id(); }
+    bool on_thread() const noexcept { return thread_ == current_thread_id(); }
     void attach(Node& node) {
         if (!idle() || node.attached) throw std::logic_error("construction root registration is not idle");
         node.older = head_;

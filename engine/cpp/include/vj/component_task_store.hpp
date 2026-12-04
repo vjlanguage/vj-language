@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/thread_identity.hpp"
 
 #include "vj/value_construction.hpp"
 #include "vj/component_ready_queue.hpp"
@@ -23,10 +24,10 @@ public:
         friend class ComponentTaskStore;
         std::uint32_t owner_=0;
         bool requested_=false;
-        const std::thread::id thread_=std::this_thread::get_id();
+        const std::thread::id thread_=current_thread_id();
     public:
         bool requested() const noexcept {
-            if(thread_!=std::this_thread::get_id())std::terminate();
+            if(thread_!=current_thread_id())std::terminate();
             return requested_;
         }
     };
@@ -36,14 +37,14 @@ public:
         Scope previous_,installed_;
     public:
         ScopeLease(ComponentTaskStore& owner,Scope scope):owner_(owner),installed_(std::move(scope)){
-            if(owner_.thread_!=std::this_thread::get_id() || owner_.busy_ || !installed_ ||
+            if(owner_.thread_!=current_thread_id() || owner_.busy_ || !installed_ ||
                 installed_->owner_!=owner_.arena_.id() || installed_->requested())
                 throw std::logic_error("execution scope requires its live uncancelled Task owner");
             previous_=std::exchange(owner_.active_scope_,installed_);
         }
         ScopeLease(const ScopeLease&)=delete;
         ~ScopeLease(){
-            if(owner_.thread_!=std::this_thread::get_id() || owner_.active_scope_!=installed_)std::terminate();
+            if(owner_.thread_!=current_thread_id() || owner_.active_scope_!=installed_)std::terminate();
             owner_.active_scope_=std::move(previous_);
         }
     };
@@ -52,11 +53,11 @@ public:
         friend class ComponentTaskStore;
         std::weak_ptr<ComponentTaskStore> store_;
         VjValue task_;
-        const std::thread::id thread_ = std::this_thread::get_id();
+        const std::thread::id thread_ = current_thread_id();
         Resolver(std::weak_ptr<ComponentTaskStore> store, VjValue task)
             : store_(std::move(store)), task_(task) {}
         std::shared_ptr<ComponentTaskStore> owner(std::string& error) {
-            if (thread_ != std::this_thread::get_id()) {
+            if (thread_ != current_thread_id()) {
                 error = "Task resolver requires its execution thread"; return {};
             }
             auto store = store_.lock();
@@ -67,7 +68,7 @@ public:
         Resolver(const Resolver&) = delete;
         Resolver& operator=(const Resolver&) = delete;
         bool belongs_to(const ComponentTaskStore& store,VjValue task) const noexcept {
-            return thread_==std::this_thread::get_id() && store_.lock().get()==&store &&
+            return thread_==current_thread_id() && store_.lock().get()==&store &&
                 task_.tag==task.tag && task_.auxiliary==task.auxiliary && task_.payload==task.payload;
         }
         bool fulfill(ValueConstruction& value, std::string& error) {
@@ -112,7 +113,7 @@ private:
     std::deque<Slot> slots_;
     std::vector<std::uint32_t> free_;
     std::vector<std::uint8_t> collection_task_marked_;
-    const std::thread::id thread_ = std::this_thread::get_id();
+    const std::thread::id thread_ = current_thread_id();
     bool busy_ = false;
     std::uint64_t allocation_debt_ = 0;
     Scope active_scope_;
@@ -121,14 +122,14 @@ private:
     explicit ComponentTaskStore(std::shared_ptr<const CheckedValueLayouts> shapes, std::uint32_t limit)
         : shapes_(std::move(shapes)), max_entries_(limit) {}
     bool enter(std::string& error) const {
-        if (thread_ != std::this_thread::get_id() || busy_) {
+        if (thread_ != current_thread_id() || busy_) {
             error = "Task store requires its idle execution thread"; return false;
         }
         return true;
     }
     Entry* resolve(VjValue task, std::string& error) const {
         const auto index = static_cast<std::uint32_t>(task.payload);
-        if (thread_ != std::this_thread::get_id() || task.tag != VJ_VALUE_TASK_HANDLE ||
+        if (thread_ != current_thread_id() || task.tag != VJ_VALUE_TASK_HANDLE ||
             task.auxiliary != arena_.id() || !index || index > slots_.size()) {
             error = "Task reference has a foreign owner or invalid slot"; return nullptr;
         }
@@ -178,7 +179,7 @@ private:
 public:
     ComponentTaskStore(const ComponentTaskStore&) = delete;
     ComponentTaskStore& operator=(const ComponentTaskStore&) = delete;
-    ~ComponentTaskStore() { if (thread_ != std::this_thread::get_id() || busy_) std::terminate(); }
+    ~ComponentTaskStore() { if (thread_ != current_thread_id() || busy_) std::terminate(); }
     static std::shared_ptr<ComponentTaskStore> create(std::shared_ptr<const CheckedValueLayouts> shapes,
         std::uint32_t limit, std::string& error) {
         error.clear();
@@ -207,7 +208,7 @@ public:
         return entry->scope && entry->scope->requested();
     }
     std::uint64_t cancellation_epoch() const noexcept{
-        if(thread_!=std::this_thread::get_id() || busy_)std::terminate();return cancellation_epoch_;
+        if(thread_!=current_thread_id() || busy_)std::terminate();return cancellation_epoch_;
     }
     // Host effects use the current logical scope to attach ownership to a
     // native resource whose operation has already completed. The scope itself
@@ -227,7 +228,7 @@ public:
         references_ = references; bound_ = true; return true;
     }
     bool belongs_to(const CheckedValueLayouts& shapes, const ComponentReferenceOwner& references) const noexcept {
-        return thread_ == std::this_thread::get_id() && !busy_ && shapes_.get() == &shapes &&
+        return thread_ == current_thread_id() && !busy_ && shapes_.get() == &shapes &&
             references_.lock().get() == &references;
     }
     bool watch(VjValue task, const std::shared_ptr<ComponentReadyQueue::Token>& token, std::string& error) {
