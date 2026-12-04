@@ -545,7 +545,10 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
       assert.ifError(failure); assert.equal(samples.length, config.requests); assert.ok(!logOverflow, "Application diagnostics exceeded the declared bound");
       const beforeShutdown = databaseState(database, config.profile, finalItems);
       if (config.profile === "post-edit") assert.equal(beforeShutdown.revisionCount, qualificationCount + warmupRequests + config.requests, "Every successful post write retains its full revision effect");
-      if (config.profile === "category-edit") validateMutationPublicRead(await request(port, { path: "/api/categories" }, agent), finalItems);
+      if (config.profile === "category-edit") {
+        const limit = finalItems.length + 1;
+        validateMutationPublicRead(await request(port, { path: `/api/categories?limit=${limit}` }, agent), finalItems);
+      }
       const preShutdownMemory = config.mode === "performance" ? memory(child.pid, config, processResourceSnapshots) : null;
       if (config.processResourceObserver) {
         assert.equal(processResourceSnapshots.length, 4, "Expected readiness, load-start, load-end and pre-shutdown resource samples");
