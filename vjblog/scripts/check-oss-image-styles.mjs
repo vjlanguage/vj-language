@@ -40,7 +40,7 @@ async function checkStyle(client, configuration, object, slot, style, replacemen
     const expires = checkExpiry ? 10 : 60;
     const signed = new URL(await client.asyncSignatureUrl(object, { method: "GET", expires, process }));
     const expiryCheckTime = Date.now() + (expires + 2) * 1000;
-    const url = configuration.publicOrigin + signed.pathname + signed.search;
+    const url = `${configuration.publicOrigin}${signed.pathname}${signed.search}`;
     const fetchVariant = () => fetch(url, { redirect: "error", signal: AbortSignal.timeout(5000) });
     const response = await fetchVariant();
     const body = Buffer.from(await response.arrayBuffer());

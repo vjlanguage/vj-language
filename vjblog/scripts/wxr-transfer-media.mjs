@@ -86,7 +86,7 @@ async function transfer(attachment, context) {
       }
       const form = new FormData();
       form.set('wordpress_transfer', '1');
-      form.set('file', new Blob([await readFile(path)], { type: mimeTypes.get(extension) }), prefix + extension);
+      form.set('file', new Blob([await readFile(path)], { type: mimeTypes.get(extension) }), `${prefix}${extension}`);
       if (typeof altText === 'string' && altText) form.set('alt_text', altText);
       if (typeof caption === 'string' && caption && !captionTooLong) form.set('caption', caption);
       failureStage = "upload";

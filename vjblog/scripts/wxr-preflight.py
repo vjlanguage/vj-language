@@ -32,7 +32,7 @@ STATUSES = {"publish": "published", "draft": "draft", "pending": "draft", "futur
 def convert_content_markdown(content):
     marker = "VJBLOGWORDPRESSPAGEBREAK"
     while marker in content:
-        marker += "X"
+        marker = f"{marker}X"
     conversion_input = PAGE_BREAK.sub(f"<p>{marker}</p>", content)
     converted = subprocess.run(
         ["pandoc", "--sandbox", "--from=html", "--to=gfm-raw_html", "--wrap=none"],
@@ -58,11 +58,11 @@ def post_slug(value):
 def menu_record(item, wp, source_id):
     keys = ("type", "object", "object_id", "menu_item_parent", "url")
     metadata = {
-        node.findtext(wp + "meta_key", ""): node.findtext(wp + "meta_value", "").strip()
-        for node in item.findall(wp + "postmeta")
+        node.findtext(f"{wp}meta_key", ""): node.findtext(f"{wp}meta_value", "").strip()
+        for node in item.findall(f"{wp}postmeta")
     }
     kind, target_type, target_id, parent_id, url = (
-        metadata.get("_menu_item_" + key, "") for key in keys
+        metadata.get(f"_menu_item_{key}", "") for key in keys
     )
     candidate = "manual"
     if kind == "post_type" and target_type in {"post", "page"}:
@@ -76,7 +76,7 @@ def menu_record(item, wp, source_id):
         "menus": sorted({term.get("nicename") for term in item.findall("category")
                          if term.get("domain") == "nav_menu" and term.get("nicename")}),
         "label": item.findtext("title", "").strip(),
-        "order": item.findtext(wp + "menu_order", "").strip(),
+        "order": item.findtext(f"{wp}menu_order", "").strip(),
         "parent_menu_item_id": parent_id if parent_id != "0" else "",
         "target_kind": candidate, "target_source_id": target_id, "url": url,
     }
@@ -96,48 +96,48 @@ def preflight(filename, destination, author_map, slug_map, include_source=False)
     match = NAMESPACE.fullmatch(namespace)
     if not match or version != match.group(1):
         raise ValueError("Unsupported WXR namespace or version")
-    wp = "{" + namespace + "}"
+    wp = f"{{{namespace}}}"
 
-    with sqlite3.connect((destination / "data/vjblog.db").resolve().as_uri() + "?mode=ro", uri=True) as db:
+    with sqlite3.connect(f"{(destination / 'data/vjblog.db').resolve().as_uri()}?mode=ro", uri=True) as db:
         users = dict(db.execute("SELECT username, CAST(id AS TEXT) FROM users WHERE is_active = 1"))
         existing = {kind: set(row[0] for row in db.execute(f"SELECT slug FROM {table}"))
                     for kind, table in (("post", "posts"), ("page", "pages"))}
 
     authors, items = {}, []
     attachments, menu_items = [], []
-    for author in channel.findall(wp + "author"):
-        login = author.findtext(wp + "author_login", "").strip()
+    for author in channel.findall(f"{wp}author"):
+        login = author.findtext(f"{wp}author_login", "").strip()
         if login:
             authors[login] = author_map.get(login, login)
 
     source_items = channel.findall("item")
     restricted_parents = {
-        item.findtext(wp + "post_id", "").strip()
+        item.findtext(f"{wp}post_id", "").strip()
         for item in source_items
-        if item.findtext(wp + "post_type", "").strip() in existing
-        and (item.findtext(wp + "status", "").strip() == "private" or item.findtext(wp + "post_password", ""))
+        if item.findtext(f"{wp}post_type", "").strip() in existing
+        and (item.findtext(f"{wp}status", "").strip() == "private" or item.findtext(f"{wp}post_password", ""))
     }
-    source_ids = Counter(item.findtext(wp + "post_id", "").strip() for item in source_items)
+    source_ids = Counter(item.findtext(f"{wp}post_id", "").strip() for item in source_items)
     def destination_slug(item):
-        kind = item.findtext(wp + "post_type", "").strip()
-        source_id = item.findtext(wp + "post_id", "").strip()
-        slug = item.findtext(wp + "post_name", "").strip()
+        kind = item.findtext(f"{wp}post_type", "").strip()
+        source_id = item.findtext(f"{wp}post_id", "").strip()
+        slug = item.findtext(f"{wp}post_name", "").strip()
         if kind in existing and source_id in slug_map:
             return slug_map[source_id]
         return post_slug(slug.lower()) if kind == "post" else slug
 
-    content_ids = {item.findtext(wp + "post_id", "").strip() for item in source_items
-                   if item.findtext(wp + "post_type", "").strip() in existing}
+    content_ids = {item.findtext(f"{wp}post_id", "").strip() for item in source_items
+                   if item.findtext(f"{wp}post_type", "").strip() in existing}
     unknown_overrides = slug_map.keys() - content_ids
     if unknown_overrides:
-        raise ValueError("Slug overrides reference unknown post or page IDs: " + ", ".join(sorted(unknown_overrides)))
-    source_slugs = Counter((item.findtext(wp + "post_type", "").strip(), destination_slug(item))
+        raise ValueError(f"Slug overrides reference unknown post or page IDs: {', '.join(sorted(unknown_overrides))}")
+    source_slugs = Counter((item.findtext(f"{wp}post_type", "").strip(), destination_slug(item))
                            for item in source_items)
     for item in source_items:
-        source_id = item.findtext(wp + "post_id", "").strip()
-        kind = item.findtext(wp + "post_type", "").strip()
-        status = item.findtext(wp + "status", "").strip()
-        source_slug = item.findtext(wp + "post_name", "").strip()
+        source_id = item.findtext(f"{wp}post_id", "").strip()
+        kind = item.findtext(f"{wp}post_type", "").strip()
+        status = item.findtext(f"{wp}status", "").strip()
+        source_slug = item.findtext(f"{wp}post_name", "").strip()
         slug = destination_slug(item)
         issues = []
         if not re.fullmatch(r"[1-9]\d*", source_id):
@@ -146,9 +146,9 @@ def preflight(filename, destination, author_map, slug_map, include_source=False)
             issues.append("duplicate_source_id")
 
         if kind == "attachment":
-            if item.findtext(wp + "post_parent", "").strip() in restricted_parents:
+            if item.findtext(f"{wp}post_parent", "").strip() in restricted_parents:
                 issues.append("restricted_attachment_parent")
-            url = item.findtext(wp + "attachment_url", "").strip()
+            url = item.findtext(f"{wp}attachment_url", "").strip()
             try:
                 parsed = urlsplit(url)
                 valid_url = parsed.scheme in {"http", "https"} and parsed.hostname and not parsed.username and not parsed.password
@@ -157,8 +157,8 @@ def preflight(filename, destination, author_map, slug_map, include_source=False)
             if not valid_url:
                 issues.append("invalid_attachment_url")
             alt_text = next(
-                (meta.findtext(wp + "meta_value", "").strip() for meta in item.findall(wp + "postmeta")
-                 if meta.findtext(wp + "meta_key") == "_wp_attachment_image_alt"),
+                (meta.findtext(f"{wp}meta_value", "").strip() for meta in item.findall(f"{wp}postmeta")
+                 if meta.findtext(f"{wp}meta_key") == "_wp_attachment_image_alt"),
                 "",
             )
             caption = exported_excerpt(item).strip()
@@ -176,7 +176,7 @@ def preflight(filename, destination, author_map, slug_map, include_source=False)
         if kind not in existing:
             issues.append("unsupported_type")
         else:
-            if item.findtext(wp + "post_password", ""):
+            if item.findtext(f"{wp}post_password", ""):
                 issues.append("password_protected")
                 target_status = None
             if status not in STATUSES or (kind == "page" and status == "future"):
@@ -190,7 +190,7 @@ def preflight(filename, destination, author_map, slug_map, include_source=False)
                 issues.append("duplicate_source_slug")
             if kind == "post" and target_user not in users:
                 issues.append("unmapped_author")
-            if status == "future" and item.findtext(wp + "post_date_gmt", "").strip() in {"", "0000-00-00 00:00:00"}:
+            if status == "future" and item.findtext(f"{wp}post_date_gmt", "").strip() in {"", "0000-00-00 00:00:00"}:
                 issues.append("missing_schedule_time")
 
         content = item.findtext(CONTENT, "")
@@ -199,15 +199,15 @@ def preflight(filename, destination, author_map, slug_map, include_source=False)
         if blocks:
             issues.append("blocks_require_conversion")
         cover_ids = {
-            meta.findtext(wp + "meta_value", "").strip()
-            for meta in item.findall(wp + "postmeta")
-            if meta.findtext(wp + "meta_key") == "_thumbnail_id"
+            meta.findtext(f"{wp}meta_value", "").strip()
+            for meta in item.findall(f"{wp}postmeta")
+            if meta.findtext(f"{wp}meta_key") == "_thumbnail_id"
         } - {"", "0", "-1"}
         cover_id = next(iter(cover_ids)) if len(cover_ids) == 1 else ""
         if cover_ids and not re.fullmatch(r"[1-9][0-9]*", cover_id):
             issues.append("invalid_featured_image")
         eligible_comments, skipped_comments = review_comments(item, wp) if kind == "post" else ([], [])
-        parent_source_id = item.findtext(wp + "post_parent", "").strip() if kind == "page" else ""
+        parent_source_id = item.findtext(f"{wp}post_parent", "").strip() if kind == "page" else ""
         if parent_source_id == "0":
             parent_source_id = ""
 
@@ -216,8 +216,8 @@ def preflight(filename, destination, author_map, slug_map, include_source=False)
                       "source_author": author, "target_author_id": users.get(target_user),
                       "parent_source_id": parent_source_id,
                       "cover_source_id": cover_id, "accepting_comments": kind == "post" and
-                      item.findtext(wp + "comment_status", "").strip() == "open",
-                      "comment_count": len(item.findall(wp + "comment")),
+                      item.findtext(f"{wp}comment_status", "").strip() == "open",
+                      "comment_count": len(item.findall(f"{wp}comment")),
                       "eligible_comment_count": len(eligible_comments), "skipped_comments": skipped_comments,
                       "blocks": blocks, "requires_markdown": requires_markdown, "issues": issues})
 
@@ -234,10 +234,10 @@ def preflight(filename, destination, author_map, slug_map, include_source=False)
         not {"invalid_source_id", "duplicate_source_id"}.intersection(item["issues"])
     }
     taxonomy_targets = {
-        "category": ("categories", {term.findtext(wp + "term_id", "").strip(): term.findtext(wp + "category_nicename", "").strip()
-                                    for term in channel.findall(wp + "category")}),
-        "tag": ("tags", {term.findtext(wp + "term_id", "").strip(): term.findtext(wp + "tag_slug", "").strip()
-                         for term in channel.findall(wp + "tag")}),
+        "category": ("categories", {term.findtext(f"{wp}term_id", "").strip(): term.findtext(f"{wp}category_nicename", "").strip()
+                                    for term in channel.findall(f"{wp}category")}),
+        "tag": ("tags", {term.findtext(f"{wp}term_id", "").strip(): term.findtext(f"{wp}tag_slug", "").strip()
+                         for term in channel.findall(f"{wp}tag")}),
     }
     for entry in menu_items:
         if entry["target_kind"] == "custom_link":
@@ -297,18 +297,18 @@ def legacy_path(element):
 
 
 def review_comments(element, namespace):
-    comments = element.findall(namespace + "comment")
-    ids = Counter(node.findtext(namespace + "comment_id", "").strip() for node in comments)
+    comments = element.findall(f"{namespace}comment")
+    ids = Counter(node.findtext(f"{namespace}comment_id", "").strip() for node in comments)
     supported = []
     skipped = []
-    source_post_id = element.findtext(namespace + "post_id", "").strip()
+    source_post_id = element.findtext(f"{namespace}post_id", "").strip()
 
     def skip(source_id, reason):
         skipped.append({"post_source_id": source_post_id, "comment_source_id": source_id, "reason": reason})
 
     for node in comments:
         def field(name):
-            return node.findtext(namespace + "comment_" + name, "").strip()
+            return node.findtext(f"{namespace}comment_{name}", "").strip()
 
         source_id = field("id")
         kind = field("type")
@@ -370,7 +370,7 @@ def import_drafts(report, destination, source, markdown_dir, include_comments=Fa
                       "slug": item["slug"], "status": status, **details})
         outcomes[status] += 1
 
-    with sqlite3.connect(database.resolve().as_uri() + "?mode=rw", uri=True) as db:
+    with sqlite3.connect(f"{database.resolve().as_uri()}?mode=rw", uri=True) as db:
         db.execute("BEGIN IMMEDIATE")
         if db.execute("SELECT 1 FROM site_settings WHERE key = 'wordpress_importer_enabled' AND value = '0'").fetchone():
             raise ValueError("Enable the WordPress importer before staging content.")
@@ -460,7 +460,7 @@ def import_drafts(report, destination, source, markdown_dir, include_comments=Fa
                     (title, item["slug"], excerpt, content, cover_media_id or 0, is_private),
                 ).lastrowid
             db.execute("INSERT INTO wxr_imports(source,source_id,kind,content_id,source_status,source_published_at) VALUES(?,?,?,?,?,?)",
-                       (source, source_id, kind, destination_id, item["source_status"], element.findtext(namespace + "post_date_gmt", "")))
+                       (source, source_id, kind, destination_id, item["source_status"], element.findtext(f"{namespace}post_date_gmt", "")))
             path = legacy_path(element)
             if path:
                 recorded = db.execute("INSERT INTO wxr_redirects(path,kind,content_id) VALUES(?,?,?) ON CONFLICT(path) DO NOTHING",

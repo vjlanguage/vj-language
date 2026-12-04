@@ -386,7 +386,7 @@ export function createMediaServer(client, prefix, publicOrigin, authorizePrivate
           : signatureLifetimeSeconds;
         const signed = new URL(await client.asyncSignatureUrl(object, { method: request.method, expires, process }));
         response.writeHead(307, {
-          Location: publicOrigin + signed.pathname + signed.search,
+          Location: `${publicOrigin}${signed.pathname}${signed.search}`,
           "Cache-Control": "private, no-store",
           "Referrer-Policy": "no-referrer",
         }).end();

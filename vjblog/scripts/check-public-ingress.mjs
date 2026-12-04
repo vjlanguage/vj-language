@@ -4,7 +4,7 @@ const [target, articlePath, ...extra] = process.argv.slice(2);
 const url = URL.parse(target ?? "");
 const canonicalOrigin = URL.parse(process.env.VJBLOG_PUBLIC_ORIGIN || target || "");
 const paginated = extra.length === 1 && extra[0] === "--paginated";
-const validOrigin = (value) => value && ["https:", "http:"].includes(value.protocol) && value.href === value.origin + "/";
+const validOrigin = (value) => value && ["https:", "http:"].includes(value.protocol) && value.href === `${value.origin}/`;
 if (!validOrigin(url) || !validOrigin(canonicalOrigin) ||
     (extra.length && !paginated) || (articlePath !== undefined && !/^\/(posts|pages)\/[\w%+.-]+$/.test(articlePath))) {
   console.error("Usage: node scripts/check-public-ingress.mjs <site-origin> [/<posts|pages>/<published-slug> [--paginated]]");

@@ -53,8 +53,7 @@ export function verifyArtifactManifest({ packageRoot, manifestFile, apiBinary, m
   }
   if (manifest.target?.platform !== process.platform || manifest.target?.arch !== process.arch) {
     throw new Error(
-      `VJBlog artifact target mismatch: manifest=${manifest.target?.platform}/${manifest.target?.arch} ` +
-      `host=${process.platform}/${process.arch}`,
+      `VJBlog artifact target mismatch: manifest=${manifest.target?.platform}/${manifest.target?.arch} host=${process.platform}/${process.arch}`,
     );
   }
   for (const [name, path] of [["api", apiBinary], ["migration", migrationBinary]]) {
@@ -66,8 +65,7 @@ export function verifyArtifactManifest({ packageRoot, manifestFile, apiBinary, m
     const actual = descriptor(actualPath, packageRoot);
     if (actual.size !== expected.size || actual.sha256 !== expected.sha256) {
       throw new Error(
-        `VJBlog ${name} artifact does not match its manifest: ` +
-        `expected=${expected.sha256}/${expected.size} actual=${actual.sha256}/${actual.size}`,
+        `VJBlog ${name} artifact does not match its manifest: expected=${expected.sha256}/${expected.size} actual=${actual.sha256}/${actual.size}`,
       );
     }
   }
