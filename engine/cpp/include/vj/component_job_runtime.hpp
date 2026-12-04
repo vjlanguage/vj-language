@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/thread_identity.hpp"
 
 #include "vj/component_aggregate_executor.hpp"
 #include "vj/component_host_executor.hpp"
@@ -273,7 +274,7 @@ class ComponentJobRuntime final {
     std::uint32_t frame_word_limit_=0;
     VjCppStartupTraceEventFn trace_=nullptr;
     void* trace_context_=nullptr;
-    const std::thread::id thread_=std::this_thread::get_id();
+    const std::thread::id thread_=current_thread_id();
     bool busy_=false;
 
     ComponentJobRuntime()=default;
@@ -293,7 +294,7 @@ public:
     ComponentJobRuntime(const ComponentJobRuntime&)=delete;
     ComponentJobRuntime& operator=(const ComponentJobRuntime&)=delete;
     ~ComponentJobRuntime(){
-        if(thread_!=std::this_thread::get_id() || busy_)std::terminate();
+        if(thread_!=current_thread_id() || busy_)std::terminate();
         candidate_completion_wake_->attach(nullptr);
         stop_candidate_work();
         if(host_){std::string error;if(!host_->close_native(error))std::terminate();}
@@ -481,7 +482,7 @@ public:
     std::size_t candidate_memory_peak_bytes()const noexcept{return candidate_memory_peak_bytes_;}
 
     std::optional<ComponentCandidateRetry::TimePoint> candidate_retry_deadline() noexcept {
-        if(thread_!=std::this_thread::get_id() || busy_ || candidate_work_stopped_ || candidate_job_.valid() ||
+        if(thread_!=current_thread_id() || busy_ || candidate_work_stopped_ || candidate_job_.valid() ||
            !scheduler_ || !tiers_ || !scheduler_->candidate_slot_available() || !tiers_->optimized_generation_hot() ||
            CandidateWork::admission.test(std::memory_order_acquire))
             return std::nullopt;
@@ -496,7 +497,7 @@ public:
     bool start_candidate_work(std::string& error){
         error.clear();
         const auto epoch=program_->candidate_retry_epoch();
-        if(thread_!=std::this_thread::get_id() || busy_ || candidate_work_stopped_ ||
+        if(thread_!=current_thread_id() || busy_ || candidate_work_stopped_ ||
            !candidate_retry_.eligible(epoch,ComponentCandidateRetry::Clock::now()) || candidate_job_.valid() ||
            !scheduler_ || !scheduler_->candidate_slot_available() || !tiers_ || !tiers_->optimized_generation_hot() ||
            CheckedComponentProgram::CompilerPool::on_compiler_worker()){
@@ -618,7 +619,7 @@ public:
     // all proofs have been prepared and revalidated on its owner thread.
     bool poll_candidate_work(std::string& error){
         error.clear();
-        if(thread_!=std::this_thread::get_id() || busy_){error="candidate polling requires its idle owner thread";return false;}
+        if(thread_!=current_thread_id() || busy_){error="candidate polling requires its idle owner thread";return false;}
         if(!candidate_job_.valid() || !candidate_job_.ready())return false;
         bool out_of_memory=false;
         try{(void)candidate_job_.get();}catch(const std::bad_alloc&){out_of_memory=true;}
@@ -813,7 +814,7 @@ public:
     // Service candidate work at a scheduler boundary without waiting for the
     // compiler. Checked execution remains available on every failure.
     void service_candidate_work() {
-        if (thread_ != std::this_thread::get_id() || busy_ || candidate_work_stopped_ || !scheduler_ || !tiers_)
+        if (thread_ != current_thread_id() || busy_ || candidate_work_stopped_ || !scheduler_ || !tiers_)
             return;
         const auto now=ComponentCandidateRetry::Clock::now();
         candidate_retry_.observe_source_body_epoch(program_->candidate_source_body_epoch(),now);
@@ -845,7 +846,7 @@ public:
     // Stop and join while all program, compiler-pool and host owners remain
     // alive. Neither this function nor its caller holds a publication lock.
     void stop_candidate_work() noexcept {
-        if(thread_!=std::this_thread::get_id() || busy_)std::terminate();
+        if(thread_!=current_thread_id() || busy_)std::terminate();
         candidate_work_stopped_=true;
         if(candidate_work_)candidate_work_->cancellation_requested.store(true,std::memory_order_release);
         if(candidate_job_.valid()){
@@ -873,7 +874,7 @@ public:
         const std::shared_ptr<const ComponentHostExecutor::CandidateHostProof>& host_proof,
         std::string& error){
         error.clear();
-        if(thread_!=std::this_thread::get_id() || busy_ || !scheduler_ || !host_ || !derivation || !map ||
+        if(thread_!=current_thread_id() || busy_ || !scheduler_ || !host_ || !derivation || !map ||
            map->original()!=program_.get() || map->candidate()!=derivation->program().get() ||
            !derivation->matches(*map)){
             error="optimized candidate requires its exact idle runtime owner";return false;

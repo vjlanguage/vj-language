@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/thread_identity.hpp"
 
 #include "vj/component_collection.hpp"
 #include "vj/component_job_runtime.hpp"
@@ -42,7 +43,7 @@ private:
     std::uint64_t gc_tasks_trigger_count_ = 0;
     std::uint64_t gc_environments_trigger_count_ = 0;
     std::uint64_t gc_allocating_kernel_trigger_count_ = 0;
-    const std::thread::id thread_=std::this_thread::get_id();
+    const std::thread::id thread_=current_thread_id();
     bool busy_=false;
     bool collect(std::string& error){
         // Count/timestamp the actual collection owner boundary, including
@@ -256,7 +257,7 @@ public:
         :runtime_(runtime),http_effect_(std::move(http_effect)),terminal_(std::move(terminal)),supplemental_roots_(supplemental_roots){}
     ComponentJobPump(const ComponentJobPump&)=delete;
     ComponentJobPump& operator=(const ComponentJobPump&)=delete;
-    ~ComponentJobPump(){if(thread_!=std::this_thread::get_id() || busy_)std::terminate();}
+    ~ComponentJobPump(){if(thread_!=current_thread_id() || busy_)std::terminate();}
     const std::string& terminal_error() const noexcept { return terminal_error_; }
 
     // Collect at a quiescent product boundary before admitting another root.
@@ -352,7 +353,7 @@ public:
                              void* host_wake_context=nullptr,
                              const std::atomic<bool>* native_yield_signal=nullptr){
         error.clear();
-        if(thread_!=std::this_thread::get_id() || busy_ || !quantum){
+        if(thread_!=current_thread_id() || busy_ || !quantum){
             error="job pump requires its idle owner thread and positive quantum";return std::nullopt;
         }
         runtime_.service_candidate_work();

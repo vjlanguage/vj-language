@@ -17,6 +17,7 @@ class ComponentAdmittedExecutionKey;
 class ComponentAdmittedExecutionKey final {
     friend class ComponentAggregateExecutor;
     friend class ComponentJobOperations;
+    friend class ComponentJobFrames;
     ComponentAdmittedExecutionKey() = default;
 };
 // One nonowning typed access contract for an admitted lexical storage borrow.
@@ -86,6 +87,17 @@ class ComponentValueAccess final {
             if(binding!=UINT32_MAX && !bindings_.empty() && bindings_[binding]){error="shared local requires its canonical cell owner";return nullptr;}
             return &layout_->ranges().values[value];
         }
+        const ValueRange* range_admitted(std::uint32_t value,
+            const ComponentAdmittedExecutionKey&,std::string& error)const{
+            if(value>=initialized_.size() || value>=layout_->ranges().values.size()){
+                error="admitted component value is outside its checked frame";return nullptr;
+            }
+            const auto* at=&layout_->ranges().values[value];
+            if(!cells_.empty() && cells_[value].payload){error="shared local requires its canonical cell owner";return nullptr;}
+            const auto binding=layout_->binding_index(value);
+            if(binding!=UINT32_MAX && !bindings_.empty() && bindings_[binding]){error="shared local requires its canonical cell owner";return nullptr;}
+            return at;
+        }
         VjValue reference(IRTypeKind kind,std::uint64_t payload)const noexcept{
             if(kind==IR_TYPE_TASK)return {VJ_VALUE_TASK_HANDLE,references_->task_arena,payload};
             if(kind==IR_TYPE_FUNCTION)return {VJ_VALUE_FUNCTION_ID,references_->value_arena,payload};
@@ -106,7 +118,9 @@ class ComponentValueAccess final {
             if(!words.empty())std::memmove(components_.data()+at->offset,words.data(),words.size_bytes());
             mark_initialized(value);return true;
         }
-        bool transfer_payload(std::span<const ComponentTransfer> transfers,std::string& error){
+        template<bool Admitted,class ResolveRange>
+        bool transfer_payload_impl(std::span<const ComponentTransfer> transfers,
+            std::string& error,ResolveRange&& resolve_range){
             const bool singleton = transfers.size() == 1;
             if (!singleton) {
                 for (const auto transfer : transfers) {
@@ -115,8 +129,10 @@ class ComponentValueAccess final {
                 }
             }
             std::size_t cursor=0;
-            for(const auto transfer:transfers){const auto* to=range(transfer.destination,error);const auto* from=range(transfer.source,error);if(!to||!from)return false;
-                if(to->shape!=from->shape){error="component transfer source and destination shapes differ";return false;}
+            for(const auto transfer:transfers){const auto* to=resolve_range(transfer.destination,error);const auto* from=resolve_range(transfer.source,error);if(!to||!from)return false;
+                if constexpr (!Admitted) {
+                    if(to->shape!=from->shape){error="component transfer source and destination shapes differ";return false;}
+                }
                 if(!is_initialized(transfer.source)){error="component transfer reads uninitialized source value "+std::to_string(transfer.source)+" for destination "+std::to_string(transfer.destination);return false;}
                 if(!writable(transfer.destination,error))return false;
                 if(!singleton && destinations_[transfer.destination]){error="component transfer writes a destination more than once";return false;}
@@ -136,6 +152,15 @@ class ComponentValueAccess final {
                 std::copy_n(staging_.begin()+cursor,count,components_.begin()+to.offset);cursor+=count;
             }
             for(const auto transfer:transfers)mark_initialized(transfer.destination);return true;
+        }
+        bool transfer_payload(std::span<const ComponentTransfer> transfers,std::string& error){
+            return transfer_payload_impl<false>(transfers,error,
+                [&](std::uint32_t value,std::string& detail){return range(value,detail);});
+        }
+        bool transfer_payload_admitted(std::span<const ComponentTransfer> transfers,
+            const ComponentAdmittedExecutionKey& key,std::string& error){
+            return transfer_payload_impl<true>(transfers,error,
+                [&](std::uint32_t value,std::string& detail){return range_admitted(value,key,detail);});
         }
         ComponentNativeFrame native_frame(void* context,ComponentNativeFrame::PublishReference publish,
             ComponentNativeFrame::ParallelTransfer parallel,ComponentNativeFrame::SynchronousOperation synchronous,
@@ -500,6 +525,11 @@ class ComponentValueAccess final {
         }
         bool parallel(std::span<const ComponentTransfer> transfers,std::string& error) {
             if(!transfer_payload(transfers,error))return false;
+            mutated();return true;
+        }
+        bool parallel_admitted(std::span<const ComponentTransfer> transfers,
+            const ComponentAdmittedExecutionKey& key,std::string& error) {
+            if(!transfer_payload_admitted(transfers,key,error))return false;
             mutated();return true;
         }
     };

@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/thread_identity.hpp"
 #include "vj/component_job_storage.hpp"
 #include "vj/component_native_callable.hpp"
 #include "vj/component_frame_layout.hpp"
@@ -536,7 +537,7 @@ private:
         }
 
     };
-    const std::thread::id thread_=std::this_thread::get_id();
+    const std::thread::id thread_=current_thread_id();
     std::shared_ptr<const CheckedValueLayouts> shapes_;
     std::shared_ptr<const ComponentReferenceOwner> references_;
     std::shared_ptr<const CheckedComponentProgram> program_owner_;
@@ -680,7 +681,7 @@ private:
     bool busy_=false,collecting_=false,enumerating_=false;
     struct Busy { bool& flag;explicit Busy(bool& value):flag(value){flag=true;}~Busy(){flag=false;} };
     bool enter(std::string& error,bool allow_busy=false)const{
-        if(thread_!=std::this_thread::get_id() || (!allow_busy && busy_) || collecting_ || enumerating_){error="typed job frame operation requires its idle owner thread";return false;}return true;
+        if(thread_!=current_thread_id() || (!allow_busy && busy_) || collecting_ || enumerating_){error="typed job frame operation requires its idle owner thread";return false;}return true;
     }
     bool valid(const Handle& handle,std::string& error)const{
         if(handle.slot_>=frames_.size() || !handle.storage_ ||
@@ -825,7 +826,7 @@ public:
         ComponentJobFrames& owner_;
     public:
         explicit CollectionLease(ComponentJobFrames& owner):owner_(owner){
-            if(owner_.thread_!=std::this_thread::get_id() || owner_.busy_ || owner_.collecting_ || owner_.enumerating_)
+            if(owner_.thread_!=current_thread_id() || owner_.busy_ || owner_.collecting_ || owner_.enumerating_)
                 throw std::logic_error("typed job collection requires its idle owner thread");
             {Busy guard(owner_.busy_);std::string error;if(!owner_.prune_roots(error))throw std::logic_error(error);}
             owner_.collecting_=true;
@@ -833,7 +834,7 @@ public:
         CollectionLease(const CollectionLease&)=delete;
         CollectionLease& operator=(const CollectionLease&)=delete;
         ~CollectionLease(){
-            if(owner_.thread_!=std::this_thread::get_id() || !owner_.collecting_ || owner_.busy_ || owner_.enumerating_)std::terminate();
+            if(owner_.thread_!=current_thread_id() || !owner_.collecting_ || owner_.busy_ || owner_.enumerating_)std::terminate();
             owner_.collecting_=false;
         }
     };
@@ -856,27 +857,27 @@ public:
     }
     ComponentJobFrames(const ComponentJobFrames&)=delete;
     ComponentJobFrames& operator=(const ComponentJobFrames&)=delete;
-    ~ComponentJobFrames(){if(thread_!=std::this_thread::get_id() || busy_ || collecting_ || enumerating_)std::terminate();}
+    ~ComponentJobFrames(){if(thread_!=current_thread_id() || busy_ || collecting_ || enumerating_)std::terminate();}
     // Equal cache contents are not interchangeable: published eligibility and
     // handoff state belong to the exact retained owners.
     [[nodiscard]] bool shares_native_cache_owners(const ComponentJobFrames& other) const noexcept {
         return native_direct_eligibility_cache_.get()==other.native_direct_eligibility_cache_.get() &&
             native_operation_handoff_sites_.get()==other.native_operation_handoff_sites_.get();
     }
-    std::size_t depth()const{if(thread_!=std::this_thread::get_id())throw std::logic_error("typed job depth requires its owner thread");return frames_.size();}
+    std::size_t depth()const{if(thread_!=current_thread_id())throw std::logic_error("typed job depth requires its owner thread");return frames_.size();}
     std::size_t retained_words()const {
-        if(thread_!=std::this_thread::get_id())return SIZE_MAX;
+        if(thread_!=current_thread_id())return SIZE_MAX;
         return storage_.retained_words()+continuation_storage_.retained_words();
     }
     std::size_t retained_record_capacity()const {
-        if(thread_!=std::this_thread::get_id())return SIZE_MAX;
+        if(thread_!=current_thread_id())return SIZE_MAX;
         return storage_.retained_record_capacity()+continuation_storage_.retained_record_capacity();
     }
     // A scheduler may retain an empty job owner for the next activation. Its
     // shape/storage arenas and immutable domain bindings are reusable once all
     // frame records have been retired; no task or execution state remains.
     bool reusable() const noexcept {
-        return thread_==std::this_thread::get_id() && !busy_ && !collecting_ &&
+        return thread_==current_thread_id() && !busy_ && !collecting_ &&
             !enumerating_ && frames_.empty();
     }
 private:
@@ -3334,7 +3335,7 @@ private:
             !environments || !roots || !roots->idle() ||
             (!environments->belongs_to(*program_owner_,*references_,*roots) &&
                 (!candidate_map || candidate_map->candidate()!=program_owner_.get() || !candidate_map->original() ||
-                 !(admitted_parent ? admitted_parent->thread_==std::this_thread::get_id() && admitted_parent->busy_ &&
+                 !(admitted_parent ? admitted_parent->thread_==current_thread_id() && admitted_parent->busy_ &&
                      admitted_parent->program_owner_.get()==program_owner_.get() && admitted_parent->environment_owner_.get()==environments.get() &&
                      admitted_parent->environment_roots_.get()==roots.get() && admitted_parent->environment_candidate_map_.get()==candidate_map.get()
                      : admitted_root ? admitted_root->consume(candidate_map) : candidate_map->current()) ||
@@ -4945,16 +4946,16 @@ public:
         // that proof as the boundary contract and avoids repeating the same
         // metadata lookup on every scheduler quantum; nested calls still
         // retain the borrow-depth and lifetime checks.
-        try { handle.storage_->with_words(handle.memory_,[&](auto words){
+        try { handle.storage_->with_words_admitted(handle.memory_,[&](auto words){
             auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*layout.storage().component_words);
             const auto& dimensions=layout.storage();
             ComponentValueAccess access(function.frame,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
                 {flags,dimensions.values},{flags+dimensions.values,dimensions.values},words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},words.subspan(dimensions.binding_offset,dimensions.binding_words));
             access.borrowed_values_ = record.borrowed_values;
+            static const ComponentAdmittedExecutionKey admitted_key;
             const auto read=[&](std::uint32_t value,std::uint64_t& bits){return access.scalar(value,bits,error);};
             const auto write=[&](std::uint32_t value,std::uint64_t bits,bool reference_value=false){return reference_value?access.publish_reference(value,bits,error):access.publish_scalar(value,bits,error);};
-            const auto parallel=[&](std::span<const ComponentTransfer> moves){
-                if(access.parallel(moves,error))return true;
+            const auto append_transfer_context=[&](std::span<const ComponentTransfer> moves){
                 error += " [phiBlock=" + std::to_string(cursor.block) +
                     ", predecessor=" + std::to_string(cursor.predecessor) + ", transfers=";
                 for(std::size_t i=0;i<moves.size();++i){
@@ -4962,6 +4963,15 @@ public:
                     error += std::to_string(moves[i].destination) + "<-" + std::to_string(moves[i].source);
                 }
                 error += "]";
+            };
+            const auto parallel=[&](std::span<const ComponentTransfer> moves){
+                if(access.parallel(moves,error))return true;
+                append_transfer_context(moves);
+                return false;
+            };
+            const auto parallel_admitted=[&](std::span<const ComponentTransfer> moves){
+                if(access.parallel_admitted(moves,admitted_key,error))return true;
+                append_transfer_context(moves);
                 return false;
             };
             const auto stop=[&](Action action,std::optional<std::uint32_t> result={},std::optional<ManagedCallRequest> managed_call={}){
@@ -5557,7 +5567,7 @@ public:
                 const auto& block=body.blocks[index];
                 if(!cursor.entered){const auto& plan=function.blocks[index];if(!plan.incoming.empty()){
                     const auto found=plan.incoming.find(cursor.predecessor);if(found==plan.incoming.end()){error="cursor phi predecessor is absent";fail();return;}
-                    if(!parallel(found->second)){fail();return;}}
+                    if(!parallel_admitted(found->second)){fail();return;}}
                     cursor.instruction=plan.first_non_phi;cursor.entered=true;
                 }
                 if(cursor.instruction==block.first_instruction+block.instruction_count){const auto& term=block.terminator;
@@ -5930,7 +5940,7 @@ public:
     static bool enumerate(const void* context,RootSink sink,void* sink_context,std::string& error){
         error.clear();
         if(!context||!sink){error="typed job roots require an owner and sink";return false;}
-        auto& job=*static_cast<ComponentJobFrames*>(const_cast<void*>(context));if(job.thread_!=std::this_thread::get_id() || job.busy_ || job.enumerating_){error="typed job root enumeration requires its permitted owner scope";return false;}Busy guard(job.enumerating_);
+        auto& job=*static_cast<ComponentJobFrames*>(const_cast<void*>(context));if(job.thread_!=current_thread_id() || job.busy_ || job.enumerating_){error="typed job root enumeration requires its permitted owner scope";return false;}Busy guard(job.enumerating_);
         for (const auto& frame : job.frames_)
             if(frame.producer && !sink(sink_context,std::span(&frame.producer->task,1),error))return false;
         for(const auto& frame : job.frames_){

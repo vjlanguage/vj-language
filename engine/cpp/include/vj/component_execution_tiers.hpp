@@ -978,12 +978,17 @@ public:
             if (ticket) ticket->mark_superseded();
             return;
         }
+        // Ticketless visits carry no per-request state. Atomically publishing
+        // the pending bit coalesces them without taking the ticket mutex; the
+        // exchange also orders this visit against a concurrent pending drain.
+        if (!ticket) {
+            (void)jit_pending_[function].exchange(true, std::memory_order_acq_rel);
+            return;
+        }
         std::lock_guard lock(jit_pending_mutex_);
         auto& pending = jit_pending_tickets_[function];
-        if (ticket) {
-            if (pending) ticket->mark_superseded();
-            else pending = std::move(ticket);
-        }
+        if (pending) ticket->mark_superseded();
+        else pending = std::move(ticket);
         jit_pending_[function].store(true, std::memory_order_release);
     }
 
@@ -1005,6 +1010,14 @@ public:
         if (!ticket && pinned &&
             jit_published_plans_[function].load(std::memory_order_acquire) == pinned &&
             program_->matches_published_function_plan(function, *pinned)) return true;
+        // Scheduler turns can revisit a hot function while its JIT task is
+        // still running. Preserve one retry for a newer plan without loading
+        // the shared plan pointer on every turn.
+        if (!ticket && jit_scheduled_ &&
+            jit_scheduled_[function].load(std::memory_order_acquire)) {
+            queue_pending_jit(function, {});
+            return false;
+        }
         auto requested = program_->current_function_plan(function);
         if (requested && jit_published_plans_[function].load(std::memory_order_acquire) == requested.get()) {
             if (ticket) ticket->mark_superseded();

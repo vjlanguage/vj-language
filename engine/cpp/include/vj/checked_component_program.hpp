@@ -1933,51 +1933,61 @@ private:
                 const auto& block = body.blocks[b];
                 function.block_indices[block.id] = static_cast<std::uint32_t>(b);
                 BlockPlan plan(block.first_instruction, allocation_memory);
+                const auto end = block.first_instruction + block.instruction_count;
+                while (plan.first_non_phi < end && body.instructions[plan.first_non_phi].opcode == VJ_CPP_OPCODE_PHI) {
+                    const auto& phi = body.instructions[plan.first_non_phi++];
+                    for (std::uint32_t input = 0; input < phi.phi_input_count; ++input) {
+                        const auto incoming = body.phi_inputs[phi.first_phi_input + input];
+                        plan.incoming.try_emplace(incoming.predecessor,
+                            ComponentCandidateAllocator<ComponentTransfer>{allocation_memory})
+                            .first->second.push_back({phi.result, incoming.value});
+                    }
+                }
                 if constexpr (image_restore) {
                     if (restore_blocks) {
-                    const auto& encoded = result->execution_image_->blocks[index][b];
-                    if (encoded.first_non_phi < block.first_instruction ||
-                        encoded.first_non_phi > block.first_instruction + block.instruction_count) {
-                        error = "execution image block first-non-phi index is invalid";
-                        return false;
-                    }
-                    plan.first_non_phi = encoded.first_non_phi;
-                    for (const auto& [predecessor, transfers] : encoded.incoming) {
-                        if (predecessor >= body.blocks.size()) {
-                            error = "execution image block predecessor is invalid";
+                        const auto& encoded = result->execution_image_->blocks[index][b];
+                        if (encoded.first_non_phi != plan.first_non_phi ||
+                            encoded.incoming.size() != plan.incoming.size()) {
+                            error = "execution image block plan differs from its admitted body";
                             return false;
                         }
-                        auto& destination = plan.incoming.try_emplace(predecessor,
-                            ComponentCandidateAllocator<ComponentTransfer>{allocation_memory}).first->second;
-                        for (const auto [value, source] : transfers) {
-                            if (value >= body.descriptor.value_count || source >= body.descriptor.value_count) {
-                                error = "execution image block transfer value is invalid";
+                        for (std::size_t entry = 0; entry < encoded.incoming.size(); ++entry) {
+                            const auto& [predecessor, transfers] = encoded.incoming[entry];
+                            if (std::find_if(encoded.incoming.begin(), encoded.incoming.begin() + entry,
+                                    [&](const auto& prior) { return prior.first == predecessor; }) !=
+                                encoded.incoming.begin() + entry) {
+                                error = "execution image block repeats a PHI predecessor";
                                 return false;
                             }
-                            destination.push_back({value, source});
-                        }
-                    }
-                    } else {
-                        const auto end = block.first_instruction + block.instruction_count;
-                        while (plan.first_non_phi < end && body.instructions[plan.first_non_phi].opcode == VJ_CPP_OPCODE_PHI) {
-                            const auto& phi = body.instructions[plan.first_non_phi++];
-                            for (std::uint32_t input = 0; input < phi.phi_input_count; ++input) {
-                                const auto incoming = body.phi_inputs[phi.first_phi_input + input];
-                                plan.incoming.try_emplace(incoming.predecessor,
-                                    ComponentCandidateAllocator<ComponentTransfer>{allocation_memory})
-                                    .first->second.push_back({phi.result, incoming.value});
+                            const auto expected = plan.incoming.find(predecessor);
+                            if (expected == plan.incoming.end() || expected->second.size() != transfers.size()) {
+                                error = "execution image PHI edge differs from its admitted body";
+                                return false;
+                            }
+                            for (std::size_t move = 0; move < transfers.size(); ++move) {
+                                if (transfers[move].first != expected->second[move].destination ||
+                                    transfers[move].second != expected->second[move].source) {
+                                    error = "execution image PHI transfer differs from its admitted body";
+                                    return false;
+                                }
                             }
                         }
                     }
-                } else {
-                    const auto end = block.first_instruction + block.instruction_count;
-                    while (plan.first_non_phi < end && body.instructions[plan.first_non_phi].opcode == VJ_CPP_OPCODE_PHI) {
-                        const auto& phi = body.instructions[plan.first_non_phi++];
-                        for (std::uint32_t input = 0; input < phi.phi_input_count; ++input) {
-                            const auto incoming = body.phi_inputs[phi.first_phi_input + input];
-                            plan.incoming.try_emplace(incoming.predecessor,
-                                ComponentCandidateAllocator<ComponentTransfer>{allocation_memory})
-                                .first->second.push_back({phi.result, incoming.value});
+                }
+                const auto& value_ranges = function.frame->ranges().values;
+                for (const auto& [predecessor, transfers] : plan.incoming) {
+                    if (predecessor >= body.blocks.size()) {
+                        error = "admitted PHI predecessor is outside its function body";
+                        return false;
+                    }
+                    for (const auto transfer : transfers) {
+                        if (transfer.destination >= value_ranges.size() ||
+                            transfer.source >= value_ranges.size() ||
+                            value_ranges[transfer.destination].shape == UINT32_MAX ||
+                            value_ranges[transfer.source].shape == UINT32_MAX ||
+                            value_ranges[transfer.destination].shape != value_ranges[transfer.source].shape) {
+                            error = "admitted PHI transfer has incompatible frame ranges";
+                            return false;
                         }
                     }
                 }

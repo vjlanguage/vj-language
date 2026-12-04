@@ -123,7 +123,7 @@ private:
     [[nodiscard]] static bool current_plan_and_body(const CheckedComponentProgram& owner,
         std::uint32_t function,const CheckedComponentProgram::FunctionPlan* plan) noexcept {
         if(!plan || function>=owner.functions_.size() || !owner.functions_[function].certificate ||
-           !owner.is_current_function_plan(function,plan))return false;
+           !owner.is_current_function_plan(function,*plan))return false;
         const auto body=std::atomic_load_explicit(&owner.functions_[function].certificate->body,std::memory_order_acquire);
         return body && plan->body_owner.get()==body.get();
     }

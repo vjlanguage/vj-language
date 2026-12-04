@@ -1,4 +1,5 @@
 #pragma once
+#include "vj/thread_identity.hpp"
 #include "vj/component_process_environment.hpp"
 #include "vj/component_timer_service.hpp"
 #include "vj/native_clock.hpp"
@@ -92,13 +93,13 @@ class ComponentHostExecutor final : public ComponentInlineHost {
     std::optional<std::pair<std::string,std::string>> directories_;
     std::FILE* output_ = nullptr; // Borrowed for the executor lifetime.
     std::uint32_t filesystem_task_word_ = 0;
-    const std::thread::id thread_ = std::this_thread::get_id();
+    const std::thread::id thread_ = current_thread_id();
     bool busy_ = false;
     std::uint64_t diagnostic_request_id_ = 0;
     struct Busy { bool& flag; explicit Busy(bool& value) : flag(value) { flag = true; } ~Busy() { flag = false; } };
     bool idle(std::string& error) const {
         error.clear();
-        if (thread_ != std::this_thread::get_id() || busy_) { error = "native host driving requires its idle execution owner"; return false; }
+        if (thread_ != current_thread_id() || busy_) { error = "native host driving requires its idle execution owner"; return false; }
         return true;
     }
     const std::string* current_directory(std::string& error) {
@@ -150,7 +151,7 @@ class ComponentHostExecutor final : public ComponentInlineHost {
         : program_(std::move(program)), heap_(std::move(heap)), references_(std::move(references)), roots_(std::move(roots)) {}
 public:
     void set_request_diagnostic_id(std::uint64_t request) noexcept override {
-        if (thread_ != std::this_thread::get_id() || busy_) std::terminate();
+        if (thread_ != current_thread_id() || busy_) std::terminate();
         diagnostic_request_id_ = request;
     }
     bool set_request_tier_ledger(ComponentRequestTierLedger<256>* ledger, std::string& error) {
@@ -813,7 +814,7 @@ public:
     ComponentHostExecutor(const ComponentHostExecutor&) = delete;
     ComponentHostExecutor& operator=(const ComponentHostExecutor&) = delete;
     ~ComponentHostExecutor() {
-        if (thread_ != std::this_thread::get_id() || busy_) std::terminate();
+        if (thread_ != current_thread_id() || busy_) std::terminate();
         std::string error; if (!close_native(error)) std::terminate();
         if (rate_limit_samples_) {
             std::fprintf(stderr,
@@ -1267,7 +1268,7 @@ public:
     }
     bool execute_string(const ComponentOperationPlan& plan,ComponentValueAccess& frame,std::string& error){
         error.clear();
-        if(thread_!=std::this_thread::get_id() || busy_){
+        if(thread_!=current_thread_id() || busy_){
             error="synchronous String execution requires its exact borrowed frame owner";return false;
         }
         const auto owner=program_->function_plan(plan.function(),error);
@@ -1434,7 +1435,7 @@ public:
         CompleteEffect complete_effect,std::string& error){
         error.clear();
         auto origin = heap_->allocation_origin_scope(ComponentHeap::AllocationOrigin::HostResult);
-        if(thread_!=std::this_thread::get_id() || busy_ || !program_ || !references_ ||
+        if(thread_!=current_thread_id() || busy_ || !program_ || !references_ ||
             function>=program_->functions().size() || active_plan.body_owner.get()!=&body ||
             !active_plan.frame || active_plan.frame->owner().get()!=program_->shapes().get() ||
             frame.layout().get()!=active_plan.frame.get() ||
