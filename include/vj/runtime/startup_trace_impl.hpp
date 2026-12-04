@@ -24,6 +24,8 @@ inline constexpr std::array kStartupTraceDurationPhases = {
     "cpp.component-tier.jit-scheduled-to-published",
     "cpp.scheduler.advance",
     "cpp.component-baseline.compile-lock-wait",
+    "cpp.component-runtime.aot-shared-catalog",
+    "cpp.component-runtime.aot-worker-catalog",
     "cpp.component-tier.jit-compile-failed-duration",
     "cpp.component-tier.trace-published",
     "cpp.component-trace.compile-duration",

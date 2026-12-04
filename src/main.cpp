@@ -980,10 +980,10 @@ int main(int argc, char** argv) try {
     const auto run_product = [&](std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> program,
                                  const std::string& source_path, bool aot_package,
                                  std::shared_ptr<const vj::engine::cpp::ComponentNativeImage> native_image,
-                                 bool signal_shutdown) {
+                                 bool signal_shutdown, bool source_launch = false) {
         const auto status = vj_cpp_product_run_process(std::move(program), source_path.c_str(),
             error, sizeof(error), trace_hook, trace_context, signal_shutdown, storage, aot_package,
-            std::move(native_image));
+            std::move(native_image), source_launch);
         if (!status) std::fprintf(stderr, "Error: %s\n", error);
         return status.value_or(1);
     };
@@ -1135,7 +1135,7 @@ int main(int argc, char** argv) try {
         // runtime and making source-cold startup depend on artifact I/O.
         install_arguments(source_path, argc, argv, argument_start);
         return run_product(std::move(component), source_path, artifact_aot_package,
-            std::move(artifact_native_image), standalone);
+            std::move(artifact_native_image), standalone, /*source_launch=*/true);
     }
     std::fprintf(stderr, "Error: command did not select an executable package path\n");
     return 1;
