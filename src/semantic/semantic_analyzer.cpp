@@ -8903,11 +8903,11 @@ static void semantic_collect_decl_impl(SemanticAnalyzer* analyzer, ASTDecl* decl
                             symbol_mark_initialized(sym);
                         }
 
-                        // Deferred source modules resolve qualified members through the
-                        // authenticated module owner on demand.  Materializing every
-                        // alias::member symbol here defeats deferred bodies and makes
-                        // importing a large module pay for its complete export surface.
-                        if (analyzer->config.defer_function_bodies) {
+                        // Package-owned aliases resolve qualified members through the
+                        // authenticated module owner on demand. Materializing every
+                        // alias::member symbol here makes each import pay for the full
+                        // export surface even though the module already owns an index.
+                        if (analyzer->config.defer_function_bodies || analyzer->package_session) {
                             break;
                         }
                         for (size_t j = 0; j < module->symbol_count; j++) {

@@ -1,0 +1,23 @@
+struct Box {
+    value: int
+}
+
+interface Reader {
+    func read() -> int;
+}
+
+func consume(reader: Reader) -> int {
+    return reader.read();
+}
+
+impl Reader for Box {
+    func read(self: Box) -> int {
+        return self.value;
+    }
+}
+
+func main() -> int {
+    let box = Box { value: 42 };
+    assert(consume(box) == 42, "interface call should return the receiver's value");
+    return 0;
+}
