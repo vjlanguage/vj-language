@@ -31,7 +31,7 @@ export default defineConfig({
               (request.method === "GET" || request.method === "HEAD")) {
               const article = await getPublicMetadata(parsed, apiTarget);
               if (article.redirect) {
-                response.writeHead(301, { Location: article.redirect + parsed.search, "Cache-Control": "no-cache" }).end();
+                response.writeHead(301, { Location: `${article.redirect}${parsed.search}`, "Cache-Control": "no-cache" }).end();
                 return;
               }
               response.statusCode = article.status;
@@ -49,7 +49,7 @@ export default defineConfig({
             if (request.method === "GET" || request.method === "HEAD") {
               const target = await legacyRedirectTarget(parsed.pathname, apiTarget);
               if (target) {
-                response.writeHead(301, { Location: target + parsed.search, "Cache-Control": "no-cache" }).end();
+                response.writeHead(301, { Location: `${target}${parsed.search}`, "Cache-Control": "no-cache" }).end();
                 return;
               }
             }

@@ -421,7 +421,7 @@ export function listPosts(page = 1, limit?: number): Promise<PostsPayload> {
 }
 
 export function getPost(slug: string, bodyPages: string[] = []): Promise<PostResponse> {
-  return getJson<PostResponse>(`/api/posts/${encodeURIComponent(slug)}${bodyPages.length ? "?" + new URLSearchParams(bodyPages.map((page) => ["body_page", page])).toString() : ""}`);
+  return getJson<PostResponse>(`/api/posts/${encodeURIComponent(slug)}${bodyPages.length ? `?${new URLSearchParams(bodyPages.map((page) => ["body_page", page])).toString()}` : ""}`);
 }
 
 export function getContentRedirect(collection: "posts" | "pages", slug: string): Promise<{ kind: "post" | "page"; slug: string }> {
@@ -452,7 +452,7 @@ export function setAdminPostDiscussion(id: string, accepting: boolean, version: 
 }
 
 export function getPage(slug: string, bodyPages: string[] = []): Promise<PageResponse> {
-  return getJson<PageResponse>(`/api/pages/${encodeURIComponent(slug)}${bodyPages.length ? "?" + new URLSearchParams(bodyPages.map((page) => ["body_page", page])).toString() : ""}`);
+  return getJson<PageResponse>(`/api/pages/${encodeURIComponent(slug)}${bodyPages.length ? `?${new URLSearchParams(bodyPages.map((page) => ["body_page", page])).toString()}` : ""}`);
 }
 
 export function getTaxonomyDirectory(kind: "categories" | "tags", page: number): Promise<ListPage<TaxonomyItem>> {

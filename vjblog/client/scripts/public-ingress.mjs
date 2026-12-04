@@ -164,7 +164,7 @@ export async function getPublicMetadata(url, apiOrigin) {
     const hasStaticHome = typeof site.home_page_slug === "string" && !!site.home_page_slug;
     if (url.pathname === "/" && hasStaticHome) {
       const page = await getArticle(`/pages/${encodePathSegment(site.home_page_slug)}`, apiOrigin, bodyPages);
-      if (page.status === 200) return { ...page, pathname: "/" + page.bodyPageSuffix, type: "website" };
+      if (page.status === 200) return { ...page, pathname: `/${page.bodyPageSuffix}`, type: "website" };
       if (page.status !== 404 || page.missingBodyPage) return page;
     }
     let page = requestedPage(url);

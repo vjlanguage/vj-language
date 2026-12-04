@@ -213,7 +213,7 @@ function ReaderTime({ value, language, className, includeTime = false }: {
 }) {
   const normalized = value.replace(/ UTC$/, "Z").replace(" ", "T");
   const iso = normalized.length > 10 && !/(?:Z|[+-]\d{2}:?\d{2})$/.test(normalized)
-    ? normalized + "Z" : normalized;
+    ? `${normalized}Z` : normalized;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return <time className={className}>{value}</time>;
   return <time className={className} dateTime={includeTime ? date.toISOString() : date.toISOString().slice(0, 10)}>
@@ -583,7 +583,7 @@ function BodyPagination({ content }: { content: { body_page?: string; body_total
       query.delete("body_page");
       if (page > 1) query.set("body_page", String(page));
       const search = query.toString();
-      return pathname + (search ? "?" + search : "");
+      return `${pathname}${search ? `?${search}` : ""}`;
     }} />;
 }
 
@@ -939,7 +939,7 @@ function AdminRoute({ children }: { children: ReactNode }) {
   const { pathname, search, hash } = useLocation();
   if (auth.status === "loading") return <StatusPanel label="Checking admin session…" busy />;
   if (auth.status === "unavailable") return <ErrorState error={auth.error} fallback="Unable to check the admin session." retry={() => void auth.refresh()} />;
-  if (auth.status === "signedOut") return <Navigate to="/admin/login" replace state={{ returnTo: pathname + search + hash }} />;
+  if (auth.status === "signedOut") return <Navigate to="/admin/login" replace state={{ returnTo: `${pathname}${search}${hash}` }} />;
   if (auth.user?.role === "author" && !/^\/admin\/posts(?:\/(?:new|[0-9]+(?:\/(?:review-history|revisions))?))?$/.test(pathname)) return <Navigate to="/admin/posts" replace />;
   return <>{auth.error !== null && <ErrorState error={auth.error} fallback="Unable to complete the session request." retry={() => void auth.refresh()} />}{children}</>;
 }
@@ -1730,10 +1730,10 @@ function AdminPostsPage() {
                         {post.status === "trash"
                           ? <DropdownMenuItem variant="destructive" onSelect={() => confirmTrash(post, true)}>{t("deletePermanently")}</DropdownMenuItem>
                           : <>
-                            <DropdownMenuItem asChild><Link to={"/admin/posts/" + post.id + "/revisions"} state={editorState}>{t("revisions")}</Link></DropdownMenuItem>
-                            <DropdownMenuItem asChild><Link to={"/admin/posts/" + post.id + "/review-history"} state={editorState}>{t("reviewHistory")}</Link></DropdownMenuItem>
+                            <DropdownMenuItem asChild><Link to={`/admin/posts/${post.id}/revisions`} state={editorState}>{t("revisions")}</Link></DropdownMenuItem>
+                            <DropdownMenuItem asChild><Link to={`/admin/posts/${post.id}/review-history`} state={editorState}>{t("reviewHistory")}</Link></DropdownMenuItem>
                             {post.status === "draft" && (post.review_state
-                              ? <DropdownMenuItem asChild><Link to={"/admin/reviews?status=" + encodeURIComponent(post.review_state)}>{t("reviewStatusAction", { status: t(reviewStateLabels[post.review_state] ?? "reviewChanged") })}</Link></DropdownMenuItem>
+                              ? <DropdownMenuItem asChild><Link to={`/admin/reviews?status=${encodeURIComponent(post.review_state)}`}>{t("reviewStatusAction", { status: t(reviewStateLabels[post.review_state] ?? "reviewChanged") })}</Link></DropdownMenuItem>
                               : <DropdownMenuItem onSelect={() => void submitReview(post.id, post.updated_at)}>{t("submitForReview")}</DropdownMenuItem>)}
                             <DropdownMenuItem onSelect={() => void changeDiscussion(post.id, post.accepting_comments !== "1", post.updated_at)}>
                               {t(post.accepting_comments === "1" ? "closeComments" : "openComments")}
@@ -2195,7 +2195,7 @@ function AdminPagesPage() {
             }} /></TableCell>
           <TableCell>{page.status === "trash" ? page.title || page.slug : <Link to={`/admin/pages/${page.id}`} state={editorState}>{page.title || page.slug}</Link>}<small>{page.slug}</small>{page.is_private === "1" && <small>Private</small>}
             <div className="compact-admin-inline-metadata">
-              {columns.visible("Status") && <span className={"status-badge status-" + page.status}>{t(publicationStatusLabels.get(page.status) ?? page.status, { defaultValue: page.status })}</span>}
+              {columns.visible("Status") && <span className={`status-badge status-${page.status}`}>{t(publicationStatusLabels.get(page.status) ?? page.status, { defaultValue: page.status })}</span>}
               {columns.visible("Updated") && <small>{page.updated_at}</small>}
             </div>
           </TableCell>
@@ -2217,7 +2217,7 @@ function AdminPagesPage() {
                 {page.status === "trash"
                   ? <DropdownMenuItem variant="destructive" onSelect={() => confirmTrash(page, true)}>{t("deletePermanently")}</DropdownMenuItem>
                   : <>
-                      <DropdownMenuItem asChild><Link to={"/admin/pages/" + page.id + "/revisions"} state={editorState}>{t("revisions")}</Link></DropdownMenuItem>
+                      <DropdownMenuItem asChild><Link to={`/admin/pages/${page.id}/revisions`} state={editorState}>{t("revisions")}</Link></DropdownMenuItem>
                       {page.status === "published" && <DropdownMenuItem onSelect={() => { setEdit(null); setNavigationEdit(page); }}>
                         {t("editNavigation")}
                       </DropdownMenuItem>}
@@ -2818,7 +2818,7 @@ function AdminWordPressAttachmentsPage() {
         stage = "upload";
         const upload = new FormData();
         upload.set("wordpress_transfer", "1");
-        upload.set("file", file, prefix + extension);
+        upload.set("file", file, `${prefix}${extension}`);
         upload.set("alt_text", String(fields.get("alt_text") ?? ""));
         upload.set("caption", String(fields.get("caption") ?? ""));
         const uploaded = await uploadAdminMedia(upload);

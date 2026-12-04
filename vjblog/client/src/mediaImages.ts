@@ -4,7 +4,7 @@ export type ImageSlot = keyof typeof imageStyles;
 
 export function mediaPath(src: string): string {
   const origin = typeof window === "undefined" ? "" : window.location.origin;
-  return origin && src.startsWith(origin + "/") ? src.slice(origin.length) : src;
+  return origin && src.startsWith(`${origin}/`) ? src.slice(origin.length) : src;
 }
 
 export function styledMediaImage(src: string, slot: ImageSlot): string {

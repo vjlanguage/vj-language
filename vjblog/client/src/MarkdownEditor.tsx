@@ -30,7 +30,7 @@ function localizeMarkdownCommand(command: ICommand, t: TFunction): ICommand {
   if (!heading && !key) return command;
   const label = heading ? t("markdownHeading", { level: heading[1] }) : t(key);
   const shortcut = command.buttonProps?.["aria-label"]?.match(/ \(ctrl .+\)$/i)?.[0] ?? "";
-  const buttonProps = { ...command.buttonProps, "aria-label": label + shortcut, title: label + shortcut };
+  const buttonProps = { ...command.buttonProps, "aria-label": `${label}${shortcut}`, title: `${label}${shortcut}` };
   return Array.isArray(command.children)
     ? { ...command, buttonProps, children: command.children.map((child) => localizeMarkdownCommand(child, t)) }
     : { ...command, buttonProps };
@@ -144,7 +144,7 @@ export default function MarkdownEditor({ id, value, onChange, onBusyChange, onUp
   }
 
   function insertText(text: string, { field, start, end } = editorSelection()) {
-    const next = value.slice(0, start) + text + value.slice(end);
+    const next = `${value.slice(0, start)}${text}${value.slice(end)}`;
     const position = start + text.length;
     if (next === value) {
       field?.focus();
@@ -195,7 +195,7 @@ export default function MarkdownEditor({ id, value, onChange, onBusyChange, onUp
       }
       let uploadedMarkdown: string | undefined;
       if (inserts.length) {
-        uploadedMarkdown = insertText((retry ? "\n\n" : "") + inserts.join("\n\n"), selection);
+        uploadedMarkdown = insertText(`${(retry ? "\n\n" : "")}${inserts.join("\n\n")}`, selection);
         setMediaOpen(false);
         if (privateDocument) privateFiles.retry();
         else onUploaded();

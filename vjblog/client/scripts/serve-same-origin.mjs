@@ -67,7 +67,7 @@ async function serveStatic(request, response) {
   if (!filename && (request.method === "GET" || request.method === "HEAD")) {
     const target = await legacyRedirectTarget(pathname, apiOrigin);
     if (target) {
-      response.writeHead(301, { Location: target + url.search, "Cache-Control": "no-cache" }).end();
+      response.writeHead(301, { Location: `${target}${url.search}`, "Cache-Control": "no-cache" }).end();
       return;
     }
   }
@@ -82,7 +82,7 @@ async function serveStatic(request, response) {
       filename === resolve(clientRoot, "index.html") && hasPublicMetadata(pathname)) {
     const article = await getPublicMetadata(url, apiOrigin);
     if (article.redirect) {
-      response.writeHead(301, { Location: article.redirect + url.search, "Cache-Control": "no-cache" }).end();
+      response.writeHead(301, { Location: `${article.redirect}${url.search}`, "Cache-Control": "no-cache" }).end();
       return;
     }
     response.statusCode = article.status;
