@@ -6,6 +6,11 @@ run_selected_case() {
     assert_header 'X-Content-Type-Options: nosniff' "GET /api/posts sends nosniff"
     assert_header 'Cache-Control: no-store, max-age=0, must-revalidate' "GET /api/posts disables session-sensitive caching"
 
+    cp "$BODY" "$RUN_ROOT/default-posts.json"
+    request "$BASE/api/posts?page=1&limit=invalid"
+    assert_status 200 "GET /api/posts normalizes default pagination"
+    cmp "$BODY" "$RUN_ROOT/default-posts.json" || fail "default-equivalent pagination changed the response"
+
     request "$BASE/api/posts?limit=2&page=1"
     assert_status 200 "GET /api/posts accepts limit and page together"
     assert_body '"page":"1"' "GET /api/posts preserves the requested page"

@@ -79,33 +79,48 @@ async func handleFeed(database: Database, _request: Request) -> Response {
     }
 }
 
-async func handleMetadata(database: Database, _request: Request) -> Response {
-    let queried = await db.queryOrNull(database,
-        "SELECT json_object(" +
-        "'site_title', COALESCE((SELECT value FROM site_settings WHERE key = 'site_title'), ''), " +
-        "'site_tagline', COALESCE((SELECT value FROM site_settings WHERE key = 'site_tagline'), ''), " +
-        "'site_description', COALESCE((SELECT value FROM site_settings WHERE key = 'site_description'), ''), " +
-        "'site_about_url', COALESCE((SELECT value FROM site_settings WHERE key = 'site_about_url'), ''), " +
-        "'site_github_url', COALESCE((SELECT value FROM site_settings WHERE key = 'site_github_url'), ''), " +
-        "'site_x_url', COALESCE((SELECT value FROM site_settings WHERE key = 'site_x_url'), ''), " +
-        "'site_footer_text', COALESCE((SELECT value FROM site_settings WHERE key = 'site_footer_text'), ''), " +
-        "'site_logo_storage_path', COALESCE(logo.storage_path, ''), " +
-        "'site_logo_alt_text', COALESCE(logo.alt_text, ''), " +
-        "'site_favicon_storage_path', COALESCE(favicon.storage_path, ''), " +
-        "'home_page_slug', COALESCE(home.slug, ''), 'public_theme', COALESCE((SELECT value FROM site_settings WHERE key = 'public_theme'), 'default')) " +
-        "FROM (SELECT 1) " +
-        "LEFT JOIN media AS logo ON logo.id = (SELECT value FROM site_settings WHERE key = 'site_logo_media_id') " +
-        "LEFT JOIN media AS favicon ON favicon.id = (SELECT value FROM site_settings WHERE key = 'site_favicon_media_id') " +
-        "LEFT JOIN pages AS home ON home.id = (SELECT value FROM site_settings WHERE key = 'home_page_id') AND home.status = 'published' AND home.is_private = 0 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = home.id)",
-        [])
+const METADATA_PROJECTION: string =
+    "SELECT json_object(" +
+    "'site_title', COALESCE((SELECT value FROM site_settings WHERE key = 'site_title'), ''), " +
+    "'site_tagline', COALESCE((SELECT value FROM site_settings WHERE key = 'site_tagline'), ''), " +
+    "'site_description', COALESCE((SELECT value FROM site_settings WHERE key = 'site_description'), ''), " +
+    "'site_about_url', COALESCE((SELECT value FROM site_settings WHERE key = 'site_about_url'), ''), " +
+    "'site_github_url', COALESCE((SELECT value FROM site_settings WHERE key = 'site_github_url'), ''), " +
+    "'site_x_url', COALESCE((SELECT value FROM site_settings WHERE key = 'site_x_url'), ''), " +
+    "'site_footer_text', COALESCE((SELECT value FROM site_settings WHERE key = 'site_footer_text'), ''), " +
+    "'site_logo_storage_path', COALESCE(logo.storage_path, ''), " +
+    "'site_logo_alt_text', COALESCE(logo.alt_text, ''), " +
+    "'site_favicon_storage_path', COALESCE(favicon.storage_path, ''), " +
+    "'home_page_slug', COALESCE(home.slug, ''), 'public_theme', COALESCE((SELECT value FROM site_settings WHERE key = 'public_theme'), 'default')) " +
+    "FROM (SELECT 1) " +
+    "LEFT JOIN media AS logo ON logo.id = (SELECT value FROM site_settings WHERE key = 'site_logo_media_id') " +
+    "LEFT JOIN media AS favicon ON favicon.id = (SELECT value FROM site_settings WHERE key = 'site_favicon_media_id') " +
+    "LEFT JOIN pages AS home ON home.id = (SELECT value FROM site_settings WHERE key = 'home_page_id') AND home.status = 'published' AND home.is_private = 0 AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = home.id)"
+
+const METADATA_SNAPSHOT: string =
+    "SELECT revision, CASE WHEN revision = ? THEN NULL ELSE (" + METADATA_PROJECTION +
+    ") END FROM public_metadata_revision WHERE id = 1 AND revision > 0"
+
+struct MetadataSnapshot {
+    revision: SqlValue,
+    response: Response,
+    observed: int,
+}
+
+async func handleMetadata(database: Database) -> Response {
+    let queried = await db.queryOrNull(database, METADATA_PROJECTION, [])
     if queried == null { return siteReadUnavailable(); }
     let rows = queried ?? []
     if rows.length == 0 { return siteReadUnavailable(); }
+    return metadataResponse(text(rows[0][0]))
+}
+
+func metadataResponse(body: string) -> Response {
     return Response {
         filePath: "", removeFileAfterOpen: false,
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
-        body: text(rows[0][0]),
+        body: body,
     }
 }
 
@@ -203,7 +218,8 @@ async func legacyRedirect(database: Database, request: Request) -> Response {
     return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: text(matches[0][0]) }
 }
 
-export func publicFeedRoutes(database: Database) -> [Route] {
+export func publicFeedRoutes(database: Database, snapshotAvailable: bool) -> [Route] {
+    mut snapshot = MetadataSnapshot { revision: SqlValue::Integer(0), response: metadataResponse(""), observed: -1 }
     return [
         Route { method: "GET", pattern: "/api/legacy-redirect", handler: (request: Request, _parameters: [PathParameter]) => legacyRedirect(database, request) },Route {
         method: "GET",
@@ -212,7 +228,24 @@ export func publicFeedRoutes(database: Database) -> [Route] {
     }, Route {
         method: "GET",
         pattern: "/api/metadata",
-        handler: (request: Request, _parameters: [PathParameter]) => handleMetadata(database, request),
+        handler: async (_request: Request, _parameters: [PathParameter]) => {
+            if !snapshotAvailable { return await handleMetadata(database); }
+            let cached = snapshot
+            let before = db.observeRevision(database) ?? -1
+            if before >= 0 && before == cached.observed { return cached.response; }
+            let rows = await db.queryOrNull(database, METADATA_SNAPSHOT, [cached.revision]) ?? []
+            if rows.length == 0 { return await handleMetadata(database); }
+            mut response: Response
+            match rows[0][1] {
+                SqlValue::Null => { response = cached.response; }
+                SqlValue::String(body) => { response = metadataResponse(body); }
+                _ => { return siteReadUnavailable(); }
+            }
+            mut observed = db.observeRevision(database) ?? -1
+            if observed != before { observed = -1; }
+            snapshot = MetadataSnapshot { revision: rows[0][0], response: response, observed: observed }
+            return response;
+        },
     }, Route {
         method: "GET",
         pattern: "/api/navigation",

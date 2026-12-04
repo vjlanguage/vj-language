@@ -1,0 +1,54 @@
+const TIMESTAMP_PATTERN: string = "'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]'";
+const DEPTHS: string = "(SELECT column1 AS depth FROM (VALUES (1),(2),(3),(4),(6),(7),(9),(10),(12),(13),(15),(16),(18),(19)))";
+const PENDING_BACKFILL: string = "NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='public_scheduled_prefix_insert')";
+
+func canonical(stamp: string) -> string {
+    return "length(CAST(" + stamp + " AS BLOB))=19 AND " + stamp + " GLOB " + TIMESTAMP_PATTERN;
+}
+
+func eligible(row: string) -> string {
+    return row + ".is_private=0 AND " + row + ".status='scheduled' AND " + canonical(row + ".published_at");
+}
+
+func post(alias: string) -> string {
+    return "SELECT " + alias + ".published_at AS stamp WHERE " + eligible(alias) +
+        " AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id=" + alias + ".id)";
+}
+
+func trash(alias: string) -> string {
+    return "SELECT p.published_at AS stamp FROM posts p WHERE p.id=" + alias + ".post_id AND " + eligible("p");
+}
+
+func add(stamps: string) -> string {
+    return "INSERT INTO public_scheduled_prefix(depth,prefix,n) " +
+        "SELECT depth,substr(stamp,1,depth),1 FROM (" + stamps + ") CROSS JOIN " + DEPTHS +
+        " WHERE true ON CONFLICT(depth,prefix) DO UPDATE SET n=n+1;";
+}
+
+func remove(stamps: string) -> string {
+    let keys = "(depth,prefix) IN (SELECT depth,substr(stamp,1,depth) FROM (" + stamps + ") CROSS JOIN " + DEPTHS + ")";
+    return "UPDATE public_scheduled_prefix SET n=n-1 WHERE " + keys + "; " +
+        "DELETE FROM public_scheduled_prefix WHERE n=0 AND " + keys + ";";
+}
+
+export func statements() -> [string] {
+    return [
+        "CREATE TABLE IF NOT EXISTS public_scheduled_prefix (depth INTEGER, prefix TEXT, n INTEGER NOT NULL CHECK(n>=0), PRIMARY KEY(depth,prefix)) WITHOUT ROWID",
+        "CREATE INDEX IF NOT EXISTS idx_posts_public_scheduled_exception ON posts(published_at) " +
+            "WHERE is_private=0 AND status='scheduled' AND published_at IS NOT NULL AND NOT (" + canonical("published_at") + ")",
+        "DELETE FROM public_scheduled_prefix WHERE " + PENDING_BACKFILL,
+        "INSERT INTO public_scheduled_prefix(depth,prefix,n) " +
+            "SELECT depth,substr(p.published_at,1,depth),count(*) FROM posts p CROSS JOIN " + DEPTHS +
+            " WHERE " + PENDING_BACKFILL + " AND " + eligible("p") +
+            " AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id=p.id) GROUP BY 1,2",
+        "CREATE TRIGGER IF NOT EXISTS public_scheduled_prefix_insert AFTER INSERT ON posts BEGIN " + add(post("NEW")) + " END",
+        "CREATE TRIGGER IF NOT EXISTS public_scheduled_prefix_update AFTER UPDATE OF id,published_at,status,is_private ON posts " +
+            "WHEN OLD.id IS NOT NEW.id OR OLD.published_at IS NOT NEW.published_at OR OLD.status IS NOT NEW.status OR OLD.is_private IS NOT NEW.is_private " +
+            "BEGIN " + remove(post("OLD")) + " " + add(post("NEW")) + " END",
+        "CREATE TRIGGER IF NOT EXISTS public_scheduled_prefix_delete BEFORE DELETE ON posts BEGIN " + remove(post("OLD")) + " END",
+        "CREATE TRIGGER IF NOT EXISTS public_scheduled_prefix_trash_insert AFTER INSERT ON post_trash BEGIN " + remove(trash("NEW")) + " END",
+        "CREATE TRIGGER IF NOT EXISTS public_scheduled_prefix_trash_delete AFTER DELETE ON post_trash BEGIN " + add(trash("OLD")) + " END",
+        "CREATE TRIGGER IF NOT EXISTS public_scheduled_prefix_trash_update AFTER UPDATE OF post_id ON post_trash " +
+            "WHEN OLD.post_id IS NOT NEW.post_id BEGIN " + add(trash("OLD")) + " " + remove(trash("NEW")) + " END",
+    ];
+}

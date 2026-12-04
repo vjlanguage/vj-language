@@ -183,23 +183,24 @@ async func main() -> int {
     startupMark(traceStartup, "login_key_initialization", startupStartedAtMs)
     let database: Database = await db.open(config.databaseUrl)
     startupMark(traceStartup, "database_open", startupStartedAtMs)
-    let schemaReadyAtStartup = await schema.schemaReady(database)
-    if !schemaReadyAtStartup {
+    let runtimeSchema = await schema.runtimeSchema(database)
+    if !runtimeSchema.ready {
         await db.close(database)
         io.print("VJBlog schema is not ready; run vjblog/migrate.vj before starting the API")
         return 78
     }
     startupMark(traceStartup, "schema_validation", startupStartedAtMs)
     if shouldListen(config.environment) {
+        let publicOrigin = discovery.publicOrigin(config.environment)
         let services = ApplicationServices {
             database: database,
             rootDir: config.rootDir,
             environment: config.environment,
             loginConfig: configuredLogin,
+            publicOrigin: publicOrigin,
         }
-        let application = routes.applicationRoutes(services, schemaReadyAtStartup)
+        let application = routes.applicationRoutes(services, runtimeSchema)
         startupMark(traceStartup, "route_table", startupStartedAtMs)
-        let publicOrigin = discovery.publicOrigin(config.environment)
         let policy = apiPolicies.apiPolicies(
             config.environment,
             strings.trim(env.get("VJBLOG_CORS_ORIGIN")),

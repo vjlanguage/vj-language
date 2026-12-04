@@ -225,10 +225,10 @@ func pathAfter(path: string, prefix: string) -> string {
 async func handle(next: Handler, secured: Handler, request: Request, site: WebSite) -> Response {
     let rawPath = request.path
     if strings.startsWith(rawPath, "/media/oss/") { return await next(request); }
-    if rawPath == "/health" || rawPath == "/api" || strings.startsWith(rawPath, "/api/") ||
+    if rawPath == "/health" || rawPath == "/api" ||
         rawPath == "/rss.xml" || rawPath == "/feed.xml" || rawPath == "/sitemap.xml" || rawPath == "/robots.txt" ||
         strings.startsWith(rawPath, "/media/private/") {
-        if request.method == "HEAD" && !strings.startsWith(rawPath, "/api/") && !strings.startsWith(rawPath, "/media/") {
+        if request.method == "HEAD" && !strings.startsWith(rawPath, "/media/") {
             return await secured(getRequest(request, rawPath, request.query))
         }
         return await secured(request)
@@ -270,7 +270,10 @@ async func handle(next: Handler, secured: Handler, request: Request, site: WebSi
 
 func wrap(next: Handler, site: WebSite, policy: Middleware) -> Handler {
     let secured = policy(next)
-    return (request: Request) => handle(next, secured, request, site)
+    return (request: Request) => {
+        if strings.startsWith(request.path, "/api/") { return secured(request); }
+        return handle(next, secured, request, site);
+    }
 }
 
 export func webIngress(dist: string, root: string, html: string, origin: string, coverStyle: string, policy: Middleware) -> Middleware {

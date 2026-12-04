@@ -1,3 +1,4 @@
+import { RuntimeSchema } from "vjblog/src/db/schemaTyped"
 import { Database } from "std.db"
 import { Route } from "std.httpRouter"
 import archive from "vjblog/src/api/publicArchiveRoutes"
@@ -12,10 +13,10 @@ import taxonomy from "vjblog/src/api/publicTaxonomyRoutes"
 
 /// Construct the migrated public-read routes under one application owner.
 /// The caller owns the database and process configuration for the server lifetime.
-export func publicApplicationRoutes(database: Database, rootDir: string, environment: string, schemaReadyAtStartup: bool) -> [Route] {
+export func publicApplicationRoutes(database: Database, rootDir: string, environment: string, origin: string, schema: RuntimeSchema) -> [Route] {
     mut routes: [Route] = []
 
-    for route in health.publicHealthRoutes(database, rootDir, environment, schemaReadyAtStartup) {
+    for route in health.publicHealthRoutes(database, rootDir, environment, schema.ready, schema.healthCount) {
         routes.append(route)
     }
     for route in taxonomy.publicTaxonomyRoutes(database) {
@@ -24,19 +25,19 @@ export func publicApplicationRoutes(database: Database, rootDir: string, environ
     for route in archive.publicArchiveRoutes(database) {
         routes.append(route)
     }
-    for route in feed.publicFeedRoutes(database) {
+    for route in feed.publicFeedRoutes(database, schema.metadata) {
         routes.append(route)
     }
-    for route in discovery.publicDiscoveryRoutes(database, environment) {
+    for route in discovery.publicDiscoveryRoutes(database, origin) {
         routes.append(route)
     }
-    for route in postList.publicPostListRoutes(database) {
+    for route in postList.publicPostListRoutes(database, schema.publicPosts, schema.scheduledPostCounts) {
         routes.append(route)
     }
     for route in details.publicDetailRoutes(database) {
         routes.append(route)
     }
-    for route in comments.publicCommentRoutes(database, environment, discovery.publicOrigin(environment)) { routes.append(route); }
+    for route in comments.publicCommentRoutes(database, environment, origin) { routes.append(route); }
     for route in search.publicSearchRoutes(database) {
         routes.append(route)
     }

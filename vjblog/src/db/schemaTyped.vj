@@ -3,6 +3,7 @@ import { Database, SqlValue } from "std.db";
 import { JsonField, JsonValue } from "std.jsonValue";
 import env from "std.env";
 import stringLib from "std.string";
+import scheduledPostCount from "./scheduledPostCount.vj";
 
 const usersSql: string = "CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','editor','author')), display_name TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT '', website_url TEXT NOT NULL DEFAULT '', github_url TEXT NOT NULL DEFAULT '', x_url TEXT NOT NULL DEFAULT '', avatar_media_id INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1, auth_version INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
 const listPreferencesSql: string = "CREATE TABLE IF NOT EXISTS admin_list_preferences (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, collection TEXT NOT NULL, page_size INTEGER NOT NULL CHECK (page_size IN (20, 50, 100)), PRIMARY KEY (user_id, collection))";
@@ -34,8 +35,107 @@ func adminPassword(environment: string) -> string {
     return "admin";
 }
 
-func schemaStatements() -> [string] {
+func publicPostsRevisionStatements() -> [string] {
+    mut statements = [
+        "CREATE TABLE IF NOT EXISTS public_posts_revision (id INTEGER PRIMARY KEY CHECK(id = 1), revision INTEGER NOT NULL)",
+        "INSERT OR IGNORE INTO public_posts_revision(id, revision) VALUES (1, 1)",
+    ];
+    for source in ["posts", "post_trash", "users", "media"] {
+        for operation in ["INSERT", "UPDATE", "DELETE"] {
+            statements.append(
+                "CREATE TRIGGER IF NOT EXISTS public_posts_revision_" + source + "_" + operation +
+                " AFTER " + operation + " ON " + source +
+                " BEGIN UPDATE public_posts_revision SET revision = revision + 1 WHERE id = 1; END");
+        }
+    }
+    // Replace the old broad triggers in the schema transaction. Only this
+    // setting contributes to the public post list.
+    for operation in ["INSERT", "UPDATE", "DELETE"] {
+        statements.append("DROP TRIGGER IF EXISTS public_posts_revision_site_settings_" + operation);
+    }
+    statements.append("CREATE TRIGGER public_posts_revision_site_settings_INSERT AFTER INSERT ON site_settings WHEN NEW.key = 'public_article_page_size' BEGIN UPDATE public_posts_revision SET revision = revision + 1 WHERE id = 1; END");
+    statements.append("CREATE TRIGGER public_posts_revision_site_settings_UPDATE AFTER UPDATE ON site_settings WHEN (OLD.key = 'public_article_page_size' OR NEW.key = 'public_article_page_size') AND (OLD.key IS NOT NEW.key OR OLD.value IS NOT NEW.value) BEGIN UPDATE public_posts_revision SET revision = revision + 1 WHERE id = 1; END");
+    statements.append("CREATE TRIGGER public_posts_revision_site_settings_DELETE AFTER DELETE ON site_settings WHEN OLD.key = 'public_article_page_size' BEGIN UPDATE public_posts_revision SET revision = revision + 1 WHERE id = 1; END");
+    return statements;
+}
+
+struct MetadataRevisionSource {
+    table: string,
+    predicate: string,
+}
+
+func publicMetadataRevisionStatements() -> [string] {
+    mut statements = [
+        "CREATE TABLE IF NOT EXISTS public_metadata_revision (id INTEGER PRIMARY KEY CHECK(id = 1), revision INTEGER NOT NULL)",
+        "INSERT OR IGNORE INTO public_metadata_revision(id, revision) VALUES (1, 1)",
+    ];
+    let settingsKeys = " IN ('site_title','site_tagline','site_description','site_about_url','site_github_url','site_x_url','site_footer_text','site_logo_media_id','site_favicon_media_id','home_page_id','public_theme')";
+    let mediaKeys = " IN (SELECT value FROM site_settings WHERE key IN ('site_logo_media_id','site_favicon_media_id'))";
+    let homeKey = " = (SELECT value FROM site_settings WHERE key='home_page_id')";
+    let sources = [
+        MetadataRevisionSource { table: "site_settings", predicate: ".key" + settingsKeys },
+        MetadataRevisionSource { table: "media", predicate: ".id" + mediaKeys },
+        MetadataRevisionSource { table: "pages", predicate: ".id" + homeKey },
+        MetadataRevisionSource { table: "page_trash", predicate: ".page_id" + homeKey },
+    ];
+    for entry in sources {
+        let source = entry.table;
+        let predicate = entry.predicate;
+        for operation in ["INSERT", "UPDATE", "DELETE"] {
+            let trigger = "public_metadata_revision_" + source + "_" + operation;
+            mut relevant = "NEW" + predicate;
+            if operation == "DELETE" { relevant = "OLD" + predicate; }
+            if operation == "UPDATE" { relevant = "OLD" + predicate + " OR NEW" + predicate; }
+            if source == "pages" && operation != "DELETE" {
+                // REPLACE may remove the configured page through its unique slug.
+                relevant = relevant + " OR EXISTS (SELECT 1 FROM site_settings AS home WHERE home.key='home_page_id' AND NOT EXISTS (SELECT 1 FROM pages WHERE pages.id=home.value))";
+            }
+            statements.append("DROP TRIGGER IF EXISTS " + trigger);
+            statements.append(
+                "CREATE TRIGGER " + trigger + " AFTER " + operation + " ON " + source + " WHEN " + relevant +
+                " BEGIN UPDATE public_metadata_revision SET revision = revision + 1 WHERE id = 1; END");
+        }
+    }
+    return statements;
+}
+
+func publicPostProjectionStatements() -> [string] {
+    let published = "status = 'published' AND is_private = 0"
+    let visible = published + " AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)"
+    let oldVisible = "(OLD.status = 'published' AND OLD.is_private = 0 AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = OLD.id))"
+    let newVisible = "(NEW.status = 'published' AND NEW.is_private = 0 AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = NEW.id))"
+    let oldTrashedPost = "(EXISTS (SELECT 1 FROM posts WHERE id = OLD.post_id AND " + published + "))"
+    let newTrashedPost = "(EXISTS (SELECT 1 FROM posts WHERE id = NEW.post_id AND " + published + "))"
+    let increment = " BEGIN UPDATE public_post_stats SET published = published + "
+    let end = " WHERE id = 1; END"
     return [
+        "CREATE INDEX IF NOT EXISTS idx_posts_public_status_time ON posts(status, published_at) WHERE is_private = 0",
+        "CREATE INDEX IF NOT EXISTS idx_posts_public_published_order ON posts(COALESCE(published_at, created_at) DESC, id) WHERE is_private = 0 AND status = 'published'",
+        "CREATE INDEX IF NOT EXISTS idx_posts_public_scheduled_order ON posts(published_at DESC, id) WHERE is_private = 0 AND status = 'scheduled'",
+        "CREATE TABLE IF NOT EXISTS public_post_stats (id INTEGER PRIMARY KEY CHECK(id = 1), published INTEGER NOT NULL CHECK(published >= 0))",
+        "INSERT INTO public_post_stats(id, published) SELECT 1, (SELECT COUNT(*) FROM posts WHERE " + visible + ") WHERE NOT EXISTS (SELECT 1 FROM public_post_stats WHERE id = 1)",
+        "CREATE TRIGGER IF NOT EXISTS public_post_stats_insert AFTER INSERT ON posts WHEN " + newVisible + increment + "1" + end,
+        "CREATE TRIGGER IF NOT EXISTS public_post_stats_update AFTER UPDATE OF status, is_private, id ON posts WHEN " + oldVisible + " != " + newVisible + increment + newVisible + " - " + oldVisible + end,
+        // Count before deletion while the associated trash row still exists.
+        "CREATE TRIGGER IF NOT EXISTS public_post_stats_delete BEFORE DELETE ON posts WHEN " + oldVisible + increment + "-1" + end,
+        "CREATE TRIGGER IF NOT EXISTS public_post_stats_trash_insert AFTER INSERT ON post_trash WHEN " + newTrashedPost + increment + "-1" + end,
+        "CREATE TRIGGER IF NOT EXISTS public_post_stats_trash_delete AFTER DELETE ON post_trash WHEN " + oldTrashedPost + increment + "1" + end,
+        "CREATE TRIGGER IF NOT EXISTS public_post_stats_trash_update AFTER UPDATE OF post_id ON post_trash WHEN " + oldTrashedPost + " != " + newTrashedPost + increment + oldTrashedPost + " - " + newTrashedPost + end,
+    ];
+}
+
+func healthPostCountStatements() -> [string] {
+    return [
+        "CREATE TABLE IF NOT EXISTS health_post_stats (id INTEGER PRIMARY KEY CHECK(id = 1), published INTEGER NOT NULL CHECK(published >= 0))",
+        "INSERT INTO health_post_stats(id, published) SELECT 1, (SELECT COUNT(*) FROM posts WHERE status = 'published') WHERE NOT EXISTS (SELECT 1 FROM health_post_stats WHERE id = 1)",
+        "CREATE TRIGGER IF NOT EXISTS health_post_stats_insert AFTER INSERT ON posts WHEN NEW.status = 'published' BEGIN UPDATE health_post_stats SET published = published + 1 WHERE id = 1; END",
+        "CREATE TRIGGER IF NOT EXISTS health_post_stats_delete AFTER DELETE ON posts WHEN OLD.status = 'published' BEGIN UPDATE health_post_stats SET published = published - 1 WHERE id = 1; END",
+        "CREATE TRIGGER IF NOT EXISTS health_post_stats_update AFTER UPDATE OF status ON posts WHEN (OLD.status = 'published') != (NEW.status = 'published') BEGIN UPDATE health_post_stats SET published = published + (NEW.status = 'published') - (OLD.status = 'published') WHERE id = 1; END",
+    ];
+}
+
+func schemaStatements() -> [string] {
+    mut statements: [string] = [
         usersSql,
         "CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, excerpt TEXT NOT NULL DEFAULT '', body_source TEXT NOT NULL DEFAULT '', body_html TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK(status IN ('draft','scheduled','published','archived')) DEFAULT 'draft', cover_media_id INTEGER, seo_title TEXT NOT NULL DEFAULT '', seo_description TEXT NOT NULL DEFAULT '', author_id INTEGER, published_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, is_private INTEGER NOT NULL DEFAULT 0 CHECK(is_private IN (0,1)))",
         "CREATE TABLE IF NOT EXISTS pages (id INTEGER PRIMARY KEY, title TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, excerpt TEXT NOT NULL DEFAULT '', body_source TEXT NOT NULL DEFAULT '', body_html TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK(status IN ('draft','published')) DEFAULT 'draft', show_in_nav INTEGER NOT NULL DEFAULT 0, nav_order INTEGER NOT NULL DEFAULT 0, nav_label TEXT NOT NULL DEFAULT '', cover_media_id INTEGER NOT NULL DEFAULT 0, seo_title TEXT NOT NULL DEFAULT '', seo_description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, is_private INTEGER NOT NULL DEFAULT 0 CHECK(is_private IN (0,1)))",
@@ -123,6 +223,10 @@ func schemaStatements() -> [string] {
         "CREATE INDEX IF NOT EXISTS idx_post_preview_tokens_post_id ON post_preview_tokens(post_id)",
         "CREATE INDEX IF NOT EXISTS idx_post_preview_tokens_expires_at ON post_preview_tokens(expires_at)"
     ];
+    for statement in publicPostsRevisionStatements() { statements.append(statement); }
+    for statement in publicMetadataRevisionStatements() { statements.append(statement); }
+    for statement in healthPostCountStatements() { statements.append(statement); }
+    return statements;
 }
 
 func positiveSqlInteger(value: SqlValue) -> bool {
@@ -132,45 +236,56 @@ func positiveSqlInteger(value: SqlValue) -> bool {
     }
 }
 
+export struct RuntimeSchema {
+    ready: bool,
+    publicPosts: bool,
+    scheduledPostCounts: bool,
+    metadata: bool,
+    healthCount: bool,
+}
+
 /// Validate the control-plane contract without mutating the database.
 /// Migration remains the only owner allowed to create tables, seed rows, or
 /// publish the version-1 migration marker used by the serving API proof.
-export async func schemaReady(database: Database) -> bool {
+export async func runtimeSchema(database: Database) -> RuntimeSchema {
+    let unavailable = RuntimeSchema { ready: false, publicPosts: false, scheduledPostCounts: false, metadata: false, healthCount: false };
     let rows = await db.queryOrNull(database,
-        "SELECT " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'users'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'posts'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'pages'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'site_settings'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'vjblog_schema_migrations'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'working_copies'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'post_trash'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'media_storage'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'media_plugin_settings'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'media_upload_reservations'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'admin_list_preferences'), " +
-        "(SELECT COUNT(*) = 2 FROM sqlite_master WHERE name IN ('post_revisions', 'page_revisions') AND instr(sql, 'previous_status') > 0), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE name = 'media' AND instr(sql, 'caption') > 0), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'markdown_templates' AND instr(sql, 'AUTOINCREMENT') > 0), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'post_reviews' AND instr(sql, 'return_note') > 0), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'post_review_history'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'page_trash'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'wxr_attachment_upload_claims'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'media_upload_history'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'permalink_redirects')", []) ?? [];
-    if rows.length == 0 || rows[0].length < 20 { return false; }
+        "WITH required(name, fragment) AS (VALUES " +
+        "('users',''),('posts',''),('pages',''),('site_settings',''),('vjblog_schema_migrations','')," +
+        "('working_copies',''),('post_trash',''),('media_storage',''),('media_plugin_settings','')," +
+        "('media_upload_reservations',''),('admin_list_preferences','')," +
+        "('post_revisions','previous_status'),('page_revisions','previous_status'),('media','caption')," +
+        "('markdown_templates','AUTOINCREMENT'),('post_reviews','return_note'),('post_review_history','')," +
+        "('page_trash',''),('wxr_attachment_upload_claims',''),('media_upload_history',''),('permalink_redirects','')), " +
+        "facts AS MATERIALIZED (SELECT name,type,sql FROM sqlite_schema WHERE " +
+        "name IN (SELECT name FROM required) OR name IN ('public_post_stats','idx_posts_public_published_order'," +
+        "'idx_posts_public_scheduled_order','public_metadata_revision','health_post_stats')) " +
+        "SELECT NOT EXISTS (SELECT 1 FROM required AS r LEFT JOIN facts AS f ON f.name=r.name AND f.type='table' " +
+        "AND (r.fragment='' OR instr(f.sql,r.fragment)>0) WHERE f.name IS NULL), " +
+        "(SELECT COUNT(*) = 3 FROM facts WHERE (type='table' AND name='public_post_stats') OR " +
+        "(type='index' AND name IN ('idx_posts_public_published_order','idx_posts_public_scheduled_order'))), " +
+        "(SELECT EXISTS(SELECT 1 FROM facts WHERE type='table' AND name='public_metadata_revision')), " +
+        "(SELECT EXISTS(SELECT 1 FROM facts WHERE type='table' AND name='health_post_stats')), " +
+        "EXISTS (SELECT 1 FROM vjblog_schema_migrations WHERE id=1 AND version=1), " +
+        "(SELECT COUNT(*)=8 FROM sqlite_schema WHERE (type='table' AND name='public_scheduled_prefix') OR " +
+        "(type='index' AND name='idx_posts_public_scheduled_exception') OR (type='trigger' AND name IN " +
+        "('public_scheduled_prefix_insert','public_scheduled_prefix_update','public_scheduled_prefix_delete'," +
+        "'public_scheduled_prefix_trash_insert','public_scheduled_prefix_trash_update','public_scheduled_prefix_trash_delete')))", []) ?? [];
+    if rows.length == 0 || rows[0].length < 6 { return unavailable; }
     let row = rows[0];
-    let tablesReady = positiveSqlInteger(row[0]) && positiveSqlInteger(row[1]) &&
-        positiveSqlInteger(row[2]) && positiveSqlInteger(row[3]) &&
-        positiveSqlInteger(row[4]) && positiveSqlInteger(row[5]) && positiveSqlInteger(row[6]) &&
-        positiveSqlInteger(row[7]) && positiveSqlInteger(row[8]) && positiveSqlInteger(row[9]) &&
-        positiveSqlInteger(row[10]) && positiveSqlInteger(row[11]) && positiveSqlInteger(row[12]) &&
-        positiveSqlInteger(row[13]) && positiveSqlInteger(row[14]) && positiveSqlInteger(row[15]) &&
-        positiveSqlInteger(row[16]) && positiveSqlInteger(row[17]) && positiveSqlInteger(row[18]) && positiveSqlInteger(row[19]);
-    if !tablesReady { return false; }
-    let migration = await db.queryOrNull(database,
-        "SELECT COUNT(*) FROM vjblog_schema_migrations WHERE id = 1 AND version = 1", []) ?? [];
-    return migration.length > 0 && migration[0].length > 0 && positiveSqlInteger(migration[0][0]);
+    if !positiveSqlInteger(row[0]) { return unavailable; }
+    return RuntimeSchema {
+        ready: positiveSqlInteger(row[4]),
+        publicPosts: positiveSqlInteger(row[1]),
+        scheduledPostCounts: positiveSqlInteger(row[5]),
+        metadata: positiveSqlInteger(row[2]),
+        healthCount: positiveSqlInteger(row[3]),
+    };
+}
+
+export async func schemaReady(database: Database) -> bool {
+    let status = await runtimeSchema(database);
+    return status.ready;
 }
 
 /// Apply product schema additions and seed a database on first provisioning.
@@ -225,6 +340,22 @@ export async func schemaBootstrap(dbUrl: string) -> bool {
             }
         }
     }
+    let projectionTransaction = await db.begin(database);
+    for statement in publicPostProjectionStatements() {
+        if (await db.executeTransactionOrNull(projectionTransaction, statement, []) ?? -1) < 0 {
+            await db.rollback(projectionTransaction);
+            await db.close(database);
+            return false;
+        }
+    }
+    for statement in scheduledPostCount.statements() {
+        if (await db.executeTransactionOrNull(projectionTransaction, statement, []) ?? -1) < 0 {
+            await db.rollback(projectionTransaction);
+            await db.close(database);
+            return false;
+        }
+    }
+    await db.commit(projectionTransaction);
     let navigationColumns = await db.queryOrNull(database,
         "SELECT instr(sql, 'nav_parent_id') FROM sqlite_master WHERE name = 'pages'", []) ?? [];
     if navigationColumns.length != 1 { await db.close(database); return false; }
@@ -326,6 +457,12 @@ export async func schemaBootstrap(dbUrl: string) -> bool {
             }
         }
         await db.commit(transaction);
+    }
+
+    // The legacy role migration can replace users, so install the partial index afterward.
+    if !(await execute(database, "CREATE INDEX IF NOT EXISTS idx_users_health_admin ON users(role) WHERE role = 'admin'", [])) {
+        await db.close(database);
+        return false;
     }
 
     for option in ["hidden_columns", "media_view"] {

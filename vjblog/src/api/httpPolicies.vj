@@ -33,10 +33,10 @@ func requestMetadata(request: Request) -> ApiRequestMetadata {
     for header in request.headers {
         let name = header.name
         if name == "x-request-id" && !hasSuppliedId {
-            suppliedId = strings.trim(header.value)
+            suppliedId = header.value
             hasSuppliedId = true
         } else if name == "x-correlation-id" && !hasCorrelationId {
-            correlationId = strings.trim(header.value)
+            correlationId = header.value
             hasCorrelationId = true
         } else if name == "origin" && !hasOrigin {
             origin = strings.trim(header.value)
@@ -54,13 +54,15 @@ func requestMetadata(request: Request) -> ApiRequestMetadata {
         }
     }
     mut id = ""
-    if safeRequestId(suppliedId) {
-        id = suppliedId
-    } else if safeRequestId(correlationId) {
-        id = correlationId
-    } else {
-        id = crypto.uuid()
+    if hasSuppliedId {
+        let candidate = strings.trim(suppliedId)
+        if safeRequestId(candidate) { id = candidate; }
     }
+    if id == "" && hasCorrelationId {
+        let candidate = strings.trim(correlationId)
+        if safeRequestId(candidate) { id = candidate; }
+    }
+    if id == "" { id = crypto.uuid(); }
     return ApiRequestMetadata { requestId: id, origin: origin, host: host }
 }
 
@@ -139,10 +141,47 @@ func appendHeader(headers: [Header], name: string, value: string) -> [Header] {
     return result
 }
 
-func withPolicies(response: Response, environment: string, origin: string, corsOrigin: string, id: string, media: bool) -> Response {
-    let production = environment == "production" || environment == "prod"
-    let corsEnabled = corsOrigin != "" && origin == corsOrigin
+struct ApiResponsePolicy {
+    production: bool,
+    standardHeaders: [Header],
+    mediaHeaders: [Header],
+    corsHeaders: [Header],
+}
 
+func responsePolicy(production: bool, corsOrigin: string) -> ApiResponsePolicy {
+    mut standardHeaders = [
+        Header { name: "x-content-type-options", value: "nosniff" },
+        Header { name: "x-frame-options", value: "SAMEORIGIN" },
+        Header { name: "referrer-policy", value: "strict-origin-when-cross-origin" },
+        Header { name: "permissions-policy", value: "camera=(), microphone=(), geolocation=()" },
+    ]
+    if production {
+        standardHeaders.append(Header { name: "strict-transport-security", value: "max-age=31536000; includeSubDomains" })
+    }
+    mut mediaHeaders: [Header] = []
+    for header in standardHeaders {
+        if header.name == "referrer-policy" {
+            mediaHeaders.append(Header { name: "referrer-policy", value: "no-referrer" })
+        } else {
+            mediaHeaders.append(header)
+        }
+    }
+    let corsHeaders = [
+        Header { name: "access-control-allow-origin", value: corsOrigin },
+        Header { name: "access-control-allow-methods", value: "GET, POST, PATCH, DELETE, OPTIONS" },
+        Header { name: "access-control-allow-headers", value: "Accept, Content-Type, Authorization, X-Request-ID" },
+        Header { name: "access-control-max-age", value: "86400" },
+        Header { name: "vary", value: "Origin" },
+    ]
+    return ApiResponsePolicy {
+        production: production,
+        standardHeaders: standardHeaders,
+        mediaHeaders: mediaHeaders,
+        corsHeaders: corsHeaders,
+    }
+}
+
+func withPolicies(response: Response, policy: ApiResponsePolicy, corsEnabled: bool, id: string, media: bool) -> Response {
     mut headers: [Header] = []
     mut cacheControl = "no-store, max-age=0, must-revalidate"
     if media { cacheControl = "private, no-store"; }
@@ -150,27 +189,21 @@ func withPolicies(response: Response, environment: string, origin: string, corsO
         if media && strings.toLower(header.name) == "cache-control" {
             cacheControl = header.value
         }
-        if !isPolicyResponseHeaderInput(header.name, production, corsEnabled) {
+        if !isPolicyResponseHeaderInput(header.name, policy.production, corsEnabled) {
             headers.append(header)
         }
     }
     headers.append(Header { name: "x-request-id", value: id })
     headers.append(Header { name: "cache-control", value: cacheControl })
-    headers.append(Header { name: "x-content-type-options", value: "nosniff" })
-    headers.append(Header { name: "x-frame-options", value: "SAMEORIGIN" })
-    mut referrerPolicy = "strict-origin-when-cross-origin"
-    if media { referrerPolicy = "no-referrer"; }
-    headers.append(Header { name: "referrer-policy", value: referrerPolicy })
-    headers.append(Header { name: "permissions-policy", value: "camera=(), microphone=(), geolocation=()" })
-    if production {
-        headers.append(Header { name: "strict-transport-security", value: "max-age=31536000; includeSubDomains" })
+    mut fixedHeaders = policy.standardHeaders
+    if media { fixedHeaders = policy.mediaHeaders; }
+    for header in fixedHeaders {
+        headers.append(header)
     }
     if corsEnabled {
-        headers.append(Header { name: "access-control-allow-origin", value: corsOrigin })
-        headers.append(Header { name: "access-control-allow-methods", value: "GET, POST, PATCH, DELETE, OPTIONS" })
-        headers.append(Header { name: "access-control-allow-headers", value: "Accept, Content-Type, Authorization, X-Request-ID" })
-        headers.append(Header { name: "access-control-max-age", value: "86400" })
-        headers.append(Header { name: "vary", value: "Origin" })
+        for header in policy.corsHeaders {
+            headers.append(header)
+        }
     }
     return Response {
         status: response.status, headers: headers, body: response.body,
@@ -205,9 +238,15 @@ func clientAddressForIngress(request: Request, localHttpsIngress: bool) -> strin
 
 export func requestClientAddress(request: Request, environment: string, publicOrigin: string) -> string {
     let mode = strings.toLower(environment)
-    let trustedIngress = (mode == "production" || mode == "prod") &&
-        isLocalHttpsIngress(request, requestMetadata(request).host, publicOrigin)
-    return clientAddressForIngress(request, trustedIngress)
+    if mode == "production" || mode == "prod" {
+        for header in request.headers {
+            if header.name == "host" {
+                let trusted = isLocalHttpsIngress(request, strings.trim(header.value), publicOrigin)
+                return clientAddressForIngress(request, trusted)
+            }
+        }
+    }
+    return request.remoteAddress
 }
 
 func isCommentSubmission(request: Request) -> bool {
@@ -225,14 +264,16 @@ func rateLimited(retryAfterMilliseconds: int) -> Response {
     }
 }
 
-async func applyApiPolicies(next: Handler, request: Request, environment: string, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int) -> Response {
+async func applyApiPolicies(next: Handler, request: Request, policy: ApiResponsePolicy, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int) -> Response {
     let metadata = requestMetadata(request)
     let id = metadata.requestId
     let origin = metadata.origin
-    let isProduction = environment == "production" || environment == "prod"
-    let sameOrigin = metadata.host != "" &&
-        (origin == "https://" + metadata.host || (!isProduction && origin == "http://" + metadata.host))
-    let originAllowed = origin == "" || sameOrigin || (corsOrigin != "" && origin == corsOrigin) ||
+    let isProduction = policy.production
+    let corsEnabled = corsOrigin != "" && origin == corsOrigin
+    let originAllowed = origin == "" ||
+        (metadata.host != "" && (origin == "https://" + metadata.host ||
+            (!isProduction && origin == "http://" + metadata.host))) ||
+        corsEnabled ||
         (corsOrigin == "" && !isProduction && isLocalDevelopmentOrigin(origin))
     let localHttpsIngress = isProduction && isLocalHttpsIngress(request, metadata.host, publicOrigin)
     mut response: Response
@@ -245,7 +286,7 @@ async func applyApiPolicies(next: Handler, request: Request, environment: string
         let decision = http.rateLimitConsume("vjblog-api", address, 60000, rateLimitMaximum)
         if !decision.allowed {
             response = rateLimited(decision.retryAfterMilliseconds)
-        } else if request.method == "OPTIONS" && corsOrigin != "" && origin == corsOrigin {
+        } else if request.method == "OPTIONS" && corsEnabled {
             response = Response { status: 204, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
         } else {
             mut routed: Response
@@ -267,15 +308,16 @@ async func applyApiPolicies(next: Handler, request: Request, environment: string
             }
         }
     }
-    return withPolicies(response, environment, origin, corsOrigin, id, strings.startsWith(request.path, "/media/"))
+    return withPolicies(response, policy, corsEnabled, id, strings.startsWith(request.path, "/media/"))
 }
 
-func wrapApiPolicies(next: Handler, environment: string, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int) -> Handler {
-    return (request: Request) => applyApiPolicies(next, request, environment, corsOrigin, publicOrigin, rateLimitMaximum)
+func wrapApiPolicies(next: Handler, policy: ApiResponsePolicy, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int) -> Handler {
+    return (request: Request) => applyApiPolicies(next, request, policy, corsOrigin, publicOrigin, rateLimitMaximum)
 }
 
 /// Apply process-wide VJBlog transport policy around matched routes and router errors.
 export func apiPolicies(environment: string, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int) -> Middleware {
     let normalizedEnvironment = strings.toLower(environment)
-    return (next: Handler) => wrapApiPolicies(next, normalizedEnvironment, corsOrigin, publicOrigin, rateLimitMaximum)
+    let policy = responsePolicy(normalizedEnvironment == "production" || normalizedEnvironment == "prod", corsOrigin)
+    return (next: Handler) => wrapApiPolicies(next, policy, corsOrigin, publicOrigin, rateLimitMaximum)
 }
