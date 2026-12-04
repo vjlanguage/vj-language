@@ -9,12 +9,77 @@
 #include "vj/component_scalar_cfg_abi.h"
 #include "vj/component_candidate_allocator.hpp"
 #include <atomic>
+#include <cstdio>
+#ifdef __APPLE__
+#include <csignal>
+#include <cstdlib>
+#include <execinfo.h>
+#include <mach/mach.h>
+#include <mach/arm/thread_status.h>
+#include <dlfcn.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
 
 namespace vj::engine::cpp {
+
+#ifdef __APPLE__
+inline void diagnostic_protect_frame(const ComponentFrameLayout& frame) {
+    if (!std::getenv("VJ_FRAME_PAGE_TRACE")) return;
+    static const bool installed = [] {
+        std::signal(SIGSEGV, +[](int) {
+            void* stack[80];
+            const int count = ::backtrace(stack, 80);
+            ::backtrace_symbols_fd(stack, count, STDERR_FILENO);
+            std::_Exit(139);
+        });
+        return true;
+    }();
+    (void)installed;
+    const auto page = static_cast<std::size_t>(::getpagesize());
+    const auto bytes = (frame.ranges().values.size() * sizeof(ValueRange) + page - 1) / page * page;
+    if (::mprotect(const_cast<ValueRange*>(frame.ranges().values.data()), bytes, PROT_READ) != 0)
+        std::perror("mprotect diagnostic frame");
+}
+inline void diagnostic_watch_frame(const ComponentFrameLayout& frame) {
+    if (!std::getenv("VJ_FRAME_HW_TRACE")) return;
+    std::signal(SIGTRAP, +[](int) {
+        void* stack[80];
+        const int count=::backtrace(stack,80);
+        ::backtrace_symbols_fd(stack,count,STDERR_FILENO);
+        std::_Exit(140);
+    });
+    const auto address=reinterpret_cast<std::uintptr_t>(&frame.ranges().values[42].shape);
+    Dl_info info{};
+    (void)::dladdr(reinterpret_cast<const void*>(&diagnostic_watch_frame),&info);
+    std::fprintf(stderr,"watch-frame address=%p image=%p\n",reinterpret_cast<void*>(address),info.dli_fbase);
+    thread_act_array_t threads=nullptr;
+    mach_msg_type_number_t thread_count=0;
+    if(task_threads(mach_task_self(),&threads,&thread_count)!=KERN_SUCCESS) return;
+    const auto self=mach_thread_self();
+    for(mach_msg_type_number_t i=0;i<thread_count;++i) {
+        const bool current=threads[i]==self;
+        if(!current && thread_suspend(threads[i])!=KERN_SUCCESS) continue;
+        arm_debug_state64_t state{};
+        mach_msg_type_number_t count=ARM_DEBUG_STATE64_COUNT;
+        auto status=thread_get_state(threads[i],ARM_DEBUG_STATE64,reinterpret_cast<thread_state_t>(&state),&count);
+        if(status==KERN_SUCCESS) {
+            state.__wvr[0]=address & ~std::uintptr_t{7};
+            state.__wcr[0]=1 | (2 << 1) | (2 << 3) | (15 << (5 + (address & 7)));
+            status=thread_set_state(threads[i],ARM_DEBUG_STATE64,reinterpret_cast<thread_state_t>(&state),ARM_DEBUG_STATE64_COUNT);
+        }
+        std::fprintf(stderr,"watch-thread port=%u status=%d\n",threads[i],status);
+        if(!current) thread_resume(threads[i]);
+        mach_port_deallocate(mach_task_self(),threads[i]);
+    }
+    mach_port_deallocate(mach_task_self(),self);
+    vm_deallocate(mach_task_self(),reinterpret_cast<vm_address_t>(threads),thread_count*sizeof(thread_t));
+}
+#endif
 
 class CheckedComponentProgram;
 
@@ -58,6 +123,15 @@ public:
         p.module_ = module;
         p.frame_ = &frame;
         p.operands_ = operands;
+        if (kind == Kind::Literal && instruction == 64 && result == 42) {
+            ComponentFrameLayout::diagnostic_track(&frame);
+            std::fprintf(stderr, "literal-created restore function=%u frame=%p ranges=%p shape=%u range=%u owner=%p capacity=%zu\n", function,
+                static_cast<const void*>(&frame), static_cast<const void*>(frame.ranges().values.data()), result_shape,
+                frame.ranges().values[result].shape, static_cast<void*>(frame.ranges().values.get_allocator().memory().get()), frame.ranges().values.capacity());
+#ifdef __APPLE__
+            if (function == 304) { diagnostic_protect_frame(frame); diagnostic_watch_frame(frame); }
+#endif
+        }
         return p;
     }
 private:
@@ -171,6 +245,15 @@ private:
             p.payload_.literal=op.immediate;
         if(p.kind_==Kind::Boundary)return p;
         p.result_=op.result;p.result_shape_=ranges[op.result].shape;
+        if (p.kind_ == Kind::Literal && instruction == 64 && p.result_ == 42) {
+            ComponentFrameLayout::diagnostic_track(&frame);
+            std::fprintf(stderr, "literal-created resolve function=%u frame=%p ranges=%p shape=%u range=%u owner=%p capacity=%zu\n", function,
+                static_cast<const void*>(&frame), static_cast<const void*>(ranges.data()), p.result_shape_, ranges[op.result].shape,
+                static_cast<void*>(ranges.get_allocator().memory().get()), ranges.capacity());
+#ifdef __APPLE__
+            if (function == 304) { diagnostic_protect_frame(frame); diagnostic_watch_frame(frame); }
+#endif
+        }
         for(const auto arg:p.operands_)if(arg.value>=ranges.size()){
             error="operation plan operand is outside its admitted frame";return {};
         }

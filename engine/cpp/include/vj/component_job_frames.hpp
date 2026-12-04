@@ -247,9 +247,25 @@ private:
                     *context.error = "machine operation is outside its admitted function";
                     return ComponentNativeHelperStatus::Rejected;
                 }
+                const auto report = [&](ComponentNativeHelperStatus status) {
+                    if (status == ComponentNativeHelperStatus::Rejected) {
+                        ComponentFrameLayout::diagnostic_diff(operation->frame());
+                        *context.error = "[operation_frame=" + std::to_string(reinterpret_cast<std::uintptr_t>(operation->frame())) +
+                            ", access_frame=" + std::to_string(reinterpret_cast<std::uintptr_t>(context.access->layout().get())) +
+                            ", operation_ranges=" + std::to_string(reinterpret_cast<std::uintptr_t>(operation->frame()->ranges().values.data())) +
+                            ", operation_range_shape=" + std::to_string(operation->result() < operation->frame()->ranges().values.size() ? operation->frame()->ranges().values[operation->result()].shape : UINT32_MAX) +
+                            ", access_range_shape=" + std::to_string(operation->result() < context.access->layout()->ranges().values.size() ? context.access->layout()->ranges().values[operation->result()].shape : UINT32_MAX) + "] " + *context.error +
+                            " [machine_function=" + std::to_string(context.function) +
+                            ", operation=" + std::to_string(operation->instruction()) +
+                            ", kind=" + std::to_string(static_cast<unsigned>(operation->kind())) +
+                            ", result=" + std::to_string(operation->result()) +
+                            ", shape=" + std::to_string(operation->result_shape()) + "]";
+                    }
+                    return status;
+                };
                 if (operation->kind() == ComponentOperationPlan::Kind::Boundary) {
-                    return transfer_native_local(*operation, *context.layout, context.body,
-                        context.cursor->instruction, *context.access, *context.error);
+                    return report(transfer_native_local(*operation, *context.layout, context.body,
+                        context.cursor->instruction, *context.access, *context.error));
                 }
                 if (!context.operations) {
                     if (context.profile) context.profile->record_native_machine_handoff_path(context.function,1);
@@ -264,14 +280,14 @@ private:
                         *operation, *context.access, *context.error,context.plan);
                     if (status==ComponentNativeHelperStatus::Handoff && context.profile)
                         context.profile->record_native_machine_handoff_path(context.function,2);
-                    return status;
+                    return report(status);
                 }
                 if (context.operations->supports_borrowed_kernel(*operation)) {
                     ComponentCostProfile::Scope kernel_scope(context.profile,
                         ComponentCostProfile::Phase::NativeKernel, context.function);
-                    return context.operations->execute_native_admitted(*operation, *context.access, *context.error,context.plan)
+                    return report(context.operations->execute_native_admitted(*operation, *context.access, *context.error,context.plan)
                         ? ComponentNativeHelperStatus::Success
-                        : ComponentNativeHelperStatus::Rejected;
+                        : ComponentNativeHelperStatus::Rejected);
                 }
                 // Reference-bearing operations without the bounded helper
                 // contract return to the managed frame before publication.
@@ -4213,6 +4229,9 @@ public:
             return ComponentNativeHelperStatus::CallActivation;
         if(control.exit!=ComponentNativeExit::Return || cursor.block>=target_layout.block_indices.size()){
             if(error.empty())error="native callee did not produce a recoverable boundary";
+            error += " [native_function=" + std::to_string(target) +
+                ", instruction=" + std::to_string(cursor.instruction) +
+                ", exit=" + std::to_string(static_cast<std::uint32_t>(control.exit)) + "]";
             child_record.phase=Phase::Failed;return ComponentNativeHelperStatus::Rejected;
         }
         const auto block_index=target_layout.block_indices[cursor.block];
@@ -5155,8 +5174,11 @@ public:
                                         context.profile->record_native_host_completion();
                                     return status;
                                 }
-                                return context.owner->execute_native_inline_host(execution.function, function,
+                                const auto status=context.owner->execute_native_inline_host(execution.function, function,
                                     body, context.cursor.instruction, *operation, context.access, context.error);
+                                if(status==ComponentNativeHelperStatus::Rejected)
+                                    context.error += " [rooted_host_instruction=" + std::to_string(operation->instruction()) + "]";
+                                return status;
                             }catch(...){context.exception=std::current_exception();return ComponentNativeHelperStatus::Exception;}
                         }
                         static ComponentNativeHelperStatus direct(void* opaque,std::uint32_t instruction,std::uint32_t target)noexcept{
@@ -5169,6 +5191,9 @@ public:
                                 context.direct_instruction=instruction;
                                 const auto status=context.owner->run_native_direct_call(context.caller,instruction,target,
                                     context.control.remaining,context.error,context.direct_target);
+                                if(status==ComponentNativeHelperStatus::Rejected)
+                                    context.error += " [rooted_direct_instruction=" + std::to_string(instruction) +
+                                        ", target=" + std::to_string(context.direct_target) + "]";
                                 if (status==ComponentNativeHelperStatus::Success) {
                                     if (context.profile) context.profile->record_native_direct_completion(context.direct_target);
                                 } else if(status==ComponentNativeHelperStatus::Activation){
@@ -5193,6 +5218,8 @@ public:
                                     context.record.execution ? context.record.execution->function : UINT32_MAX);
                                 const auto status=context.owner->run_native_indirect_call(
                                     context.caller,instruction,context.access,context.error);
+                                if(status==ComponentNativeHelperStatus::Rejected)
+                                    context.error += " [rooted_indirect_instruction=" + std::to_string(instruction) + "]";
                                 if(status==ComponentNativeHelperStatus::Activation)
                                     context.cursor.instruction=instruction+1;
                                 if(context.profile){
@@ -5213,8 +5240,11 @@ public:
                                     context.error="native closure differs from its current admitted instruction";
                                     return ComponentNativeHelperStatus::Rejected;
                                 }
-                                return context.owner->complete_native_closure_impl(
+                                const auto status=context.owner->complete_native_closure_impl(
                                     context.caller,instruction,context.error);
+                                if(status==ComponentNativeHelperStatus::Rejected)
+                                    context.error += " [rooted_closure_instruction=" + std::to_string(instruction) + "]";
+                                return status;
                             } catch (...) { context.exception=std::current_exception(); return ComponentNativeHelperStatus::Exception; }
                         }
                         static ComponentNativeHelperStatus global(void* opaque,std::uint32_t instruction)noexcept{
@@ -5228,8 +5258,10 @@ public:
                                     context.error="native global operation is outside its admitted function";
                                     return ComponentNativeHelperStatus::Rejected;
                                 }
-                                return context.module->execute_native_admitted(body.instructions[instruction],context.access,context.error)
-                                    ? ComponentNativeHelperStatus::Success : ComponentNativeHelperStatus::Rejected;
+                                if(context.module->execute_native_admitted(body.instructions[instruction],context.access,context.error))
+                                    return ComponentNativeHelperStatus::Success;
+                                context.error += " [rooted_global_instruction=" + std::to_string(instruction) + "]";
+                                return ComponentNativeHelperStatus::Rejected;
                             } catch (...) { context.exception=std::current_exception(); return ComponentNativeHelperStatus::Exception; }
                         }
                         static ComponentNativeHelperStatus synchronous_batch(void* opaque,const ComponentOperationPlan* first,std::uint64_t count)noexcept{

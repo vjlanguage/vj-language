@@ -7,8 +7,18 @@
 #include <new>
 #include <type_traits>
 #include <utility>
+#include <atomic>
+#include <cstdio>
+#ifdef __APPLE__
+#include <cstdlib>
+#include <execinfo.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 namespace vj::engine::cpp {
+struct ValueRange;
+inline std::atomic<void*> diagnostic_value_ranges[128]{};
 
 // A container retains its accounting resource even if it outlives the task
 // that created it. Cross-generation copies must specify their destination.
@@ -31,10 +41,41 @@ public:
 
     [[nodiscard]] T* allocate(std::size_t count) {
         if (count > std::numeric_limits<std::size_t>::max() / sizeof(T)) throw std::bad_array_new_length{};
+#ifdef __APPLE__
+        if constexpr (std::is_same_v<T, ValueRange>) {
+            if (std::getenv("VJ_FRAME_PAGE_TRACE")) {
+                const auto page = static_cast<std::size_t>(::getpagesize());
+                const auto bytes = (count * sizeof(T) + page - 1) / page * page;
+                auto* mapping = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+                if (mapping == MAP_FAILED) throw std::bad_alloc{};
+                return static_cast<T*>(mapping);
+            }
+        }
+#endif
         if (memory_) return static_cast<T*>(memory_->allocate(count * sizeof(T), alignof(T)));
         return std::allocator<T>{}.allocate(count);
     }
     void deallocate(T* pointer, std::size_t count) noexcept {
+#ifdef __APPLE__
+        if constexpr (std::is_same_v<T, ValueRange>) {
+            for (auto& range : diagnostic_value_ranges) {
+                if (range.load(std::memory_order_acquire) == pointer) {
+                    std::fprintf(stderr, "literal-range-deallocated pointer=%p count=%zu owner=%p\n",
+                        static_cast<void*>(pointer), count, static_cast<void*>(memory_.get()));
+                    void* stack[32];
+                    const int depth = ::backtrace(stack, 32);
+                    ::backtrace_symbols_fd(stack, depth, STDERR_FILENO);
+                    range.store(nullptr, std::memory_order_release);
+                }
+            }
+            if (std::getenv("VJ_FRAME_PAGE_TRACE")) {
+                const auto page = static_cast<std::size_t>(::getpagesize());
+                const auto bytes = (count * sizeof(T) + page - 1) / page * page;
+                ::munmap(pointer, bytes);
+                return;
+            }
+        }
+#endif
         if (memory_) memory_->deallocate(pointer, count * sizeof(T), alignof(T));
         else std::allocator<T>{}.deallocate(pointer, count);
     }

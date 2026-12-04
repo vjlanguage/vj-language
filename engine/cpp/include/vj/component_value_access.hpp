@@ -97,7 +97,12 @@ class ComponentValueAccess final {
         bool publish_payload(std::uint32_t value,std::span<const std::uint64_t> words,std::string& error){
             const auto* at=range(value,error);if(!at || !writable(value,error))return false;const auto count=owner_->layouts()[at->shape].words;
             if(words.size()!=count){error="component publication size differs from its shape";return false;}
-            if(!walk(at->shape,words,[&](std::uint32_t shape,IRTypeKind,VjValue value){return references_->validate(references_->context.get(),*owner_,shape,value,error);},error))return false;
+            if(!walk(at->shape,words,[&](std::uint32_t shape,IRTypeKind,VjValue value){return references_->validate(references_->context.get(),*owner_,shape,value,error);},error)){
+                error += " [publication_value=" + std::to_string(value) +
+                    ", shape=" + std::to_string(at->shape) +
+                    ", kind=" + std::to_string(static_cast<unsigned>(owner_->graph().nodes()[at->shape].kind)) + "]";
+                return false;
+            }
             if(!words.empty())std::memmove(components_.data()+at->offset,words.data(),words.size_bytes());
             mark_initialized(value);return true;
         }

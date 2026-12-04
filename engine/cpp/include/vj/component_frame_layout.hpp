@@ -2,6 +2,9 @@
 
 #include "vj/checked_value_layout.hpp"
 #include <memory>
+#include <atomic>
+#include <cstdio>
+#include <array>
 
 namespace vj::engine::cpp {
 
@@ -10,6 +13,42 @@ namespace vj::engine::cpp {
 // component storage. Layout identity is scoped by this retained shape owner.
 class ComponentFrameLayout final {
 public:
+    inline static std::atomic<const ComponentFrameLayout*> diagnostic_frames[128]{};
+    inline static std::array<std::array<ValueRange, 512>, 128> diagnostic_ranges{};
+    inline static std::array<std::size_t, 128> diagnostic_sizes{};
+    inline static std::atomic<unsigned> diagnostic_count{0};
+    static void diagnostic_track(const ComponentFrameLayout* value) {
+        const auto index=diagnostic_count.fetch_add(1,std::memory_order_relaxed);
+        if(index<128) {
+            diagnostic_sizes[index]=std::min<std::size_t>(value->ranges_.values.size(),512);
+            std::copy_n(value->ranges_.values.begin(),diagnostic_sizes[index],diagnostic_ranges[index].begin());
+            diagnostic_frames[index].store(value,std::memory_order_release);
+            diagnostic_value_ranges[index].store(const_cast<ValueRange*>(value->ranges_.values.data()),std::memory_order_release);
+        }
+    }
+    static void diagnostic_diff(const ComponentFrameLayout* value) {
+        for(unsigned index=0;index<128;++index) {
+            if(diagnostic_frames[index].load(std::memory_order_acquire)!=value) continue;
+            unsigned changes=0;
+            for(std::size_t slot=0;slot<diagnostic_sizes[index];++slot) {
+                const auto before=diagnostic_ranges[index][slot], after=value->ranges_.values[slot];
+                if(before.shape!=after.shape || before.offset!=after.offset) {
+                    std::fprintf(stderr,"literal-range-change slot=%zu before=%u/%u after=%u/%u\n",
+                        slot,before.shape,before.offset,after.shape,after.offset);
+                    ++changes;
+                }
+            }
+            std::fprintf(stderr,"literal-range-change-count=%u\n",changes);
+        }
+    }
+    ~ComponentFrameLayout() {
+        for(auto& frame:diagnostic_frames)
+            if(frame.load(std::memory_order_acquire)==this) {
+                std::fprintf(stderr,"literal-frame-destroyed frame=%p ranges=%p shape=%u\n",static_cast<const void*>(this),
+                    static_cast<const void*>(ranges_.values.data()),ranges_.values.size()>42 ? ranges_.values[42].shape : UINT32_MAX);
+                frame.store(nullptr,std::memory_order_release);
+            }
+    }
     template<class T> using CandidateVector = std::vector<T, ComponentCandidateAllocator<T>>;
     struct Storage {
         std::size_t component_words,values,flag_words,traversal_words,total_words;
