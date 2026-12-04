@@ -1,7 +1,6 @@
 import { expandScheduledVisibilitySql } from "./scheduledVisibilitySql"
 import feed from "vjblog/src/api/publicFeedRoutes"
 import paging from "vjblog/src/api/publicDirectoryPaging"
-import clock from "std.clock"
 import db from "std.db"
 import { Database, SqlValue } from "std.db"
 import { Header, Request, Response } from "std.http"
@@ -144,35 +143,10 @@ async func handlePosts(database: Database, requestedPage: int, requestedSize: in
 struct PublicPostsSnapshot {
     version: string,
     response: Response,
-    revision: int,
-    earliest: int,
-    latest: int,
 }
 
-const UNBOUNDED_POSTS_EARLIEST: int = -1000000000000
-const UNBOUNDED_POSTS_LATEST: int = 1000000000000
-
-func postsSnapshot(observed: int, version: string, result: Response,
-    lower: SqlValue, upper: SqlValue) -> PublicPostsSnapshot {
-    mut earliest = UNBOUNDED_POSTS_EARLIEST
-    mut latest = UNBOUNDED_POSTS_LATEST
-    // Use the token observed before the single-statement content snapshot.
-    // A concurrent commit can make this token conservative, causing the next
-    // request to refresh, but a post-query token could incorrectly bless older rows.
-    mut revision = observed
-    match lower {
-        SqlValue::Integer(value) => { earliest = value; }
-        SqlValue::Null => {}
-        _ => { revision = -1; }
-    }
-    match upper {
-        SqlValue::Integer(value) => { latest = value; }
-        SqlValue::Null => {}
-        _ => { revision = -1; }
-    }
-    return PublicPostsSnapshot {
-        version: version, response: result, revision: revision, earliest: earliest, latest: latest,
-    }
+func postsSnapshot(version: string, result: Response) -> PublicPostsSnapshot {
+    return PublicPostsSnapshot { version: version, response: result }
 }
 
 func legacyPageSize(raw: SqlValue) -> int {
@@ -224,25 +198,22 @@ async func projectedPostsPage(database: Database, pagination: PostPagination, sq
 
 export func publicPostListRoutes(database: Database, projected: bool, scheduledPostCounts: bool) -> [Route] {
     let postVersionPrefix: string = "SELECT CAST(revision AS TEXT) || COALESCE(':' || (SELECT published_at "
-    let postVersionSuffix: string = " ORDER BY published_at DESC LIMIT 1),'') AS key FROM public_posts_revision WHERE id=1 AND revision>0"
+    let postVersionDueSuffix: string = " ORDER BY published_at DESC LIMIT 1),'')"
+    let postVersionFuturePrefix: string = " || COALESCE(':' || (SELECT published_at "
+    let postVersionFutureSuffix: string = " ORDER BY published_at ASC LIMIT 1),'') AS key FROM public_posts_revision WHERE id=1 AND revision>0"
     let publicPostScheduleFilter: string = " WHERE is_private=0 AND status='scheduled' AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id=posts.id)"
     let publicPostScheduleSource: string = ` FROM posts${publicPostScheduleFilter}`
     let publicPostScheduleDue: string = " AND published_at<=CURRENT_TIMESTAMP"
-    let defaultPostVersionSql: string = `${postVersionPrefix}${publicPostScheduleSource}${publicPostScheduleDue}${postVersionSuffix}`
+    let publicPostScheduleFuture: string = " AND published_at>CURRENT_TIMESTAMP"
+    let defaultPostVersionSql: string = `${postVersionPrefix}${publicPostScheduleSource}${publicPostScheduleDue}${postVersionDueSuffix}${postVersionFuturePrefix}${publicPostScheduleSource}${publicPostScheduleFuture}${postVersionFutureSuffix}`
     let postSizeSetting: string = "(SELECT value FROM site_settings WHERE key='public_article_page_size')"
     let postSnapshotMetadata: string = `), metadata AS MATERIALIZED (SELECT key, \
 ${postSizeSetting} AS raw_size, `
     let postSnapshotCount: string = "(SELECT COUNT(*) FROM posts WHERE (posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)))"
     let postSnapshotSelect: string = " AS total FROM version WHERE key<>?1), selected AS MATERIALIZED ("
-    let postSnapshotWindow: string = `, stamps AS MATERIALIZED (SELECT \
-(SELECT MAX(published_at)${publicPostScheduleSource}${publicPostScheduleDue}) AS lower_stamp, \
-(SELECT MIN(published_at)${publicPostScheduleSource} AND published_at>CURRENT_TIMESTAMP) AS upper_stamp \
-FROM metadata), bounds AS MATERIALIZED (SELECT \
-(SELECT @scheduledBoundEpoch@ FROM (SELECT lower_stamp AS stamp)) AS earliest, \
-(SELECT @scheduledBoundEpoch@ FROM (SELECT upper_stamp AS stamp)) AS latest FROM stamps) `
     // Keep the hit marker on a separate branch so it bypasses the page joins and sort.
-    let postSnapshotColumns: string = `)${postSnapshotWindow}\
-SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,NULL,NULL FROM version WHERE key=?1 UNION ALL SELECT * FROM (SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), ''), metadata.key, metadata.raw_size, metadata.total, 0, bounds.earliest, bounds.latest FROM metadata CROSS JOIN bounds LEFT JOIN selected ON 1 LEFT JOIN posts ON posts.id=selected.id LEFT JOIN media ON media.id=posts.cover_media_id LEFT JOIN users ON users.id=posts.author_id ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC)`
+    let postSnapshotColumns: string = `)\
+SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,NULL,NULL FROM version WHERE key=?1 UNION ALL SELECT * FROM (SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), ''), metadata.key, metadata.raw_size, metadata.total, 0, NULL, NULL FROM metadata LEFT JOIN selected ON 1 LEFT JOIN posts ON posts.id=selected.id LEFT JOIN media ON media.id=posts.cover_media_id LEFT JOIN users ON users.id=posts.author_id ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC)`
     let exactPostSize: string = `CASE WHEN raw_size IS NULL THEN 10 \
 WHEN typeof(raw_size)='text' AND CAST(raw_size AS INTEGER) BETWEEN 1 AND 50 \
 AND raw_size COLLATE BINARY=CAST(CAST(raw_size AS INTEGER) AS TEXT) \
@@ -261,7 +232,9 @@ SELECT posts.id FROM posts WHERE (posts.is_private = 0 AND (posts.status = 'publ
     let projectedScheduledSource: string = ` FROM posts INDEXED BY idx_posts_public_scheduled_order\
 ${publicPostScheduleFilter}${publicPostScheduleDue}`
     let projectedScheduledPosts: string = `SELECT id,published_at AS stamp${projectedScheduledSource}`
-    let projectedPostVersionSql: string = `${postVersionPrefix}${projectedScheduledSource}${postVersionSuffix}`
+    let projectedScheduledFutureSource: string = ` FROM posts INDEXED BY idx_posts_public_scheduled_order\
+${publicPostScheduleFilter}${publicPostScheduleFuture}`
+    let projectedPostVersionSql: string = `${postVersionPrefix}${projectedScheduledSource}${postVersionDueSuffix}${postVersionFuturePrefix}${projectedScheduledFutureSource}${postVersionFutureSuffix}`
     let projectedPostMerge: string = `SELECT id FROM (${projectedPublishedPosts} UNION ALL \
 ${projectedScheduledPosts}`
     let projectedPostOrder: string = `${projectedPostMerge} ORDER BY stamp DESC,id)`
@@ -351,7 +324,7 @@ SELECT body AS id,NULL,NULL,NULL,NULL AS published_at,NULL,NULL,NULL,NULL,NULL,N
 FROM packed WHERE body IS NOT NULL OR hit=1 UNION ALL \
 SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND hit=0) ORDER BY published_at DESC,id`
     let projectedPageSql = scheduledPostCounts ? projectedPostRankPageSql : projectedPostPageSql
-    mut snapshot = PublicPostsSnapshot { version: "", response: postListResponse(""), revision: -1, earliest: UNBOUNDED_POSTS_EARLIEST, latest: UNBOUNDED_POSTS_LATEST }
+    mut snapshot = PublicPostsSnapshot { version: "", response: postListResponse("") }
     mut snapshotTemplate = defaultPostSnapshotSql
     if projected {
         snapshotTemplate = projectedPostSnapshotSql
@@ -373,22 +346,9 @@ SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND 
                 }
             }
             let cached = snapshot
-            let observed = db.observeRevision(database) ?? -1
-            if observed >= 0 && observed == cached.revision {
-                // Both bounds are absent when no scheduled timestamp can change this snapshot.
-                if cached.earliest == UNBOUNDED_POSTS_EARLIEST && cached.latest == UNBOUNDED_POSTS_LATEST {
-                    return cached.response;
-                }
-                let now = clock.now()
-                if now >= cached.earliest && now < cached.latest {
-                    return cached.response;
-                }
-            }
-            mut lookupVersion = cached.version
-            if observed >= 0 && cached.revision < 0 { lookupVersion = ""; }
-            mut rows = await db.queryOrNull(database, packedSql, [SqlValue::String(lookupVersion)]) ?? []
+            mut rows = await db.queryOrNull(database, packedSql, [SqlValue::String(cached.version)]) ?? []
             if rows.length == 0 {
-                rows = await db.queryOrNull(database, snapshotSql, [SqlValue::String(lookupVersion)]) ?? []
+                rows = await db.queryOrNull(database, snapshotSql, [SqlValue::String(cached.version)]) ?? []
                 if rows.length == 0 { return await handlePosts(database, 1, 0); }
             }
             if rows.length == 1 {
@@ -397,7 +357,7 @@ SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND 
                         match rows[0][13] {
                             SqlValue::String(version) => {
                                 let result = postListResponse(body)
-                                snapshot = postsSnapshot(observed, version, result, rows[0][17], rows[0][18])
+                                snapshot = postsSnapshot(version, result)
                                 return result;
                             }
                             _ => {}
@@ -408,14 +368,7 @@ SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND 
             }
             if integer(rows[0][16]) == 1 {
                 // The single-statement key hit proves the cached content still
-                // matches this read snapshot. The pre-query token remains
-                // conservative if another commit races with publication.
-                if observed >= 0 && observed != cached.revision {
-                    snapshot = PublicPostsSnapshot {
-                        version: cached.version, response: cached.response, revision: observed,
-                        earliest: cached.earliest, latest: cached.latest,
-                    }
-                }
+                // matches this read snapshot.
                 return cached.response;
             }
             mut version = ""
@@ -436,7 +389,7 @@ SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND 
                 index = index + 1
             }
             let result = response(page, 1, size, total)
-            snapshot = postsSnapshot(observed, version, result, rows[0][17], rows[0][18])
+            snapshot = postsSnapshot(version, result)
             return result;
         },
     }]
