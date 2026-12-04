@@ -152,12 +152,14 @@ struct PublicPostsSnapshot {
 const UNBOUNDED_POSTS_EARLIEST: int = -1000000000000
 const UNBOUNDED_POSTS_LATEST: int = 1000000000000
 
-func postsSnapshot(database: Database, observed: int, version: string, result: Response,
+func postsSnapshot(observed: int, version: string, result: Response,
     lower: SqlValue, upper: SqlValue) -> PublicPostsSnapshot {
-    mut revision = db.observeRevision(database) ?? -1
-    if revision != observed { revision = -1; }
     mut earliest = UNBOUNDED_POSTS_EARLIEST
     mut latest = UNBOUNDED_POSTS_LATEST
+    // Use the token observed before the single-statement content snapshot.
+    // A concurrent commit can make this token conservative, causing the next
+    // request to refresh, but a post-query token could incorrectly bless older rows.
+    mut revision = observed
     match lower {
         SqlValue::Integer(value) => { earliest = value; }
         SqlValue::Null => {}
@@ -395,7 +397,7 @@ SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND 
                         match rows[0][13] {
                             SqlValue::String(version) => {
                                 let result = postListResponse(body)
-                                snapshot = postsSnapshot(database, observed, version, result, rows[0][17], rows[0][18])
+                                snapshot = postsSnapshot(observed, version, result, rows[0][17], rows[0][18])
                                 return result;
                             }
                             _ => {}
@@ -405,14 +407,13 @@ SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND 
                 }
             }
             if integer(rows[0][16]) == 1 {
-                // A stable observer token proves the content-key hit also covers this database revision.
-                if cached.revision >= 0 && observed >= 0 && observed != cached.revision {
-                    let confirmed = db.observeRevision(database) ?? -1
-                    if confirmed == observed {
-                        snapshot = PublicPostsSnapshot {
-                            version: cached.version, response: cached.response, revision: observed,
-                            earliest: cached.earliest, latest: cached.latest,
-                        }
+                // The single-statement key hit proves the cached content still
+                // matches this read snapshot. The pre-query token remains
+                // conservative if another commit races with publication.
+                if observed >= 0 && observed != cached.revision {
+                    snapshot = PublicPostsSnapshot {
+                        version: cached.version, response: cached.response, revision: observed,
+                        earliest: cached.earliest, latest: cached.latest,
                     }
                 }
                 return cached.response;
@@ -435,7 +436,7 @@ SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND 
                 index = index + 1
             }
             let result = response(page, 1, size, total)
-            snapshot = postsSnapshot(database, observed, version, result, rows[0][17], rows[0][18])
+            snapshot = postsSnapshot(observed, version, result, rows[0][17], rows[0][18])
             return result;
         },
     }]
