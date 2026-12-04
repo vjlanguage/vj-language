@@ -359,7 +359,7 @@ pub fn addSteps(context: *const Context) Result {
     });
     // The component runtime owns one explicit baseline capability boundary on
     // every supported Linux release target as well as the current macOS host.
-    // Linux currently binds the unavailable-emitter implementation below, so
+    // Builds without a compatible direct owner bind the unavailable emitter, so
     // native/AOT requests fail at the boundary and typed-slot execution can
     // remain the shared fallback; omitting the owner would leave unresolved
     // baseline symbols during cross-target linking.
@@ -377,7 +377,7 @@ pub fn addSteps(context: *const Context) Result {
         builtin.cpu.arch == .x86_64 and target.result.os.tag == .linux and
         target.result.cpu.arch == .x86_64) or
         (direct_cross_compiler and target.result.os.tag == .linux and
-            target.result.cpu.arch == .x86_64);
+            (target.result.cpu.arch == .x86_64 or target.result.cpu.arch == .aarch64));
     const component_baseline = direct_baseline_host or (llvm_available and
         (target.result.cpu.arch == .aarch64 or target.result.cpu.arch == .x86_64) and
         (target.result.os.tag == .macos or target.result.os.tag == .linux));
