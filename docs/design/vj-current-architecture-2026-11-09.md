@@ -16,14 +16,14 @@ flowchart TB
     Modules --> Sem["Semantic analysis<br/>builtins · types · complete transitive static-import graph"]
     Pack["Authenticated semantic interface packs"] -. "optional input; validated against source identity" .-> Modules
     Sem --> Checked["Checked source program"]
-    Checked --> Lower["Component lowering / freeze"]
+    Checked --> Publish["In-memory checked source publication"]
     Artifact["Authenticated checked artifact"] --> Hydrate["Artifact validation + hydration"]
     Hydrate --> Component
-    Lower --> Component["CheckedComponentProgram<br/>typed CFG · layouts · call/host plans"]
+    Publish --> Component["CheckedComponentProgram<br/>typed CFG · layouts · call/host plans"]
 
     Component --> Session["ComponentProductSession"]
     Session --> Scheduler["Component scheduler / job runtime"]
-    Scheduler --> Exec["Component baseline execution<br/>direct executable-memory tier where available"]
+    Scheduler --> Exec["Component execution<br/>native image when admitted · typed-slot fallback"]
     Exec --> Values["Component values, heap, frames, task and environment stores"]
     Exec <--> Host["Host capabilities and services"]
     Host --> IO["stdout/stderr · filesystem · environment · clock"]
@@ -55,14 +55,9 @@ parity with the C++ path.
   graph, including bodies that are not reached during execution. Component
   lowering then creates executable plans for the admitted entry and its
   reachable execution references.
-- The ordinary source path feeds `CheckedComponentProgram`; the artifact path
-  validates and hydrates an authenticated component image into that same
-  execution owner.
-- Zig owns build orchestration and target-specific artifact selection. The
-  language frontend and selected runtime implementation on this path are C++.
-- The formatter, LSP, doc generator, package CLI, and editor extension are
-  adjacent tools. Their presence does not mean they all run through the product
-  launcher or have identical semantic coverage.
+- Source `run` publishes a checked program in memory. `build` writes an artifact.
+  Artifact `run` admits the stored image. Both run paths enter
+  `vj_cpp_product_run_process`.
 - This is a source-routing architecture view, not a claim of complete language,
   standard-library, platform, or performance acceptance. See the
   [current source-state record](vj-current-state-2026-10-02.md) for evidence
@@ -70,11 +65,7 @@ parity with the C++ path.
 
 ## Source anchors
 
-- `src/main.cpp`: ordinary CLI, source parsing, package/module loading,
-  semantic admission, and handoff to the product runner.
-- `engine/cpp/src/cpp_product_runner.cpp`: freezes checked source into a
-  component program and creates/drives `ComponentProductSession`.
-- `build.zig`, `build/runtime.zig`, and `scripts/maintenance/vj_build.sh`:
-  guarded product build and runtime selection.
-- `engine/Cargo.toml` and `engine/src/main.rs`: separate Rust package and
-  binary.
+- [C++ launcher](../../src/main.cpp) and [product runner](../../engine/cpp/src/cpp_product_runner.cpp)
+- [Artifact reader](../../engine/cpp/src/cpp_product_artifact_reader.cpp) and [execution tiers](../../engine/cpp/include/vj/component_job_runtime.hpp)
+- [Product build](../../build/runtime.zig), [tool build](../../build/tools.zig), and [build guard](../../scripts/maintenance/vj_build.sh)
+- [Rust package](../../engine/Cargo.toml) and [Rust launcher](../../engine/src/main.rs)

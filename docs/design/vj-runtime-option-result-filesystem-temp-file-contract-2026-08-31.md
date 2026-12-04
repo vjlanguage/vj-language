@@ -34,8 +34,7 @@ sentinel, compatibility alias, or second error representation is introduced.
 
 ## Evidence
 
-`tests/misc/testFsTempFileResult.vj` covers a real temporary-file creation and
-an invalid-component error, with explicit cleanup. The fixture must print
+[Execution fixture](../../tests/misc/testFsTempFileResult.vj). The fixture must print
 `FS_TEMP_FILE_RESULT_OK` under both the bytecode VM and a separately emitted
 native executable. Temporary-directory, metadata, package, cancellation, and
 fatal-error migrations remain open under P3-01.

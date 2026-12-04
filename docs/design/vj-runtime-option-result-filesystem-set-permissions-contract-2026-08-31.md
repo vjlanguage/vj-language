@@ -33,8 +33,7 @@ is introduced.
 
 ## Evidence
 
-`tests/misc/testFsSetPermissionsResult.vj` covers a real temporary-file
-permission update and a missing-path error. The fixture must print
+[Execution fixture](../../tests/misc/testFsSetPermissionsResult.vj). The fixture must print
 `FS_SET_PERMISSIONS_RESULT_OK` under both the bytecode VM and a separately
 emitted native executable. Remaining filesystem metadata, package,
 cancellation, and fatal-error migrations remain open under P3-01.

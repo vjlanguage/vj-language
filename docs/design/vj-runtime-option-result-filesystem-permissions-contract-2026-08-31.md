@@ -34,8 +34,7 @@ representation is introduced.
 
 ## Evidence
 
-`tests/misc/testFsPermissionsResult.vj` covers permission reading on a real
-temporary file and a missing path. The fixture must print
+[Execution fixture](../../tests/misc/testFsPermissionsResult.vj). The fixture must print
 `FS_PERMISSIONS_RESULT_OK` under both the bytecode VM and a separately emitted
 native executable. Remaining filesystem metadata, package, cancellation, and
 fatal-error migrations remain open under P3-01.

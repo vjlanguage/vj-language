@@ -31,8 +31,7 @@ sentinel, compatibility alias, or second error representation is introduced.
 
 ## Evidence
 
-`tests/misc/testFsDeleteResult.vj` covers deletion of a real temporary file,
-post-delete absence, and the missing-path error. The fixture must print
+[Execution fixture](../../tests/misc/testFsDeleteResult.vj). The fixture must print
 `FS_DELETE_RESULT_OK` under both the bytecode VM and a separately emitted native
 executable. Remaining filesystem metadata, package, cancellation, and fatal
 error migrations remain open under P3-01.

@@ -28,8 +28,7 @@ structured error from its `-1` sentinel.
 
 ## Evidence
 
-`tests/misc/testFsWriteChunkResult.vj` covers a real temporary-file payload and
-empty write, then verifies the exact bytes. The invalid fixture covers a
+[Execution fixture](../../tests/misc/testFsWriteChunkResult.vj). The invalid fixture covers a
 non-handle value and requires the stable `fs/writeChunk/invalidHandle` payload.
 The focused checker runs both fixtures through source-backed VM and separately
 built native executables.

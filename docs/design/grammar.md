@@ -21,19 +21,8 @@ second executable grammar implementation.
 language is design-defect free. Track design / ABI / DX closure in
 [`docs/plan/vj-language-design-defect-closure-plan-2026-07-27.md`](../plan/vj-language-design-defect-closure-plan-2026-07-27.md).
 
-**Recent Updates**:
-- ✅ Enum declarations with variants (implemented)
-- ✅ Impl blocks for methods (implemented)
-- ✅ Pattern matching syntax (match expressions) (implemented)
-- ✅ Scope resolution operator (::) (implemented)
-- ✅ fn keyword as alias for func (implemented)
-- ✅ Module system with `import`, `export`, and `mod` (implemented)
-- ℹ️ `use` remains a reserved keyword but declarations are rejected; bindings
-  use `import` and re-exports use `export ... from`.
-- ✅ defer statement (implemented)
-- ⚠️ The grammar-builder rule graph is verified for reachability and action
-  ownership. The executable LL(*) parser is the sole source of accepted
-  syntax; exception capability coverage (`try`/`throw`) is audited separately.
+See the [generated syntax inventory](../plan/vj-language-syntax-inventory-generated.md)
+for token and rule coverage.
 
 ### Keyword capability status
 

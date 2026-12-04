@@ -31,8 +31,7 @@ sentinel, compatibility alias, or second error representation is introduced.
 
 ## Evidence
 
-`tests/misc/testFsWriteResult.vj` covers a successful temporary-file overwrite
-and a missing-parent error. The fixture must print `FS_WRITE_RESULT_OK` under
+[Execution fixture](../../tests/misc/testFsWriteResult.vj) must print `FS_WRITE_RESULT_OK` under
 both the bytecode VM and a separately emitted native executable. Further
 filesystem write modes, directory, metadata, package, cancellation, and fatal
 error migrations remain open under P3-01.

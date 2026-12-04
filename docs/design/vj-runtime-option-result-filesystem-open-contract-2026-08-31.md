@@ -30,8 +30,7 @@ lane.
 
 ## Evidence
 
-`tests/misc/testFsOpenResult.vj` covers a real temporary file, `r+` opening,
-handle classification, and explicit close. The negative fixture covers a
+[Execution fixture](../../tests/misc/testFsOpenResult.vj). The negative fixture covers a
 missing path and an unsupported mode with stable error fields. The focused
 checker runs both fixtures through source-backed VM and separately built
 native executables.

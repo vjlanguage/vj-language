@@ -30,7 +30,6 @@ specific `ENOENT` result becomes `Result::Ok(false)`.
 
 ## Evidence
 
-`tests/misc/testFsExistsResult.vj` covers a real temporary file and its
-post-delete absent state. `tests/misc/testFsExistsResultInvalid.vj` covers the
+[Execution fixture](../../tests/misc/testFsExistsResult.vj). `tests/misc/testFsExistsResultInvalid.vj` covers the
 invalid empty-path error. The focused checker runs both fixtures through the
 source-backed bytecode VM and separately built native executables.

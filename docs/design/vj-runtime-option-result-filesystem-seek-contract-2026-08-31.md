@@ -29,7 +29,6 @@ occurs after the filesystem handle mutex is released.
 
 ## Evidence
 
-`tests/misc/testFsSeekResult.vj` covers a real temporary-file write, reposition,
-and readback. The invalid fixture covers a non-handle and unsupported origin
+[Execution fixture](../../tests/misc/testFsSeekResult.vj). The invalid fixture covers a non-handle and unsupported origin
 and requires stable `fs/seek` error fields. The focused checker runs both
 fixtures through source-backed VM and separately built native executables.

@@ -6,7 +6,9 @@
 
 Date: 2026-09-27
 Status: Selected; manifest schema v1 and Rust resolver implemented; VJBlog and `vj-express` manifests now use the selected workspace/local-dependency/export model. The 2026-09-28 ordinary `vj run vjblog/api.vj` probe resolves the declared package graph, then stops on eight absent replacement `std.*` modules before whole-graph type checking. A process-level integration test imports VJBlog's public taxonomy module through its package self-reference export and exercises its HTTP/SQLite handlers. The earlier 86-source-module, 465-unresolved-name diagnostic came from an overlay with an empty prelude; it is historical and does not describe the current CLI result.
-Scope: Static source imports for one ordinary `vj run app.vj` invocation
+Scope: Static source imports in the Rust resolver. The C++ launcher has its
+own module and package resolution path.
+[Rust resolver](../../engine/src/resolver.rs) · [C++ module resolver](../../src/module/module.cpp)
 
 ## Decision
 
@@ -76,15 +78,12 @@ The transfer is deliberately small: stable identities, declared dependencies, ex
 
 ## Ownership and resolution invariants
 
-- Workspace discovery happens once from the entry package; no ambient package search occurs.
-- Workspace package manifests are parsed into the immutable package table during resolver construction. Import-edge resolution reuses that table and never rereads manifests.
-- The immutable package table owns package identities, roots, exports, entries, and dependency edges for the compilation session.
-- Relative imports are private to the importing package and cannot cross its canonical root.
-- Package imports must name a declared dependency (or the package's own exported name) and a declared export.
-- Standard-library modules are toolchain declarations, not source-path mount aliases. Their declarations participate in complete static checking before execution.
-- Canonicalization and root-containment checks happen once when resolving a specifier. The graph consumes the canonical identity without repeating path normalization.
-- The same package/module reached by multiple specifiers maps to one module identity; conflicting mappings are errors rather than search-order choices.
-- Resolution is deterministic and independent of process working directory, directory enumeration order, and machine-specific global installations.
+Resolver construction reads the manifests. Import resolution uses the resulting
+package table. The resolver maps `std.*` to source under the toolchain root and
+reserves `intrinsic.*` host imports for toolchain sources. Source edges carry a
+`CanonicalSourcePath` to the module graph.
+[Resolution rules and tests](../../engine/src/resolver.rs) ·
+[Module graph](../../engine/src/module_graph.rs)
 
 ## Migration
 

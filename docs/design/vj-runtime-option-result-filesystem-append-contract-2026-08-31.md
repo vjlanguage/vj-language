@@ -27,7 +27,6 @@ boolean builtin or infer an error from `false`.
 
 ## Evidence
 
-`tests/misc/testFsAppendResult.vj` covers an append with content and a valid
-empty append, then verifies the exact file contents. The invalid fixture uses
+[Execution fixture](../../tests/misc/testFsAppendResult.vj). The invalid fixture uses
 a missing parent and requires `fs/append/notFound`. The focused checker runs
 both fixtures through source-backed VM and separately built native executables.

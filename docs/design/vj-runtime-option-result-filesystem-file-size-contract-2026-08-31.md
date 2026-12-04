@@ -33,8 +33,7 @@ the migration proceeds; `fileSizeResult` does not wrap its `-1` result.
 
 ## Evidence
 
-`tests/misc/testFsFileSizeResult.vj` covers exact size for a real temporary file
-and a missing-path error. The fixture must print `FS_FILE_SIZE_RESULT_OK` under
+[Execution fixture](../../tests/misc/testFsFileSizeResult.vj) must print `FS_FILE_SIZE_RESULT_OK` under
 both the bytecode VM and a separately emitted native executable. Last-modified
 metadata, package, cancellation, and fatal-error migrations remain open under
 P3-01.

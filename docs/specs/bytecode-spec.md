@@ -4,7 +4,8 @@
 > **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
 > Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
 
-Version 1.0.0
+Historical format version 1.0.0. The retained implementation defines its wire
+version, opcode assignments, and limits in [bytecode.hpp](../../include/vj/bytecode.hpp).
 
 ## Overview
 
@@ -36,15 +37,11 @@ VJ bytecode files use the `.vjbc` extension and follow this structure:
 +------------------+
 ```
 
-### Magic Number
-
-All VJ bytecode files begin with the magic number `0x56424A43` (ASCII: "VJBC").
-
 ### Header (16 bytes)
 
 | Offset | Size | Field         | Description                    |
 |--------|------|---------------|--------------------------------|
-| 0      | 4    | magic         | Magic number (0x56424A43)      |
+| 0      | 4    | magic         | `BC_MAGIC`                    |
 | 4      | 1    | version_major | Major version number           |
 | 5      | 1    | version_minor | Minor version number           |
 | 6      | 1    | version_patch | Patch version number           |
@@ -416,14 +413,12 @@ Exceptions use a handler table (not currently implemented):
 
 ## Verification
 
-Bytecode modules are verified before execution:
-
-1. **Header Check**: Valid magic number and version
-2. **Constant Pool**: Valid type tags and string references
-3. **Function Table**: Valid name indices and code ranges
-4. **Instruction Validity**: Known opcodes and valid operands
-5. **Stack Balance**: Consistent stack depth at each point
-6. **Control Flow**: Valid jump targets within function bounds
+The retained bytecode reader checks the serialized format. The separate
+`bc_verify` API checks decoded modules, including operands, stack depth, and
+jump targets.
+[Reader](../../src/codegen/bytecode_serial.cpp) ·
+[Verifier](../../src/codegen/bytecode_verify.cpp) ·
+[Tests](../../tests/doctest/codegen/bytecode_test.cpp)
 
 ## Example
 

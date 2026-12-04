@@ -26,8 +26,7 @@ after the filesystem handle mutex is released.
 
 ## Evidence
 
-`tests/misc/testFsFlushResult.vj` covers a real temporary-file write, flush,
-close, and readback. The invalid fixture covers both a non-handle and a closed
+[Execution fixture](../../tests/misc/testFsFlushResult.vj). The invalid fixture covers both a non-handle and a closed
 handle and requires the stable `fs/flush/invalidHandle` payload. The focused
 checker runs both fixtures through source-backed VM and separately built native
 executables.

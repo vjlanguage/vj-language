@@ -26,7 +26,6 @@ after releasing the filesystem handle mutex.
 
 ## Evidence
 
-`tests/misc/testFsTellResult.vj` covers a real temporary-file write and exact
-offset. The invalid fixture covers a non-handle and closed handle and requires
+[Execution fixture](../../tests/misc/testFsTellResult.vj). The invalid fixture covers a non-handle and closed handle and requires
 stable `fs/tell/invalidHandle` fields. The focused checker runs both fixtures
 through source-backed VM and separately built native executables.

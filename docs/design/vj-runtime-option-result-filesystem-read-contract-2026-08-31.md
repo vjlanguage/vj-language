@@ -31,8 +31,7 @@ sentinel, compatibility alias, or second error representation is introduced.
 
 ## Evidence
 
-`tests/misc/testFsReadResult.vj` covers both a successful temporary-file read
-and a missing-file `notFound` error. The fixture must print
+[Execution fixture](../../tests/misc/testFsReadResult.vj). The fixture must print
 `FS_READ_RESULT_OK` under both the bytecode VM and a separately emitted native
 executable. The broader P3-01 filesystem migration remains open for write,
 directory, metadata, cancellation, and fatal-error boundaries.

@@ -15,7 +15,7 @@
  *
  * File Format:
  * +------------------+
- * | Magic Number     | 4 bytes: "VJBC"
+ * | Magic Number     | 4-byte BC_MAGIC field
  * | Version          | 4 bytes: major.minor.patch.flags
  * | Checksum         | 4 bytes: CRC32 of content
  * | Constant Pool    | variable
@@ -41,7 +41,7 @@ struct IRModule;
 // Bytecode Constants
 // ============================================================================
 
-/** Magic number: "VJBC" */
+/** Serialized bytecode format identifier. */
 #define BC_MAGIC 0x56424A43
 
 /** Magic number for the self-describing metadata section: "VJMD". */

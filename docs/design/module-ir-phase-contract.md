@@ -89,16 +89,11 @@ The current ownership boundary is:
 | `MODULE_STATUS_ERROR` | no; only `module_get_loader_owned_error(...)` is valid | no |
 | `MODULE_STATUS_LOADED + MODULE_COMPILE_PHASE_PARSED` | no | no |
 | `MODULE_STATUS_LOADED + MODULE_COMPILE_PHASE_SEMANTIC_BOUND` | no; same-path cache owners may still be reclaimed or rebuilt before finalize | no |
-| `MODULE_STATUS_LOADED + MODULE_COMPILE_PHASE_FINALIZED` with semantic symbols | yes; semantic consumers may reuse loader-owned semantic symbols | not yet, unless the IR-visible symbol table is also present |
-| `MODULE_STATUS_LOADED + MODULE_COMPILE_PHASE_FINALIZED` with semantic symbols and symbol table | yes | yes |
+| `MODULE_STATUS_LOADED + MODULE_COMPILE_PHASE_FINALIZED`, interface-only or without an IR symbol table | yes | no |
+| `MODULE_STATUS_LOADED + MODULE_COMPILE_PHASE_FINALIZED`, source owner with an IR symbol table | yes | yes |
 
-In short:
-
-- later semantic reuse requires a finalized loader-owned module with stable semantic symbols
-- later IR build reuse is stricter and additionally requires the IR-visible symbol table
-- parse-bound, semantic-bound, and errored cache entries do not feed later semantic or IR reuse
-- contributor-facing docs should describe reused module state through those explicit
-  accessors, not as raw cache-field reuse
+These are ownership states. The semantic accessor returns the owner's stored
+symbol table, which can be null. [Classification and accessors](../../src/module/module.cpp)
 
 ## Canonical Accessor Map
 
@@ -136,19 +131,8 @@ These are still acceptable for now:
 
 ## Current Regression Coverage
 
-Workstream 2 regression coverage now includes:
-
-- helper-only imported path
-- imported globals used by imported functions
-- 2-hop imported path
-- diamond imported path
-- imported entry-point ordering across:
-  - module globals
-  - module-local helpers
-  - transitive imported support
-- circular dependency diagnostics at:
-  - loader failure level
-  - user-facing semantic error propagation level
+The module fixture checks loading, errored, pre-finalized, semantic-ready, and
+IR-ready owners through the reuse accessors. [Ownership fixture](../../tests/module/test_module.cpp)
 
 ## Next Tightening Steps
 

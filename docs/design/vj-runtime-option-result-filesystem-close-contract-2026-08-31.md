@@ -26,7 +26,6 @@ path calls the legacy boolean builtin or infers a structured error from
 
 ## Evidence
 
-`tests/misc/testFsCloseResult.vj` covers file close, repeated close, directory
-close, and cleanup. The negative fixture covers a non-handle value and requires
+[Execution fixture](../../tests/misc/testFsCloseResult.vj). The negative fixture covers a non-handle value and requires
 the stable `fs/close/invalidHandle` payload. The focused checker runs both
 fixtures through source-backed VM and separately built native executables.

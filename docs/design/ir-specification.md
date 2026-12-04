@@ -28,7 +28,7 @@ The VJ Language Intermediate Representation (IR) is a low-level, platform-indepe
 
 ### Key Characteristics
 
-- **Three-Address Code**: Instructions have at most three operands (result, operand1, operand2)
+- **Three-Address Style**: Arithmetic examples use two inputs and a separate result
 - **SSA Form**: Each variable is assigned exactly once, with phi nodes at control flow merge points
 - **Typed**: All values and operations have explicit types
 - **Platform-Independent**: Abstract machine model, no platform-specific details
@@ -155,7 +155,8 @@ A single operation:
 - `opcode`: Operation to perform
 - `type`: Result type
 - `result`: Destination value (can be NULL for void)
-- `operands`: Source values (0-4 operands)
+- `operands`: Source values. The retained implementation starts with inline
+  storage and grows it as needed. [Operand storage](../../src/ir/ir.cpp)
 
 ## Type System
 
@@ -658,40 +659,12 @@ entry:
 
 ## IR Verification
 
-### Verification Rules
-
-1. **Well-Formedness**
-   - Every value has a type
-   - Every basic block ends with terminator
-   - Phi nodes only at block start
-
-2. **Type Consistency**
-   - Operand types match instruction requirements
-   - Phi node values have same type
-   - Function calls match signatures
-
-3. **SSA Property**
-   - Each register defined once
-   - All uses dominated by definition
-   - Phi nodes at merge points
-
-4. **Control Flow**
-   - All blocks reachable from entry
-   - No unreachable code after terminator
-   - Predecessor/successor consistency
-
-### Verification Process
-
-```c
-bool ir_verify_module(IRModule* module) {
-    for each function in module {
-        verify_function_structure(function);
-        verify_ssa_property(function);
-        verify_type_consistency(function);
-        verify_control_flow(function);
-    }
-}
-```
+The retained `cfg_verify` checks required terminators and that each successor
+lists the source block as a predecessor. It allows the final block without a
+successor to omit a terminator. The retained `ssa_verify` checks that each
+register result has one definition. The SSA tests include unreachable blocks.
+[CFG verifier](../../src/ir/cfg.cpp) · [SSA verifier](../../src/ir/ssa.cpp) ·
+[Unreachable-block test](../../tests/doctest/ir/ssa_edge_cases_test.cpp)
 
 ## IR Optimization
 
