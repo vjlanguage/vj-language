@@ -12073,22 +12073,50 @@ mod tests {
                 .is_some_and(|seen| { !seen.is_cancelled() })
         );
         assert_eq!(interpreter.task_result(main_task), None);
-        scope.cancel();
-        assert!(interpreter.process_cancellations() > 0);
         assert_eq!(
-            interpreter.task_result(main_task),
-            Some(Err(RuntimeError::global(RuntimeErrorKind::Cancelled)))
+            interpreter.state.tasks.get(main_task).unwrap().waiting_on,
+            Some(host_task)
         );
-        interpreter
-            .settle_task(
+        let dependency = interpreter.state.tasks.get(host_task).unwrap();
+        assert!(dependency.waiters.contains(&main_task));
+        scope.cancel();
+        assert_eq!(interpreter.process_cancellations(), 1);
+        let cancelled_waiter = interpreter.task_result(main_task);
+        assert!(matches!(
+            cancelled_waiter,
+            Some(Err(RuntimeError {
+                kind: RuntimeErrorKind::Cancelled,
+                ..
+            }))
+        ));
+        assert_eq!(
+            interpreter.state.tasks.get(main_task).unwrap().waiting_on,
+            None
+        );
+        let dependency = interpreter.state.tasks.get(host_task).unwrap();
+        assert!(dependency.waiters.is_empty());
+        assert_eq!(interpreter.task_result(host_task), None);
+        assert_eq!(
+            interpreter.settle_task(
                 host_task,
                 Ok(RuntimeValue::String(Arc::from("late result is discarded"))),
-            )
-            .unwrap();
+            ),
+            Ok(true)
+        );
         assert_eq!(
-            interpreter.task_result(main_task),
+            interpreter.task_result(host_task),
             Some(Err(RuntimeError::global(RuntimeErrorKind::Cancelled)))
         );
+        assert_eq!(interpreter.task_result(main_task), cancelled_waiter);
+        assert_eq!(
+            interpreter.settle_task(host_task, Ok(RuntimeValue::Integer(42))),
+            Ok(false)
+        );
+        assert_eq!(
+            interpreter.task_result(host_task),
+            Some(Err(RuntimeError::global(RuntimeErrorKind::Cancelled)))
+        );
+        assert_eq!(interpreter.task_result(main_task), cancelled_waiter);
     }
 
     #[test]

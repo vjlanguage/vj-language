@@ -14,6 +14,11 @@ export const state = (v) => {
     return "Scheduler resumed the waiter";
   }
   if (v.waiterState === "Fulfilled") return "Waiter completed successfully";
+  if (v.finalOutcome === "Cancelled") {
+    return v.hostState === "Pending"
+      ? "Waiter cancelled while host Task is pending"
+      : "Waiter and host Task are cancelled";
+  }
   if (v.waiterState === "Failed") return `Waiter completed with ${v.finalOutcome.toLowerCase()}`;
   return String(v.waiterState);
 };

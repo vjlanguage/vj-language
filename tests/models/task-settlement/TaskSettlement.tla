@@ -102,13 +102,25 @@ FinishWaiter ==
     /\ UNCHANGED <<hostState, attached, scopeCancelled, queued, resumeOutcome,
                     settleCount, enqueueCount, runCount>>
 
-Done ==
-    /\ waiterState \in {"Fulfilled", "Failed"}
+LateSettlement ==
+    /\ scopeCancelled
+    /\ waiterState = "Failed"
+    /\ finalOutcome = "Cancelled"
+    /\ ~attached
+    /\ hostState = "Pending"
+    /\ settleCount = 0
+    /\ hostState' = "Failed"
+    /\ settleCount' = 1
+    /\ UNCHANGED <<waiterState, attached, scopeCancelled, queued,
+                    resumeOutcome, finalOutcome, enqueueCount, runCount>>
+
+DuplicateCompletion ==
+    /\ hostState \in {"Fulfilled", "Failed"}
     /\ UNCHANGED vars
 
 Next == BeginAwait \/ Settle("Success") \/ Settle("Failure")
         \/ RequestCancellation \/ ProcessCancellation \/ RunWaiter
-        \/ FinishWaiter \/ Done
+        \/ FinishWaiter \/ LateSettlement \/ DuplicateCompletion
 
 Spec == Init /\ [][Next]_vars
 
