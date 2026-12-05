@@ -15,17 +15,18 @@ flowchart TB
     Modules --> Sem["Semantic analysis"]
     Pack["Optional authenticated semantic interface packs"] -.-> Modules
     Sem --> Checked["Checked source program"]
-    Checked --> Prepare["Prepare checked component"]
-    Prepare --> SourceRun["Source run<br/>in-memory component"]
-    SourceRun --> Component
-    Adjacent["Optional adjacent .vjp"] -.-> ArtifactPath
-    Artifact["Explicit checked artifact"] --> ArtifactPath["Validate + hydrate artifact"]
-    ArtifactPath --> Component["Executable checked component"]
+    Checked --> Prepare["Prepare in-memory checked component"]
+    Prepare --> SourceRun["Source run"]
+    SourceRun --> Component["Executable checked component"]
+    SourceRun -. "unless valid adjacent manifest and artifact" .-> Adjacent["Adjacent .vjp cache"]
+    Adjacent --> ArtifactPath["Validate + hydrate artifact"]
+    Artifact["Explicit .vjp input"] --> ArtifactPath
+    ArtifactPath --> Component
     Checked --> Build["build writes checked artifact"]
 
     Component --> Session["ComponentProductSession"]
     Session --> Scheduler["Component scheduler / job runtime"]
-    Scheduler --> Exec["Component execution<br/>native image when admitted · typed-slot fallback"]
+    Scheduler --> Exec["Component execution<br/>typed-slot tier retained; packaged native baseline may be loaded"]
     Exec --> Values["Component execution state"]
     Exec <--> Host["Host capabilities and services"]
     Host --> IO["I/O services"]
@@ -49,6 +50,12 @@ flowchart LR
 
 The Rust graph is independent of the root Makefile's ordinary Zig/C++ product.
 Rust features do not select the ordinary product or establish parity with C++.
+
+For `vj run file.vj`, the launcher uses `file.vjp` only when its authenticated
+source manifest and artifact are admitted; otherwise it compiles the source
+into an in-memory checked component. An explicit `.vjp` input goes directly to
+artifact admission. The runtime retains the typed-slot tier; an admitted native
+image can provide the packaged baseline.
 
 ## Reading the boundaries
 

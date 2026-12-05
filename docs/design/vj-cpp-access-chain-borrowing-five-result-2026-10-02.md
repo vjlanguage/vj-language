@@ -1,17 +1,8 @@
-# C++ aggregate borrowed reads (2026-10-02)
+# C++ aggregate borrowing: historical results
 
-The old five-strategy performance acquisition is absent from this checkout;
-its workload and allocation figures are not independently verifiable here and
-are not current qualification.
+<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->
 
-Checked CFG lowering carries a borrowed receiver only through an eligible
-aggregate access chain. The chain admits identifiers, member access, and integer
-or identifier indices; the runtime's borrowed array/record reads validate the
-aggregate layout and bounds without allocating a wrapper. See
-[`checked_expression_cfg.hpp`](../../engine/cpp/include/vj/checked_expression_cfg.hpp)
-and [`component_aggregate_executor.hpp`](../../engine/cpp/include/vj/component_aggregate_executor.hpp).
-
-[`value_store_test.cpp`](../../engine/cpp/tests/value_store_test.cpp) covers
-nested borrowed reads, collection reachability, copy isolation, zero wrapper
-allocations, and invalid bounds/layouts. This lower-level runtime fixture does
-not establish ordinary source-path or five-strategy performance acceptance.
+The October 2026 five-strategy acquisition and its raw allocation/performance
+records are absent from this checkout. The reported results cannot be
+independently reconstructed or used as current qualification. Current checked
+borrow behavior is documented in the [access-chain owner record](vj-cpp-access-chain-borrowing-2026-10-02.md).

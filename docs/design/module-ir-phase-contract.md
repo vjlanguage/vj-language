@@ -1,104 +1,33 @@
 # Module IR Phase Contract
 
 <!-- VJ-DOC-SCOPE: current contributor contract; reviewed 2026-12-05 -->
-> **Applicability:** Current contributor contract for module/import compilation phases and reuse in the C++ compiler.
-
-## Purpose
+> **Applicability:** Contributor-facing phase and reuse policy for the C++ compiler.
 
 This document is the contributor-facing contract for the current Stage 9
-module/import compilation model.
-
-It does **not** describe every historical detail of the pipeline.
-That implementation snapshot stays in
+module/import compilation model. The historical implementation snapshot is in
 [module-ir-compilation-pipeline.md](module-ir-compilation-pipeline.md).
 
+## Phase authority
 
-## Canonical Top-Level Phases
-
-For one module build, contributors should think in this order:
-
-1. `parse`
-2. `semantic bind`
-3. initial imported-function scheduling
-4. `globals`
-5. `local helper IR`
-6. `exported function IR`
-7. `imported entry-point IR`
-8. `runtime init / finalize`
-
-The IR builder starts imported-function scheduling before global emission;
-imported module support then advances through its own globals, local-helper,
-exported-function, and entry-point phases.
-
-The loader-owned pre-IR contract is fixed in `include/vj/module.hpp` as:
+[`module.hpp`](../../include/vj/module.hpp) owns the loader lifecycle
+defined as:
 
 - `parse -> semantic bind -> finalize`
 
-Today, phases `1` and `2` are owned by the module loader and CLI registration
-lane (`module_loader_load(...)` and `module_loader_register_cli_module(...)`).
-Later IR-stage ownership begins only after a module has reached that finalized
-loader-owned state.
+It also owns the canonical cross-owner phase table,
+and the module ownership/accessor policies. [`ir_builder.cpp`](../../src/ir/ir_builder.cpp)
+owns top-level IR phase progression and per-module progress through globals,
+local helpers, exported functions, and entry points. Phase setters assert
+monotonic progression. Imported work is collected through a de-duplicated
+module worklist; runtime initialization follows top-level declarations.
 
-Inside `IRBuilder`, the practical contract is:
-
-1. imported scheduling starts from already-known imported symbols, not from
-   incidental first-call discovery
-2. imported module support may emit globals, local helpers, and exported
-   functions before an imported entry point is lowered
-3. current-module top-level declarations emit after imported scheduling support
-   is settled
-4. runtime init emits only after top-level declarations are done
-5. no later step may re-enter an earlier top-level phase
-
-## Current Enforced Rules
-
-These are the rules now encoded in `src/ir/ir_builder.cpp`:
-
-- top-level IR build advances through a monotonic `IRProgramPhase`
-- imported modules now also advance through a monotonic module-local phase marker for:
-  - globals
-  - local helpers
-  - exported functions
-  - imported entry points
-- imported-function scheduling enters before current-module top-level declaration emission
-- runtime init cannot emit before top-level declarations complete
-- finalization cannot happen before either:
-  - top-level declarations complete, or
-  - runtime init completes when runtime init is required
-- imported-module support is split explicitly into:
-  - globals
-  - local helpers
-- imported-module support now also precompiles exported top-level entry points through
-  an explicit exported-function phase before imported entry-point scheduling continues
-- local helpers are fenced to non-exported, non-`main` top-level functions
-- transitive imported-function scheduling is worklist-driven and de-duplicated
-- imported entry-point IR for one module cannot be emitted before that module has completed
-  globals, local-helper support, and exported-function support
-- same-module and imported callback/function-ref lowering must reuse scheduled
-  module state instead of extending compilation on first reference
-
-## Loader-Owned Reuse Contract
-
-Contributors should treat loader cache entries as reusable only through the module
-API contract in `include/vj/module.hpp`, not by reading raw cached fields.
-
-The current ownership boundary is:
-
-| Loader state | Later semantic reuse | Later IR build reuse |
-| --- | --- | --- |
-| `MODULE_STATUS_LOADING` | no | no |
-| `MODULE_STATUS_ERROR` | no; only `module_get_loader_owned_error(...)` is valid | no |
-| `MODULE_STATUS_LOADED + MODULE_COMPILE_PHASE_PARSED` | no | no |
-| `MODULE_STATUS_LOADED + MODULE_COMPILE_PHASE_SEMANTIC_BOUND` | no; same-path cache owners may still be reclaimed or rebuilt before finalize | no |
-| `MODULE_STATUS_LOADED + MODULE_COMPILE_PHASE_FINALIZED`, interface-only or without an IR symbol table | yes | no |
-| `MODULE_STATUS_LOADED + MODULE_COMPILE_PHASE_FINALIZED`, source owner with an IR symbol table | yes | yes |
-
-These are ownership states. The semantic accessor returns the owner's stored
-symbol table, which can be null. [Classification and accessors](../../src/module/module.cpp)
+Later IR-stage ownership starts only after the module reaches loader-owned
+finalize. The source tables and accessors are the authority for exact states
+and allowed reuse; [`module.cpp`](../../src/module/module.cpp) implements
+them, and [`test_module.cpp`](../../tests/module/test_module.cpp) covers the
+ownership boundaries.
 
 ## Canonical Accessor Map
-
-Contributors should route each consumer through one accessor lane:
 
 - ready imported-module discovery uses `module_loader_get_ready_module(...)`
 - cached diagnostics and recovery use `module_loader_get_cached(...)` only for owner inspection, never for semantic or IR payload reuse
@@ -107,39 +36,11 @@ Contributors should route each consumer through one accessor lane:
 - later IR/module collection uses `module_get_ir_symbol_table_for_reuse(...)` for imported IR-visible symbols
 - errored cached-owner reporting uses `module_get_loader_owned_error(...)`
 
-## What Contributors Should Avoid
+same-module and imported callback/function-ref lowering must reuse scheduled
+module state instead of extending compilation on first reference. Do not
+reintroduce compile-on-reference scheduling tails for same-module helpers,
+exported functions, imported function refs, or imported entry points.
 
-Do not add changes that:
-
-- compile exported entry points through the local-helper path
-- re-run semantic analysis for imported modules from `main.cpp` just to rebuild symbol tables
-- make imported-function traversal depend on hash-table iteration order
-- let runtime init emit before imported support and top-level declaration emission are settled
-- reintroduce direct recursive imported-function scheduling when the worklist can express the same flow
-- reintroduce compile-on-reference scheduling tails for same-module helpers,
-  exported functions, imported function refs, or imported entry points
-
-## Acceptable Temporary Shape
-
-The implementation is still transitional.
-
-These are still acceptable for now:
-
-- imported-module support being triggered from imported-function compilation
-- CLI entry files and imported modules not yet sharing one explicit module-state object
-- helper-path refactors that preserve the same explicit phase ordering and
-  finalized loader-owned reuse contract
-
-## Current Regression Coverage
-
-The module fixture checks loading, errored, pre-finalized, semantic-ready, and
-IR-ready owners through the reuse accessors. [Ownership fixture](../../tests/module/test_module.cpp)
-
-## Next Tightening Steps
-
-The next safe tightening steps are:
-
-1. move from function-driven work scheduling toward module-driven scheduling
-2. represent per-module phase completion explicitly instead of only top-level builder phase
-3. add targeted regression tests for invalid phase re-entry
-4. replace remaining patch-style helper flows with a single module-state machine
+Imported support is currently entered from imported-function compilation.
+Refactors may change that trigger while preserving the phase ordering, finalized
+loader-owned reuse boundary, and accessor policy above.

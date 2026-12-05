@@ -6,5 +6,8 @@ The referenced result and attribution files are absent from this checkout, so
 the numeric claims are not reproducible here and do not establish current
 performance.
 
-Use the checked-program and component runtime source for current callable
-identity behavior. This record does not define an active replacement boundary.
+Current checked callable identity is represented by `CheckedFunctionId` and
+bound to checked source functions in
+[`checked_linked_program.hpp`](../../engine/cpp/include/vj/checked_linked_program.hpp),
+[`checked_source_program.hpp`](../../engine/cpp/include/vj/checked_source_program.hpp),
+and [`cpp_product_compile.cpp`](../../engine/cpp/src/cpp_product_compile.cpp).

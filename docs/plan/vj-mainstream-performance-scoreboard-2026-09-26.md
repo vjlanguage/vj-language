@@ -3411,7 +3411,7 @@ explicit effect/escape/root/suspension contracts. Additional benefit unknown.
 Full-language, writes/media, valid-artifact warm startup, peak/long/platform and
 complete lifecycle/native continuation gates remain open. Rust was not modified.
 
-[Absolute values, ranges, intervals, controls, limitations and reproduction](../design/vj-cpp-access-chain-borrowing-five-result-2026-10-02.md).
+[Historical borrowing result status](../design/vj-cpp-access-chain-borrowing-five-result-2026-10-02.md).
 
 # Previous diagnostic: shared aggregate allocation work (2026-10-02)
 

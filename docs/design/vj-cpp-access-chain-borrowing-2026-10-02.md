@@ -1,13 +1,14 @@
 # C++ aggregate access-chain borrowing
 
-Current checked lowering recognizes a borrowable access chain from an identifier
-through member and restricted index expressions. It emits borrowed aggregate
-reads for intermediate receivers and retains ordinary owned reads at escaping
-endpoints. The checker's sealed expression metadata records borrow-chain
-eligibility; CFG admission rejects a borrowed value used outside its receiver
-scope. See `checked_expression_cfg.hpp` and `aggregate_borrow_admission.hpp`.
+Checked CFG lowering carries borrowed aggregate receivers through member access
+and array indexing when the chain starts at an identifier and each index is an
+integer literal or identifier. Sealed expression metadata records this
+eligibility. CFG admission confines each borrow to receiver use in the same
+block and epoch; returning, storing, branching, or passing it to a call is
+rejected. See [`checked_expression_cfg.hpp`](../../engine/cpp/include/vj/checked_expression_cfg.hpp)
+and [`aggregate_borrow_admission.hpp`](../../engine/cpp/include/vj/aggregate_borrow_admission.hpp).
 
-`aggregate_admission_boundary_test.cpp` covers borrow-scope escape rejection
-and owned-copy acceptance. The old fixed-workload performance and five-strategy
-acceptance claims are not evidenced by the linked result file (which is absent);
-no current performance claim is made here.
+[`aggregate_admission_boundary_test.cpp`](../../tests/doctest/engine/aggregate_admission_boundary_test.cpp)
+covers accepted receiver reads, escapes, cross-block use and owned-copy
+acceptance. The old five-strategy acquisition is absent; its performance and
+allocation figures are not current qualification.

@@ -1,5 +1,5 @@
 # Callable declaration input proposal
 
-This October 2026 proposal does not establish portable callable-declaration admission. The Rust native baseline still derives callable parameter facts during analysis in `engine/src/native_baseline.rs`; a standalone owned declaration record for linked package templates is not present.
+<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->
 
-The proposal's earlier six-consumer exit count and performance status are historical. They are not current package, product, or performance acceptance.
+The [October 2026 goal audit](../plan/vj-final-goal-audit-2026-10-18-canonical-package-bindings.md) preserves this proposal's checkpoint; current callable analysis lives in [`native_baseline.rs`](../../engine/src/native_baseline.rs).

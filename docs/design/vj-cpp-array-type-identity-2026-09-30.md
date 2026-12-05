@@ -1,14 +1,13 @@
 # C++ checked array type identity
 
-`canonical_array_nodes` partitions array nodes by observable element identity,
-nullable edge and fixed-length policy, then refines partitions through reverse
-element edges. Recursive arrays are handled iteratively. Record identities remain
-nominal terminals, so arrays of unrelated record types do not merge.
+`canonical_array_nodes` groups array nodes by element identity, nullable edge,
+and fixed-length policy, then refines groups through reverse element edges.
+Record nodes remain nominal terminals. Recursive array graphs are processed by
+an explicit work queue. `CheckedAggregateLayoutPlan` assigns one descriptor to
+each canonical array representative and maps the other array nodes to it.
 
-`CheckedAggregateLayoutPlan` uses these representatives to assign one runtime
-layout per canonical array node and retains fixed zero-length arrays distinctly
-from dynamic arrays. Owners: `canonical_array_nodes.hpp` and
-`checked_aggregate_layouts.hpp`. `aggregate_layout_publication_test.cpp` and
-`checked_value_layout_test.cpp` cover the checked layout boundary. The old source
-array execution status is stale; this page does not make application performance
-claims.
+Owners: `canonical_array_nodes.hpp` and `checked_aggregate_layouts.hpp`.
+`aggregate_layout_publication_test.cpp` covers recursive array binding and
+`checked_value_layout_test.cpp` covers runtime value layout construction. The
+older source-array execution status and performance evidence are not current
+qualification for application behavior.

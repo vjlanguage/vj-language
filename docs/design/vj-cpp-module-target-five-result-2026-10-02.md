@@ -6,5 +6,5 @@ ratios and before/after change do not establish current performance.
 
 Current declaration and import ownership is implemented by the semantic
 checker and package compilation owners in `src/semantic/type_checker.cpp` and
-`src/module/package_compilation.cpp`. Use maintained product-session tests for
-current behavior.
+`src/module/package_compilation.cpp`. The maintained product-session regression
+module is registered in [`runtime.zig`](../../build/runtime.zig).

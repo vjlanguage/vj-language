@@ -82,4 +82,4 @@ make bench-regression-update
 
 - [cpp-single-track-implementation-plan.md](../../plan/cpp-single-track-implementation-plan.md) — execution log
 - [MIGRATION_LOG.md](MIGRATION_LOG.md) — chronology
-- [architecture-overview.md](../../design/architecture-overview.md) — current architecture
+- [architecture-overview.md](../../design/architecture-overview.md) — historical C++20 migration architecture

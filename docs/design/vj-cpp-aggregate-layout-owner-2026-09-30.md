@@ -1,13 +1,14 @@
 # C++ aggregate layout ownership
 
 `CheckedAggregateLayoutPlan` derives compilation-owned record, array and variant
-layout descriptors from the checked type graph. It assigns aggregate identities
-before resolving recursive descriptors. Runtime value stores prepare and publish
-layout batches transactionally; execution validates aggregate kind, identity and
-value shape at the owning heap boundary.
+layout descriptors from `CheckedTypeGraph`. It assigns layout IDs to canonical
+aggregate nodes before building descriptors, so recursive references can resolve.
+`CheckedAggregateLayouts` prepares store-local bindings and descriptors; commit
+publishes the batch to `ValueStore`. Withdrawing a prepared batch leaves existing
+layouts available and publishes none of the candidate batch.
 
-The registered `checked_value_layout_test.cpp`,
-`aggregate_layout_publication_test.cpp`, and `immutable_aggregate_test.cpp` cover
-layout construction, recursive graphs, invalid descriptors, publication
-rollback and aggregate value behavior. This boundary alone does not establish
-source transport or application performance.
+`checked_value_layout_test.cpp` covers runtime value layouts.
+`aggregate_layout_publication_test.cpp` covers recursive bindings, withdrawn
+plans, allocation-failure rollback, and publication. `immutable_aggregate_test.cpp`
+covers snapshot behavior in `ValueStore`. These tests cover the named paths only;
+they do not establish source transport or application performance.

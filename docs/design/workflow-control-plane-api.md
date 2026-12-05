@@ -1,50 +1,9 @@
-# Workflow Control-Plane API Contract
+# Workflow Durable Runtime Owners
 
-<!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference.
+<!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-12-05 -->
 
-## Scope
+The standalone control-plane command entry is declared in [`workflow_state_store_cli_impl.hpp`](../../include/vj/workflow_state_store_cli_impl.hpp) and implemented in [`workflow_state_store.cpp`](../../src/workflow/persistence/workflow_state_store.cpp). Its current commands are `health`, `publish`, `start`, `observe`, and `cancel`; it is an internal C++ entry point, not a public C ABI.
 
-`include/vj/workflow_orchestrator.h` is the current local control-plane C ABI.
-The embedded runtime and `vj-orchestrator` process use the same SQLite/WAL
-state machine; neither is a second workflow runtime.
+The durable state-store C API and persisted record types are declared in [`workflow_state_store.hpp`](../../include/vj/workflow_state_store.hpp). Its implementation stores checkpoints and runtime snapshots and claims timers, events, and task results in SQLite. Runtime cancellation, snapshot replay, timer dispatch, and event dispatch are declared in [`workflow_durable_runtime.hpp`](../../include/vj/workflow_durable_runtime.hpp) and implemented in [`durable_runtime.cpp`](../../src/workflow/runtime/durable_runtime.cpp).
 
-## Definition and instance contract
-
-- `publish_definition(id, version)` creates an immutable publication record.
-  Repeating the same pair is rejected.
-- `validate_definition(id, version)` and `definition_is_published` accept only
-  an existing published pair.
-- `start_instance` requires that validation and records generation `1`.
-- `transition_instance` is compare-and-swap on generation. Stale writers fail.
-
-## Commands and observation
-
-- `signal(instance, signalId)` is durable and idempotent: first delivery is
-  accepted; repeats return `DUPLICATE` without another event.
-- `cancel_instance` atomically cancels unfinished task/timer work, increments
-  generation, and is idempotent.
-- `observe_run`, `event_at`, and `active_lease_at` are read-only. They never
-  advance state or acknowledge work.
-
-## Scheduling and executors
-
-- Only registered, unexpired executors may claim tasks.
-- Lease tokens fence stale task completion.
-- Timer owners use the same durable lease model but do not require executor
-  registration.
-- `reconcile` runs executor recovery, task lease recovery, then timer recovery.
-  Repeating it at the same time is idempotent.
-
-## Version boundary
-
-This contract is local control-plane API v1. It does not yet define network
-transport, remote executor protocol, distributed ownership, or consensus.
-Those belong to the distributed control-plane plan and must preserve this
-instance/event/lease ownership model.
-
-## Verification
-
-`zig build test-workflow-orchestrator` verifies the embedded ABI. `zig build
-test-workflow-orchestrator-cli` verifies the standalone process against the
-same persisted semantics.
+[`test_workflow_state_store.cpp`](../../tests/workflow/test_workflow_state_store.cpp) covers store persistence and timer claims; [`test_workflow_runtime_snapshot.cpp`](../../tests/workflow/test_workflow_runtime_snapshot.cpp) covers durable snapshot restore and generation transitions. This map records local implementation owners; it does not define remote transport or distributed ownership.

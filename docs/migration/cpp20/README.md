@@ -346,7 +346,7 @@ cpp-migration-strategy.md
 ### Internal documentation
 - `README.md` - project overview
 - `CLAUDE.md` - VJ Development Guide
-- `docs/design/architecture-overview.md` - Overview of the current architecture
+- `docs/design/architecture-overview.md` - Historical C++20 migration architecture
 - `docs/design/` - Design documentation
 
 ### External resources

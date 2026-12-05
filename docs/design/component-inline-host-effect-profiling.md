@@ -2,54 +2,43 @@
 
 ## Purpose
 
-The component runtime can complete authenticated host calls directly inside a
-checked frame turn. Existing phase timing surrounds scheduler-mediated effects
-and therefore does not measure the completed inline calls. The component cost
-profile records caller-thread CPU time for completed effects by compiler host
-identity.
-
-This is diagnostic accounting only. It does not change host dispatch or the
-program result.
+The component cost profile records caller-thread CPU time for completed inline
+host effects by compiler host identity. The measurement is diagnostic-only and
+excluded from performance scores.
 
 ## Boundary and invariants
 
-- `ComponentJobFrames` is the accounting owner for rooted native helper calls,
-  native machine host helpers, and typed checked execution. Each path creates
-  one RAII `InlineHostEffect` around its existing `try_execute_inline` call.
-- The measurement starts immediately before that call and is committed only
-  when it returns `Completed`. `Unsupported`, `Failed`, or an exception records
-  no completed inline effect; existing fallback, error, and checked-cursor paths
-  remain unchanged.
+- `ComponentJobFrames` owns the scopes for rooted native helpers, native machine
+  helpers, and checked execution. Only `Completed` commits a record; an
+  unsupported or failed attempt is discarded and follows its existing route.
 - A direct `CALL_HOST` uses its admitted compiler host identity. An indirect
-  call without an identity at this boundary is attributed to `unattributed`;
-  source names and user-provided aliases never determine the identity.
-- The scope lives on the component runtime owner thread. It retains no frame,
-  value, or GC root and does not cross an await, cancellation, publication, or
-  shutdown boundary.
-- The value is caller-thread CPU for the inline operation. Work on an async
-  worker is excluded; SQLite execution continues to be measured by
-  `SqliteCostProfile`. Inline values overlap enclosing native and phase scopes
-  and must not be added to them.
-- With cost profiling disabled, the scope performs no clock reads or writes.
-  Profiling results are diagnostic and excluded from performance scores.
+  call without an identity at this boundary is attributed to `unattributed`.
+- The scope runs on the component owner thread and does not retain frames,
+  values, or GC roots. It does not cross async, cancellation, publication, or
+  shutdown boundaries.
+- Async worker time is excluded. SQLite has separate `SqliteCostProfile`
+  accounting. Inline values overlap enclosing scopes and cannot be summed with
+  them.
+- Disabled profiling performs no clock reads. Counter-only and sampled modes
+  are represented in the serialized profile.
 
 ## Failure and fallback behavior
 
-The profile's existing clock and counter overflow checks remain authoritative.
-Profiling does not change `ComponentInlineHostResult`: `Unsupported` continues
-to the current scheduler fallback, `Failed` retains its existing error path,
-and `Completed` continues at the same checked cursor. An invalid profile clock
-or owner thread remains a diagnostic failure, not a language-level effect.
+The profile's clock and counter overflow checks remain authoritative.
+Profiling does not change `ComponentInlineHostResult`: `Unsupported` keeps its
+scheduler fallback, `Failed` keeps its error path, and `Completed` advances at
+the same checked cursor. An invalid profile clock or owner thread is a
+diagnostic failure.
 
 ## Acceptance
 
-- Unit coverage verifies completed, discarded, unattributed, and sampled
-  inline-effect records with a deterministic clock.
-- Current ARM64 source/program/AOT service checks must emit the current profile
-  schema and an `inlineHostEffects` object while preserving response contracts
-  and shutdown.
-- For VJ Blog `/health`, direct identity counts must reconcile with four
-  `FsIsDirectory`, two `DbQuery`, and one `JsonStringifyValue` per validated
-  response, allowing separately identified startup/readiness calls.
-- The profile must remain diagnostic-only. An uninstrumented ARM64 cohort is
-  required after any subsequent optimization before claiming a latency gain.
+- [`inline_host_effects`](../../tests/doctest/engine/component_cost_profile_test.cpp)
+  verifies committed, discarded, unattributed, and caller-time records with a
+  deterministic clock. [`check_vj_service_correctness.py`](../../scripts/checks/product/check_vj_service_correctness.py)
+  validates supported schemas and the presence of `inlineHostEffects` while
+  preserving route response checks.
+
+No maintained assertion was found for the proposed per-response `/health`
+identity counts; the service checker validates response contracts, not inline
+host counts. No performance gain is claimed from these diagnostics. A future
+optimization requires a separate uninstrumented ARM64 cohort.
