@@ -8,6 +8,7 @@
 #include "vj/runtime/startup_trace_impl.hpp"
 #include "vj/runtime/diagnostic_config.hpp"
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <limits>
@@ -17,6 +18,13 @@
 #include <utility>
 
 namespace vj::engine::cpp {
+
+#ifndef _WIN32
+struct HttpWorkerListenerBinding {
+    std::mutex mutex;
+    unsigned port = 0;
+};
+#endif
 
 // HTTP ownership for the replacement runtime. Transport ids are translated
 // directly to scheduler ids and fulfilled Task values.
@@ -147,6 +155,10 @@ private:
     std::unique_ptr<ComponentHttpValues> values_;
     std::unique_ptr<HttpTransport> transport_;
     bool listen_on_owner_ = false;
+    bool reuse_port_listener_ = false;
+    std::shared_ptr<HttpWorkerListenerBinding> worker_listener_binding_;
+    std::function<void(unsigned)> worker_ready_;
+    std::atomic<bool> worker_drain_requested_{false};
 #ifndef _WIN32
     bool handoff_mode_ = false;
     std::optional<std::pair<std::string, unsigned>> handoff_endpoint_;
@@ -408,6 +420,7 @@ private:
         vj::runtime::startup_trace_process_event("cpp.http.transport.constructed", 0.0);
         vj::runtime::startup_trace_process_event("cpp.http.listen.begin", 0.0);
         bool opened;
+        std::unique_lock<std::mutex> listener_binding_lock;
 #ifndef _WIN32
         if (handoff_mode_) {
             transport = std::make_unique<HttpTransport>(loop_,
@@ -419,7 +432,20 @@ private:
         if (listen_on_owner_) {
             transport = std::make_unique<HttpTransport>(loop_,
                 [this](auto request,auto value){submit(request,std::move(value));},abort_request);
-            opened = transport->listen_exclusive(listen->host,listen->port,listen->body_limit,error);
+            if (reuse_port_listener_) {
+                if (!worker_listener_binding_) {
+                    error = "reuse-port HTTP worker has no shared listener binding";
+                    service_task_.reset();
+                    return false;
+                }
+                listener_binding_lock = std::unique_lock<std::mutex>(worker_listener_binding_->mutex);
+                if (worker_listener_binding_->port) listen->port = worker_listener_binding_->port;
+            }
+            opened = reuse_port_listener_
+                ? transport->listen(listen->host,listen->port,listen->body_limit,error)
+                : transport->listen_exclusive(listen->host,listen->port,listen->body_limit,error);
+            if (opened && reuse_port_listener_ && !worker_listener_binding_->port)
+                worker_listener_binding_->port = transport->port();
         } else {
             transport = HttpTransport::listen_on_reactor(
                 loop_, [this](auto request,auto value){submit(request,std::move(value));},abort_request,
@@ -723,6 +749,8 @@ private:
             !begin_drain(error)) return false;
         if (state_ == State::Open && connection_handoff_) connection_handoff_->adopt_pending(*this);
 #endif
+        if (state_ == State::Open && worker_drain_requested_.load(std::memory_order_acquire) &&
+            !begin_drain(error)) return false;
         auto coordinator_drain_started=vj::runtime::runtime_diagnostic_config().http_profile_set
             ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         if(coordinator_drain_started!=std::chrono::steady_clock::time_point{} &&
@@ -778,6 +806,10 @@ private:
         if (state_ == State::Open && handoff_ready_) {
             auto ready = std::exchange(handoff_ready_, {});
             if (!ready(error)) return false;
+        }
+        if (state_ == State::Open && worker_ready_) {
+            auto ready = std::exchange(worker_ready_, {});
+            ready(port());
         }
 #endif
         if(state_==State::Failed){error.assign(failure_.data(),failure_size_);return false;}
@@ -889,9 +921,27 @@ public:
     std::string_view failure()const noexcept{return {failure_.data(),failure_size_};}
     std::size_t pending_count()const noexcept{return request_count_;}
     unsigned port()const noexcept{return transport_?transport_->port():0;}
-    bool start(std::uint32_t entry,std::string& error,bool listen_on_owner=false){
+    void request_worker_drain() noexcept {
+        worker_drain_requested_.store(true,std::memory_order_release);
+        loop_.wake();
+    }
+    bool start(std::uint32_t entry,std::string& error,bool listen_on_owner=false,
+        bool reuse_port_listener=false,
+        std::shared_ptr<HttpWorkerListenerBinding> worker_listener_binding={},
+        std::function<void(unsigned)> worker_ready={}){
         if(!owner(error) || state_!=State::New){if(error.empty())error="HTTP job coordinator requires a new owner";return false;}
+        if (reuse_port_listener && !listen_on_owner) {
+            error = "reuse-port HTTP listeners require their execution owner loop";
+            return false;
+        }
+        if (reuse_port_listener && (!worker_listener_binding || !worker_ready)) {
+            error = "reuse-port HTTP listeners require shared binding and readiness";
+            return false;
+        }
         listen_on_owner_ = listen_on_owner;
+        reuse_port_listener_ = reuse_port_listener;
+        worker_listener_binding_ = std::move(worker_listener_binding);
+        worker_ready_ = std::move(worker_ready);
         const auto plan=runtime_.program()->function_plan(entry,error);
         if(!plan || !plan->target || !plan->target->asynchronous()){
             error="HTTP product entry requires an admitted asynchronous function";return false;

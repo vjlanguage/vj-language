@@ -47,6 +47,25 @@ class ComponentJobOperations final {
         admitted_string_plans_[&operation]=owner;
         return true;
     }
+    bool execute_string_prefix_leaf(const CheckedComponentProgram::NativeCallPlan& call,
+        ComponentValueAccess& frame, std::uint32_t destination, std::string& error) {
+        if (!matches(*program_, *frame.references()) || !roots_->belongs_to(*references_) ||
+            frame.layout().get() != call.caller_plan->frame.get()) return false;
+        const auto& leaf = *call.string_prefix_leaf;
+        const auto& operation = call.target_plan->operations[leaf.instruction];
+        Busy guard(busy_);
+        if (!admit_string_plan(operation, error, call.target_plan)) return false;
+        std::array<std::span<const std::uint64_t>, 2> arguments;
+        for (std::size_t i = 0; i < arguments.size(); ++i) {
+            arguments[i] = frame.read(leaf.sources[i], error);
+            if (arguments[i].size() != 1) return false;
+        }
+        std::uint64_t word = 0;
+        const auto result = *program_->shapes()->graph().identity(operation.result_shape());
+        if (!ComponentString::compute(*heap_, operation.string_identity(), arguments, result, word, error))
+            return false;
+        return frame.publish(destination, std::span{&word, 1}, error);
+    }
     std::optional<std::size_t> allocation_entries(const ComponentOperationPlan& operation,ComponentValueAccess& frame,std::string& error,
         const CheckedComponentProgram::FunctionPlan* owner=nullptr){
         if(!matches(*program_,*references_) || !roots_->belongs_to(*references_) || !allocating_kernel(operation) || frame.layout().get()!=operation.frame() || frame.references().get()!=references_.get()){

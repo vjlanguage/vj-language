@@ -4,6 +4,7 @@
 #include "vj/component_sql_codec.hpp"
 #include "vj/component_request_tier_ledger.hpp"
 #include "vj/native_database_operations.hpp"
+#include "vj/native_worker_sizing.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <cstdio>
@@ -24,9 +25,14 @@ private:
     // unrelated continuations.  SqlitePool still serializes writers and limits
     // the detached connection pool, so widening the executor cannot bypass
     // transaction or host-effect boundaries.
-    // Keep one private SQLite connection per bounded database worker.
-    static constexpr std::size_t database_worker_count = 8;
-    static constexpr std::size_t database_connection_count = database_worker_count;
+    // Keep two connections available even when affinity limits execution to
+    // one database worker; NativeDatabaseOperations requires at least two.
+    static std::size_t database_worker_count() noexcept {
+        return bounded_http_worker_count(SqliteWorkerQueue::maximum_worker_count);
+    }
+    static std::size_t database_connection_count() noexcept {
+        return std::max<std::size_t>(2, database_worker_count());
+    }
     struct Pending{
         I identity;
         std::unique_ptr<ComponentServiceTask> task;
@@ -80,7 +86,7 @@ private:
         std::unique_ptr<ComponentDatabaseCapabilities> capabilities,std::size_t capacity,std::size_t budget,SqliteStorageConfig storage,
         std::shared_ptr<SqliteWorkerQueue::ExecutionPool> shared_pool)
         :heap_(std::move(heap)),references_(std::move(references)),roots_(std::move(roots)),tasks_(std::move(tasks)),
-         capabilities_(std::move(capabilities)),operations_(database_worker_count,capacity,budget,storage,database_connection_count,std::move(shared_pool)),capacity_(capacity),budget_(budget){}
+         capabilities_(std::move(capabilities)),operations_(database_worker_count(),capacity,budget,storage,database_connection_count(),std::move(shared_pool)),capacity_(capacity),budget_(budget){}
     unsigned word(T type) const noexcept{return words_[static_cast<unsigned>(type)-1];}
     bool owner(std::string& error) const{
         error.clear();if(thread_!=std::this_thread::get_id() || busy_ || closed_ || !roots_->belongs_to(*references_)){

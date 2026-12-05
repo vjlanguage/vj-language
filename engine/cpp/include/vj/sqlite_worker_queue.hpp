@@ -10,6 +10,7 @@ namespace vj::engine::cpp {
 
 class SqliteWorkerQueue final {
 public:
+    static constexpr std::size_t maximum_worker_count = 8;
     enum class Operation { Query, Execute, Open, Begin, Commit, Rollback };
     struct OpenOptions {
         std::string filename;

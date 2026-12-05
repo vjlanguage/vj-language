@@ -16,6 +16,7 @@
 #include "vj/checked_program_tables.hpp"
 #include "vj/component_candidate_allocator.hpp"
 #include "vj/component_candidate_memory.hpp"
+#include "vj/native_worker_sizing.hpp"
 #include "vj/runtime/startup_trace_impl.hpp"
 #include <chrono>
 #include <atomic>
@@ -503,8 +504,7 @@ public:
               stack_reservations_(ComponentCandidateAllocator<StackReservation>{memory_}) {
 #if defined(__APPLE__) || defined(__linux__)
             if (count == 0) {
-                const auto hardware = std::thread::hardware_concurrency();
-                count = std::clamp<std::size_t>(hardware ? hardware : 2U, 2U, 8U);
+                count = bounded_native_worker_count(8);
             }
             // Reserve all fallible worker-index storage before starting any
             // thread. A budget failure must not strand an untracked worker.
@@ -731,6 +731,10 @@ public:
         Asynchronous = 2,
     };
     struct NativeCallPlan {
+        struct StringPrefixLeaf {
+            std::uint32_t instruction;
+            std::array<std::uint32_t, 2> sources;
+        };
         std::uint32_t caller = UINT32_MAX;
         std::uint32_t instruction = UINT32_MAX;
         std::uint32_t target = UINT32_MAX;
@@ -773,6 +777,7 @@ public:
         // validation, storage ownership and generation checks remain runtime
         // obligations before installing aliases.
         bool borrowed_parameter_candidate = false;
+        std::optional<StringPrefixLeaf> string_prefix_leaf;
         explicit NativeCallPlan(std::shared_ptr<ComponentCandidateMemory> memory = {})
             : parameter_moves(ComponentCandidateAllocator<NativeParameterMove>{memory}),
               reference_leaves(ComponentCandidateAllocator<ComponentReferenceTransferLeaf>{memory}),
@@ -3300,6 +3305,91 @@ public:
         }
         return built;
     }
+private:
+    [[nodiscard]] std::optional<NativeCallPlan::StringPrefixLeaf> prove_string_prefix_leaf(
+        const NativeCallPlan& plan, const VjCppScalarCfgInstruction& call) const {
+        const auto& body = *plan.target_body;
+        if (!plan.borrowed_parameter_candidate || body.parameters.size() != 2 ||
+            call.call_argument_count != 2 || call.result_type != VJ_CPP_SCALAR_BOOL ||
+            body.descriptor.result_type != VJ_CPP_SCALAR_BOOL ||
+            body.blocks.size() != 1 || body.instructions.empty() || body.instructions.size() > 3)
+            return {};
+
+        const auto& block = body.blocks.front();
+        const auto& host = body.instructions.back();
+        const auto host_index = static_cast<std::uint32_t>(body.instructions.size() - 1);
+        const auto& target = *plan.target_plan;
+        const auto& operation = target.operations[host_index];
+        constexpr auto identity = VJCompilerHostIdentity::StringHostStartsWith;
+        constexpr auto ordinal = static_cast<std::uint32_t>(identity);
+        if (block.first_instruction != 0 || block.instruction_count != body.instructions.size() ||
+            block.terminator.kind != VJ_CPP_TERMINATOR_RETURN || block.terminator.value != host.result ||
+            host.opcode != VJ_CPP_OPCODE_CALL_HOST || host.host_module_index != vj_string_host_module ||
+            host.host_function_ordinal != ordinal || host.result_type != VJ_CPP_SCALAR_BOOL ||
+            operation.kind() != ComponentOperationPlan::Kind::String || !operation.nonallocating() ||
+            operation.function() != plan.target || operation.instruction() != host_index ||
+            operation.frame() != target.frame.get() || operation.result() != host.result ||
+            operation.module() != vj_string_host_module || operation.string_identity() != identity ||
+            operation.operands().size() != 2)
+            return {};
+
+        const auto signature = source_->host_signature({vj_string_host_module, ordinal});
+        const auto& graph = shapes_->graph();
+        const auto& nodes = graph.nodes();
+        if (!signature || *signature >= nodes.size()) return {};
+        const auto& type = nodes[*signature];
+        if (type.kind != IR_TYPE_FUNCTION || type.children.size() != 3) return {};
+        const auto slot_matches = [&](const ComponentFrameLayout& frame, std::uint32_t slot,
+            std::uint32_t shape, IRTypeKind kind) {
+            if (slot >= frame.ranges().values.size() || frame.binding_index(slot) != UINT32_MAX)
+                return false;
+            const auto actual = frame.ranges().values[slot].shape;
+            return actual < nodes.size() && nodes[actual].kind == kind && shapes_->layouts()[actual].words == 1 &&
+                graph.identity(actual) == graph.identity(shape);
+        };
+        if (graph.identity(operation.result_shape()) != graph.identity(type.children[0]) ||
+            !slot_matches(*target.frame, host.result, type.children[0], IR_TYPE_I1) ||
+            !slot_matches(*plan.caller_plan->frame, call.result, type.children[0], IR_TYPE_I1))
+            return {};
+
+        const auto formal_for = [&](std::uint32_t destination) {
+            return std::find_if(body.parameters.begin(), body.parameters.end(), [&](const auto& formal) {
+                return target.local_base + formal.local_slot == destination || formal.value == destination;
+            });
+        };
+        for (std::uint32_t i = 0; i < host_index; ++i) {
+            const auto& load = body.instructions[i];
+            if (load.opcode != VJ_CPP_OPCODE_LOAD_LOCAL || load.result_type != VJ_CPP_SCALAR_STRING ||
+                formal_for(target.local_base + load.local_slot) == body.parameters.end())
+                return {};
+        }
+        NativeCallPlan::StringPrefixLeaf leaf{host_index, {}};
+        std::array<std::uint32_t, 2> formals{};
+        for (std::size_t i = 0; i < leaf.sources.size(); ++i) {
+            const auto value = operation.operands()[i].value;
+            auto forwarded = value;
+            for (std::uint32_t j = 0; j < host_index; ++j) {
+                const auto& load = body.instructions[j];
+                if (load.result == value) forwarded = target.local_base + load.local_slot;
+            }
+            const auto formal = formal_for(forwarded);
+            const auto shape = type.children[i + 1];
+            if (formal == body.parameters.end() ||
+                !slot_matches(*target.frame, value, shape, IR_TYPE_STRING) ||
+                !slot_matches(*target.frame, forwarded, shape, IR_TYPE_STRING))
+                return {};
+            const auto move = std::find_if(plan.parameter_moves.begin(), plan.parameter_moves.end(),
+                [&](const auto& candidate) { return candidate.destination == forwarded; });
+            if (move == plan.parameter_moves.end() ||
+                !slot_matches(*plan.caller_plan->frame, move->source_value, shape, IR_TYPE_STRING)) return {};
+            leaf.sources[i] = move->source_value;
+            formals[i] = static_cast<std::uint32_t>(formal - body.parameters.begin());
+        }
+        if (formals[0] == formals[1]) return {};
+        return leaf;
+    }
+
+public:
     // Promotion metadata is built once per reached site in this exact checked
     // generation. It grants no runtime execution authority or GC permission.
     [[nodiscard]] std::shared_ptr<const NativeCallPlan> native_call_plan(
@@ -3551,6 +3641,7 @@ public:
                     }
                     plan->borrowed_parameter_candidate = borrowable;
                 }
+                plan->string_prefix_leaf = prove_string_prefix_leaf(*plan, call);
                 const auto* block=body.blocks.size()==1?&body.blocks.front():nullptr;
                 if (block && !body.instructions.empty() && body.instructions.size()<=32 &&
                     body.descriptor.result_type!=VJ_CPP_SCALAR_VOID &&

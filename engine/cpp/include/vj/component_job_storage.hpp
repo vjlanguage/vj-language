@@ -12,7 +12,8 @@
 #include <vector>
 namespace vj::engine::cpp {
 class ComponentJobFrames;
-// Job-owned storage foundation. Typed roots and execution integration are pending.
+// Stable segmented word storage used by ComponentJobFrames. Semantic roots
+// and execution cursors remain owned by that frame layer.
 class ComponentJobStorage final {
     friend class ComponentJobFrames;
 public:

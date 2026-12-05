@@ -501,9 +501,10 @@ LIBUS_SOCKET_DESCRIPTOR bsd_create_listen_socket(const char *host, int port, int
         return LIBUS_SOCKET_ERROR;
     }
 
-    if (port != 0) {
-        /* Otherwise, always enable SO_REUSEPORT and SO_REUSEADDR _unless_ options specify otherwise */
+    /* Reuse-port must be set before bind, including when port zero selects
+     * the group's initial ephemeral port. */
 #ifdef _WIN32
+    if (port != 0) {
         if (options & LIBUS_LISTEN_EXCLUSIVE_PORT) {
             int optval2 = 1;
             setsockopt(listenFd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (void *) &optval2, sizeof(optval2));
@@ -511,18 +512,19 @@ LIBUS_SOCKET_DESCRIPTOR bsd_create_listen_socket(const char *host, int port, int
             int optval3 = 1;
             setsockopt(listenFd, SOL_SOCKET, SO_REUSEADDR, (void *) &optval3, sizeof(optval3));
         }
+    }
 #else
-    #if /*defined(__linux) &&*/ defined(SO_REUSEPORT)
-        if (!(options & LIBUS_LISTEN_EXCLUSIVE_PORT)) {
-            int optval = 1;
-            setsockopt(listenFd, SOL_SOCKET, SO_REUSEPORT, (void *) &optval, sizeof(optval));
-        }
+    #if defined(SO_REUSEPORT)
+    if (!(options & LIBUS_LISTEN_EXCLUSIVE_PORT)) {
+        int optval = 1;
+        setsockopt(listenFd, SOL_SOCKET, SO_REUSEPORT, (void *) &optval, sizeof(optval));
+    }
     #endif
+    if (port != 0) {
         int enabled = 1;
         setsockopt(listenFd, SOL_SOCKET, SO_REUSEADDR, (void *) &enabled, sizeof(enabled));
-#endif
-
     }
+#endif
     
 #ifdef IPV6_V6ONLY
     int disabled = 0;

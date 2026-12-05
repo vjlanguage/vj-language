@@ -59,6 +59,7 @@
 #include <vector>
 #include <barrier>
 #include "vj/http_worker_supervisor.hpp"
+#include "vj/http_shared_listener.hpp"
 #include <latch>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -6799,6 +6800,139 @@ static void native_budget_has_one_outermost_owner() {
 #endif
     }
     std::cout<<"native budget ownership: rooted and checked-to-native-to-leaf execution each charge once\n";
+#endif
+}
+
+TEST_CASE("native_string_prefix_leaf_respects_quantum") {
+#if defined(__x86_64__) || defined(__aarch64__)
+    struct StdlibPath {
+        std::optional<std::string> previous;
+        StdlibPath() {
+            if (const char* old = std::getenv("VJ_STDLIB_PATH")) previous = old;
+            const auto directory = vj::test::module_source_path("engine/stdlib/std/string.vj").parent_path();
+            REQUIRE_UNARY(::setenv("VJ_STDLIB_PATH", directory.c_str(), 1) == 0);
+        }
+        ~StdlibPath() {
+            if (previous) (void)::setenv("VJ_STDLIB_PATH", previous->c_str(), 1);
+            else (void)::unsetenv("VJ_STDLIB_PATH");
+        }
+    } stdlib;
+    std::string error;
+    auto compiler = vj::semantic::CheckedSourceOwner::check(R"VJ(
+        import strings from "std.string"
+        func invokePrefix(value: string, prefix: string) -> bool {
+            return strings.startsWith(value, prefix)
+        }
+        func invokeOuter(value: string, prefix: string) -> bool {
+            return invokePrefix(value, prefix)
+        }
+        func main() -> bool { return invokeOuter("éclair", "é"); }
+    )VJ", vj::test::module_source_path("tests/nativeStringPrefixLeaf.vj").string(), error);
+    INFO(error);
+    REQUIRE_UNARY(compiler);
+    const auto* entry = symbol_table_lookup(compiler->graph().nodes()[0].analyzer->symbol_table, "main");
+    REQUIRE_UNARY(entry);
+    auto lowered = CheckedSourceProgram::lower_admitted_graph(compiler->graph(), *entry, error);
+    REQUIRE_UNARY(lowered);
+    lowered->attach_source_generation(compiler);
+    auto source = std::move(*lowered).publish(error);
+    REQUIRE_UNARY(source);
+    auto program = CheckedComponentProgram::freeze(source, 4096, error);
+    REQUIRE_UNARY(program);
+    const auto direct_instruction = [&](std::uint32_t function) {
+        const auto plan = program->function_plan(function, error);
+        REQUIRE_UNARY(plan && plan->body_owner);
+        const auto& instructions = plan->body_owner->instructions;
+        const auto found = std::find_if(instructions.begin(), instructions.end(), [](const auto& instruction) {
+            return instruction.opcode == VJ_CPP_OPCODE_CALL_DIRECT;
+        });
+        REQUIRE_UNARY(found != instructions.end());
+        return static_cast<std::uint32_t>(found - instructions.begin());
+    };
+    const auto root = source->entry_function();
+    const auto root_call = program->native_call_plan(root, direct_instruction(root), error);
+    REQUIRE_UNARY(root_call && root_call->target_plan && !root_call->parameter_moves.empty());
+    const auto outer = root_call->target;
+    const auto outer_instruction = direct_instruction(outer);
+    const auto outer_call = program->native_call_plan(outer, outer_instruction, error);
+    REQUIRE_UNARY(outer_call && outer_call->target_plan && !outer_call->parameter_moves.empty());
+    const auto caller = outer_call->target;
+    const auto instruction = direct_instruction(caller);
+    const auto prefix_call = program->native_call_plan(caller, instruction, error);
+    REQUIRE_UNARY(prefix_call && prefix_call->target_body);
+    CAPTURE(prefix_call->borrowed_parameter_candidate);
+    CAPTURE(prefix_call->target_body->blocks.size());
+    CAPTURE(prefix_call->target_body->instructions.size());
+    CAPTURE(bool(prefix_call->string_prefix_leaf));
+    const auto target = prefix_call->target;
+    const auto charged = outer_instruction + 1 + instruction + 1 +
+        prefix_call->target_body->instructions.size();
+    const auto argument_shape = outer_call->target_plan->frame->ranges().values[
+        outer_call->parameter_moves.front().destination].shape;
+    const auto string_type = program->shapes()->graph().identity(argument_shape);
+    REQUIRE_UNARY(string_type);
+
+    for (const bool fast : {true, false}) for (const bool matches : {true, false}) {
+        CAPTURE(fast);
+        CAPTURE(matches);
+        auto runtime = ComponentJobRuntime::create(program, 32, 4096, error);
+        REQUIRE_UNARY(runtime && await_test_baseline(runtime->tiers(), error));
+        runtime->tiers()->enable_native_promotion();
+        std::unique_ptr<std::FILE, decltype(&std::fclose)> output(std::tmpfile(), &std::fclose);
+        REQUIRE_UNARY(output);
+        auto profile = std::make_unique<ComponentCostProfile>(output.get(), +[]() noexcept -> std::uint64_t { return 0; });
+        profile->bind(source->function_names(), root);
+        const auto value = runtime->heap()->make_string(*string_type, matches ? "éclair" : "é", error);
+        const auto prefix = runtime->heap()->make_string(*string_type, matches ? "é" : "éclair", error);
+        REQUIRE_UNARY(value && prefix);
+        const std::array arguments{std::span<const std::uint64_t>{&value->payload, 1},
+            std::span<const std::uint64_t>{&prefix->payload, 1}};
+        ComponentJobScheduler scheduler(program, runtime->references(), runtime->roots(), runtime->tasks(),
+            16, 4096, 128, runtime->environments(), runtime->roots(), runtime->module(), nullptr, profile.get());
+        const auto submitted = scheduler.submit_synchronous_root(outer, arguments, error,
+            runtime->tiers(), runtime->operations());
+        REQUIRE_UNARY(submitted);
+        const auto first_quantum = fast ? charged : charged - 1;
+        bool returned = false;
+        std::uint64_t steps = 0;
+        for (unsigned turn = 0; turn < 4 && !returned; ++turn) {
+            const auto job = scheduler.pop(error);
+            REQUIRE_UNARY(job && *job == submitted->id);
+            const auto step = scheduler.advance(*job, turn == 0 ? first_quantum : 64, error);
+            REQUIRE_UNARY(step && step->boundary && error.empty());
+            const auto& boundary = *step->boundary;
+            steps += boundary.steps;
+            returned = boundary.action == ComponentJobFrames::Action::Return;
+            if (turn == 0) {
+                REQUIRE_EQ(boundary.steps, first_quantum);
+                if (!fast) {
+                    REQUIRE_UNARY(!returned);
+                    REQUIRE_EQ(scheduler.function_for_turn(*job), target);
+                }
+            }
+            if (returned) REQUIRE_UNARY(scheduler.finish(*job, error));
+            else REQUIRE_UNARY(boundary.action == ComponentJobFrames::Action::Yield);
+        }
+        REQUIRE_UNARY(returned && submitted->synchronous_result);
+        REQUIRE_UNARY(*submitted->synchronous_result == std::vector<std::uint64_t>{matches});
+        REQUIRE_EQ(steps, charged);
+        profile->close();
+        REQUIRE_UNARY(std::fseek(output.get(), 0, SEEK_SET) == 0);
+        std::string report;
+        char buffer[4096];
+        while (const auto count = std::fread(buffer, 1, sizeof(buffer), output.get())) report.append(buffer, count);
+        const auto counter = [&](const char* name) {
+            const auto key = std::string("\"") + name + "\":";
+            const auto at = report.find(key);
+            REQUIRE_UNARY(at != std::string::npos);
+            unsigned long long value = 0;
+            REQUIRE_EQ(std::sscanf(report.c_str() + at + key.size(), "%llu", &value), 1);
+            return value;
+        };
+        REQUIRE_EQ(counter("nativeCallStoragePushAttempts"), fast ? 1u : 2u);
+        REQUIRE_EQ(counter("nativeHostCalls"), 0u);
+        REQUIRE_EQ(counter("nativeHostCompletions"), 0u);
+    }
 #endif
 }
 
@@ -16873,27 +17007,9 @@ TEST_CASE("component_product_http_worker_uses_the_checked_session_lifecycle") {
         int fd;
         ~Socket() { if (fd >= 0) ::close(fd); }
     };
-    Socket listener{::socket(AF_INET, SOCK_STREAM, 0)};
-    REQUIRE_UNARY(listener.fd >= 0);
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    REQUIRE_EQ(::bind(listener.fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)), 0);
-    REQUIRE_EQ(::listen(listener.fd, 1), 0);
-    socklen_t size = sizeof(address);
-    REQUIRE_EQ(::getsockname(listener.fd, reinterpret_cast<sockaddr*>(&address), &size), 0);
-    Socket client{::socket(AF_INET, SOCK_STREAM, 0)};
-    REQUIRE_UNARY(client.fd >= 0);
-    timeval timeout{5, 0};
-    REQUIRE_EQ(::setsockopt(client.fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)), 0);
-    REQUIRE_EQ(::connect(client.fd, reinterpret_cast<sockaddr*>(&address), size), 0);
-    Socket accepted{::accept(listener.fd, nullptr, nullptr)};
-    REQUIRE_UNARY(accepted.fd >= 0);
-
     const auto program = test::component_http_program({}, 201, true, false, false, 0);
     REQUIRE_UNARY(program);
-    using Queue = std::shared_ptr<ComponentHttpJobCoordinator::ConnectionHandoff>;
-    std::promise<Queue> ready;
+    std::promise<ComponentProductSession::HttpWorkerReady> ready;
     auto published = ready.get_future();
     std::string error;
     bool completed = false;
@@ -16902,11 +17018,10 @@ TEST_CASE("component_product_http_worker_uses_the_checked_session_lifecycle") {
             auto session = ComponentProductSession::create(program, 256, 4096, error);
             if (!session) return;
             std::optional<std::stop_callback<std::function<void()>>> shutdown;
-            const auto result = session->execute_http_worker(1, [&](ComponentProductSession::HttpWorkerReady worker_ready) {
-                auto queue = std::move(worker_ready.queue);
-                shutdown.emplace(stop, [queue] { queue->request_drain(); });
-                ready.set_value(std::move(queue));
-            }, error);
+            const auto result = session->execute_http_worker([&](ComponentProductSession::HttpWorkerReady worker_ready) {
+                shutdown.emplace(stop, worker_ready.request_drain);
+                ready.set_value(std::move(worker_ready));
+            }, error, std::make_shared<HttpWorkerListenerBinding>());
             std::string close_error;
             const bool closed = session->close(close_error);
             if (!closed && error.empty()) error = std::move(close_error);
@@ -16915,19 +17030,25 @@ TEST_CASE("component_product_http_worker_uses_the_checked_session_lifecycle") {
             error = failure.what();
         }
     });
-    auto queue = published.get();
-    REQUIRE_UNARY(queue && queue->enqueue(accepted.fd));
-    accepted.fd = -1;
-    constexpr char request[] =
-        "GET /worker HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-    REQUIRE_EQ(::send(client.fd, request, sizeof(request) - 1, 0),
-        static_cast<ssize_t>(sizeof(request) - 1));
+    const auto worker_ready = published.get();
+    REQUIRE_UNARY(worker_ready.port != 0 && worker_ready.request_drain);
+    Socket client{::socket(AF_INET, SOCK_STREAM, 0)};
+    REQUIRE_UNARY(client.fd >= 0);
+    timeval timeout{5, 0};
+    REQUIRE_EQ(::setsockopt(client.fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)), 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(static_cast<std::uint16_t>(worker_ready.port));
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    REQUIRE_EQ(::connect(client.fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)), 0);
+    constexpr char request[] = "GET /worker HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    REQUIRE_EQ(::send(client.fd, request, sizeof(request) - 1, 0), static_cast<ssize_t>(sizeof(request) - 1));
     std::string response;
     char buffer[1024];
     ssize_t count;
     while ((count = ::recv(client.fd, buffer, sizeof(buffer), 0)) > 0)
         response.append(buffer, static_cast<std::size_t>(count));
-    queue->request_drain();
+    worker_ready.request_drain();
     worker.join();
     INFO(error);
     REQUIRE_UNARY(completed && error.empty());
@@ -17045,6 +17166,10 @@ TEST_CASE("component_product_supervisor_serves_checked_workers_on_one_port") {
     bool published = false;
     int signal_result = -1;
     std::jthread client([&] {
+        if (bound_port.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+            signal_result = std::raise(SIGTERM);
+            return;
+        }
         const unsigned port = bound_port.get();
         if (!port) return;
         for (int index = 0; index < 2; ++index) {

@@ -370,13 +370,13 @@ private:
         static ComponentNativeHelperStatus direct(void* opaque,
             std::uint32_t instruction, std::uint32_t target) noexcept {
             auto& context = *static_cast<NativeMachineContext*>(opaque);
-            if (!context.frames || !context.remaining || !context.error)
+            if (!context.frames || !context.access || !context.remaining || !context.error)
                 return ComponentNativeHelperStatus::Handoff;
             try {
                 std::uint32_t resolved_target = UINT32_MAX;
                 const auto status = context.frames->run_native_direct_call(
                     context.caller, instruction, target, *context.remaining,
-                    *context.error, resolved_target);
+                    *context.access, *context.error, resolved_target);
                 return status;
             } catch (...) {
                 if (context.exception) *context.exception = std::current_exception();
@@ -447,7 +447,9 @@ private:
                 const auto found = incoming.find(context.cursor->predecessor);
                 if (found == incoming.end() || found->second.data() != moves || found->second.size() != count)
                     return ComponentNativeHelperStatus::Rejected;
-                return context.access->parallel({moves, static_cast<std::size_t>(count)}, *context.error)
+                static const ComponentAdmittedExecutionKey admitted_key;
+                return context.access->parallel_admitted(
+                    {moves, static_cast<std::size_t>(count)}, admitted_key, *context.error)
                     ? ComponentNativeHelperStatus::Success : ComponentNativeHelperStatus::Rejected;
             } catch (...) {
                 if (context.exception) *context.exception = std::current_exception();
@@ -4368,8 +4370,18 @@ public:
         return fallback(3);
     }
 
+    ComponentCostProfile::RootedNativeTier select_borrowed_native_tier(std::uint32_t target) {
+        if (tiers_owner_->jit_candidate(target)) (void)tiers_owner_->schedule_jit(target);
+        (void)tiers_owner_->promote_trace_for_invocation(target);
+        if (tiers_owner_->promote_optimized_for_invocation(target))
+            return ComponentCostProfile::RootedNativeTier::Optimized;
+        if (tiers_owner_->promote_jit_for_invocation(target) || tiers_owner_->jit_dispatch(target))
+            return ComponentCostProfile::RootedNativeTier::Jit;
+        return ComponentCostProfile::RootedNativeTier::Baseline;
+    }
+
     ComponentNativeHelperStatus run_native_direct_call(const Handle& caller,std::uint32_t instruction,
-        std::uint32_t target,std::uint64_t& remaining,std::string& error,
+        std::uint32_t target,std::uint64_t& remaining,ComponentValueAccess& access,std::string& error,
         std::uint32_t& resolved_target) {
         error.clear();resolved_target=UINT32_MAX;
         const auto reject = [&](std::uint32_t reason) {
@@ -4390,11 +4402,6 @@ public:
         // before publishing the site, then demand only the resolved plan.
         if (call.opcode!=VJ_CPP_OPCODE_CALL_DIRECT || call.target_function!=target)
             return reject(7);
-        // Native code owns the live cursor while it is running. Publish the
-        // call instruction into the checked cursor before entering the shared
-        // call-frame machinery; the outer advance copies the native cursor
-        // back after the native activation returns.
-        cursor.instruction = instruction;
         const auto& function = *cursor.plan;
         // A published checked plan already carries the authenticated site
         // index. Reusing that immutable site avoids re-entering the lazy
@@ -4428,6 +4435,7 @@ public:
         resolved_target=target;
         if (target>=program_owner_->functions().size()) return reject(2);
         if (direct_site.dispatch_class == CheckedComponentProgram::DirectDispatchClass::Asynchronous) {
+            cursor.instruction = instruction;
             if(cost_profile_)cost_profile_->record_direct_dispatch_class(2);
             // Async activation still needs its target frame plan before the
             // scheduler takes ownership. Synchronous calls obtain the same
@@ -4497,6 +4505,33 @@ public:
             cursor.native_call_plan = native_plan;
         }
         if(cost_profile_)cost_profile_->record_direct_dispatch_class(native_plan->activation_candidate?1:0);
+        if (const auto& leaf = native_plan->string_prefix_leaf; leaf && operations_owner_ &&
+            remaining >= leaf->instruction + 1 &&
+            program_owner_->is_current_function_plan(cursor.function, *cursor.plan)) {
+            const auto borrowed_tier = select_borrowed_native_tier(target);
+            bool completed = false;
+            {
+                ComponentCostProfile::Scope kernel_scope(cost_profile_,
+                    ComponentCostProfile::Phase::NativeKernel, target);
+                completed = operations_owner_->execute_string_prefix_leaf(
+                    *native_plan, access, call.result, error);
+            }
+            if (completed) {
+                const auto steps = leaf->instruction + 1;
+                remaining -= steps;
+                if (cost_profile_) {
+                    cost_profile_->record_borrowed_native_entry(borrowed_tier, target);
+                    cost_profile_->record_native_opcode_attempts(steps, target, borrowed_tier, false, true);
+                    cost_profile_->record_native_opcode_completions(steps, target, borrowed_tier, false, true);
+                    cost_profile_->record_borrowed_native_instructions(borrowed_tier, steps, target);
+                }
+                tiers_owner_->observe_execution(target, steps, false,
+                    &ComponentCostProfile::record_tier_promotion_event_callback, cost_profile_);
+                return ComponentNativeHelperStatus::Success;
+            }
+            error.clear();
+        }
+        cursor.instruction = instruction;
         if (native_plan->activation_candidate && !native_plan->scalar_leaf_candidate) {
             if (!native_direct_eligibility_cache_ || target>=native_direct_eligibility_cache_->size()) return reject(3);
             const auto eligibility = admit_native_direct_call(target);
@@ -4521,17 +4556,7 @@ public:
             // flags. A scalar leaf executes inside the caller frame, so its
             // tier is otherwise invisible to the aggregate accounting and
             // JIT/optimized borrowed work is mislabeled as baseline.
-            if (tiers_owner_->jit_candidate(target))
-                (void)tiers_owner_->schedule_jit(target);
-            (void)tiers_owner_->promote_trace_for_invocation(target);
-            const bool target_use_optimized = tiers_owner_->promote_optimized_for_invocation(target);
-            const bool target_use_jit = !target_use_optimized &&
-                (tiers_owner_->promote_jit_for_invocation(target) ||
-                 tiers_owner_->jit_dispatch(target) != nullptr);
-            const auto borrowed_tier = target_use_optimized
-                ? ComponentCostProfile::RootedNativeTier::Optimized
-                : (target_use_jit ? ComponentCostProfile::RootedNativeTier::Jit
-                                  : ComponentCostProfile::RootedNativeTier::Baseline);
+            const auto borrowed_tier = select_borrowed_native_tier(target);
             if (cost_profile_)
                 cost_profile_->record_borrowed_native_entry(borrowed_tier, target);
             // The authenticated plan already pins the exact checked target
@@ -5066,7 +5091,7 @@ public:
                         ComponentModuleState* module;
                         ComponentCostProfile* profile;
                         ComponentJobFrames* owner;Handle caller;ComponentNativeControl& control;
-                        decltype(write)& writer;decltype(parallel)& mover;std::exception_ptr exception;
+                        decltype(write)& writer;decltype(parallel_admitted)& mover;std::exception_ptr exception;
                         std::uint32_t direct_instruction=UINT32_MAX, direct_target=UINT32_MAX;
                         static ComponentNativeHelperStatus reference(void* opaque,std::uint32_t value,std::uint64_t bits)noexcept{
                             auto& context=*static_cast<NativeContext*>(opaque);
@@ -5200,7 +5225,7 @@ public:
                                     context.record.execution ? context.record.execution->function : UINT32_MAX);
                                 context.direct_instruction=instruction;
                                 const auto status=context.owner->run_native_direct_call(context.caller,instruction,target,
-                                    context.control.remaining,context.error,context.direct_target);
+                                    context.control.remaining,context.access,context.error,context.direct_target);
                                 if(status==ComponentNativeHelperStatus::Rejected)
                                     context.error += " [rooted_direct_instruction=" + std::to_string(instruction) +
                                         ", target=" + std::to_string(context.direct_target) + "]";
@@ -5303,7 +5328,7 @@ public:
                                 return ComponentNativeHelperStatus::Success;
                             }catch(...){context.exception=std::current_exception();return ComponentNativeHelperStatus::Exception;}
                         }
-                    } context{record,native_cursor,error,access,operations_owner_.get(),module_owner_.get(),cost_profile_,this,handle,control,write,parallel,{}};
+                    } context{record,native_cursor,error,access,operations_owner_.get(),module_owner_.get(),cost_profile_,this,handle,control,write,parallel_admitted,{}};
                     ComponentNativeFrame frame{words.data(),flags,words.data()+layout.storage().component_words,flags+layout.storage().values,
                         layout.ranges().words,layout.storage().values,&context,NativeContext::reference,NativeContext::parallel,
                         NativeContext::synchronous,NativeContext::synchronous_batch,NativeContext::host,NativeContext::direct,

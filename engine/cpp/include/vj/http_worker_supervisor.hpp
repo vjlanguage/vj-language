@@ -2,8 +2,9 @@
 
 #ifndef _WIN32
 #include "vj/component_product_session.hpp"
-#include "vj/http_shared_listener.hpp"
+#include "vj/native_worker_sizing.hpp"
 #include <future>
+#include <limits>
 #include <stop_token>
 
 namespace vj::engine::cpp {
@@ -16,22 +17,18 @@ inline bool run_http_workers(std::size_t worker_count, std::size_t queue_capacit
     const std::function<void(unsigned)>& listening, std::string& error) {
     error.clear();
     if (!worker_count || worker_count > 4 || !queue_capacity || !create_session) {
-        error = "HTTP supervision requires one to four workers and bounded connection queues";
+        error = "HTTP supervision requires one to four workers and a bounded SQLite queue";
         return false;
     }
 
-    using Queue = std::shared_ptr<ComponentHttpJobCoordinator::ConnectionHandoff>;
     using Ready = ComponentProductSession::HttpWorkerReady;
     HostLoop control;
-    std::optional<HttpSharedListener> listener;
-    std::vector<Queue> listener_queues;
     std::atomic<bool> worker_exited{false};
     std::vector<std::string> worker_errors(worker_count);
     std::vector<std::jthread> workers;
     workers.reserve(worker_count);
     bool control_has_work = false;
     const auto stop_workers = [&] {
-        if (listener) listener->close();
         if (control_has_work) {
             control.release_work();
             control_has_work = false;
@@ -41,8 +38,15 @@ inline bool run_http_workers(std::size_t worker_count, std::size_t queue_capacit
     std::optional<ProcessShutdown> shutdown;
     try {
         shutdown.emplace(control, stop_workers);
-        std::shared_ptr<SqliteWorkerQueue::ExecutionPool> sqlite_executor;
+        if (queue_capacity > std::numeric_limits<std::size_t>::max() / worker_count) {
+            error = "HTTP worker SQLite queue capacity overflows its shared pool";
+            return false;
+        }
+        auto sqlite_executor = std::make_shared<SqliteWorkerQueue::ExecutionPool>(
+            bounded_native_worker_count(SqliteWorkerQueue::maximum_worker_count, worker_count),
+            queue_capacity * worker_count);
         auto rate_limits = std::make_shared<SharedHttpRateLimits>();
+        auto listener_binding = std::make_shared<HttpWorkerListenerBinding>();
         std::vector<std::future<Ready>> ready;
         ready.reserve(worker_count);
         for (std::size_t index = 0; index < worker_count; ++index) {
@@ -55,10 +59,10 @@ inline bool run_http_workers(std::size_t worker_count, std::size_t queue_capacit
                     if (session) {
                         std::optional<std::stop_callback<std::function<void()>>> drain;
                         std::optional<ComponentProductResult> result;
-                        result = session->execute_http_worker(queue_capacity, [&](Ready worker) {
-                            drain.emplace(stop, [queue = worker.queue] { queue->request_drain(); });
+                        result = session->execute_http_worker([&](Ready worker) {
+                            drain.emplace(stop, worker.request_drain);
                             publication.set_value(std::move(worker));
-                        }, detail);
+                        }, detail, listener_binding);
                         if (result && detail.empty()) {
                             const auto status = result->scalar(detail);
                             if (status && status->kind != ComponentProductResult::Scalar::Kind::Void &&
@@ -81,35 +85,16 @@ inline bool run_http_workers(std::size_t worker_count, std::size_t queue_capacit
             });
         }
 
-        std::vector<Queue> queues;
-        queues.reserve(worker_count);
-        const auto first = ready.front().get();
-        const auto endpoint = first.endpoint;
-        queues.push_back(first.queue);
+        const auto port = ready.front().get().port;
+        if (!port) throw std::runtime_error("HTTP worker reported an invalid listener port");
         for (std::size_t index = 1; index < ready.size(); ++index) {
             auto worker = ready[index].get();
-            if (worker.endpoint != endpoint)
-                throw std::runtime_error("HTTP workers disagree on the checked listener endpoint");
-            queues.push_back(std::move(worker.queue));
+            if (worker.port != port)
+                throw std::runtime_error("HTTP workers disagree on the reuse-port listener");
         }
         if (worker_exited.load(std::memory_order_acquire)) {
             error = "HTTP execution worker exited during listener startup";
         } else if (!shutdown->requested()) {
-            listener_queues = queues;
-            listener.emplace(control, HttpConnectionDispatcher(std::move(queues)));
-            if (!listener->listen(endpoint.first, endpoint.second, error)) {
-                if (error.empty()) error = "HTTP listener failed to bind";
-            }
-            const auto port = error.empty() ? listener->port() : 0;
-            control.watch(&*listener, [&] {
-                try {
-                    listener->rethrow_dispatch_failure();
-                } catch (...) {
-                    listener->close();
-                    for (const auto& queue : listener_queues) queue->request_drain();
-                    throw;
-                }
-            });
             control.watch(&worker_exited, [&] {
                 if (worker_exited.load(std::memory_order_acquire)) stop_workers();
             });
@@ -118,19 +103,12 @@ inline bool run_http_workers(std::size_t worker_count, std::size_t queue_capacit
                 void* key;
                 ~Unwatch() { loop.unwatch(key); }
             } unwatch{control, &worker_exited};
-            struct ListenerUnwatch {
-                HostLoop& loop;
-                void* key;
-                ~ListenerUnwatch() { loop.unwatch(key); }
-            } unwatch_listener{control, &*listener};
-            if (error.empty()) {
-                control.retain_work();
-                control_has_work = true;
-                if (listening) listening(port);
-                control.run();
-                if (shutdown->failed()) error = "HTTP process signal reader failed";
-                else if (!shutdown->requested()) error = "HTTP execution worker exited before shutdown";
-            }
+            control.retain_work();
+            control_has_work = true;
+            if (listening) listening(port);
+            control.run();
+            if (shutdown->failed()) error = "HTTP process signal reader failed";
+            else if (!shutdown->requested()) error = "HTTP execution worker exited before shutdown";
         }
         stop_workers();
         workers.clear();
