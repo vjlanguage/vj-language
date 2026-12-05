@@ -1,0 +1,13 @@
+/// A typed resource acquired for one application scope.
+export struct Plugin<T> {
+    name: string,
+    start: func() -> Task<T>,
+    stop: func(T) -> Task<void>,
+}
+
+/// The caller nests scopes in dependency order. Cleanup runs in reverse order.
+export async func withPlugin<T>(plugin: Plugin<T>, run: func(T) -> Task<void>) -> void {
+    let resource = await plugin.start()
+    defer { await plugin.stop(resource) }
+    await run(resource)
+}

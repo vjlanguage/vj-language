@@ -1,0 +1,7 @@
+import { createApp, Router } from "backendBoot"
+import { healthRoutes } from "./routes/health"
+
+export func application() -> Router {
+    let app: Router = createApp()
+    return app.mount("/api", healthRoutes())
+}

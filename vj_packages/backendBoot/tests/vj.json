@@ -1,0 +1,1 @@
+{"manifestVersion":1,"name":"backendBootTests","version":"0.1.0","entry":"service.vj","exports":{".":"service.vj","./benchmark":"benchmarkService.vj"},"dependencies":{"backendBoot":{"path":".."},"bootStorage":{"path":"storage"}}}

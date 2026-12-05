@@ -1,0 +1,102 @@
+import clock from "std.clock"
+import db from "std.db"
+import { Database } from "std.db"
+import env from "std.env"
+import io from "std.io"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+import { Header, Request, Response, ServerConfig } from "std.http"
+import { PathParameter, Route } from "std.httpRouter"
+import storage from "bootStorage"
+import boot from "backendBoot"
+import { Router, RouteHandler } from "backendBoot"
+import { Plugin, withPlugin } from "backendBoot/plugins"
+
+func reply(status: int, body: string) -> Response {
+    return Response { status: status, body: body, filePath: "", removeFileAfterOpen: false,
+        headers: [Header { name: "content-type", value: "application/json" }] }
+}
+
+async func health(_request: Request, _parameters: [PathParameter]) -> Response {
+    return reply(200, "{\"ok\":true}")
+}
+
+async func write(database: Database, request: Request) -> Response {
+    if request.body == "fail" {
+        await clock.sleep(5)
+        let _ = await db.execute(database, "INSERT INTO deliberately_missing_table DEFAULT VALUES", [])
+    }
+    if request.body == "hold" {
+        io.print("write-admitted")
+        await clock.sleep(400)
+    }
+    let _ = await db.execute(database, "INSERT INTO writes DEFAULT VALUES", [])
+    return reply(201, "{\"saved\":true}")
+}
+
+async func rejectedContinuation() -> Response {
+    return reply(500, "{\"error\":\"continuation_already_called\"}")
+}
+
+async func protectRoute(next: RouteHandler, request: Request, parameters: [PathParameter]) -> Response {
+    if request.query == "" { return reply(403, "{\"error\":\"forbidden\"}"); }
+    if request.query == "double" { let _ = await next(request, parameters); }
+    return await next(request, parameters)
+}
+
+func protect(next: RouteHandler) -> RouteHandler {
+    return (request: Request, parameters: [PathParameter]) => protectRoute(next, request, parameters)
+}
+
+async func failStorage() -> Database {
+    await clock.sleep(5)
+    return await db.open("sqlite:/")
+}
+
+async func decorate(next: RouteHandler, request: Request, parameters: [PathParameter], label: string) -> Response {
+    let response = await next(request, parameters)
+    return reply(response.status, `${label}(${response.body})`)
+}
+
+func outer(next: RouteHandler) -> RouteHandler {
+    return (request: Request, parameters: [PathParameter]) => decorate(next, request, parameters, "outer")
+}
+
+func inner(next: RouteHandler) -> RouteHandler {
+    return (request: Request, parameters: [PathParameter]) => decorate(next, request, parameters, "inner")
+}
+
+async func parameterEcho(_request: Request, parameters: [PathParameter]) -> Response {
+    return reply(200, parameters[0].value)
+}
+
+async func serveApplication(database: Database) -> void {
+    let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    if env.get("BOOT_FAIL_PLUGIN") == "1" {
+        let broken: Plugin<Database> = Plugin {
+            name: "broken-storage",
+            start: failStorage,
+            stop: storage.stop,
+        }
+        await withPlugin(broken, serveApplication)
+        return
+    }
+    let publicRoutes = boot.createRouter().get("/health", health)
+    let objectRoutes = boot.createRouter().useMiddleware(inner).get("/:id", parameterEcho)
+    let apiRoutes = boot.createRouter().useMiddleware(outer).mount("/objects", objectRoutes)
+    let protectedRoutes = boot.createRouter().useMiddleware(protect).post("/writes",
+        (request: Request, _parameters: [PathParameter]) => write(database, request))
+    let app = boot.createApp().mount("/public", publicRoutes).mount("/api", apiRoutes).mount("/protected", protectedRoutes)
+    await app.listen(port)
+
+}
+
+async func main() -> int {
+    let plugin: Plugin<Database> = Plugin {
+        name: "storage",
+        start: () => storage.start(env.get("BOOT_DATABASE")),
+        stop: storage.stop,
+    }
+    await withPlugin(plugin, serveApplication)
+    return 0
+}

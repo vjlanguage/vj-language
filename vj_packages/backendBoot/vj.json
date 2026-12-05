@@ -1,0 +1,10 @@
+{
+  "manifestVersion": 1,
+  "name": "backendBoot",
+  "version": "0.1.0",
+  "entry": "src/application.vj",
+  "exports": {
+    ".": "src/application.vj",
+    "./plugins": "src/plugins.vj"
+  }
+}

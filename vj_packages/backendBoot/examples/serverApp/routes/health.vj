@@ -1,0 +1,16 @@
+import { createRouter, Router, Request, Response, PathParameter, Header } from "backendBoot"
+
+async func health(_request: Request, _parameters: [PathParameter]) -> Response {
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/json" }],
+        body: "{\"status\":\"ok\"}",
+        filePath: "",
+        removeFileAfterOpen: false,
+    }
+}
+
+export func healthRoutes() -> Router {
+    let router: Router = createRouter()
+    return router.get("/health", health)
+}

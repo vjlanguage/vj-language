@@ -1,0 +1,7 @@
+import { Router } from "backendBoot"
+import { application } from "./app"
+
+async func main() -> void {
+    let app = application()
+    await app.listen(3000)
+}

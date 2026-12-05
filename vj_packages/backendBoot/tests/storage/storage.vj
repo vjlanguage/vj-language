@@ -1,0 +1,18 @@
+import db from "std.db"
+import { Database } from "std.db"
+import io from "std.io"
+
+export async func start(path: string) -> Database {
+    let database = await db.open(`sqlite:${path}`)
+    mut acquired = false
+    defer { if !acquired { await db.close(database); } }
+    let _ = await db.execute(database, "CREATE TABLE IF NOT EXISTS writes (id INTEGER PRIMARY KEY)", [])
+    acquired = true
+    io.print("storage-started")
+    return database
+}
+
+export async func stop(database: Database) -> void {
+    await db.close(database)
+    io.print("storage-stopped")
+}

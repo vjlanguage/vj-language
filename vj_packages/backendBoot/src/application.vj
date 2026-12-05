@@ -1,0 +1,69 @@
+import { ServerConfig } from "std.http"
+import routes from "./routes"
+import { Route, RouteHandler, RouteMiddleware } from "./routes"
+export { RouteHandler, RouteMiddleware } from "./routes"
+export { Request, Response, Header } from "std.http"
+export { PathParameter } from "std.httpRouter"
+
+export struct Router {
+    routes: [Route],
+    middleware: [RouteMiddleware],
+}
+
+impl Router {
+    func route(method: string, path: string, handler: RouteHandler) -> Router {
+        mut registered = self.routes
+        let additions = routes.group("", [Route { method: method, pattern: path, handler: handler }], self.middleware)
+        for route in additions { registered.append(route); }
+        return Router { routes: registered, middleware: self.middleware }
+    }
+
+    func get(path: string, handler: RouteHandler) -> Router {
+        return self.route("GET", path, handler)
+    }
+
+    func post(path: string, handler: RouteHandler) -> Router {
+        return self.route("POST", path, handler)
+    }
+
+    func put(path: string, handler: RouteHandler) -> Router {
+        return self.route("PUT", path, handler)
+    }
+
+    func patch(path: string, handler: RouteHandler) -> Router {
+        return self.route("PATCH", path, handler)
+    }
+
+    func head(path: string, handler: RouteHandler) -> Router {
+        return self.route("HEAD", path, handler)
+    }
+
+    func options(path: string, handler: RouteHandler) -> Router {
+        return self.route("OPTIONS", path, handler)
+    }
+
+    func useMiddleware(middleware: RouteMiddleware) -> Router {
+        mut wrappers = self.middleware
+        wrappers.append(middleware)
+        return Router { routes: self.routes, middleware: wrappers }
+    }
+
+    func mount(prefix: string, child: Router) -> Router {
+        mut registered = self.routes
+        let mounted = routes.group(prefix, child.routes, self.middleware)
+        for route in mounted { registered.append(route); }
+        return Router { routes: registered, middleware: self.middleware }
+    }
+
+    func listen(port: int) -> Task<void> {
+        return routes.serve(ServerConfig { host: "0.0.0.0", port: port, maxRequestBodyBytes: 1048576 }, self.routes, [])
+    }
+}
+
+export func createRouter() -> Router {
+    return Router { routes: [], middleware: [] }
+}
+
+export func createApp() -> Router {
+    return createRouter()
+}
