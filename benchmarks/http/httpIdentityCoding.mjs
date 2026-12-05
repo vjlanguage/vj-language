@@ -1,4 +1,4 @@
-// Identity coding is the shared raw transport contract, before app admission.
+// These workloads opt into identity-only requests before app admission.
 export function rejectContentCoding(response) {
   return response.status(415).set("Accept-Encoding", "identity")
     .set("Content-Length", "28").set("Connection", "close").end("unsupported content encoding");

@@ -8,8 +8,42 @@ import json from "std.json";
 import { JsonField, JsonValue } from "std.jsonValue";
 import httpRouter from "std.httpRouter";
 import { PathParameter, Route } from "std.httpRouter";
-import { Header, Request, Response, ServerConfig } from "std.httpTypes";
+import { Handler, Header, Request, Response, ServerConfig } from "std.httpTypes";
 import string from "std.string";
+
+func hasUnsupportedContentCoding(headers: [Header]) -> bool {
+    mut seen = false
+    for header in headers {
+        if header.name == "content-encoding" {
+            if seen || !string.allAsciiIn(header.value, "identityIDENTITY \t") ||
+                string.toLower(string.trim(header.value)) != "identity" {
+                return true
+            }
+            seen = true
+        }
+    }
+    return false
+}
+
+async func rejectContentCoding() -> Response {
+    return Response {
+        status: 415,
+        headers: [
+            Header { name: "accept-encoding", value: "identity" },
+            Header { name: "connection", value: "close" },
+        ],
+        body: "unsupported content encoding",
+        filePath: "", removeFileAfterOpen: false,
+    }
+}
+
+// The Node control and this workload accept only identity-coded entities.
+func identityContentCoding(next: Handler) -> Handler {
+    return (request: Request) => {
+        if hasUnsupportedContentCoding(request.headers) { return rejectContentCoding(); }
+        return next(request);
+    }
+}
 
 async func health(_request: Request, _parameters: [PathParameter]) -> Response {
     return Response { filePath: "", removeFileAfterOpen: false, status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"status\":\"ok\"}" };
@@ -67,8 +101,9 @@ async func main() -> void {
         Route { method: "GET", pattern: "/api/items/:id", handler: item },
         Route { method: "POST", pattern: "/api/echo", handler: echo },
     ];
-    await httpRouter.serve(
+    await httpRouter.serveWithMiddleware(
         ServerConfig { host: "127.0.0.1", port: benchmarkPort(), maxRequestBodyBytes: 1048576 },
         routes,
+        [identityContentCoding],
     );
 }
