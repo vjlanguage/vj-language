@@ -2269,7 +2269,7 @@ static void function_values_link_beyond_two_packages() {
     std::cout << "source reference/body publication: reuse, concurrent freeze and "
         << publication_failures << " allocation failures recovered\n";
     // Equal signatures are insufficient: the declared package identity wins.
-    std::cout<<"three-package explicit function owner: result44, permutation, VJLK6 and strict negative/truncation cases passed\n";
+    std::cout<<"three-package explicit function owner: result44, permutation, VJLK10 and strict negative/truncation cases passed\n";
 }
 static void compact_storage_extraction_is_transactional() {
     std::vector<Function> functions(2);
@@ -14586,6 +14586,44 @@ static void execute_cpp_async_lambda_fixture(std::string_view fixture, std::uint
     REQUIRE_UNARY(result && result->scalar(error)->bits == expected && session->close(error));
 }
 
+static std::uint64_t execute_cpp_component_fixture(std::string_view fixture) {
+    const auto source_path = vj::test::module_source_path(std::string(fixture)).string();
+    std::ifstream input(source_path, std::ios::binary);
+    REQUIRE_UNARY(input.good());
+    const std::string source((std::istreambuf_iterator<char>(input)), {});
+    std::string error;
+    auto compiler = vj::semantic::CheckedSourceOwner::check(source, source_path, error);
+    if (!compiler) std::cerr << "component fixture checking: " << error << '\n';
+    REQUIRE_UNARY(compiler);
+    const auto* entry = symbol_table_lookup(
+        compiler->graph().nodes()[0].analyzer->symbol_table, "main");
+    REQUIRE_UNARY(entry);
+    auto lowered = CheckedSourceProgram::lower_admitted_graph(compiler->graph(), *entry, error);
+    if (!lowered) std::cerr << "component fixture lowering: " << error << '\n';
+    REQUIRE_UNARY(lowered);
+    lowered->attach_source_generation(compiler);
+    auto source_program = std::move(*lowered).publish(error);
+    REQUIRE_UNARY(source_program);
+    auto component = CheckedComponentProgram::freeze(source_program, 4096, error);
+    REQUIRE_UNARY(component);
+    auto session = ComponentProductSession::create(component, 16, 65536, error);
+    REQUIRE_UNARY(session);
+    auto result = session->execute(error);
+    if (!result) std::cerr << "component fixture execution: " << error << '\n';
+    REQUIRE_UNARY(result && result->scalar(error));
+    const auto value = result->scalar(error)->bits;
+    REQUIRE_UNARY(session->close(error));
+    return value;
+}
+
+static void cpp_component_callable_record_field_invokes_closure() {
+    REQUIRE_UNARY(execute_cpp_component_fixture("tests/fixtures/cppCapturedHandlerRecord.vj") == 42);
+}
+
+static void cpp_component_callable_record_field_survives_collection() {
+    REQUIRE_UNARY(execute_cpp_component_fixture("tests/fixtures/cppHandlerRecordAcrossCollection.vj") == 42);
+}
+
 static void cpp_async_lambda_shared_cell_survives_await() {
     execute_cpp_async_lambda_fixture("tests/fixtures/cppAsyncSharedCellLambda.vj");
 }
@@ -17986,6 +18024,14 @@ TEST_CASE("cpp_native_indirect_async_result_skips_task_publication") {
 
 TEST_CASE("cpp_forwarded_async_result_skips_task_publication") {
     verify_async_result_delivery(AsyncResultCall::Forwarded);
+}
+
+TEST_CASE("cpp_component_callable_record_field_invokes_closure") {
+    cpp_component_callable_record_field_invokes_closure();
+}
+
+TEST_CASE("cpp_component_callable_record_field_survives_collection") {
+    cpp_component_callable_record_field_survives_collection();
 }
 
 TEST_CASE("cpp_async_lambda_shared_cell_survives_await") {
