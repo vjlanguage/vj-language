@@ -6,12 +6,6 @@ import strings from "std.string"
 
 const SAFE_REQUEST_ID_CHARS: string = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ._-"
 
-struct ApiRequestMetadata {
-    requestId: string,
-    origin: string,
-    host: string,
-}
-
 func safeRequestId(value: string) -> bool {
     if value == "" { return false; }
     // Valid request IDs are ASCII, so their byte and scalar lengths are equal.
@@ -21,55 +15,8 @@ func safeRequestId(value: string) -> bool {
     return strings.allAsciiIn(value, SAFE_REQUEST_ID_CHARS)
 }
 
-func requestMetadata(headers: [Header], production: bool) -> ApiRequestMetadata {
-    mut suppliedId = ""
-    mut hasSuppliedId = false
-    mut correlationId = ""
-    mut hasCorrelationId = false
-    mut origin = ""
-    mut hasOrigin = false
-    mut host = ""
-    mut hasHost = false
-    for header in headers {
-        let name = header.name
-        if name == "x-request-id" && !hasSuppliedId {
-            suppliedId = header.value
-            hasSuppliedId = true
-        } else if name == "x-correlation-id" && !hasCorrelationId {
-            correlationId = header.value
-            hasCorrelationId = true
-        } else if name == "origin" && !hasOrigin {
-            origin = strings.trim(header.value)
-            hasOrigin = true
-        } else if name == "host" && !hasHost {
-            host = header.value
-            hasHost = true
-        }
-        // Each policy lookup keeps only the first occurrence. Once all four
-        // independent values are captured, later headers cannot affect the
-        // result; stop the checked borrowed walk without changing duplicate
-        // or ordering semantics.
-        if hasSuppliedId && hasCorrelationId && hasOrigin && hasHost {
-            break
-        }
-    }
-    mut id = ""
-    if hasSuppliedId {
-        let candidate = strings.trim(suppliedId)
-        if safeRequestId(candidate) { id = candidate; }
-    }
-    if id == "" && hasCorrelationId {
-        let candidate = strings.trim(correlationId)
-        if safeRequestId(candidate) { id = candidate; }
-    }
-    if id == "" { id = crypto.uuid(); }
-    if production || origin != "" { host = strings.trim(host); }
-    else { host = ""; }
-    return ApiRequestMetadata { requestId: id, origin: origin, host: host }
-}
-
 func isLocalHost(value: string) -> bool {
-    // requestMetadata trims the captured host before publication. Avoid a
+    // The request header scan trims the captured host before use. Avoid a
     // second scan at the policy boundary while preserving the same normalized
     // value and fail-closed comparisons.
     let host = strings.toLower(value)
@@ -79,7 +26,7 @@ func isLocalHost(value: string) -> bool {
 }
 
 func isLocalDevelopmentOrigin(value: string) -> bool {
-    // requestMetadata owns the one normalization step for this metadata.
+    // The request header scan owns the one normalization step for this value.
     let origin = strings.toLower(value)
     return origin == "http://localhost" || origin == "http://127.0.0.1" ||
         origin == "http://[::1]" || strings.startsWith(origin, "http://localhost:") ||
@@ -183,36 +130,6 @@ func responsePolicy(production: bool, corsOrigin: string) -> ApiResponsePolicy {
     }
 }
 
-func withPolicies(response: Response, policy: ApiResponsePolicy, corsEnabled: bool, id: string, media: bool) -> Response {
-    mut headers: [Header] = []
-    mut cacheControl = "no-store, max-age=0, must-revalidate"
-    if media { cacheControl = "private, no-store"; }
-    for header in response.headers {
-        if media && strings.toLower(header.name) == "cache-control" {
-            cacheControl = header.value
-        }
-        if !isPolicyResponseHeaderInput(header.name, policy.production, corsEnabled) {
-            headers.append(header)
-        }
-    }
-    headers.append(Header { name: "x-request-id", value: id })
-    headers.append(Header { name: "cache-control", value: cacheControl })
-    mut fixedHeaders = policy.standardHeaders
-    if media { fixedHeaders = policy.mediaHeaders; }
-    for header in fixedHeaders {
-        headers.append(header)
-    }
-    if corsEnabled {
-        for header in policy.corsHeaders {
-            headers.append(header)
-        }
-    }
-    return Response {
-        status: response.status, headers: headers, body: response.body,
-        filePath: response.filePath, removeFileAfterOpen: response.removeFileAfterOpen,
-    }
-}
-
 func isLocalHttpsIngress(request: Request, host: string, publicOrigin: string) -> bool {
     if host == "" || publicOrigin != `https://${host}` { return false; }
     if request.remoteAddress != "127.0.0.1" && request.remoteAddress != "::1" { return false; }
@@ -268,20 +185,54 @@ func rateLimited(retryAfterMilliseconds: int) -> Response {
 
 async func applyApiPolicies(next: Handler, request: Request, policy: ApiResponsePolicy, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int) -> Response {
     let isProduction = policy.production
-    let metadata = requestMetadata(request.headers, isProduction)
-    let id = metadata.requestId
-    let origin = metadata.origin
+    mut suppliedId = ""
+    mut hasSuppliedId = false
+    mut correlationId = ""
+    mut hasCorrelationId = false
+    mut origin = ""
+    mut hasOrigin = false
+    mut host = ""
+    mut hasHost = false
+    for header in request.headers {
+        let name = header.name
+        if name == "x-request-id" && !hasSuppliedId {
+            suppliedId = header.value
+            hasSuppliedId = true
+        } else if name == "x-correlation-id" && !hasCorrelationId {
+            correlationId = header.value
+            hasCorrelationId = true
+        } else if name == "origin" && !hasOrigin {
+            origin = strings.trim(header.value)
+            hasOrigin = true
+        } else if name == "host" && !hasHost {
+            host = header.value
+            hasHost = true
+        }
+        if hasSuppliedId && hasCorrelationId && hasOrigin && hasHost { break; }
+    }
+    mut id = ""
+    if hasSuppliedId {
+        let candidate = strings.trim(suppliedId)
+        if safeRequestId(candidate) { id = candidate; }
+    }
+    if id == "" && hasCorrelationId {
+        let candidate = strings.trim(correlationId)
+        if safeRequestId(candidate) { id = candidate; }
+    }
+    if id == "" { id = crypto.uuid(); }
+    if isProduction || origin != "" { host = strings.trim(host); }
+    else { host = ""; }
     let corsEnabled = corsOrigin != "" && origin == corsOrigin
     let originAllowed = origin == "" ||
-        (metadata.host != "" && (origin == `https://${metadata.host}` ||
-            (!isProduction && origin == `http://${metadata.host}`))) ||
+        (host != "" && (origin == `https://${host}` ||
+            (!isProduction && origin == `http://${host}`))) ||
         corsEnabled ||
         (corsOrigin == "" && !isProduction && isLocalDevelopmentOrigin(origin))
-    let localHttpsIngress = isProduction && isLocalHttpsIngress(request, metadata.host, publicOrigin)
+    let localHttpsIngress = isProduction && isLocalHttpsIngress(request, host, publicOrigin)
     mut response: Response
     if !originAllowed {
         response = errorResponse(403, "origin_not_allowed", "The request origin is not allowed.")
-    } else if isProduction && !request.isSecure && !isLocalHost(metadata.host) && !localHttpsIngress {
+    } else if isProduction && !request.isSecure && !isLocalHost(host) && !localHttpsIngress {
         response = errorResponse(400, "https_required", "HTTPS is required for API requests outside localhost.")
     } else {
         let address = clientAddressForIngress(request, localHttpsIngress)
@@ -310,7 +261,34 @@ async func applyApiPolicies(next: Handler, request: Request, policy: ApiResponse
             }
         }
     }
-    return withPolicies(response, policy, corsEnabled, id, strings.startsWith(request.path, "/media/"))
+    let media = strings.startsWith(request.path, "/media/")
+    mut headers: [Header] = []
+    mut cacheControl = "no-store, max-age=0, must-revalidate"
+    if media { cacheControl = "private, no-store"; }
+    for header in response.headers {
+        if media && strings.toLower(header.name) == "cache-control" {
+            cacheControl = header.value
+        }
+        if !isPolicyResponseHeaderInput(header.name, policy.production, corsEnabled) {
+            headers.append(header)
+        }
+    }
+    headers.append(Header { name: "x-request-id", value: id })
+    headers.append(Header { name: "cache-control", value: cacheControl })
+    mut fixedHeaders = policy.standardHeaders
+    if media { fixedHeaders = policy.mediaHeaders; }
+    for header in fixedHeaders {
+        headers.append(header)
+    }
+    if corsEnabled {
+        for header in policy.corsHeaders {
+            headers.append(header)
+        }
+    }
+    return Response {
+        status: response.status, headers: headers, body: response.body,
+        filePath: response.filePath, removeFileAfterOpen: response.removeFileAfterOpen,
+    }
 }
 
 func wrapApiPolicies(next: Handler, policy: ApiResponsePolicy, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int) -> Handler {

@@ -1,4 +1,3 @@
-import { expandScheduledVisibilitySql } from "./scheduledVisibilitySql"
 import feed from "vjblog/src/api/publicFeedRoutes"
 import paging from "vjblog/src/api/publicDirectoryPaging"
 import db from "std.db"
@@ -200,11 +199,11 @@ export func publicPostListRoutes(database: Database, projected: bool, scheduledP
     let postVersionPrefix: string = "SELECT CAST(revision AS TEXT) || COALESCE(':' || (SELECT published_at "
     let postVersionDueSuffix: string = " ORDER BY published_at DESC LIMIT 1),'')"
     let postVersionFuturePrefix: string = " || COALESCE(':' || (SELECT published_at "
-    let postVersionFutureSuffix: string = " ORDER BY published_at ASC LIMIT 1),'') AS key FROM public_posts_revision WHERE id=1 AND revision>0"
     let publicPostScheduleFilter: string = " WHERE is_private=0 AND status='scheduled' AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id=posts.id)"
     let publicPostScheduleSource: string = ` FROM posts${publicPostScheduleFilter}`
     let publicPostScheduleDue: string = " AND published_at<=CURRENT_TIMESTAMP"
     let publicPostScheduleFuture: string = " AND published_at>CURRENT_TIMESTAMP"
+    let postVersionFutureSuffix: string = " ORDER BY published_at ASC LIMIT 1),'') AS key FROM public_posts_revision WHERE id=1 AND revision>0"
     let defaultPostVersionSql: string = `${postVersionPrefix}${publicPostScheduleSource}${publicPostScheduleDue}${postVersionDueSuffix}${postVersionFuturePrefix}${publicPostScheduleSource}${publicPostScheduleFuture}${postVersionFutureSuffix}`
     let postSizeSetting: string = "(SELECT value FROM site_settings WHERE key='public_article_page_size')"
     let postSnapshotMetadata: string = `), metadata AS MATERIALIZED (SELECT key, \
@@ -213,7 +212,7 @@ ${postSizeSetting} AS raw_size, `
     let postSnapshotSelect: string = " AS total FROM version WHERE key<>?1), selected AS MATERIALIZED ("
     // Keep the hit marker on a separate branch so it bypasses the page joins and sort.
     let postSnapshotColumns: string = `)\
-SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,NULL,NULL FROM version WHERE key=?1 UNION ALL SELECT * FROM (SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), ''), metadata.key, metadata.raw_size, metadata.total, 0, NULL, NULL FROM metadata LEFT JOIN selected ON 1 LEFT JOIN posts ON posts.id=selected.id LEFT JOIN media ON media.id=posts.cover_media_id LEFT JOIN users ON users.id=posts.author_id ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC)`
+SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1 FROM version WHERE key=?1 UNION ALL SELECT * FROM (SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(CAST(media.intrinsic_width AS TEXT), ''), metadata.key, metadata.raw_size, metadata.total, 0 FROM metadata LEFT JOIN selected ON 1 LEFT JOIN posts ON posts.id=selected.id LEFT JOIN media ON media.id=posts.cover_media_id LEFT JOIN users ON users.id=posts.author_id ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC)`
     let exactPostSize: string = `CASE WHEN raw_size IS NULL THEN 10 \
 WHEN typeof(raw_size)='text' AND CAST(raw_size AS INTEGER) BETWEEN 1 AND 50 \
 AND raw_size COLLATE BINARY=CAST(CAST(raw_size AS INTEGER) AS TEXT) \
@@ -314,13 +313,13 @@ typeof(updated_at) NOT IN ('text','null'))`
 ${packedPostBody} END, COALESCE(size,0), raw_size FROM raw`
     let packedProjectedPostPageSql: string = `${packedPostPageStart}${projectedPostPageSql}${packedPostPageEnd}`
 
-    let packedPostSnapshotStart: string = `${packedPostFields}key,raw_size,total,hit,earliest,latest) AS MATERIALIZED (`
+    let packedPostSnapshotStart: string = `${packedPostFields}key,raw_size,total,hit) AS MATERIALIZED (`
     // The packed body occupies the integer ID column. An unpackable snapshot
     // returns the original ordered rows from the same read.
     let packedPostSnapshotEnd: string = `), sized AS (SELECT *, 1 AS page, ${exactPostSize} AS size FROM raw), \
 packed AS MATERIALIZED (SELECT CASE WHEN hit=0 AND COUNT(id)<=total AND ${packedPostCompatible} THEN \
-${packedPostBody} END AS body,key,hit,earliest,latest FROM sized HAVING COUNT(*)>0) \
-SELECT body AS id,NULL,NULL,NULL,NULL AS published_at,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,key,NULL,NULL,hit,earliest,latest \
+${packedPostBody} END AS body,key,hit FROM sized HAVING COUNT(*)>0) \
+SELECT body AS id,NULL,NULL,NULL,NULL AS published_at,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,key,NULL,NULL,hit \
 FROM packed WHERE body IS NOT NULL OR hit=1 UNION ALL \
 SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND hit=0) ORDER BY published_at DESC,id`
     let projectedPageSql = scheduledPostCounts ? projectedPostRankPageSql : projectedPostPageSql
@@ -332,8 +331,7 @@ SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND 
             snapshotTemplate = projectedPostRankSnapshotSql
         }
     }
-    let snapshotSql = expandScheduledVisibilitySql(snapshotTemplate)
-    let packedSql = `${packedPostSnapshotStart}${snapshotSql}${packedPostSnapshotEnd}`
+    let packedSql = `${packedPostSnapshotStart}${snapshotTemplate}${packedPostSnapshotEnd}`
     return [Route {
         method: "GET",
         pattern: "/api/posts",
@@ -348,8 +346,7 @@ SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND 
             let cached = snapshot
             mut rows = await db.queryOrNull(database, packedSql, [SqlValue::String(cached.version)]) ?? []
             if rows.length == 0 {
-                rows = await db.queryOrNull(database, snapshotSql, [SqlValue::String(cached.version)]) ?? []
-                if rows.length == 0 { return await handlePosts(database, 1, 0); }
+                return await handlePosts(database, 1, 0);
             }
             if rows.length == 1 {
                 match rows[0][0] {
@@ -369,6 +366,7 @@ SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND 
             if integer(rows[0][16]) == 1 {
                 // The single-statement key hit proves the cached content still
                 // matches this read snapshot.
+                snapshot = postsSnapshot(cached.version, cached.response)
                 return cached.response;
             }
             mut version = ""

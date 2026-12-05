@@ -11,6 +11,47 @@ run_selected_case() {
     assert_status 200 "GET /api/posts normalizes default pagination"
     cmp "$BODY" "$RUN_ROOT/default-posts.json" || fail "default-equivalent pagination changed the response"
 
+    python3 - "$RUNTIME_ROOT/data/vjblog.db" <<'PY'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as database:
+    database.execute(
+        "INSERT INTO posts(title,slug,status,is_private,published_at) "
+        "VALUES(?,?,'published',0,CURRENT_TIMESTAMP)",
+        ("Cache invalidation", "cache-invalidation-check"),
+    )
+PY
+    request "$BASE/api/posts"
+    assert_body '"slug":"cache-invalidation-check"' "GET /api/posts observes an external SQLite commit"
+
+    python3 - "$RUNTIME_ROOT/data/vjblog.db" <<'PY'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as database:
+    database.execute(
+        "INSERT INTO posts(title,slug,status,is_private,published_at) "
+        "VALUES(?,?,'scheduled',0,datetime('now','+5 seconds'))",
+        ("Scheduled cache invalidation", "scheduled-cache-invalidation-check"),
+    )
+PY
+    request "$BASE/api/posts"
+    if grep -qF '"slug":"scheduled-cache-invalidation-check"' "$BODY"; then
+        fail "scheduled post became visible before its publication time"
+    fi
+    scheduled_visible=false
+    for _ in $(seq 1 32); do
+        sleep 0.25
+        request "$BASE/api/posts"
+        if grep -qF '"slug":"scheduled-cache-invalidation-check"' "$BODY"; then
+            scheduled_visible=true
+            break
+        fi
+    done
+    [[ "$scheduled_visible" == true ]] || fail "scheduled post stayed hidden after its publication time"
+    pass "GET /api/posts invalidates its snapshot at a scheduled visibility boundary"
+
     request "$BASE/api/posts?limit=2&page=1"
     assert_status 200 "GET /api/posts accepts limit and page together"
     assert_body '"page":"1"' "GET /api/posts preserves the requested page"
