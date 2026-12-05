@@ -1,0 +1,93 @@
+import http from "std.http"
+import { Header, Request, Response, ServerConfig } from "std.http"
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import env from "std.env"
+import requests from "backendBoot/request"
+import { ContentMatch, RangeResult } from "backendBoot/request"
+
+func value(text: string?) -> JsonValue {
+    if text == null { return JsonValue::Null; }
+    return JsonValue::String(text ?? "")
+}
+
+func list(values: [string]) -> JsonValue {
+    mut items: [JsonValue] = []
+    for item in values { items.append(JsonValue::String(item)); }
+    return JsonValue::Array(items)
+}
+
+func field(key: string, item: JsonValue) -> JsonField {
+    return JsonField { key: key, value: item }
+}
+
+func rangeValue(request: Request) -> JsonValue {
+    match requests.range(request, 100, true) {
+        RangeResult::Missing => { return JsonValue::Null; },
+        RangeResult::Malformed => { return JsonValue::Integer(-2); },
+        RangeResult::Unsatisfiable => { return JsonValue::Integer(-1); },
+        RangeResult::Ranges(unit, ranges) => {
+            mut items: [JsonValue] = []
+            for item in ranges {
+                items.append(JsonValue::Array([JsonValue::Integer(item.start), JsonValue::Integer(item.end)]))
+            }
+            return JsonValue::Array([JsonValue::String(unit), JsonValue::Array(items)])
+        },
+    }
+}
+
+func contentValue(request: Request) -> JsonValue {
+    match requests.is(request, ["json", "text/*", "+json"]) {
+        ContentMatch::NoBody => { return JsonValue::Null; },
+        ContentMatch::Mismatch => { return JsonValue::Bool(false); },
+        ContentMatch::Matched(mediaType) => { return JsonValue::String(mediaType); },
+    }
+}
+
+async func probe(request: Request) -> Response {
+    mut trust = requests.noTrust
+    if request.path == "/hops" { trust = requests.trustHops(2); }
+    if request.path == "/trustedPeer" {
+        trust = (address: string, hop: int) => address == "127.0.0.1"
+    }
+    let headers: [Header] = [
+        Header { name: "etag", value: "\"cached\"" },
+        Header { name: "last-modified", value: "Wed, 21 Oct 2015 07:28:00 GMT" },
+    ]
+    let response = Response { status: 200, headers: headers, body: "", filePath: "", removeFileAfterOpen: false }
+    mut query: [JsonValue] = []
+    for pair in requests.query(request) {
+        query.append(JsonValue::Array([value(pair.name), value(pair.value)]))
+    }
+    let body = json.stringifyValue(JsonValue::Object([
+        field("path", value(request.path)),
+        field("query", JsonValue::Array(query)),
+        field("referrer", value(requests.get(request, "ReFeReR"))),
+        field("host", value(requests.host(request, trust))),
+        field("hostname", value(requests.hostname(request, trust))),
+        field("protocol", value(requests.protocol(request, trust))),
+        field("secure", JsonValue::Bool(requests.secure(request, trust))),
+        field("ip", value(requests.ip(request, trust))),
+        field("ips", list(requests.ips(request, trust))),
+        field("subdomains", list(requests.subdomains(request, trust, 2))),
+        field("xhr", JsonValue::Bool(requests.xhr(request))),
+        field("type", contentValue(request)),
+        field("accept", value(requests.accepts(request, ["html", "json", "text/plain"]))),
+        field("acceptedTypes", list(requests.acceptedTypes(request))),
+        field("encoding", value(requests.acceptsEncodings(request, ["br", "gzip", "identity"]))),
+        field("acceptedEncodings", list(requests.acceptedEncodings(request))),
+        field("charset", value(requests.acceptsCharsets(request, ["utf-8", "iso-8859-1"]))),
+        field("acceptedCharsets", list(requests.acceptedCharsets(request))),
+        field("language", value(requests.acceptsLanguages(request, ["en-US", "fr", "en"]))),
+        field("acceptedLanguages", list(requests.acceptedLanguages(request))),
+        field("range", rangeValue(request)),
+        field("fresh", JsonValue::Bool(requests.fresh(request, response))),
+        field("stale", JsonValue::Bool(requests.stale(request, response))),
+    ]))
+    return Response { status: 200, headers: [], body: body, filePath: "", removeFileAfterOpen: false }
+}
+
+async func main() -> void {
+    let port = match json.parseValue(env.get("BOOT_REQUEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    await http.serve(ServerConfig { host: "127.0.0.1", port: port, maxRequestBodyBytes: 1024 }, probe)
+}

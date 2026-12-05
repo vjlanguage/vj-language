@@ -1,0 +1,245 @@
+import { Action, Body, Context, FrameworkError, Middleware, Next, Outcome } from "./types"
+import { ContentMatch } from "./request"
+import { JsonField, JsonValue } from "std.jsonValue"
+import requests from "./request"
+import form from "./form"
+import jsonNormalize from "./jsonNormalize"
+import json from "std.json"
+import strings from "std.string"
+import bytes from "std.bytes"
+import compression from "std.compression"
+import encoding from "std.encoding"
+
+export enum ParserKind { Json, Text, Raw, Form }
+export type TypePredicate = func(Context) -> bool
+export enum TypeSelector { MediaTypes, Predicate(TypePredicate) }
+export enum RevivedValue { Keep(JsonValue), Delete }
+export type Reviver = func(string, JsonValue) -> RevivedValue
+export enum JsonReviver { Disabled, Apply(Reviver) }
+export enum VerifyCharset { Raw, Encoded(string) }
+export type Verify = func(Context, Bytes, VerifyCharset) -> void
+export struct ParserOptions {
+    kind: ParserKind,
+    mediaType: string,
+    mediaTypes: [string],
+    typeSelector: TypeSelector,
+    limitBytes: int,
+    inflate: bool,
+    defaultCharset: string,
+    strict: bool,
+    reviver: JsonReviver,
+    parameterLimit: int,
+    extended: bool,
+    depth: int,
+    charsetSentinel: bool,
+    interpretNumericEntities: bool,
+    verify: Verify,
+}
+
+func shouldParse(context: Context, options: ParserOptions) -> bool {
+    match options.typeSelector {
+        TypeSelector::Predicate(predicate) => { return predicate(context); },
+        TypeSelector::MediaTypes => {},
+    }
+    mut choices = options.mediaTypes
+    if choices.length == 0 { choices = [options.mediaType]; }
+    return match requests.is(context.request, choices) { ContentMatch::Matched(_) => true, _ => false }
+}
+
+func requestCharset(context: Context, defaultCharset: string) -> string {
+    let contentType = requests.header(context.request, "content-type") ?? ""
+    let length = strings.len(contentType)
+    mut delimiter = strings.indexOf(contentType, ";")
+    while delimiter >= 0 && delimiter + 1 < length {
+        let start = delimiter + 1
+        let equal = strings.indexOfFrom(contentType, "=", start)
+        delimiter = strings.indexOfFrom(contentType, ";", start)
+        if equal < 0 || (delimiter >= 0 && delimiter < equal) { continue; }
+        let name = strings.toLower(strings.trim(strings.substring(contentType, start, equal)))
+        mut valueStart = equal + 1
+        while valueStart < length && strings.allAsciiIn(strings.substring(contentType, valueStart, valueStart + 1), " \t") {
+            valueStart = valueStart + 1
+        }
+        mut value = ""
+        if valueStart < length && strings.substring(contentType, valueStart, valueStart + 1) == "\"" {
+            mut cursor = valueStart + 1
+            while cursor < length && strings.substring(contentType, cursor, cursor + 1) != "\"" {
+                if strings.substring(contentType, cursor, cursor + 1) == "\\" && cursor + 1 < length {
+                    cursor = cursor + 1
+                }
+                value = value + strings.substring(contentType, cursor, cursor + 1)
+                cursor = cursor + 1
+            }
+            if cursor == length { return defaultCharset; }
+            delimiter = strings.indexOfFrom(contentType, ";", cursor + 1)
+        } else {
+            mut end = length
+            if delimiter >= 0 { end = delimiter; }
+            value = strings.trim(strings.substring(contentType, valueStart, end))
+        }
+        if name == "charset" {
+            if value == "" { return defaultCharset; }
+            return strings.toLower(value)
+        }
+    }
+    return defaultCharset
+}
+
+func validCharset(kind: ParserKind, charset: string) -> bool {
+    match kind {
+        ParserKind::Raw => { return true; },
+        ParserKind::Json => {
+            if !strings.startsWith(charset, "utf-") { return false; }
+        },
+        ParserKind::Form => {
+            return charset == "utf-8" || charset == "iso-8859-1"
+        },
+        _ => {},
+    }
+    return encoding.decode(bytes.fromString(""), charset) != null
+}
+
+func revive(key: string, value: JsonValue, callback: Reviver) -> RevivedValue {
+    mut result = value
+    match value {
+        JsonValue::Object(fields) => {
+            mut updated: [JsonField] = []
+            for field in fields {
+                match revive(field.key, field.value, callback) {
+                    RevivedValue::Keep(item) => { updated.append(JsonField { key: field.key, value: item }); },
+                    RevivedValue::Delete => {},
+                }
+            }
+            result = JsonValue::Object(updated)
+        },
+        JsonValue::Array(items) => {
+            mut updated: [JsonValue] = []
+            for index in 0..items.length {
+                updated.append(match revive(`${index}`, items[index], callback) {
+                    RevivedValue::Keep(item) => item,
+                    RevivedValue::Delete => JsonValue::Null,
+                })
+            }
+            result = JsonValue::Array(updated)
+        },
+        _ => {},
+    }
+    return callback(key, result)
+}
+
+func parseJson(options: ParserOptions, text: string) -> Body {
+    if text == "" { return Body::Json(JsonValue::Object([])); }
+    if options.strict {
+        let trimmed = strings.trim(text)
+        if !strings.startsWith(trimmed, "{") && !strings.startsWith(trimmed, "[") {
+            throw FrameworkError { status: 400, message: "invalid JSON body" }
+        }
+    }
+    if !json.isValid(text) { throw FrameworkError { status: 400, message: "invalid JSON body" }; }
+    let value = jsonNormalize.normalize(json.parseValue(text))
+    match options.reviver {
+        JsonReviver::Disabled => { return Body::Json(value); },
+        JsonReviver::Apply(callback) => {
+            try {
+                return match revive("", value, callback) {
+                    RevivedValue::Keep(item) => Body::Json(item),
+                    RevivedValue::Delete => Body::Undefined,
+                }
+            } catch (error: FrameworkError) {
+                throw error
+            } catch (_error) {
+                throw FrameworkError { status: 400, message: "JSON reviver failed" }
+            }
+        },
+    }
+}
+
+func parseForm(options: ParserOptions, text: string, charset: string) -> JsonValue {
+    let count = strings.split(text, "&").length
+    mut settings = form.options(0)
+    settings.arrayLimit = count
+    if options.extended {
+        settings.depth = options.depth
+        if count < 100 { settings.arrayLimit = 100; }
+    }
+    settings.parameterLimit = options.parameterLimit
+    settings.strictDepth = true
+    settings.rejectExcessParameters = true
+    settings.charset = charset
+    settings.charsetSentinel = options.charsetSentinel
+    settings.interpretNumericEntities = options.interpretNumericEntities
+    return form.parse(text, settings)
+}
+
+async func parse(options: ParserOptions, context: Context, next: Next) -> Outcome {
+    match context.state.readBody() { Body::Unparsed => {}, _ => { return await next(Action::Continue(context)); } }
+    match requests.is(context.request, []) {
+        ContentMatch::NoBody => { return await next(Action::Continue(context)); },
+        _ => {},
+    }
+    if !shouldParse(context, options) { return await next(Action::Continue(context)); }
+    let charset = requestCharset(context, options.defaultCharset)
+    if !validCharset(options.kind, charset) { throw FrameworkError { status: 415, message: "unsupported charset" }; }
+    mut contentEncoding = strings.toLower(requests.header(context.request, "content-encoding") ?? "identity")
+    if contentEncoding == "" { contentEncoding = "identity"; }
+    if !options.inflate && contentEncoding != "identity" {
+        throw FrameworkError { status: 415, message: "content encoding unsupported" }
+    }
+    let entity = compression.inflate(context.request.bodyBytes, contentEncoding, options.limitBytes)
+    if entity.status == 413 { throw FrameworkError { status: 413, message: "request entity too large" }; }
+    if entity.status == 415 { throw FrameworkError { status: 415, message: "content encoding unsupported" }; }
+    if entity.status != 0 { throw FrameworkError { status: 400, message: "invalid compressed body" }; }
+    let verifyCharset = match options.kind {
+        ParserKind::Raw => VerifyCharset::Raw,
+        _ => VerifyCharset::Encoded(charset),
+    }
+    try { options.verify(context, entity.bytes, verifyCharset); }
+    catch (error: FrameworkError) { throw error; }
+    catch (_error) { throw FrameworkError { status: 403, message: "entity verification failed" }; }
+    match options.kind {
+        ParserKind::Raw => { context.state.writeBody(Body::Raw(entity.bytes)); },
+        _ => {
+            let text = encoding.decode(entity.bytes, charset) ?? ""
+            let parsed = match options.kind {
+                ParserKind::Json => parseJson(options, text),
+                ParserKind::Form => Body::Form(parseForm(options, text, charset)),
+                _ => Body::Text(text),
+            }
+            context.state.writeBody(parsed)
+        },
+    }
+    return await next(Action::Continue(context))
+}
+
+export func parser(options: ParserOptions) -> Middleware {
+    if options.limitBytes < 0 { throw "Invalid body parser limit"; }
+    match options.kind {
+        ParserKind::Form => {
+            if options.parameterLimit < 1 || (options.extended && options.depth < 0) { throw "Invalid form parser options"; }
+            if options.defaultCharset != "utf-8" && options.defaultCharset != "iso-8859-1" {
+                throw "Invalid form parser default charset"
+            }
+        },
+        _ => {},
+    }
+    return (context: Context, next: Next) => parse(options, context, next)
+}
+
+export func options(kind: ParserKind) -> ParserOptions {
+    mut mediaType = "application/json"
+    match kind {
+        ParserKind::Text => { mediaType = "text/plain"; },
+        ParserKind::Raw => { mediaType = "application/octet-stream"; },
+        ParserKind::Form => { mediaType = "application/x-www-form-urlencoded"; },
+        _ => {},
+    }
+    return ParserOptions { kind: kind, mediaType: mediaType, mediaTypes: [], typeSelector: TypeSelector::MediaTypes,
+        limitBytes: 102400, inflate: true, defaultCharset: "utf-8", strict: true, reviver: JsonReviver::Disabled,
+        parameterLimit: 1000, extended: false, depth: 32, charsetSentinel: false, interpretNumericEntities: false,
+        verify: (_context: Context, _body: Bytes, _charset: VerifyCharset) => {} }
+}
+
+export func jsonParser() -> Middleware { return parser(options(ParserKind::Json)); }
+export func textParser() -> Middleware { return parser(options(ParserKind::Text)); }
+export func rawParser() -> Middleware { return parser(options(ParserKind::Raw)); }
+export func urlencodedParser() -> Middleware { return parser(options(ParserKind::Form)); }

@@ -39,7 +39,7 @@ func allParameters(parameters: [PathParameter]) -> JsonValue {
 
 func changed(context: Context, request: Request, parameters: [PathParameter]) -> Context {
     return Context { request: request, originalUrl: context.originalUrl, baseUrl: context.baseUrl,
-        parameters: parameters, application: context.application, errorCause: context.errorCause }
+        parameters: parameters, application: context.application, errorCause: context.errorCause, state: context.state }
 }
 
 func requestAs(request: Request, path: string, method: string, headers: [Header]) -> Request {

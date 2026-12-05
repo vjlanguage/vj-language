@@ -1,0 +1,122 @@
+import boot from "backendBoot"
+import { Action, Context, FrameworkError, Next, Outcome } from "backendBoot"
+import { request } from "backendBoot/contextRequest"
+import { response } from "backendBoot/response"
+import { downloadLive, fileOptions, FileTransferResult, sendFileLive, TransferCallback } from "backendBoot/files"
+import clock from "std.clock"
+import env from "std.env"
+import { Header } from "std.http"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+
+async func chunks(context: Context, _next: Next) -> Outcome {
+    let draft = request(context).res().status(202).set("X-Staged", "ready")
+    if draft.headersSent() { throw "headers sent before commit"; }
+    let _ = draft.req().res().writeHead(201, [Header { name: "X-Mode", value: "chunks" }])
+    await clock.sleep(30)
+    if !draft.headersSent() { throw "headers absent after commit"; }
+    mut rejected = false
+    try {
+        let _ = draft.set("X-Too-Late", "rejected")
+    } catch (_reason: string) {
+        rejected = true
+    }
+    if !rejected { throw "late header mutation accepted"; }
+    if draft.req().baseUrl() != "/mounted" { throw "request scope changed"; }
+    let _ = draft.write("first")
+    await clock.sleep(30)
+    let _ = draft.write("second")
+    return draft.endBody("last")
+}
+
+async func lateError(context: Context, next: Next) -> Outcome {
+    let _ = response(context).write("partial")
+    await clock.sleep(30)
+    return await next(Action::Fail(FrameworkError { status: 500, message: "late" }, context))
+}
+async func sentThenError(context: Context, next: Next) -> Outcome {
+    let _ = response(context).send("already sent")
+    return await next(Action::Fail(FrameworkError { status: 500, message: "late" }, context))
+}
+async func unfinished(context: Context, _next: Next) -> Outcome {
+    let _ = response(context).write("unfinished")
+    return Outcome::Fallthrough(context)
+}
+async func headersOnly(context: Context, _next: Next) -> Outcome {
+    let _ = response(context).set("X-Mode", "headers-only").flushHeaders()
+    return Outcome::Fallthrough(context)
+}
+async func fixed(context: Context, _next: Next) -> Outcome {
+    let draft = response(context).writeHead(200, [Header { name: "Content-Length", value: "10" }])
+    let _ = draft.write("first")
+    return draft.endBody("last!")
+}
+async func binary(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    if context.request.path == "/binary-chunk" {
+        let _ = draft.writeBytes(context.request.bodyBytes)
+        return draft.endBytes(context.request.bodyBytes)
+    }
+    return draft.set("Content-Length", "1").sendBytes(context.request.bodyBytes)
+}
+async func invalidLength(context: Context, _next: Next) -> Outcome {
+    return response(context).set("Content-Length", "1").endBody("too long")
+}
+async func failed(_context: Context, _next: Next) -> Outcome {
+    throw FrameworkError { status: 422, message: "early" }
+}
+async func handleError(error: FrameworkError, context: Context, next: Next) -> Outcome {
+    let draft = response(context)
+    if draft.headersSent() { return await next(Action::Fail(error, context)); }
+    if context.request.path == "/invalid-length" { let _ = draft.set("X-Error-Handler", "observed"); }
+    return draft.status(error.status).send(error.message)
+}
+
+async func main() -> void {
+    let app = boot.createApp()
+    let mount = boot.createApp().get("/chunks", chunks)
+    let _ = app.mount("/mounted", mount)
+    let _ = app.get("/late", lateError).get("/sent", sentThenError).get("/unfinished", unfinished).get("/failed", failed)
+    let _ = app.get("/invalid-length", invalidLength)
+    let _ = app.get("/headers-only", headersOnly).get("/fixed", fixed)
+    let _ = app.post("/binary", binary).post("/binary-chunk", binary)
+    let source = env.get("VJ_LIVE_TEST_FILE")
+    let large = env.get("VJ_LIVE_TEST_LARGE_FILE")
+    let small = env.get("VJ_LIVE_TEST_SMALL_FILE")
+    mut callbacks = ""
+    let transfer = async (context: Context, next: Next) => {
+        let path = context.request.path
+        let draft = response(context)
+        let callback = TransferCallback::Invoke(async (event: FileTransferResult) => {
+            match event {
+                FileTransferResult::Completed => {
+                    if !draft.headersSent() { throw "file completed without committing headers"; }
+                    callbacks = callbacks + path + "=completed\n"
+                },
+                FileTransferResult::Aborted => { callbacks = callbacks + path + "=aborted\n"; },
+                FileTransferResult::Failed(error) => {
+                    if draft.headersSent() { throw "missing file committed headers"; }
+                    callbacks = callbacks + path + "=failed\n"
+                    return await next(Action::Fail(error, context))
+                },
+            }
+            return Outcome::Fallthrough(context)
+        })
+        if path == "/download" { return await downloadLive(draft, small, "data.bin", fileOptions(), callback); }
+        if path == "/missing" { return await sendFileLive(draft, small + ".absent", fileOptions(), callback); }
+        if path == "/small" { return await sendFileLive(draft, small, fileOptions(), callback); }
+        if path == "/abort-file" { return await sendFileLive(draft, large, fileOptions(), callback); }
+        return await sendFileLive(draft, source, fileOptions(), callback)
+    }
+    let _ = app.get("/file", transfer).get("/small", transfer).get("/abort-file", transfer).get("/download", transfer).get("/missing", transfer)
+    let _ = app.get("/callbacks", async (context: Context, _next: Next) => { return response(context).send(callbacks); })
+    let _ = app.useError(handleError)
+    let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    let server = await app.listen(port)
+    let _ = app.get("/shutdown", async (context: Context, _next: Next) => {
+        let result = response(context).send("closing")
+        let _ = await server.closeWithin(120)
+        return result
+    })
+    let _ = await server.closed()
+}

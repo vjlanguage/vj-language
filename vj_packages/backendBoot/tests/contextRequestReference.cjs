@@ -1,0 +1,59 @@
+const express = require('express');
+
+function probe(req, res) {
+    const query = Object.entries(req.query).flatMap(([name, value]) =>
+        Array.isArray(value) ? value.map(part => [name, part]) : [[name, value]]);
+    res.json({
+        route: req.route ? {path:req.route.path,methods:Object.keys(req.route.methods).map(method=>method==='_all'?'*':method.toUpperCase())} : null,
+        parameterRoute: res.locals.parameterRoute ?? null,
+        owner: req.app.get('owner'),
+        path: req.path,
+        baseUrl: req.baseUrl,
+        originalUrl: req.originalUrl,
+        method: req.method,
+        parameter: req.params.id ?? null,
+        body: req.body ?? null,
+        query: req.app.get('query parser') === 'extended' ? Object.entries(require('node:querystring').parse(req.originalUrl.split('?')[1] || '')).flatMap(([name,value])=>Array.isArray(value)?value.map(part=>[name,part]):[[name,value]]) : query,
+        queryObject:req.query,
+        host: req.host ?? null,
+        hostname: req.hostname ?? null,
+        protocol: req.protocol,
+        secure: req.secure,
+        ip: req.ip,
+        ips: req.ips,
+        subdomains: req.subdomains,
+        xhr: req.xhr,
+        accept: req.accepts(['html', 'json']) || null,
+        header: req.get('X-Probe') ?? null
+    });
+}
+
+const app = express().set('owner', 'root');
+app.get('/', probe);
+const trustTrue = express().set('owner', 'trustTrue').enable('trust proxy').set('subdomain offset', 1).disable('query parser');
+const inherited = express().set('owner', 'inherited');
+const disabled = express().set('owner', 'disabled').disable('trust proxy').disable('query parser');
+trustTrue.get('/', probe);
+inherited.get('/', probe);
+disabled.get('/', probe);
+trustTrue.use('/inherited', inherited).use('/disabled', disabled);
+app.use('/all', trustTrue);
+const extended=express().set('owner','extended').set('query parser','extended');extended.get('/',probe);app.use('/extended',extended);
+const skipped=express().set('owner','skipped');skipped.route('/:id').get((req,res,next)=>next('route')).get((req,res)=>res.sendStatus(598));skipped.use(probe);app.use('/route-meta',skipped);
+const hops = express().set('owner', 'hops').set('trust proxy', 2).set('subdomain offset', -1);
+hops.get('/', probe);
+app.use('/hops', hops);
+const named = express().set('owner', 'named')
+    .set('trust proxy', 'loopback, linklocal, uniquelocal, 192.0.2.0/25, 2001:db8:abcd::/48, 198.51.100.0/255.255.255.0, 2001:db8:ee::1');
+named.get('/', probe);
+app.use('/named', named);
+const custom = express().set('owner', 'custom')
+    .set('trust proxy', (address, hop) => hop === 0 || address === '198.51.100.8')
+    .set('query parser', raw => ({ raw }));
+custom.param('id',(req,res,next)=>{res.locals.parameterRoute={path:req.route.path,methods:Object.keys(req.route.methods).map(method=>method.toUpperCase())};next()});
+custom.use(express.json()).post('/:id', probe);
+const customChild = express().set('owner', 'customChild');
+customChild.get('/', probe);
+custom.use('/child', customChild);
+app.use('/custom', custom);
+app.listen(Number(process.env.BOOT_REQUEST_PORT), '127.0.0.1');

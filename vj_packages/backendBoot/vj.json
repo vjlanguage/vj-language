@@ -5,6 +5,14 @@
   "entry": "src/application.vj",
   "exports": {
     ".": "src/application.vj",
-    "./plugins": "src/plugins.vj"
+    "./plugins": "src/plugins.vj",
+    "./request": "src/request.vj",
+    "./response": "src/response.vj",
+    "./body": "src/body.vj",
+    "./views": "src/views.vj",
+    "./files": "src/files.vj",
+    "./proxy": "src/proxy.vj",
+    "./contextRequest": "src/contextRequest.vj",
+    "./mime": "src/mime.vj"
   }
 }

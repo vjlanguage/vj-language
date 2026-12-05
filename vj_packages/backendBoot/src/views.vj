@@ -1,0 +1,74 @@
+import { Application, Context, EngineLookup, FrameworkError } from "./types"
+import routes from "./routes"
+import { ViewLookup } from "./viewTypes"
+import { JsonValue } from "std.jsonValue"
+import json from "std.json"
+import strings from "std.string"
+import fs from "std.fs"
+
+export func merge(base: JsonValue, values: JsonValue) -> JsonValue {
+    mut result = base
+    match values {
+        JsonValue::Object(fields) => { for field in fields { result = json.objectSet(result, field.key, field.value); } },
+        _ => { throw "View locals must be an object"; },
+    }
+    return result
+}
+func extension(path: string) -> string {
+    let parts = strings.split(path, "/")
+    let leaf = parts[parts.length - 1]
+    let names = strings.split(leaf, ".")
+    if names.length < 2 || (names.length == 2 && names[0] == "") { return ""; }
+    return "." + names[names.length - 1]
+}
+func findPath(roots: [string], file: string, suffix: string) -> string {
+    for root in roots {
+        mut path = file
+        if root != "" && !strings.startsWith(file, "/") { path = `${root}/${file}`; }
+        path = fs.absolutePath(path)
+        if fs.isFile(path) { return path; }
+        let directory = strings.substring(path, 0, strings.len(path) - strings.len(suffix))
+        let index = `${directory}/index${suffix}`
+        if fs.isFile(index) { return index; }
+    }
+    return ""
+}
+export async func render(application: Application, name: string, locals: JsonValue) -> string {
+    mut values = merge(application.readLocals(), locals)
+    let cacheValue = json.objectGet(values, "cache")
+    mut cache = routes.settingEnabled(cacheValue)
+    match cacheValue {
+        JsonValue::Null => {
+            cache = application.enabled("view cache")
+            values = json.objectSet(values, "cache", JsonValue::Bool(cache))
+        },
+        _ => {},
+    }
+    if cache {
+        match application.findView(name) {
+            ViewLookup::Found(path, engine) => { return await engine(path, values); },
+            ViewLookup::Missing => {},
+        }
+    }
+    mut file = name
+    mut suffix = extension(file)
+    if suffix == "" {
+        suffix = application.setting("view engine") ?? ""
+        if suffix == "" { throw FrameworkError { status: 500, message: "No default engine was specified and no extension was provided." }; }
+        if !strings.startsWith(suffix, ".") { suffix = "." + suffix; }
+        file = name + suffix
+    }
+    let ext = strings.substring(suffix, 1, strings.len(suffix))
+    match application.findEngine(ext) {
+        EngineLookup::Found(engine) => {
+            let path = findPath(application.readViewRoots(), file, suffix)
+            if path == "" { throw FrameworkError { status: 500, message: `Failed to lookup view "${name}"` }; }
+            if cache { application.writeView(name, path, engine); }
+            return await engine(path, values)
+        },
+        EngineLookup::Missing => { throw FrameworkError { status: 500, message: `No registered view engine for extension "${ext}"` }; },
+    }
+}
+export async func renderContext(context: Context, name: string, locals: JsonValue) -> string {
+    return await render(context.application, name, merge(context.state.readLocals(), locals))
+}

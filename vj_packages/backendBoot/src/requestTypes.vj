@@ -1,0 +1,8 @@
+import { JsonValue } from "std.jsonValue"
+import { QueryParameter } from "std.url"
+
+export type TrustProxy = func(string, int) -> bool
+export type QueryParser = func(string) -> [QueryParameter]
+export type ValueQueryParser = func(string) -> JsonValue
+export enum TrustProxyLookup { Default, Custom(TrustProxy) }
+export enum QueryParserLookup { Default, Custom(QueryParser), ValueCustom(ValueQueryParser) }

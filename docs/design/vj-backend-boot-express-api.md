@@ -1,0 +1,122 @@
+# backendBoot HTTP application API
+
+backendBoot exposes Express-style application composition through typed VJ APIs.
+The service runs on the native VJ runtime. Node is used for differential tests,
+not for serving application requests.
+
+## Applications and routers
+
+`createApp()` creates an application scope. `createRouter()` creates a reusable
+router. Register middleware in order, mount routers or applications, and acquire
+a listener separately from constructing the application.
+
+VJ reserves `use` and `delete`; use `useMiddleware`, `at`, `mount`, and
+`on("DELETE", path, handler)`. `route(path)` retains one registration position
+while methods and callbacks are added. `Path` also represents regular expressions
+and ordered alternatives. The Router API uses VJ Tasks and explicit `Next`
+actions instead of JavaScript callback arity.
+
+Applications provide `set` / `setting`, `enable` / `disable`, `enabled` /
+`disabled`, JSON `locals` / `local`, `onMount`, `parent`, `path`, and
+`mountTarget`. Parent relationships are `ParentApplication::Root` or
+`ParentApplication::Mounted(Application)`. Mount callbacks receive the parent.
+Custom trust and query callbacks use `trustProxyWith` and `queryParserWith`.
+JSON replacement uses `jsonReplacerWith` or `jsonReplacerFields`.
+
+## Request and response views
+
+```vj
+import { createApp, Body, Context, Next, Outcome } from "backendBoot"
+import body from "backendBoot/body"
+import { request } from "backendBoot/contextRequest"
+import { response } from "backendBoot/response"
+import { JsonValue } from "std.jsonValue"
+
+async func createItem(context: Context, _next: Next) -> Outcome {
+    match request(context).body() {
+        Body::Json(value) => { return response(context).status(201).json(value); },
+        _ => { return response(context).status(400).json(JsonValue::String("JSON body required")); },
+    }
+}
+
+async func main() -> int {
+    let app = createApp().useMiddleware(body.jsonParser()).post("/items", createItem)
+    let server = await app.listen(3000)
+    let _ = await server.closed()
+    return 0
+}
+```
+
+`request(context)` provides routing context, the application, parsed body,
+structured `query()`, scalar/segment parameters, and `route()` metadata.
+`queryPairs()` is the ordered flat query projection. Header lookup handles
+case-insensitive names and Referer/Referrer aliases. Proxy-aware host, hostname,
+protocol, secure state, IP chains, and subdomains read the current application's
+settings. Named proxy networks and CIDRs are supported. Negotiation helpers
+cover media types, charsets, encodings, and languages; range and freshness
+helpers use the same request metadata.
+
+`response(context)` shares status, headers, and request-local values across
+middleware. It provides status/header operations, content types, cookies and
+signing, redirects, links, Vary, attachments, JSON, JSONP, and content negotiation.
+`app()` and `req()` expose the corresponding views; `req().res()` returns a view
+of the same response state. Application locals and response locals have separate
+lifetimes.
+
+## Commitment and streaming
+
+A listener supplies a request-scoped native response handle. `send`, `json`,
+`jsonp`, and `end` commit that exchange immediately. `headersSent()` observes
+commitment; subsequent header changes fail. Errors after commitment close the
+connection instead of replacing bytes already sent.
+
+`writeHead`, `flushHeaders`, `write` / `writeBytes`, `endBody` / `endBytes`, and
+`sendBytes` cover streaming and binary responses. A false write result indicates
+backpressure; it does not mean the chunk was discarded. An unfinished response
+remains open after the handler returns and is still subject to client abort and
+server shutdown deadlines.
+
+`handle(Request)` dispatches without a socket and returns a buffered response
+value. Streaming and binary writer operations require a live exchange. Returning
+`Outcome::Respond(Response)` is the explicit buffered response path; it does not
+itself represent a committed socket.
+
+## Parsers
+
+`backendBoot/body` exports JSON, text, raw, and URL-encoded parser factories.
+`options(ParserKind)` creates editable typed options for size, media selection,
+inflation, charset, verification, strict JSON, revivers, form nesting, parameter
+limits, depth, charset sentinels, and numeric entities. Callback selectors use
+explicit enum variants.
+
+The parsed `Body` distinguishes unparsed input, a parsed undefined root, JSON,
+text, bytes, and forms. Matching middleware parses an entity once across router
+mounts. Verification receives the inflated bytes before parsing. JSON duplicate
+keys and integer-key traversal are normalized before revivers run.
+
+## Files and views
+
+`backendBoot/files` provides `serveStatic`, `sendFile`, and `download` with typed
+option factories. Static middleware handles roots, dotfiles, index and extension
+lookup, redirects, fallthrough, cache validators, ranges, and header callbacks.
+Files remain binary and transfer through the native file path.
+
+`sendFileLive` and `downloadLive` return a Task that settles on the actual file
+transfer result. `TransferCallback::Invoke` receives completion, failure, or abort
+exactly once and may return the next middleware outcome. `TransferCallback::None`
+uses the normal result/error path. Precommit failures can enter error middleware;
+postcommit failures cannot start another HTTP response.
+
+Register a VJ engine with `engine(extension, callback)`. Configure `views` or
+`setViewRoots`, choose `view engine`, and render with application or response
+locals. Application locals, request locals, and explicit render locals merge in
+that order. View lookup supports ordered roots and directory indexes. Production
+view caching, a render's boolean `cache` override, and `clearViewCache` control
+lookup caching; rendering output is not cached.
+
+## Coverage
+
+The [API inventory](vj-express-api-parity.md) distinguishes implemented behavior,
+qualified workloads, and remaining contracts. The [streaming contract](vj-express-streaming-contract.md)
+records the native ownership and completion boundary. Passing selected tests does
+not establish JavaScript prototype or complete Node HTTP implementation parity.

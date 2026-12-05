@@ -1,34 +1,235 @@
-import { Application, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, ParameterHandler, Path, RouteState, RouterState, RouterOptions, Setting, SettingLookup } from "./types"
+import { Application, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, ParameterHandler, ParentApplication, Path, RouteState, RouterState, RouterOptions, Setting, SettingValueLookup } from "./types"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+import { EngineLookup, ViewEngine } from "./types"
+import { TrustProxy, QueryParser, ValueQueryParser, TrustProxyLookup, QueryParserLookup } from "./requestTypes"
+import env from "std.env"
+import fs from "std.fs"
+import regexp from "std.regexp"
+import { JsonReplacer } from "./jsonTransform"
+import { ViewLookup } from "./viewTypes"
+
+struct EngineEntry { extension: string, render: ViewEngine }
+struct ViewEntry { name: string, path: string, render: ViewEngine }
+
+func mountPathText(target: Path) -> string {
+    match target {
+        Path::Pattern(path) => { return path; },
+        Path::Regex(pattern) => { return "/" + regexp.source(pattern) + "/"; },
+        Path::Alternatives(paths) => {
+            mut result = ""
+            mut separator = ""
+            for path in paths {
+                result = result + separator + mountPathText(path)
+                separator = ","
+            }
+            return result
+        },
+    }
+}
+
+export func settingEnabled(value: JsonValue?) -> bool {
+    match value ?? JsonValue::Null {
+        JsonValue::Null => { return false; },
+        JsonValue::Bool(flag) => { return flag; },
+        JsonValue::Integer(number) => { return number != 0; },
+        JsonValue::Float(number) => { return number != 0.0 && number == number; },
+        JsonValue::String(text) => { return text != ""; },
+        _ => { return true; },
+    }
+}
+
+func settingText(value: JsonValue?) -> string? {
+    match value ?? JsonValue::Null {
+        JsonValue::String(text) => { return text; },
+        JsonValue::Bool(flag) => { if flag { return "true"; }; return "false"; },
+        JsonValue::Integer(number) => { return `${number}`; },
+        _ => { return null; },
+    }
+}
+
+func readApplicationSetting(key: string, settings: [Setting], parent: ParentApplication, ownTrust: bool,
+    ownTrustValue: bool, queryParser: QueryParserLookup) -> JsonValue? {
+    if key == "trust proxy" && !ownTrust {
+        match parent {
+            ParentApplication::Mounted(owner) => { return owner.settingValue(key); },
+            _ => {},
+        }
+    }
+    if key == "query parser" {
+        match queryParser { QueryParserLookup::Default => {}, _ => { return null; } }
+    }
+    if key == "trust proxy" {
+        if ownTrust && !ownTrustValue { return null; }
+    }
+    mut index = settings.length
+    while index > 0 {
+        index = index - 1
+        if settings[index].name == key { return settings[index].value; }
+    }
+    match parent { ParentApplication::Mounted(owner) => { return owner.settingValue(key); }, _ => { return null; } }
+}
 
 func createApplication(isApplication: bool) -> Application {
     mut name = ""
     if isApplication { name = "app"; }
     mut settings: [Setting] = []
-    mut parent: SettingLookup = (_key: string) => null
+    let defaultViews = fs.absolutePath("views")
+    if isApplication {
+        mut environment = env.get("NODE_ENV")
+        if environment == "" { environment = "development"; }
+        settings = [Setting { name: "x-powered-by", value: JsonValue::Bool(true) },
+            Setting { name: "etag", value: JsonValue::String("weak") },
+            Setting { name: "env", value: JsonValue::String(environment) },
+            Setting { name: "query parser", value: JsonValue::String("simple") },
+            Setting { name: "subdomain offset", value: JsonValue::Integer(2) },
+            Setting { name: "trust proxy", value: JsonValue::Bool(false) },
+            Setting { name: "views", value: JsonValue::String(defaultViews) },
+            Setting { name: "jsonp callback name", value: JsonValue::String("callback") }]
+        if environment == "production" { settings.append(Setting { name: "view cache", value: JsonValue::Bool(true) }); }
+    }
+    mut locals = JsonValue::Object([])
+    mut engines: [EngineEntry] = []
+    mut cachedViews: [ViewEntry] = []
+    mut parent = ParentApplication::Root
+    mut mountListeners: [func(Application) -> void] = []
+    mut trustProxy = TrustProxyLookup::Default
+    mut queryParser = QueryParserLookup::Default
+    mut ownTrust = false
+    mut ownTrustValue = false
+    mut jsonReplacer = JsonReplacer::None
+    mut ownJsonReplacer = false
     mut target = Path::Pattern("/")
-    mut parentName: func() -> string = () => ""
+    let readSetting: SettingValueLookup = (key: string) =>
+        readApplicationSetting(key, settings, parent, ownTrust, ownTrustValue, queryParser)
     return Application {
-        name: () => { if name != "" { return name; } return parentName() },
-        rename: (value: string) => { name = value },
-        setting: (key: string) => {
-            mut index = settings.length
-            while index > 0 {
-                index = index - 1
-                if settings[index].name == key { return settings[index].value; }
-            }
-            return parent(key)
+        name: () => {
+            if name != "" { return name; }
+            match parent { ParentApplication::Mounted(owner) => { return owner.name(); }, _ => { return ""; } }
         },
-        writeSetting: (key: string, value: string) => { settings.append(Setting { name: key, value: value }) },
-        attach: (path: Path, ownerName: func() -> string, lookup: SettingLookup) => {
+        rename: (value: string) => { name = value },
+        setting: (key: string) => settingText(readSetting(key)),
+        settingValue: readSetting,
+        enabled: (key: string) => {
+            if key == "trust proxy" {
+                if ownTrust && !ownTrustValue { return true; }
+                if !ownTrust {
+                    match parent { ParentApplication::Mounted(owner) => { return owner.enabled(key); }, _ => {} }
+                }
+            }
+            if key == "query parser" {
+                match queryParser { QueryParserLookup::Default => {}, _ => { return true; } }
+            }
+            return settingEnabled(readSetting(key))
+        },
+        writeSetting: (key: string, value: JsonValue) => {
+            settings.append(Setting { name: key, value: value })
+            if key == "trust proxy" { trustProxy = TrustProxyLookup::Default; ownTrust = true; ownTrustValue = true; }
+            if key == "query parser" { queryParser = QueryParserLookup::Default; }
+        },
+        attach: (path: Path, owner: Application) => {
             target = path
-            parentName = ownerName
-            parent = lookup
+            parent = ParentApplication::Mounted(owner)
+        },
+        notifyMount: (owner: Application) => {
+            let listeners = mountListeners
+            for listener in listeners { listener(owner); }
+        },
+        onMount: (listener: func(Application) -> void) => { mountListeners.append(listener); },
+        parent: () => parent,
+        path: () => {
+            match parent {
+                ParentApplication::Mounted(owner) => { return owner.path() + mountPathText(target); },
+                _ => { return ""; },
+            }
         },
         mountPath: () => {
             match target { Path::Pattern(path) => { return path; }, _ => { return ""; } }
         },
         mountTarget: () => target,
-        parentName: () => parentName(),
+        parentName: () => {
+            match parent { ParentApplication::Mounted(owner) => { return owner.name(); }, _ => { return ""; } }
+        },
+        readLocals: () => {
+            match locals {
+                JsonValue::Object(fields) => {
+                    for field in fields { if field.key == "settings" { return locals; } }
+                },
+                _ => {},
+            }
+            mut values = JsonValue::Object([])
+            mut showTrust = ownTrustValue || !ownTrust
+            match parent { ParentApplication::Mounted(_) => { showTrust = ownTrustValue; }, _ => {} }
+            mut showQueryParser = true
+            match queryParser { QueryParserLookup::Default => {}, _ => { showQueryParser = false; } }
+            for setting in settings {
+                if setting.name == "trust proxy" && !showTrust { continue; }
+                if setting.name == "query parser" && !showQueryParser { continue; }
+                values = json.objectSet(values, setting.name, setting.value)
+            }
+            return json.objectSet(locals, "settings", values)
+        },
+        writeLocal: (key: string, value: JsonValue) => { locals = json.objectSet(locals, key, value); },
+        readViewRoots: () => {
+            match readSetting("views") ?? JsonValue::Null {
+                JsonValue::String(root) => { return [root]; },
+                JsonValue::Array(roots) => {
+                    mut paths: [string] = []
+                    for root in roots { match root { JsonValue::String(path) => { paths.append(path); }, _ => {} } }
+                    return paths
+                },
+                _ => { return [defaultViews]; },
+            }
+        },
+        writeViewRoots: (roots: [string]) => {
+            mut values: [JsonValue] = []
+            for root in roots { values.append(JsonValue::String(root)); }
+            settings.append(Setting { name: "views", value: JsonValue::Array(values) })
+        },
+        findTrustProxy: () => {
+            if ownTrust { return trustProxy; }
+            match parent {
+                ParentApplication::Mounted(owner) => { return owner.findTrustProxy(); },
+                _ => { return TrustProxyLookup::Default; },
+            }
+        },
+        writeTrustProxy: (trust: TrustProxy, value: JsonValue?) => {
+            trustProxy = TrustProxyLookup::Custom(trust)
+            ownTrust = true
+            ownTrustValue = value != null
+            if value != null { settings.append(Setting { name: "trust proxy", value: value }); }
+        },
+        findQueryParser: () => queryParser,
+        writeQueryParser: (parser: QueryParser) => { queryParser = QueryParserLookup::Custom(parser) },
+        writeValueQueryParser: (parser: ValueQueryParser) => { queryParser = QueryParserLookup::ValueCustom(parser) },
+        findJsonReplacer: () => {
+            if ownJsonReplacer { return jsonReplacer; }
+            match parent {
+                ParentApplication::Mounted(owner) => { return owner.findJsonReplacer(); },
+                _ => { return JsonReplacer::None; },
+            }
+        },
+        writeJsonReplacer: (value: JsonReplacer) => { jsonReplacer = value; ownJsonReplacer = true; },
+        findView: (view: string) => {
+            for entry in cachedViews { if entry.name == view { return ViewLookup::Found(entry.path, entry.render); } }
+            return ViewLookup::Missing
+        },
+        writeView: (view: string, path: string, render: ViewEngine) => {
+            cachedViews.append(ViewEntry { name: view, path: path, render: render })
+        },
+        clearViews: () => { cachedViews = [] },
+        registerEngine: (extension: string, render: ViewEngine) => { engines.append(EngineEntry { extension: extension, render: render }) },
+        findEngine: (extension: string) => {
+            mut index = engines.length
+            while index > 0 {
+                index = index - 1
+                if engines[index].extension == extension { return EngineLookup::Found(engines[index].render); }
+            }
+            match parent {
+                ParentApplication::Mounted(owner) => { return owner.findEngine(extension); },
+                _ => { return EngineLookup::Missing; },
+            }
+        },
     }
 }
 
@@ -39,10 +240,8 @@ export func createRouterState(options: RouterOptions, isApplication: bool, inher
     mut configured = !isApplication
     mut resolved = options
     if isApplication && !inheritOptions {
-        if options.caseSensitive { application.writeSetting("case sensitive routing", "true"); }
-        else { application.writeSetting("case sensitive routing", "false"); }
-        if options.strict { application.writeSetting("strict routing", "true"); }
-        else { application.writeSetting("strict routing", "false"); }
+        application.writeSetting("case sensitive routing", JsonValue::Bool(options.caseSensitive))
+        application.writeSetting("strict routing", JsonValue::Bool(options.strict))
     }
     return RouterState {
         add: (layer: Layer) => { layers.append(layer) },
@@ -50,8 +249,8 @@ export func createRouterState(options: RouterOptions, isApplication: bool, inher
         options: () => {
             if !configured {
                 resolved = RouterOptions {
-                    caseSensitive: (application.setting("case sensitive routing") ?? "") == "true",
-                    strict: (application.setting("strict routing") ?? "") == "true",
+                    caseSensitive: application.enabled("case sensitive routing"),
+                    strict: application.enabled("strict routing"),
                     mergeParams: options.mergeParams,
                 }
                 configured = true
@@ -78,9 +277,10 @@ export func flattenHandlers(group: HandlerGroup, stack: [HandlerRegistration]) -
     return flat
 }
 
-export func createRouteState() -> RouteState {
+export func createRouteState(path: Path) -> RouteState {
     mut handlers: [MethodHandler] = []
     return RouteState {
+        path: path,
         add: (handler: MethodHandler) => { handlers.append(handler) },
         read: () => handlers,
     }

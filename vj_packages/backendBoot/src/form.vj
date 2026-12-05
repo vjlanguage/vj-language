@@ -1,0 +1,404 @@
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import strings from "std.string"
+import url from "std.url"
+import { FrameworkError } from "./types"
+
+export struct FormOptions {
+    depth: int,
+    parameterLimit: int,
+    arrayLimit: int,
+    strictDepth: bool,
+    rejectExcessParameters: bool,
+    charset: string,
+    charsetSentinel: bool,
+    interpretNumericEntities: bool,
+}
+
+export func options(depth: int) -> FormOptions {
+    return FormOptions { depth: depth, parameterLimit: 1000, arrayLimit: 20,
+        strictDepth: false, rejectExcessParameters: false, charset: "utf-8",
+        charsetSentinel: false, interpretNumericEntities: false }
+}
+
+const digits = "0123456789"
+const hexDigits = "0123456789abcdef"
+
+func codeUnit(value: int) -> string {
+    mut escape = "\\u"
+    for place in [4096, 256, 16, 1] {
+        let digit = (value / place) % 16
+        escape = escape + strings.substring(hexDigits, digit, digit + 1)
+    }
+    return escape
+}
+
+func codePoint(value: int) -> string {
+    mut escape = codeUnit(value % 65536)
+    if value > 65535 && value <= 1114111 {
+        let offset = value - 65536
+        escape = codeUnit(55296 + offset / 1024) + codeUnit(56320 + offset % 1024)
+    }
+    return match json.parseValue("\"" + escape + "\"") { JsonValue::String(character) => character, _ => "�" }
+}
+
+func numericEntities(value: string) -> string {
+    mut result = ""
+    mut cursor = 0
+    let length = strings.len(value)
+    while cursor < length {
+        let start = strings.indexOfFrom(value, "&#", cursor)
+        if start < 0 { return result + strings.substring(value, cursor, length); }
+        result = result + strings.substring(value, cursor, start)
+        mut end = start + 2
+        mut number = 0
+        while end < length {
+            let digit = strings.indexOf(digits, strings.substring(value, end, end + 1))
+            if digit < 0 { break; }
+            number = number * 10 + digit
+            if number > 1114111 { number = 1114112 + number % 65536; }
+            end = end + 1
+        }
+        if end > start + 2 && end < length && strings.substring(value, end, end + 1) == ";" {
+            result = result + codePoint(number)
+            cursor = end + 1
+        } else {
+            result = result + "&#"
+            cursor = start + 2
+        }
+    }
+    return result
+}
+
+func decode(value: string, charset: string) -> string {
+    let source = strings.replace(value, "+", " ")
+    if charset != "iso-8859-1" { return url.decodePathSegment(source) ?? source; }
+    mut result = ""
+    mut cursor = 0
+    let length = strings.len(source)
+    while cursor < length {
+        let start = strings.indexOfFrom(source, "%", cursor)
+        if start < 0 || start + 2 >= length { return result + strings.substring(source, cursor, length); }
+        result = result + strings.substring(source, cursor, start)
+        let high = strings.indexOf(hexDigits, strings.toLower(strings.substring(source, start + 1, start + 2)))
+        let low = strings.indexOf(hexDigits, strings.toLower(strings.substring(source, start + 2, start + 3)))
+        if high >= 0 && low >= 0 {
+            result = result + codePoint(high * 16 + low)
+            cursor = start + 3
+        } else {
+            result = result + "%"
+            cursor = start + 1
+        }
+    }
+    return result
+}
+
+// Overflow objects and strict-merge conflicts retain their append behavior until compaction.
+enum FormObjectKind { Plain, Overflow, Conflict }
+enum FormValue {
+    Hole,
+    Text(string),
+    Array([FormValue], bool),
+    Object([FormField], FormObjectKind),
+}
+struct FormField { key: string, value: FormValue }
+
+func field(key: string, value: FormValue) -> FormValue {
+    if key == "__proto__" { return FormValue::Object([], FormObjectKind::Plain); }
+    return FormValue::Object([FormField { key: key, value: value }], FormObjectKind::Plain)
+}
+
+func isContainer(value: FormValue) -> bool {
+    return match value { FormValue::Object(_, _) => true, FormValue::Array(_, _) => true, _ => false }
+}
+
+func isHole(value: FormValue) -> bool {
+    return match value { FormValue::Hole => true, _ => false }
+}
+
+func isOverflow(kind: FormObjectKind) -> bool {
+    return match kind { FormObjectKind::Overflow => true, _ => false }
+}
+
+func indexedFields(items: [FormValue]) -> [FormField] {
+    mut result: [FormField] = []
+    for index in 0..items.length {
+        if !isHole(items[index]) { result.append(FormField { key: `${index}`, value: items[index] }); }
+    }
+    return result
+}
+
+func mergeObjects(left: [FormField], right: [FormField], arrayLimit: int) -> [FormField] {
+    mut result = left
+    for entry in right {
+        mut found = false
+        for index in 0..result.length {
+            let prior = result[index]
+            if prior.key == entry.key {
+                result[index] = FormField { key: prior.key, value: merge(prior.value, entry.value, arrayLimit) }
+                found = true
+                break
+            }
+        }
+        if !found { result.append(entry); }
+    }
+    return result
+}
+
+func arrayResult(items: [FormValue], arrayLimit: int, conflict: bool, countHoles: bool) -> FormValue {
+    if items.length > arrayLimit {
+        let fields = indexedFields(items)
+        if countHoles || fields.length > arrayLimit { return FormValue::Object(fields, FormObjectKind::Overflow); }
+    }
+    return FormValue::Array(items, conflict)
+}
+
+func mergeArrays(left: [FormValue], right: [FormValue], arrayLimit: int, conflict: bool) -> FormValue {
+    mut items = left
+    // Each collision appends at the current end. Later source indices can collide with that entry.
+    for index in 0..right.length {
+        let entry = right[index]
+        if isHole(entry) { continue; }
+        while items.length <= index { items.append(FormValue::Hole); }
+        let previous = items[index]
+        if isHole(previous) { items[index] = entry; }
+        else if isContainer(previous) && isContainer(entry) { items[index] = merge(previous, entry, arrayLimit); }
+        else { items.append(entry); }
+    }
+    return arrayResult(items, arrayLimit, conflict, false)
+}
+
+func maxIndex(fields: [FormField]) -> int {
+    mut maximum = -1
+    for entry in fields {
+        let index = arrayIndex(entry.key)
+        if index > maximum { maximum = index; }
+    }
+    return maximum
+}
+
+func merge(left: FormValue, right: FormValue, arrayLimit: int) -> FormValue {
+    match right {
+        FormValue::Object(fields, kind) => {
+            match left {
+                FormValue::Object(prior, priorKind) => {
+                    mut resultKind = priorKind
+                    if isOverflow(kind) { resultKind = kind; }
+                    return FormValue::Object(mergeObjects(prior, fields, arrayLimit), resultKind)
+                },
+                FormValue::Array(prior, conflict) => {
+                    mut resultKind = FormObjectKind::Plain
+                    if conflict { resultKind = FormObjectKind::Conflict; }
+                    if isOverflow(kind) { resultKind = kind; }
+                    return FormValue::Object(mergeObjects(indexedFields(prior), fields, arrayLimit), resultKind)
+                },
+                _ => {
+                    if isOverflow(kind) {
+                        mut shifted = [FormField { key: "0", value: left }]
+                        for entry in fields {
+                            shifted.append(FormField { key: `${arrayIndex(entry.key) + 1}`, value: entry.value })
+                        }
+                        return FormValue::Object(shifted, kind)
+                    }
+                },
+            }
+        },
+        FormValue::Array(items, _) => {
+            match left {
+                FormValue::Object(prior, kind) => {
+                    return FormValue::Object(mergeObjects(prior, indexedFields(items), arrayLimit), kind)
+                },
+                FormValue::Array(prior, conflict) => { return mergeArrays(prior, items, arrayLimit, conflict); },
+                _ => {
+                    mut result = [left]
+                    for item in items { result.append(item); }
+                    return arrayResult(result, arrayLimit, false, true)
+                },
+            }
+        },
+        FormValue::Text(value) => {
+            if value == "" { return left; }
+            match left {
+                FormValue::Object(fields, kind) => {
+                    match kind {
+                        FormObjectKind::Plain => { return arrayResult([left, right], arrayLimit, true, true); },
+                        _ => {
+                            mut result = fields
+                            result.append(FormField { key: `${maxIndex(fields) + 1}`, value: right })
+                            return FormValue::Object(result, kind)
+                        },
+                    }
+                },
+                FormValue::Array(items, conflict) => {
+                    mut result = items
+                    result.append(right)
+                    return arrayResult(result, arrayLimit, conflict, false)
+                },
+                _ => {},
+            }
+        },
+        FormValue::Hole => { return left; },
+    }
+    return arrayResult([left, right], arrayLimit, false, true)
+}
+
+func compact(value: FormValue) -> JsonValue {
+    match value {
+        FormValue::Object(fields, _) => {
+            mut result: [JsonField] = []
+            for entry in fields { result.append(JsonField { key: entry.key, value: compact(entry.value) }); }
+            return JsonValue::Object(result)
+        },
+        FormValue::Array(items, _) => {
+            mut result: [JsonValue] = []
+            for item in items {
+                if !isHole(item) { result.append(compact(item)); }
+            }
+            return JsonValue::Array(result)
+        },
+        FormValue::Text(value) => { return JsonValue::String(value); },
+        FormValue::Hole => { return JsonValue::Null; },
+    }
+}
+
+func segments(key: string, settings: FormOptions) -> [string] {
+    if settings.depth == 0 { return [key]; }
+    let length = strings.len(key)
+    mut open = strings.indexOf(key, "[")
+    if open < 0 { return [key]; }
+    mut result: [string] = []
+    if open > 0 { result.append(strings.substring(key, 0, open)); }
+    mut count = 0
+    while open >= 0 && count < settings.depth {
+        mut nesting = 1
+        mut end = open + 1
+        while end < length && nesting > 0 {
+            let item = strings.substring(key, end, end + 1)
+            if item == "[" { nesting = nesting + 1; }
+            if item == "]" { nesting = nesting - 1; }
+            end = end + 1
+        }
+        if nesting > 0 {
+            result.append("[" + strings.substring(key, open, length) + "]")
+            return result
+        }
+        result.append(strings.substring(key, open, end))
+        open = strings.indexOfFrom(key, "[", end)
+        count = count + 1
+    }
+    if open >= 0 {
+        if settings.strictDepth { throw FrameworkError { status: 400, message: "The input exceeded the depth" }; }
+        result.append("[" + strings.substring(key, open, length) + "]")
+    }
+    return result
+}
+
+func arrayIndex(key: string) -> int {
+    if key == "" || (strings.len(key) > 1 && strings.startsWith(key, "0")) { return -1; }
+    mut index = 0
+    for offset in 0..strings.len(key) {
+        let digit = strings.indexOf(digits, strings.substring(key, offset, offset + 1))
+        if digit < 0 { return -1; }
+        index = index * 10 + digit
+        if index > 9007199254740991 { return -1; }
+    }
+    return index
+}
+
+func nest(key: string, value: FormValue, settings: FormOptions) -> FormValue {
+    let chain = segments(key, settings)
+    mut leaf = value
+    mut cursor = chain.length
+    while cursor > 0 {
+        cursor = cursor - 1
+        let segment = chain[cursor]
+        if segment == "[]" {
+            match leaf {
+                FormValue::Array(_, _) => {},
+                FormValue::Object(_, kind) => {
+                    if !isOverflow(kind) { leaf = arrayResult([leaf], settings.arrayLimit, false, true); }
+                },
+                _ => { leaf = arrayResult([leaf], settings.arrayLimit, false, true); },
+            }
+        } else if strings.startsWith(segment, "[") && strings.endsWith(segment, "]") {
+            let name = strings.substring(segment, 1, strings.len(segment) - 1)
+            let index = arrayIndex(name)
+            if index >= settings.arrayLimit {
+                leaf = FormValue::Object([FormField { key: name, value: leaf }], FormObjectKind::Overflow)
+            } else if index >= 0 {
+                mut entries: [FormValue] = []
+                for _index in 0..index { entries.append(FormValue::Hole); }
+                entries.append(leaf)
+                leaf = FormValue::Array(entries, false)
+            } else { leaf = field(name, leaf); }
+        } else { leaf = field(segment, leaf); }
+    }
+    return leaf
+}
+
+struct Parameter { key: string, values: [FormValue] }
+
+func appendParameter(parameters: [Parameter], key: string, value: FormValue) -> [Parameter] {
+    mut next: [Parameter] = []
+    mut found = false
+    for parameter in parameters {
+        if parameter.key == key {
+            mut values = parameter.values
+            values.append(value)
+            next.append(Parameter { key: key, values: values })
+            found = true
+        } else { next.append(parameter); }
+    }
+    if !found { next.append(Parameter { key: key, values: [value] }); }
+    return next
+}
+
+export func parse(text: string, settings: FormOptions) -> JsonValue {
+    if text == "" { return JsonValue::Object([]); }
+    let source = strings.replace(strings.replace(strings.replace(strings.replace(text, "%5B", "["), "%5b", "["), "%5D", "]"), "%5d", "]")
+    let parts = strings.split(source, "&")
+    if settings.rejectExcessParameters && parts.length > settings.parameterLimit {
+        throw FrameworkError { status: 413, message: "too many parameters" }
+    }
+    mut count = parts.length
+    if count > settings.parameterLimit { count = settings.parameterLimit; }
+    mut charset = settings.charset
+    mut sentinel = -1
+    if settings.charsetSentinel {
+        for index in 0..count {
+            let part = parts[index]
+            if strings.startsWith(part, "utf8=") {
+                sentinel = index
+                if part == "utf8=%E2%9C%93" { charset = "utf-8"; }
+                if part == "utf8=%26%2310003%3B" { charset = "iso-8859-1"; }
+                break
+            }
+        }
+    }
+    mut parameters: [Parameter] = []
+    for index in 0..count {
+        if index == sentinel { continue; }
+        let part = parts[index]
+        mut equals = strings.indexOf(part, "]=")
+        if equals >= 0 { equals = equals + 1; }
+        else { equals = strings.indexOf(part, "="); }
+        mut key = part
+        mut value = ""
+        if equals >= 0 {
+            key = strings.substring(part, 0, equals)
+            value = decode(strings.substring(part, equals + 1, strings.len(part)), charset)
+        }
+        key = decode(key, charset)
+        if key == "" { continue; }
+        if settings.interpretNumericEntities && charset == "iso-8859-1" { value = numericEntities(value); }
+        parameters = appendParameter(parameters, key, FormValue::Text(value))
+    }
+    let limit = settings.arrayLimit
+    mut result = FormValue::Object([], FormObjectKind::Plain)
+    for parameter in parameters {
+        mut value = parameter.values[0]
+        if parameter.values.length > 1 { value = arrayResult(parameter.values, limit, false, true); }
+        result = merge(result, nest(parameter.key, value, settings), limit)
+    }
+    return compact(result)
+}

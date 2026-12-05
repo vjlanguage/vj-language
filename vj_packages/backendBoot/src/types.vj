@@ -1,5 +1,11 @@
-import { Request, Response } from "std.http"
+import { Request, Response, Header, ResponseHandle } from "std.http"
 import { RegExp } from "std.regexpTypes"
+import { JsonValue } from "std.jsonValue"
+import { TrustProxy, QueryParser, ValueQueryParser, TrustProxyLookup, QueryParserLookup } from "./requestTypes"
+import { JsonReplacer } from "./jsonTransform"
+import { ViewEngine, EngineLookup, ViewLookup } from "./viewTypes"
+export { ViewEngine, EngineLookup, ViewLookup } from "./viewTypes"
+export { TrustProxy, QueryParser, ValueQueryParser, TrustProxyLookup, QueryParserLookup } from "./requestTypes"
 
 export enum Path {
     Pattern(string),
@@ -16,17 +22,57 @@ export enum PathMatch {
 }
 export type PathMatcher = func(string) -> PathMatch
 export struct RouterOptions { caseSensitive: bool, strict: bool, mergeParams: bool }
-export struct Setting { name: string, value: string }
+export struct Setting { name: string, value: JsonValue }
 export type SettingLookup = func(string) -> string?
+export type SettingValueLookup = func(string) -> JsonValue?
+export type JsonValueOrNull = JsonValue?
+export enum ParentApplication { Root, Mounted(Application) }
 export struct Application {
     name: func() -> string,
     rename: func(string) -> void,
     setting: SettingLookup,
-    writeSetting: func(string, string) -> void,
-    attach: func(Path, func() -> string, SettingLookup) -> void,
+    settingValue: SettingValueLookup,
+    enabled: func(string) -> bool,
+    writeSetting: func(string, JsonValue) -> void,
+    attach: func(Path, Application) -> void,
+    notifyMount: func(Application) -> void,
+    onMount: func(func(Application) -> void) -> void,
+    parent: func() -> ParentApplication,
+    path: func() -> string,
     mountPath: func() -> string,
     mountTarget: func() -> Path,
     parentName: func() -> string,
+    readLocals: func() -> JsonValue,
+    writeLocal: func(string, JsonValue) -> void,
+    readViewRoots: func() -> [string],
+    writeViewRoots: func([string]) -> void,
+    registerEngine: func(string, ViewEngine) -> void,
+    findEngine: func(string) -> EngineLookup,
+    findTrustProxy: func() -> TrustProxyLookup,
+    writeTrustProxy: func(TrustProxy, JsonValueOrNull) -> void,
+    findQueryParser: func() -> QueryParserLookup,
+    writeQueryParser: func(QueryParser) -> void,
+    writeValueQueryParser: func(ValueQueryParser) -> void,
+    findJsonReplacer: func() -> JsonReplacer,
+    writeJsonReplacer: func(JsonReplacer) -> void,
+    findView: func(string) -> ViewLookup,
+    writeView: func(string, string, ViewEngine) -> void,
+    clearViews: func() -> void,
+}
+export enum Body { Unparsed, Undefined, Json(JsonValue), Text(string), Raw(Bytes), Form(JsonValue) }
+export enum RouteLookup { Missing, Found(Path, [string]) }
+export struct RequestState {
+    responseHandle: ResponseHandle?,
+    readRoute: func() -> RouteLookup,
+    writeRoute: func(RouteLookup) -> void,
+    readBody: func() -> Body,
+    writeBody: func(Body) -> void,
+    readLocals: func() -> JsonValue,
+    writeLocals: func(JsonValue) -> void,
+    readResponseHeaders: func() -> [Header],
+    writeResponseHeaders: func([Header]) -> void,
+    readResponseStatus: func() -> int,
+    writeResponseStatus: func(int) -> void,
 }
 export enum ErrorCause { None, Explicit, Thrown(FrameworkError), Original(any) }
 export struct Context {
@@ -36,6 +82,7 @@ export struct Context {
     parameters: [PathParameter],
     application: Application,
     errorCause: ErrorCause,
+    state: RequestState,
 }
 export struct FrameworkError { status: int, message: string }
 export enum Action {
@@ -68,6 +115,7 @@ export enum HandlerRegistration { Callback(Handler), Mount(RouterState) }
 export struct ParameterHandler { name: string, run: ParameterMiddleware }
 export struct MethodHandler { method: string, handler: Handler, registersMethod: bool }
 export struct RouteState {
+    path: Path,
     add: func(MethodHandler) -> void,
     read: func() -> [MethodHandler],
 }

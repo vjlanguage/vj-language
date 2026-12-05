@@ -1,0 +1,174 @@
+import strings from "std.string"
+import { TrustProxy } from "./request"
+
+struct Network { words: [int], prefix: int }
+
+const bitValues = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768]
+
+func number(value: string, digits: string, base: int, maximum: int) -> int {
+    if value == "" { return -1; }
+    mut result = 0
+    for i in 0..strings.len(value) {
+        let digit = strings.indexOf(digits, strings.substring(value, i, i + 1))
+        if digit < 0 { return -1; }
+        if result > (maximum - digit) / base { return -1; }
+        result = result * base + digit
+    }
+    return result
+}
+
+func ipv4(value: string) -> [int] {
+    let parts = strings.split(value, ".")
+    if parts.length != 4 { return []; }
+    mut octets: [int] = []
+    for part in parts {
+        let octet = number(part, "0123456789", 10, 255)
+        if octet < 0 || (strings.len(part) > 1 && strings.startsWith(part, "0")) { return []; }
+        octets.append(octet)
+    }
+    return [octets[0] * 256 + octets[1], octets[2] * 256 + octets[3]]
+}
+
+func ipv6Words(value: string) -> [int] {
+    mut words: [int] = []
+    if value == "" { return words; }
+    let parts = strings.split(value, ":")
+    for i in 0..parts.length {
+        let part = parts[i]
+        if i == parts.length - 1 && strings.contains(part, ".") {
+            let v4 = ipv4(part)
+            if v4.length != 2 { return []; }
+            words.append(v4[0])
+            words.append(v4[1])
+        } else {
+            let word = number(part, "0123456789abcdef", 16, 65535)
+            if word < 0 || strings.len(part) > 4 { return []; }
+            words.append(word)
+        }
+    }
+    return words
+}
+
+func addressWords(value: string) -> [int] {
+    if !strings.contains(value, ":") { return ipv4(value); }
+    let zone = strings.split(strings.toLower(value), "%")
+    let parts = strings.split(zone[0], "::")
+    if parts.length == 1 {
+        let words = ipv6Words(parts[0])
+        if words.length == 8 { return words; }
+        return []
+    }
+    if parts.length != 2 || strings.contains(parts[0], ".") { return []; }
+    mut words = ipv6Words(parts[0])
+    let tail = ipv6Words(parts[1])
+    if (parts[0] != "" && words.length == 0) || (parts[1] != "" && tail.length == 0) { return []; }
+    if words.length + tail.length >= 8 { return []; }
+    while words.length + tail.length < 8 { words.append(0); }
+    for word in tail { words.append(word); }
+    return words
+}
+
+func mapped(words: [int]) -> bool {
+    return words.length == 8 && words[0] == 0 && words[1] == 0 && words[2] == 0 &&
+        words[3] == 0 && words[4] == 0 && words[5] == 65535
+}
+
+func matchesPrefix(address: [int], network: Network) -> bool {
+    mut words = address
+    if words.length != network.words.length {
+        if words.length == 2 {
+            words = [0, 0, 0, 0, 0, 65535, words[0], words[1]]
+        } else if mapped(words) {
+            words = [words[6], words[7]]
+        } else {
+            return false
+        }
+    }
+    let fullWords = network.prefix / 16
+    for i in 0..fullWords {
+        if words[i] != network.words[i] { return false; }
+    }
+    let bits = network.prefix % 16
+    if bits == 0 { return true; }
+    let divisor = bitValues[16 - bits]
+    return (words[fullWords] / divisor) == (network.words[fullWords] / divisor)
+}
+
+func maskPrefix(mask: string) -> int {
+    let words = ipv4(mask)
+    if words.length == 0 { return 0; }
+    mut prefix = 0
+    mut trailing = false
+    for word in words {
+        for bit in 0..16 {
+            if ((word / bitValues[15 - bit]) % 2) == 0 {
+                trailing = true
+            } else {
+                if trailing { return 0; }
+                prefix = prefix + 1
+            }
+        }
+    }
+    return prefix
+}
+
+func parseNetwork(value: string) -> Network {
+    let parts = strings.split(value, "/")
+    mut words = addressWords(parts[0])
+    if words.length == 0 || parts.length > 2 { throw `Invalid proxy network: ${value}`; }
+    if parts.length == 1 && mapped(words) { words = [words[6], words[7]]; }
+    let maximum = words.length * 16
+    mut prefix = maximum
+    if parts.length == 2 {
+        prefix = number(parts[1], "0123456789", 10, maximum)
+        if prefix <= 0 && maximum == 32 { prefix = maskPrefix(parts[1]); }
+        if prefix <= 0 { throw `Invalid proxy network prefix: ${value}`; }
+    }
+    return Network { words: words, prefix: prefix }
+}
+
+func networkNames(value: string) -> [string] {
+    if value == "loopback" { return ["127.0.0.1/8", "::1/128"]; }
+    if value == "linklocal" { return ["169.254.0.0/16", "fe80::/10"]; }
+    if value == "uniquelocal" { return ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"]; }
+    return [value]
+}
+
+export func trustNetworks(value: string) -> TrustProxy {
+    mut networks: [Network] = []
+    for field in strings.split(value, ",") {
+        for name in networkNames(strings.trim(field)) {
+            networks.append(parseNetwork(name))
+        }
+    }
+    return (address: string, hop: int) => {
+        let words = addressWords(address)
+        if words.length == 0 { return false; }
+        for network in networks {
+            if matchesPrefix(words, network) { return true; }
+        }
+        return false
+    }
+}
+
+export func settingInteger(value: string, fallback: int) -> int {
+    let decimal = "0123456789"
+    let maximum = 9223372036854775807
+    if strings.startsWith(value, "-") {
+        let magnitude = number(strings.substring(value, 1, strings.len(value)), decimal, 10, maximum)
+        if magnitude < 0 { return fallback; }
+        return -magnitude
+    }
+    let parsed = number(value, decimal, 10, maximum)
+    if parsed < 0 { return fallback; }
+    return parsed
+}
+
+export func trustSetting(value: string) -> TrustProxy {
+    if value == "" || value == "false" { return (address: string, hop: int) => false; }
+    if value == "true" { return (address: string, hop: int) => true; }
+    let invalid = -9223372036854775807 - 1
+    let limit = settingInteger(value, invalid)
+    if limit != invalid { return (address: string, hop: int) => hop < limit; }
+    return trustNetworks(value)
+}

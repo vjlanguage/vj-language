@@ -1,0 +1,17 @@
+import strings from "std.string"
+import data from "./mimeData"
+
+export func mimeType(value: string) -> string? {
+    if strings.contains(value, "/") { return value; }
+    let parts = strings.split(strings.toLower(value), ".")
+    return data.lookup(parts[parts.length - 1])
+}
+
+export func charset(value: string) -> string? {
+    let parts = strings.split(strings.toLower(value), ";")
+    let mediaType = strings.trim(parts[0])
+    let found = data.charset(mediaType)
+    if found != null { return found; }
+    if strings.startsWith(mediaType, "text/") { return "UTF-8"; }
+    return null
+}

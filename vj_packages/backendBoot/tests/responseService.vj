@@ -1,0 +1,128 @@
+import { JsonTransform } from "backendBoot"
+import boot from "backendBoot"
+import { Context, FrameworkError, Next, Outcome, Action } from "backendBoot"
+import { CookieLifetime, CookieOptions, CookiePriority, Link, Representation, ResponseDraft, SameSite, cookieOptions, response } from "backendBoot/response"
+import env from "std.env"
+import { Header } from "std.http"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+
+async func routes(context: Context, _next: Next) -> Outcome {
+    let draft = response(context)
+    let path = context.request.path
+    if path == "/staged" { return draft.cookie("c", "3", cookieOptions()).send("staged"); }
+    if path == "/health" { return draft.send("ok"); }
+    if path == "/html" { return draft.send("<b>雪</b>"); }
+    if path == "/text" { return draft.status(201).set("Content-Type", "text/plain; charset=iso-8859-1").send("snow 雪"); }
+    if path == "/json" { return draft.json(json.parseValue("{\"value\":\"<snow>&\"}")); }
+    if path == "/null" { return draft.sendValue(JsonValue::Null); }
+    if path == "/number" { return draft.sendValue(JsonValue::Integer(42)); }
+    if path == "/boolean" { return draft.sendValue(JsonValue::Bool(true)); }
+    if path == "/jsonp" { return draft.jsonp(json.parseValue("{\"value\":\"snow\"}")); }
+    if path == "/redirect" { return draft.redirect("/snow 雪?a=1&b=%20"); }
+    if path == "/redirect-permanent" { return draft.redirectStatus(308, "../snow"); }
+    if path == "/location" { return draft.location("/a%zz /雪").end(); }
+    if path == "/status" { return draft.sendStatus(418); }
+    if path == "/empty" { return draft.sendStatus(204); }
+    if path == "/reset" { return draft.sendStatus(205); }
+    if path == "/fresh" { return draft.set("ETag", "W/\"manual\"").contentType("txt").send("cached"); }
+    if path == "/headers" {
+        let staged = draft.set("X-Custom", "old")
+        let previous = staged.get("x-custom") ?? ""
+        let next = staged.setHeaders([Header { name: "x-custom", value: "a" }, Header { name: "X-Remove", value: "drop" }])
+            .appendAll("X-Custom", ["b", "c"]).remove("x-remove")
+        return next.contentType("txt").send(previous + "|" + (next.get("x-custom") ?? ""))
+    }
+    if path == "/links" {
+        return draft.links([Link { relation: "next", target: "/next" }])
+            .links([Link { relation: "page", target: "/page1" }, Link { relation: "page", target: "/page2" }])
+            .vary("Accept").vary("accept, X-View").send("links")
+    }
+    if path == "/vary-all" { return draft.vary("Accept").vary("*").vary("Cookie").send("all"); }
+    if path == "/attachment" { return draft.attachment("/folder/report.pdf").end(); }
+    if path == "/attachment-unicode" { return draft.attachment("雪.txt").end(); }
+    if path == "/signed-cookie" { return draft.signedCookie("session", "snow 雪", "secret", cookieOptions()).send("signed"); }
+    if path == "/cookies" {
+        let options = CookieOptions {
+            domain: "example.test", path: "/account", lifetime: CookieLifetime::Expires(1900000000),
+            httpOnly: true, secure: true, sameSite: SameSite::Lax,
+            priority: CookiePriority::High, partitioned: true,
+        }
+        return draft.cookie("session", "snow 雪", options).cookieJson("prefs", json.parseValue("{\"dark\":true}"), cookieOptions())
+            .clearCookie("session", options).send("cookies")
+    }
+    if path == "/format" {
+        return await draft.format([Representation { mediaType: "txt", render: textRepresentation },
+            Representation { mediaType: "json", render: jsonRepresentation }])
+    }
+    if path == "/format-default" {
+        return await draft.formatWithFallback([Representation { mediaType: "txt", render: textRepresentation }], Representation { mediaType: "", render: defaultRepresentation })
+    }
+    if path == "/status600" { return draft.status(600).send("nonstandard"); }
+    if path == "/status999" { return draft.status(999).send("nonstandard"); }
+    if path == "/invalid-code" { return draft.status(99).end(); }
+    if path == "/invalid-header" { return draft.set("X-Test", "a\nb").end(); }
+    return draft.sendStatus(404);
+}
+
+async func textRepresentation(draft: ResponseDraft) -> Outcome { return draft.send("plain"); }
+async func jsonRepresentation(draft: ResponseDraft) -> Outcome { return draft.json(json.parseValue("{\"chosen\":\"json\"}")); }
+async func defaultRepresentation(draft: ResponseDraft) -> Outcome { return draft.status(202).send("default"); }
+
+async func routeError(error: FrameworkError, context: Context, _next: Next) -> Outcome {
+    return response(context).status(error.status).contentType("txt").send("rejected")
+}
+
+async func stageFirst(context: Context, next: Next) -> Outcome {
+    let _ = response(context).status(202).set("X-Custom", "upstream").cookie("a", "1", cookieOptions())
+    return await next(Action::Continue(context))
+}
+
+async func stageSecond(context: Context, next: Next) -> Outcome {
+    let _ = response(context).append("x-custom", "middle").cookie("b", "2", cookieOptions())
+    return await next(Action::Continue(context))
+}
+
+async func indented(context: Context, _next: Next) -> Outcome {
+    return response(context).json(json.parseValue("{\"nest\":[[],{\"a:b\":\"[,]\",\"empty\":{}}]}"))
+}
+
+async func main() -> void {
+    let app = boot.createApp().disable("etag")
+    let _ = app.enable("json escape")
+    let replaced = boot.createApp().disable("etag").jsonReplacerWith(replaceSecret).get("/", replacedJson)
+    let _ = replaced.mount("/child", boot.createApp().disable("etag").get("/", replacedJson))
+    let selected = boot.createApp().disable("etag").jsonReplacerFields(["nested", "id", "id"]).get("/", replacedJson)
+    let omitted = boot.createApp().disable("etag").jsonReplacerWith((_key: string, _value: JsonValue) => JsonTransform::Omit).get("/", replacedJson)
+    let _ = app.mount("/replacer", replaced).mount("/fields", selected).mount("/omitted", omitted)
+    let noCallback = boot.createApp().disable("etag").disable("query parser").get("/", callbackJson)
+    let namedCallback = boot.createApp().disable("etag").set("jsonp callback name", "cb").get("/", callbackJson)
+    let _ = app.mount("/jsonp-disabled", noCallback).mount("/jsonp-named", namedCallback)
+    let tagged = boot.createApp().get("/text", cachedText).get("/json", cachedJson).get("/empty", cachedEmpty)
+    let strong = boot.createApp().set("etag", "strong").get("/text", cachedText)
+    let _ = app.mount("/tagged", tagged).mount("/strong", strong)
+    let pretty = boot.createApp().disable("etag").setValue("json spaces", JsonValue::Integer(2)).get("/", indented)
+    let _ = app.mount("/pretty", pretty)
+    let _ = app.at("/staged", stageFirst).at("/staged", stageSecond)
+    let _ = app.all("/{*path}", routes).useError(routeError)
+    let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    let server = await app.listen(port)
+    let _ = await server.closed()
+}
+
+async func cachedText(context: Context, _next: Next) -> Outcome { return response(context).send("hello 雪"); }
+async func cachedJson(context: Context, _next: Next) -> Outcome { return response(context).json(json.parseValue("{\"value\":1}")); }
+async func cachedEmpty(context: Context, _next: Next) -> Outcome { return response(context).sendValue(JsonValue::Null); }
+
+func replaceSecret(key: string, value: JsonValue) -> JsonTransform {
+    if key == "secret" { return JsonTransform::Omit; }
+    if key == "id" {
+        match value { JsonValue::Integer(number) => { return JsonTransform::Keep(JsonValue::Integer(number + 1)); }, _ => {} }
+    }
+    return JsonTransform::Keep(value)
+}
+async func replacedJson(context: Context, _next: Next) -> Outcome {
+    return response(context).json(json.parseValue("{\"id\":1,\"secret\":\"hidden\",\"nested\":{\"id\":2,\"secret\":\"hidden\"},\"items\":[{\"id\":3,\"secret\":true}]}"))
+}
+
+async func callbackJson(context: Context, _next: Next) -> Outcome { return response(context).jsonp(json.parseValue("{\"value\":\"snow\"}")); }

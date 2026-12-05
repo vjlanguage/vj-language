@@ -1,0 +1,93 @@
+import { JsonField, JsonValue } from "std.jsonValue"
+import strings from "std.string"
+
+struct OrderedField {
+    field: JsonField,
+    position: int,
+    propertyIndex: int,
+}
+
+func propertyIndex(key: string) -> int {
+    let length = strings.len(key)
+    if length == 0 || length > 10 || (length > 1 && strings.startsWith(key, "0")) { return -1; }
+    let digits = "0123456789"
+    mut result = 0
+    for offset in 0..length {
+        let digit = strings.indexOf(digits, strings.substring(key, offset, offset + 1))
+        if digit < 0 { return -1; }
+        result = result * 10 + digit
+    }
+    if result > 4294967294 { return -1; }
+    return result
+}
+
+func precedes(left: OrderedField, right: OrderedField, byKey: bool) -> bool {
+    if byKey {
+        if left.field.key == right.field.key { return left.position < right.position; }
+        return left.field.key < right.field.key
+    }
+    if left.propertyIndex >= 0 {
+        return right.propertyIndex < 0 || left.propertyIndex < right.propertyIndex
+    }
+    if right.propertyIndex >= 0 { return false; }
+    return left.position < right.position
+}
+
+func sorted(fields: [OrderedField], start: int, end: int, byKey: bool) -> [OrderedField] {
+    if end - start == 0 { return []; }
+    if end - start == 1 { return [fields[start]]; }
+    let middle = start + (end - start) / 2
+    let left = sorted(fields, start, middle, byKey)
+    let right = sorted(fields, middle, end, byKey)
+    mut result: [OrderedField] = []
+    mut a = 0
+    mut b = 0
+    while a < left.length && b < right.length {
+        if precedes(left[a], right[b], byKey) {
+            result.append(left[a])
+            a = a + 1
+        } else {
+            result.append(right[b])
+            b = b + 1
+        }
+    }
+    for index in a..left.length { result.append(left[index]); }
+    for index in b..right.length { result.append(right[index]); }
+    return result
+}
+
+func normalizeObject(fields: [JsonField]) -> JsonValue {
+    mut indexed: [OrderedField] = []
+    for position in 0..fields.length {
+        let field = fields[position]
+        indexed.append(OrderedField { field: field, position: position, propertyIndex: propertyIndex(field.key) })
+    }
+    let grouped = sorted(indexed, 0, indexed.length, true)
+    mut unique: [OrderedField] = []
+    mut start = 0
+    while start < grouped.length {
+        let first = grouped[start]
+        mut end = start + 1
+        while end < grouped.length && grouped[end].field.key == first.field.key { end = end + 1; }
+        let latest = grouped[end - 1].field
+        unique.append(OrderedField { field: JsonField { key: latest.key, value: normalize(latest.value) },
+            position: first.position, propertyIndex: first.propertyIndex })
+        start = end
+    }
+    mut result: [JsonField] = []
+    for item in sorted(unique, 0, unique.length, false) { result.append(item.field); }
+    return JsonValue::Object(result)
+}
+
+/// Retain each object's last value per key, then enumerate its indexed keys first.
+export func normalize(value: JsonValue) -> JsonValue {
+    match value {
+        JsonValue::Object(fields) => { return normalizeObject(fields); },
+        JsonValue::Array(items) => {
+            mut result: [JsonValue] = []
+            for item in items { result.append(normalize(item)); }
+            return JsonValue::Array(result)
+        },
+        _ => { return value; },
+    }
+}

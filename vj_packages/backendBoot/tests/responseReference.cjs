@@ -1,0 +1,128 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { createRequire } = require('node:module');
+
+const [dependencyRoot, output] = process.argv.slice(2);
+assert(dependencyRoot && output, 'usage: node responseReference.cjs DEPENDENCY_ROOT OUTPUT');
+const load = createRequire(path.resolve(dependencyRoot, 'package.json'));
+const express = load('express');
+const version = load('express/package.json').version;
+assert.equal(version, '5.3.0');
+
+const options = {
+  domain: 'example.test', path: '/account', expires: new Date(1900000000 * 1000),
+  httpOnly: true, secure: true, sameSite: 'lax', priority: 'high', partitioned: true,
+};
+const app = express().disable('x-powered-by').disable('etag').set('json escape', true);
+app.use('/staged', (req, res, next) => {
+  res.status(202).set('X-Custom', 'upstream').cookie('a', '1');
+  next();
+}, (req, res, next) => {
+  res.append('x-custom', 'middle').cookie('b', '2');
+  next();
+});
+app.get('/staged', (req, res) => res.cookie('c', '3').send('staged'));
+const replacedPayload={id:1,secret:'hidden',nested:{id:2,secret:'hidden'},items:[{id:3,secret:true}]};
+const replaced=express().disable('etag').set('json replacer',(key,value)=>key==='secret'?undefined:key==='id'&&typeof value==='number'?value+1:value);
+replaced.get('/',(req,res)=>res.json(replacedPayload));const replacedChild=express().disable('etag');replacedChild.get('/',(req,res)=>res.json(replacedPayload));replaced.use('/child',replacedChild);app.use('/replacer',replaced);
+const selected=express().disable('etag').set('json replacer',['nested','id','id']);selected.get('/',(req,res)=>res.json(replacedPayload));app.use('/fields',selected);
+const omitted=express().disable('etag').set('json replacer',()=>undefined);omitted.get('/',(req,res)=>res.json(replacedPayload));app.use('/omitted',omitted);
+const noCallback=express().disable('etag').disable('query parser');noCallback.get('/',(req,res)=>res.jsonp({value:'snow'}));app.use('/jsonp-disabled',noCallback);
+const namedCallback=express().disable('etag').set('jsonp callback name','cb');namedCallback.get('/',(req,res)=>res.jsonp({value:'snow'}));app.use('/jsonp-named',namedCallback);
+const tagged = express();
+tagged.get('/text', (req,res)=>res.send('hello 雪'));
+tagged.get('/json', (req,res)=>res.json({value:1}));
+tagged.get('/empty', (req,res)=>res.send(null));
+app.use('/tagged',tagged);
+const strong=express().set('etag','strong');strong.get('/text',(req,res)=>res.send('hello 雪'));app.use('/strong',strong);
+app.get('/status600',(req,res)=>res.status(600).send('nonstandard'));
+app.get('/status999',(req,res)=>res.status(999).send('nonstandard'));
+const pretty = express().disable('etag').set('json spaces', 2);
+pretty.get('/', (req, res) => res.json({ nest: [[], { 'a:b': '[,]', empty: {} }] }));
+app.use('/pretty', pretty);
+app.get('/html', (req, res) => res.send('<b>雪</b>'));
+app.get('/text', (req, res) => res.status(201).set('Content-Type', 'text/plain; charset=iso-8859-1').send('snow 雪'));
+app.get('/json', (req, res) => res.json({ value: '<snow>&' }));
+app.get('/null', (req, res) => res.send(null));
+app.get('/number', (req, res) => res.send(42));
+app.get('/boolean', (req, res) => res.send(true));
+app.get('/jsonp', (req, res) => res.jsonp({ value: 'snow' }));
+app.get('/redirect', (req, res) => res.redirect('/snow 雪?a=1&b=%20'));
+app.get('/redirect-permanent', (req, res) => res.redirect(308, '../snow'));
+app.get('/location', (req, res) => res.location('/a%zz /雪').end());
+app.get('/status', (req, res) => res.sendStatus(418));
+app.get('/empty', (req, res) => res.sendStatus(204));
+app.get('/reset', (req, res) => res.sendStatus(205));
+app.all('/fresh', (req, res) => res.set('ETag', 'W/"manual"').type('txt').send('cached'));
+app.get('/headers', (req, res) => {
+  res.set('X-Custom', 'old');
+  const previous = res.get('x-custom');
+  res.set({ 'x-custom': 'a', 'X-Remove': 'drop' }).append('X-Custom', ['b', 'c']).removeHeader('x-remove');
+  res.type('txt').send(previous + '|' + res.get('x-custom').join(', '));
+});
+app.get('/links', (req, res) => res.links({ next: '/next' }).links({ page: ['/page1', '/page2'] })
+  .vary('Accept').vary('accept, X-View').send('links'));
+app.get('/vary-all', (req, res) => res.vary('Accept').vary('*').vary('Cookie').send('all'));
+app.get('/attachment', (req, res) => res.attachment('/folder/report.pdf').end());
+app.get('/attachment-unicode', (req, res) => res.attachment('雪.txt').end());
+app.get('/signed-cookie', (req, res) => {
+  req.secret = 'secret';
+  res.cookie('session', 'snow 雪', { signed: true }).send('signed');
+});
+app.get('/cookies', (req, res) => res.cookie('session', 'snow 雪', options).cookie('prefs', { dark: true })
+  .clearCookie('session', options).send('cookies'));
+app.get('/format', (req, res) => res.format({ txt: () => res.send('plain'), json: () => res.json({ chosen: 'json' }) }));
+app.get('/format-default', (req, res) => res.format({ txt: () => res.send('plain'),
+  default: () => res.status(202).send('default') }));
+app.get('/invalid-code', (req, res) => res.status(99).end());
+app.get('/invalid-header', (req, res) => res.set('X-Test', 'a\nb').end());
+app.use((error, req, res, next) => res.status(error.status || 500).type('txt').send('rejected'));
+
+const fields = ['content-type', 'content-length', 'location', 'content-disposition', 'vary', 'set-cookie',
+  'link', 'x-custom', 'x-remove', 'x-content-type-options', 'etag'];
+const textTag='"9-'+require('node:crypto').createHash('sha1').update('hello 雪').digest('base64').slice(0,27)+'"';
+const cases = [
+  ['/jsonp-disabled?callback=run'], ['/jsonp-named?cb=run'], ['/jsonp-named?callback=run'],
+  ['/replacer'], ['/replacer/child'], ['/fields'], ['/omitted'],
+  ['/tagged/text'], ['/tagged/text',{},'HEAD'], ['/tagged/text',{'if-none-match':'W/'+textTag}],
+  ['/tagged/text',{'if-none-match':textTag},'HEAD'], ['/tagged/text',{'if-none-match':'W/'+textTag,'cache-control':'no-cache'}],
+  ['/tagged/json'], ['/tagged/empty'], ['/strong/text'], ['/status600'], ['/status999'],
+  ['/staged'], ['/html'], ['/html', {}, 'HEAD'], ['/text'], ['/json'], ['/pretty'], ['/null'], ['/number'], ['/boolean'], ['/jsonp'], ['/jsonp?callback=lib%5B0%5D%21'],
+  ['/jsonp?callback=first&callback=second'], ['/redirect'], ['/redirect', { accept: 'text/html' }],
+  ['/redirect', { accept: 'text/html' }, 'HEAD'], ['/redirect', { accept: 'image/png' }],
+  ['/redirect-permanent'], ['/location'], ['/status'], ['/empty'], ['/reset'],
+  ['/fresh'], ['/fresh', { 'if-none-match': '"manual"' }], ['/fresh', { 'if-none-match': 'W/"manual"' }, 'HEAD'],
+  ['/fresh', { 'if-none-match': 'W/"manual"', 'cache-control': 'no-cache' }],
+  ['/fresh', { 'if-none-match': 'W/"manual"' }, 'POST'],
+  ['/headers'], ['/links'], ['/vary-all'], ['/attachment'], ['/attachment-unicode'], ['/cookies'], ['/signed-cookie'],
+  ['/format'], ['/format', { accept: 'application/json' }], ['/format', { accept: 'application/json;q=0.9, text/plain;q=0.1' }],
+  ['/format', { accept: 'image/png' }], ['/format-default', { accept: 'image/png' }],
+  ['/invalid-code'], ['/invalid-header'],
+];
+
+function request(port, pathname, headers, method) {
+  return new Promise((resolve, reject) => {
+    const outgoing = http.request({ host: '127.0.0.1', port, path: pathname, headers, method }, res => {
+      let body = '';
+      res.setEncoding('utf8').on('data', chunk => { body += chunk; });
+      res.on('end', () => resolve({ path: pathname, requestHeaders: headers, method, status: res.statusCode, body,
+        headers: Object.fromEntries(fields.map(field => [field, res.headers[field] ?? null])) }));
+      res.on('error', reject);
+    });
+    outgoing.on('error', reject).end();
+  });
+}
+
+const server = app.listen(0, '127.0.0.1', async () => {
+  try {
+    const results = [];
+    for (const [pathname, headers = {}, method = 'GET'] of cases) {
+      results.push(await request(server.address().port, pathname, headers, method));
+    }
+    fs.writeFileSync(output, JSON.stringify({ versions: { express: version }, fields, cases: results }, null, 2) + '\n');
+  } finally {
+    server.close();
+  }
+});

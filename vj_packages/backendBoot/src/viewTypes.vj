@@ -1,0 +1,5 @@
+import { JsonValue } from "std.jsonValue"
+
+export type ViewEngine = func(string, JsonValue) -> Task<string>
+export enum EngineLookup { Missing, Found(ViewEngine) }
+export enum ViewLookup { Missing, Found(string, ViewEngine) }

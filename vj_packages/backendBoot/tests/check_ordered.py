@@ -151,8 +151,8 @@ def main():
                 record["cases"].append(observed)
                 try:
                     if case.get("direct"):
-                        observed["surface"] = "std.http admission"
-                        assert actual["status"] == 400 and actual["body"] == "invalid request target"
+                        observed["surface"] = "backendBoot Node target admission"
+                        compare(actual, case)
                     else:
                         compare(actual, case)
                 except (AssertionError, json.JSONDecodeError):
@@ -206,7 +206,7 @@ def main():
                     process.wait()
             (args.evidence / "results.json").write_text(json.dumps(record, indent=2) + "\n")
     direct_count = len(record["direct"])
-    print(f"{len(expected) - direct_count} TCP routing cases, {direct_count} app.handle cases with separate HTTP admission, "
+    print(f"{len(expected)} TCP routing cases, {direct_count} additional app.handle cases, "
           f"and {len(oracle['validation'])} registration cases passed")
 
 

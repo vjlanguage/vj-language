@@ -1,0 +1,83 @@
+"""Compare application-scoped backendBoot requests against Express 5.3.0 over TCP."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+
+from check_request import FORWARDED, request, server
+
+
+CASES = [
+    ("route metadata survives route exit", "GET", "/route-meta/item", FORWARDED, None),
+    ("extended nested query", "GET", "/extended/?user%5Bname%5D=Ada&list%5B%5D=a&list%5B%5D=b", FORWARDED, None),
+    ("extended sparse indices", "GET", "/extended/?items%5B1%5D=one&items%5B0%5D=zero&items%5B22%5D=wide", FORWARDED, None),
+    ("extended deep and duplicate query", "GET", "/extended/?a%5Bb%5D%5Bc%5D%5Bd%5D%5Be%5D%5Bf%5D%5Bg%5D=x&x=1&x=2", FORWARDED, None),
+    ("default settings", "GET", "/?tag=a&tag=b&x=hello+world", FORWARDED, None),
+    ("all addresses and a subdomain offset of one", "GET", "/all/?x=1", FORWARDED, None),
+    ("child inherits trust and has its own default subdomain offset", "GET", "/all/inherited/?x=1", FORWARDED, None),
+    ("child disables inherited trust and query parsing", "GET", "/all/disabled/?x=1", FORWARDED, None),
+    ("numeric hops and negative subdomain offset", "GET", "/hops/", FORWARDED, None),
+    ("named and explicit networks across both address families", "GET", "/named/", {
+        **FORWARDED, "X-Forwarded-For": "203.0.113.7, 2001:db8:ee::1, 198.51.100.40, 2001:db8:abcd::34, ::ffff:192.0.2.55, "
+        "169.254.9.8, fe80::10, fc00::9, ::ffff:192.168.50.2"
+    }, None),
+    ("nonmatching CIDR prefix stops trust", "GET", "/named/", {
+        **FORWARDED, "X-Forwarded-For": "203.0.113.7, 192.0.2.150, 10.0.0.4"
+    }, None),
+    ("typed parser, callback, body, parameters and headers", "POST", "/custom/item%20id?tag=x&tag=y", {
+        **FORWARDED, "X-Forwarded-For": "203.0.113.7, 198.51.100.8",
+        "Content-Type": "application/json", "Accept": "application/json",
+        "X-Requested-With": "XMLHttpRequest", "X-Probe": "header value"
+    }, '{"active":true}'),
+    ("child inherits a custom trust callback and uses its own parser", "GET", "/custom/child/?tag=x&tag=y", {
+        **FORWARDED, "X-Forwarded-For": "203.0.113.7, 198.51.100.8"
+    }, None),
+]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("runtime", type=Path)
+    parser.add_argument("--node-path", type=Path, required=True)
+    parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--program", action="store_true")
+    args = parser.parse_args()
+    args.evidence.mkdir(parents=True, exist_ok=False)
+    environment = dict(os.environ, NODE_PATH=str(args.node_path.resolve()))
+    versions = subprocess.check_output(["node", "-p", "require('express/package.json').version"],
+                                       text=True, env=environment).strip()
+    assert versions == "5.3.0", versions
+    runtime = str(args.runtime.resolve())
+    entry = Path(__file__).with_name("contextRequestService.vj").resolve()
+    record = {"express": versions, "runtime": runtime, "program": args.program, "cases": [], "passed": False}
+    try:
+        if args.program:
+            program = args.evidence.resolve() / "contextRequestService.vjp"
+            build = subprocess.run([runtime, "build", "--no-env", str(entry), "--emit", "program",
+                                    "-o", str(program)], env=environment, capture_output=True, text=True, timeout=30)
+            (args.evidence / "build.log").write_text(build.stdout + build.stderr)
+            assert build.returncode == 0, build.stderr
+            entry = program
+        oracle = Path(__file__).with_name("contextRequestReference.cjs").resolve()
+        record["command"] = [runtime, "run", "--no-env", str(entry)]
+        with server(["node", str(oracle)], environment, args.evidence / "express.log") as expected_port:
+            with server(record["command"], environment, args.evidence / "server.log") as actual_port:
+                for name, method, path, headers, body in CASES:
+                    expected = request(expected_port, method, path, headers, body)
+                    try:
+                        actual = request(actual_port, method, path, headers, body)
+                    except AssertionError as exc:
+                        raise AssertionError(name) from exc
+                    record["cases"].append({"name": name, "expected": expected, "actual": actual,
+                                            "passed": actual == expected})
+        mismatches = [case for case in record["cases"] if not case["passed"]]
+        assert not mismatches, json.dumps(mismatches, indent=2)
+        record["passed"] = True
+    finally:
+        (args.evidence / "results.json").write_text(json.dumps(record, indent=2) + "\n")
+    print(f"{len(CASES)} Express {versions} context request cases passed over TCP")
+
+
+if __name__ == "__main__":
+    main()

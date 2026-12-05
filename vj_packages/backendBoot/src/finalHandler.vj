@@ -1,0 +1,58 @@
+import { Header, Request, Response } from "std.http"
+import env from "std.env"
+import strings from "std.string"
+import { Application, Context, ErrorCause, FrameworkError } from "./types"
+import { encode, escapeHtml, statusMessage } from "./response"
+
+const urlCharacters = "!#$&'()*+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz|~"
+
+func document(message: string) -> string {
+    let lines = strings.replace(escapeHtml(message), "\n", "<br>")
+    let body = strings.replace(lines, "  ", " &nbsp;")
+    return "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+        + "<title>Error</title>\n</head>\n<body>\n<pre>" + body + "</pre>\n</body>\n</html>\n"
+}
+
+func render(status: int, message: string, context: Context, rangeError: bool) -> Response {
+    mut headers: [Header] = []
+    for field in context.state.readResponseHeaders() {
+        let name = strings.toLower(field.name)
+        if name == "content-range" {
+            // File transfer stages the unsatisfied range before forwarding its 416.
+            if rangeError && strings.startsWith(field.value, "bytes */") { headers.append(field); }
+        } else if name != "content-encoding" && name != "content-language" && name != "content-type"
+            && name != "content-length" && name != "content-security-policy" && name != "x-content-type-options" {
+            headers.append(field)
+        }
+    }
+    headers.append(Header { name: "Content-Security-Policy", value: "default-src 'none'" })
+    headers.append(Header { name: "X-Content-Type-Options", value: "nosniff" })
+    headers.append(Header { name: "Content-Type", value: "text/html; charset=utf-8" })
+    return Response { status: status, headers: headers, body: document(message),
+        filePath: "", removeFileAfterOpen: false }
+}
+
+export func notFound(request: Request, context: Context, _application: Application) -> Response {
+    let pathname = strings.split(request.path, "#")[0]
+    return render(404, "Cannot " + request.method + " " + encode(pathname, urlCharacters, true), context, false)
+}
+
+func errorStatus(code: int) -> bool {
+    return code >= 400 && code < 600
+}
+
+export func failure(error: FrameworkError, context: Context, application: Application) -> Response {
+    let staged = context.state.readResponseStatus()
+    mut status = 500
+    if errorStatus(staged) { status = staged; }
+    match context.errorCause {
+        ErrorCause::Original(_reason) => {},
+        _ => { if errorStatus(error.status) { status = error.status; } },
+    }
+    mut environment = application.setting("env") ?? ""
+    if environment == "" { environment = env.get("NODE_ENV"); }
+    mut message = statusMessage(status)
+    if message == strings.fromInt(status) { message = "undefined"; }
+    if environment != "production" && error.message != "" { message = error.message; }
+    return render(status, message, context, error.status == 416 && error.message == "Range Not Satisfiable")
+}

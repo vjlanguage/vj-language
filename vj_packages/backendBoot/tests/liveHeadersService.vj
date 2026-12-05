@@ -1,0 +1,29 @@
+import boot from "backendBoot"
+import bytes from "std.bytes"
+import { Context, FrameworkError, Next, Outcome } from "backendBoot"
+import { response } from "backendBoot/response"
+import env from "std.env"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+
+async func main() -> void {
+    let app = boot.createApp()
+    let _ = app.get("/headers", async (context: Context, _next: Next) => {
+        return response(context).set("Date", "Sat, 01 Jan 2000 00:00:00 GMT").set("X-Text", "café").endBytes(bytes.fromString("headers"))
+    })
+    let _ = app.get("/chunked", async (context: Context, _next: Next) => {
+        return response(context).set("Transfer-Encoding", "Chunked").endBody("chunks")
+    })
+    let _ = app.get("/length", async (context: Context, _next: Next) => {
+        return response(context).set("Content-Length", "1").send("correct length")
+    })
+    let _ = app.get("/invalid", async (context: Context, _next: Next) => {
+        return response(context).set("X-Text", "original").set("X-Text", "雪").send("unreachable")
+    })
+    let _ = app.useError(async (_error: FrameworkError, context: Context, _next: Next) => {
+        return response(context).status(500).send("invalid header")
+    })
+    let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    let server = await app.listen(port)
+    let _ = await server.closed()
+}

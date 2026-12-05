@@ -3,9 +3,19 @@ import routes from "./routes"
 import dispatch from "./dispatch"
 import matcher from "./matcher"
 import strings from "std.string"
-import { Action, Application, Context, DispatchNext, ErrorMiddleware, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, Middleware, Next, Outcome, ParameterHandler, ParameterMiddleware, Path, RouteState, RouterOptions, RouterState } from "./types"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+import views from "./views"
+import { ViewEngine } from "./types"
+import { TrustProxy, QueryParser, ValueQueryParser } from "./requestTypes"
+import proxy from "./proxy"
+import { JsonReplacer, JsonTransformFunction } from "./jsonTransform"
+import { Action, Application, Context, DispatchNext, ErrorMiddleware, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, Middleware, Next, Outcome, ParameterHandler, ParameterMiddleware, ParentApplication, Path, RouteState, RouterOptions, RouterState } from "./types"
 export { Request, Response, Header, Server, ServerAddress, ServerConfig, ShutdownResult } from "std.http"
-export { Action, Application, Context, ErrorCause, ErrorMiddleware, FrameworkError, HandlerGroup, Middleware, Next, Outcome, ParameterLookup, ParameterMiddleware, ParameterValue, Path, PathParameter, RouteHandler, RouterOptions } from "./types"
+export { Action, Application, Body, Context, ErrorCause, ErrorMiddleware, FrameworkError, HandlerGroup, Middleware, Next, Outcome, ParameterLookup, ParameterMiddleware, ParameterValue, ParentApplication, Path, PathParameter, RequestState, RouteHandler, RouteLookup, RouterOptions } from "./types"
+export { ViewEngine } from "./viewTypes"
+export { JsonReplacer, JsonTransform, JsonTransformFunction } from "./jsonTransform"
+export { ValueQueryParser } from "./requestTypes"
 export { parameter, parameterValue, removeParameter, setParameter } from "./matcher"
 
 func resolvedHandler(registration: HandlerRegistration, parentIsApplication: bool) -> Handler {
@@ -15,6 +25,18 @@ func resolvedHandler(registration: HandlerRegistration, parentIsApplication: boo
             return Handler::Mounted((context: Context, next: DispatchNext) => dispatch.mounted(child, parentIsApplication, context, next))
         },
     }
+}
+
+func trustNetworksText(items: [JsonValue]) -> string {
+    mut networks = ""
+    mut separator = ""
+    for item in items {
+        match item {
+            JsonValue::String(network) => { networks = networks + separator + network; separator = ","; },
+            _ => { throw "Trust proxy networks must be strings"; },
+        }
+    }
+    return networks
 }
 
 export struct Route { state: RouteState }
@@ -51,7 +73,7 @@ impl Router {
     }
     func routePath(path: Path) -> Route {
         let matches = matcher.compile(path, false, self.state.options())
-        let state = routes.createRouteState()
+        let state = routes.createRouteState(path)
         self.state.add(Layer::Endpoint(matches, state))
         return Route { state: state }
     }
@@ -84,15 +106,17 @@ impl Router {
         if stack.length == 0 { throw "Middleware is required"; }
         let matches = matcher.compile(path, true, self.state.options())
         for registration in stack {
+            let layer = Layer::Use(matches, resolvedHandler(registration, self.state.isApplication))
+            self.state.add(layer)
             match registration {
                 HandlerRegistration::Mount(child) => {
                     if self.state.isApplication && child.isApplication {
-                        child.application.attach(path, self.state.application.name, self.state.application.setting)
+                        child.application.attach(path, self.state.application)
+                        child.application.notifyMount(self.state.application)
                     }
                 },
                 _ => {},
             }
-            self.state.add(Layer::Use(matches, resolvedHandler(registration, self.state.isApplication)))
         }
         return self
     }
@@ -107,6 +131,13 @@ impl Router {
     func mountPath(path: Path, child: Router) -> Router {
         return self.atGroup(path, child.asHandler())
     }
+    func onMount(listener: func(Application) -> void) -> Router {
+        self.state.application.onMount(listener)
+        return self
+    }
+    func parent() -> ParentApplication { return self.state.application.parent(); }
+    func path() -> string { return self.state.application.path(); }
+    func mountTarget() -> Path { return self.state.application.mountTarget(); }
     func asHandler() -> HandlerGroup { return HandlerGroup::Mount(self.state); }
     func param(name: string, handler: ParameterMiddleware) -> Router {
         if name == "" { throw "Route parameter name is required"; }
@@ -123,10 +154,87 @@ impl Router {
         return self
     }
     func set(name: string, value: string) -> Router {
+        if name == "trust proxy" {
+            self.state.application.writeTrustProxy(proxy.trustSetting(value), JsonValue::String(value))
+            return self
+        }
+        return self.setValue(name, JsonValue::String(value))
+    }
+    func setValue(name: string, value: JsonValue) -> Router {
+        if name == "etag" || name == "query parser" {
+            mut valid = false
+            match value {
+                JsonValue::Bool(_) => { valid = true; },
+                JsonValue::String(text) => {
+                    if name == "etag" { valid = text == "weak" || text == "strong"; }
+                    else { valid = text == "simple" || text == "extended"; }
+                },
+                _ => {},
+            }
+            if !valid { throw "Unknown value for " + name + " setting: " + json.stringifyValue(value); }
+        }
+        if name == "trust proxy" {
+            let trust: TrustProxy = match value {
+                JsonValue::Bool(flag) => (address: string, hop: int) => flag,
+                JsonValue::Integer(limit) => (address: string, hop: int) => hop < limit,
+                JsonValue::Float(limit) => (address: string, hop: int) => (hop as float) < limit,
+                JsonValue::String(text) => proxy.trustNetworks(text),
+                JsonValue::Array(items) => proxy.trustNetworks(trustNetworksText(items)),
+                _ => (address: string, hop: int) => false,
+            }
+            self.state.application.writeTrustProxy(trust, value)
+            return self
+        }
+        if name == "json replacer" {
+            match value {
+                JsonValue::Array(fields) => {
+                    mut names: [string] = []
+                    for field in fields {
+                        match field {
+                            JsonValue::String(key) => { names.append(key); },
+                            JsonValue::Integer(key) => { names.append(`${key}`); },
+                            JsonValue::Float(key) => { names.append(json.stringifyValue(JsonValue::Float(key))); },
+                            _ => {},
+                        }
+                    }
+                    self.state.application.writeJsonReplacer(JsonReplacer::Fields(names))
+                },
+                _ => { self.state.application.writeJsonReplacer(JsonReplacer::None); },
+            }
+        }
         self.state.application.writeSetting(name, value)
         return self
     }
     func setting(name: string) -> string? { return self.state.application.setting(name); }
+    func settingValue(name: string) -> JsonValue? { return self.state.application.settingValue(name); }
+    func enable(name: string) -> Router { return self.setValue(name, JsonValue::Bool(true)); }
+    func disable(name: string) -> Router { return self.setValue(name, JsonValue::Bool(false)); }
+    func enabled(name: string) -> bool { return self.state.application.enabled(name); }
+    func disabled(name: string) -> bool { return !self.enabled(name); }
+    func trustProxyWith(trust: TrustProxy) -> Router { self.state.application.writeTrustProxy(trust, null); return self; }
+    func queryParserWith(parser: QueryParser) -> Router { self.state.application.writeQueryParser(parser); return self; }
+    func queryParserValueWith(parser: ValueQueryParser) -> Router { self.state.application.writeValueQueryParser(parser); return self; }
+    func jsonReplacerWith(transform: JsonTransformFunction) -> Router { self.state.application.writeJsonReplacer(JsonReplacer::Callback(transform)); return self; }
+    func jsonReplacerFields(names: [string]) -> Router { self.state.application.writeJsonReplacer(JsonReplacer::Fields(names)); return self; }
+    func locals() -> JsonValue { return self.state.application.readLocals(); }
+    func local(name: string, value: JsonValue) -> Router {
+        self.state.application.writeLocal(name, value)
+        return self
+    }
+    func viewRoots() -> [string] { return self.state.application.readViewRoots(); }
+    func setViewRoots(roots: [string]) -> Router {
+        self.state.application.writeViewRoots(roots)
+        return self
+    }
+    func engine(extension: string, render: ViewEngine) -> Router {
+        mut name = extension
+        if strings.startsWith(name, ".") { name = strings.substring(name, 1, strings.len(name)); }
+        if name == "" { throw "View engine extension is required"; }
+        self.state.application.registerEngine(name, render)
+        return self
+    }
+    func render(name: string, locals: JsonValue) -> Task<string> { return views.render(self.state.application, name, locals); }
+    func clearViewCache() -> Router { self.state.application.clearViews(); return self; }
     func handle(request: Request) -> Task<Response> { return dispatch.handle(self.state, request); }
     func listenOn(config: ServerConfig) -> Task<Server> { return dispatch.listen(self.state, config); }
     func listen(port: int) -> Task<Server> {

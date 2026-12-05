@@ -1,0 +1,399 @@
+import fs from "std.fs"
+import { FileMetadata } from "std.fs"
+import datetime from "std.datetime"
+import strings from "std.string"
+import url from "std.url"
+import http from "std.http"
+import { Header, Response, ResponseHandle } from "std.http"
+import requests from "./request"
+import { RangeResult } from "./request"
+import { ResponseDraft, attachmentHeader, response } from "./response"
+import { Action, Context, FrameworkError, Middleware, Next, Outcome } from "./types"
+
+export enum FileTransferResult {
+    Completed,
+    Failed(FrameworkError),
+    Aborted,
+}
+export type FileTransferHandler = func(FileTransferResult) -> Task<Outcome>
+export enum TransferCallback { None, Invoke(FileTransferHandler) }
+
+export enum Dotfiles { Ignore, Deny, Allow }
+export struct FileOptions {
+    root: string,
+    dotfiles: Dotfiles,
+    index: [string],
+    extensions: [string],
+    acceptRanges: bool,
+    etag: bool,
+    lastModified: bool,
+    cacheControl: bool,
+    maxAgeMilliseconds: int,
+    immutable: bool,
+    headers: [Header],
+}
+export type StaticHeaders = func(ResponseDraft, string, FileMetadata) -> void
+export struct StaticOptions {
+    files: FileOptions,
+    fallthrough: bool,
+    redirect: bool,
+    setHeaders: StaticHeaders,
+}
+
+export func fileOptions() -> FileOptions {
+    return FileOptions {
+        root: "", dotfiles: Dotfiles::Ignore, index: ["index.html"], extensions: [],
+        acceptRanges: true, etag: true, lastModified: true, cacheControl: true, maxAgeMilliseconds: 0,
+        immutable: false, headers: [],
+    }
+}
+
+export func staticOptions() -> StaticOptions {
+    return StaticOptions { files: fileOptions(), fallthrough: true, redirect: true, setHeaders: noHeaders }
+}
+
+func noHeaders(_draft: ResponseDraft, _path: string, _metadata: FileMetadata) -> void {}
+
+struct FileLookup {
+    status: int,
+    path: string,
+    info: FileMetadata,
+}
+
+func unavailable(status: int) -> FileLookup {
+    return FileLookup { status: status, path: "",
+        info: FileMetadata { isFile: false, isDirectory: false, length: 0, modifiedUnixSeconds: null } }
+}
+
+func filename(path: string) -> string {
+    let parts = strings.split(path, "/")
+    mut index = parts.length
+    while index > 0 {
+        index = index - 1
+        if parts[index] != "" { return parts[index]; }
+    }
+    return ""
+}
+
+func extension(path: string) -> string {
+    let leaf = filename(path)
+    let parts = strings.split(leaf, ".")
+    if parts.length < 2 || (parts.length == 2 && parts[0] == "") { return ""; }
+    return "." + parts[parts.length - 1]
+}
+
+func inspect(path: string) -> FileLookup {
+    if !fs.exists(path) { return unavailable(404); }
+    let info = fs.metadata(path)
+    if info.isDirectory { return unavailable(301); }
+    if !info.isFile { return unavailable(404); }
+    return FileLookup { status: 200, path: path, info: info }
+}
+
+func findFile(path: string, options: FileOptions, trailingSlash: bool) -> FileLookup {
+    if trailingSlash && options.index.length > 0 {
+        for name in options.index {
+            let candidate = inspect(path + "/" + name)
+            if candidate.status == 200 { return candidate; }
+        }
+        return unavailable(404)
+    }
+    let found = inspect(path)
+    if found.status == 200 && trailingSlash { return unavailable(404); }
+    if found.status == 404 && !trailingSlash && extension(path) == "" {
+        for suffix in options.extensions {
+            let candidate = inspect(path + "." + suffix)
+            if candidate.status == 200 { return candidate; }
+        }
+    }
+    return found
+}
+
+func lookup(path: string, root: string, options: FileOptions, trailingSlash: bool) -> FileLookup {
+    if strings.contains(path, "\u0000") { return unavailable(400); }
+    let segments = strings.split(path, "/")
+    mut normalized: [string] = []
+    mut count = 0
+    for segment in segments {
+        if segment == ".." {
+            if root == "" || count == 0 { return unavailable(403); }
+            count = count - 1
+        } else if segment != "" && segment != "." {
+            if count == normalized.length { normalized.append(segment); }
+            else { normalized[count] = segment; }
+            count = count + 1
+        }
+    }
+    mut relative = ""
+    for index in 0..count {
+        let segment = normalized[index]
+        if strings.startsWith(segment, ".") {
+            match options.dotfiles {
+                Dotfiles::Ignore => { return unavailable(404); },
+                Dotfiles::Deny => { return unavailable(403); },
+                Dotfiles::Allow => {},
+            }
+        }
+        relative = relative + "/" + segment
+    }
+    if relative == "" { relative = "/"; }
+    if root == "/" { return findFile(relative, options, trailingSlash); }
+    return findFile(root + relative, options, trailingSlash)
+}
+
+func hex(value: int) -> string {
+    const digits = "0123456789abcdef"
+    if value < 0 { return "-" + hex(-value); }
+    mut left = value
+    mut result = ""
+    while left > 0 || result == "" {
+        let digit = left % 16
+        result = strings.substring(digits, digit, digit + 1) + result
+        left = left / 16
+    }
+    return result
+}
+
+func preconditionFailed(draft: ResponseDraft) -> bool {
+    let req = draft.context.request
+    let ifMatch = requests.header(req, "if-match") ?? ""
+    if ifMatch != "" {
+        let etag = draft.get("ETag") ?? ""
+        if etag == "" { return true; }
+        if ifMatch == "*" { return false; }
+        for field in strings.split(ifMatch, ",") {
+            let tag = strings.trim(field)
+            if tag == etag || tag == "W/" + etag || "W/" + tag == etag { return false; }
+        }
+        return true
+    }
+    let unless = requests.httpDate(requests.header(req, "if-unmodified-since") ?? "")
+    let deadline = unless ?? 0
+    if unless == null { return false; }
+    let modified = requests.httpDate(draft.get("Last-Modified") ?? "")
+    let seconds = modified ?? 0
+    return modified == null || seconds > deadline
+}
+
+func transfer(draft: ResponseDraft, file: FileLookup, options: FileOptions, attachment: string, setHeaders: StaticHeaders) -> Outcome {
+    for field in options.headers { let _ = draft.set(field.name, field.value); }
+    setHeaders(draft, file.path, file.info)
+    if attachment != "" { let _ = draft.set("Content-Disposition", attachmentHeader(attachment)); }
+    let info = file.info
+    if options.acceptRanges && draft.get("Accept-Ranges") == null {
+        let _ = draft.set("Accept-Ranges", "bytes")
+    }
+    if options.cacheControl && draft.get("Cache-Control") == null {
+        mut capped = options.maxAgeMilliseconds
+        if capped > 31536000000 { capped = 31536000000; }
+        if capped < 0 { capped = 0; }
+        mut suffix = ""
+        if options.immutable { suffix = ", immutable"; }
+        let _ = draft.set("Cache-Control", "public, max-age=" + strings.fromInt(capped / 1000) + suffix)
+    }
+    let modified = info.modifiedUnixSeconds
+    let seconds = modified ?? 0
+    if modified != null {
+        if options.lastModified && draft.get("Last-Modified") == null {
+            let _ = draft.set("Last-Modified", datetime.formatUtc(seconds, "%a, %d %b %Y %H:%M:%S GMT"))
+        }
+        if options.etag && draft.get("ETag") == null {
+            let _ = draft.set("ETag", "W/\"" + hex(info.length) + "-" + hex(seconds * 1000) + "\"")
+        }
+    }
+    if draft.get("Content-Type") == null { let _ = draft.contentType(extension(file.path)); }
+    if preconditionFailed(draft) { throw FrameworkError { status: 412, message: "Precondition Failed" }; }
+    if draft.get("Content-Length") != null { let _ = draft.remove("Content-Length"); }
+    let raw = fileResponse(draft, file.path)
+    if ((raw.status >= 200 && raw.status < 300) || raw.status == 304) && requests.validatorsMatch(draft.context.request, raw) {
+        return draft.status(304).remove("Content-Type").remove("Content-Encoding").remove("Content-Language").remove("Content-Range").end()
+    }
+    let range = requests.header(draft.context.request, "range") ?? ""
+    if options.acceptRanges && strings.startsWith(strings.trim(range), "bytes=") && rangeFresh(draft) {
+        let length = strings.fromInt(info.length)
+        match requests.range(draft.context.request, info.length, true) {
+            RangeResult::Unsatisfiable => {
+                let _ = draft.set("Content-Range", "bytes */" + length)
+                throw FrameworkError { status: 416, message: "Range Not Satisfiable" }
+            },
+            RangeResult::Ranges(_, ranges) => {
+                if ranges.length == 1 {
+                    let text = strings.fromInt(ranges[0].start) + "-" + strings.fromInt(ranges[0].end)
+                    let partial = draft.status(206).set("Content-Range", "bytes " + text + "/" + length)
+                    return Outcome::Respond(fileResponse(partial, file.path))
+                }
+            },
+            _ => {},
+        }
+    }
+    return Outcome::Respond(raw)
+}
+
+func rangeFresh(draft: ResponseDraft) -> bool {
+    let value = requests.header(draft.context.request, "if-range") ?? ""
+    if value == "" { return true; }
+    if strings.contains(value, "\"") {
+        let etag = draft.get("ETag") ?? ""
+        return etag != "" && strings.contains(value, etag)
+    }
+    let since = requests.httpDate(value)
+    let modified = requests.httpDate(draft.get("Last-Modified") ?? "")
+    let deadline = since ?? 0
+    let seconds = modified ?? 0
+    return since != null && modified != null && seconds <= deadline
+}
+
+func fileResponse(draft: ResponseDraft, path: string) -> Response {
+    return Response {
+        status: draft.statusCode(), headers: draft.context.state.readResponseHeaders(), body: "",
+        filePath: path, removeFileAfterOpen: false,
+    }
+}
+
+func reject(status: int) -> Outcome {
+    mut message = "Not Found"
+    if status == 400 { message = "Bad Request"; }
+    if status == 403 { message = "Forbidden"; }
+    throw FrameworkError { status: status, message: message }
+}
+
+export func sendFile(draft: ResponseDraft, path: string, options: FileOptions) -> Outcome {
+    return sendSelectedFile(draft, path, options, "")
+}
+
+func sendSelectedFile(draft: ResponseDraft, path: string, options: FileOptions, attachment: string) -> Outcome {
+    if path == "" { throw "Path is required for sendFile"; }
+    if options.root == "" && !strings.startsWith(path, "/") { throw "Path must be absolute or specify root"; }
+    if options.root != "" && !fs.isDirectory(options.root) { return reject(404); }
+    mut settings = options
+    if settings.root != "" { settings.root = fs.absolutePath(options.root); }
+    settings.etag = (draft.context.application.setting("etag") ?? "false") != "false"
+    let trailingSlash = strings.endsWith(path, "/")
+    let found = lookup(path, settings.root, settings, trailingSlash)
+    if found.status == 200 { return transfer(draft, found, settings, attachment, noHeaders); }
+    if found.status == 301 { return Outcome::Fallthrough(draft.context); }
+    return reject(found.status)
+}
+
+export func download(draft: ResponseDraft, path: string, name: string, options: FileOptions) -> Outcome {
+    mut selected = filename(name)
+    if selected == "" { selected = filename(path); }
+    mut location = path
+    if options.root == "" { location = fs.absolutePath(path); }
+    return sendSelectedFile(draft, location, options, selected)
+}
+
+export async func sendFileLive(draft: ResponseDraft, path: string, options: FileOptions, callback: TransferCallback) -> Outcome {
+    let handle = draft.context.state.responseHandle
+    if handle != null { return await transferLive(draft, handle, path, "", options, false, callback); }
+    throw "File transfer completion requires a live listener"
+}
+
+export async func downloadLive(draft: ResponseDraft, path: string, name: string, options: FileOptions, callback: TransferCallback) -> Outcome {
+    let handle = draft.context.state.responseHandle
+    if handle != null { return await transferLive(draft, handle, path, name, options, true, callback); }
+    throw "File transfer completion requires a live listener"
+}
+
+func selectTransfer(draft: ResponseDraft, path: string, name: string, options: FileOptions, attachment: bool) -> Outcome {
+    if attachment { return download(draft, path, name, options); }
+    return sendFile(draft, path, options)
+}
+
+async func transferLive(draft: ResponseDraft, handle: ResponseHandle, path: string, name: string,
+    options: FileOptions, attachment: bool, callback: TransferCallback) -> Outcome {
+    mut selected = Outcome::Fallthrough(draft.context)
+    try {
+        selected = selectTransfer(draft, path, name, options, attachment)
+    } catch (error: FrameworkError) {
+        return await completeTransfer(selected, FileTransferResult::Failed(error), callback)
+    }
+    return await transferToWire(selected, handle, callback)
+}
+
+async func transferToWire(selected: Outcome, handle: ResponseHandle, callback: TransferCallback) -> Outcome {
+    match selected {
+        Outcome::Respond(value) => {
+            if value.filePath == "" {
+                return await completeTransfer(selected, FileTransferResult::Completed, callback)
+            }
+            let transfer = await http.liveSendFile(handle, value)
+            if transfer.status == 0 { return await completeTransfer(selected, FileTransferResult::Completed, callback); }
+            if transfer.status == 2 { return await completeTransfer(selected, FileTransferResult::Aborted, callback); }
+            let error = FrameworkError { status: transfer.httpStatus, message: transfer.error }
+            return await completeTransfer(selected, FileTransferResult::Failed(error), callback)
+        },
+        _ => { return await completeTransfer(selected, FileTransferResult::Failed(FrameworkError { status: 404, message: "Not Found" }), callback); },
+    }
+}
+
+async func completeTransfer(selected: Outcome, result: FileTransferResult, callback: TransferCallback) -> Outcome {
+    match callback {
+        TransferCallback::Invoke(run) => { return await run(result); },
+        TransferCallback::None => {
+            match result {
+                FileTransferResult::Failed(error) => { throw error; },
+                _ => { return selected; },
+            }
+        },
+    }
+}
+
+func escapedHtml(value: string) -> string {
+    let ampersands = strings.replace(value, "&", "&amp;")
+    let angles = strings.replace(strings.replace(ampersands, "<", "&lt;"), ">", "&gt;")
+    return strings.replace(strings.replace(angles, "\"", "&quot;"), "'", "&#39;")
+}
+
+func redirectDirectory(draft: ResponseDraft, originalPath: string, query: string) -> Outcome {
+    mut index = 0
+    while index < strings.scalarLen(originalPath) && strings.sliceScalars(originalPath, index, index + 1) == "/" {
+        index = index + 1
+    }
+    let path = "/" + strings.sliceScalars(originalPath, index, strings.scalarLen(originalPath)) + "/"
+    mut location = path
+    if query != "" { location = location + "?" + query; }
+    let redirect = draft.status(301).location(location)
+    let body = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Redirecting</title>\n</head>\n<body>\n<pre>Redirecting to "
+        + escapedHtml(redirect.get("Location") ?? "") + "</pre>\n</body>\n</html>\n"
+    let outgoing = redirect.set("Content-Type", "text/html; charset=UTF-8")
+        .set("Content-Security-Policy", "default-src 'none'").set("X-Content-Type-Options", "nosniff")
+    return outgoing.endBody(body)
+}
+
+export func serveStatic(root: string, options: StaticOptions) -> Middleware {
+    if root == "" { throw "Root is required for static middleware"; }
+    let directory = fs.absolutePath(root)
+    return (context: Context, next: Next) => serveDirectory(directory, options, context, next)
+}
+
+async func serveDirectory(directory: string, options: StaticOptions, context: Context, next: Next) -> Outcome {
+    let draft = response(context)
+    let req = context.request
+    if req.method != "GET" && req.method != "HEAD" {
+        if options.fallthrough { return await next(Action::Continue(context)); }
+        return draft.status(405).set("Allow", "GET, HEAD").end()
+    }
+    let original = strings.split(context.originalUrl, "?")[0]
+    let trailingSlash = strings.endsWith(req.path, "/") && strings.endsWith(original, "/")
+    let decoded = url.decodePathSegment(req.path)
+    mut found = unavailable(400)
+    if decoded != null {
+        found = unavailable(404)
+        if fs.isDirectory(directory) {
+            found = lookup(decoded, directory, options.files, trailingSlash)
+        }
+    }
+    if found.status == 200 {
+        let selected = transfer(draft, found, options.files, "", options.setHeaders)
+        let handle = context.state.responseHandle
+        if handle != null { return await transferToWire(selected, handle, TransferCallback::None); }
+        return selected
+    }
+    if found.status == 301 {
+        if options.redirect && !trailingSlash { return redirectDirectory(draft, original, req.query); }
+        found = unavailable(404)
+    }
+    if !options.fallthrough { return reject(found.status); }
+    return await next(Action::Continue(context))
+}

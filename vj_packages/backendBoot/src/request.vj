@@ -1,0 +1,544 @@
+import { Request, Response, Header } from "std.http"
+import { QueryParameter } from "std.url"
+import url from "std.url"
+import strings from "std.string"
+import time from "std.datetime"
+import mime from "./mime"
+
+import { TrustProxy, QueryParser } from "./requestTypes"
+export { TrustProxy, QueryParser } from "./requestTypes"
+export enum ContentMatch { NoBody, Mismatch, Matched(string) }
+export struct ByteRange { start: int, end: int }
+export enum RangeResult { Missing, Malformed, Unsatisfiable, Ranges(string, [ByteRange]) }
+
+func headerField(headers: [Header], name: string) -> string? {
+    mut values: [string] = []
+    for header in headers {
+        if strings.toLower(header.name) == name {
+            if name == "host" || name == "content-type" || name == "content-length" ||
+                name == "referer" || name == "authorization" || name == "user-agent" ||
+                name == "if-modified-since" {
+                return header.value
+            }
+            values.append(header.value)
+        }
+    }
+    if values.length == 0 { return null; }
+    mut separator = ", "
+    if name == "cookie" { separator = "; "; }
+    mut joined = values[0]
+    mut i = 1
+    while i < values.length {
+        joined = `${joined}${separator}${values[i]}`
+        i = i + 1
+    }
+    return joined
+}
+
+export func header(request: Request, name: string) -> string? {
+    let key = strings.toLower(name)
+    if key == "referer" || key == "referrer" {
+        let referrer = headerField(request.headers, "referrer") ?? ""
+        if referrer != "" { return referrer; }
+        return headerField(request.headers, "referer")
+    }
+    return headerField(request.headers, key)
+}
+
+export func get(request: Request, name: string) -> string? {
+    return header(request, name)
+}
+
+export func query(request: Request) -> [QueryParameter] {
+    mut start = 0
+    mut pairs = 0
+    while pairs < 1000 {
+        let boundary = strings.indexOfFrom(request.query, "&", start)
+        if boundary < 0 { return url.parseQuery(`?${request.query}`); }
+        start = boundary + 1
+        pairs = pairs + 1
+    }
+    return url.parseQuery(`?${strings.substring(request.query, 0, start - 1)}`)
+}
+
+export func queryWith(request: Request, parser: QueryParser) -> [QueryParameter] {
+    return parser(request.query)
+}
+
+export func noTrust(address: string, hop: int) -> bool { return false; }
+
+export func trustHops(hops: int) -> TrustProxy {
+    return (address: string, hop: int) => hop < hops
+}
+
+func before(value: string, delimiter: string) -> string {
+    let stop = strings.indexOf(value, delimiter)
+    if stop < 0 { return value; }
+    return strings.substring(value, 0, stop)
+}
+
+export func host(request: Request, trust: TrustProxy) -> string? {
+    let forwarded = header(request, "x-forwarded-host") ?? ""
+    if forwarded != "" && trust(request.remoteAddress, 0) {
+        let value = strings.trim(before(forwarded, ","))
+        if value == "" { return null; }
+        return value
+    }
+    let value = header(request, "host") ?? ""
+    if value == "" { return null; }
+    return value
+}
+
+export func hostname(request: Request, trust: TrustProxy) -> string? {
+    let value = host(request, trust) ?? ""
+    if value == "" { return null; }
+    mut offset = 0
+    if strings.startsWith(value, "[") {
+        offset = strings.indexOf(value, "]") + 1
+    }
+    let port = strings.indexOfFrom(value, ":", offset)
+    if port >= 0 { return strings.substring(value, 0, port); }
+    return value
+}
+
+export func protocol(request: Request, trust: TrustProxy) -> string {
+    mut local = "http"
+    if request.isSecure { local = "https"; }
+    if !trust(request.remoteAddress, 0) { return local; }
+    let forwarded = header(request, "x-forwarded-proto") ?? ""
+    if forwarded == "" { return local; }
+    return strings.trim(before(forwarded, ","))
+}
+
+export func secure(request: Request, trust: TrustProxy) -> bool {
+    return protocol(request, trust) == "https"
+}
+
+export func ips(request: Request, trust: TrustProxy) -> [string] {
+    let forwarded = strings.split(header(request, "x-forwarded-for") ?? "", ",")
+    mut nearestFirst: [string] = []
+    mut previous = request.remoteAddress
+    mut i = forwarded.length - 1
+    while i >= 0 {
+        let address = strings.trim(forwarded[i])
+        i = i - 1
+        if address == "" { continue; }
+        if !trust(previous, nearestFirst.length) { break; }
+        nearestFirst.append(address)
+        previous = address
+    }
+    mut clientFirst: [string] = []
+    i = nearestFirst.length - 1
+    while i >= 0 {
+        clientFirst.append(nearestFirst[i])
+        i = i - 1
+    }
+    return clientFirst
+}
+
+export func ip(request: Request, trust: TrustProxy) -> string {
+    let forwarded = ips(request, trust)
+    if forwarded.length == 0 { return request.remoteAddress; }
+    return forwarded[0]
+}
+
+func decimal(value: string, limit: int) -> int? {
+    let text = strings.trim(value)
+    if text == "" { return null; }
+    mut index = 0
+    mut total = 0
+    while index < strings.len(text) {
+        let digit = strings.indexOf("0123456789", strings.substring(text, index, index + 1))
+        if digit < 0 { return null; }
+        if total > (limit - digit) / 10 || (total == 0 && digit > limit) {
+            total = limit
+        } else {
+            total = total * 10 + digit
+        }
+        index = index + 1
+    }
+    if index == 0 { return null; }
+    return total
+}
+
+func ipv4(value: string) -> bool {
+    let parts = strings.split(value, ".")
+    if parts.length != 4 { return false; }
+    for part in parts {
+        let octet = decimal(part, 1000) ?? -1
+        if octet < 0 || octet > 255 || (strings.len(part) > 1 && strings.startsWith(part, "0")) { return false; }
+    }
+    return true
+}
+
+export func subdomains(request: Request, trust: TrustProxy, offset: int) -> [string] {
+    let value = hostname(request, trust) ?? ""
+    mut result: [string] = []
+    if value == "" { return result; }
+    mut labels = strings.split(value, ".")
+    if ipv4(value) { labels = [value]; }
+    mut start = offset
+    if offset < 0 { start = labels.length + offset; }
+    mut i = labels.length - 1
+    while i >= 0 {
+        if labels.length - 1 - i >= start { result.append(labels[i]); }
+        i = i - 1
+    }
+    return result
+}
+
+export func xhr(request: Request) -> bool {
+    return strings.toLower(header(request, "x-requested-with") ?? "") == "xmlhttprequest"
+}
+
+func mediaType(choice: string) -> string? {
+    let value = strings.toLower(choice)
+    if strings.contains(value, "/") { return value; }
+    if strings.startsWith(value, "+") { return `*/*${value}`; }
+    if value == "urlencoded" { return "application/x-www-form-urlencoded"; }
+    if value == "multipart" { return "multipart/*"; }
+    return mime.mimeType(value)
+}
+
+func mediaSpecificity(pattern: string, value: string, suffixes: bool) -> int {
+    let target = strings.split(value, "/")
+    let accepted = strings.split(pattern, "/")
+    if target.length != 2 || accepted.length != 2 { return -1; }
+    if accepted[0] != "*" && accepted[0] != target[0] { return -1; }
+    if accepted[1] != "*" && accepted[1] != target[1] {
+        if !suffixes || !strings.startsWith(accepted[1], "*+") ||
+            !strings.endsWith(target[1], strings.substring(accepted[1], 1, strings.len(accepted[1]))) {
+            return -1
+        }
+    }
+    if accepted[1] == target[1] && accepted[0] == target[0] { return 6; }
+    if accepted[0] == target[0] { return 4; }
+    if accepted[1] == target[1] { return 2; }
+    return 0
+}
+
+export func is(request: Request, choices: [string]) -> ContentMatch {
+    let length = decimal(header(request, "content-length") ?? "", 9007199254740991)
+    if header(request, "transfer-encoding") == null && length == null {
+        return ContentMatch::NoBody
+    }
+    let contentType = strings.toLower(strings.trim(before(header(request, "content-type") ?? "", ";")))
+    if contentType == "" || !strings.contains(contentType, "/") { return ContentMatch::Mismatch; }
+    if choices.length == 0 { return ContentMatch::Matched(contentType); }
+    for choice in choices {
+        let pattern = mediaType(choice) ?? ""
+        if mediaSpecificity(pattern, contentType, true) >= 0 {
+            if strings.contains(choice, "*") || strings.startsWith(choice, "+") {
+                return ContentMatch::Matched(contentType)
+            }
+            return ContentMatch::Matched(choice)
+        }
+    }
+    return ContentMatch::Mismatch
+}
+
+enum PreferenceKind { Media, Encoding, Charset, Language }
+struct Preference { value: string, quality: int, order: int, parameters: [string] }
+struct Priority { specificity: int, quality: int, order: int }
+
+func quality(value: string) -> int {
+    let parts = strings.split(value, ".")
+    if parts.length > 2 { return 0; }
+    if parts[0] == "1" { return 1000; }
+    if parts[0] != "" && parts[0] != "0" { return 0; }
+    if parts.length == 1 { return 0; }
+    let fraction = strings.substring(`${parts[1]}000`, 0, 3)
+    return decimal(fraction, 999) ?? 0
+}
+
+func splitQuoted(value: string, delimiter: string) -> [string] {
+    if !strings.contains(value, "\"") { return strings.split(value, delimiter); }
+    let length = strings.len(value)
+    mut parts: [string] = []
+    mut quoted = false
+    mut start = 0
+    mut index = 0
+    while index < length {
+        let character = strings.substring(value, index, index + 1)
+        if quoted && character == "\\" {
+            index = index + 2
+            continue
+        }
+        if character == "\"" { quoted = !quoted; }
+        if character == delimiter && !quoted {
+            parts.append(strings.substring(value, start, index))
+            start = index + 1
+        }
+        index = index + 1
+    }
+    parts.append(strings.substring(value, start, length))
+    return parts
+}
+
+func normalizedParameter(part: string) -> string {
+    let separator = strings.indexOf(part, "=")
+    if separator < 0 { return strings.toLower(strings.trim(part)); }
+    let name = strings.toLower(strings.trim(strings.substring(part, 0, separator)))
+    mut value = strings.toLower(strings.trim(strings.substring(part, separator + 1, strings.len(part))))
+    if strings.len(value) > 1 && strings.startsWith(value, "\"") && strings.endsWith(value, "\"") {
+        value = strings.substring(value, 1, strings.len(value) - 1)
+    }
+    return `${name}=${value}`
+}
+
+func preferences(value: string, kind: PreferenceKind, implicitIdentity: bool) -> [Preference] {
+    mut result: [Preference] = []
+    mut explicitIdentity = false
+    mut minQuality = 1000
+    for field in splitQuoted(value, ",") {
+        let parts = splitQuoted(field, ";")
+        let token = strings.trim(parts[0])
+        if token == "" { continue; }
+        match kind {
+            PreferenceKind::Media => {
+                if !strings.contains(token, "/") { continue; }
+            },
+            _ => {},
+        }
+        mut weight = 1000
+        mut parameters: [string] = []
+        mut j = 1
+        while j < parts.length {
+            let parameter = normalizedParameter(parts[j])
+            if strings.startsWith(parameter, "q=") {
+                weight = quality(strings.substring(parameter, 2, strings.len(parameter)))
+            } else {
+                parameters.append(parameter)
+            }
+            j = j + 1
+        }
+        if token == "*" || strings.toLower(token) == "identity" { explicitIdentity = true; }
+        if weight > 0 && weight < minQuality { minQuality = weight; }
+        result.append(Preference { value: token, quality: weight, order: result.length, parameters: parameters })
+    }
+    if implicitIdentity && !explicitIdentity {
+        result.append(Preference { value: "identity", quality: minQuality, order: result.length, parameters: [] })
+    }
+    return result
+}
+
+func tokenSpecificity(kind: PreferenceKind, accepted: Preference, value: string) -> int {
+    let pattern = strings.toLower(accepted.value)
+    let choice = strings.toLower(value)
+    match kind {
+        PreferenceKind::Media => {
+            let selected = mediaType(strings.trim(before(choice, ";"))) ?? ""
+            let specificity = mediaSpecificity(pattern, selected, false)
+            let parts = splitQuoted(choice, ";")
+            for required in accepted.parameters {
+                mut found = strings.endsWith(required, "=*")
+                mut i = 1
+                while i < parts.length {
+                    if normalizedParameter(parts[i]) == required { found = true; }
+                    i = i + 1
+                }
+                if !found { return -1; }
+            }
+            if specificity >= 0 && accepted.parameters.length > 0 { return specificity + 1; }
+            if specificity >= 0 { return specificity; }
+            return -1
+        }
+        PreferenceKind::Language => {
+            if pattern == choice { return 4; }
+            if before(pattern, "-") == choice { return 2; }
+            if before(choice, "-") == pattern { return 1; }
+        }
+        _ => { if pattern == choice { return 1; } }
+    }
+    if pattern == "*" { return 0; }
+    return -1
+}
+
+func acceptsChoice(value: string, kind: PreferenceKind, choices: [string], implicitIdentity: bool) -> string? {
+    let accepted = preferences(value, kind, implicitIdentity)
+    mut selected = ""
+    mut best = Priority { specificity: -1, quality: 0, order: 0 }
+    for choice in choices {
+        mut candidate = Priority { specificity: -1, quality: 0, order: 0 }
+        for preference in accepted {
+            let specificity = tokenSpecificity(kind, preference, choice)
+            if specificity >= 0 && (specificity > candidate.specificity ||
+                (specificity == candidate.specificity && preference.quality > candidate.quality)) {
+                candidate = Priority { specificity: specificity, quality: preference.quality, order: preference.order }
+            }
+        }
+        if candidate.quality > 0 && (candidate.quality > best.quality ||
+            (candidate.quality == best.quality && (candidate.specificity > best.specificity ||
+            (candidate.specificity == best.specificity && candidate.order < best.order)))) {
+            selected = choice
+            best = candidate
+        }
+    }
+    if selected == "" { return null; }
+    return selected
+}
+
+export func accepts(request: Request, choices: [string]) -> string? {
+    let value = header(request, "accept") ?? ""
+    if value == "" && choices.length > 0 { return choices[0]; }
+    return acceptsChoice(value, PreferenceKind::Media, choices, false)
+}
+
+export func acceptsEncodings(request: Request, choices: [string]) -> string? {
+    return acceptsChoice(header(request, "accept-encoding") ?? "", PreferenceKind::Encoding, choices, true)
+}
+
+export func acceptsCharsets(request: Request, choices: [string]) -> string? {
+    return acceptsChoice(header(request, "accept-charset") ?? "*", PreferenceKind::Charset, choices, false)
+}
+
+export func acceptsLanguages(request: Request, choices: [string]) -> string? {
+    return acceptsChoice(header(request, "accept-language") ?? "*", PreferenceKind::Language, choices, false)
+}
+
+func preferredValues(value: string, kind: PreferenceKind, implicitIdentity: bool) -> [string] {
+    mut ordered: [Preference] = []
+    for preference in preferences(value, kind, implicitIdentity) {
+        if preference.quality <= 0 { continue; }
+        ordered.append(preference)
+        mut i = ordered.length - 1
+        while i > 0 && ordered[i - 1].quality < preference.quality {
+            ordered[i] = ordered[i - 1]
+            i = i - 1
+        }
+        ordered[i] = preference
+    }
+    mut values: [string] = []
+    for preference in ordered { values.append(preference.value); }
+    return values
+}
+
+export func acceptedTypes(request: Request) -> [string] {
+    return preferredValues(header(request, "accept") ?? "*/*", PreferenceKind::Media, false)
+}
+
+export func acceptedEncodings(request: Request) -> [string] {
+    return preferredValues(header(request, "accept-encoding") ?? "", PreferenceKind::Encoding, true)
+}
+
+export func acceptedCharsets(request: Request) -> [string] {
+    return preferredValues(header(request, "accept-charset") ?? "*", PreferenceKind::Charset, false)
+}
+
+export func acceptedLanguages(request: Request) -> [string] {
+    return preferredValues(header(request, "accept-language") ?? "*", PreferenceKind::Language, false)
+}
+
+struct IndexedRange { value: ByteRange, order: int }
+
+func combineRanges(ranges: [ByteRange]) -> [ByteRange] {
+    mut ordered: [IndexedRange] = []
+    for value in ranges {
+        let entry = IndexedRange { value: value, order: ordered.length }
+        ordered.append(entry)
+        mut i = ordered.length - 1
+        while i > 0 && ordered[i - 1].value.start > value.start {
+            ordered[i] = ordered[i - 1]
+            i = i - 1
+        }
+        ordered[i] = entry
+    }
+    mut combined: [IndexedRange] = []
+    for entry in ordered {
+        if combined.length == 0 {
+            combined.append(entry)
+            continue
+        }
+        let index = combined.length - 1
+        let current = combined[index]
+        if entry.value.start > current.value.end + 1 {
+            combined.append(entry)
+        } else if entry.value.end > current.value.end {
+            mut order = current.order
+            if entry.order < order { order = entry.order; }
+            combined[index] = IndexedRange {
+                value: ByteRange { start: current.value.start, end: entry.value.end }, order: order }
+        }
+    }
+    mut orderedResult: [IndexedRange] = []
+    for entry in combined {
+        orderedResult.append(entry)
+        mut i = orderedResult.length - 1
+        while i > 0 && orderedResult[i - 1].order > entry.order {
+            orderedResult[i] = orderedResult[i - 1]
+            i = i - 1
+        }
+        orderedResult[i] = entry
+    }
+    mut result: [ByteRange] = []
+    for entry in orderedResult { result.append(entry.value); }
+    return result
+}
+
+export func range(request: Request, size: int, combine: bool) -> RangeResult {
+    let value = header(request, "range") ?? ""
+    if value == "" { return RangeResult::Missing; }
+    let equal = strings.indexOf(value, "=")
+    if equal < 0 { return RangeResult::Malformed; }
+    let unit = strings.substring(value, 0, equal)
+    mut ranges: [ByteRange] = []
+    for field in strings.split(strings.substring(value, equal + 1, strings.len(value)), ",") {
+        let separator = strings.indexOf(field, "-")
+        if separator < 0 { return RangeResult::Malformed; }
+        let left = strings.trim(strings.substring(field, 0, separator))
+        let right = strings.trim(strings.substring(field, separator + 1, strings.len(field)))
+        mut start = decimal(left, 9223372036854775807) ?? -1
+        mut end = decimal(right, 9223372036854775807) ?? -1
+        if left == "" && end >= 0 {
+            start = size - end
+            end = size - 1
+        } else if right == "" && start >= 0 {
+            end = size - 1
+        } else if start < 0 || end < 0 {
+            return RangeResult::Malformed
+        }
+        if end >= size { end = size - 1; }
+        if start >= 0 && start <= end { ranges.append(ByteRange { start: start, end: end }); }
+    }
+    if ranges.length == 0 { return RangeResult::Unsatisfiable; }
+    if combine { return RangeResult::Ranges(unit, combineRanges(ranges)); }
+    return RangeResult::Ranges(unit, ranges)
+}
+
+export func httpDate(value: string) -> int? {
+    for format in ["%a, %d %b %Y %H:%M:%S GMT", "%A, %d-%b-%y %H:%M:%S GMT", "%a %b %d %H:%M:%S %Y"] {
+        let parsed = time.parseUtc(value, format)
+        if parsed != null { return parsed; }
+    }
+    return null
+}
+
+export func fresh(request: Request, response: Response) -> bool {
+    if request.method != "GET" && request.method != "HEAD" && request.method != "QUERY" { return false; }
+    if (response.status < 200 || response.status >= 300) && response.status != 304 { return false; }
+    return validatorsMatch(request, response)
+}
+
+export func validatorsMatch(request: Request, response: Response) -> bool {
+    for directive in strings.split(header(request, "cache-control") ?? "", ",") {
+        if strings.trim(directive) == "no-cache" { return false; }
+    }
+    let noneMatch = header(request, "if-none-match") ?? ""
+    if noneMatch == "*" { return true; }
+    if noneMatch != "" {
+        let tag = headerField(response.headers, "etag") ?? ""
+        if tag == "" { return false; }
+        for field in splitQuoted(noneMatch, ",") {
+            let matchTag = strings.trim(field)
+            if matchTag == tag || matchTag == `W/${tag}` || `W/${matchTag}` == tag { return true; }
+        }
+        return false
+    }
+    let modifiedSince = httpDate(header(request, "if-modified-since") ?? "")
+    let lastModified = httpDate(headerField(response.headers, "last-modified") ?? "")
+    return modifiedSince != null && lastModified != null && (lastModified ?? 0) <= (modifiedSince ?? 0)
+}
+
+export func stale(request: Request, response: Response) -> bool {
+    return !fresh(request, response)
+}

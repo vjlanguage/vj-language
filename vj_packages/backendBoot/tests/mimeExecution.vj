@@ -1,0 +1,30 @@
+import mime from "backendBoot/mime"
+import io from "std.io"
+import env from "std.env"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+
+func main() -> int {
+    match json.parseValue(env.get("MIME_INPUTS")) {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                match field.value {
+                    JsonValue::Array(names) => {
+                        for name in names {
+                            match name {
+                                JsonValue::String(value) => {
+                                    if field.key == "extensions" { io.print(`${value}:${mime.mimeType(value) ?? ""}`); }
+                                    else { io.print(`${value}:${mime.charset(value) ?? ""}`); }
+                                },
+                                _ => {},
+                            }
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        },
+        _ => { return 1; },
+    }
+    return 0
+}

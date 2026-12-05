@@ -44,6 +44,8 @@ VJ reserves `use` and `delete`, so the package uses the names above. `createApp`
 
 Middleware has type `func(Context, Next) -> Task<Outcome>`. Context contains the current request, base URL, original URL, parameters, application handle, and the current `errorCause`. `parameter(context.parameters, name)` reads a scalar capture. `parameterValue` returns `ParameterLookup::Found` with a `ParameterValue::Scalar`, `Segments`, or `Utf16` payload, or `Missing` for an absent capture.
 
+Use `request(context).query()` from `backendBoot/contextRequest` to read the parsed query as a `JsonValue`. Set `"query parser"` to `"extended"` to parse nested bracket notation. Register `queryParserValueWith(func(string) -> JsonValue)` to parse the raw query text into a JSON object, array, scalar, or null. With this callback, `queryPairs()` still reads the raw text as decoded name/value pairs. Use `queryParserWith(func(string) -> [QueryParameter])` when both methods should read the callback's ordered pairs.
+
 A handler returns `Outcome::Respond(response)` to finish. It can call Next with one of these actions:
 
 - `Action::Continue(context)` continues from the current position.
@@ -53,7 +55,7 @@ A handler returns `Outcome::Respond(response)` to finish. It can call Next with 
 
 Each continuation admits one downstream call. A second call fails before another downstream effect. The first call's completed writes remain committed. Error middleware can respond, propagate a failure, or recover with Continue.
 
-Throws and rejected Tasks enter the same ordered error handlers as `Action::Fail`. A rejection from an error handler replaces the pending failure and proceeds to the next eligible handler. A rejection after `await next(...)` continues from the current dispatcher position. After `SkipRoute` or `ExitRouter`, a later rejection can reach error handlers that the originating dispatcher had yet to visit, with the request context visible where the continuation last ran. `Outcome::Respond` supplies a buffered response. The server commits the final outcome after middleware and its cleanup settle, so a late rejection can replace an earlier buffered response.
+Throws and rejected Tasks enter the same ordered error handlers as `Action::Fail`. A rejection from an error handler replaces the pending failure and proceeds to the next eligible handler. A rejection after `await next(...)` continues from the current dispatcher position. After `SkipRoute` or `ExitRouter`, a later rejection can reach error handlers that the originating dispatcher had yet to visit, with the request context visible where the continuation last ran. `Outcome::Respond(Response)` supplies an explicit buffered response descriptor. It is sent after middleware and cleanup settle, and an uncommitted descriptor can still be replaced. The `backendBoot/response` terminal helpers commit a live response immediately; a later failure closes that connection instead of replacing its body.
 
 Rejected string reasons `"route"` and `"router"` act as `SkipRoute` and `ExitRouter`. A rejection with `false`, zero, `NaN`, an empty string, or `null` enters error dispatch with the message `Rejected promise` and retains its original value in `Context.errorCause`.
 
@@ -70,6 +72,11 @@ Import `Plugin<T>` and `withPlugin` from `backendBoot/plugins`. Nest scopes in d
 The public Server API separates listener acquisition from service lifetime. `address()` exposes the bound endpoint while listening. `close()` stops admission and drains accepted requests. `closeWithin(milliseconds)` adds a deadline; `closed()` observes completion without initiating shutdown. Shutdown returns `Drained` or `DeadlineExceeded` after request cleanup. Closing one listener preserves siblings and the application entrypoint.
 
 Process-signal drain and client-disconnect cancellation are runtime scheduler outcomes. Request cleanup settles before the runtime releases the request.
+
+The [HTTP application API guide](../../docs/design/vj-backend-boot-express-api.md)
+covers request/response helpers, body parsers, files, views, application settings,
+and live response commitment. The [Express API inventory](../../docs/design/vj-express-api-parity.md)
+records the remaining behavior gaps and qualification boundaries.
 
 Run these gates with the selected compiler and fresh evidence directories. Point `express_reference` at the Node package directory containing Express 5.3.0, Router 2.3.0, and path-to-regexp 8.4.2.
 

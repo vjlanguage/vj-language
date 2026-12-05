@@ -1,0 +1,72 @@
+import { JsonValue, JsonField } from "std.jsonValue"
+import strings from "std.string"
+
+export enum JsonTransform { Keep(JsonValue), Omit }
+export type JsonTransformFunction = func(string, JsonValue) -> JsonTransform
+export enum JsonReplacer { None, Callback(JsonTransformFunction), Fields([string]) }
+
+export func revive(key: string, value: JsonValue, transform: JsonTransformFunction) -> JsonTransform {
+    return transform(key, children(value, transform, true))
+}
+export func replace(key: string, value: JsonValue, transform: JsonTransformFunction) -> JsonTransform {
+    match transform(key, value) {
+        JsonTransform::Keep(selected) => { return JsonTransform::Keep(children(selected, transform, false)); },
+        JsonTransform::Omit => { return JsonTransform::Omit; },
+    }
+}
+func apply(key: string, value: JsonValue, transform: JsonTransformFunction, after: bool) -> JsonTransform {
+    if after { return revive(key, value, transform); }
+    return replace(key, value, transform)
+}
+func children(value: JsonValue, transform: JsonTransformFunction, after: bool) -> JsonValue {
+    match value {
+        JsonValue::Object(fields) => {
+            mut result: [JsonField] = []
+            for field in fields {
+                match apply(field.key, field.value, transform, after) {
+                    JsonTransform::Keep(selected) => { result.append(JsonField { key: field.key, value: selected }); },
+                    JsonTransform::Omit => {},
+                }
+            }
+            return JsonValue::Object(result)
+        },
+        JsonValue::Array(values) => {
+            mut result: [JsonValue] = []
+            mut index = 0
+            for item in values {
+                match apply(strings.fromInt(index), item, transform, after) {
+                    JsonTransform::Keep(selected) => { result.append(selected); },
+                    JsonTransform::Omit => { result.append(JsonValue::Null); },
+                }
+                index = index + 1
+            }
+            return JsonValue::Array(result)
+        },
+        _ => { return value; },
+    }
+}
+export func selectFields(value: JsonValue, names: [string]) -> JsonValue {
+    match value {
+        JsonValue::Object(fields) => {
+            mut result: [JsonField] = []
+            mut seen: [string] = []
+            for name in names {
+                mut duplicate = false
+                for previous in seen { if previous == name { duplicate = true; } }
+                if !duplicate {
+                    seen.append(name)
+                    for field in fields {
+                        if field.key == name { result.append(JsonField { key: name, value: selectFields(field.value, names) }); }
+                    }
+                }
+            }
+            return JsonValue::Object(result)
+        },
+        JsonValue::Array(values) => {
+            mut result: [JsonValue] = []
+            for item in values { result.append(selectFields(item, names)); }
+            return JsonValue::Array(result)
+        },
+        _ => { return value; },
+    }
+}

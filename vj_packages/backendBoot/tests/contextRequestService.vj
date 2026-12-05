@@ -1,0 +1,111 @@
+import { Action, Context, Next, Outcome, ParameterLookup, ParameterValue, Path, RouteLookup, Body, createApp } from "backendBoot"
+import requests from "backendBoot/contextRequest"
+import body from "backendBoot/body"
+import env from "std.env"
+import json from "std.json"
+import { JsonField, JsonValue } from "std.jsonValue"
+import { QueryParameter } from "std.url"
+import { Response, ServerConfig } from "std.http"
+
+func text(value: string?) -> JsonValue {
+    if value == null { return JsonValue::Null; }
+    return JsonValue::String(value ?? "")
+}
+
+func list(values: [string]) -> JsonValue {
+    mut items: [JsonValue] = []
+    for item in values { items.append(text(item)); }
+    return JsonValue::Array(items)
+}
+
+func field(key: string, value: JsonValue) -> JsonField { return JsonField { key: key, value: value }; }
+
+
+func routeJson(context: Context) -> JsonValue {
+    match requests.request(context).route() {
+        RouteLookup::Missing => { return JsonValue::Null; },
+        RouteLookup::Found(path, methods) => {
+            let pattern = match path { Path::Pattern(value) => value, _ => "" }
+            return JsonValue::Object([field("path", text(pattern)), field("methods", list(methods))])
+        },
+    }
+}
+async func observeRoute(context: Context, next: Next, _value: ParameterValue, _name: string) -> Outcome {
+    context.state.writeLocals(json.objectSet(context.state.readLocals(), "parameterRoute", routeJson(context)))
+    return await next(Action::Continue(context))
+}
+async func skipRoute(context: Context, next: Next) -> Outcome { return await next(Action::SkipRoute(context)); }
+
+async func probe(context: Context, next: Next) -> Outcome {
+    let request = requests.request(context)
+    mut query: [JsonValue] = []
+    for pair in request.queryPairs() { query.append(list([pair.name, pair.value])); }
+    let id = match request.parameter("id") {
+        ParameterLookup::Found(parameter) => match parameter {
+            ParameterValue::Scalar(value) => text(value),
+            _ => JsonValue::Null,
+        },
+        _ => JsonValue::Null,
+    }
+    let parsedBody = match request.body() {
+        Body::Json(value) => value,
+        _ => JsonValue::Null,
+    }
+    let report = json.stringifyValue(JsonValue::Object([
+        field("route", routeJson(context)),
+        field("parameterRoute", json.objectGet(context.state.readLocals(), "parameterRoute")),
+        field("owner", text(request.app().setting("owner"))),
+        field("path", text(request.path())),
+        field("baseUrl", text(request.baseUrl())),
+        field("originalUrl", text(request.originalUrl())),
+        field("method", text(request.method())),
+        field("parameter", id),
+        field("body", parsedBody),
+        field("query", JsonValue::Array(query)),
+        field("queryObject", request.query()),
+        field("host", text(request.host())),
+        field("hostname", text(request.hostname())),
+        field("protocol", text(request.protocol())),
+        field("secure", JsonValue::Bool(request.secure())),
+        field("ip", text(request.ip())),
+        field("ips", list(request.ips())),
+        field("subdomains", list(request.subdomains())),
+        field("xhr", JsonValue::Bool(request.xhr())),
+        field("accept", text(request.accepts(["html", "json"]))),
+        field("header", text(request.get("X-Probe"))),
+    ]))
+    return Outcome::Respond(Response { status: 200, headers: [], body: report, filePath: "", removeFileAfterOpen: false })
+}
+
+async func main() -> void {
+    let app = createApp().set("owner", "root")
+    let _ = app.get("/", probe)
+    let trustTrue = createApp().set("owner", "trustTrue").enable("trust proxy").set("subdomain offset", "1").disable("query parser")
+    let _ = trustTrue.get("/", probe)
+    let inherited = createApp().set("owner", "inherited")
+    let _ = inherited.get("/", probe)
+    let disabled = createApp().set("owner", "disabled").disable("trust proxy").disable("query parser")
+    let _ = disabled.get("/", probe)
+    let _ = trustTrue.mount("/inherited", inherited).mount("/disabled", disabled)
+    let _ = app.mount("/all", trustTrue)
+    let extended = createApp().set("owner", "extended").set("query parser", "extended")
+    let _ = app.mount("/extended", extended.get("/", probe))
+    let skipped = createApp().set("owner", "skipped")
+    let _ = skipped.route("/:id").get(skipRoute).get(probe)
+    let _ = app.mount("/route-meta", skipped.useMiddleware(probe))
+    let hops = createApp().set("owner", "hops").set("trust proxy", "2").set("subdomain offset", "-1")
+    let _ = app.mount("/hops", hops.get("/", probe))
+    let named = createApp().set("owner", "named").set("trust proxy", "loopback, linklocal, uniquelocal, 192.0.2.0/25, 2001:db8:abcd::/48, 198.51.100.0/255.255.255.0, 2001:db8:ee::1")
+    let _ = app.mount("/named", named.get("/", probe))
+    let custom = createApp().set("owner", "custom")
+        .trustProxyWith((address: string, hop: int) => hop == 0 || address == "198.51.100.8")
+        .queryParserWith((raw: string) => [QueryParameter { name: "raw", value: raw }])
+    let _ = custom.param("id", observeRoute)
+    let _ = custom.useMiddleware(body.jsonParser()).post("/:id", probe)
+    let customChild = createApp().set("owner", "customChild")
+    let _ = custom.mount("/child", customChild.get("/", probe))
+    let _ = app.mount("/custom", custom)
+    let port = match json.parseValue(env.get("BOOT_REQUEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    let server = await app.listenOn(ServerConfig { host: "127.0.0.1", port: port, maxRequestBodyBytes: 1024 })
+    let _ = await server.closed()
+}

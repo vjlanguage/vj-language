@@ -1,0 +1,143 @@
+import boot from "backendBoot"
+import body from "backendBoot/body"
+import { JsonReviver, ParserKind, RevivedValue, TypeSelector, VerifyCharset } from "backendBoot/body"
+import { Body, Context, FrameworkError, Next, Outcome, Response } from "backendBoot"
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import bytes from "std.bytes"
+import strings from "std.string"
+import env from "std.env"
+
+func reply(status: int, value: JsonValue) -> Outcome {
+    return Outcome::Respond(Response { status: status, headers: [], body: json.stringifyValue(value), filePath: "", removeFileAfterOpen: false })
+}
+async func echo(context: Context, _next: Next) -> Outcome {
+    let value = match context.state.readBody() {
+        Body::Unparsed => JsonValue::String("unparsed"),
+        Body::Undefined => JsonValue::String("unparsed"),
+        Body::Json(value) => value,
+        Body::Text(value) => JsonValue::String(value),
+        Body::Form(value) => value,
+        Body::Raw(value) => JsonValue::Integer(bytes.len(value)),
+    }
+    if json.stringifyValue(context.state.readLocals()) != "{}" { throw "Request locals leaked"; }
+    return reply(200, value)
+}
+async func failed(error: FrameworkError, _context: Context, _next: Next) -> Outcome {
+    return reply(error.status, JsonValue::Integer(error.status))
+}
+func revise(key: string, item: JsonValue) -> RevivedValue {
+    if key == "remove" || key == "1" { return RevivedValue::Delete; }
+    if key == "fail" { throw "rejected by reviver"; }
+    if key == "value" { return RevivedValue::Keep(JsonValue::String("revised")); }
+    return RevivedValue::Keep(item)
+}
+func removeRoot(key: string, item: JsonValue) -> RevivedValue {
+    if key == "" { return RevivedValue::Delete; }
+    return RevivedValue::Keep(item)
+}
+func shouldParse(context: Context) -> bool {
+    for field in context.request.headers {
+        if strings.toLower(field.name) == "x-parse" && field.value == "yes" { return true; }
+    }
+    return false
+}
+async func traceReviver(context: Context, next: Next) -> Outcome {
+    mut trace: [JsonValue] = []
+    mut options = body.options(ParserKind::Json)
+    options.reviver = JsonReviver::Apply((key: string, item: JsonValue) => {
+        trace.append(JsonValue::String(key))
+        if key == "" {
+            return RevivedValue::Keep(JsonValue::Object([
+                JsonField { key: "value", value: item },
+                JsonField { key: "keys", value: JsonValue::Array(trace) },
+            ]))
+        }
+        return RevivedValue::Keep(item)
+    })
+    let middleware = body.parser(options)
+    return await middleware(context, next)
+}
+async func jsonShape(context: Context, _next: Next) -> Outcome {
+    match context.state.readBody() {
+        Body::Json(value) => { return reply(200, JsonValue::String(json.stringifyValue(value))); },
+        _ => { return reply(200, JsonValue::Null); },
+    }
+}
+async func main() -> int {
+    let app = boot.createApp().enable("feature").disable("off").local("title", JsonValue::String("application"))
+    if !app.enabled("feature") || !app.disabled("off") { throw "Application flags failed"; }
+    if json.stringifyValue(json.objectGet(app.locals(), "title")) != "\"application\"" { throw "Application locals failed"; }
+    mut small = body.options(ParserKind::Json)
+    small.limitBytes = 8
+    mut loose = body.options(ParserKind::Json)
+    loose.strict = false
+    mut limitedForm = body.options(ParserKind::Form)
+    limitedForm.parameterLimit = 2
+    mut verified = body.options(ParserKind::Json)
+    verified.verify = (_context: Context, _body: Bytes, _charset: VerifyCharset) => { throw "rejected"; }
+    mut verifyBytes = body.options(ParserKind::Json)
+    verifyBytes.verify = (_context: Context, data: Bytes, charset: VerifyCharset) => {
+        match charset {
+            VerifyCharset::Encoded(name) => {
+                if name != "utf-8" || !bytes.startsWith(data, bytes.fromString("{")) { throw "unexpected data"; }
+            },
+            VerifyCharset::Raw => { throw "unexpected charset"; },
+        }
+    }
+    mut verifyStatus = body.options(ParserKind::Raw)
+    verifyStatus.verify = (_context: Context, _data: Bytes, charset: VerifyCharset) => {
+        match charset {
+            VerifyCharset::Raw => {},
+            VerifyCharset::Encoded(_) => { throw "unexpected charset"; },
+        }
+        throw FrameworkError { status: 422, message: "rejected" }
+    }
+    mut noInflate = body.options(ParserKind::Raw)
+    noInflate.inflate = false
+    mut extended = body.options(ParserKind::Form)
+    extended.extended = true
+    mut shallow = body.options(ParserKind::Form)
+    shallow.extended = true
+    shallow.depth = 1
+    mut latinText = body.options(ParserKind::Text)
+    latinText.defaultCharset = "iso-8859-1"
+    mut latinForm = body.options(ParserKind::Form)
+    latinForm.defaultCharset = "iso-8859-1"
+    latinForm.charsetSentinel = true
+    latinForm.interpretNumericEntities = true
+    mut customType = body.options(ParserKind::Json)
+    customType.mediaTypes = ["application/vnd.test+json", "text/*"]
+    mut predicates = body.options(ParserKind::Json)
+    predicates.typeSelector = TypeSelector::Predicate(shouldParse)
+    mut revised = body.options(ParserKind::Json)
+    revised.reviver = JsonReviver::Apply(revise)
+    mut removed = body.options(ParserKind::Json)
+    removed.reviver = JsonReviver::Apply(removeRoot)
+    let _ = app.mount("/json-shape", boot.createRouter().useMiddleware(body.jsonParser()).all("/", jsonShape))
+    let _ = app.mount("/trace-reviver", boot.createRouter().useMiddleware(traceReviver).all("/", echo))
+    let _ = app.mount("/json", boot.createRouter().useMiddleware(body.jsonParser()).all("/", echo))
+    let _ = app.mount("/text", boot.createRouter().useMiddleware(body.textParser()).all("/", echo))
+    let _ = app.mount("/raw", boot.createRouter().useMiddleware(body.rawParser()).all("/", echo))
+    let _ = app.mount("/form", boot.createRouter().useMiddleware(body.urlencodedParser()).all("/", echo))
+    let _ = app.mount("/small", boot.createRouter().useMiddleware(body.parser(small)).all("/", echo))
+    let _ = app.mount("/loose", boot.createRouter().useMiddleware(body.parser(loose)).all("/", echo))
+    let _ = app.mount("/limited-form", boot.createRouter().useMiddleware(body.parser(limitedForm)).all("/", echo))
+    let _ = app.mount("/verified", boot.createRouter().useMiddleware(body.parser(verified)).all("/", echo))
+    let _ = app.mount("/verify-bytes", boot.createRouter().useMiddleware(body.parser(verifyBytes)).all("/", echo))
+    let _ = app.mount("/verify-status", boot.createRouter().useMiddleware(body.parser(verifyStatus)).all("/", echo))
+    let _ = app.mount("/no-inflate", boot.createRouter().useMiddleware(body.parser(noInflate)).all("/", echo))
+    let _ = app.mount("/extended", boot.createRouter().useMiddleware(body.parser(extended)).all("/", echo))
+    let _ = app.mount("/shallow", boot.createRouter().useMiddleware(body.parser(shallow)).all("/", echo))
+    let _ = app.mount("/latin-text", boot.createRouter().useMiddleware(body.parser(latinText)).all("/", echo))
+    let _ = app.mount("/latin-form", boot.createRouter().useMiddleware(body.parser(latinForm)).all("/", echo))
+    let _ = app.mount("/custom", boot.createRouter().useMiddleware(body.parser(customType)).all("/", echo))
+    let _ = app.mount("/predicate", boot.createRouter().useMiddleware(body.parser(predicates)).all("/", echo))
+    let _ = app.mount("/revived", boot.createRouter().useMiddleware(body.parser(revised)).all("/", echo))
+    let _ = app.mount("/removed", boot.createRouter().useMiddleware(body.parser(removed)).useMiddleware(body.jsonParser()).all("/", echo))
+    let _ = app.useError(failed)
+    let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    let server = await app.listen(port)
+    let _ = await server.closed()
+    return 0
+}

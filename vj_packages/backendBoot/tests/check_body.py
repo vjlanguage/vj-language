@@ -1,0 +1,158 @@
+"""Compare parser outcomes through real TCP against the pinned Express oracle."""
+import argparse
+import base64
+import gzip
+import http.client
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+import zlib
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('runtime', type=Path, nargs='?')
+    parser.add_argument('--reference-only', action='store_true')
+    parser.add_argument('--reference', type=Path, required=True)
+    parser.add_argument('--evidence', type=Path, required=True)
+    parser.add_argument('--program', action='store_true')
+    args = parser.parse_args()
+    args.evidence.mkdir(parents=True, exist_ok=True)
+    cases = []
+    def case(name, path, body, content_type='application/json', **headers):
+        data = body.encode() if isinstance(body, str) else body
+        cases.append(dict(name=name, path=path, body=base64.b64encode(data).decode(), headers={'content-type':content_type, **headers}))
+    case('json-object', '/json', '{"hello":"世界"}')
+    case('json-duplicate-object-names', '/json-shape',
+         '{"z":1,"10":10,"z":2,"2":{"same":1,"same":2},"01":1,"4294967295":5,"4294967294":4,"0":0}')
+    case('json-reviver-property-traversal', '/trace-reviver',
+         '{"z":{"first":0},"20":20,"z":{"last":1},"3":3,"items":[{"b":1,"2":2,"1":1}]}')
+    case('json-array', '/json', '[1,true,null]')
+    case('json-empty', '/json', '')
+    case('json-whitespace', '/json', '  ')
+    case('json-invalid', '/json', '{')
+    case('json-scalar-rejected', '/json', '42')
+    case('json-null-rejected', '/json', 'null')
+    case('json-scalar-loose', '/loose', '42')
+    case('json-null-loose', '/loose', 'null')
+    case('wrong-content-type', '/json', '{}', 'text/plain')
+    case('json-charset', '/json', '{}', 'application/json; charset="UTF-8"')
+    case('unsupported-charset', '/json', '{}', 'application/json; charset=iso-8859-1')
+    case('byte-limit-ascii', '/small', '{"a":123}')
+    case('byte-limit-unicode', '/small', '{"a":"中"}')
+    case('text', '/text', 'hello 世界', 'text/plain')
+    case('raw-binary', '/raw', bytes([0,255,128,10]), 'application/octet-stream')
+    case('form-duplicates', '/form', 'x=1&x=2&empty=&space=a+b', 'application/x-www-form-urlencoded')
+    case('form-unicode', '/form', 'name=%E4%B8%AD&x=%2B', 'application/x-www-form-urlencoded')
+    case('form-flat-brackets', '/form', 'x[a]=b&x[]=c', 'application/x-www-form-urlencoded')
+    case('form-parameter-limit', '/limited-form', 'a=1&b=2&c=3', 'application/x-www-form-urlencoded')
+    case('verification-error', '/verified', '{}')
+    case('second-request-isolated', '/json', '{"second":true}')
+    form_type = 'application/x-www-form-urlencoded'
+    binary_type = 'application/octet-stream'
+    encoded_json = b'{"compressed":true}'
+    case('gzip-json', '/json', gzip.compress(encoded_json, mtime=0), **{'content-encoding':'gzip'})
+    case('deflate-json', '/json', zlib.compress(encoded_json), **{'content-encoding':'deflate'})
+    brotli = subprocess.check_output([
+        'node', '-e', "process.stdout.write(require('node:zlib').brotliCompressSync(Buffer.from(process.argv[1])))",
+        encoded_json.decode()
+    ])
+    case('brotli-json', '/json', brotli, **{'content-encoding':'br'})
+    case('gzip-malformed', '/json', b'not compressed', **{'content-encoding':'gzip'})
+    case('gzip-truncated', '/json', gzip.compress(encoded_json, mtime=0)[:-2], **{'content-encoding':'gzip'})
+    case('gzip-after-inflate-limit', '/small', gzip.compress(encoded_json, mtime=0), **{'content-encoding':'gzip'})
+    case('gzip-exact-inflated-limit', '/small', gzip.compress(b'{"x":12}', mtime=0), **{'content-encoding':'gzip'})
+    case('gzip-raw', '/raw', gzip.compress(bytes([0, 255, 128]), mtime=0), binary_type, **{'content-encoding':'gzip'})
+    case('gzip-disabled', '/no-inflate', gzip.compress(b'raw', mtime=0), binary_type, **{'content-encoding':'gzip'})
+    case('identity-with-inflate-disabled', '/no-inflate', b'raw', binary_type, **{'content-encoding':'identity'})
+    case('empty-encoding-is-identity', '/json', encoded_json, **{'content-encoding':''})
+    case('unsupported-encoding', '/json', encoded_json, **{'content-encoding':'compress'})
+    case('stacked-encodings', '/json', encoded_json, **{'content-encoding':'gzip, br'})
+    case('verify-inflated-bytes', '/verify-bytes', gzip.compress(encoded_json, mtime=0), **{'content-encoding':'gzip'})
+    case('verify-custom-status', '/verify-status', b'raw', binary_type)
+    case('verify-before-json', '/verify-bytes', gzip.compress(b'[]', mtime=0), **{'content-encoding':'gzip'})
+    case('json-utf8-bom', '/json', b'\xef\xbb\xbf{}')
+    case('json-utf8-alias-rejected', '/json', '{}', 'application/json; charset=utf8')
+    case('json-first-charset-wins', '/json', '{}', 'application/json; charset=utf-8; charset=latin1')
+    case('json-quoted-parameter', '/json', '{}', 'application/json; note="ignored; charset=latin1"; charset=utf-8')
+    case('json-utf16le', '/json', '{"x":"世界"}'.encode('utf-16-le'), 'application/json; charset=utf-16le')
+    case('json-utf16be-bom', '/json', b'\xfe\xff' + '{"x":"世界"}'.encode('utf-16-be'), 'application/json; charset=utf-16be')
+    case('text-malformed-utf8', '/text', b'hello \xf0\x9f!', 'text/plain')
+    case('text-default-latin1', '/latin-text', b'caf\xe9', 'text/plain')
+    case('text-charset-override', '/latin-text', '世界', 'text/plain; charset=UTF-8')
+    case('text-windows1252', '/text', b'\x80', 'text/plain; charset=windows-1252')
+    case('text-invalid-charset', '/text', b'raw', 'text/plain; charset=unrecognized')
+    case('raw-ignores-charset', '/raw', b'raw', binary_type + '; charset=unrecognized')
+    case('form-extended-nested', '/extended', 'user[name]=Lin&user[roles][]=a&user[roles][]=b&users[2][id]=z&users[0][id]=x', form_type)
+    case('form-extended-objects', '/extended', 'a[][x]=1&a[][y]=2&b[2]=3&b[0]=1&b[1]=2', form_type)
+    case('form-extended-index-cap', '/extended', 'x[100]=c&x[101]=d', form_type)
+    case('form-extended-mixed-keys', '/extended', 'x[1]=a&x[key]=b&x[0]=c', form_type)
+    case('form-extended-collision', '/extended', 'x=first&x[a]=second&y[a]=first&y=second', form_type)
+    case('form-depth-rejected', '/shallow', 'a[b][c]=1', form_type)
+    case('form-depth-within-limit', '/shallow', 'a[b]=1', form_type)
+    case('form-default-depth', '/extended', 'a' + '[x]' * 33 + '=1', form_type)
+    case('form-empty-segments-count', '/limited-form', 'a=1&&', form_type)
+    case('form-prototype-names', '/extended', '__proto__[bad]=x&constructor=y&toString=z&x[__proto__]=b', form_type)
+    case('form-latin1', '/form', 'name=caf%E9', form_type + '; charset=iso-8859-1')
+    case('form-latin1-default-entities', '/latin-form', 'name=caf%E9&symbol=%26%23128222%3B', form_type)
+    case('form-latin1-sentinel', '/latin-form', 'utf8=%26%2310003%3B&name=caf%E9', form_type + '; charset=utf-8')
+    case('form-utf8-sentinel', '/latin-form', 'utf8=%E2%9C%93&name=%E4%B8%AD', form_type)
+    case('form-unsupported-charset', '/form', 'x=y', form_type + '; charset=windows-1252')
+    case('form-malformed-escape', '/form', 'x=%E2%ZZ+z&y=%E2%9C%93', form_type)
+    case('type-list-vendor', '/custom', '{}', 'application/vnd.test+json')
+    case('type-list-wildcard', '/custom', '{}', 'text/x-example')
+    case('type-list-miss', '/custom', '{}')
+    case('type-predicate-accepts', '/predicate', '{}', 'application/octet-stream', **{'x-parse':'yes'})
+    case('type-predicate-rejects', '/predicate', '{}')
+    case('json-reviver', '/revived', '{"nested":{"value":1,"remove":true},"items":[0,1,2]}')
+    case('json-reviver-empty', '/revived', '')
+    case('json-reviver-throws', '/revived', '{"fail":true}')
+    case('json-reviver-deleted-root-with-second-parser', '/removed', '{}')
+    inputs=args.evidence/'inputs.json';inputs.write_text(json.dumps(cases,indent=2)+'\n')
+    oracle=args.evidence/'express.json'
+    subprocess.run(['node',str(Path(__file__).with_name('bodyReference.cjs')),str(args.reference.resolve()),str(inputs.resolve()),str(oracle.resolve())],check=True)
+    if args.reference_only:
+        print(f'PASS {len(cases)} Express oracle TCP cases')
+        return
+    if args.runtime is None:
+        parser.error('runtime is required without --reference-only')
+    expected=json.loads(oracle.read_text())['cases']
+    entry=Path(__file__).with_name('bodyService.vj').resolve()
+    runtime=str(args.runtime.resolve())
+    with tempfile.TemporaryDirectory(prefix='backend-body-') as directory:
+        if args.program:
+            output=args.evidence.resolve()/'bodyService.vjp'
+            subprocess.run([runtime,'build',str(entry),'--no-env','-o',str(output)],check=True)
+            entry=output
+        with socket.socket() as lease:
+            lease.bind(('127.0.0.1',0));port=lease.getsockname()[1]
+        results=[]
+        with (args.evidence/'server.log').open('w') as log:
+            proc=subprocess.Popen([runtime,'run',str(entry),'--no-env'],stdout=log,stderr=log,env=dict(os.environ,VJ_ROUTE_TEST_PORT=str(port)))
+            try:
+                deadline=time.monotonic()+15
+                while True:
+                    try:
+                        with socket.create_connection(('127.0.0.1',port),timeout=0.2):break
+                    except OSError:
+                        if proc.poll() is not None or time.monotonic()>deadline:raise AssertionError('Server startup failed; inspect server.log')
+                        time.sleep(0.03)
+                for item,want in zip(cases,expected):
+                    conn=http.client.HTTPConnection('127.0.0.1',port,timeout=10)
+                    try:
+                        conn.request('POST',item['path'],base64.b64decode(item['body']),item['headers'])
+                        reply=conn.getresponse();got=dict(name=item['name'],status=reply.status,body=json.loads(reply.read()))
+                        results.append(got);assert got==want,(got,want)
+                    finally:conn.close()
+                proc.send_signal(signal.SIGTERM);assert proc.wait(timeout=5)==0
+            finally:
+                if proc.poll() is None:proc.kill();proc.wait()
+                (args.evidence/'results.json').write_text(json.dumps(results,indent=2)+'\n')
+    print(f'PASS {len(results)} parser TCP cases; program={args.program}')
+
+if __name__=='__main__':main()

@@ -1,7 +1,12 @@
 import http from "std.http"
-import { Request, Response, Header, Server, ServerConfig } from "std.http"
+import { Request, Response, Header, Server, ServerConfig, ResponseHandle } from "std.http"
+import bytes from "std.bytes"
 import strings from "std.string"
+import { JsonValue } from "std.jsonValue"
+import { Body, RequestState } from "./types"
+import { RouteLookup } from "./types"
 import matcher from "./matcher"
+import finalHandler from "./finalHandler"
 import { Action, Application, Context, DispatchMode, DispatchNext, DispatchView, ErrorCause, FrameworkError, Handler, Layer, Middleware, Next, Outcome, ParameterHandler, ParameterLookup, ParameterValue, PathMatch, PathParameter, RouteState, RouterState } from "./types"
 
 enum ParameterDecision { Continue, SkipRoute, ExitRouter, Fail(FrameworkError, ErrorCause) }
@@ -44,6 +49,19 @@ struct ParameterPass {
 func response(status: int, body: string, headers: [Header]) -> Response {
     return Response { status: status, body: body, headers: headers, filePath: "", removeFileAfterOpen: false }
 }
+func stagedResponse(value: Response, state: RequestState) -> Response {
+    mut headers: [Header] = []
+    for candidate in state.readResponseHeaders() {
+        mut replaced = false
+        for selected in value.headers {
+            if strings.toLower(candidate.name) == strings.toLower(selected.name) { replaced = true; }
+        }
+        if !replaced { headers.append(candidate); }
+    }
+    for selected in value.headers { headers.append(selected); }
+    return Response { status: value.status, headers: headers, body: value.body,
+        filePath: value.filePath, removeFileAfterOpen: value.removeFileAfterOpen }
+}
 func requestPath(request: Request, path: string) -> Request {
     return Request { method: request.method, path: path, query: request.query, headers: request.headers,
         body: request.body, bodyBytes: request.bodyBytes, multipartParts: request.multipartParts,
@@ -51,15 +69,15 @@ func requestPath(request: Request, path: string) -> Request {
 }
 func scoped(context: Context, path: string, baseUrl: string, parameters: [PathParameter], application: Application) -> Context {
     return Context { request: requestPath(context.request, path), baseUrl: baseUrl,
-        originalUrl: context.originalUrl, parameters: parameters, application: application, errorCause: context.errorCause }
+        originalUrl: context.originalUrl, parameters: parameters, application: application, errorCause: context.errorCause, state: context.state }
 }
 func updatedParameters(context: Context, parameters: [PathParameter]) -> Context {
     return Context { request: context.request, baseUrl: context.baseUrl, originalUrl: context.originalUrl,
-        parameters: parameters, application: context.application, errorCause: context.errorCause }
+        parameters: parameters, application: context.application, errorCause: context.errorCause, state: context.state }
 }
 func withCause(context: Context, cause: ErrorCause) -> Context {
     return Context { request: context.request, baseUrl: context.baseUrl, originalUrl: context.originalUrl,
-        parameters: context.parameters, application: context.application, errorCause: cause }
+        parameters: context.parameters, application: context.application, errorCause: cause, state: context.state }
 }
 func layerCursor(context: Context, outer: DispatchNext) -> Cursor {
     mut index = 0
@@ -428,6 +446,15 @@ async func advance(scope: RouterDispatch, context: Context, mode: DispatchMode) 
                 if context.request.method == "OPTIONS" { scope.advertise(route); }
                 return await advance(scope, context, mode)
             }
+            mut methods: [string] = []
+            for entry in route.read() {
+                if entry.registersMethod {
+                    mut known = false
+                    for selected in methods { if selected == entry.method { known = true; } }
+                    if !known { methods.append(entry.method); }
+                }
+            }
+            context.state.writeRoute(RouteLookup::Found(route.path, methods))
         },
         _ => {},
     }
@@ -585,19 +612,42 @@ async func finishApp(action: Action) -> Outcome {
         _ => { return Outcome::Fallthrough(actionContext(action)); },
     }
 }
-export async func handle(router: RouterState, request: Request) -> Response {
+func requestContext(router: RouterState, request: Request, handle: ResponseHandle?) -> Context {
     mut originalUrl = request.path
     if request.query != "" { originalUrl = `${originalUrl}?${request.query}`; }
-    let context = Context { request: request, baseUrl: "", originalUrl: originalUrl, parameters: [], application: router.application, errorCause: ErrorCause::None }
+    mut body = Body::Unparsed
+    mut locals = JsonValue::Object([])
+    mut responseHeaders: [Header] = []
+    if router.isApplication && router.application.enabled("x-powered-by") {
+        responseHeaders.append(Header { name: "X-Powered-By", value: "Express" })
+    }
+    mut responseStatus = 200
+    mut activeRoute = RouteLookup::Missing
+    let state = RequestState {
+        responseHandle: handle,
+        readRoute: () => activeRoute,
+        writeRoute: (value: RouteLookup) => { activeRoute = value },
+        readBody: () => body, writeBody: (value: Body) => { body = value },
+        readLocals: () => locals, writeLocals: (value: JsonValue) => { locals = value },
+        readResponseHeaders: () => responseHeaders,
+        writeResponseHeaders: (value: [Header]) => { responseHeaders = value },
+        readResponseStatus: () => responseStatus,
+        writeResponseStatus: (value: int) => { responseStatus = value },
+    }
+    return Context { request: request, baseUrl: "", originalUrl: originalUrl, parameters: [], application: router.application, errorCause: ErrorCause::None, state: state }
+}
+async func dispatchRequest(router: RouterState, context: Context) -> Outcome {
     mut live = context
     let view = DispatchView { read: () => live, write: (context: Context) => { live = context; } }
     let outer = DispatchNext { proceed: (action: Action) => { view.write(actionContext(action)); return finishApp(action); },
         reject: (error: FrameworkError, cause: ErrorCause) => finishApp(Action::Fail(error, withCause(context, cause))),
         update: (_context: Context) => {}, view: view }
-    let result = await dispatch(router, context, outer)
+    return await dispatch(router, context, outer)
+}
+func materialize(result: Outcome, state: RequestState) -> Response {
     match result {
-        Outcome::Respond(value) => { return value; },
-        Outcome::Fallthrough(_context) => { return response(404, "not found", []); },
+        Outcome::Respond(value) => { return stagedResponse(value, state); },
+        Outcome::Fallthrough(_context) => { return stagedResponse(response(404, "not found", []), state); },
         Outcome::Failed(error, failed) => {
             match failed.errorCause {
                 ErrorCause::Original(_reason) => {
@@ -608,10 +658,40 @@ export async func handle(router: RouterState, request: Request) -> Response {
             if error.message == "continuation_already_called" {
                 return response(500, "{\"error\":\"continuation_already_called\"}", [Header { name: "content-type", value: "application/json" }])
             }
-            return response(error.status, error.message, [])
+            return stagedResponse(response(error.status, error.message, []), state)
         },
     }
 }
+export async func handle(router: RouterState, request: Request) -> Response {
+    let context = requestContext(router, request, null)
+    return materialize(await dispatchRequest(router, context), context.state)
+}
+async func handleLive(router: RouterState, request: Request, handle: ResponseHandle) -> void {
+    let context = requestContext(router, request, handle)
+    let result = await dispatchRequest(router, context)
+    if http.liveHeadersSent(handle) {
+        match result {
+            Outcome::Failed(_error, _context) => { http.liveDestroy(handle); },
+            _ => {},
+        }
+        return
+    }
+    let value = match result {
+        Outcome::Respond(response) => stagedResponse(response, context.state),
+        Outcome::Fallthrough(fallen) => finalHandler.notFound(request, fallen, router.application),
+        Outcome::Failed(error, failed) => finalHandler.failure(error, failed, router.application),
+    }
+    if value.filePath == "" {
+        let _ = http.liveSend(handle, value.status, value.headers, bytes.fromString(value.body))
+        return
+    }
+    let transfer = await http.liveSendFile(handle, value)
+    if transfer.status == 1 && !transfer.headersSent {
+        let error = FrameworkError { status: transfer.httpStatus, message: transfer.error }
+        let failure = finalHandler.failure(error, context, router.application)
+        let _ = http.liveSend(handle, failure.status, failure.headers, bytes.fromString(failure.body))
+    }
+}
 export func listen(router: RouterState, config: ServerConfig) -> Task<Server> {
-    return http.listen(config, (request: Request) => handle(router, request))
+    return http.listenLiveNodeTargets(config, (request: Request, handle: ResponseHandle) => handleLive(router, request, handle))
 }

@@ -1,0 +1,866 @@
+import bytes from "std.bytes"
+import { sha1Base64 } from "std.crypto"
+import clock from "std.clock"
+import crypto from "std.crypto"
+import datetime from "std.datetime"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+import http from "std.http"
+import { Header, Response, ResponseHandle } from "std.http"
+import strings from "std.string"
+import requests from "./request"
+import views from "./views"
+import { charset, mimeType } from "./mime"
+import { Application, Body, Context, FrameworkError, Outcome, ParameterLookup, PathParameter, QueryParserLookup, RouteLookup, TrustProxyLookup } from "./types"
+import { Request } from "std.http"
+import transforms from "./jsonTransform"
+import { JsonReplacer, JsonTransform } from "./jsonTransform"
+import { QueryParameter } from "std.url"
+import { ContentMatch, RangeResult, TrustProxy } from "./request"
+import matcher from "./matcher"
+import proxy from "./proxy"
+import form from "./form"
+
+export struct ResponseDraft {
+    context: Context,
+}
+export struct Link { relation: string, target: string }
+export enum SameSite { Unspecified, Strict, Lax, None }
+export enum CookiePriority { Unspecified, Low, Medium, High }
+export enum CookieLifetime { Session, Expires(int), MaxAgeMilliseconds(int) }
+export struct CookieOptions {
+    domain: string,
+    path: string,
+    lifetime: CookieLifetime,
+    httpOnly: bool,
+    secure: bool,
+    sameSite: SameSite,
+    priority: CookiePriority,
+    partitioned: bool,
+}
+export type Render = func(ResponseDraft) -> Task<Outcome>
+export struct Representation {
+    mediaType: string,
+    render: Render,
+}
+
+export func response(context: Context) -> ResponseDraft {
+    return ResponseDraft { context: context }
+}
+
+export func cookieOptions() -> CookieOptions {
+    return CookieOptions {
+        domain: "", path: "/", lifetime: CookieLifetime::Session,
+        httpOnly: false, secure: false, sameSite: SameSite::Unspecified,
+        priority: CookiePriority::Unspecified, partitioned: false,
+    }
+}
+
+const headerToken = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'*+-.^_`|~"
+const hexDigits = "0123456789ABCDEF"
+const unreserved = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.!~*'()"
+
+func header(name: string, value: string, live: bool) -> Header {
+    if name == "" || !strings.allAsciiIn(name, headerToken) {
+        throw "Invalid header name: " + name
+    }
+    let key = strings.toLower(name)
+    if !live && (key == "content-length" || key == "transfer-encoding" || key == "date") {
+        throw "Transport owns response header: " + name
+    }
+    if live && key == "transfer-encoding" && strings.toLower(strings.trim(value)) != "chunked" {
+        throw "Unsupported Transfer-Encoding: " + value
+    }
+    let data = bytes.fromString(value)
+    mut continuation = false
+    for index in 0..bytes.len(data) {
+        let digit = bytes.at(data, index) ?? 0
+        if (digit < 32 && digit != 9) || digit == 127 {
+            throw "Invalid header value for " + name
+        }
+        if live && digit >= 128 {
+            if continuation && digit <= 191 { continuation = false; }
+            else if !continuation && (digit == 194 || digit == 195) { continuation = true; }
+            else { throw "Invalid header value for " + name; }
+        } else if continuation { throw "Invalid header value for " + name; }
+    }
+    if continuation { throw "Invalid header value for " + name; }
+    return Header { name: name, value: value }
+}
+
+func utf8Type(mediaType: string) -> string {
+    let parts = strings.split(mediaType, ";")
+    mut result = strings.trim(parts[0])
+    for index in 1..parts.length {
+        let part = strings.trim(parts[index])
+        if part != "" && !strings.startsWith(strings.toLower(part), "charset=") {
+            result = result + "; " + part
+        }
+    }
+    return result + "; charset=utf-8"
+}
+
+func withDefaultCharset(mediaType: string) -> string {
+    let parameters = strings.split(strings.toLower(mediaType), ";")
+    for index in 1..parameters.length {
+        if strings.startsWith(strings.trim(parameters[index]), "charset=") { return mediaType; }
+    }
+    let encoding = charset(mediaType)
+    if encoding != null { return mediaType + "; charset=" + strings.toLower(encoding); }
+    return mediaType
+}
+
+export func encode(value: string, safe: string, preserveEscapes: bool) -> string {
+    let scalars = strings.scalarLen(value)
+    mut result = ""
+    for index in 0..scalars {
+        let piece = strings.sliceScalars(value, index, index + 1)
+        if strings.allAsciiIn(piece, safe) {
+            result = result + piece
+        } else {
+            if preserveEscapes && piece == "%" && index + 2 < scalars
+                && strings.allAsciiIn(strings.sliceScalars(value, index + 1, index + 3), "0123456789ABCDEFabcdef") {
+                result = result + "%"
+            } else {
+                let data = bytes.fromString(piece)
+                for offset in 0..bytes.len(data) {
+                    let digit = bytes.at(data, offset) ?? 0
+                    let high = digit / 16
+                    let low = digit % 16
+                    result = result + "%" + strings.substring(hexDigits, high, high + 1)
+                        + strings.substring(hexDigits, low, low + 1)
+                }
+            }
+        }
+    }
+    return result
+}
+
+export func escapeHtml(text: string) -> string {
+    let ampersands = strings.replace(text, "&", "&amp;")
+    let angles = strings.replace(strings.replace(ampersands, "<", "&lt;"), ">", "&gt;")
+    return strings.replace(strings.replace(angles, "\"", "&quot;"), "'", "&#39;")
+}
+
+func liveHandle(draft: ResponseDraft) -> ResponseHandle {
+    let handle = draft.context.state.responseHandle
+    if handle != null { return handle; }
+    throw "Response streaming requires a live listener"
+}
+
+func checkHeaders(draft: ResponseDraft) -> void {
+    if draft.headersSent() { throw "Cannot set headers after they are sent to the client"; }
+}
+
+func finishLive(handle: ResponseHandle, status: int, headers: [Header], body: Bytes) -> void {
+    if http.liveHeadersSent(handle) {
+        let _ = http.liveEnd(handle, body)
+    } else {
+        let _ = http.liveSend(handle, status, headers, body)
+    }
+}
+
+func result(draft: ResponseDraft, body: string) -> Outcome {
+    let raw = Response {
+        status: draft.statusCode(), headers: draft.context.state.readResponseHeaders(), body: body,
+        filePath: "", removeFileAfterOpen: false,
+    }
+    let handle = draft.context.state.responseHandle
+    if handle != null { finishLive(handle, raw.status, raw.headers, bytes.fromString(body)); }
+    return Outcome::Respond(raw)
+}
+
+func prepareSend(draft: ResponseDraft, length: int, digest: func() -> string) -> ResponseDraft {
+    checkHeaders(draft)
+    let live = draft.context.state.responseHandle != null
+    if live {
+        if draft.get("Transfer-Encoding") != null { let _ = draft.remove("Content-Length"); }
+        else { let _ = draft.set("Content-Length", strings.fromInt(length)); }
+    }
+    let setting = draft.context.application.setting("etag") ?? "weak"
+    if draft.get("ETag") == null && setting != "false" {
+        let tag = `"${hexadecimal(length)}-${digest()}"`
+        if setting == "strong" { let _ = draft.set("ETag", tag); }
+        else { let _ = draft.set("ETag", `W/${tag}`); }
+    }
+    let raw = Response {
+        status: draft.statusCode(), headers: draft.context.state.readResponseHeaders(), body: "",
+        filePath: "", removeFileAfterOpen: false,
+    }
+    mut selected = draft
+    if requests.fresh(draft.context.request, raw) { selected = draft.status(304); }
+    if selected.statusCode() == 204 || selected.statusCode() == 304 {
+        return selected.remove("Content-Type").remove("Content-Length").remove("Transfer-Encoding")
+    }
+    if selected.statusCode() == 205 && live { return selected.remove("Transfer-Encoding").set("Content-Length", "0"); }
+    return selected
+}
+
+func discardsBody(status: int) -> bool {
+    return status == 204 || status == 205 || status == 304
+}
+
+func finish(draft: ResponseDraft, body: string) -> Outcome {
+    let selected = prepareSend(draft, strings.byteLen(body), () => sha1Base64(body))
+    if discardsBody(selected.statusCode()) { return result(selected, ""); }
+    return result(selected, body)
+}
+
+func hexadecimal(value: int) -> string {
+    if value == 0 { return "0"; }
+    mut remaining = value
+    mut result = ""
+    while remaining > 0 {
+        let digit = remaining % 16
+        result = strings.substring("0123456789abcdef", digit, digit + 1) + result
+        remaining = remaining / 16
+    }
+    return result
+}
+
+func jsonIndent(value: JsonValue?) -> string {
+    mut count = 0
+    match value ?? JsonValue::Null {
+        JsonValue::String(indent) => {
+            if strings.scalarLen(indent) > 10 { return strings.sliceScalars(indent, 0, 10); }
+            return indent
+        },
+        JsonValue::Integer(number) => { count = number; },
+        JsonValue::Float(number) => {
+            if number >= 10.0 { return "          "; }
+            if number >= 1.0 { count = number as int; }
+        },
+        _ => {},
+    }
+    if count <= 0 { return ""; }
+    if count >= 10 { return "          "; }
+    return strings.sliceScalars("          ", 0, count)
+}
+
+func jsonLine(depth: int, indent: string) -> string {
+    mut parts = ["\n"]
+    for _index in 0..depth { parts.append(indent); }
+    return strings.concatParts(parts)
+}
+
+func prettyJson(compact: string, indent: string) -> string {
+    let length = strings.scalarLen(compact)
+    mut parts: [string] = []
+    mut depth = 0
+    mut inString = false
+    mut escaped = false
+    mut previous = ""
+    for index in 0..length {
+        let piece = strings.sliceScalars(compact, index, index + 1)
+        if inString {
+            parts.append(piece)
+            if escaped { escaped = false; }
+            else if piece == "\\" { escaped = true; }
+            else if piece == "\"" { inString = false; }
+        } else if piece == "{" || piece == "[" {
+            parts.append(piece)
+            depth = depth + 1
+            let next = strings.sliceScalars(compact, index + 1, index + 2)
+            if next != "}" && next != "]" { parts.append(jsonLine(depth, indent)); }
+        } else if piece == "}" || piece == "]" {
+            depth = depth - 1
+            if previous != "{" && previous != "[" { parts.append(jsonLine(depth, indent)); }
+            parts.append(piece)
+        } else if piece == "," {
+            parts.append("," + jsonLine(depth, indent))
+        } else if piece == ":" {
+            parts.append(": ")
+        } else {
+            parts.append(piece)
+            if piece == "\"" { inString = true; }
+        }
+        previous = piece
+    }
+    return strings.concatParts(parts)
+}
+
+func jsonBody(context: Context, value: JsonValue) -> string {
+    mut selected = value
+    match context.application.findJsonReplacer() {
+        JsonReplacer::None => {},
+        JsonReplacer::Fields(names) => { selected = transforms.selectFields(value, names); },
+        JsonReplacer::Callback(transform) => {
+            match transforms.replace("", value, transform) {
+                JsonTransform::Keep(updated) => { selected = updated; },
+                JsonTransform::Omit => { return ""; },
+            }
+        },
+    }
+    mut body = json.stringifyValue(selected)
+    let indent = jsonIndent(context.application.settingValue("json spaces"))
+    if indent != "" { body = prettyJson(body, indent); }
+    if context.application.enabled("json escape") {
+        body = strings.replace(strings.replace(strings.replace(body, "<", "\\u003c"), ">", "\\u003e"), "&", "\\u0026")
+    }
+    return body
+}
+
+impl ResponseDraft {
+    func app() -> Application { return self.context.application; }
+    func req() -> RequestView { return RequestView { context: self.context }; }
+    func request() -> Request { return self.context.request; }
+    func locals() -> JsonValue { return self.context.state.readLocals(); }
+    func local(name: string, value: JsonValue) -> ResponseDraft {
+        self.context.state.writeLocals(json.objectSet(self.locals(), name, value))
+        return self
+    }
+    func status(code: int) -> ResponseDraft {
+        checkHeaders(self)
+        if code < 100 || code > 999 { throw "Invalid status code: " + strings.fromInt(code); }
+        self.context.state.writeResponseStatus(code)
+        return self
+    }
+
+    func statusCode() -> int {
+        return self.context.state.readResponseStatus()
+    }
+
+    func getAll(name: string) -> [string] {
+        let key = strings.toLower(name)
+        mut values: [string] = []
+        for field in self.context.state.readResponseHeaders() {
+            if strings.toLower(field.name) == key { values.append(field.value); }
+        }
+        return values
+    }
+
+    func get(name: string) -> string? {
+        let values = self.getAll(name)
+        if values.length == 0 { return null; }
+        return strings.concatParts(interleave(values, ", "))
+    }
+
+    func remove(name: string) -> ResponseDraft {
+        return self.setAll(name, [])
+    }
+
+    func setAll(name: string, values: [string]) -> ResponseDraft {
+        checkHeaders(self)
+        let key = strings.toLower(name)
+        let live = self.context.state.responseHandle != null
+        mut fields: [Header] = []
+        for field in self.context.state.readResponseHeaders() {
+            if strings.toLower(field.name) != key { fields.append(field); }
+        }
+        if key == "content-type" && values.length > 1 { throw "Content-Type must be a single value"; }
+        if key == "set-cookie" {
+            for value in values { fields.append(header(name, value, live)); }
+        } else if values.length > 0 {
+            let joined = strings.concatParts(interleave(values, ", "))
+            mut normalized = joined
+            if key == "content-type" { normalized = withDefaultCharset(joined); }
+            fields.append(header(name, normalized, live))
+        }
+        self.context.state.writeResponseHeaders(fields)
+        return self
+    }
+
+    func set(name: string, value: string) -> ResponseDraft {
+        return self.setAll(name, [value])
+    }
+
+    func setHeaders(fields: [Header]) -> ResponseDraft {
+        for field in fields { let _ = self.set(field.name, field.value); }
+        return self
+    }
+
+    func append(name: string, value: string) -> ResponseDraft {
+        return self.appendAll(name, [value])
+    }
+
+    func appendAll(name: string, additions: [string]) -> ResponseDraft {
+        mut values = self.getAll(name)
+        for value in additions { values.append(value); }
+        return self.setAll(name, values)
+    }
+
+    func contentType(mediaType: string) -> ResponseDraft {
+        return self.set("Content-Type", mimeType(mediaType) ?? "application/octet-stream")
+    }
+
+    func location(target: string) -> ResponseDraft {
+        return self.set("Location", encode(target, unreserved + ";,/?:@&=+$#[]", true))
+    }
+
+    func links(links: [Link]) -> ResponseDraft {
+        mut fields: [string] = []
+        let previous = self.get("Link") ?? ""
+        if previous != "" { fields.append(previous); }
+        for link in links {
+            fields.append("<" + link.target + ">; rel=\"" + link.relation + "\"")
+        }
+        return self.set("Link", strings.concatParts(interleave(fields, ", ")))
+    }
+
+    func vary(field: string) -> ResponseDraft {
+        let previous = self.get("Vary") ?? ""
+        if previous == "*" { return self; }
+        mut fields: [string] = []
+        for entry in strings.split(previous, ",") {
+            let name = strings.trim(entry)
+            if name != "" { fields.append(name); }
+        }
+        for entry in strings.split(field, ",") {
+            let name = strings.trim(entry)
+            if name == "*" { return self.set("Vary", "*"); }
+            if name == "" || !strings.allAsciiIn(name, headerToken) { throw "Invalid Vary field: " + name; }
+            mut found = false
+            for existing in fields {
+                if strings.toLower(name) == strings.toLower(existing) { found = true; }
+            }
+            if !found { fields.append(name); }
+        }
+        return self.set("Vary", strings.concatParts(interleave(fields, ", ")))
+    }
+
+    func attachment(filename: string) -> ResponseDraft {
+        if filename == "" { return self.set("Content-Disposition", attachmentHeader("")); }
+        let parts = strings.split(filename, "/")
+        let baseName = parts[parts.length - 1]
+        return self.contentType(baseName).set("Content-Disposition", attachmentHeader(baseName))
+    }
+
+    func cookie(name: string, value: string, options: CookieOptions) -> ResponseDraft {
+        return self.append("Set-Cookie", serializeCookie(name, value, options, options.lifetime))
+    }
+
+    func cookieJson(name: string, value: JsonValue, options: CookieOptions) -> ResponseDraft {
+        return self.cookie(name, "j:" + json.stringifyValue(value), options)
+    }
+
+    func signedCookie(name: string, value: string, secret: string, options: CookieOptions) -> ResponseDraft {
+        if secret == "" { throw "A secret is required for signed cookies"; }
+        let signature = crypto.hmacSha256(bytes.fromString(secret), bytes.fromString(value))
+        return self.cookie(name, "s:" + value + "." + base64Signature(signature), options)
+    }
+
+    func clearCookie(name: string, options: CookieOptions) -> ResponseDraft {
+        return self.append("Set-Cookie", serializeCookie(name, "", options, CookieLifetime::Expires(0)))
+    }
+
+    func send(body: string) -> Outcome {
+        let contentType = self.get("Content-Type") ?? "text/html"
+        return finish(self.set("Content-Type", utf8Type(contentType)), body)
+    }
+
+    func sendValue(value: JsonValue) -> Outcome {
+        match value {
+            JsonValue::Null => { return finish(self, ""); },
+            JsonValue::String(text) => { return self.send(text); },
+            _ => { return self.json(value); },
+        }
+    }
+
+    func json(value: JsonValue) -> Outcome {
+        mut draft = self
+        if self.get("Content-Type") == null { draft = self.contentType("json"); }
+        return draft.send(jsonBody(self.context, value))
+    }
+
+    func jsonp(value: JsonValue) -> Outcome {
+        let callbackName = self.context.application.setting("jsonp callback name") ?? "callback"
+        mut callbackValue = json.objectGet(request(self.context).query(), callbackName)
+        match callbackValue {
+            JsonValue::Array(items) => { if items.length > 0 { callbackValue = items[0]; } },
+            _ => {},
+        }
+        let callback = match callbackValue { JsonValue::String(name) => name, _ => "" }
+        mut draft = self
+        if self.get("Content-Type") == null {
+            draft = self.set("X-Content-Type-Options", "nosniff").contentType("json")
+        }
+        if callback == "" { return draft.send(jsonBody(self.context, value)); }
+        mut safeCallback = ""
+        for index in 0..strings.scalarLen(callback) {
+            let piece = strings.sliceScalars(callback, index, index + 1)
+            if strings.allAsciiIn(piece, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_[]$.") {
+                safeCallback = safeCallback + piece
+            }
+        }
+        let body = strings.replace(strings.replace(jsonBody(self.context, value), " ", "\\u2028"), " ", "\\u2029")
+        return draft.contentType("js").set("X-Content-Type-Options", "nosniff")
+            .send("/**/ typeof " + safeCallback + " === 'function' && " + safeCallback + "(" + body + ");")
+    }
+
+    func sendStatus(code: int) -> Outcome {
+        return self.status(code).contentType("txt").send(statusMessage(code))
+    }
+
+    func headersSent() -> bool {
+        let handle = self.context.state.responseHandle
+        if handle != null { return http.liveHeadersSent(handle); }
+        return false
+    }
+
+    func flushHeaders() -> ResponseDraft {
+        let handle = liveHandle(self)
+        if !self.headersSent() {
+            if !http.liveWriteHead(handle, self.statusCode(), self.context.state.readResponseHeaders()) {
+                throw "Could not write response headers"
+            }
+        }
+        return self
+    }
+
+    func writeHead(code: int, fields: [Header]) -> ResponseDraft {
+        return self.status(code).setHeaders(fields).flushHeaders()
+    }
+
+    func writeBytes(chunk: Bytes) -> bool {
+        let handle = liveHandle(self)
+        let _ = self.flushHeaders()
+        return http.liveWrite(handle, chunk)
+    }
+
+    func write(chunk: string) -> bool {
+        return self.writeBytes(bytes.fromString(chunk))
+    }
+
+    func end() -> Outcome {
+        return self.endBody("")
+    }
+
+    func endBody(body: string) -> Outcome {
+        return result(self, body)
+    }
+
+    func endBytes(body: Bytes) -> Outcome {
+        let handle = liveHandle(self)
+        let status = self.statusCode()
+        let headers = self.context.state.readResponseHeaders()
+        finishLive(handle, status, headers, body)
+        return Outcome::Respond(Response { status: status, headers: headers, body: "",
+            filePath: "", removeFileAfterOpen: false })
+    }
+
+    func sendBytes(body: Bytes) -> Outcome {
+        let _ = liveHandle(self)
+        mut draft = self
+        if draft.get("Content-Type") == null { draft = draft.contentType("application/octet-stream"); }
+        let selected = prepareSend(draft, bytes.len(body), () => crypto.sha1Base64Bytes(body))
+        if discardsBody(selected.statusCode()) { return selected.end(); }
+        return selected.endBytes(body)
+    }
+
+    func destroy() -> void {
+        http.liveDestroy(liveHandle(self))
+    }
+
+    func redirect(target: string) -> Outcome {
+        return self.redirectStatus(302, target)
+    }
+
+    func redirectStatus(code: int, target: string) -> Outcome {
+        let draft = self.status(code).location(target).vary("Accept")
+        let location = draft.get("Location") ?? ""
+        let accepted = requests.accepts(self.context.request, ["text/plain", "text/html"]) ?? ""
+        let message = statusMessage(code)
+        if accepted == "text/plain" {
+            return result(draft.contentType("txt"), message + ". Redirecting to " + location)
+        }
+        if accepted == "text/html" {
+            return result(draft.contentType("html"), "<!DOCTYPE html><head><title>" + message + "</title></head>"
+                + "<body><p>" + message + ". Redirecting to " + escapeHtml(location) + "</p></body>")
+        }
+        return draft.end()
+    }
+
+    func render(name: string, locals: JsonValue) -> Task<Outcome> {
+        return renderView(self, name, locals)
+    }
+
+    func format(choices: [Representation]) -> Task<Outcome> {
+        return negotiate(self, choices, Representation { mediaType: "", render: unavailable })
+    }
+
+    func formatWithFallback(choices: [Representation], fallback: Representation) -> Task<Outcome> {
+        return negotiate(self, choices, fallback)
+    }
+}
+
+async func renderView(draft: ResponseDraft, name: string, locals: JsonValue) -> Outcome {
+    return draft.send(await views.renderContext(draft.context, name, locals))
+}
+
+async func negotiate(draft: ResponseDraft, choices: [Representation], fallback: Representation) -> Outcome {
+    mut mediaTypes: [string] = []
+    for choice in choices { mediaTypes.append(choice.mediaType); }
+    let picked = requests.accepts(draft.context.request, mediaTypes) ?? ""
+    let negotiated = draft.vary("Accept")
+    for choice in choices {
+        if picked == choice.mediaType { return await choice.render(negotiated.contentType(choice.mediaType)); }
+    }
+    return await fallback.render(negotiated)
+}
+
+async func unavailable(_draft: ResponseDraft) -> Outcome {
+    throw FrameworkError { status: 406, message: "Not Acceptable" }
+}
+
+func interleave(values: [string], separator: string) -> [string] {
+    mut parts: [string] = []
+    for index in 0..values.length {
+        if index > 0 { parts.append(separator); }
+        parts.append(values[index])
+    }
+    return parts
+}
+
+func base64Signature(value: Bytes) -> string {
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    let length = bytes.len(value)
+    mut result = ""
+    mut offset = 0
+    while offset < length {
+        let first = bytes.at(value, offset) ?? 0
+        let second = bytes.at(value, offset + 1) ?? 0
+        let third = bytes.at(value, offset + 2) ?? 0
+        let a = first / 4
+        let b = (first % 4) * 16 + second / 16
+        let c = (second % 16) * 4 + third / 64
+        let d = third % 64
+        result = result + strings.substring(alphabet, a, a + 1) + strings.substring(alphabet, b, b + 1)
+        if offset + 1 < length { result = result + strings.substring(alphabet, c, c + 1); }
+        if offset + 2 < length { result = result + strings.substring(alphabet, d, d + 1); }
+        offset = offset + 3
+    }
+    return result
+}
+
+export func attachmentHeader(baseName: string) -> string {
+    if baseName == "" { return "attachment"; }
+    mut fallback = ""
+    for index in 0..strings.scalarLen(baseName) {
+        let piece = strings.sliceScalars(baseName, index, index + 1)
+        let data = bytes.fromString(piece)
+        let digit = bytes.at(data, 0) ?? 0
+        if bytes.len(data) == 1 && digit >= 32 && digit < 127 {
+            fallback = fallback + piece
+        } else {
+            fallback = fallback + "?"
+        }
+    }
+    let quoted = strings.replace(strings.replace(fallback, "\\", "\\\\"), "\"", "\\\"")
+    mut basic = "attachment; filename=\"" + quoted + "\""
+    if strings.allAsciiIn(fallback, headerToken) { basic = "attachment; filename=" + fallback; }
+    mut disposition = basic
+    if fallback != baseName {
+        disposition = basic + "; filename*=UTF-8''" + encode(baseName, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$&+-.^_`|~", false)
+    }
+    return disposition
+}
+
+func serializeCookie(name: string, value: string, options: CookieOptions, lifetime: CookieLifetime) -> string {
+    if name == "" || !strings.allAsciiIn(name, headerToken) { throw "Invalid cookie name: " + name; }
+    mut field = name + "=" + encode(value, unreserved, false)
+    mut expires = ""
+    match lifetime {
+        CookieLifetime::Expires(seconds) => {
+            expires = datetime.formatUtc(seconds, "%a, %d %b %Y %H:%M:%S GMT")
+        },
+        CookieLifetime::MaxAgeMilliseconds(milliseconds) => {
+            mut seconds = milliseconds / 1000
+            if milliseconds < 0 && milliseconds % 1000 != 0 { seconds = seconds - 1; }
+            field = field + "; Max-Age=" + strings.fromInt(seconds)
+            expires = datetime.formatUtc((clock.unixTimeMilliseconds() + milliseconds) / 1000, "%a, %d %b %Y %H:%M:%S GMT")
+        },
+        _ => {},
+    }
+    if options.domain != "" {
+        if !strings.allAsciiIn(options.domain, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.") {
+            throw "Invalid cookie domain: " + options.domain
+        }
+        field = field + "; Domain=" + options.domain
+    }
+    if options.path != "" {
+        if strings.contains(options.path, ";") { throw "Invalid cookie path: " + options.path; }
+        field = field + "; Path=" + options.path
+    }
+    if expires != "" { field = field + "; Expires=" + expires; }
+    if options.httpOnly { field = field + "; HttpOnly"; }
+    if options.secure { field = field + "; Secure"; }
+    if options.partitioned { field = field + "; Partitioned"; }
+    match options.priority {
+        CookiePriority::Low => { field = field + "; Priority=Low"; },
+        CookiePriority::Medium => { field = field + "; Priority=Medium"; },
+        CookiePriority::High => { field = field + "; Priority=High"; },
+        _ => {},
+    }
+    match options.sameSite {
+        SameSite::Strict => { field = field + "; SameSite=Strict"; },
+        SameSite::Lax => { field = field + "; SameSite=Lax"; },
+        SameSite::None => { field = field + "; SameSite=None"; },
+        _ => {},
+    }
+    return field
+}
+
+export func statusMessage(code: int) -> string {
+    if code == 100 { return "Continue"; }
+    if code == 101 { return "Switching Protocols"; }
+    if code == 102 { return "Processing"; }
+    if code == 103 { return "Early Hints"; }
+    if code == 200 { return "OK"; }
+    if code == 201 { return "Created"; }
+    if code == 202 { return "Accepted"; }
+    if code == 203 { return "Non-Authoritative Information"; }
+    if code == 204 { return "No Content"; }
+    if code == 205 { return "Reset Content"; }
+    if code == 206 { return "Partial Content"; }
+    if code == 207 { return "Multi-Status"; }
+    if code == 208 { return "Already Reported"; }
+    if code == 226 { return "IM Used"; }
+    if code == 300 { return "Multiple Choices"; }
+    if code == 301 { return "Moved Permanently"; }
+    if code == 302 { return "Found"; }
+    if code == 303 { return "See Other"; }
+    if code == 304 { return "Not Modified"; }
+    if code == 305 { return "Use Proxy"; }
+    if code == 307 { return "Temporary Redirect"; }
+    if code == 308 { return "Permanent Redirect"; }
+    if code == 400 { return "Bad Request"; }
+    if code == 401 { return "Unauthorized"; }
+    if code == 402 { return "Payment Required"; }
+    if code == 403 { return "Forbidden"; }
+    if code == 404 { return "Not Found"; }
+    if code == 405 { return "Method Not Allowed"; }
+    if code == 406 { return "Not Acceptable"; }
+    if code == 407 { return "Proxy Authentication Required"; }
+    if code == 408 { return "Request Timeout"; }
+    if code == 409 { return "Conflict"; }
+    if code == 410 { return "Gone"; }
+    if code == 411 { return "Length Required"; }
+    if code == 412 { return "Precondition Failed"; }
+    if code == 413 { return "Payload Too Large"; }
+    if code == 414 { return "URI Too Long"; }
+    if code == 415 { return "Unsupported Media Type"; }
+    if code == 416 { return "Range Not Satisfiable"; }
+    if code == 417 { return "Expectation Failed"; }
+    if code == 418 { return "I'm a Teapot"; }
+    if code == 421 { return "Misdirected Request"; }
+    if code == 422 { return "Unprocessable Entity"; }
+    if code == 423 { return "Locked"; }
+    if code == 424 { return "Failed Dependency"; }
+    if code == 425 { return "Too Early"; }
+    if code == 426 { return "Upgrade Required"; }
+    if code == 428 { return "Precondition Required"; }
+    if code == 429 { return "Too Many Requests"; }
+    if code == 431 { return "Request Header Fields Too Large"; }
+    if code == 451 { return "Unavailable For Legal Reasons"; }
+    if code == 500 { return "Internal Server Error"; }
+    if code == 501 { return "Not Implemented"; }
+    if code == 502 { return "Bad Gateway"; }
+    if code == 503 { return "Service Unavailable"; }
+    if code == 504 { return "Gateway Timeout"; }
+    if code == 505 { return "HTTP Version Not Supported"; }
+    if code == 506 { return "Variant Also Negotiates"; }
+    if code == 507 { return "Insufficient Storage"; }
+    if code == 508 { return "Loop Detected"; }
+    if code == 509 { return "Bandwidth Limit Exceeded"; }
+    if code == 510 { return "Not Extended"; }
+    if code == 511 { return "Network Authentication Required"; }
+    return strings.fromInt(code);
+}
+
+export struct RequestView { context: Context }
+
+export func request(context: Context) -> RequestView {
+    return RequestView { context: context }
+}
+
+func requestTrust(application: Application) -> TrustProxy {
+    match application.findTrustProxy() {
+        TrustProxyLookup::Custom(trust) => { return trust; },
+        TrustProxyLookup::Default => {
+            return proxy.trustSetting(application.setting("trust proxy") ?? "false")
+        },
+    }
+}
+
+impl RequestView {
+    func res() -> ResponseDraft { return response(self.context); }
+    func raw() -> Request { return self.context.request; }
+    func app() -> Application { return self.context.application; }
+    func baseUrl() -> string { return self.context.baseUrl; }
+    func originalUrl() -> string { return self.context.originalUrl; }
+    func path() -> string { return self.context.request.path; }
+    func method() -> string { return self.context.request.method; }
+    func headers() -> [Header] { return self.context.request.headers; }
+    func header(name: string) -> string? { return requests.header(self.raw(), name); }
+    func get(name: string) -> string? { return self.header(name); }
+    func params() -> [PathParameter] { return self.context.parameters; }
+    func parameter(name: string) -> ParameterLookup { return matcher.parameterValue(self.params(), name); }
+    func body() -> Body { return self.context.state.readBody(); }
+    func route() -> RouteLookup { return self.context.state.readRoute(); }
+
+    func queryPairs() -> [QueryParameter] {
+        match self.app().findQueryParser() {
+            QueryParserLookup::Custom(parse) => { return requests.queryWith(self.raw(), parse); },
+            QueryParserLookup::ValueCustom(_parse) => { return requests.query(self.raw()); },
+            QueryParserLookup::Default => {
+                if (self.app().setting("query parser") ?? "simple") == "false" { return []; }
+                return requests.query(self.raw())
+            },
+        }
+    }
+    func query() -> JsonValue {
+        match self.app().findQueryParser() {
+            QueryParserLookup::Custom(_parse) => {},
+            QueryParserLookup::ValueCustom(parse) => { return parse(self.raw().query); },
+            QueryParserLookup::Default => {
+                if (self.app().setting("query parser") ?? "simple") == "extended" {
+                    return form.parse(self.raw().query, form.options(5))
+                }
+            },
+        }
+        mut result = JsonValue::Object([])
+        for pair in self.queryPairs() {
+            let entry = JsonValue::String(pair.value)
+            if !json.objectHas(result, pair.name) { result = json.objectSet(result, pair.name, entry); }
+            else {
+                let previous = json.objectGet(result, pair.name)
+                mut values: [JsonValue] = []
+                match previous {
+                    JsonValue::Array(items) => { values = items; },
+                    _ => { values.append(previous); },
+                }
+                values.append(entry)
+                result = json.objectSet(result, pair.name, JsonValue::Array(values))
+            }
+        }
+        return result
+    }
+
+    func protocol() -> string { return requests.protocol(self.raw(), requestTrust(self.app())); }
+    func secure() -> bool { return requests.secure(self.raw(), requestTrust(self.app())); }
+    func host() -> string? { return requests.host(self.raw(), requestTrust(self.app())); }
+    func hostname() -> string? { return requests.hostname(self.raw(), requestTrust(self.app())); }
+    func ip() -> string { return requests.ip(self.raw(), requestTrust(self.app())); }
+    func ips() -> [string] { return requests.ips(self.raw(), requestTrust(self.app())); }
+    func subdomains() -> [string] {
+        let offset = proxy.settingInteger(self.app().setting("subdomain offset") ?? "2", 2)
+        return requests.subdomains(self.raw(), requestTrust(self.app()), offset)
+    }
+    func xhr() -> bool { return requests.xhr(self.raw()); }
+    func is(choices: [string]) -> ContentMatch { return requests.is(self.raw(), choices); }
+    func accepts(choices: [string]) -> string? { return requests.accepts(self.raw(), choices); }
+    func acceptsCharsets(choices: [string]) -> string? { return requests.acceptsCharsets(self.raw(), choices); }
+    func acceptsEncodings(choices: [string]) -> string? { return requests.acceptsEncodings(self.raw(), choices); }
+    func acceptsLanguages(choices: [string]) -> string? { return requests.acceptsLanguages(self.raw(), choices); }
+    func acceptedTypes() -> [string] { return requests.acceptedTypes(self.raw()); }
+    func acceptedCharsets() -> [string] { return requests.acceptedCharsets(self.raw()); }
+    func acceptedEncodings() -> [string] { return requests.acceptedEncodings(self.raw()); }
+    func acceptedLanguages() -> [string] { return requests.acceptedLanguages(self.raw()); }
+    func range(size: int, combine: bool) -> RangeResult { return requests.range(self.raw(), size, combine); }
+    func fresh() -> bool {
+        let current = Response { status: self.context.state.readResponseStatus(),
+            headers: self.context.state.readResponseHeaders(), body: "", filePath: "", removeFileAfterOpen: false }
+        return requests.fresh(self.raw(), current)
+    }
+    func stale() -> bool { return !self.fresh(); }
+}

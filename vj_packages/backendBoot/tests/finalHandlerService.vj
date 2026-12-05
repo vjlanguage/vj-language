@@ -1,0 +1,39 @@
+import boot from "backendBoot"
+import { Action, Context, FrameworkError, Next, Outcome } from "backendBoot"
+import { cookieOptions, response } from "backendBoot/response"
+import { fileOptions, sendFile } from "backendBoot/files"
+import env from "std.env"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+
+async func rejected(context: Context, next: Next) -> Outcome {
+    let draft = response(context).status(503)
+        .set("Content-Type", "application/json").set("Content-Language", "en")
+        .set("Content-Encoding", "gzip").set("Content-Range", "bytes */2")
+        .set("Content-Security-Policy", "default-src *").set("X-Content-Type-Options", "other")
+        .set("X-State", "retained")
+        .cookie("first", "one", cookieOptions()).cookie("second", "two", cookieOptions())
+    let mode = context.request.path
+    if mode == "/fallback" { throw FrameworkError { status: 200, message: "invalid status" }; }
+    if mode == "/default" {
+        let _ = draft.status(200)
+        throw FrameworkError { status: 600, message: "private detail" }
+    }
+    if mode == "/unknown" { throw FrameworkError { status: 499, message: "private detail" }; }
+    if mode == "/original" { throw "<detail>  &\n'quoted'"; }
+    return await next(Action::Fail(FrameworkError { status: 422, message: "<detail>  &\n'quoted'" }, context))
+}
+
+async func main() -> void {
+    let app = boot.createApp()
+    let child = boot.createApp()
+    let _ = app.mount("/mounted", child)
+    let _ = app.get("/failure", rejected).get("/fallback", rejected).get("/default", rejected)
+        .get("/unknown", rejected).get("/original", rejected)
+    let _ = app.get("/health", async (context: Context, _next: Next) => response(context).send("ok"))
+    let path = env.get("VJ_FINAL_TEST_FILE")
+    let _ = app.get("/file", async (context: Context, _next: Next) => sendFile(response(context), path, fileOptions()))
+    let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    let server = await app.listen(port)
+    let _ = await server.closed()
+}

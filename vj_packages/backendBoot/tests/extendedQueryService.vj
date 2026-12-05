@@ -1,0 +1,62 @@
+import { Body, Context, Next, Outcome, Response, createApp } from "backendBoot"
+import body from "backendBoot/body"
+import { ParserKind } from "backendBoot/body"
+import requests from "backendBoot/contextRequest"
+import env from "std.env"
+import json from "std.json"
+import { JsonField, JsonValue } from "std.jsonValue"
+import { ServerConfig } from "std.http"
+
+func reply(value: JsonValue) -> Outcome {
+    return Outcome::Respond(Response {
+        status: 200, headers: [], body: json.stringifyValue(value), filePath: "", removeFileAfterOpen: false,
+    })
+}
+
+async func query(context: Context, _next: Next) -> Outcome {
+    return reply(requests.request(context).query())
+}
+
+async func queryAndPairs(context: Context, _next: Next) -> Outcome {
+    let request = requests.request(context)
+    mut pairs: [JsonValue] = []
+    for pair in request.queryPairs() {
+        pairs.append(JsonValue::Array([JsonValue::String(pair.name), JsonValue::String(pair.value)]))
+    }
+    return reply(JsonValue::Object([
+        JsonField { key: "query", value: request.query() },
+        JsonField { key: "pairs", value: JsonValue::Array(pairs) },
+    ]))
+}
+
+async func form(context: Context, _next: Next) -> Outcome {
+    let value = match requests.request(context).body() { Body::Form(value) => value, _ => JsonValue::Null }
+    return reply(value)
+}
+
+func parseQuery(raw: string) -> JsonValue {
+    if raw == "boolean" { return JsonValue::Bool(false); }
+    if raw == "string" { return JsonValue::String("value"); }
+    if raw == "number" { return JsonValue::Integer(17); }
+    if raw == "null" { return JsonValue::Null; }
+    if raw == "array" { return json.parseValue("[null,3,{\"active\":true}]"); }
+    return JsonValue::Object([
+        JsonField { key: "nested", value: JsonValue::Array([JsonValue::String(raw), JsonValue::Bool(true)]) },
+    ])
+}
+
+async func main() {
+    let app = createApp().get("/", query)
+    let extended = createApp().set("query parser", "extended").get("/", query)
+    let child = createApp().get("/", query)
+    let custom = createApp().queryParserValueWith(parseQuery).get("/", query).get("/pairs", queryAndPairs)
+    let _ = custom.mount("/child", child)
+    let reset = createApp().queryParserValueWith(parseQuery).set("query parser", "extended").get("/", query)
+    mut settings = body.options(ParserKind::Form)
+    settings.extended = true
+    let _ = app.mount("/extended", extended).mount("/custom", custom).mount("/reset", reset)
+    let _ = app.useMiddleware(body.parser(settings)).post("/form", form)
+    let port = match json.parseValue(env.get("BOOT_REQUEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    let server = await app.listenOn(ServerConfig { host: "127.0.0.1", port: port, maxRequestBodyBytes: 8192 })
+    let _ = await server.closed()
+}

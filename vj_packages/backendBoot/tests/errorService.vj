@@ -220,7 +220,7 @@ async func rewriteRequest(database: Database, context: Context, next: Next, path
         remoteAddress: request.remoteAddress, isSecure: request.isSecure }
     await record(database, context, "rewrite")
     return await next(Action::Continue(Context { request: changed, originalUrl: context.originalUrl, baseUrl: context.baseUrl,
-        parameters: context.parameters, application: context.application, errorCause: context.errorCause }))
+        parameters: context.parameters, application: context.application, errorCause: context.errorCause, state: context.state }))
 }
 async func rewrittenReport(database: Database, error: FrameworkError, context: Context) -> Outcome {
     require(context.request.path == "/" && context.baseUrl == "/rewritten" && context.originalUrl == "/late-rewrite?cross", "late error selected the old path")
