@@ -3,7 +3,7 @@ import crypto from "std.crypto"
 import { Header } from "std.http"
 import strings from "std.string"
 import { QueryParameter } from "std.url"
-import discovery from "vjblog/src/api/publicDiscoveryRoutes"
+import { pathSegment } from "vjblog/src/services/urlEncoding"
 
 const ALGORITHM: string = "OSS4-HMAC-SHA256"
 const UNSIGNED_PAYLOAD: string = "UNSIGNED-PAYLOAD"
@@ -28,7 +28,7 @@ func join(values: [string], separator: string) -> string {
 export func objectPath(key: string) -> string {
     mut encoded: [string] = []
     for segment in strings.split(key, "/") {
-        encoded.append(discovery.pathSegment(segment))
+        encoded.append(pathSegment(segment))
     }
     return `/${join(encoded, "/")}`
 }
@@ -46,39 +46,47 @@ func before(left: string, right: string) -> bool {
     return bytes.len(a) < bytes.len(b)
 }
 
-func sorted(values: [string]) -> [string] {
+struct SigningField {
+    name: string,
+    text: string,
+}
+
+func sortedFields(values: [SigningField], separator: string) -> string {
     mut pending = values
     mut index = 1
     while index < pending.length {
         let item = pending[index]
         mut position = index
-        while position > 0 && before(item, pending[position - 1]) {
+        while position > 0 && before(item.name, pending[position - 1].name) {
             pending[position] = pending[position - 1]
             position = position - 1
         }
         pending[position] = item
         index = index + 1
     }
-    return pending
+    mut encoded: [string] = []
+    for item in pending { encoded.append(item.text) }
+    return join(encoded, separator)
 }
 
 export func canonicalQuery(query: [QueryParameter]) -> string {
-    mut encoded: [string] = []
+    mut encoded: [SigningField] = []
     for entry in query {
-        encoded.append(`${discovery.pathSegment(entry.name)}=${discovery.pathSegment(entry.value)}`)
+        let name = pathSegment(entry.name)
+        encoded.append(SigningField { name: name, text: `${name}=${pathSegment(entry.value)}` })
     }
-    return join(sorted(encoded), "&")
+    return sortedFields(encoded, "&")
 }
 
 func canonicalHeaders(headers: [Header]) -> string {
-    mut encoded: [string] = []
+    mut encoded: [SigningField] = []
     for header in headers {
         let name = strings.toLower(header.name)
         if name == "content-type" || name == "content-md5" || strings.startsWith(name, "x-oss-") {
-            encoded.append(`${name}:${strings.trim(header.value)}\n`)
+            encoded.append(SigningField { name: name, text: `${name}:${strings.trim(header.value)}\n` })
         }
     }
-    return strings.concatParts(sorted(encoded))
+    return sortedFields(encoded, "")
 }
 
 func scope(timestamp: string, region: string) -> string {
@@ -123,6 +131,10 @@ export func authorize(credentials: Credentials, region: string, timestamp: strin
 }
 
 export func presign(credentials: Credentials, region: string, timestamp: string, method: string, resource: string, query: [QueryParameter], lifetimeSeconds: int) -> string {
+    return presignWithHeaders(credentials, region, timestamp, method, resource, query, lifetimeSeconds, [])
+}
+
+export func presignWithHeaders(credentials: Credentials, region: string, timestamp: string, method: string, resource: string, query: [QueryParameter], lifetimeSeconds: int, headers: [Header]) -> string {
     mut parameters = query
     parameters.append(QueryParameter { name: "x-oss-credential", value: `${credentials.accessKeyId}/${scope(timestamp, region)}` })
     parameters.append(QueryParameter { name: "x-oss-date", value: timestamp })
@@ -132,6 +144,6 @@ export func presign(credentials: Credentials, region: string, timestamp: string,
         parameters.append(QueryParameter { name: "x-oss-security-token", value: credentials.securityToken })
     }
     let unsigned = canonicalQuery(parameters)
-    let canonical = `${method}\n${resource}\n${unsigned}\n\n\n${UNSIGNED_PAYLOAD}`
+    let canonical = `${method}\n${resource}\n${unsigned}\n${canonicalHeaders(headers)}\n\n${UNSIGNED_PAYLOAD}`
     return `${unsigned}&x-oss-signature=${signature(credentials.secret, timestamp, region, canonical)}`
 }

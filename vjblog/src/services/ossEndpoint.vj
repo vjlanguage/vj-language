@@ -1,0 +1,69 @@
+import strings from "std.string"
+import url from "std.url"
+import signature from "vjblog/src/services/ossSignature"
+
+const ALPHANUMERIC: string = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+const DIGITS: string = "0123456789"
+
+export struct Origin {
+    value: string,
+    pathStyle: bool,
+}
+
+func noOrigin() -> Origin {
+    return Origin { value: "", pathStyle: false }
+}
+
+export func origin(raw: string, allowTrailingSlash: bool) -> Origin {
+    mut value = raw
+    if allowTrailingSlash && strings.endsWith(value, "/") {
+        value = strings.substring(value, 0, strings.len(value) - 1)
+    }
+    if !strings.startsWith(value, "https://") { return noOrigin(); }
+    let authority = strings.substring(value, 8, strings.len(value))
+    mut host = ""
+    mut port = ""
+    mut pathStyle = false
+    if strings.startsWith(authority, "[") {
+        let bracket = strings.indexOf(authority, "]")
+        if bracket < 2 { return noOrigin(); }
+        let address = strings.substring(authority, 1, bracket)
+        if !strings.contains(address, ":") || !strings.allAsciiIn(address, "0123456789abcdefABCDEF:.") {
+            return noOrigin()
+        }
+        host = strings.substring(authority, 0, bracket + 1)
+        port = strings.substring(authority, bracket + 1, strings.len(authority))
+        pathStyle = true
+    } else {
+        let colon = strings.indexOf(authority, ":")
+        host = authority
+        if colon >= 0 {
+            host = strings.substring(authority, 0, colon)
+            port = strings.substring(authority, colon, strings.len(authority))
+        }
+        if host == "" || !strings.allAsciiIn(host, `${ALPHANUMERIC}.-`) { return noOrigin(); }
+        for label in strings.split(host, ".") {
+            if label == "" || strings.startsWith(label, "-") || strings.endsWith(label, "-") {
+                return noOrigin()
+            }
+        }
+        pathStyle = strings.allAsciiIn(host, `${DIGITS}.`) || strings.toLower(host) == "host.docker.internal"
+    }
+    if port != "" {
+        if !strings.startsWith(port, ":") { return noOrigin(); }
+        let number = strings.substring(port, 1, strings.len(port))
+        let parsed = url.positiveQueryInteger(number, 0)
+        if !strings.allAsciiIn(number, DIGITS) || parsed <= 0 || parsed > 65535 { return noOrigin(); }
+    }
+    return Origin { value: value, pathStyle: pathStyle }
+}
+
+export func originPath(endpoint: Origin, bucket: string, object: string) -> string {
+    if endpoint.pathStyle { return signature.objectPath(`${bucket}/${object}`); }
+    return signature.objectPath(object)
+}
+
+export func upstreamOrigin(endpoint: Origin, bucket: string) -> string {
+    if endpoint.pathStyle { return endpoint.value; }
+    return `https://${bucket}.${strings.substring(endpoint.value, 8, strings.len(endpoint.value))}`
+}

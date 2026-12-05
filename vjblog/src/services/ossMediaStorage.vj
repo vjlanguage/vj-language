@@ -16,6 +16,8 @@ import { QueryParameter } from "std.url"
 import { Credentials } from "vjblog/src/services/ossSignature"
 import signature from "vjblog/src/services/ossSignature"
 import credentials from "vjblog/src/services/ossCredentials"
+import { Origin, origin } from "vjblog/src/services/ossEndpoint"
+import endpoint from "vjblog/src/services/ossEndpoint"
 
 const ALPHANUMERIC: string = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 const DIGITS: string = "0123456789"
@@ -34,10 +36,6 @@ export struct ObjectResponse {
     file: string,
 }
 
-struct Origin {
-    value: string,
-    pathStyle: bool,
-}
 
 struct Configuration {
     valid: bool,
@@ -64,53 +62,6 @@ func objectStatus(status: int, location: string) -> ObjectResponse {
     }
 }
 
-func noOrigin() -> Origin {
-    return Origin { value: "", pathStyle: false }
-}
-
-func origin(raw: string, allowTrailingSlash: bool) -> Origin {
-    mut value = raw
-    if allowTrailingSlash && strings.endsWith(value, "/") {
-        value = strings.substring(value, 0, strings.len(value) - 1)
-    }
-    if !strings.startsWith(value, "https://") { return noOrigin(); }
-    let authority = strings.substring(value, 8, strings.len(value))
-    mut host = ""
-    mut port = ""
-    mut pathStyle = false
-    if strings.startsWith(authority, "[") {
-        let bracket = strings.indexOf(authority, "]")
-        if bracket < 2 { return noOrigin(); }
-        let address = strings.substring(authority, 1, bracket)
-        if !strings.contains(address, ":") || !strings.allAsciiIn(address, "0123456789abcdefABCDEF:.") {
-            return noOrigin()
-        }
-        host = strings.substring(authority, 0, bracket + 1)
-        port = strings.substring(authority, bracket + 1, strings.len(authority))
-        pathStyle = true
-    } else {
-        let colon = strings.indexOf(authority, ":")
-        host = authority
-        if colon >= 0 {
-            host = strings.substring(authority, 0, colon)
-            port = strings.substring(authority, colon, strings.len(authority))
-        }
-        if host == "" || !strings.allAsciiIn(host, `${ALPHANUMERIC}.-`) { return noOrigin(); }
-        for label in strings.split(host, ".") {
-            if label == "" || strings.startsWith(label, "-") || strings.endsWith(label, "-") {
-                return noOrigin()
-            }
-        }
-        pathStyle = strings.allAsciiIn(host, `${DIGITS}.`) || strings.toLower(host) == "host.docker.internal"
-    }
-    if port != "" {
-        if !strings.startsWith(port, ":") { return noOrigin(); }
-        let number = strings.substring(port, 1, strings.len(port))
-        let parsed = url.positiveQueryInteger(number, 0)
-        if !strings.allAsciiIn(number, DIGITS) || parsed <= 0 || parsed > 65535 { return noOrigin(); }
-    }
-    return Origin { value: value, pathStyle: pathStyle }
-}
 
 func setting(name: string) -> string {
     return strings.trim(env.get(`VJBLOG_OSS_${name}`))
@@ -207,17 +158,6 @@ func timestamp() -> string {
     return datetime.formatUtc(clock.now(), "%Y%m%dT%H%M%SZ")
 }
 
-func originPath(config: Configuration, key: string) -> string {
-    let object = `${config.prefix}/${key}`
-    if config.endpoint.pathStyle { return signature.objectPath(`${config.bucket}/${object}`); }
-    return signature.objectPath(object)
-}
-
-func upstreamOrigin(config: Configuration) -> string {
-    if config.endpoint.pathStyle { return config.endpoint.value; }
-    return `https://${config.bucket}.${strings.substring(config.endpoint.value, 8, strings.len(config.endpoint.value))}`
-}
-
 func transportError() -> TransportResponse {
     return TransportResponse { status: 503, headers: JsonValue::Null, file: "" }
 }
@@ -247,7 +187,7 @@ async func transfer(root: string, config: Configuration, source: Credentials, me
     }
     let resource = signature.objectPath(`${config.bucket}/${config.prefix}/${key}`)
     let query = signature.canonicalQuery(parameters)
-    mut target = `${upstreamOrigin(config)}${originPath(config, key)}`
+    mut target = `${endpoint.upstreamOrigin(config.endpoint, config.bucket)}${endpoint.originPath(config.endpoint, config.bucket, `${config.prefix}/${key}`)}`
     if query != "" { target = `${target}?${query}`; }
     let signed = signature.authorize(source, config.region, timestamp(), method, resource, query, headers)
     let transferred = await https.transfer(method, target, signed, requestBody, responseBody, metadataPath, MAX_OBJECT_BYTES, deadline)
@@ -347,7 +287,7 @@ export async func read(root: string, key: string, head: bool, style: string, ran
     if !privateObject && config.publicOrigin != "" {
         let resource = signature.objectPath(`${config.bucket}/${config.prefix}/${key}`)
         let query = signature.presign(source, config.region, timestamp(), method, resource, parameters, 300)
-        return objectStatus(307, `${config.publicOrigin}${originPath(config, key)}?${query}`)
+        return objectStatus(307, `${config.publicOrigin}${endpoint.originPath(config.endpoint, config.bucket, `${config.prefix}/${key}`)}?${query}`)
     }
     mut headers: [Header] = []
     if !privateObject {

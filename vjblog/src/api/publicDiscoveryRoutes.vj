@@ -1,4 +1,4 @@
-import bytes from "std.bytes"
+import { pathSegment as encodePathSegment } from "vjblog/src/services/urlEncoding"
 import db from "std.db"
 import { Database, SqlValue } from "std.db"
 import env from "std.env"
@@ -15,8 +15,6 @@ const XML_HEADER: string = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 const SITEMAP_NS: string = "http://www.sitemaps.org/schemas/sitemap/0.9"
 const SITEMAP_SIZE: int = 5000
 const ALPHABET: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-const UNRESERVED: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
-const HEX: string = "0123456789ABCDEF"
 
 export func publicOrigin(environment: string) -> string {
     mut value = strings.trim(env.get("VJBLOG_PUBLIC_ORIGIN"))
@@ -55,31 +53,7 @@ export func publicOrigin(environment: string) -> string {
 }
 
 export func pathSegment(value: string) -> string {
-    if strings.allAsciiIn(value, UNRESERVED) { return value; }
-    let raw = bytes.fromString(value)
-    mut parts: [string] = []
-    mut index = 0
-    let length = bytes.len(raw)
-    while index < length {
-        let octet = bytes.at(raw, index) ?? 0
-        mut position = -1
-        if octet >= 65 && octet <= 90 { position = octet - 65; }
-        else if octet >= 97 && octet <= 122 { position = octet - 97 + 26; }
-        else if octet >= 48 && octet <= 57 { position = octet - 48 + 52; }
-        else if octet == 45 { position = 62; }
-        else if octet == 46 { position = 63; }
-        else if octet == 95 { position = 64; }
-        else if octet == 126 { position = 65; }
-        if position >= 0 {
-            parts.append(strings.substring(UNRESERVED, position, position + 1))
-        } else {
-            let high = octet / 16
-            let low = octet % 16
-            parts.append(`%${strings.substring(HEX, high, high + 1)}${strings.substring(HEX, low, low + 1)}`)
-        }
-        index = index + 1
-    }
-    return strings.concatParts(parts)
+    return encodePathSegment(value)
 }
 
 func text(value: SqlValue) -> string {
