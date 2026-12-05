@@ -1,0 +1,16 @@
+{
+  "case": "childDeadline",
+  "workers": 4,
+  "defaultReactor": false,
+  "command": [
+    "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "run",
+    "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-release-gates-2026-12-05/server-program-w4/serverLifecycle.vjp"
+  ],
+  "firstPort": 51554,
+  "writeDisconnected": "RemoteDisconnected",
+  "exit": 0,
+  "committedRows": 0,
+  "passed": true,
+  "finalExit": 0
+}

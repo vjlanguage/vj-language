@@ -1,0 +1,2 @@
+raw {'medianMs': {'median': 0.0544795, 'min': 0.045958, 'max': 0.062042}, 'p95Ms': {'median': 0.062416, 'min': 0.061334, 'max': 0.078375}, 'rssKiB': {'median': 26256, 'min': 26192, 'max': 26336}}
+package {'medianMs': {'median': 0.14175, 'min': 0.13795849999999998, 'max': 0.1630415}, 'p95Ms': {'median': 0.178583, 'min': 0.16875, 'max': 0.199458}, 'rssKiB': {'median': 38512, 'min': 38480, 'max': 41808}}

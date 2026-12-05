@@ -1,0 +1,30 @@
+{
+  "check": {
+    "command": [
+      "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+      "check",
+      "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/nullableLookup.vj"
+    ],
+    "exit": 0
+  },
+  "source": {
+    "command": [
+      "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+      "run",
+      "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/nullableLookup.vj"
+    ],
+    "exit": 1
+  },
+  "build": {
+    "command": [
+      "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+      "build",
+      "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/nullableLookup.vj",
+      "--emit",
+      "program",
+      "-o",
+      "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/nullable-lookup/nullableLookup.vjp"
+    ],
+    "exit": 1
+  }
+}

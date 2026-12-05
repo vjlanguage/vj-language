@@ -1,0 +1,110 @@
+import clock from "std.clock"
+import db from "std.db"
+import { Database } from "std.db"
+import env from "std.env"
+import io from "std.io"
+import http from "std.http"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+import { Header, Request, Response, ServerConfig, ServerAddress, ShutdownResult } from "std.http"
+import storage from "bootStorage"
+import boot from "backendBoot"
+import { Action, Context, Next, Outcome, Router } from "backendBoot"
+import { Plugin, withPlugin } from "backendBoot/plugins"
+
+func reply(status: int, body: string) -> Response {
+    return Response { status: status, body: body, filePath: "", removeFileAfterOpen: false,
+        headers: [Header { name: "content-type", value: "application/json" }] }
+}
+
+async func health(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(reply(200, "{\"ok\":true}"))
+}
+
+async func write(database: Database, request: Request) -> Response {
+    defer { if request.body == "hold" { io.print("write-settled"); } }
+    if request.body == "fail" {
+        await clock.sleep(5)
+        let _ = await db.execute(database, "INSERT INTO deliberately_missing_table DEFAULT VALUES", [])
+    }
+    if request.body == "hold" {
+        io.print("write-admitted")
+        await clock.sleep(400)
+    }
+    let _ = await db.execute(database, "INSERT INTO writes DEFAULT VALUES", [])
+    if request.body == "hold" { io.print("write-committed"); }
+    return reply(201, "{\"saved\":true}")
+}
+
+async func protect(context: Context, next: Next) -> Outcome {
+    if context.request.query == "" { return Outcome::Respond(reply(403, "{\"error\":\"forbidden\"}")); }
+    if context.request.query == "double" { let _ = await next(Action::Continue(context)); }
+    return await next(Action::Continue(context))
+}
+
+async func failStorage() -> Database {
+    await clock.sleep(5)
+    return await db.open("sqlite:/")
+}
+
+async func decorate(context: Context, next: Next, label: string) -> Outcome {
+    let result = await next(Action::Continue(context))
+    match result {
+        Outcome::Respond(response) => { return Outcome::Respond(reply(response.status, `${label}(${response.body})`)); },
+        _ => { return result; },
+    }
+}
+
+async func outer(context: Context, next: Next) -> Outcome { return await decorate(context, next, "outer"); }
+async func inner(context: Context, next: Next) -> Outcome { return await decorate(context, next, "inner"); }
+async func parameterEcho(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(reply(200, boot.parameter(context.parameters, "id")))
+}
+async func writeOutcome(database: Database, context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(await write(database, context.request))
+}
+
+async func rawDispatch(database: Database, request: Request) -> Response {
+    if request.path == "/public/health" { return reply(200, "{\"ok\":true}"); }
+    return await write(database, request)
+}
+
+async func serveApplication(database: Database) -> void {
+    let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    if env.get("BOOT_FAIL_PLUGIN") == "1" {
+        let broken: Plugin<Database> = Plugin {
+            name: "broken-storage",
+            start: failStorage,
+            stop: storage.stop,
+        }
+        await withPlugin(broken, serveApplication)
+        return
+    }
+    let publicRoutes = boot.createRouter().get("/health", health)
+    let objectRoutes = boot.createRouter().useMiddleware(inner).get("/:id", parameterEcho)
+    let apiRoutes = boot.createRouter().useMiddleware(outer).mount("/objects", objectRoutes)
+    let protectedRoutes = boot.createRouter().useMiddleware(protect).post("/writes",
+        (context: Context, next: Next) => writeOutcome(database, context, next))
+    let app = boot.createApp().mount("/public", publicRoutes).mount("/api", apiRoutes).mount("/protected", protectedRoutes)
+    let server = await http.listen(ServerConfig { host: "127.0.0.1", port: port, maxRequestBodyBytes: 1024 },
+        (request: Request) => app.handle(request))
+    io.print("probe:before-closed")
+    let shutdown = await server.closed()
+    match shutdown { ShutdownResult::Drained => { io.print("probe:drained"); }, ShutdownResult::DeadlineExceeded => { io.print("probe:deadline"); }, }
+    io.print("probe:after-closed")
+    let _ = await server.closed()
+    io.print("probe:after-second-closed")
+    let address = server.address() ?? ServerAddress { host: "", port: 0 }
+    io.print(`probe:after-address:${address.port}`)
+
+}
+
+async func main() -> int {
+    let plugin: Plugin<Database> = Plugin {
+        name: "storage",
+        start: () => storage.start(env.get("BOOT_DATABASE")),
+        stop: storage.stop,
+    }
+    await withPlugin(plugin, serveApplication)
+    return 0
+}

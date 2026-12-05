@@ -12,7 +12,7 @@ The core needs Application, Router, Route, Layer, request Context, and explicit 
 
 The selected product is the Zig-built C++ component runtime described in the [current architecture map](vj-current-architecture-2026-11-09.md). Rust runtime behavior does not qualify this package.
 
-The runtime source is pinned at VJ commit `df0c0173`, including compiler identity support from `67855c9a` and joined synchronous failure cleanup. The guarded build command is `scripts/maintenance/vj_build.sh install-vj-release -Doptimize=ReleaseFast -Dllvm=true -j2`. The exercised target is native ARM64 macOS, `aarch64-macos.27.2.1...27.2.1-none`, ReleaseFast with LLVM. [Build inputs and qualification](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/README.md)
+Runtime API source is pinned at `77acbb6c`; package and pinned build source is `bf279113`. The guarded command is `scripts/maintenance/vj_build.sh install-vj-release -Doptimize=ReleaseFast -Dllvm=true -j2`. Target is native ARM64 macOS, `aarch64-macos.27.2.1...27.2.1-none`, ReleaseFast with LLVM. The [qualification record](../plan/evidence/vj-http-server-release-gates-2026-12-05/README.md) and [selected build](../plan/evidence/vj-http-server-release-gates-2026-12-05/selected-build.json) distinguish full-matrix inputs, source equality to the pinned commit and pinned-build witnesses.
 
 Upstream sources are pinned separately from VJ:
 
@@ -26,7 +26,11 @@ Upstream sources are pinned separately from VJ:
 | RFC 9110, sections 9.3.2, 9.3.7, and 15.5.6 | HEAD, OPTIONS, and the Allow requirement when a service chooses 405 |
 | `std.http`, `std.httpTypes`, and `std.httpRouter` | Public transport values, buffered requests, service-task lifetime, existing indexed dispatch |
 
-The installed package reference and pinned source heads are distinct inputs. Neither is an exact lock of the other. The Express oracle records its actual resolved dependencies. The [selected-build record](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/selected-build.json) names the exact compiler, candidate revision, retained owner-source snapshots, patch, build command, and receipt. VJ build receipts are not formal release acceptance records.
+The installed package reference and pinned source heads are distinct inputs. Neither is an exact lock of the other. The Express oracle records its actual resolved dependencies. The [selected-build record](../plan/evidence/vj-http-server-release-gates-2026-12-05/selected-build.json) identifies the compiler, input source commits, retained owner snapshots, command, receipts and qualification scope. VJ build receipts are not formal release acceptance records.
+
+## Architecture decision evidence
+
+The [paired VJ prototypes](../plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/README.md) compare indexed startup flattening and nested dispatch, ordinary and parameter-aware wrappers, and explicit plugins versus a bounded typed scope. Source and program observations agree. Nested dispatch preserves registration order; parameter-aware wrappers expose matched parameters before downstream; both plugin variants pass the compared lifecycle, so the independent storage sample uses the smaller explicit capability interface. Optional registry lookup remains a compiler-owned gap with a retained reproduction.
 
 ## Module boundaries
 
@@ -36,11 +40,11 @@ The installed package reference and pinned source heads are distinct inputs. Nei
 | Package router and route modules | Shared registration identity, ordered layers, method-handler stacks, scoped continuation |
 | Package matcher | Endpoint and prefix modes, parameter decoding, selected path grammar and routing options |
 | Package resource module | `Plugin<T>` and explicit nested acquisition/cleanup |
-| `std.http` and C++ HTTP coordinator | Request admission, response transport, disconnect cancellation, process-signal drain |
+| `std.http` and C++ HTTP coordinator | Bind readiness, request admission, response transport, cancellation, per-listener and replicated-worker shutdown |
 | Semantic checker and checked CFG | Authenticated cross-module method calls and failed-task propagation |
 | Consumer entrypoint | Configuration, resource dependency order, server lifetime, process exit policy |
 
-`std.httpRouter` remains the raw comparison baseline. Its specificity selection and automatic 405 policy do not implement Express ordered fallthrough. A conforming package dispatcher cannot flatten executable router scopes into that index. Reuse transport types and serving capabilities without changing the behavior of unrelated `std.httpRouter` consumers.
+`std.httpRouter` remains the raw comparison baseline. Its specificity selection and automatic 405 policy do not implement Express ordered fallthrough. The unchanged index cannot preserve ordered dispatch. Aligned startup prototypes preserve late registration in both variants; flattening itself is not rejected. Reuse transport types and serving capabilities without changing the behavior of unrelated `std.httpRouter` consumers.
 
 ## Data model
 
@@ -56,7 +60,7 @@ The installed package reference and pinned source heads are distinct inputs. Nei
 | Next | A request-local asynchronous continuation accepting an Action and returning an Outcome. |
 | Middleware | A function of Context and Next returning `Task<Outcome>`. A terminal handler returns a response outcome. |
 | `Plugin<T>` | A name, `start: func() -> Task<T>`, and `stop: func(T) -> Task<void>`. |
-| Server | Proposed transport handle separating bind readiness, stop admission, drain, and completion. Public runtime support is required before exporting it. |
+| Server | Public std.http handle separating bind readiness, stop admission, drain, deadline cancellation and completion. Re-exported by the package. |
 
 Shared registration closures are executable in the current VJ runtime. They let fluent methods mutate one boot-time registry and return the same handle. Mutable route registration belongs to application construction. Request-local state and continuation guards must never live in that registry. Live cross-worker route mutation is not qualified by the boot-time experiments.
 
@@ -99,31 +103,15 @@ A plugin acquisition failure or bind failure must release previously acquired re
 
 The HTTP coordinator owns admitted requests. Process SIGTERM begins drain, stops admission, completes admitted work and output, then allows the service task and outer resource scopes to settle. Storage must remain open until no request can access it. Client disconnect cancellation is separate from process drain.
 
-The public `std.http.serve(config, handler) -> Task<void>` currently owns the full listener lifetime. It does not expose an application-visible listening-server handle, bind-ready result, programmatic close operation, or configurable drain deadline. The proposed Server contract belongs at that boundary. Do not emulate it by closing dependencies while handlers still run.
+The public `std.http.listen` returns `Task<Server>` after bind. Server close stops admission, joins accepted work and cleanup, and preserves sibling listeners. Keep typed resources alive until Server completion. The existing service-lifetime `std.http.serve` API remains supported.
 
 Cleanup failure aggregation and preservation of both startup and cleanup errors require separate evidence. The existing successful-cleanup experiments do not establish that contract.
 
-## Proposed public server boundary
+## Public Server boundary
 
-The following interface is a proposal for the HTTP owner, not an exported package API:
+The [application and Server contract](vj-backend-boot-public-server-contract.md) defines `address() -> ServerAddress?`, `close() -> Task<ShutdownResult>`, `closeWithin(milliseconds) -> Task<ShutdownResult>` and `closed() -> Task<ShutdownResult>`, plus ownership and request/startup/shutdown flow. Listen resolves after bind; closing one listener preserves siblings and the entrypoint. The first close selects the policy and terminal result. Each observer has independent cancellation.
 
-```vj
-struct ServerAddress { host: string, port: int }
-enum ShutdownResult { Drained, DeadlineExceeded }
-struct Server {
-    address: func() -> ServerAddress,
-    close: func(int) -> Task<ShutdownResult>,
-    closed: func() -> Task<ShutdownResult>,
-}
-```
-
-The target application `listen` operation returns `Task<Server>`. It resolves only after successful bind and exposes the actual address, including an assigned ephemeral port. Bind failure rejects acquisition before transferring listener ownership. Constructing or mounting an app never opens a listener.
-
-`close(deadlineMilliseconds)` stops admission immediately and waits for request and response completion. At the deadline, the HTTP owner cancels remaining requests and settles their cleanup before returning `DeadlineExceeded`. A completed close means handlers can no longer access plugin resources. Repeated close calls share one result and the first caller's deadline. `closed()` observes completion without requesting a stop.
-
-The consumer owns the Server handle and keeps its resource scopes alive until `closed` or `close` settles. Process-signal shutdown must use the same owner transition. The current service-lifetime `Task<void>` API cannot be relabeled as this interface.
-
-The owning delivery must add a maintained TCP consumer that awaits readiness, verifies the returned port, holds a write in flight, calls close twice, rejects new admission, distinguishes drain from deadline cancellation, and closes storage after handler settlement. This driver cannot pass until the public primitive exists.
+The maintained TCP/SQLite driver passes ten cases for each execution-worker count 1–4 in source and checked-program modes, plus both default-reactor lanes: 100 cases. Deadlines commit zero writes and join awaited cleanup before observers. Graceful/SIGTERM drain returns 201 with one row. Replicated bind failure preserves its diagnostic, exits positively, closes earlier listeners and releases storage once per worker. Startup failure keeps the event loop available until cleanup barriers finish.
 
 ## Failure matrix and verified evidence
 
@@ -139,7 +127,9 @@ The JSON service uses public and protected route groups and a storage capability
 | Client resets admitted suspended request | No client response, zero writes, health remains HTTP 200 | Request cleanup settles before service storage closes on later shutdown. |
 | SIGTERM with admitted suspended write | HTTP 201 and saved JSON, exactly one row, exit 0 | Commit precedes request settlement, which precedes one storage close. |
 
-The ordered package passes the full source HTTP, startup, disconnect/drain, and extracted-payload checks. Ordered routing passes 18 TCP cases in both source and checked-program lanes, including raw HEAD wire bytes. The maintained raw HTTP failure regression proves awaited cleanup completes before 500, runs once, permits another request, and exits 0 in both lanes. Four compiler regressions pass check, source execution, artifact build, and artifact execution, for 16 successful commands. Package failure-matrix coverage is source mode; the checked-program package lifecycle matrix remains separate work.
+HTTP, startup failure, disconnect and drain pass in source and checked-program modes. Ordered routing passes 18 TCP cases and 27 pure branches per lane. The raw failed-handler regression joins awaited cleanup before 500, runs once, permits another request and exits zero in both lanes. Imported nullable-record checking, source execution, artifact build and execution pass. HTTP records retain measured write counts 0, 1, 1 and 2 for short circuit, duplicate continuation, async failure and recovery; exit retains two rows and one storage cleanup.
+
+Current [selected build and result index](../plan/evidence/vj-http-server-release-gates-2026-12-05/selected-build.json) records source provenance and qualification scope. Earlier retained baseline inputs follow.
 
 Evidence roots:
 
@@ -157,23 +147,23 @@ Evidence roots:
 
 | Choice | Evidence | Selection |
 | --- | --- | --- |
-| Flattened route groups or nested dispatcher | Express source, 23 core TCP oracle cases and the nested-App-through-Router observation, executable VJ ordered prototype | Nested ordered dispatcher. Flattening loses continuation, scope, and registration identity. |
+| Indexed startup flattening or nested dispatcher | Aligned source/program VJ prototypes and Express TCP oracle | Existing indexed selection fails registration order; both startup variants preserve the late child. Select nested ordered composition. |
 | Immutable Router snapshots or shared registration handles | VJ shared-closure experiment and late-registration mount test | Shared boot-time registry. Copies retain Router and Route identity. |
-| Global handler wrapper or parameter-aware middleware | Equal decoded parameter outputs and nested-order tests | Typed Context and continuation. Global wrappers alone cannot express route/router control. |
-| Explicit typed resources or scoped registry | Separate-package sample and registry comparison | Explicit nested `Plugin<T>` scopes. Registry adds lookup without satisfying an additional sample requirement. |
-| Native lifecycle or package imitation | Independent disconnect and SIGTERM write tests | Keep cancellation and drain in the HTTP coordinator. Add missing public lifecycle operations at its owner. |
+| Global handler wrapper or parameter-aware middleware | Paired source/program TCP observations and source signatures | General wrappers retain request/response uses; route-aware Context supplies matched parameters before downstream. |
+| Explicit typed resources or scoped registry | Source/program capability flow, reverse cleanup and failed child acquisition | Both bounded variants pass. Select explicit `Plugin<T>` capabilities; this sample needs no registration names or fallback lookup. Optional lookup remains unqualified. |
+| Native lifecycle or package imitation | Independent Server matrix and package TCP/SQLite tests | Public lifecycle operations belong to std.http; the package re-exports Server and awaits its completion. |
 
 The equal-work benchmark uses separate consumers. The raw consumer has its own dependency-free manifest and imports only standard-library routing. The package consumer includes one passthrough middleware and a nested mount. Both return exactly `a+b` for the encoded parameter request. Five alternating pairs use one execution worker, one keep-alive connection, 100 warmups and 500 measured requests per process. All 2,500 measured responses per side match, and all ten processes exit 0.
 
 | Measurement | Bare `std.httpRouter` | Ordered package |
 | --- | ---: | ---: |
-| Median of run median latency, ms | 0.0450 | 0.1498 |
-| Median of run p95 latency, ms | 0.0723 | 0.1936 |
-| Median process RSS, KiB | 25,872 | 38,016 |
+| Median of run median latency, ms | 0.0545 | 0.1418 |
+| Median of run p95 latency, ms | 0.0624 | 0.1786 |
+| Median process RSS, KiB | 26,256 | 38,512 |
 | Measured responses | 2,500 | 2,500 |
 | Response errors | 0 | 0 |
 
-On this sequential loopback workload, ordered dispatch adds 0.1048 ms to the median, about 3.33 times the raw latency. It provides ordered continuation, scoped mounts, and guarded middleware beyond direct indexed dispatch. The interactive host and closed-loop driver are part of the measurements. These results do not establish concurrent capacity, worker scaling, or a production budget. [Raw paired samples and process exits](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/final-overhead/results.json)
+On this sequential loopback workload, ordered dispatch adds 0.0873 ms to the median, about 2.60 times the raw latency. It provides ordered continuation, scoped mounts, and guarded middleware beyond direct indexed dispatch. The interactive host and closed-loop driver are part of the measurements. These results do not establish concurrent capacity, worker scaling, or a production budget. [Raw paired samples and process exits](../plan/evidence/vj-http-server-release-gates-2026-12-05/overhead/results.json)
 
 ## Package and consumer organization
 
@@ -195,7 +185,10 @@ Set `vj` to the native compiler path and `output` to a new evidence directory. S
 export VJ_DISABLE_INSTALLED_PACKAGES=1
 export VJ_RUN_USE_ADJACENT_ARTIFACT=0
 export VJ_STDLIB_PATH="$PWD/engine/stdlib/std"
+export VJ_ENV_FILE=/dev/null
 scripts/maintenance/vj_build.sh install-vj-release -Doptimize=ReleaseFast -Dllvm=true -j2
+python3 scripts/checks/product/check_vj_http_server_lifecycle.py "$vj" --workers 4 --evidence "$output/serverSource4"
+python3 scripts/checks/product/check_vj_http_server_lifecycle.py "$vj" --workers 4 --program --evidence "$output/serverProgram4"
 python3 vj_packages/backendBoot/tests/check_ordered.py "$vj" --evidence "$output/orderedSource"
 python3 vj_packages/backendBoot/tests/check_ordered.py "$vj" --program --evidence "$output/orderedProgram"
 python3 vj_packages/backendBoot/tests/check_http.py "$vj" --evidence "$output/http"
@@ -222,14 +215,15 @@ node vj_packages/backendBoot/tests/expressReference.cjs zig-out/backendBootExpre
 | Ordered routing | `check_ordered.py` passes in source and program modes, including registration order, Route identity, nested mounts, scoped parameters, and explicit error recovery. |
 | Consumer failure behavior | HTTP, startup, lifecycle, and extracted-payload scripts pass against the same selected compiler and package payload. |
 | Express routing conformance | Run `expressReference.cjs` and `check_ordered.py` against the same declared cases. Extend the VJ driver for path grammar and routing-option cases before claiming the full contract. Unimplemented cases prevent this phase passing. |
-| Public lifecycle | The HTTP owner must deliver a Server API and an independent consumer driver for bind-ready, close, repeated close, drain deadline, and forced cancellation. That driver is not implemented. No command currently passes this phase. Process-signal tests remain a separate verified scope. |
-| Commercial release | Run the listed consumer, payload, failure, conformance, and benchmark commands on every claimed target/mode. Add publication and lifecycle drivers before release. This phase has no passing aggregate command yet. |
+| Public lifecycle | Maintained Server driver passes ten cases per lane with workers 1–4 and default reactor. Repeat worker-parameterized commands for each count; retain separate evidence directories. |
+| Commercial release | Run the listed consumer, payload, failure, conformance, and benchmark commands on every claimed target/mode. Complete publication, conformance and representative workload gates before release. This phase has no passing aggregate command yet. |
 
 ## Current runtime and release gaps
 
-- Public listener readiness and stop/drain/deadline handles are absent from `std.http`. The owning implementation is the HTTP coordinator and intrinsic/public HTTP boundary.
-- A minimal `try/catch` source parses and checks but execution rejects the unimplemented checked-CFG statement. Automatic failed Task recovery into package error middleware needs compiler/runtime support. Explicit failure outcomes and transport-generated 500 responses are separate verified mechanisms.
-- Complete Express 5 path grammar, callback-array overloads, built-in Application setting rules, mount hooks, and every HTTP default require conformance gates. Custom string-setting inheritance and scoped identity are implemented in the candidate and still require its executable checks.
-- Cleanup failure aggregation, multi-worker lifecycle behavior, non-macOS targets, checked-artifact package failure matrices, registry publication, and production-load capacity are not qualified by these experiments.
+The [qualified package contract](../plan/evidence/vj-http-server-release-gates-2026-12-05/backend-package-contract.md) records lifecycle ownership and the retained optional-resource lookup compiler reproduction.
 
-Commercial release requires closing the public lifecycle, conformance, distribution, and workload gates above.
+- A minimal `try/catch` source parses and checks but execution rejects the unimplemented checked-CFG statement. Automatic failed Task recovery into package error middleware needs compiler/runtime support. Explicit failure outcomes and transport-generated 500 responses are separate verified mechanisms.
+- Complete Express 5 path grammar, callback-array overloads, built-in Application setting rules, mount hooks, and every HTTP default require conformance gates. Custom string-setting inheritance and scoped identity pass the source/program ordered checks.
+- Cleanup-failure aggregation, non-macOS targets, public registry publication, minimum-toolchain enforcement and representative concurrent capacity remain unqualified.
+
+Commercial release requires closing the remaining conformance, distribution, target and workload gates above.

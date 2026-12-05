@@ -1,0 +1,16 @@
+{
+  "pluginFailure": {
+    "timedOut": false,
+    "exit": 1,
+    "writes": 0,
+    "cleanupCount": 1,
+    "diagnostic": "storage-started\nstorage-stopped\n[component-http] unable_to_open_database_file\nError: unable to open database file\n"
+  },
+  "bindFailure": {
+    "timedOut": false,
+    "exit": 1,
+    "writes": 0,
+    "cleanupCount": 1,
+    "diagnostic": "storage-started\nstorage-stopped\n[component-http] HTTP_listener_bind_failed__host_0.0.0.0__port_51690__errno_48_\nError: HTTP listener bind failed (host=0.0.0.0, port=51690, errno=48)\n"
+  }
+}

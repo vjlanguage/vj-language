@@ -1,0 +1,12 @@
+{
+  "command": [
+    "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "build",
+    "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-lifecycle-2026-12-05/cursor-probe6-program/consumer/service.vj",
+    "--emit",
+    "program",
+    "-o",
+    "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-lifecycle-2026-12-05/cursor-probe6-program/consumer/service.vjp"
+  ],
+  "exit": 0
+}

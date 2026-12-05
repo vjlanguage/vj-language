@@ -1,0 +1,64 @@
+{
+  "clientDisconnect": {
+    "status": "passed",
+    "entry": "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-lifecycle-2026-12-05/cursor-probe6-source/consumer/service.vj",
+    "runtime": "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "writesAtAdmission": 0,
+    "healthAfterDisconnect": {
+      "status": 200,
+      "body": "{\"ok\":true}"
+    },
+    "writesAfterSettle": 0,
+    "exit": 0,
+    "writesAtExit": 0,
+    "events": [
+      "storage-started",
+      "probe:before-closed",
+      "write-admitted",
+      "write-settled",
+      "probe:drained",
+      "probe:after-closed",
+      "probe:after-second-closed",
+      "probe:after-address:0",
+      "storage-stopped"
+    ]
+  },
+  "drainWrite": {
+    "status": "passed",
+    "entry": "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-lifecycle-2026-12-05/cursor-probe6-source/consumer/service.vj",
+    "runtime": "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "writesAtAdmission": 0,
+    "response": {
+      "status": 201,
+      "headers": [
+        [
+          "content-type",
+          "application/json"
+        ],
+        [
+          "Date",
+          "Sat, 05 Dec 2026 13:05:59 GMT"
+        ],
+        [
+          "Content-Length",
+          "14"
+        ]
+      ],
+      "body": "{\"saved\":true}"
+    },
+    "exit": 0,
+    "writesAtExit": 1,
+    "events": [
+      "storage-started",
+      "probe:before-closed",
+      "write-admitted",
+      "write-committed",
+      "write-settled",
+      "probe:drained",
+      "probe:after-closed",
+      "probe:after-second-closed",
+      "probe:after-address:0",
+      "storage-stopped"
+    ]
+  }
+}

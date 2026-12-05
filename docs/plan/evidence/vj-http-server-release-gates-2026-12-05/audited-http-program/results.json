@@ -1,0 +1,32 @@
+{
+  "passed": true,
+  "entry": "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-release-gates-2026-12-05/packageService.vjp",
+  "runtime": "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+  "public": {
+    "status": 200,
+    "body": "{\"ok\":true}"
+  },
+  "shortCircuit": {
+    "status": 403,
+    "body": "{\"error\":\"forbidden\"}"
+  },
+  "writesAfterShortCircuit": 0,
+  "doubleCall": {
+    "status": 500,
+    "body": "{\"error\":\"continuation_already_called\"}"
+  },
+  "writesAfterDoubleCall": 1,
+  "asyncFailure": {
+    "status": 500,
+    "body": "{\"error\":\"internal_error\"}"
+  },
+  "writesAfterAsyncFailure": 1,
+  "afterFailure": {
+    "status": 201,
+    "body": "{\"saved\":true}"
+  },
+  "writesAfterRecovery": 2,
+  "exit": 0,
+  "writesAtExit": 2,
+  "cleanupCount": 1
+}

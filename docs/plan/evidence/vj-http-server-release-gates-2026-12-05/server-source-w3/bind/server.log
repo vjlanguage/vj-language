@@ -1,0 +1,19 @@
+ready:A:127.0.0.1:51615
+source-continued
+ready:A:127.0.0.1:51615
+bind-first-owned
+source-continued
+bind-first-owned
+ready:A:127.0.0.1:51615
+source-continued
+bind-first-owned
+first-cleanup:Drained
+first-server-stopped
+first-cleanup:Drained
+first-cleanup:Drained
+first-server-stopped
+first-server-stopped
+storage-stopped
+storage-stopped
+storage-stopped
+Error: HTTP listener bind failed (host=127.0.0.1, port=51609, errno=48)

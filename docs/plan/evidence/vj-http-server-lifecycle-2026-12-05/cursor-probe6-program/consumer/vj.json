@@ -1,0 +1,17 @@
+{
+  "manifestVersion": 1,
+  "name": "cursorProbe6",
+  "version": "0.1.0",
+  "entry": "service.vj",
+  "exports": {
+    ".": "service.vj"
+  },
+  "dependencies": {
+    "backendBoot": {
+      "path": "../../../../../../vj_packages/backendBoot"
+    },
+    "bootStorage": {
+      "path": "../../../../../../vj_packages/backendBoot/tests/storage"
+    }
+  }
+}

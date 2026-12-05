@@ -1,0 +1,145 @@
+import boot from "backendBoot"
+import { Context, Next, Outcome, Router } from "backendBoot"
+import { Plugin, withPlugin } from "backendBoot/plugins"
+import raw from "std.httpRouter"
+import { Route as RawRoute, PathParameter as RawParameter, RouteHandler as RawHandler } from "std.httpRouter"
+import http from "std.http"
+import { Handler, Request, Response, ServerConfig } from "std.http"
+import clock from "std.clock"
+import db from "std.db"
+import env from "std.env"
+import io from "std.io"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+
+func reply(body: string) -> Response {
+    return Response { status: 200, body: body, headers: [], filePath: "", removeFileAfterOpen: false }
+}
+async func rawParameter(_request: Request, parameters: [RawParameter]) -> Response {
+    return reply(`parameter:${raw.parameter(parameters, "id")}`)
+}
+async func rawLiteral(_request: Request, _parameters: [RawParameter]) -> Response { return reply("literal"); }
+async func rawLate(_request: Request, parameters: [RawParameter]) -> Response {
+    return reply(`late:${raw.parameter(parameters, "id")}`)
+}
+async func nestedParameter(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(reply(`parameter:${boot.parameter(context.parameters, "id")}`))
+}
+async func nestedLiteral(_context: Context, _next: Next) -> Outcome { return Outcome::Respond(reply("literal")); }
+async func nestedLate(context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(reply(`late:${boot.parameter(context.parameters, "id")}`))
+}
+async func serveNested(config: ServerConfig) -> void {
+    let child = boot.createRouter().get("/:id", nestedParameter).get("/fixed", nestedLiteral)
+    let app = boot.createApp().mount("/api", child)
+    let _ = child.get("/later/:id", nestedLate)
+    let server = await app.listenOn(config)
+    let _ = await server.closed()
+}
+async func serveFlat(config: ServerConfig) -> void {
+    let mut childRoutes = [RawRoute { method: "GET", pattern: "/:id", handler: rawParameter },
+                           RawRoute { method: "GET", pattern: "/fixed", handler: rawLiteral }]
+    let mountedChild: func() -> [RawRoute] = () => childRoutes
+    childRoutes.append(RawRoute { method: "GET", pattern: "/later/:id", handler: rawLate })
+    let mut routes: [RawRoute] = []
+    for route in mountedChild() {
+        routes.append(RawRoute { method: route.method, pattern: `/api${route.pattern}`, handler: route.handler })
+    }
+    await raw.serve(config, routes)
+}
+async func parameterHandler(_request: Request, parameters: [RawParameter]) -> Response {
+    io.print(`handler-id:${raw.parameter(parameters, "id")}`)
+    return reply(`handler:${raw.parameter(parameters, "id")}`)
+}
+async func normalWrapperCall(next: Handler, request: Request) -> Response {
+    io.print("middleware-id:unavailable")
+    let response = await next(request)
+    return reply(`middleware:unavailable|${response.body}`)
+}
+func normalWrapper(next: Handler) -> Handler {
+    return (request: Request) => normalWrapperCall(next, request)
+}
+async func parameterWrapperCall(next: RawHandler, request: Request, parameters: [RawParameter]) -> Response {
+    let id = raw.parameter(parameters, "id")
+    io.print(`middleware-id:${id}`)
+    let response = await next(request, parameters)
+    return reply(`middleware:${id}|${response.body}`)
+}
+func parameterWrapper(next: RawHandler) -> RawHandler {
+    return (request: Request, parameters: [RawParameter]) => parameterWrapperCall(next, request, parameters)
+}
+async func serveNormalWrapper(config: ServerConfig) -> void {
+    await raw.serveWithMiddleware(config,
+        [RawRoute { method: "GET", pattern: "/users/:id", handler: parameterHandler }], [normalWrapper])
+}
+async func serveParameterWrapper(config: ServerConfig) -> void {
+    await raw.serve(config,
+        [RawRoute { method: "GET", pattern: "/users/:id", handler: parameterWrapper(parameterHandler) }])
+}
+
+struct Resource { label: string }
+struct Scope { lookup: func(string) -> Resource }
+func emptyScope() -> Scope { return Scope { lookup: (_name: string) => Resource { label: "missing" } }; }
+func extendScope(parent: Scope, names: [string], resource: Resource) -> Scope {
+    return Scope { lookup: (name: string) => {
+        for candidate in names { if candidate == name { return resource; } }
+        return parent.lookup(name)
+    } }
+}
+async func startRoot() -> Resource {
+    await clock.sleep(1)
+    io.print("start:root")
+    return Resource { label: "root" }
+}
+async func startChild() -> Resource {
+    await clock.sleep(1)
+    io.print("start:child")
+    if env.get("EXPERIMENT_FAILURE") == "1" {
+        let _ = await db.open(`sqlite:${env.get("EXPERIMENT_BAD_DATABASE")}`)
+    }
+    return Resource { label: "child" }
+}
+async func stopResource(resource: Resource) -> void {
+    await clock.sleep(1)
+    io.print(`stop:${resource.label}`)
+}
+func rootPlugin() -> Plugin<Resource> {
+    return Plugin { name: "root", start: startRoot, stop: stopResource }
+}
+func childPlugin() -> Plugin<Resource> {
+    return Plugin { name: "child", start: startChild, stop: stopResource }
+}
+async func consumeExplicit(root: Resource, child: Resource) -> void {
+    io.print(`use:${root.label}|${child.label}`)
+}
+async func explicitChild(root: Resource) -> void {
+    await withPlugin(childPlugin(), (child: Resource) => consumeExplicit(root, child))
+}
+async func withScopedPlugin(parent: Scope, names: [string], plugin: Plugin<Resource>, run: func(Scope) -> Task<void>) -> void {
+    let resource = await plugin.start()
+    defer { await plugin.stop(resource) }
+    await run(extendScope(parent, names, resource))
+}
+async func consumeScope(scope: Scope) -> void {
+    let root = scope.lookup("rootOnly")
+    let child = scope.lookup("store")
+    io.print(`use:${root.label}|${child.label}`)
+}
+async func scopedChild(scope: Scope) -> void {
+    await withScopedPlugin(scope, ["store"], childPlugin(), consumeScope)
+}
+async func main() -> int {
+    let mode = env.get("EXPERIMENT_CASE")
+    if mode == "explicit" { await withPlugin(rootPlugin(), explicitChild); return 0; }
+    if mode == "registry" {
+        await withScopedPlugin(emptyScope(), ["store", "rootOnly"], rootPlugin(), scopedChild)
+        return 0
+    }
+    let port = match json.parseValue(env.get("EXPERIMENT_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    let config = ServerConfig { host: "127.0.0.1", port: port, maxRequestBodyBytes: 1024 }
+    if mode == "nested" { await serveNested(config); }
+    if mode == "flat" { await serveFlat(config); }
+    if mode == "normalWrapper" { await serveNormalWrapper(config); }
+    if mode == "parameterWrapper" { await serveParameterWrapper(config); }
+    return 0
+}

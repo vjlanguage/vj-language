@@ -1,0 +1,23 @@
+{
+  "public": {
+    "status": 200,
+    "body": "{\"ok\":true}"
+  },
+  "shortCircuit": {
+    "status": 403,
+    "body": "{\"error\":\"forbidden\"}"
+  },
+  "doubleCall": {
+    "status": 500,
+    "body": "{\"error\":\"continuation_already_called\"}"
+  },
+  "asyncFailure": {
+    "status": 500,
+    "body": "{\"error\":\"internal_error\"}"
+  },
+  "afterFailure": {
+    "status": 201,
+    "body": "{\"saved\":true}"
+  },
+  "exit": 0
+}

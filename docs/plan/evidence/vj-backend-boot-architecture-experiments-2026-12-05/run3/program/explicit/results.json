@@ -1,0 +1,19 @@
+{
+  "mode": "explicit",
+  "failureInjection": false,
+  "command": [
+    "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "run",
+    "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/run3/comparison.vjp"
+  ],
+  "events": [
+    "start:root",
+    "start:child",
+    "use:root|child",
+    "stop:child",
+    "stop:root"
+  ],
+  "contractPassed": true,
+  "exit": 0,
+  "finalExit": 0
+}

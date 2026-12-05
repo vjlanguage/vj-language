@@ -1,0 +1,198 @@
+{
+  "schema": "vj-cpp-build-input/v1",
+  "scope": "runtime-inputs",
+  "formalReleaseAccepted": false,
+  "sourceProvenanceAccepted": false,
+  "contentRoot": "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0",
+  "sourceLayout": "installed",
+  "identity": {
+    "schema": "vj-build-info/v1",
+    "executionSolution": "component-runtime",
+    "startupPolicy": "component",
+    "buildConfiguration": {
+      "target": "macos-aarch64",
+      "targetTriple": "aarch64-macos.27.2.1...27.2.1-none",
+      "optimization": "ReleaseFast",
+      "linkage": "static",
+      "sanitizer": "none",
+      "llvmAvailable": true
+    }
+  },
+  "files": [
+    {
+      "source": "bin/vj",
+      "destination": "bin/vj",
+      "role": "executable",
+      "bytes": 10328416,
+      "sha256": "33235dcf080f431f03d12a7367fe366ce6400c9c6d48a9a3437f73b6660814b4"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/bytes.vj",
+      "destination": "cpp-runtime/stdlib/std/bytes.vj",
+      "role": "stdlib",
+      "bytes": 1352,
+      "sha256": "52d9f7aa65208708b30435ed71a5c879874a0c5f2cbc81eaef4a42db1eb012ca"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/clock.vj",
+      "destination": "cpp-runtime/stdlib/std/clock.vj",
+      "role": "stdlib",
+      "bytes": 679,
+      "sha256": "9c2892e96f72d652a4e768e3d6755273e1596b5102884edfacdaeffcad13daba"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/crypto.vj",
+      "destination": "cpp-runtime/stdlib/std/crypto.vj",
+      "role": "stdlib",
+      "bytes": 2755,
+      "sha256": "81a6cc29aebc7766c3401cc65d36030856fa047a94272ed831439ffb8396217d"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/cryptoTypes.vj",
+      "destination": "cpp-runtime/stdlib/std/cryptoTypes.vj",
+      "role": "stdlib",
+      "bytes": 216,
+      "sha256": "3147dc7566fd8ba5d82472a957076217f77ffabfe9a4512e13d8b3f176898876"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/datetime.vj",
+      "destination": "cpp-runtime/stdlib/std/datetime.vj",
+      "role": "stdlib",
+      "bytes": 469,
+      "sha256": "fabb7193be6cf127f8e88b00f64b5471247d8c02e5537f431497761e15892bb3"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/db.vj",
+      "destination": "cpp-runtime/stdlib/std/db.vj",
+      "role": "stdlib",
+      "bytes": 4394,
+      "sha256": "d8c8cd826c6a01892d9c2b063b49fa6192633914f1bb4564ae92ed649fde3d62"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/dbTypes.vj",
+      "destination": "cpp-runtime/stdlib/std/dbTypes.vj",
+      "role": "stdlib",
+      "bytes": 403,
+      "sha256": "672611795873783828b6b3d176318815d65b73c123f1fadcc9b55388456d8c3d"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/env.vj",
+      "destination": "cpp-runtime/stdlib/std/env.vj",
+      "role": "stdlib",
+      "bytes": 1480,
+      "sha256": "b2761f338176124a197890383f253b82fa59bd1a157d75b5c994508c09d3c9ab"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/fs.vj",
+      "destination": "cpp-runtime/stdlib/std/fs.vj",
+      "role": "stdlib",
+      "bytes": 5106,
+      "sha256": "570b5062e7dc0028731fa5844403af8eca8aae2a88ce84506fac886c8ad10b0d"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/fsTypes.vj",
+      "destination": "cpp-runtime/stdlib/std/fsTypes.vj",
+      "role": "stdlib",
+      "bytes": 187,
+      "sha256": "0965d1efe5448e547cfbbd00fe7839bdf1c963daf5ff875a7246e162148bc5c9"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/http.vj",
+      "destination": "cpp-runtime/stdlib/std/http.vj",
+      "role": "stdlib",
+      "bytes": 1756,
+      "sha256": "1aae99a489f97d4c843f8e06230cd5d3a851cc0c6c6c921ab2e38018e6f44ea2"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/httpRouter.vj",
+      "destination": "cpp-runtime/stdlib/std/httpRouter.vj",
+      "role": "stdlib",
+      "bytes": 6827,
+      "sha256": "bd3e8801116bb20db0e92ed43d3f88f30b05b49cebe1c478824a896c0d727b1f"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/httpRouterTypes.vj",
+      "destination": "cpp-runtime/stdlib/std/httpRouterTypes.vj",
+      "role": "stdlib",
+      "bytes": 129,
+      "sha256": "82fa86f5f78462a0503be79a10d5ca819643691f5686eb8b7e308016d1f70d03"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/httpTypes.vj",
+      "destination": "cpp-runtime/stdlib/std/httpTypes.vj",
+      "role": "stdlib",
+      "bytes": 1866,
+      "sha256": "24fe7508473b4fd8e7f7215a1f1fe10cc4d93cfc34ca08f282492d04dce76624"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/https.vj",
+      "destination": "cpp-runtime/stdlib/std/https.vj",
+      "role": "stdlib",
+      "bytes": 2137,
+      "sha256": "1268bd5526f9237fb776e88c48862d91a0b56604f951bab2766d2d051d4b3459"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/io.vj",
+      "destination": "cpp-runtime/stdlib/std/io.vj",
+      "role": "stdlib",
+      "bytes": 325,
+      "sha256": "2db0d2fee0b7dabf5e628cf81503ba380bc259f6d417517af22f593e4940558f"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/gc.vj",
+      "destination": "cpp-runtime/stdlib/std/gc.vj",
+      "role": "stdlib",
+      "bytes": 2055,
+      "sha256": "d6f076e9bd099089a10b5e474ea8e7f1af88626e5bed70e5fb51c0f277ce1d84"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/json.vj",
+      "destination": "cpp-runtime/stdlib/std/json.vj",
+      "role": "stdlib",
+      "bytes": 5566,
+      "sha256": "f7a89ae14578d935a92bfee05d039775b6933c94d02689061601d73db1ad20b0"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/jsonValue.vj",
+      "destination": "cpp-runtime/stdlib/std/jsonValue.vj",
+      "role": "stdlib",
+      "bytes": 330,
+      "sha256": "e49ee62debe11c122ecde91d050c8d049a16d474ff3d3857bb122887b4393a92"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/markdown.vj",
+      "destination": "cpp-runtime/stdlib/std/markdown.vj",
+      "role": "stdlib",
+      "bytes": 247,
+      "sha256": "9064ef0349afa53c360852b28fa2e8ccc20147b0a39a31b59571de29fa539b46"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/result.vj",
+      "destination": "cpp-runtime/stdlib/std/result.vj",
+      "role": "stdlib",
+      "bytes": 350,
+      "sha256": "abb97caf444af60b02746b76e30555b40779317cc1613b2d9ba7a27892f8eee7"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/string.vj",
+      "destination": "cpp-runtime/stdlib/std/string.vj",
+      "role": "stdlib",
+      "bytes": 3411,
+      "sha256": "51d8b248ee0945108160f8d21128b823d40fae43a8af3e9d1cd724c1071502c2"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/task.vj",
+      "destination": "cpp-runtime/stdlib/std/task.vj",
+      "role": "stdlib",
+      "bytes": 226,
+      "sha256": "bb2fcf7069c3ee6afb0ef4b1535797b702ea3ac90b1f4ee63d277242fa97454a"
+    },
+    {
+      "source": "cpp-runtime/stdlib/std/url.vj",
+      "destination": "cpp-runtime/stdlib/std/url.vj",
+      "role": "stdlib",
+      "bytes": 2907,
+      "sha256": "74f32bb670be36cd92d48fe73780dadd14625aecf83ac810a884956ea510cc19"
+    }
+  ]
+}

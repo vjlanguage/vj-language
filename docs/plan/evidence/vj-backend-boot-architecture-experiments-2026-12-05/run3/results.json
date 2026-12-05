@@ -1,0 +1,366 @@
+{
+  "runtime": "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+  "runtimeSourceCommit": "bf279113",
+  "lanes": {
+    "source": {
+      "flat": {
+        "mode": "flat",
+        "failureInjection": false,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/consumer/comparison.vj"
+        ],
+        "observations": {
+          "registrationOrder": [
+            200,
+            "literal"
+          ],
+          "lateChildRegistration": [
+            200,
+            "late:x"
+          ]
+        },
+        "assertions": {
+          "registrationOrder": false,
+          "lateChildRegistration": true
+        },
+        "contractPassed": false,
+        "exit": 0,
+        "finalExit": 0
+      },
+      "nested": {
+        "mode": "nested",
+        "failureInjection": false,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/consumer/comparison.vj"
+        ],
+        "observations": {
+          "registrationOrder": [
+            200,
+            "parameter:fixed"
+          ],
+          "lateChildRegistration": [
+            200,
+            "late:x"
+          ]
+        },
+        "assertions": {
+          "registrationOrder": true,
+          "lateChildRegistration": true
+        },
+        "contractPassed": true,
+        "exit": 0,
+        "finalExit": 0
+      },
+      "normalWrapper": {
+        "mode": "normalWrapper",
+        "failureInjection": false,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/consumer/comparison.vj"
+        ],
+        "observations": {
+          "response": [
+            200,
+            "middleware:unavailable|handler:42"
+          ],
+          "matchedParameterBeforeHandler": [
+            "middleware-id:unavailable",
+            "middleware-id:unavailable",
+            "handler-id:42"
+          ]
+        },
+        "assertions": {
+          "parameterAwareResponse": false,
+          "parameterAvailableBeforeDownstream": false
+        },
+        "contractPassed": false,
+        "exit": 0,
+        "finalExit": 0
+      },
+      "parameterWrapper": {
+        "mode": "parameterWrapper",
+        "failureInjection": false,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/consumer/comparison.vj"
+        ],
+        "observations": {
+          "response": [
+            200,
+            "middleware:42|handler:42"
+          ],
+          "matchedParameterBeforeHandler": [
+            "middleware-id:42",
+            "handler-id:42"
+          ]
+        },
+        "assertions": {
+          "parameterAwareResponse": true,
+          "parameterAvailableBeforeDownstream": true
+        },
+        "contractPassed": true,
+        "exit": 0,
+        "finalExit": 0
+      },
+      "explicit": {
+        "mode": "explicit",
+        "failureInjection": false,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/consumer/comparison.vj"
+        ],
+        "events": [
+          "start:root",
+          "start:child",
+          "use:root|child",
+          "stop:child",
+          "stop:root"
+        ],
+        "contractPassed": true,
+        "exit": 0,
+        "finalExit": 0
+      },
+      "registry": {
+        "mode": "registry",
+        "failureInjection": false,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/consumer/comparison.vj"
+        ],
+        "events": [
+          "start:root",
+          "start:child",
+          "use:root|child",
+          "stop:child",
+          "stop:root"
+        ],
+        "contractPassed": true,
+        "exit": 0,
+        "finalExit": 0
+      },
+      "explicitFailure": {
+        "mode": "explicit",
+        "failureInjection": true,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/consumer/comparison.vj"
+        ],
+        "events": [
+          "start:root",
+          "start:child",
+          "stop:root"
+        ],
+        "contractPassed": true,
+        "exit": 1,
+        "finalExit": 1
+      },
+      "registryFailure": {
+        "mode": "registry",
+        "failureInjection": true,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/consumer/comparison.vj"
+        ],
+        "events": [
+          "start:root",
+          "start:child",
+          "stop:root"
+        ],
+        "contractPassed": true,
+        "exit": 1,
+        "finalExit": 1
+      }
+    },
+    "program": {
+      "flat": {
+        "mode": "flat",
+        "failureInjection": false,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/run3/comparison.vjp"
+        ],
+        "observations": {
+          "registrationOrder": [
+            200,
+            "literal"
+          ],
+          "lateChildRegistration": [
+            200,
+            "late:x"
+          ]
+        },
+        "assertions": {
+          "registrationOrder": false,
+          "lateChildRegistration": true
+        },
+        "contractPassed": false,
+        "exit": 0,
+        "finalExit": 0
+      },
+      "nested": {
+        "mode": "nested",
+        "failureInjection": false,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/run3/comparison.vjp"
+        ],
+        "observations": {
+          "registrationOrder": [
+            200,
+            "parameter:fixed"
+          ],
+          "lateChildRegistration": [
+            200,
+            "late:x"
+          ]
+        },
+        "assertions": {
+          "registrationOrder": true,
+          "lateChildRegistration": true
+        },
+        "contractPassed": true,
+        "exit": 0,
+        "finalExit": 0
+      },
+      "normalWrapper": {
+        "mode": "normalWrapper",
+        "failureInjection": false,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/run3/comparison.vjp"
+        ],
+        "observations": {
+          "response": [
+            200,
+            "middleware:unavailable|handler:42"
+          ],
+          "matchedParameterBeforeHandler": [
+            "middleware-id:unavailable",
+            "middleware-id:unavailable",
+            "handler-id:42"
+          ]
+        },
+        "assertions": {
+          "parameterAwareResponse": false,
+          "parameterAvailableBeforeDownstream": false
+        },
+        "contractPassed": false,
+        "exit": 0,
+        "finalExit": 0
+      },
+      "parameterWrapper": {
+        "mode": "parameterWrapper",
+        "failureInjection": false,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/run3/comparison.vjp"
+        ],
+        "observations": {
+          "response": [
+            200,
+            "middleware:42|handler:42"
+          ],
+          "matchedParameterBeforeHandler": [
+            "middleware-id:42",
+            "handler-id:42"
+          ]
+        },
+        "assertions": {
+          "parameterAwareResponse": true,
+          "parameterAvailableBeforeDownstream": true
+        },
+        "contractPassed": true,
+        "exit": 0,
+        "finalExit": 0
+      },
+      "explicit": {
+        "mode": "explicit",
+        "failureInjection": false,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/run3/comparison.vjp"
+        ],
+        "events": [
+          "start:root",
+          "start:child",
+          "use:root|child",
+          "stop:child",
+          "stop:root"
+        ],
+        "contractPassed": true,
+        "exit": 0,
+        "finalExit": 0
+      },
+      "registry": {
+        "mode": "registry",
+        "failureInjection": false,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/run3/comparison.vjp"
+        ],
+        "events": [
+          "start:root",
+          "start:child",
+          "use:root|child",
+          "stop:child",
+          "stop:root"
+        ],
+        "contractPassed": true,
+        "exit": 0,
+        "finalExit": 0
+      },
+      "explicitFailure": {
+        "mode": "explicit",
+        "failureInjection": true,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/run3/comparison.vjp"
+        ],
+        "events": [
+          "start:root",
+          "start:child",
+          "stop:root"
+        ],
+        "contractPassed": true,
+        "exit": 1,
+        "finalExit": 1
+      },
+      "registryFailure": {
+        "mode": "registry",
+        "failureInjection": true,
+        "command": [
+          "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+          "run",
+          "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-backend-boot-architecture-experiments-2026-12-05/run3/comparison.vjp"
+        ],
+        "events": [
+          "start:root",
+          "start:child",
+          "stop:root"
+        ],
+        "contractPassed": true,
+        "exit": 1,
+        "finalExit": 1
+      }
+    }
+  },
+  "buildExit": 0,
+  "comparisonCompleted": true
+}

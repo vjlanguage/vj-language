@@ -1,0 +1,33 @@
+{
+  "status": "passed",
+  "entry": "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-release-gates-2026-12-05/packageService.vjp",
+  "runtime": "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+  "writesAtAdmission": 0,
+  "response": {
+    "status": 201,
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "Date",
+        "Sat, 05 Dec 2026 13:18:42 GMT"
+      ],
+      [
+        "Content-Length",
+        "14"
+      ]
+    ],
+    "body": "{\"saved\":true}"
+  },
+  "exit": 0,
+  "writesAtExit": 1,
+  "events": [
+    "storage-started",
+    "write-admitted",
+    "write-committed",
+    "write-settled",
+    "storage-stopped"
+  ]
+}

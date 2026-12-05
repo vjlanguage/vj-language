@@ -1,0 +1,167 @@
+{
+  "lane": "program",
+  "workers": 3,
+  "defaultReactor": false,
+  "cases": [
+    {
+      "case": "stop",
+      "workers": 3,
+      "defaultReactor": false,
+      "command": [
+        "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+        "run",
+        "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-release-gates-2026-12-05/server-program-w3/serverLifecycle.vjp"
+      ],
+      "firstPort": 51262,
+      "exit": 0,
+      "passed": true,
+      "finalExit": 0
+    },
+    {
+      "case": "dual",
+      "workers": 3,
+      "defaultReactor": false,
+      "command": [
+        "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+        "run",
+        "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-release-gates-2026-12-05/server-program-w3/serverLifecycle.vjp"
+      ],
+      "firstPort": 51298,
+      "secondPort": 51308,
+      "exit": 0,
+      "passed": true,
+      "finalExit": 0
+    },
+    {
+      "case": "dynamic",
+      "workers": 3,
+      "defaultReactor": false,
+      "command": [
+        "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+        "run",
+        "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-release-gates-2026-12-05/server-program-w3/serverLifecycle.vjp"
+      ],
+      "firstPort": 51404,
+      "childPort": 51415,
+      "exit": 0,
+      "passed": true,
+      "finalExit": 0
+    },
+    {
+      "case": "observer",
+      "workers": 3,
+      "defaultReactor": false,
+      "command": [
+        "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+        "run",
+        "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-release-gates-2026-12-05/server-program-w3/serverLifecycle.vjp"
+      ],
+      "firstPort": 51435,
+      "exit": 0,
+      "passed": true,
+      "finalExit": 0
+    },
+    {
+      "case": "drain",
+      "workers": 3,
+      "defaultReactor": false,
+      "command": [
+        "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+        "run",
+        "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-release-gates-2026-12-05/server-program-w3/serverLifecycle.vjp"
+      ],
+      "firstPort": 51471,
+      "writeResponse": [
+        201,
+        "saved"
+      ],
+      "exit": 0,
+      "committedRows": 1,
+      "passed": true,
+      "finalExit": 0
+    },
+    {
+      "case": "signalDrain",
+      "workers": 3,
+      "defaultReactor": false,
+      "command": [
+        "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+        "run",
+        "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-release-gates-2026-12-05/server-program-w3/serverLifecycle.vjp"
+      ],
+      "firstPort": 51497,
+      "writeResponse": [
+        201,
+        "saved"
+      ],
+      "exit": 0,
+      "committedRows": 1,
+      "passed": true,
+      "finalExit": 0
+    },
+    {
+      "case": "deadline",
+      "workers": 3,
+      "defaultReactor": false,
+      "command": [
+        "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+        "run",
+        "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-release-gates-2026-12-05/server-program-w3/serverLifecycle.vjp"
+      ],
+      "firstPort": 51520,
+      "writeDisconnected": "RemoteDisconnected",
+      "exit": 0,
+      "committedRows": 0,
+      "passed": true,
+      "finalExit": 0
+    },
+    {
+      "case": "childDeadline",
+      "workers": 3,
+      "defaultReactor": false,
+      "command": [
+        "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+        "run",
+        "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-release-gates-2026-12-05/server-program-w3/serverLifecycle.vjp"
+      ],
+      "firstPort": 51543,
+      "writeDisconnected": "RemoteDisconnected",
+      "exit": 0,
+      "committedRows": 0,
+      "passed": true,
+      "finalExit": 0
+    },
+    {
+      "case": "bind",
+      "workers": 3,
+      "defaultReactor": false,
+      "command": [
+        "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+        "run",
+        "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-release-gates-2026-12-05/server-program-w3/serverLifecycle.vjp"
+      ],
+      "firstPort": 51574,
+      "exit": 1,
+      "committedRows": 0,
+      "firstClosed": true,
+      "passed": true,
+      "finalExit": 1
+    },
+    {
+      "case": "return",
+      "workers": 3,
+      "defaultReactor": false,
+      "command": [
+        "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+        "run",
+        "/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-release-gates-2026-12-05/server-program-w3/serverLifecycle.vjp"
+      ],
+      "firstPort": 51590,
+      "exit": 0,
+      "passed": true,
+      "finalExit": 0
+    }
+  ],
+  "buildExit": 0,
+  "passed": true
+}

@@ -1,0 +1,196 @@
+{
+  "command": [
+    "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "run",
+    "/Volumes/ORICO/vj-data/vj-v2/vj_packages/backendBoot/tests/orderedService.vj"
+  ],
+  "program": false,
+  "cases": [
+    {
+      "method": "GET",
+      "path": "/health",
+      "status": 200,
+      "body": "health",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "6"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/order/fixed",
+      "status": 200,
+      "body": "parameter:fixed",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "15"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/continue/x",
+      "status": 200,
+      "body": "before>first>between>last",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "25"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/late/x",
+      "status": 200,
+      "body": "registered-after-mount",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "22"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/route-position/x",
+      "status": 200,
+      "body": "original-position",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "17"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/skip/x",
+      "status": 200,
+      "body": "next-route",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "10"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/exit/x",
+      "status": 200,
+      "body": "parent-route",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "12"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/scope/acme/v1/items/42?q=1",
+      "status": 200,
+      "body": "child:/items/42|/scope/acme/v1|/scope/acme/v1/items/42?q=1|acme|42|child",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "72"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/restore/acme/v1/items/42?q=1",
+      "status": 200,
+      "body": "restored",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "8"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/sub/x",
+      "status": 200,
+      "body": "parent-restored",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "15"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/nested-app/child/x",
+      "status": 200,
+      "body": "nested-child|none|none|nested-child|nested-child",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "48"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/error/x",
+      "status": 503,
+      "body": "explicit-failure",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "16"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/recover/x",
+      "status": 200,
+      "body": "recovered",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "9"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/methods/x",
+      "status": 200,
+      "body": "get",
+      "headers": {
+        "x-handler": "get",
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "3"
+      }
+    },
+    {
+      "method": "HEAD",
+      "path": "/methods/x",
+      "status": 200,
+      "body": "",
+      "headers": {
+        "x-handler": "get",
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "3"
+      }
+    },
+    {
+      "method": "OPTIONS",
+      "path": "/methods/x",
+      "status": 200,
+      "body": "GET, HEAD, PUT",
+      "headers": {
+        "allow": "GET, HEAD, PUT",
+        "content-type": "text/plain; charset=utf-8",
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "14"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/methods/x",
+      "status": 404,
+      "body": "not found",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "9"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/boundary/foobar",
+      "status": 404,
+      "body": "not found",
+      "headers": {
+        "date": "Sat, 05 Dec 2026 13:13:55 GMT",
+        "content-length": "9"
+      }
+    }
+  ],
+  "exit": 0,
+  "status": "passed"
+}

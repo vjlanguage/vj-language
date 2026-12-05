@@ -1,0 +1,3 @@
+storage-started
+[component-http] request scheduler failed: method=- path=- req=- transport=7 error=no_such_table:_deliberately_missing_table
+storage-stopped

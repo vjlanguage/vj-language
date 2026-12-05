@@ -1,0 +1,160 @@
+{
+  "schema": "vj-backend-native-qualification/v1",
+  "implementedContractAccepted": true,
+  "commercialReleaseAccepted": false,
+  "runtimeApiCommit": "77acbb6c34393931cb567de6954e19525cfda742",
+  "packageSourceCommit": "bf279113c144486fc96d9b70a4c9773c13655c63",
+  "pinnedBuildCommit": "bf279113c144486fc96d9b70a4c9773c13655c63",
+  "httpAuditDriverCommit": "a6b66f0690db59334c511305e7e6e1c9011054a5",
+  "runtime": "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+  "configuration": {
+    "schema": "vj-build-info/v1",
+    "executionSolution": "component-runtime",
+    "startupPolicy": "component",
+    "buildConfiguration": {
+      "target": "macos-aarch64",
+      "targetTriple": "aarch64-macos.27.2.1...27.2.1-none",
+      "optimization": "ReleaseFast",
+      "linkage": "static",
+      "sanitizer": "none",
+      "llvmAvailable": true
+    }
+  },
+  "command": "scripts/maintenance/vj_build.sh install-vj-release -Doptimize=ReleaseFast -Dllvm=true -j2",
+  "pinnedBuildExit": 0,
+  "pinnedSourceSnapshot": "pinned-owner-sources.tar.gz",
+  "pinnedInputs": "pinned-build-inputs.json",
+  "receipt": "pinned-CPP-BUILD.json",
+  "formalReleaseAccepted": false,
+  "sourceProvenanceAccepted": false,
+  "fullMatrixBuild": "failure-drain-build-inputs.json",
+  "fullMatrixCodeInputsMatchPinnedCommit": true,
+  "fullMatrixComparedCodeFiles": 35,
+  "serverMatrix": [
+    {
+      "lane": "source",
+      "workers": 1,
+      "defaultReactor": false,
+      "cases": 10,
+      "result": "server-source-w1/results.json"
+    },
+    {
+      "lane": "source",
+      "workers": 2,
+      "defaultReactor": false,
+      "cases": 10,
+      "result": "server-source-w2/results.json"
+    },
+    {
+      "lane": "source",
+      "workers": 3,
+      "defaultReactor": false,
+      "cases": 10,
+      "result": "server-source-w3/results.json"
+    },
+    {
+      "lane": "source",
+      "workers": 4,
+      "defaultReactor": false,
+      "cases": 10,
+      "result": "server-source-w4/results.json"
+    },
+    {
+      "lane": "program",
+      "workers": 1,
+      "defaultReactor": false,
+      "cases": 10,
+      "result": "server-program-w1/results.json"
+    },
+    {
+      "lane": "program",
+      "workers": 2,
+      "defaultReactor": false,
+      "cases": 10,
+      "result": "server-program-w2/results.json"
+    },
+    {
+      "lane": "program",
+      "workers": 3,
+      "defaultReactor": false,
+      "cases": 10,
+      "result": "server-program-w3/results.json"
+    },
+    {
+      "lane": "program",
+      "workers": 4,
+      "defaultReactor": false,
+      "cases": 10,
+      "result": "server-program-w4/results.json"
+    },
+    {
+      "lane": "source",
+      "workers": 1,
+      "defaultReactor": true,
+      "cases": 10,
+      "result": "server-default-source/results.json"
+    },
+    {
+      "lane": "program",
+      "workers": 1,
+      "defaultReactor": true,
+      "cases": 10,
+      "result": "server-default-program/results.json"
+    }
+  ],
+  "serverCaseCount": 100,
+  "pinnedRuntimeWitnesses": [
+    "pinned-server-source-w4/results.json",
+    "pinned-server-program-w4/results.json",
+    "pinned-package-lifecycle-source/results.json",
+    "pinned-package-lifecycle-program/results.json"
+  ],
+  "orderedTcpAssertions": 36,
+  "orderedPureContractBranchesPerLane": 27,
+  "httpWriteCounts": [
+    0,
+    1,
+    1,
+    2,
+    2
+  ],
+  "payload": "audited-payload/consumer/results.json",
+  "benchmark": {
+    "result": "overhead/results.json",
+    "pairedRuns": 5,
+    "measuredRequestsPerVariant": 2500,
+    "workers": 1,
+    "summary": {
+      "raw": {
+        "medianMs": 0.0544795,
+        "p95Ms": 0.062416,
+        "rssKiB": 26256
+      },
+      "package": {
+        "medianMs": 0.14175,
+        "p95Ms": 0.178583,
+        "rssKiB": 38512
+      }
+    },
+    "medianAddedMs": 0.08727049999999999,
+    "scope": "sequential loopback, identical a+b response, package no-op middleware and nested mount"
+  },
+  "unqualified": [
+    "complete Express route grammar and overloads",
+    "automatic rejected-Task forwarding into package error middleware",
+    "cleanup-failure aggregation",
+    "other targets",
+    "public registry publication and minimum-toolchain enforcement",
+    "representative concurrent capacity",
+    "optional Resource returned by scoped lookup closure: checked-CFG result root"
+  ],
+  "host": {
+    "machine": "arm64",
+    "system": "Darwin",
+    "release": "27.2.0",
+    "cpu": "Apple M4"
+  },
+  "installedStdlibPayload": "installed-stdlib-payload/consumer/results.json",
+  "architectureComparisons": "../vj-backend-boot-architecture-experiments-2026-12-05/run3/results.json",
+  "compilerGapReproduction": "../vj-backend-boot-architecture-experiments-2026-12-05/nullable-lookup/results.json"
+}

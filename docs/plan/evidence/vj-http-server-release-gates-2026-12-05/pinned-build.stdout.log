@@ -1,0 +1,36 @@
+Target identity: aarch64-macos.27.2.1...27.2.1-none
+Target cache key: aarch64-macos-27-2-1---27-2-1-a5749ad5b809e32f0e15
+Cache mode: persistent
+Target local cache: /Volumes/ORICO/vj-data/vj-v2/.zig-cache/targets/aarch64-macos-27-2-1---27-2-1-a5749ad5b809e32f0e15
+Target global cache: /Volumes/ORICO/vj-data/vj-v2/.zig-cache/global/targets/aarch64-macos-27-2-1---27-2-1-a5749ad5b809e32f0e15
+Zig target cache: aarch64=1.29 GiB, unclassified=1.44 GiB; 1 managed identities (per-architecture soft 4 GiB, hard 6 GiB)
+Zig target cache: preserving 1.44 GiB in unclassified roots
+removed temporary roots: 1
+-- Performing Test VJ_DIRECT_COMPILER_MATCHES_PROCESSOR
+-- Performing Test VJ_DIRECT_COMPILER_MATCHES_PROCESSOR - Success
+-- [asmjit] == Configuring AsmJit ('ASMJIT_TARGET_TYPE=STATIC') ==
+-- [asmjit] Adding 'libc' dependency (Linux, BSD, or other UNIX/POSIX environment)
+-- [asmjit] Library 'libpthread' provided by 'libc' (not linking to libpthread)
+-- [asmjit] Adding 'asmjit::asmjit' target ('ASMJIT_TARGET_TYPE=STATIC')
+-- [asmjit] Enabling install support ('ASMJIT_NO_INSTALL=OFF')
+-- [asmjit] == Configuring done ==
+-- Configuring done (0.2s)
+-- Generating done (0.1s)
+-- Build files have been written to: /Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/deps/cpp-direct-code-macos-aarch64
+[ 89%] Built target asmjit
+[ 92%] Built target vj_cpp_unicode
+[ 95%] Built target vj_cpp_value_store
+[100%] Built target vj_cpp_direct_code_memory
+[ 86%] Built target asmjit
+[ 89%] Built target vj_cpp_unicode
+[ 92%] Built target vj_cpp_value_store
+[ 97%] Built target vj_cpp_direct_code_memory
+[100%] Built target vj_cpp_component_code
+=== Build Succeeded ===
+  Checked program: /Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/.vj-stdlib-package-wd5pfijs/stdlib.vjp
+=== Semantic Pack Built ===
+  Interface pack: /Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/.vj-stdlib-package-wd5pfijs/stdlib.vjsi
+C++ build input receipt: /Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/CPP-BUILD.json
+Zig target cache: aarch64=1.30 GiB, unclassified=1.44 GiB; 1 managed identities (per-architecture soft 4 GiB, hard 6 GiB)
+Zig target cache: preserving 1.44 GiB in unclassified roots
+removed temporary roots: 1

@@ -1,0 +1,15 @@
+{
+  "case": "dynamic",
+  "workers": 1,
+  "defaultReactor": true,
+  "command": [
+    "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "run",
+    "/Volumes/ORICO/vj-data/vj-v2/tests/integration/http/serverLifecycle.vj"
+  ],
+  "firstPort": 51747,
+  "childPort": 51754,
+  "exit": 0,
+  "passed": true,
+  "finalExit": 0
+}

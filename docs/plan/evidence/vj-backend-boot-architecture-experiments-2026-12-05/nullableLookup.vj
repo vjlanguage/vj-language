@@ -1,0 +1,19 @@
+import io from "std.io"
+
+struct Resource { label: string }
+struct Scope { lookup: func(string) -> Resource? }
+
+func rootScope() -> Scope {
+    let resource = Resource { label: "root" }
+    return Scope { lookup: (name: string) => {
+        if name == "store" { return resource; }
+        return null
+    } }
+}
+
+func main() -> int {
+    let scope = rootScope()
+    let resource = scope.lookup("store") ?? Resource { label: "missing" }
+    io.print(resource.label)
+    return 0
+}

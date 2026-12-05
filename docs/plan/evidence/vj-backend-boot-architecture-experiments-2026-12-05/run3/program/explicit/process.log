@@ -1,0 +1,5 @@
+start:root
+start:child
+use:root|child
+stop:child
+stop:root

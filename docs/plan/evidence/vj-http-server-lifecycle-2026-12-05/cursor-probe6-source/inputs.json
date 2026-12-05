@@ -1,0 +1,11 @@
+{
+  "owner": "server_runtime",
+  "target": "retained probe6 HTTP handler forwarding through app.handle",
+  "budgetSeconds": 90,
+  "retainedInputs": [
+    "consumer/service.vj",
+    "consumer/vj.json",
+    "vj_packages/backendBoot/tests/check_lifecycle.py"
+  ],
+  "retirement": "Retain source, manifest, artifact and TCP/SQLite evidence; temporary database lifecycle owned by driver"
+}

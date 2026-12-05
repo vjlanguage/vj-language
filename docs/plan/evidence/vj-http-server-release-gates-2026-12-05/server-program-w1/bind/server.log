@@ -1,0 +1,8 @@
+ready:A:127.0.0.1:51566
+source-continued
+bind-first-owned
+first-cleanup:Drained
+first-server-stopped
+storage-stopped
+[component-http] HTTP_listener_bind_failed__host_127.0.0.1__port_51564__errno_48_
+Error: HTTP listener bind failed (host=127.0.0.1, port=51564, errno=48)

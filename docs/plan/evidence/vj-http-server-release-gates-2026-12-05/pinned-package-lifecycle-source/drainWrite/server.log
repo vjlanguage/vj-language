@@ -1,0 +1,5 @@
+storage-started
+write-admitted
+write-committed
+write-settled
+storage-stopped

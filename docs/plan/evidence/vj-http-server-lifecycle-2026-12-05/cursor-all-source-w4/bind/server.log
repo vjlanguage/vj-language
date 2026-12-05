@@ -1,0 +1,29 @@
+ready:A:127.0.0.1:50464
+ready:A:127.0.0.1:50464
+source-continued
+source-continued
+bind-first-owned
+bind-first-owned
+ready:A:127.0.0.1:50464
+ready:A:127.0.0.1:50464
+source-continued
+source-continued
+bind-first-owned
+bind-first-owned
+first-cleanup:Drained
+first-cleanup:Drained
+first-server-stopped
+first-server-stopped
+first-cleanup:Drained
+first-server-stopped
+first-cleanup:Drained
+first-server-stopped
+storage-stopped
+[component-http] HTTP_listener_bind_failed__host_127.0.0.1__port_50460__errno_48_
+storage-stopped
+[component-http] HTTP_listener_bind_failed__host_127.0.0.1__port_50460__errno_48_
+[component-http] HTTP_listener_bind_failed__host_127.0.0.1__port_50460__errno_48_
+[component-http] HTTP_listener_bind_failed__host_127.0.0.1__port_50460__errno_48_
+[component-scheduler] shutdown failed: scheduler shutdown could not retire a cancelled root
+libc++abi: terminating
+[component-scheduler] shutdown failed: scheduler shutdown could not retire a cancelled root

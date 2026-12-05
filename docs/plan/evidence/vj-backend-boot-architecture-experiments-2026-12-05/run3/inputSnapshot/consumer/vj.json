@@ -1,0 +1,1 @@
+{"manifestVersion":1,"name":"backendArchitectureComparisons","version":"0.1.0","entry":"comparison.vj","exports":{".":"comparison.vj"},"dependencies":{"backendBoot":{"path":"../../../../../vj_packages/backendBoot"}}}

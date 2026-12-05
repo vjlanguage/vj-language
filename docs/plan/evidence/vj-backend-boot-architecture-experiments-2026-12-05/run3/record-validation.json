@@ -1,0 +1,6 @@
+{
+  "startupTimingAligned": true,
+  "sourceProgramSemanticObservationsEqual": true,
+  "validation": "runComparisons.validate_comparisons",
+  "exit": 0
+}

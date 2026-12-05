@@ -1,0 +1,17 @@
+{
+  "case": "deadline",
+  "workers": 1,
+  "defaultReactor": false,
+  "command": [
+    "/Volumes/ORICO/vj-data/vj-v2/zig-out/targets/aarch64-macos.27.2.1...27.2.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "run",
+    "/Volumes/ORICO/vj-data/vj-v2/tests/integration/http/serverLifecycle.vj"
+  ],
+  "firstPort": 64462,
+  "writeDisconnected": "RemoteDisconnected",
+  "exit": 0,
+  "committedRows": 0,
+  "passed": false,
+  "failure": "FileNotFoundError: [Errno 2] No such file or directory: '/Volumes/ORICO/vj-data/vj-v2/docs/plan/evidence/vj-http-server-lifecycle-2026-12-05/group-all-source-w1/deadline/request-cleanup.txt'",
+  "finalExit": 0
+}

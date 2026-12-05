@@ -1,0 +1,11 @@
+ready:A:127.0.0.1:51297
+source-continued
+ready:B:127.0.0.1:51299
+overlap-admitted:A
+overlap-admitted:B
+first:Drained
+first-address-cleared
+source-after-first-close
+first-again:Drained
+second:Drained
+storage-stopped

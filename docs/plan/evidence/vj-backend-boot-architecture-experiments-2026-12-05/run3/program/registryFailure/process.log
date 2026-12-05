@@ -1,0 +1,5 @@
+start:root
+start:child
+stop:root
+[component-http] unable_to_open_database_file
+Error: unable to open database file
