@@ -1,0 +1,9 @@
+import io from "std.io"
+import strings from "std.string"
+import factory from "./receiverModules/receiverFactory"
+
+func main() -> int {
+    let result = factory.build().add(3)
+    io.print(`IMPORTED_RECEIVER_${strings.fromInt(result.value)}`)
+    return 0
+}

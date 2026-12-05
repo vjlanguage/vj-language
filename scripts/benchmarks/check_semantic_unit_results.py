@@ -21,6 +21,7 @@ CASES = {
     'forwardScopeIsolation': 'FORWARD_SCOPE_41_caller',
     'annotatedRecursiveResult': 'ANNOTATED_RECURSION_10',
     'forwardImplicitReceiver': 'FORWARD_RECEIVER_41',
+    'importedNamespaceReceiver': 'IMPORTED_RECEIVER_6',
     'siblingImplicitReceiver': 'SIBLING_RECEIVER_41',
     'receiverEvaluationOrder': ['RECEIVER_EVALUATED', 'ARGUMENT_EVALUATED', 'RECEIVER_ORDER_41'],
     'receiverAliasRead': 'RECEIVER_ALIAS_82',

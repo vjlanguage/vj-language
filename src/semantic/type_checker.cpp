@@ -6347,6 +6347,17 @@ static bool type_checker_call_has_implicit_receiver(TypeChecker* checker, const 
                                  (int)member->member_length, member->member);
     if (written <= 0 || (size_t)written >= sizeof(qualified_name)) return false;
     Symbol const* method = symbol_table_lookup(checker->symbols, qualified_name);
+    if (!method && object_type->as.structure.defining_module_path && checker->module_loader) {
+        VJModule* nominal_owner = module_loader_get_semantic_ready_module(
+            static_cast<VJModuleLoader*>(checker->module_loader),
+            object_type->as.structure.defining_module_path);
+        SymbolTable* const owner_symbols = nominal_owner
+            ? module_get_semantic_symbols_for_reuse_typed(nominal_owner)
+            : nullptr;
+        if (owner_symbols) {
+            method = symbol_table_lookup(owner_symbols, qualified_name);
+        }
+    }
     if (!method || method->kind != SYMBOL_FUNCTION || !type_is_function(method->type)) {
         return false;
     }

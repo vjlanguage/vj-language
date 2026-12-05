@@ -1,0 +1,13 @@
+export struct Counter {
+    value: int,
+}
+
+impl Counter {
+    func add(amount: int) -> Counter {
+        return Counter { value: self.value + amount }
+    }
+}
+
+export func create() -> Counter {
+    return Counter { value: 1 }
+}

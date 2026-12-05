@@ -1,0 +1,5 @@
+import owner from "./receiverOwner"
+
+export func build() -> owner.Counter {
+    return owner.create().add(2)
+}
