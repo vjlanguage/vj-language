@@ -82,7 +82,7 @@ def acquire(root, command, args, cases, environment, workers=False):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
-        env = dict(environment, VJBLOG_ROOT=str(root), VJBLOG_PORT=str(port), VJBLOG_RATE_LIMIT_MAX_REQUESTS='100000')
+        env = dict(environment, VJBLOG_ROOT=str(root), VJBLOG_PORT=str(port), VJBLOG_RATE_LIMIT_ENABLED='0', VJBLOG_RATE_LIMIT_MAX_REQUESTS='0', VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS='0')
         if workers:
             env.update(VJBLOG_NODE_DB_MODE='workers', VJBLOG_DB_WORKERS='2')
         record['environment'] = env

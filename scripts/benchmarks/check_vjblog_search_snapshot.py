@@ -27,7 +27,7 @@ def run_lane(lane, command, settings, evidence):
         port = sock.getsockname()[1]
     env = {k: v for k, v in os.environ.items() if k in ['HOME', 'USER', 'LOGNAME', 'TMPDIR']}
     env.update(PATH='/usr/bin:/bin:/usr/sbin:/sbin', VJBLOG_ROOT=str(root),
-               VJBLOG_PORT=str(port), VJBLOG_RATE_LIMIT_MAX_REQUESTS='100000')
+               VJBLOG_PORT=str(port), VJBLOG_RATE_LIMIT_ENABLED='0', VJBLOG_RATE_LIMIT_MAX_REQUESTS='0', VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS='0')
     if lane == 'node-workers':
         env.update(VJBLOG_NODE_DB_MODE='workers', VJBLOG_DB_WORKERS='2')
     record = {'lane': lane, 'command': command, 'environment': env,

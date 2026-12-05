@@ -22,7 +22,9 @@ run_spec() (
     --platform linux/amd64 -v "$release:/release:ro" -v "$state:/state"
     -e VJBLOG_ROOT=/state -e VJ_ENV=development
     -e VJBLOG_PUBLIC_ORIGIN=https://blog.example.test
-    -e VJBLOG_RATE_LIMIT_MAX_REQUESTS=1000
+    -e VJBLOG_RATE_LIMIT_ENABLED=0
+    -e VJBLOG_RATE_LIMIT_MAX_REQUESTS=0
+    -e VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS=0
   )
   docker run --rm "${options[@]}" "$image" /release/vjblog migrate
   sqlite3 "$state/data/vjblog.db" < "$client/tests/browserFixture.sql"

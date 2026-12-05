@@ -352,7 +352,9 @@ def run_round(args: argparse.Namespace, index: int, source_hash: str) -> dict:
         "VJ_ENV": "development", "VJBLOG_ROOT": str(runtime),
         "VJBLOG_PACKAGE_ROOT": str(args.package_root), "VJBLOG_PORT": str(port),
         "VJBLOG_CORS_ORIGIN": "", "VJBLOG_REQUEST_LOG": "0",
-        "VJBLOG_RATE_LIMIT_MAX_REQUESTS": "100000",
+        "VJBLOG_RATE_LIMIT_ENABLED": "0",
+        "VJBLOG_RATE_LIMIT_MAX_REQUESTS": "0",
+        "VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS": "0",
         "VJ_RUN_USE_ADJACENT_ARTIFACT": "0",
     })
     if args.http_profile:

@@ -30,11 +30,6 @@ def select_cases(cases, paths):
     return [case for case in cases if case['path'] in set(paths)]
 
 
-def diagnostic_rate_limit(repetitions, case_count):
-    # The bounded readiness loop can also consume HTTP rate-limit slots.
-    return max(100000, repetitions * case_count + 1024)
-
-
 def acquire(lane, command, args, cases, environment):
     root = args.evidence / lane
     root.mkdir()
@@ -56,7 +51,9 @@ def acquire(lane, command, args, cases, environment):
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
         env = dict(environment, VJBLOG_ROOT=str(root), VJBLOG_PORT=str(port),
-                   VJBLOG_RATE_LIMIT_MAX_REQUESTS=str(diagnostic_rate_limit(args.repetitions, len(cases))))
+                   VJBLOG_RATE_LIMIT_ENABLED='0',
+                   VJBLOG_RATE_LIMIT_MAX_REQUESTS='0',
+                   VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS='0')
         if lane == 'node-workers':
             env.update(VJBLOG_NODE_DB_MODE='workers', VJBLOG_DB_WORKERS='2')
         record['environment'] = env

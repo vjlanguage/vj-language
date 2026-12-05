@@ -196,14 +196,15 @@ async func projectedPostsPage(database: Database, pagination: PostPagination, sq
 }
 
 export func publicPostListRoutes(database: Database, projected: bool, scheduledPostCounts: bool) -> [Route] {
-    let postVersionPrefix: string = "SELECT CAST(revision AS TEXT) || COALESCE(':' || (SELECT published_at "
+    let postVersionPrefix: string = "SELECT CAST(revision AS TEXT) || COALESCE('|D' || (SELECT published_at "
     let postVersionDueSuffix: string = " ORDER BY published_at DESC LIMIT 1),'')"
-    let postVersionFuturePrefix: string = " || COALESCE(':' || (SELECT published_at "
+    let postVersionFuturePrefix: string = " || '|F' || COALESCE((SELECT published_at "
     let publicPostScheduleFilter: string = " WHERE is_private=0 AND status='scheduled' AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id=posts.id)"
     let publicPostScheduleSource: string = ` FROM posts${publicPostScheduleFilter}`
     let publicPostScheduleDue: string = " AND published_at<=CURRENT_TIMESTAMP"
     let publicPostScheduleFuture: string = " AND published_at>CURRENT_TIMESTAMP"
-    let postVersionFutureSuffix: string = " ORDER BY published_at ASC LIMIT 1),'') AS key FROM public_posts_revision WHERE id=1 AND revision>0"
+    let postVersionFutureSuffix: string = ` ORDER BY published_at ASC LIMIT 1),'') AS key \
+FROM public_posts_revision WHERE id=1 AND revision>0`
     let defaultPostVersionSql: string = `${postVersionPrefix}${publicPostScheduleSource}${publicPostScheduleDue}${postVersionDueSuffix}${postVersionFuturePrefix}${publicPostScheduleSource}${publicPostScheduleFuture}${postVersionFutureSuffix}`
     let postSizeSetting: string = "(SELECT value FROM site_settings WHERE key='public_article_page_size')"
     let postSnapshotMetadata: string = `), metadata AS MATERIALIZED (SELECT key, \
@@ -250,9 +251,9 @@ ${publicPostScheduleFilter}${publicPostScheduleDue}\
  AND published_at IS NOT NULL AND NOT (length(CAST(published_at AS BLOB))=19 AND \
 published_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]'))`
     let scheduledRankCount: string = `${scheduledPrefixCount} + ${scheduledExceptionCount}`
-    // The version key contains a colon only when at least one scheduled post is due.
+    // The version key contains the due marker only when a scheduled post is due.
     let projectedPostRankCount: string = `${projectedPublishedCount}\
- + CASE WHEN instr(key, ':')=0 THEN 0 ELSE ${scheduledRankCount} END`
+ + CASE WHEN instr(key, '|D')=0 THEN 0 ELSE ${scheduledRankCount} END`
     let projectedPostSnapshotStart: string = `WITH version AS MATERIALIZED (${projectedPostVersionSql}${postSnapshotMetadata}`
     let projectedPostSnapshotEnd: string = `${postSnapshotSelect}${projectedPostOrder}\
  LIMIT ${postSnapshotLimit}${postSnapshotColumns}`
@@ -344,7 +345,8 @@ SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND 
                 }
             }
             let cached = snapshot
-            mut rows = await db.queryOrNull(database, packedSql, [SqlValue::String(cached.version)]) ?? []
+            let rows = await db.queryOrNull(database, packedSql,
+                [SqlValue::String(cached.version)]) ?? []
             if rows.length == 0 {
                 return await handlePosts(database, 1, 0);
             }
@@ -366,7 +368,7 @@ SELECT raw.* FROM raw WHERE EXISTS (SELECT 1 FROM packed WHERE body IS NULL AND 
             if integer(rows[0][16]) == 1 {
                 // The single-statement key hit proves the cached content still
                 // matches this read snapshot.
-                snapshot = postsSnapshot(cached.version, cached.response)
+                snapshot = cached
                 return cached.response;
             }
             mut version = ""

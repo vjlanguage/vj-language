@@ -183,7 +183,7 @@ func rateLimited(retryAfterMilliseconds: int) -> Response {
     }
 }
 
-async func applyApiPolicies(next: Handler, request: Request, policy: ApiResponsePolicy, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int) -> Response {
+async func applyApiPolicies(next: Handler, request: Request, policy: ApiResponsePolicy, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int, commentRateLimitMaximum: int) -> Response {
     let isProduction = policy.production
     mut suppliedId = ""
     mut hasSuppliedId = false
@@ -235,29 +235,50 @@ async func applyApiPolicies(next: Handler, request: Request, policy: ApiResponse
     } else if isProduction && !request.isSecure && !isLocalHost(host) && !localHttpsIngress {
         response = errorResponse(400, "https_required", "HTTPS is required for API requests outside localhost.")
     } else {
-        let address = clientAddressForIngress(request, localHttpsIngress)
-        let decision = http.rateLimitConsume("vjblog-api", address, 60000, rateLimitMaximum)
-        if !decision.allowed {
-            response = rateLimited(decision.retryAfterMilliseconds)
-        } else if request.method == "OPTIONS" && corsEnabled {
-            response = Response { status: 204, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
-        } else {
-            mut routed: Response
-            if isCommentSubmission(request) {
-                let commentLimit = http.rateLimitConsume("vjblog-comment-submit", address, 60000, 8)
-                if !commentLimit.allowed { routed = rateLimited(commentLimit.retryAfterMilliseconds); }
-                else { routed = await next(request); }
-            } else { routed = await next(request); }
-            // The generic router owns transport-level misses and returns a
-            // plain-text sentinel. The API boundary exposes one JSON error
-            // contract for every application response, including misses that
-            // never reach a VJ route handler.
-            if routed.status == 404 && routed.body == "not found" {
-                response = errorResponse(404, "not_found", "The requested resource was not found.")
-            } else if routed.status == 405 && routed.body == "method not allowed" {
-                response = errorResponse(405, "method_not_allowed", "The request method is not allowed for this resource.")
+        mut address = ""
+        if rateLimitMaximum > 0 || (commentRateLimitMaximum > 0 && isCommentSubmission(request)) {
+            address = clientAddressForIngress(request, localHttpsIngress)
+        }
+        if rateLimitMaximum > 0 {
+            let decision = http.rateLimitConsume("vjblog-api", address, 60000, rateLimitMaximum)
+            if !decision.allowed {
+                response = rateLimited(decision.retryAfterMilliseconds)
             } else {
-                response = routed
+                if request.method == "OPTIONS" && corsEnabled {
+                    response = Response { status: 204, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
+                } else {
+                    mut routed: Response
+                    if commentRateLimitMaximum > 0 && isCommentSubmission(request) {
+                        let commentLimit = http.rateLimitConsume("vjblog-comment-submit", address, 60000, commentRateLimitMaximum)
+                        if !commentLimit.allowed { routed = rateLimited(commentLimit.retryAfterMilliseconds); }
+                        else { routed = await next(request); }
+                    } else { routed = await next(request); }
+                    if routed.status == 404 && routed.body == "not found" {
+                        response = errorResponse(404, "not_found", "The requested resource was not found.")
+                    } else if routed.status == 405 && routed.body == "method not allowed" {
+                        response = errorResponse(405, "method_not_allowed", "The request method is not allowed for this resource.")
+                    } else {
+                        response = routed
+                    }
+                }
+            }
+        } else {
+            if request.method == "OPTIONS" && corsEnabled {
+                response = Response { status: 204, headers: [], body: "", filePath: "", removeFileAfterOpen: false }
+            } else {
+                mut routed: Response
+                if commentRateLimitMaximum > 0 && isCommentSubmission(request) {
+                    let commentLimit = http.rateLimitConsume("vjblog-comment-submit", address, 60000, commentRateLimitMaximum)
+                    if !commentLimit.allowed { routed = rateLimited(commentLimit.retryAfterMilliseconds); }
+                    else { routed = await next(request); }
+                } else { routed = await next(request); }
+                if routed.status == 404 && routed.body == "not found" {
+                    response = errorResponse(404, "not_found", "The requested resource was not found.")
+                } else if routed.status == 405 && routed.body == "method not allowed" {
+                    response = errorResponse(405, "method_not_allowed", "The request method is not allowed for this resource.")
+                } else {
+                    response = routed
+                }
             }
         }
     }
@@ -291,13 +312,13 @@ async func applyApiPolicies(next: Handler, request: Request, policy: ApiResponse
     }
 }
 
-func wrapApiPolicies(next: Handler, policy: ApiResponsePolicy, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int) -> Handler {
-    return (request: Request) => applyApiPolicies(next, request, policy, corsOrigin, publicOrigin, rateLimitMaximum)
+func wrapApiPolicies(next: Handler, policy: ApiResponsePolicy, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int, commentRateLimitMaximum: int) -> Handler {
+    return (request: Request) => applyApiPolicies(next, request, policy, corsOrigin, publicOrigin, rateLimitMaximum, commentRateLimitMaximum)
 }
 
 /// Apply process-wide VJBlog transport policy around matched routes and router errors.
-export func apiPolicies(environment: string, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int) -> Middleware {
+export func apiPolicies(environment: string, corsOrigin: string, publicOrigin: string, rateLimitMaximum: int, commentRateLimitMaximum: int) -> Middleware {
     let normalizedEnvironment = strings.toLower(environment)
     let policy = responsePolicy(normalizedEnvironment == "production" || normalizedEnvironment == "prod", corsOrigin)
-    return (next: Handler) => wrapApiPolicies(next, policy, corsOrigin, publicOrigin, rateLimitMaximum)
+    return (next: Handler) => wrapApiPolicies(next, policy, corsOrigin, publicOrigin, rateLimitMaximum, commentRateLimitMaximum)
 }

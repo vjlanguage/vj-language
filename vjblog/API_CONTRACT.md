@@ -47,9 +47,13 @@ additive fields can be introduced without breaking older clients.
   transport maps framework failures to stable codes: `not_found`,
   `method_not_allowed`, `bad_request`, `request_too_large`, `rate_limited`,
   and `internal_error`.
-- API request bodies are limited to 1 MiB. The default rate limit is 100
-  requests per IP per minute; rejected requests return `413` or `429`, and
-  rate-limit responses include `Retry-After`.
+- API request bodies are limited to 1 MiB. API rate limiting is disabled by
+  default. Enable it with `VJBLOG_RATE_LIMIT_ENABLED=1` and set
+  `VJBLOG_RATE_LIMIT_MAX_REQUESTS` to a positive number of requests per IP per
+  minute. An optional `VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS` sets a separate
+  per-IP-per-minute comment-submission limit. A missing or invalid threshold
+  disables that limit. Rejected requests return `413` or `429`, and rate-limit
+  responses include `Retry-After`.
 - Every API response carries `X-Request-ID`. The server prefers incoming
   `X-Request-ID` or `X-Correlation-ID`, then generates a transport ID. Access
   logs include the same ID, status, and latency fields.

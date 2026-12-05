@@ -49,6 +49,16 @@ func parsePositiveInt(value: string, fallback: int) -> int {
     return result
 }
 
+func rateLimitEnabled() -> bool {
+    let value = strings.toLower(strings.trim(env.get("VJBLOG_RATE_LIMIT_ENABLED")))
+    return value == "1" || value == "true" || value == "yes" || value == "on"
+}
+
+func configuredRateLimitMaximum(name: string) -> int {
+    if !rateLimitEnabled() { return 0; }
+    return parsePositiveInt(env.get(name), 0)
+}
+
 func runtimeConfig() -> RuntimeConfig {
     let entryDir = fs.entryDirectory()
     let configuredRoot = configuredValue("VJBLOG_ROOT", entryDir)
@@ -205,7 +215,8 @@ async func main() -> int {
             config.environment,
             strings.trim(env.get("VJBLOG_CORS_ORIGIN")),
             publicOrigin,
-            parsePositiveInt(env.get("VJBLOG_RATE_LIMIT_MAX_REQUESTS"), 100),
+            configuredRateLimitMaximum("VJBLOG_RATE_LIMIT_MAX_REQUESTS"),
+            configuredRateLimitMaximum("VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS"),
         )
         let bundleResources = strings.trim(env.get("VJ_BUNDLE_RESOURCES"))
         let configuredDist = strings.trim(env.get("VJBLOG_CLIENT_DIST"))

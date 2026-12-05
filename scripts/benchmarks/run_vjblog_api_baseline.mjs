@@ -312,7 +312,8 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
     try {
       const environment = { ...process.env, VJ_ENV: "development", VJBLOG_ROOT: runtimeRoot, VJBLOG_PACKAGE_ROOT: config.packageRoot,
         VJBLOG_PORT: String(port), VJBLOG_CORS_ORIGIN: "", VJBLOG_REQUEST_LOG: "0", VJBLOG_SQLITE_PROFILE: "rollback-full",
-        VJBLOG_SQLITE_DIAGNOSTIC: "1", VJBLOG_RATE_LIMIT_MAX_REQUESTS: String(Math.max(config.requests * 2 + 256, 100)),
+        VJBLOG_SQLITE_DIAGNOSTIC: "1", VJBLOG_RATE_LIMIT_ENABLED: "0", VJBLOG_RATE_LIMIT_MAX_REQUESTS: "0",
+        VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS: "0",
         ...(diagnosticCostPath ? { VJ_COMPONENT_COST_PROFILE_FILE: diagnosticCostPath } : {}),
         ...(lane === "source" ? { VJ_RUN_USE_ADJACENT_ARTIFACT: "0" } : {}) };
       delete environment.VJ_STARTUP_TRACE_FILE;

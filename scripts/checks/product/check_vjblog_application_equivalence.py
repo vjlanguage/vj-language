@@ -162,7 +162,9 @@ class Flow:
         self.port = free_port()
         self.env = {"VJ_ARTIFACT_ROOT": str(binary.parent.parent), "VJ_ENV": "development",
                     "VJBLOG_ROOT": str(runtime), "VJBLOG_PACKAGE_ROOT": str(package_root),
-                    "VJBLOG_PORT": str(self.port), "VJBLOG_RATE_LIMIT_MAX_REQUESTS": "10000",
+                    "VJBLOG_PORT": str(self.port), "VJBLOG_RATE_LIMIT_ENABLED": "0",
+                    "VJBLOG_RATE_LIMIT_MAX_REQUESTS": "0",
+                    "VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS": "0",
                     "VJBLOG_CORS_ORIGIN": "http://localhost:4321", "VJBLOG_JWT_ALLOW_EPHEMERAL": "0",
                     "VJBLOG_JWT_PRIVATE_KEY_HEX": PRIVATE, "VJBLOG_JWT_PUBLIC_KEY_HEX": PUBLIC}
         command = [str(binary), "run", str(program or package_root / "api.vj")] if owner == "vj" else [node, str(ROOT / "benchmarks/http/nodeVjblogExpressEquivalentServer.mjs")]

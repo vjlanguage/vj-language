@@ -136,7 +136,7 @@ def acquire(lane, command, args, cases):
         sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(('VJ', 'BENCHMARK', 'DYLD', 'LD_LIBRARY_PATH', 'LIBRARY_PATH', 'NODE_'))}
-    env.update(PATH='/usr/bin:/bin:/usr/sbin:/sbin', VJBLOG_ROOT=str(root), VJBLOG_PORT=str(port), VJBLOG_RATE_LIMIT_MAX_REQUESTS='100000')
+    env.update(PATH='/usr/bin:/bin:/usr/sbin:/sbin', VJBLOG_ROOT=str(root), VJBLOG_PORT=str(port), VJBLOG_RATE_LIMIT_ENABLED='0', VJBLOG_RATE_LIMIT_MAX_REQUESTS='0', VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS='0')
     if lane == 'node-workers':
         env.update(VJBLOG_NODE_DB_MODE='workers', VJBLOG_DB_WORKERS='2')
     record = {'lane': lane, 'command': command, 'passed': False, 'cohorts': [], 'environment': {key: value for key, value in env.items() if key.startswith('VJBLOG_')}}

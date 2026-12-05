@@ -2300,7 +2300,9 @@ def blog_public_read_contract(binary: Path, programs: dict[str, Path], directory
                "VJBLOG_ROOT": str(runtime), "VJBLOG_PACKAGE_ROOT": str(BLOG_PACKAGE_ROOT),
                "VJBLOG_PORT": str(port), "VJBLOG_JWT_ALLOW_EPHEMERAL": "1",
                "VJBLOG_ADMIN_USERNAME": "admin", "VJBLOG_ADMIN_PASSWORD": "admin",
-               "VJBLOG_RATE_LIMIT_MAX_REQUESTS": "256"}
+               "VJBLOG_RATE_LIMIT_ENABLED": "0",
+               "VJBLOG_RATE_LIMIT_MAX_REQUESTS": "0",
+               "VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS": "0"}
         env_file.write_text("\n".join(f"{key}={value}" for key, value in env.items()
                                       if key != "VJ_ARTIFACT_ROOT") + "\n", encoding="utf-8")
         process_env = blog_process_environment(env, PACKAGE_ROOT)
@@ -2384,7 +2386,9 @@ def blog_http_cancellation_contract(binary: Path, programs: dict[str, Path], dir
                "VJBLOG_ROOT": str(runtime), "VJBLOG_PACKAGE_ROOT": str(BLOG_PACKAGE_ROOT),
                "VJBLOG_PORT": str(port), "VJBLOG_JWT_ALLOW_EPHEMERAL": "1",
                "VJBLOG_ADMIN_USERNAME": "admin", "VJBLOG_ADMIN_PASSWORD": "admin",
-               "VJBLOG_RATE_LIMIT_MAX_REQUESTS": "256"}
+               "VJBLOG_RATE_LIMIT_ENABLED": "0",
+               "VJBLOG_RATE_LIMIT_MAX_REQUESTS": "0",
+               "VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS": "0"}
         env_file.write_text("\n".join(f"{key}={value}" for key, value in env.items()
                                       if key != "VJ_ARTIFACT_ROOT") + "\n", encoding="utf-8")
         process_env = blog_process_environment(env, PACKAGE_ROOT)
@@ -2429,7 +2433,9 @@ def _blog_contract_with_runtime(binary: Path, programs: dict[str, Path], directo
            "VJBLOG_ROOT": str(runtime), "VJBLOG_PACKAGE_ROOT": str(BLOG_PACKAGE_ROOT),
            "VJBLOG_PORT": str(port), "VJBLOG_JWT_ALLOW_EPHEMERAL": "1",
            "VJBLOG_ADMIN_USERNAME": "admin", "VJBLOG_ADMIN_PASSWORD": "admin",
-           "VJBLOG_RATE_LIMIT_MAX_REQUESTS": "256"}
+           "VJBLOG_RATE_LIMIT_ENABLED": "0",
+           "VJBLOG_RATE_LIMIT_MAX_REQUESTS": "0",
+           "VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS": "0"}
     env_file.write_text("\n".join(f"{key}={value}" for key, value in env.items() if key != "VJ_ARTIFACT_ROOT") + "\n",
                         encoding="utf-8")
     process_env = blog_process_environment(env, PACKAGE_ROOT)

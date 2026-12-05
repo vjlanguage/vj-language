@@ -438,7 +438,8 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
     try {
       const environment = { ...process.env, VJ_ENV: "development", VJBLOG_ROOT: runtimeRoot, VJBLOG_PACKAGE_ROOT: resolve(config.sourceRoot, "vjblog"),
         VJBLOG_PORT: String(port), VJBLOG_CORS_ORIGIN: "", VJBLOG_REQUEST_LOG: "0", VJBLOG_SQLITE_PROFILE: "rollback-full",
-        VJBLOG_SQLITE_DIAGNOSTIC: "1", VJBLOG_RATE_LIMIT_MAX_REQUESTS: String(Math.max(Math.max(config.requests, config.warmupRequests) * 2 + 256, 100)),
+        VJBLOG_SQLITE_DIAGNOSTIC: "1", VJBLOG_RATE_LIMIT_ENABLED: "0", VJBLOG_RATE_LIMIT_MAX_REQUESTS: "0",
+        VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS: "0",
         ...(httpProfileEnabled(process.env.VJ_HTTP_PROFILE) && lane !== "node-equivalent" ? httpProfileSettings(config.requests) : {}),
         ...(diagnosticCostPath ? (config.componentCounterOnly
           ? { VJ_COMPONENT_TIER_COUNTER_ONLY: "1", VJ_COMPONENT_TIER_COUNTER_FILE: diagnosticCostPath }

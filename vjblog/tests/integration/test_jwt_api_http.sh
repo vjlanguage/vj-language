@@ -196,6 +196,9 @@ if [[ -n "$VJBLOG_API_BINARY" ]]; then
         VJBLOG_JWT_ALLOW_EPHEMERAL=1 \
         VJBLOG_JWT_ALGORITHM=EdDSA \
         VJBLOG_CORS_ORIGIN="https://frontend.example.test" \
+        VJBLOG_RATE_LIMIT_ENABLED=0 \
+        VJBLOG_RATE_LIMIT_MAX_REQUESTS=0 \
+        VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS=0 \
         VJ_HTTP_ACCESS_LOG=1 \
         "$VJ_BIN" run "$VJBLOG_API_BINARY" --
 else
@@ -203,6 +206,8 @@ else
         VJ_RUN_USE_ADJACENT_ARTIFACT=0 VJ_ENV=development VJBLOG_ROOT="$RUNTIME_ROOT" VJBLOG_PORT="$PORT" \
         VJBLOG_JWT_ALLOW_EPHEMERAL=1 VJBLOG_JWT_ALGORITHM=EdDSA \
         VJBLOG_CORS_ORIGIN="https://frontend.example.test" \
+        VJBLOG_RATE_LIMIT_ENABLED=0 \
+        VJBLOG_RATE_LIMIT_MAX_REQUESTS=0 VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS=0 \
         VJ_HTTP_ACCESS_LOG=1 "$VJ_BIN" run "$APP"
 fi
 
@@ -220,6 +225,12 @@ for _ in $(seq 1 480); do
 done
 grep -Eiq '^HTTP/[0-9.]+ 200' "$HEADERS" || fail "API did not become ready within 120 seconds"
 pass "real API listener is ready"
+
+for _ in $(seq 1 101); do
+    code="$(request "$BASE/health")"
+    [[ "$code" = 200 ]] || fail "API gateway limited a request without a configured threshold"
+done
+pass "API gateway leaves the default rate limit disabled after 101 requests"
 
 code="$(request -H 'Content-Type: application/json' -H 'X-Request-ID: jwt-live-login' \
     -X POST --data '{"username":"admin","password":"admin"}' "$BASE/api/auth/login")"
@@ -445,6 +456,7 @@ if [[ -n "$VJBLOG_API_BINARY" ]]; then
         VJBLOG_CORS_ORIGIN="https://frontend.example.test" \
         VJBLOG_JWT_ACTIVE_KID=security-gate \
         VJBLOG_PUBLIC_ORIGIN="https://blog.example" \
+        VJBLOG_RATE_LIMIT_ENABLED=1 \
         VJBLOG_RATE_LIMIT_MAX_REQUESTS=8 \
         VJBLOG_JWT_PUBLIC_KEY_HEX="${production_keypair[0]}" \
         VJBLOG_JWT_PRIVATE_KEY_HEX="${production_keypair[1]}" \
@@ -456,6 +468,7 @@ else
         VJBLOG_CORS_ORIGIN="https://frontend.example.test" \
         VJBLOG_JWT_ACTIVE_KID=security-gate \
         VJBLOG_PUBLIC_ORIGIN="https://blog.example" \
+        VJBLOG_RATE_LIMIT_ENABLED=1 \
         VJBLOG_RATE_LIMIT_MAX_REQUESTS=8 \
         VJBLOG_JWT_PUBLIC_KEY_HEX="${production_keypair[0]}" \
         VJBLOG_JWT_PRIVATE_KEY_HEX="${production_keypair[1]}" \

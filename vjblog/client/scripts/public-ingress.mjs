@@ -194,7 +194,7 @@ export function withArticleMetadata(html, result, origin) {
     `<meta property="og:description" content="${description}" />`,
   ];
   if (origin) {
-    const canonical = escapeHtml(origin + pathname);
+    const canonical = escapeHtml(`${origin}${pathname}`);
     tags.push(`<link rel="canonical" href="${canonical}" />`, `<meta property="og:url" content="${canonical}" />`);
     if (/^\/media\/(?:uploads|oss)\/[^/].*$/.test(article.cover_storage_path ?? "") &&
         article.cover_mime_type?.startsWith("image/")) {

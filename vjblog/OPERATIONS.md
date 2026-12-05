@@ -24,6 +24,13 @@ Run migration before starting the new service. The serving process validates
 the schema and JWT signing configuration at startup. Keep keys and initial
 administrator credentials in the deployment secret manager.
 
+API rate limiting is off by default. To enable a per-IP limit, set
+`VJBLOG_RATE_LIMIT_ENABLED=1` and set
+`VJBLOG_RATE_LIMIT_MAX_REQUESTS` to the requests allowed per minute. The
+optional `VJBLOG_COMMENT_RATE_LIMIT_MAX_REQUESTS` sets a separate comment
+submission limit per IP per minute. A missing switch or non-positive/invalid
+limit leaves that limit disabled.
+
 Set `VJBLOG_JWT_ALGORITHM=EdDSA`; the API accepts EdDSA JWTs only. Configure
 `VJBLOG_JWT_PRIVATE_KEY_HEX` with the 128-character hexadecimal Ed25519 private
 key and `VJBLOG_JWT_PUBLIC_KEY_HEX` with its 64-character hexadecimal public
