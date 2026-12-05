@@ -8,8 +8,6 @@ import sys
 
 
 root = Path.cwd()
-target = Path(sys.argv[1])
-paths = subprocess.check_output(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.md"]).decode().split("\0")
 heading = re.compile(r"^\s{0,3}#{1,6}\s+(.*)$")
 bullet = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+")
 fence = re.compile(r"^\s*(\`{3,}|~{3,})(.*)$")
@@ -75,20 +73,29 @@ def classify(claim, section, kind):
     if behavior.search(claim):
         return "enforceable", "Candidate invariant. Identify the owning interface and require a distinguishing probe.", refs
     if refs and re.search(r"\b(?:located|defined|implements|file|contains|see)\b", claim, re.I):
-        return "restates", "Candidate implementation pointer. Compare the claim with the named owner before removal.", refs
+        return "judgment", "Source or test pointer, not proof of a duplicated claim. Keep only when the reference helps locate the owner.", refs
     if behavior.search(section):
         return "enforceable", "Candidate behavior under a normative heading. Verify intended scope and owner.", refs
     return "judgment", "Preserve pending owner review for intended semantics, rationale or historical applicability.", refs
 
 
-with target.open("w", newline="") as stream:
-    out = csv.writer(stream, delimiter="\t", lineterminator="\n")
-    out.writerow(("path", "start", "end", "section", "unit", "candidate", "basis", "existing_path_references", "claim"))
-    for name in sorted(name for name in paths if name and in_scope(name) and (root / name).is_file()):
-        lines = (root / name).read_text(encoding="utf-8").splitlines()
-        for section, kind, block in segments(lines):
-            content = " ".join(line.strip() for _, line in block)
-            for claim in lineslots.split(content) if kind == "prose" else [content]:
-                classification, reason, refs = classify(claim, section, kind)
-                out.writerow((name, block[0][0], block[-1][0], section, kind, classification,
-                              reason, ", ".join(refs), claim))
+def main() -> None:
+    target = Path(sys.argv[1])
+    paths = subprocess.check_output(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.md"]
+    ).decode().split("\0")
+    with target.open("w", newline="") as stream:
+        out = csv.writer(stream, delimiter="\t", lineterminator="\n")
+        out.writerow(("path", "start", "end", "section", "unit", "candidate", "basis", "existing_path_references", "claim"))
+        for name in sorted(name for name in paths if name and in_scope(name) and (root / name).is_file()):
+            lines = (root / name).read_text(encoding="utf-8").splitlines()
+            for section, kind, block in segments(lines):
+                content = " ".join(line.strip() for _, line in block)
+                for claim in lineslots.split(content) if kind == "prose" else [content]:
+                    classification, reason, refs = classify(claim, section, kind)
+                    out.writerow((name, block[0][0], block[-1][0], section, kind, classification,
+                                  reason, ", ".join(refs), claim))
+
+
+if __name__ == "__main__":
+    main()
