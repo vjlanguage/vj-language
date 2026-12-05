@@ -1,101 +1,514 @@
 import strings from "std.string"
 import url from "std.url"
-import { PathParameter, RouterOptions } from "./types"
+import regexp from "std.regexp"
+import { RegExp, RegExpMatch } from "std.regexpTypes"
+import unicode from "./routeUnicode"
+import { ParameterLookup, ParameterValue, Path, PathMatch, PathMatcher, PathParameter, RouterOptions } from "./types"
 
-export struct PathMatch {
-    matched: bool,
-    consumed: string,
-    parameters: [PathParameter],
-    error: string,
-}
-func cleanTrailingSlash(path: string) -> string {
-    if strings.len(path) > 1 && strings.endsWith(path, "/") {
-        return strings.substring(path, 0, strings.len(path) - 1)
-    }
-    return path
+enum CaptureKind { Scalar, Segments }
+struct CaptureKey { name: string, kind: CaptureKind }
+enum PatternPart { Literal(string), Capture(CaptureKey) }
+enum PatternToken { Part(PatternPart), Group([PatternToken]) }
+struct ParsedPattern { tokens: [PatternToken], end: int }
+struct ParsedName { name: string, end: int }
+struct CompiledSequence { source: string, keys: [CaptureKey] }
+enum DecodedCapture { Invalid(string), Value(ParameterValue) }
+
+func character(path: string, index: int) -> string {
+    return strings.substring(path, index, index + 1)
 }
 
-export func matchPath(pattern: string, path: string, prefix: bool, options: RouterOptions) -> PathMatch {
-    if !prefix && pattern == "" {
-        let matched = path == "" || (!options.strict && path == "/")
-        return PathMatch { matched: matched, consumed: path, parameters: [], error: "" }
-    }
-    mut expectedPath = pattern
-    mut actualPath = path
-    if prefix || !options.strict {
-        expectedPath = cleanTrailingSlash(expectedPath)
-        actualPath = cleanTrailingSlash(actualPath)
-    }
-    if prefix && (expectedPath == "/" || expectedPath == "") {
-        return PathMatch { matched: true, consumed: "", parameters: [], error: "" }
-    }
-    let expected = strings.split(expectedPath, "/")
-    let actual = strings.split(actualPath, "/")
-    if expected.length > actual.length || (!prefix && expected.length != actual.length) {
-        return PathMatch { matched: false, consumed: "", parameters: [], error: "" }
-    }
-    mut parameters: [PathParameter] = []
-    mut consumed = ""
-    mut index = 1
-    while index < expected.length {
-        let segment = expected[index]
-        let incoming = actual[index]
-        if strings.startsWith(segment, ":") {
-            if incoming == "" { return PathMatch { matched: false, consumed: "", parameters: [], error: "" }; }
-            parameters.append(PathParameter { name: strings.substring(segment, 1, strings.len(segment)), value: incoming })
-        } else {
-            mut literal = segment
-            mut value = incoming
-            if !options.caseSensitive { literal = strings.toLower(literal); value = strings.toLower(value); }
-            if literal != value { return PathMatch { matched: false, consumed: "", parameters: [], error: "" }; }
+func parseName(path: string, start: int) -> ParsedName {
+    let length = strings.len(path)
+    if start == length { throw "Missing route parameter name"; }
+    let first = character(path, start)
+    mut index = start
+    if first == "\"" {
+        index = index + 1
+        mut parts: [string] = []
+        while index < length {
+            let scalar = character(path, index)
+            index = index + 1
+            if scalar == "\"" {
+                if parts.length == 0 { throw "Missing route parameter name"; }
+                return ParsedName { name: strings.concatParts(parts), end: index }
+            }
+            if scalar == "\\" {
+                if index == length { break; }
+                parts.append(character(path, index))
+                index = index + 1
+            } else {
+                parts.append(scalar)
+            }
         }
-        consumed = `${consumed}/${incoming}`
+        throw "Unterminated route parameter name"
+    }
+    if !unicode.isStart(first) { throw "Missing route parameter name"; }
+    index = index + 1
+    while index < length && unicode.isContinue(character(path, index)) { index = index + 1; }
+    return ParsedName { name: strings.substring(path, start, index), end: index }
+}
+
+func parsePattern(path: string, start: int, grouped: bool) -> ParsedPattern {
+    mut tokens: [PatternToken] = []
+    mut text: [string] = []
+    mut index = start
+    let length = strings.len(path)
+    while index < length {
+        let scalar = character(path, index)
+        index = index + 1
+        if scalar == "\\" {
+            if index == length { throw "Unexpected end after route escape"; }
+            text.append(character(path, index))
+            index = index + 1
+        } else if scalar == ":" || scalar == "*" || scalar == "{" || scalar == "}" {
+            if text.length > 0 {
+                tokens.append(PatternToken::Part(PatternPart::Literal(strings.concatParts(text))))
+                text = []
+            }
+            if scalar == "}" {
+                if !grouped { throw "Unexpected route group terminator"; }
+                return ParsedPattern { tokens: tokens, end: index }
+            }
+            if scalar == "{" {
+                let group = parsePattern(path, index, true)
+                tokens.append(PatternToken::Group(group.tokens))
+                index = group.end
+            } else {
+                let name = parseName(path, index)
+                mut kind = CaptureKind::Scalar
+                if scalar == "*" { kind = CaptureKind::Segments; }
+                tokens.append(PatternToken::Part(PatternPart::Capture(CaptureKey { name: name.name, kind: kind })))
+                index = name.end
+            }
+        } else {
+            if strings.contains("()[]+?!", scalar) { throw "Unexpected reserved route character"; }
+            text.append(scalar)
+        }
+    }
+    if grouped { throw "Unclosed route group"; }
+    if text.length > 0 { tokens.append(PatternToken::Part(PatternPart::Literal(strings.concatParts(text)))); }
+    return ParsedPattern { tokens: tokens, end: index }
+}
+
+func expand(tokens: [PatternToken], index: int, parts: [PatternPart], previous: [[PatternPart]]) -> [[PatternPart]] {
+    if index == tokens.length {
+        if previous.length == 256 { throw "Too many route path combinations"; }
+        mut result = previous
+        result.append(parts)
+        return result
+    }
+    match tokens[index] {
+        PatternToken::Part(part) => {
+            mut sequence = parts
+            sequence.append(part)
+            return expand(tokens, index + 1, sequence, previous)
+        },
+        PatternToken::Group(group) => {
+            mut result = previous
+            for sequence in expand(group, 0, parts, []) {
+                result = expand(tokens, index + 1, sequence, result)
+            }
+            return expand(tokens, index + 1, parts, result)
+        },
+    }
+}
+
+func wildcardAhead(parts: [PatternPart], start: int) -> bool {
+    mut index = start
+    while index < parts.length {
+        match parts[index] {
+            PatternPart::Literal(text) => { if strings.contains(text, "/") { return false; } },
+            PatternPart::Capture(key) => {
+                match key.kind { CaptureKind::Segments => { return true; }, _ => {} }
+            },
+        }
         index = index + 1
     }
-    mut decodedParameters: [PathParameter] = []
-    for parameter in parameters {
-        let decoded = url.decodePathSegment(parameter.value)
-        if decoded == null { return PathMatch { matched: false, consumed: "", parameters: [], error: "bad request" }; }
-        decodedParameters = mergeParameters(decodedParameters, [PathParameter { name: parameter.name, value: decoded ?? "" }])
-    }
-    return PathMatch { matched: true, consumed: consumed, parameters: decodedParameters, error: "" }
+    return false
 }
 
-export func mergeParameters(parent: [PathParameter], child: [PathParameter]) -> [PathParameter] {
-    mut result = parent
-    for value in child {
-        mut found = false
-        mut index = 0
-        while index < result.length {
-            if result[index].name == value.name { result[index] = value; found = true; }
-            index = index + 1
+func followingText(parts: [PatternPart], start: int) -> string {
+    mut adjacent: [string] = []
+    mut index = start
+    while index < parts.length {
+        match parts[index] {
+            PatternPart::Literal(text) => { adjacent.append(text); },
+            _ => { break; },
         }
-        if !found { result.append(value); }
+        index = index + 1
+    }
+    return strings.concatParts(adjacent)
+}
+
+func escapeRegExp(text: string) -> string {
+    mut escaped: [string] = []
+    mut index = 0
+    while index < strings.len(text) {
+        let value = character(text, index)
+        if strings.contains(".+*?^{}$()[\\]|/\\", value) { escaped.append("\\"); }
+        escaped.append(value)
+        index = index + 1
+    }
+    return strings.concatParts(escaped)
+}
+
+func negate(first: string, second: string) -> string {
+    let firstLength = unicode.codeUnitLength(first)
+    let secondLength = unicode.codeUnitLength(second)
+    if secondLength > firstLength { return negate(second, first); }
+    mut alternate = second
+    if first == alternate { alternate = ""; }
+    let a = escapeRegExp(first)
+    let b = escapeRegExp(alternate)
+    if unicode.codeUnitLength(alternate) > 1 { return `(?:(?!${a}|${b})[^])`; }
+    if firstLength > 1 { return `(?:(?!${a})[^${b}])`; }
+    return `[^${a}${b}]`
+}
+
+// path-to-regexp 8.4.2 builds a greedy expression for each expanded sequence.
+// Neighboring captures constrain backtracking within and across segments.
+func compileSequence(parts: [PatternPart]) -> CompiledSequence {
+    mut source: [string] = []
+    mut keys: [CaptureKey] = []
+    mut backtrack = ""
+    mut wildcardBacktrack = ""
+    mut previousWildcard = false
+    mut previousCapture = false
+    mut segmentWildcard = false
+    mut segmentParameter = false
+    mut index = 0
+    for part in parts {
+        index = index + 1
+        match part {
+            PatternPart::Literal(text) => {
+                source.append(escapeRegExp(text))
+                backtrack = backtrack + text
+                if previousWildcard { wildcardBacktrack = wildcardBacktrack + text; }
+                if strings.contains(text, "/") {
+                    segmentWildcard = false
+                    segmentParameter = false
+                }
+            },
+            PatternPart::Capture(key) => {
+                if previousCapture && backtrack == "" { throw "Route captures require separating text"; }
+                match key.kind {
+                    CaptureKind::Scalar => {
+                        if segmentWildcard { source.append(`(${negate("/", backtrack)}+)`); }
+                        else if wildcardAhead(parts, index) {
+                            source.append(`(${negate("/", followingText(parts, index))}+)`)
+                        } else if segmentParameter {
+                            source.append(`(${negate("/", backtrack)}+|${escapeRegExp(backtrack)})`)
+                        } else { source.append("([^/]+)"); }
+                        previousWildcard = false
+                        segmentParameter = true
+                    },
+                    CaptureKind::Segments => {
+                        if segmentWildcard { source.append(`(${negate(backtrack, "")}+)`); }
+                        else if wildcardBacktrack != "" { source.append(`(${negate(wildcardBacktrack, "")}+|[^/]+)`); }
+                        else { source.append("([^]+)"); }
+                        wildcardBacktrack = ""
+                        previousWildcard = true
+                        segmentWildcard = true
+                    },
+                }
+                keys.append(key)
+                previousCapture = true
+                backtrack = ""
+            },
+        }
+    }
+    return CompiledSequence { source: strings.concatParts(source), keys: keys }
+}
+
+func invalidEncoding(raw: string) -> PathMatch {
+    return PathMatch::Invalid(400, `Failed to decode param '${raw}'`)
+}
+
+func compilePattern(path: string, prefix: bool, options: RouterOptions) -> PathMatcher {
+    let trailing = prefix || !options.strict
+    mut pattern = path
+    if trailing && pattern != "/" {
+        while strings.endsWith(pattern, "/") {
+            pattern = strings.substring(pattern, 0, strings.len(pattern) - 1)
+        }
+    }
+    let parsed = parsePattern(pattern, 0, false)
+    mut source = ["^(?:"]
+    mut keys: [CaptureKey] = []
+    for parts in expand(parsed.tokens, 0, [], []) {
+        if source.length > 1 { source.append("|"); }
+        let sequence = compileSequence(parts)
+        source.append(sequence.source)
+        for key in sequence.keys { keys.append(key); }
+    }
+    source.append(")")
+    if trailing { source.append("(?:/$)?"); }
+    if prefix { source.append("(?=/|$)"); }
+    else { source.append("$"); }
+    mut flags = "i"
+    if options.caseSensitive { flags = ""; }
+    let expression = regexp.compile(strings.concatParts(source), flags)
+    return (incoming: string) => matchExpression(expression, keys, incoming, false)
+}
+
+func expressionKeys(expression: RegExp) -> [CaptureKey] {
+    // The pinned Router extracts key names from RegExp.source independently
+    // of the engine's capture table, including the raw spelling of names.
+    let scanner = regexp.compile("\\((?:\\?<(.*?)>)?(?!\\?)", "g")
+    let source = regexp.source(expression)
+    mut keys: [CaptureKey] = []
+    mut unnamed = 0
+    mut found = regexp.exec(scanner, source)
+    while found != null {
+        let group = found ?? RegExpMatch { text: "", start: 0, end: 0, captures: [], codeUnits: null }
+        let capture = group.captures[0]
+        let value = capture.value
+        mut name = value ?? ""
+        if name == "" { name = strings.fromInt(unnamed); unnamed = unnamed + 1; }
+        keys.append(CaptureKey { name: name, kind: CaptureKind::Scalar })
+        found = regexp.exec(scanner, source)
+    }
+    return keys
+}
+
+func hexDigit(unit: int) -> string {
+    if unit >= 48 && unit <= 57 { return character("0123456789", unit - 48); }
+    if unit >= 65 && unit <= 70 { return character("ABCDEF", unit - 65); }
+    if unit >= 97 && unit <= 102 { return character("abcdef", unit - 97); }
+    return ""
+}
+
+func decodeUtf16(input: [int]) -> ParameterLookup {
+    mut units: [int] = []
+    mut index = 0
+    while index < input.length {
+        if input[index] != 37 {
+            units.append(input[index])
+            index = index + 1
+        } else {
+            mut escapes: [string] = []
+            while index < input.length && input[index] == 37 {
+                if index + 2 >= input.length { return ParameterLookup::Missing; }
+                let first = hexDigit(input[index + 1])
+                let second = hexDigit(input[index + 2])
+                if first == "" || second == "" { return ParameterLookup::Missing; }
+                escapes.append("%" + first + second)
+                index = index + 3
+            }
+            let decoded = url.decodePathSegment(strings.concatParts(escapes))
+            if decoded == null { return ParameterLookup::Missing; }
+            let text = decoded ?? ""
+            mut offset = 0
+            while offset < strings.len(text) {
+                let scalar = unicode.codePoint(character(text, offset))
+                if scalar < 65536 { units.append(scalar); }
+                else {
+                    units.append(55296 + (scalar - 65536) / 1024)
+                    units.append(56320 + (scalar - 65536) % 1024)
+                }
+                offset = offset + 1
+            }
+        }
+    }
+    return ParameterLookup::Found(ParameterValue::Utf16(units))
+}
+
+func decodeCapture(raw: string, units: [int], kind: CaptureKind) -> DecodedCapture {
+    match kind {
+        CaptureKind::Scalar => {
+            if units.length > 0 {
+                match decodeUtf16(units) {
+                    ParameterLookup::Found(value) => { return DecodedCapture::Value(value); },
+                    ParameterLookup::Missing => { return DecodedCapture::Invalid(raw); },
+                }
+            }
+            let value = url.decodePathSegment(raw)
+            if value == null { return DecodedCapture::Invalid(raw); }
+            return DecodedCapture::Value(ParameterValue::Scalar(value ?? ""))
+        },
+        CaptureKind::Segments => {
+            mut segments: [string] = []
+            for segment in strings.split(raw, "/") {
+                let value = url.decodePathSegment(segment)
+                if value == null { return DecodedCapture::Invalid(segment); }
+                segments.append(value ?? "")
+            }
+            return DecodedCapture::Value(ParameterValue::Segments(segments))
+        },
+    }
+}
+
+func matchExpression(expression: RegExp, keys: [CaptureKey], path: string, explicit: bool) -> PathMatch {
+    let found = regexp.exec(expression, path)
+    if found == null { return PathMatch::None; }
+    let result = found ?? RegExpMatch { text: "", start: 0, end: 0, captures: [], codeUnits: null }
+    mut parameters: [PathParameter] = []
+    mut index = 0
+    for capture in result.captures {
+        if index >= keys.length { return PathMatch::Invalid(500, "Cannot read properties of undefined (reading 'name')"); }
+        let key = keys[index]
+        index = index + 1
+        let encoded = capture.value
+        let raw = encoded ?? ""
+        if encoded != null {
+            let units = capture.codeUnits ?? []
+            let decoded = decodeCapture(raw, units, key.kind)
+            match decoded {
+                DecodedCapture::Invalid(malformed) => { return invalidEncoding(malformed); },
+                DecodedCapture::Value(decodedValue) => {
+                    if !explicit || key.name != "__proto__" { parameters = setParameter(parameters, key.name, decodedValue); }
+                },
+            }
+        }
+    }
+    return PathMatch::Found(result.text, parameters)
+}
+
+export func compile(path: Path, prefix: bool, options: RouterOptions) -> PathMatcher {
+    if prefix {
+        match path {
+            Path::Pattern(pattern) => {
+                if pattern == "/" { return (_incoming: string) => PathMatch::Found("", []); }
+            },
+            _ => {},
+        }
+    }
+    return compileAlternative(path, prefix, options)
+}
+
+func compileAlternative(path: Path, prefix: bool, options: RouterOptions) -> PathMatcher {
+    match path {
+        Path::Pattern(pattern) => { return compilePattern(pattern, prefix, options); },
+        Path::Regex(expression) => {
+            let keys = expressionKeys(expression)
+            return (incoming: string) => matchExpression(expression, keys, incoming, true)
+        },
+        Path::Alternatives(paths) => {
+            mut matchers: [PathMatcher] = []
+            for alternative in paths { matchers.append(compileAlternative(alternative, prefix, options)); }
+            return (incoming: string) => {
+                for matcher in matchers {
+                    let found = matcher(incoming)
+                    match found {
+                        PathMatch::None => {},
+                        _ => { return found; },
+                    }
+                }
+                return PathMatch::None
+            }
+        },
+    }
+}
+
+func parameterIndex(parameters: [PathParameter], name: string) -> int {
+    mut position = 0
+    for parameter in parameters {
+        if parameter.name == name { return position; }
+        position = position + 1
+    }
+    return -1
+}
+
+export func setParameter(parameters: [PathParameter], name: string, value: ParameterValue) -> [PathParameter] {
+    mut result: [PathParameter] = []
+    let existing = parameterIndex(parameters, name)
+    mut position = 0
+    let updated = PathParameter { name: name, value: value }
+    for parameter in parameters {
+        if position == existing { result.append(updated); }
+        else { result.append(parameter); }
+        position = position + 1
+    }
+    if existing < 0 { result.append(updated); }
+    return result
+}
+
+export func removeParameter(parameters: [PathParameter], name: string) -> [PathParameter] {
+    mut result: [PathParameter] = []
+    for parameter in parameters {
+        if parameter.name != name { result.append(parameter); }
     }
     return result
 }
 
+export func parameterValue(parameters: [PathParameter], name: string) -> ParameterLookup {
+    let index = parameterIndex(parameters, name)
+    if index >= 0 { return ParameterLookup::Found(parameters[index].value); }
+    return ParameterLookup::Missing
+}
+
 export func parameter(parameters: [PathParameter], name: string) -> string {
-    for value in parameters { if value.name == name { return value.value; } }
+    match parameterValue(parameters, name) {
+        ParameterLookup::Found(value) => {
+            match value { ParameterValue::Scalar(text) => { return text; }, _ => {} }
+        },
+        _ => {},
+    }
     return ""
 }
 
-export func validatePattern(pattern: string) -> void {
-    if pattern != "" && !strings.startsWith(pattern, "/") { throw "route pattern must start with /"; }
-    for reserved in ["*", "{", "}", "[", "]", "(", ")", "?", "+", "!", "\\"] {
-        if strings.contains(pattern, reserved) { throw "unsupported route pattern syntax"; }
+func indexKey(name: string) -> int {
+    let length = strings.len(name)
+    if length == 0 || length > 10 || (length > 1 && strings.startsWith(name, "0")) { return -1; }
+    mut value = 0
+    mut index = 0
+    while index < length {
+        let digit = strings.indexOf("0123456789", character(name, index))
+        if digit < 0 { return -1; }
+        value = value * 10 + digit
+        index = index + 1
     }
-    for segment in strings.split(pattern, "/") {
-        if strings.startsWith(segment, ":") {
-            let name = strings.substring(segment, 1, strings.len(segment))
-            if name == "" || !strings.allAsciiIn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$") {
-                throw "unsupported route parameter syntax"
-            }
-            if !strings.allAsciiIn(strings.substring(name, 0, 1), "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$") {
-                throw "unsupported route parameter syntax"
-            }
-        } else {
-            if strings.contains(segment, ":") { throw "unsupported route parameter syntax"; }
+    if value >= 4294967295 { return -1; }
+    return value
+}
+
+export func captureKeys(parameters: [PathParameter]) -> [string] {
+    mut numeric: [string] = []
+    mut named: [string] = []
+    for value in parameters {
+        if indexKey(value.name) >= 0 { numeric.append(value.name); }
+        else { named.append(value.name); }
+    }
+    mut i = 1
+    while i < numeric.length {
+        let name = numeric[i]
+        let key = indexKey(name)
+        mut j = i
+        while j > 0 && indexKey(numeric[j - 1]) > key {
+            numeric[j] = numeric[j - 1]
+            j = j - 1
+        }
+        numeric[j] = name
+        i = i + 1
+    }
+    for name in named { numeric.append(name); }
+    return numeric
+}
+
+func numericPrefix(parameters: [PathParameter]) -> int {
+    mut size = 0
+    while parameterIndex(parameters, strings.fromInt(size)) >= 0 { size = size + 1; }
+    return size
+}
+
+export func mergeParameters(parent: [PathParameter], child: [PathParameter]) -> [PathParameter] {
+    let parentPrefix = numericPrefix(parent)
+    let childPrefix = numericPrefix(child)
+    mut adjusted = child
+    if parentPrefix > 0 && childPrefix > 0 {
+        mut ordinal = childPrefix
+        while ordinal > 0 {
+            ordinal = ordinal - 1
+            let name = strings.fromInt(ordinal)
+            let value = adjusted[parameterIndex(adjusted, name)].value
+            adjusted = setParameter(adjusted, strings.fromInt(ordinal + parentPrefix), value)
+            if ordinal < parentPrefix { adjusted = removeParameter(adjusted, name); }
         }
     }
+    mut result = parent
+    for parameter in adjusted {
+        result = setParameter(result, parameter.name, parameter.value)
+    }
+    return result
 }

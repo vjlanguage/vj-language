@@ -1,6 +1,20 @@
 import { Request, Response } from "std.http"
+import { RegExp } from "std.regexpTypes"
 
-export struct PathParameter { name: string, value: string }
+export enum Path {
+    Pattern(string),
+    Regex(RegExp),
+    Alternatives([Path]),
+}
+export enum ParameterValue { Scalar(string), Segments([string]), Utf16([int]) }
+export enum ParameterLookup { Missing, Found(ParameterValue) }
+export struct PathParameter { name: string, value: ParameterValue }
+export enum PathMatch {
+    None,
+    Found(string, [PathParameter]),
+    Invalid(int, string),
+}
+export type PathMatcher = func(string) -> PathMatch
 export struct RouterOptions { caseSensitive: bool, strict: bool, mergeParams: bool }
 export struct Setting { name: string, value: string }
 export type SettingLookup = func(string) -> string?
@@ -9,16 +23,19 @@ export struct Application {
     rename: func(string) -> void,
     setting: SettingLookup,
     writeSetting: func(string, string) -> void,
-    attach: func(string, func() -> string, SettingLookup) -> void,
+    attach: func(Path, func() -> string, SettingLookup) -> void,
     mountPath: func() -> string,
+    mountTarget: func() -> Path,
     parentName: func() -> string,
 }
+export enum ErrorCause { None, Explicit, Thrown(FrameworkError), Original(any) }
 export struct Context {
     request: Request,
     baseUrl: string,
     originalUrl: string,
     parameters: [PathParameter],
     application: Application,
+    errorCause: ErrorCause,
 }
 export struct FrameworkError { status: int, message: string }
 export enum Action {
@@ -36,20 +53,34 @@ export type Next = func(Action) -> Task<Outcome>
 export type Middleware = func(Context, Next) -> Task<Outcome>
 export type RouteHandler = Middleware
 export type ErrorMiddleware = func(FrameworkError, Context, Next) -> Task<Outcome>
-export enum Handler { Normal(Middleware), Error(ErrorMiddleware) }
-export struct MethodHandler { method: string, handler: Handler }
+export type ParameterMiddleware = func(Context, Next, ParameterValue, string) -> Task<Outcome>
+export struct DispatchView { read: func() -> Context, write: func(Context) -> void }
+export struct DispatchNext {
+    proceed: Next,
+    reject: func(FrameworkError, ErrorCause) -> Task<Outcome>,
+    update: func(Context) -> void,
+    view: DispatchView,
+}
+export type MountedMiddleware = func(Context, DispatchNext) -> Task<Outcome>
+export enum Handler { Normal(Middleware), Error(ErrorMiddleware), Mounted(MountedMiddleware) }
+export enum HandlerGroup { Normal(Middleware), Error(ErrorMiddleware), Mount(RouterState), Group([HandlerGroup]) }
+export enum HandlerRegistration { Callback(Handler), Mount(RouterState) }
+export struct ParameterHandler { name: string, run: ParameterMiddleware }
+export struct MethodHandler { method: string, handler: Handler, registersMethod: bool }
 export struct RouteState {
     add: func(MethodHandler) -> void,
     read: func() -> [MethodHandler],
 }
 export enum Layer {
-    Use(string, Handler),
-    Endpoint(string, RouteState),
+    Use(PathMatcher, Handler),
+    Endpoint(PathMatcher, RouteState),
 }
 export struct RouterState {
     add: func(Layer) -> void,
     read: func() -> [Layer],
-    options: RouterOptions,
+    options: func() -> RouterOptions,
+    addParameterHandler: func(ParameterHandler) -> void,
+    readParameterHandlers: func() -> [ParameterHandler],
     isApplication: bool,
     application: Application,
 }

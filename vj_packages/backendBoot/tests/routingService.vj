@@ -1,0 +1,292 @@
+import env from "std.env"
+import bytes from "std.bytes"
+import io from "std.io"
+import json from "std.json"
+import regexp from "std.regexp"
+import strings from "std.string"
+import { JsonField, JsonValue } from "std.jsonValue"
+import boot from "backendBoot"
+import { Action, Context, FrameworkError, HandlerGroup, Header, Next, Outcome, ParameterValue, Path, PathParameter, Request, Response, Router, RouterOptions } from "backendBoot"
+import { application } from "./orderedService"
+
+func reply(status: int, body: string) -> Outcome {
+    return Outcome::Respond(Response { status: status, body: body, headers: [], filePath: "", removeFileAfterOpen: false })
+}
+
+func parameterJson(value: ParameterValue) -> JsonValue {
+    match value {
+        ParameterValue::Scalar(text) => { return JsonValue::String(text); },
+        ParameterValue::Segments(parts) => {
+            mut segments: [JsonValue] = []
+            for part in parts { segments.append(JsonValue::String(part)); }
+            return JsonValue::Array(segments)
+        },
+        ParameterValue::Utf16(units) => {
+            mut values: [JsonValue] = []
+            for unit in units { values.append(JsonValue::Integer(unit)); }
+            return JsonValue::Object([JsonField { key: "codeUnits", value: JsonValue::Array(values) }])
+        },
+    }
+}
+
+func allParameters(parameters: [PathParameter]) -> JsonValue {
+    mut fields: [JsonField] = []
+    for parameter in parameters {
+        fields.append(JsonField { key: parameter.name, value: parameterJson(parameter.value) })
+    }
+    return JsonValue::Object(fields)
+}
+
+func changed(context: Context, request: Request, parameters: [PathParameter]) -> Context {
+    return Context { request: request, originalUrl: context.originalUrl, baseUrl: context.baseUrl,
+        parameters: parameters, application: context.application, errorCause: context.errorCause }
+}
+
+func requestAs(request: Request, path: string, method: string, headers: [Header]) -> Request {
+    return Request { method: method, path: path, query: request.query, headers: headers, body: request.body,
+        bodyBytes: request.bodyBytes, multipartParts: request.multipartParts, multipartError: request.multipartError,
+        remoteAddress: request.remoteAddress, isSecure: request.isSecure }
+}
+
+func withTrace(context: Context, entry: string) -> Context {
+    let request = context.request
+    mut headers = request.headers
+    headers.append(Header { name: "x-routing-trace", value: entry })
+    return changed(context, requestAs(request, request.path, request.method, headers), context.parameters)
+}
+
+func trace(context: Context) -> string {
+    mut entries: [string] = []
+    for header in context.request.headers {
+        if header.name == "x-routing-trace" { entries.append(header.value); }
+    }
+    return strings.concatParts(entries)
+}
+
+async func parameters(context: Context, _next: Next) -> Outcome {
+    return reply(200, json.stringifyValue(allParameters(context.parameters)))
+}
+async func location(context: Context, _next: Next) -> Outcome {
+    mut url = context.request.path
+    if context.request.query != "" { url = `${url}?${context.request.query}`; }
+    return reply(200, json.stringifyValue(JsonValue::Object([
+        JsonField { key: "url", value: JsonValue::String(url) },
+        JsonField { key: "baseUrl", value: JsonValue::String(context.baseUrl) },
+        JsonField { key: "originalUrl", value: JsonValue::String(context.originalUrl) },
+        JsonField { key: "params", value: allParameters(context.parameters) }
+    ])))
+}
+async func pass(context: Context, next: Next) -> Outcome { return await next(Action::Continue(context)); }
+async func bad(_context: Context, _next: Next) -> Outcome { return reply(500, "unexpected handler"); }
+async func done(_context: Context, _next: Next) -> Outcome { return reply(200, "ok"); }
+async func result(context: Context, _next: Next) -> Outcome { return reply(200, trace(context)); }
+async func first(context: Context, next: Next) -> Outcome { return await next(Action::Continue(withTrace(context, "first>"))); }
+async func second(context: Context, next: Next) -> Outcome { return await next(Action::Continue(withTrace(context, "second>"))); }
+async func failed(context: Context, next: Next) -> Outcome {
+    return await next(Action::Fail(FrameworkError { status: 422, message: "route failure" }, withTrace(context, "fail>")))
+}
+async func recover(error: FrameworkError, context: Context, next: Next) -> Outcome {
+    if error.status != 422 { return reply(500, "wrong error"); }
+    return await next(Action::Continue(withTrace(context, "recover>")))
+}
+async func reportError(error: FrameworkError, _context: Context, _next: Next) -> Outcome {
+    return reply(error.status, error.message)
+}
+async func recoverAndRewrite(error: FrameworkError, context: Context, next: Next) -> Outcome {
+    if error.message != "invalid id" { return reply(500, "wrong parameter error"); }
+    let request = context.request
+    let updated = requestAs(request, "/good/new", request.method, request.headers)
+    return await next(Action::Continue(changed(context, updated, context.parameters)))
+}
+async func rewrite(context: Context, next: Next) -> Outcome {
+    let request = context.request
+    let updated = requestAs(request, "/rewritten", "POST", request.headers)
+    return await next(Action::Continue(changed(context, updated, context.parameters)))
+}
+async func rewriteWithinMount(context: Context, next: Next) -> Outcome {
+    let request = context.request
+    let updated = requestAs(request, "/changed", request.method, request.headers)
+    return await next(Action::Continue(changed(context, updated, context.parameters)))
+}
+async func virtualCase(context: Context, next: Next) -> Outcome {
+    let request = context.request
+    let updated = requestAs(request, "/Κ/É", request.method, request.headers)
+    return await next(Action::Continue(changed(context, updated, context.parameters)))
+}
+async func virtualUtf16(context: Context, next: Next) -> Outcome {
+    let request = context.request
+    let updated = requestAs(request, "/raw-utf16/😀%E2%82%AC", request.method, request.headers)
+    return await next(Action::Continue(changed(context, updated, context.parameters)))
+}
+async func exitRouter(context: Context, next: Next) -> Outcome { return await next(Action::ExitRouter(context)); }
+async func methodGet(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response { status: 200, body: "get", headers: [Header { name: "x-handler", value: "get" }],
+        filePath: "", removeFileAfterOpen: false })
+}
+async func methodHead(_context: Context, _next: Next) -> Outcome {
+    return Outcome::Respond(Response { status: 200, body: "head", headers: [Header { name: "x-handler", value: "head" }],
+        filePath: "", removeFileAfterOpen: false })
+}
+async func prepareId(context: Context, next: Next, value: ParameterValue, name: string) -> Outcome {
+    match value {
+        ParameterValue::Scalar(raw) => {
+            if raw == "skip" { return await next(Action::SkipRoute(context)); }
+            if raw == "error" {
+                return await next(Action::Fail(FrameworkError { status: 422, message: "invalid id" }, context))
+            }
+            let parameters = boot.setParameter(context.parameters, name, ParameterValue::Scalar(strings.toUpper(raw)))
+            return await next(Action::Continue(withTrace(changed(context, context.request, parameters), `prepare:${raw}>`)))
+        },
+        _ => { return reply(500, "expected scalar parameter"); },
+    }
+}
+async func traceId(context: Context, next: Next, value: ParameterValue, name: string) -> Outcome {
+    match value {
+        ParameterValue::Scalar(raw) => { return await next(Action::Continue(withTrace(context, `${name}:${raw}>`))); },
+        _ => { return reply(500, "expected scalar parameter"); },
+    }
+}
+async func traceWildcard(context: Context, next: Next, value: ParameterValue, name: string) -> Outcome {
+    match value {
+        ParameterValue::Segments(parts) => { return await next(Action::Continue(withTrace(context, `${name}:${parts.length}>`))); },
+        _ => { return reply(500, "expected wildcard parameter"); },
+    }
+}
+async func unexpectedParam(_context: Context, _next: Next, _value: ParameterValue, _name: string) -> Outcome {
+    return reply(500, "inherited parameter callback")
+}
+async func prepared(context: Context, _next: Next) -> Outcome {
+    return reply(200, `${boot.parameter(context.parameters, "id")}|${trace(context)}`)
+}
+async func reportGroupMount(context: Context, next: Next) -> Outcome {
+    match context.application.mountTarget() {
+        Path::Alternatives(paths) => {
+            if paths.length != 2 || context.application.name() != "group child" || context.application.parentName() != "parent" {
+                return reply(500, "wrong mounted application")
+            }
+        },
+        _ => { return reply(500, "wrong mount target"); },
+    }
+    return await next(Action::Continue(withTrace(context, "child>")))
+}
+async func confirmGroupParent(context: Context, _next: Next) -> Outcome {
+    if context.application.name() != "parent" { return reply(500, "wrong parent application"); }
+    return reply(200, `${trace(context)}${context.baseUrl}|${context.request.path}`)
+}
+
+func routing() -> Router {
+    let app = application()
+    let _ = app.get("/", done)
+    let _ = app.get("/wild/*parts", parameters).get("/rootwild/{*parts}", parameters)
+    let _ = app.mount("/catch-root", boot.createRouter().get("/{*parts}", parameters))
+    let _ = app.get("/w/left/*first-*last", parameters).get("/w/right/:first-*last", parameters)
+    let _ = app.get("/w/multi/*first/at/*second", parameters).get("/w/segment/*first-:last", parameters)
+    let _ = app.get("/braces{/:id{.:format}}", parameters).get("/serial{/:one}{/:two}", parameters)
+    let _ = app.get("/combinations{a}{a}{a}{a}{a}{a}{a}{a}", done)
+    let _ = app.get("/duplicate/:id{/:id}", parameters).get("/multi/:one-:two-:three", parameters)
+    let _ = app.get("/quoted/:\"a-b\"", parameters).get("/quoted-escape/:\"a\\\"b\"", parameters)
+    let _ = app.get("/quoted-wild/*\"a-b\"", parameters)
+    let _ = app.get("/unicode/:π‌界", parameters).get("/astral/:𐐀", parameters)
+    let _ = app.get("/escaped/\\(x\\)\\[y\\]\\+\\!", done)
+    let _ = app.get("/trailing///", done).get("/CASE/:id", parameters).get("/UnicodeCase/ſ", done)
+    let _ = app.at("/case-virtual", virtualCase).get("/case-virtual/κ/é", done)
+    let alternatives = Path::Alternatives([Path::Pattern("/alternative/:id"), Path::Alternatives([
+        Path::Pattern("/alternative/{*splat}"), Path::Pattern("/other/:id")
+    ])])
+    let _ = app.onPath("GET", alternatives, parameters).onPath("GET", Path::Alternatives([]), bad)
+    let mergedOptions = RouterOptions { caseSensitive: true, strict: true, mergeParams: true }
+    let mounted = boot.createRouterWithOptions(mergedOptions)
+    let _ = mounted.get("/", location).get("/Exact/:item", location).param("tenant", unexpectedParam)
+    let mountPaths = Path::Alternatives([Path::Pattern("/patterns/:tenant"), Path::Pattern("/mounts/:tenant")])
+    let _ = app.mountPath(mountPaths, mounted)
+    let isolated = boot.createRouter().get("/:item", parameters)
+    let _ = app.mount("/isolated/:tenant", isolated)
+    let _ = app.mount("/overrides/:item", mounted)
+    let extension = boot.createRouter().atPath(Path::Alternatives([Path::Pattern("/")]), location).get("/x", done)
+    let _ = app.mount("/array-root", extension)
+    let settings = boot.createAppWithOptions(mergedOptions)
+    let inheriting = boot.createApp()
+    let allocated = boot.createApp().get("/Exact", done)
+    let _ = settings.mount("/new", inheriting).mount("/allocated", allocated)
+    let _ = inheriting.get("/Exact", done)
+    let _ = app.mount("/settings", settings)
+    let _ = app.atGroup(Path::Pattern("/group"), HandlerGroup::Group([
+        HandlerGroup::Normal(first), HandlerGroup::Group([HandlerGroup::Normal(second)])
+    ])).onGroup("GET", Path::Pattern("/group"), HandlerGroup::Group([
+        HandlerGroup::Normal(failed), HandlerGroup::Group([
+            HandlerGroup::Normal(bad), HandlerGroup::Error(recover), HandlerGroup::Normal(result)
+        ])
+    ]))
+    let groupChild = boot.createApp().named("group child").get("/inside", reportGroupMount)
+    let groupTarget = Path::Alternatives([Path::Pattern("/handler-mount"), Path::Pattern("/handler-alt")])
+    let _ = app.atGroup(groupTarget, HandlerGroup::Group([
+        HandlerGroup::Normal(first), HandlerGroup::Group([groupChild.asHandler(), HandlerGroup::Normal(confirmGroupParent)])
+    ]))
+    let routeChild = boot.createRouter().get("/route-callback", done)
+    let _ = app.onGroup("GET", Path::Pattern("/route-callback"), routeChild.asHandler())
+    let _ = app.at("/initial", rewrite).post("/initial/rewritten", done)
+    let _ = app.at("/rewriter{/:id/}", rewriteWithinMount).get("/rewriter/value/changed", done)
+    let _ = app.route("/local-head").get(methodGet).head(methodHead)
+    let _ = app.options("/explicit-options", done).get("/explicit-options", bad)
+    let _ = app.get("/all-options", bad).all("/all-options", pass).put("/all-options", bad)
+    let optionsChild = boot.createRouter().get("/thing", bad).useMiddleware(exitRouter)
+    let _ = app.mount("/options-exit", optionsChild).put("/options-exit/thing", bad)
+    let _ = app.get("/malformed/:id/exists", parameters).get("/malformed-wild/*parts", parameters)
+    let _ = app.atError("/malformed", reportError).atError("/malformed-wild", reportError)
+    let _ = app.at("/pending-decode", failed).get("/pending-decode/:id", bad).atError("/pending-decode", reportError)
+    let params = boot.createRouter().params(["0", "1", "2"], traceId).param("id", prepareId).param("id", traceId).param("parts", traceWildcard)
+    let _ = params.get("/repeat/:id", pass).get("/repeat/:id", prepared)
+    let _ = params.get("/same/:id", bad).get("/same/:id", bad).get("/same/skip", done)
+    let _ = params.get("/retry/:id/:rest", bad).get("/retry/:rest/:id", prepared)
+    let _ = params.get("/error/:id", bad).atError("/error", reportError)
+    let _ = params.get("/cached/:id/old", bad).atError("/cached", recoverAndRewrite).get("/cached/:id/new", bad).atError("/cached", reportError)
+    let _ = params.get("/wild/*parts", pass).get("/wild/*parts", result)
+    let _ = params.get("/numeric/:\"2\"/:\"0\"/:\"1\"", result)
+    let _ = app.mount("/params", params)
+    let _ = app.onPath("GET", Path::Regex(regexp.compile("^/rx/named/(\\d+)/(?<name>[^/]+)(?:/([a-z]+))?$", "")), parameters)
+    let _ = app.onPath("GET", Path::Regex(regexp.compile("^/rx/empty/()/(foo)?$", "")), parameters)
+    let _ = app.onPath("GET", Path::Regex(regexp.compile("^/rx/escaped\\((?<name>\\d+)\\)$", "")), parameters)
+    let _ = app.onPath("GET", Path::Regex(regexp.compile("^/rx/raw-name/(?<\\u0061>\\d+)$", "")), parameters)
+    let _ = app.onPath("GET", Path::Regex(regexp.compile("^/rx/duplicate/(?:(?<value>a)|(?<value>b))$", "")), parameters)
+    let _ = app.onPath("GET", Path::Regex(regexp.compile("^/rx/repeated/(\\w+)-\\1$", "")), parameters)
+    let _ = app.onPath("GET", Path::Regex(regexp.compile("((?<=/rx/behind/)foo)", "")), parameters)
+    let _ = app.onPath("GET", Path::Regex(regexp.compile("^/rx/unicode/([\\p{ASCII}&&\\p{Letter}]+)$", "v")), parameters)
+    let _ = app.onPath("GET", Path::Regex(regexp.compile("^/rx/flags/([a-z]+)$", "i")), parameters)
+    let _ = app.onPath("GET", Path::Regex(regexp.compile("^/rx/sticky/([a-z]+)$", "y")), parameters)
+    let _ = app.onPath("GET", Path::Regex(regexp.compile("^/rx/global/([a-z]+)$", "g")), parameters)
+    let shared = Path::Regex(regexp.compile("^/rx/shared/([^/]+)$", "g"))
+    let _ = app.onPath("GET", shared, pass).onPath("GET", shared, bad)
+    let _ = app.onPath("GET", Path::Alternatives([
+        Path::Pattern("/rx/alternative/:id"), Path::Regex(regexp.compile("^/rx/alternative/([a-z]+)/([a-z]+)$", ""))
+    ]), parameters)
+    let numericChild = boot.createRouterWithOptions(mergedOptions)
+    let _ = numericChild.onPath("GET", Path::Regex(regexp.compile("^/(\\d+)/(?<slug>[a-z]+)(?:/(\\d+))?$", "")), location)
+    let _ = app.mountPath(Path::Regex(regexp.compile("^/regex-number/(\\d+)", "")), numericChild)
+    let sparseChild = boot.createRouterWithOptions(mergedOptions).get("/:\"0\"/:\"2\"", parameters)
+    let _ = app.mount("/sparse/:\"0\"/:\"1\"", sparseChild)
+    let _ = app.atPath(Path::Regex(regexp.compile("/inner/(\\d+)", "")), bad)
+    let _ = app.atPath(Path::Regex(regexp.compile("^/rx/prefix", "")), location)
+    let _ = app.at("/virtual-utf16", virtualUtf16)
+    let _ = app.onPath("GET", Path::Regex(regexp.compile("^/virtual-utf16/raw-utf16/(.)(.%E2%82%AC)$", "")), parameters)
+    let _ = app.atError("/rx", reportError)
+    return app
+}
+
+async func main() -> void {
+    let app = routing()
+    let direct = env.get("VJ_ROUTE_DIRECT_PATH")
+    if direct != "" {
+        let method = env.get("VJ_ROUTE_DIRECT_METHOD")
+        let request = Request { method: method, path: direct, query: "", headers: [], body: "", bodyBytes: bytes.fromString(""),
+            multipartParts: [], multipartError: null, remoteAddress: "127.0.0.1", isSecure: false }
+        let response = await app.handle(request)
+        io.print(json.stringifyValue(JsonValue::Object([
+            JsonField { key: "status", value: JsonValue::Integer(response.status) },
+            JsonField { key: "body", value: JsonValue::String(response.body) }
+        ])))
+        return
+    }
+    let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    let server = await app.listen(port)
+    let _ = await server.closed()
+}

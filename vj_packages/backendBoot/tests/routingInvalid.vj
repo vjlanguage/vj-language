@@ -1,0 +1,26 @@
+import env from "std.env"
+import io from "std.io"
+import regexp from "std.regexp"
+import boot from "backendBoot"
+import { Context, HandlerGroup, Next, Outcome, Path } from "backendBoot"
+
+async func middleware(context: Context, _next: Next) -> Outcome { return Outcome::Fallthrough(context); }
+
+func main() -> int {
+    let app = boot.createApp()
+    let pattern = env.get("VJ_ROUTE_INVALID")
+    io.print("CHECKING_INVALID_REGISTRATION")
+    if pattern == "empty-route-handlers" {
+        let _ = app.onGroup("GET", Path::Pattern("/x"), HandlerGroup::Group([HandlerGroup::Group([])]))
+    } else if pattern == "empty-middleware" {
+        let _ = app.atGroup(Path::Pattern("/x"), HandlerGroup::Group([HandlerGroup::Group([])]))
+    } else if pattern == "invalid-alternative" {
+        let _ = app.onPath("GET", Path::Alternatives([Path::Pattern("/x"), Path::Pattern("/bad/:id?")]), middleware)
+    } else if pattern == "invalid-regexp" {
+        let _ = app.onPath("GET", Path::Regex(regexp.compile("(", "")), middleware)
+    } else {
+        let _ = app.get(pattern, middleware)
+    }
+    io.print("INVALID_REGISTRATION_ACCEPTED")
+    return 0
+}

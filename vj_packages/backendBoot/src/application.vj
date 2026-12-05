@@ -3,15 +3,32 @@ import routes from "./routes"
 import dispatch from "./dispatch"
 import matcher from "./matcher"
 import strings from "std.string"
-import { Action, Application, Context, ErrorMiddleware, Handler, Layer, MethodHandler, Middleware, Next, Outcome, RouteState, RouterOptions, RouterState } from "./types"
+import { Action, Application, Context, DispatchNext, ErrorMiddleware, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, Middleware, Next, Outcome, ParameterHandler, ParameterMiddleware, Path, RouteState, RouterOptions, RouterState } from "./types"
 export { Request, Response, Header, Server, ServerAddress, ServerConfig, ShutdownResult } from "std.http"
-export { Action, Application, Context, ErrorMiddleware, FrameworkError, Middleware, Next, Outcome, PathParameter, RouteHandler, RouterOptions } from "./types"
-export { parameter } from "./matcher"
+export { Action, Application, Context, ErrorCause, ErrorMiddleware, FrameworkError, HandlerGroup, Middleware, Next, Outcome, ParameterLookup, ParameterMiddleware, ParameterValue, Path, PathParameter, RouteHandler, RouterOptions } from "./types"
+export { parameter, parameterValue, removeParameter, setParameter } from "./matcher"
+
+func resolvedHandler(registration: HandlerRegistration, parentIsApplication: bool) -> Handler {
+    match registration {
+        HandlerRegistration::Callback(handler) => { return handler; },
+        HandlerRegistration::Mount(child) => {
+            return Handler::Mounted((context: Context, next: DispatchNext) => dispatch.mounted(child, parentIsApplication, context, next))
+        },
+    }
+}
 
 export struct Route { state: RouteState }
 impl Route {
     func on(method: string, handler: Middleware) -> Route {
-        self.state.add(MethodHandler { method: strings.toUpper(method), handler: Handler::Normal(handler) })
+        return self.onGroup(method, HandlerGroup::Normal(handler))
+    }
+    func onGroup(method: string, handlers: HandlerGroup) -> Route {
+        let stack = routes.flattenHandlers(handlers, [])
+        if stack.length == 0 { throw "Route handler is required"; }
+        let verb = strings.toUpper(method)
+        for handler in stack {
+            self.state.add(MethodHandler { method: verb, handler: resolvedHandler(handler, false), registersMethod: true })
+        }
         return self
     }
     func get(handler: Middleware) -> Route { return self.on("GET", handler); }
@@ -22,7 +39,7 @@ impl Route {
     func options(handler: Middleware) -> Route { return self.on("OPTIONS", handler); }
     func all(handler: Middleware) -> Route { return self.on("*", handler); }
     func onError(handler: ErrorMiddleware) -> Route {
-        self.state.add(MethodHandler { method: "*", handler: Handler::Error(handler) })
+        self.state.add(MethodHandler { method: "*", handler: Handler::Error(handler), registersMethod: false })
         return self
     }
 }
@@ -30,14 +47,23 @@ impl Route {
 export struct Router { state: RouterState }
 impl Router {
     func route(path: string) -> Route {
-        matcher.validatePattern(path)
+        return self.routePath(Path::Pattern(path))
+    }
+    func routePath(path: Path) -> Route {
+        let matches = matcher.compile(path, false, self.state.options())
         let state = routes.createRouteState()
-        self.state.add(Layer::Endpoint(path, state))
+        self.state.add(Layer::Endpoint(matches, state))
         return Route { state: state }
     }
     func on(method: string, path: string, handler: Middleware) -> Router {
-        let route = self.route(path)
-        let _ = route.on(method, handler)
+        return self.onPath(method, Path::Pattern(path), handler)
+    }
+    func onPath(method: string, path: Path, handler: Middleware) -> Router {
+        return self.onGroup(method, path, HandlerGroup::Normal(handler))
+    }
+    func onGroup(method: string, path: Path, handlers: HandlerGroup) -> Router {
+        let route = self.routePath(path)
+        let _ = route.onGroup(method, handlers)
         return self
     }
     func get(path: string, handler: Middleware) -> Router { return self.on("GET", path, handler); }
@@ -48,23 +74,48 @@ impl Router {
     func options(path: string, handler: Middleware) -> Router { return self.on("OPTIONS", path, handler); }
     func all(path: string, handler: Middleware) -> Router { return self.on("*", path, handler); }
     func at(path: string, handler: Middleware) -> Router {
-        matcher.validatePattern(path)
-        self.state.add(Layer::Use(path, Handler::Normal(handler)))
+        return self.atPath(Path::Pattern(path), handler)
+    }
+    func atPath(path: Path, handler: Middleware) -> Router {
+        return self.atGroup(path, HandlerGroup::Normal(handler))
+    }
+    func atGroup(path: Path, handlers: HandlerGroup) -> Router {
+        let stack = routes.flattenHandlers(handlers, [])
+        if stack.length == 0 { throw "Middleware is required"; }
+        let matches = matcher.compile(path, true, self.state.options())
+        for registration in stack {
+            match registration {
+                HandlerRegistration::Mount(child) => {
+                    if self.state.isApplication && child.isApplication {
+                        child.application.attach(path, self.state.application.name, self.state.application.setting)
+                    }
+                },
+                _ => {},
+            }
+            self.state.add(Layer::Use(matches, resolvedHandler(registration, self.state.isApplication)))
+        }
         return self
     }
     func useMiddleware(handler: Middleware) -> Router { return self.at("/", handler); }
     func atError(path: string, handler: ErrorMiddleware) -> Router {
-        matcher.validatePattern(path)
-        self.state.add(Layer::Use(path, Handler::Error(handler)))
-        return self
+        return self.atGroup(Path::Pattern(path), HandlerGroup::Error(handler))
     }
     func useError(handler: ErrorMiddleware) -> Router { return self.atError("/", handler); }
     func mount(path: string, child: Router) -> Router {
-        matcher.validatePattern(path)
-        if self.state.isApplication && child.state.isApplication {
-            child.state.application.attach(path, self.state.application.name, self.state.application.setting)
-        }
-        self.state.add(Layer::Use(path, Handler::Normal((context: Context, next: Next) => dispatch.mounted(child.state, self.state.isApplication, context, next))))
+        return self.mountPath(Path::Pattern(path), child)
+    }
+    func mountPath(path: Path, child: Router) -> Router {
+        return self.atGroup(path, child.asHandler())
+    }
+    func asHandler() -> HandlerGroup { return HandlerGroup::Mount(self.state); }
+    func param(name: string, handler: ParameterMiddleware) -> Router {
+        if name == "" { throw "Route parameter name is required"; }
+        let _ = self.state.options()
+        self.state.addParameterHandler(ParameterHandler { name: name, run: handler })
+        return self
+    }
+    func params(names: [string], handler: ParameterMiddleware) -> Router {
+        for name in names { let _ = self.param(name, handler); }
         return self
     }
     func named(name: string) -> Router {
@@ -84,14 +135,14 @@ impl Router {
 }
 
 export func createRouterWithOptions(options: RouterOptions) -> Router {
-    return Router { state: routes.createRouterState(options, false) }
+    return Router { state: routes.createRouterState(options, false, false) }
 }
 export func createAppWithOptions(options: RouterOptions) -> Router {
-    return Router { state: routes.createRouterState(options, true) }
+    return Router { state: routes.createRouterState(options, true, false) }
 }
 export func createRouter() -> Router {
     return createRouterWithOptions(RouterOptions { caseSensitive: false, strict: false, mergeParams: false })
 }
 export func createApp() -> Router {
-    return createAppWithOptions(RouterOptions { caseSensitive: false, strict: false, mergeParams: false })
+    return Router { state: routes.createRouterState(RouterOptions { caseSensitive: false, strict: false, mergeParams: false }, true, true) }
 }

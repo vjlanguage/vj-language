@@ -1,0 +1,402 @@
+import clock from "std.clock"
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
+import env from "std.env"
+import { Request, Response, ServerConfig } from "std.http"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+import strings from "std.string"
+import boot from "backendBoot"
+import { Action, Context, ErrorCause, ErrorMiddleware, FrameworkError, Middleware, Next, Outcome, ParameterValue, Router, RouterOptions } from "backendBoot"
+
+struct InvalidItem { code: int, detail: string }
+
+func require(check: bool, detail: string) -> void {
+    if !check { throw detail; }
+}
+func reply(status: int, body: string) -> Outcome {
+    return Outcome::Respond(Response { status: status, body: body, headers: [], filePath: "", removeFileAfterOpen: false })
+}
+func explicit(error: FrameworkError, context: Context, next: Next) -> Task<Outcome> {
+    return next(Action::Fail(error, context))
+}
+func originalText(context: Context) -> string {
+    match context.errorCause {
+        ErrorCause::Original(value) => { return value as string; },
+        _ => { throw "expected original string"; },
+    }
+}
+func requireClear(context: Context) -> void {
+    match context.errorCause {
+        ErrorCause::None => {},
+        _ => { throw "cause survived recovery"; },
+    }
+}
+async func record(database: Database, context: Context, event: string) -> void {
+    let _ = await db.execute(database, "INSERT INTO events (request, event) VALUES (?, ?)",
+        [SqlValue::String(context.originalUrl), SqlValue::String(event)])
+}
+async func requireRecorded(database: Database, context: Context, event: string) -> void {
+    let rows = await db.query(database, "SELECT event FROM events WHERE request = ? AND event = ?",
+        [SqlValue::String(context.originalUrl), SqlValue::String(event)])
+    require(rows.length == 1, "expected one completed cleanup")
+}
+async func unreachable(database: Database, context: Context, _next: Next) -> Outcome {
+    await record(database, context, "unexpected")
+    return reply(598, "unexpected handler")
+}
+func forbidden(database: Database) -> Middleware {
+    return (context: Context, next: Next) => unreachable(database, context, next)
+}
+func originalReporter(database: Database, expected: string, label: string, status: int) -> ErrorMiddleware {
+    return (error: FrameworkError, context: Context, _next: Next) => reportOriginal(database, error, context, expected, label, status)
+}
+async func reportOriginal(database: Database, error: FrameworkError, context: Context, expected: string, label: string, status: int) -> Outcome {
+    require(error.status == 500, "unexpected projected status")
+    require(originalText(context) == expected, "wrong original rejection")
+    await record(database, context, label)
+    return reply(status, expected)
+}
+async func recordReply(database: Database, context: Context, label: string, status: int, body: string) -> Outcome {
+    requireClear(context)
+    await record(database, context, label)
+    return reply(status, body)
+}
+func throwPlain() -> Outcome { throw "plain"; }
+async func syncFailure(_context: Context, _next: Next) -> Outcome { return throwPlain(); }
+
+async func typedFailure(_context: Context, _next: Next) -> Outcome {
+    await clock.sleep(5)
+    throw FrameworkError { status: 429, message: "retry later" }
+}
+async func forwardTyped(database: Database, error: FrameworkError, context: Context, next: Next) -> Outcome {
+    match context.errorCause {
+        ErrorCause::Thrown(reason) => { require(reason.status == 429 && reason.message == "retry later", "lost typed failure"); },
+        _ => { throw "missing typed failure"; },
+    }
+    await record(database, context, "forward")
+    return await next(Action::Fail(error, context))
+}
+async func reportTyped(database: Database, error: FrameworkError, context: Context) -> Outcome {
+    match context.errorCause {
+        ErrorCause::Thrown(reason) => { require(error.status == reason.status && error.message == reason.message, "lost forwarded failure"); },
+        _ => { throw "missing forwarded typed failure"; },
+    }
+    await record(database, context, "typed")
+    return reply(error.status, error.message)
+}
+
+async func recordFailure(database: Database, context: Context, _next: Next) -> Outcome {
+    defer await record(database, context, "defer")
+    await clock.sleep(5)
+    try {
+        throw InvalidItem { code: 17, detail: "bad item" }
+    } finally {
+        await record(database, context, "finally")
+    }
+}
+async func recoverRecord(database: Database, error: FrameworkError, context: Context, next: Next) -> Outcome {
+    require(error.status == 500, "wrong record failure status")
+    match context.errorCause {
+        ErrorCause::Original(value) => {
+            let item = value as InvalidItem
+            require(item.code == 17 && item.detail == "bad item", "lost record fields")
+        },
+        _ => { throw "missing record reason"; },
+    }
+    await requireRecorded(database, context, "finally")
+    await requireRecorded(database, context, "defer")
+    await record(database, context, "recover")
+    return await next(Action::Continue(context))
+}
+
+async func nativeFailure(database: Database, context: Context, _next: Next) -> Outcome {
+    defer await record(database, context, "cleanup")
+    await clock.sleep(5)
+    let _ = await db.execute(database, "INSERT INTO deliberately_missing_table VALUES (1)", [])
+    return reply(598, "unexpected database success")
+}
+async func nativeReport(database: Database, error: FrameworkError, context: Context) -> Outcome {
+    require(error.status == 500 && strings.contains(originalText(context), "deliberately_missing_table"), "lost native diagnostic")
+    await requireRecorded(database, context, "cleanup")
+    await record(database, context, "native")
+    return reply(503, "native failure handled")
+}
+async func healthyWrite(database: Database, context: Context, _next: Next) -> Outcome {
+    requireClear(context)
+    let _ = await db.execute(database, "INSERT INTO writes DEFAULT VALUES", [])
+    return reply(201, "saved")
+}
+
+async func startExplicit(context: Context, next: Next) -> Outcome {
+    return await explicit(FrameworkError { status: 422, message: "initial" }, context, next)
+}
+async func replaceError(database: Database, error: FrameworkError, context: Context, _next: Next) -> Outcome {
+    require(error.status == 422 && error.message == "initial", "explicit failure lost")
+    match context.errorCause {
+        ErrorCause::Explicit => {},
+        _ => { throw "wrong initial cause"; },
+    }
+    await record(database, context, "initial")
+    await clock.sleep(5)
+    throw "replacement"
+}
+
+async func parameterFailure(database: Database, context: Context, _next: Next, value: ParameterValue, name: string) -> Outcome {
+    require(name == "fragile", "wrong parameter name")
+    match value {
+        ParameterValue::Scalar(text) => { require(text == "x", "wrong parameter value"); },
+        _ => { throw "wrong parameter kind"; },
+    }
+    await record(database, context, "param")
+    await clock.sleep(5)
+    throw "param failure"
+}
+async func recoverParameter(database: Database, _error: FrameworkError, context: Context, next: Next) -> Outcome {
+    require(originalText(context) == "param failure", "lost parameter reason")
+    await record(database, context, "first error")
+    return await next(Action::Continue(context))
+}
+
+async func mountedFailure(database: Database, context: Context, _next: Next) -> Outcome {
+    require(context.request.path == "/items/42" && context.baseUrl == "/mount/acme/v1" && context.application.name() == "child", "wrong child route scope")
+    require(boot.parameter(context.parameters, "tenant") == "acme" && boot.parameter(context.parameters, "item") == "42", "wrong child route parameters")
+    await record(database, context, "child route")
+    await clock.sleep(5)
+    throw "mounted"
+}
+async func mountedForward(database: Database, error: FrameworkError, context: Context, next: Next, inner: bool) -> Outcome {
+    require(originalText(context) == "mounted" && context.application.name() == "child", "wrong child error")
+    if inner {
+        require(context.request.path == "/" && context.baseUrl == "/mount/acme/v1/items/42", "wrong nested error scope")
+        require(boot.parameter(context.parameters, "tenant") == "acme" && boot.parameter(context.parameters, "item") == "42", "wrong nested error parameters")
+        await record(database, context, "nested error")
+    } else {
+        require(context.request.path == "/v1/items/42" && context.baseUrl == "/mount/acme", "wrong child error scope")
+        require(boot.parameter(context.parameters, "tenant") == "acme" && boot.parameter(context.parameters, "item") == "", "wrong child error parameters")
+        await record(database, context, "child error")
+    }
+    return await next(Action::Fail(error, context))
+}
+async func mountedReport(database: Database, _error: FrameworkError, context: Context) -> Outcome {
+    require(originalText(context) == "mounted" && context.application.name() == "root", "wrong parent error")
+    require(context.request.path == "/acme/v1/items/42" && context.baseUrl == "/mount", "wrong parent error scope")
+    require(context.originalUrl == "/mount/acme/v1/items/42?q=1" && context.parameters.length == 0, "wrong parent url or parameters")
+    await record(database, context, "parent error")
+    return reply(409, "parent restored")
+}
+
+async func lateFailure(database: Database, context: Context, next: Next) -> Outcome {
+    if context.request.query == "cross" {
+        let _ = await next(Action::Continue(context))
+    } else {
+        let _ = await explicit(FrameworkError { status: 422, message: "initial" }, context, next)
+        if context.request.query == "double" { let _ = await next(Action::Continue(context)); }
+    }
+    await record(database, context, "late rejection")
+    throw "late"
+}
+async func firstLateError(database: Database, error: FrameworkError, context: Context) -> Outcome {
+    require(error.status == 422 && error.message == "initial", "wrong first error")
+    await record(database, context, "first error")
+    return reply(422, "buffered")
+}
+async func lateAfterRecovery(database: Database, error: FrameworkError, context: Context, next: Next) -> Outcome {
+    require(error.status == 422, "wrong recovery entry")
+    await record(database, context, "recover")
+    let _ = await next(Action::Continue(context))
+    await record(database, context, "recovery rejection")
+    throw "late recovery"
+}
+async func repeatAfterError(context: Context, next: Next) -> Outcome {
+    require(originalText(context) == "plain", "wrong repeated continuation entry")
+    let _ = await next(Action::Continue(context))
+    return await next(Action::Continue(context))
+}
+async func rewriteRequest(database: Database, context: Context, next: Next, path: string) -> Outcome {
+    let request = context.request
+    let changed = Request { method: request.method, path: path, query: request.query, headers: request.headers,
+        body: request.body, bodyBytes: request.bodyBytes, multipartParts: request.multipartParts, multipartError: request.multipartError,
+        remoteAddress: request.remoteAddress, isSecure: request.isSecure }
+    await record(database, context, "rewrite")
+    return await next(Action::Continue(Context { request: changed, originalUrl: context.originalUrl, baseUrl: context.baseUrl,
+        parameters: context.parameters, application: context.application, errorCause: context.errorCause }))
+}
+async func rewrittenReport(database: Database, error: FrameworkError, context: Context) -> Outcome {
+    require(context.request.path == "/" && context.baseUrl == "/rewritten" && context.originalUrl == "/late-rewrite?cross", "late error selected the old path")
+    return await reportOriginal(database, error, context, "late", "rewritten error", 409)
+}
+async func rejectAfterExit(database: Database, context: Context, next: Next, skipRoute: bool) -> Outcome {
+    if skipRoute { let _ = await next(Action::SkipRoute(context)); }
+    else { let _ = await next(Action::ExitRouter(context)); }
+    await record(database, context, "exit rejection")
+    throw "after exit"
+}
+async func reportSkippedRoute(database: Database, error: FrameworkError, context: Context) -> Outcome {
+    require(context.request.path == "/route-skip/one" && context.baseUrl == "", "route skip selected the wrong path")
+    require(boot.parameter(context.parameters, "other") == "one" && boot.parameter(context.parameters, "id") == "", "route skip kept obsolete captures")
+    return await reportOriginal(database, error, context, "after exit", "skipped route error", 409)
+}
+async func forwardExitedApp(database: Database, error: FrameworkError, context: Context, next: Next) -> Outcome {
+    require(originalText(context) == "after exit" && context.application.name() == "root", "exited child kept obsolete app identity")
+    require(context.request.path == "/" && context.baseUrl == "/left-router/one/exit-route-target", "exited child kept obsolete path")
+    require(context.originalUrl == "/left-router/one/x", "original URL lost on router exit")
+    await record(database, context, "exited app error")
+    return await next(Action::Fail(error, context))
+}
+async func rejectDirective(database: Database, context: Context, directive: string) -> Outcome {
+    await record(database, context, "directive")
+    await clock.sleep(5)
+    throw directive
+}
+async func rejectPrimitive(kind: string) -> Outcome {
+    await clock.sleep(5)
+    if kind == "false" { throw false; }
+    if kind == "zero" { throw 0; }
+    if kind == "float" { throw 0.0; }
+    if kind == "nan" { let zero = 0.0; throw zero / zero; }
+    if kind == "empty" { throw ""; }
+    if kind == "null" { throw null; }
+    throw "null"
+}
+async func reportPrimitive(database: Database, error: FrameworkError, context: Context, kind: string) -> Outcome {
+    require(error.status == 500, "wrong primitive status")
+    match context.errorCause {
+        ErrorCause::Original(value) => {
+            if kind == "false" { require(!(value as bool), "lost false"); }
+            if kind == "zero" { require((value as int) == 0, "lost integer zero"); }
+            if kind == "float" { require((value as float) == 0.0, "lost float zero"); }
+            if kind == "nan" {
+                let original = value as float
+                require(original != original, "lost NaN")
+            }
+            if kind == "empty" { require((value as string) == "", "lost empty string"); }
+            if kind == "null" { require(`${value}` == "null", "lost null"); }
+            if kind == "text" { require((value as string) == "null", "lost nonempty string"); }
+        },
+        _ => { throw "missing primitive reason"; },
+    }
+    mut projected = "Rejected promise"
+    if kind == "text" { projected = "null"; }
+    require(error.message == projected, "wrong primitive projection")
+    await record(database, context, "primitive error")
+    return reply(409, error.message)
+}
+async func unexpectedError(database: Database, context: Context) -> Outcome {
+    await record(database, context, "unexpected error")
+    return reply(598, "unexpected error handler")
+}
+
+func application(database: Database) -> Router {
+    let app = boot.createApp().named("root")
+    let bad = forbidden(database)
+    let _ = app.get("/health", (_context: Context, _next: Next) => health())
+    let _ = app.get("/sync", syncFailure).get("/sync", bad).atError("/sync", originalReporter(database, "plain", "sync error", 418))
+    let _ = app.get("/duplicate-error", syncFailure)
+        .atError("/duplicate-error", (_error: FrameworkError, context: Context, next: Next) => repeatAfterError(context, next))
+        .get("/duplicate-error", (context: Context, _next: Next) => recordReply(database, context, "admitted once", 200, "buffered"))
+
+    let _ = app.get("/unhandled-typed", typedFailure).get("/typed", typedFailure)
+        .atError("/typed", (error: FrameworkError, context: Context, next: Next) => forwardTyped(database, error, context, next))
+        .atError("/typed", (error: FrameworkError, context: Context, _next: Next) => reportTyped(database, error, context))
+    let route = app.route("/record")
+    let _ = route.get((context: Context, next: Next) => recordFailure(database, context, next)).get(bad)
+        .onError((error: FrameworkError, context: Context, next: Next) => recoverRecord(database, error, context, next))
+        .get((context: Context, _next: Next) => recordReply(database, context, "route resumed", 200, "recovered record"))
+
+    let native: Middleware = (context: Context, next: Next) => nativeFailure(database, context, next)
+    let _ = app.post("/unhandled", native).post("/native", native)
+        .atError("/native", (error: FrameworkError, context: Context, _next: Next) => nativeReport(database, error, context))
+        .post("/write", (context: Context, next: Next) => healthyWrite(database, context, next))
+    let _ = app.at("/replace", startExplicit).get("/replace", bad)
+        .atError("/replace", (error: FrameworkError, context: Context, next: Next) => replaceError(database, error, context, next))
+        .atError("/replace", originalReporter(database, "replacement", "replacement error", 424))
+
+    let _ = app.param("fragile", (context: Context, next: Next, value: ParameterValue, name: string) => parameterFailure(database, context, next, value, name))
+        .get("/param/:fragile", bad)
+        .atError("/param", (error: FrameworkError, context: Context, next: Next) => recoverParameter(database, error, context, next))
+        .get("/param/:fragile", bad)
+        .atError("/param", originalReporter(database, "param failure", "cached error", 400))
+
+    let options = RouterOptions { caseSensitive: false, strict: false, mergeParams: true }
+    let nested = boot.createRouterWithOptions(options)
+        .get("/items/:item", (context: Context, next: Next) => mountedFailure(database, context, next))
+        .atError("/items/:item", (error: FrameworkError, context: Context, next: Next) => mountedForward(database, error, context, next, true))
+    let child = boot.createAppWithOptions(options).named("child").mount("/v1", nested)
+        .useError((error: FrameworkError, context: Context, next: Next) => mountedForward(database, error, context, next, false))
+    let _ = app.mount("/mount/:tenant", child)
+        .atError("/mount", (error: FrameworkError, context: Context, _next: Next) => mountedReport(database, error, context))
+
+    let late: Middleware = (context: Context, next: Next) => lateFailure(database, context, next)
+    let lateRoute = app.route("/late")
+    let _ = lateRoute.get(late)
+        .onError((error: FrameworkError, context: Context, _next: Next) => firstLateError(database, error, context))
+        .onError(originalReporter(database, "late", "next error", 409))
+    let _ = app.at("/late-recovery", startExplicit)
+        .atError("/late-recovery", (error: FrameworkError, context: Context, next: Next) => lateAfterRecovery(database, error, context, next))
+        .get("/late-recovery", (context: Context, _next: Next) => recordReply(database, context, "normal after recovery", 200, "buffered"))
+        .atError("/late-recovery", originalReporter(database, "late recovery", "next recovery error", 409))
+    let lateChild = boot.createApp().named("late child").get("/x", late)
+    let _ = app.mount("/late-child", lateChild)
+        .get("/late-child/x", (context: Context, _next: Next) => recordReply(database, context, "parent normal", 200, "buffered"))
+        .atError("/late-child", originalReporter(database, "late", "parent late error", 409))
+    let rewrite = app.route("/late-rewrite")
+    let _ = rewrite.get(late).get((context: Context, next: Next) => rewriteRequest(database, context, next, "/rewritten"))
+    let _ = app.get("/rewritten", (context: Context, _next: Next) => recordReply(database, context, "rewritten normal", 200, "buffered"))
+        .atError("/rewritten", (error: FrameworkError, context: Context, _next: Next) => rewrittenReport(database, error, context))
+    let skip = app.route("/route-skip/:id")
+    let _ = skip.get((context: Context, next: Next) => rejectAfterExit(database, context, next, true))
+        .onError((error: FrameworkError, context: Context, _next: Next) => reportSkippedRoute(database, error, context))
+    let _ = app.get("/route-skip/:other", (context: Context, _next: Next) => recordReply(database, context, "next route", 200, "buffered"))
+    let exiting = boot.createApp().named("exiting child")
+        .get("/x", (context: Context, next: Next) => rejectAfterExit(database, context, next, false))
+        .atError("/exit-route-target", (error: FrameworkError, context: Context, next: Next) => forwardExitedApp(database, error, context, next))
+    let _ = app.mount("/left-router/:inside", exiting)
+        .get("/left-router/:outside/x", (context: Context, next: Next) => rewriteRequest(database, context, next, "/exit-route-target"))
+        .get("/exit-route-target", (context: Context, _next: Next) => recordReply(database, context, "parent after exit", 200, "buffered"))
+        .atError("/exit-route-target", originalReporter(database, "after exit", "parent exit error", 409))
+
+    let badError: ErrorMiddleware = (_error: FrameworkError, context: Context, _next: Next) => unexpectedError(database, context)
+    let routeDirective: Middleware = (context: Context, _next: Next) => rejectDirective(database, context, "route")
+    let routerDirective: Middleware = (context: Context, _next: Next) => rejectDirective(database, context, "router")
+    let routeToken = app.route("/reject-route")
+    let _ = routeToken.get(routeDirective).get(bad).onError(badError)
+    let _ = app.get("/reject-route", (context: Context, _next: Next) => recordReply(database, context, "next route", 200, "route skipped"))
+    let errorRoute = app.route("/reject-route-error")
+    let _ = errorRoute.get(startExplicit)
+        .onError((_error: FrameworkError, context: Context, _next: Next) => rejectDirective(database, context, "route"))
+        .get(bad).onError(badError)
+    let _ = app.get("/reject-route-error", (context: Context, _next: Next) => recordReply(database, context, "next route", 200, "route skipped"))
+    let rejectingRouter = boot.createRouter().get("/x", routerDirective).get("/x", bad).useError(badError)
+    let rejectingErrorRouter = boot.createRouter().get("/x", startExplicit)
+        .useError((_error: FrameworkError, context: Context, _next: Next) => rejectDirective(database, context, "router"))
+        .get("/x", bad).useError(badError)
+    let _ = app.mount("/reject-router", rejectingRouter)
+        .get("/reject-router/x", (context: Context, _next: Next) => recordReply(database, context, "parent route", 200, "router exited"))
+        .mount("/reject-router-error", rejectingErrorRouter)
+        .get("/reject-router-error/x", (context: Context, _next: Next) => recordReply(database, context, "parent route", 200, "router exited"))
+    let _ = app.param("directive", (context: Context, _next: Next, _value: ParameterValue, _name: string) => rejectDirective(database, context, "route"))
+        .get("/reject-param/:directive", bad)
+        .get("/reject-param/route", (context: Context, _next: Next) => recordReply(database, context, "literal route", 200, "parameter skipped route"))
+
+    let _ = app.get("/reject-primitive/:primitive", (context: Context, _next: Next) => rejectPrimitive(boot.parameter(context.parameters, "primitive")))
+        .atError("/reject-primitive/:primitive", (error: FrameworkError, context: Context, _next: Next) => reportPrimitive(database, error, context, boot.parameter(context.parameters, "primitive")))
+    let _ = app.at("/reject-primitive-error", startExplicit)
+        .atError("/reject-primitive-error", (_error: FrameworkError, _context: Context, _next: Next) => rejectPrimitive("false"))
+        .atError("/reject-primitive-error", (error: FrameworkError, context: Context, _next: Next) => reportPrimitive(database, error, context, "false"))
+    return app
+}
+
+async func health() -> Outcome { return reply(200, "ok"); }
+
+async func main() -> int {
+    let path = env.get("BOOT_ERROR_DATABASE")
+    let database = await db.open(`sqlite:${path}`)
+    defer await db.close(database)
+    let _ = await db.execute(database, "CREATE TABLE events (request TEXT, event TEXT)", [])
+    let _ = await db.execute(database, "CREATE TABLE writes (id INTEGER PRIMARY KEY)", [])
+    let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    let server = await application(database).listenOn(ServerConfig { host: "127.0.0.1", port: port, maxRequestBodyBytes: 1048576 })
+    let _ = await server.closed()
+    return 0
+}

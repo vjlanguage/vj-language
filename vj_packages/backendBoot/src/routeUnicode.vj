@@ -1,0 +1,201 @@
+import bytes from "std.bytes"
+import strings from "std.string"
+
+// Unicode 17.0 ID_Start and ID_Continue. Each pair stores the inclusive
+// range bounds as four base-36 digits each.
+let startRanges = strings.concatParts([
+    "001t002i002p003e004q004q0051005100560056005c005y0060006u006w00jl00jq00k100kg00kk00ks00ks00ku00ku",
+    "00og00ok00om00on00oq00ot00ov00ov00p200p200p400p600p800p800pa00pt00pv00s500s700w100wa010v010x011y",
+    "012101210128013c015c01620167016a017k018q019q019r019t01cj01cl01cl01d101d201da01db01dm01do01dr01dr",
+    "01e801e801ea01f301fx01id01ip01ip01je01ka01kk01kl01kq01kq01kw01lh01lm01lm01lw01lw01m001m001mo01nc",
+    "01nk01nu01o001on01op01ov01pc01qh01s401tl01tp01tp01u801u801ug01up01v501vk01vp01vw01vz01w001w301wo",
+    "01wq01ww01wy01wy01x201x501x901x901xq01xq01y401y501y701y901yo01yp01z001z001z901ze01zj01zk01zn0208",
+    "020a020g020i020j020l020m020o020p021l021o021q021q022a022c022t0231023302350237023s023u024002420243",
+    "02450249024d024d024w024w025c025d02610261026d026k026n026o026r027c027e027k027m027n027p027t027x027x",
+    "028s028t028v028x029d029d029v029v029x02a202a602a802aa02ad02ah02ai02ak02ak02am02an02ar02as02aw02ay",
+    "02b202bd02c002c002dh02do02dq02ds02du02eg02ei02ex02f102f102fs02fu02fw02fx02g002g102gw02gw02h102h8",
+    "02ha02hc02he02i002i202ib02id02ih02il02il02jg02ji02jk02jl02k102k202kk02ks02ku02kw02ky02m202m502m5",
+    "02mm02mm02ms02mu02n302n502nu02nz02o502om02oq02pd02pf02pn02pp02pp02ps02py02rl02sw02sy02sz02tc02ti",
+    "02v502v602v802v802va02ve02vg02w302w502w502w702wg02wi02wj02wt02wt02ww02x002x202x202xo02xr02yo02yo",
+    "030g030n030p031o032g032k035s036y037j037j03800385038a038d038h038h038l038m038u038w0391039d039q039q",
+    "03a803b903bb03bb03bh03bh03bk03cq03cs03m003m203m503m803me03mg03mg03mi03ml03mo03ns03nu03nx03o003ow",
+    "03oy03p103p403pa03pc03pc03pe03ph03pk03py03q003rk03rm03rp03rs03tm03uo03v303vk03xx03y003y503y904fg",
+    "04fj04fz04g104gq04gw04iy04j204jc04jk04k104kf04kx04lc04lt04m804mk04mm04mo04n404oj04pj04pj04po04po",
+    "04rk04u004u804vc04ve04ve04vk04xh04xs04ym0500050t050w0510051c052j052o053d054w055i055s0578059j059j",
+    "05c505df05dx05e405fn05gg05gu05gv05h605id05j405k305l905lb05lm05ml05mo05my05n405oa05od05of05pl05po",
+    "05pq05pv05px05py05q205q205q805vj05xc065106540659065c066d066g066l066o066v066x066x066z066z06710671",
+    "0673067x0680069g069i069o069q069q069u069w069y06a406a806ab06ae06aj06ao06b006b606b806ba06bg06ep06ep",
+    "06f306f306fk06fw06iq06iq06iv06iv06iy06j706j906j906jc06jh06jo06jo06jq06jq06js06js06ju06k906kc06kf",
+    "06kl06kp06ku06ku06lc06mg08ow08v808vf08vi08vm08vn08w008x108x308x308x908x908xc08yv08z308z308zk0906",
+    "090g090m090o090u090w09120914091a091c091i091k091q091s091y0920092609hh09hj09i909ih09ip09it09iw09j0",
+    "09j509li09ln09lr09lt09oa09oc09of09ol09pr09pt09se09sw09tr09v409vj0a9s0fcv0feo0wi40wk00wl90wlc0wss",
+    "0wsw0wtb0wtm0wtn0wu80wvi0wvz0wwt0www0wz30x070x0f0x0i0x3c0x3f0x5o0x690x6p0x6r0x6t0x6v0x6y0x700x7m",
+    "0x8g0x9v0xaa0xbn0xde0xdj0xdn0xdn0xdp0xdq0xe20xet0xf40xfq0xgg0xh80xhg0xiq0xjj0xjj0xk00xk40xk60xkf",
+    "0xkq0xku0xkw0xm00xmo0xmq0xms0xmz0xnk0xo60xoa0xoa0xoe0xpr0xpt0xpt0xpx0xpy0xq10xq50xq80xq80xqa0xqa",
+    "0xqz0xr10xr40xre0xrm0xro0xs10xs60xs90xse0xsh0xsm0xsw0xt20xt40xta0xtc0xui0xuk0xux0xv40xya0xz416lf",
+    "16ls16me16mj16nv1d6o1dgt1dgw1djt1dkw1dl21dlf1dlj1dlp1dlp1dlr1dm01dm21dme1dmg1dmk1dmm1dmm1dmo1dmp",
+    "1dmr1dms1dmu1dpt1dqr1e0t1e1c1e331e361e4n1e5s1e631e9c1e9g1e9i1ed81ee91eey1ef51efu1eg61eim1eiq1eiv",
+    "1eiy1ej31ej61ejb1eje1ejg1ekg1ekr1ekt1eli1elk1em21em41em51em71eml1emo1en11eo01ere1etc1eus1f281f30",
+    "1f341f4g1f5s1f6n1f711f7u1f801f911f9c1fa51fa81fb71fbc1fbj1fbl1fbp1fcw1fh91fhs1fir1fiw1fjv1fk01fl3",
+    "1flc1fmr1fn41fne1fng1fnu1fnw1fo21fo41fo51fo71foh1foj1fox1foz1fp51fp71fp81fpc1fqr1fr41fzq1g001g0l",
+    "1g0w1g131g1s1g1x1g1z1g341g361g3e1g5c1g5h1g5k1g5k1g5m1g6t1g6v1g6w1g701g701g731g7p1g801g8m1g8w1g9q",
+    "1gbk1gc21gc41gc51gcg1gd11gdc1ge11ge81gex1gg01ghj1ghq1ghr1gjk1gjk1gk01gk31gk51gk71gk91gl11gm81gn0",
+    "1gn41gnw1gow1gp31gp51gpw1gqo1gs51gsg1gt11gtc1gtu1gu81gup1gxs1gzs1h1c1h2q1h341h4i1h4w1h5v1h6y1h7p",
+    "1h7z1h8l1hfk1hgp1hgw1hgx1hhe1hhj1hj41hjw1hk71hk71hkg1hl11hm81hmp1ho01hok1hpc1hpy1hqb1hrr1htd1hte",
+    "1hth1hth1htv1hv31hw01hwo1hxf1hye1hz81hz81hzb1hzb1hzk1i0i1i0m1i0m1i0z1i2a1i2p1i2s1i3e1i3e1i3g1i3g",
+    "1i4g1i4x1i4z1i5n1i671i681i801i861i881i881i8a1i8d1i8f1i8t1i8v1i941i9c1iam1ibp1ibw1ibz1ic01ic31ico",
+    "1icq1icw1icy1icz1id11id51id91id91ids1ids1ie51ie91if41ifd1iff1iff1ifi1ifi1ifk1igl1ign1ign1ihd1ihd",
+    "1ihf1ihf1iio1ik41ikn1ikq1ilb1ild1im81inj1io41io51io71io71itc1ium1ivs1ivv1iww1iy71iys1iys1j0g1j1m",
+    "1j201j201j401j4q1j5s1j5y1jb41jcb1jfk1jhb1ji71jie1jih1jih1jik1jir1jit1jiu1jiw1jjj1jjz1jjz1jk11jk1",
+    "1jmo1jmv1jmy1jo01joh1joh1joj1joj1jpc1jpc1jpn1jqq1jqy1jqy1jrk1jrk1jrw1jt51jtp1jtp1ju81jw81k1s1k2o",
+    "1k3k1k3s1k3u1k4u1k5c1k5c1k6q1k7j1kao1kau1kaw1kax1kaz1kc01kcm1kcm1kdc1kdh1kdj1kdk1kdm1keh1kew1kew",
+    "1kfk1kgr1ko01koi1koy1koy1kp01kpc1kpe1kqb1kts1kts1kw01lll1log1lri1ls01lxf1nyo1o1c1o1s1ovj1ow11ow6",
+    "1oww1rzu1s001sg61xq81xr11z401zjs1zk01zku1zlc1zni1zo01zot1zpc1zqn1zr41zr71zs31zsn1zst1ztb205c206k",
+    "20cg20e720f420fs20fv20gj20hs20ju20k020k020lv20m720o020o120o320o320oi20om20ow26dx26f326fy26io26lu",
+    "2dbk2dbn2dbp2dbv2dbx2dby2dc02dk22dki2dki2dlc2dle2dlh2dlh2dlw2dlz2dm82dx72fpc2fsa2fsg2fss2fsw2ft4",
+    "2ftc2ftl2kg02kic2kie2kkc2kke2kkf2kki2kki2kkl2kkm2kkp2kks2kku2kl52kl72kl72kl92klf2klh2kn92knb2kne",
+    "2knh2kno2knq2knw2kny2kop2kor2kou2kow2kp02kp22kp22kp62kpc2kpe2kyt2kyw2kzk2kzm2l0a2l0c2l162l182l1w",
+    "2l1y2l2s2l2u2l3i2l3k2l4e2l4g2l542l562l602l622l6q2l6s2l6z2mm82mn22mn92mne2muo2mwd2n0g2n1o2n1z2n25",
+    "2n2m2n2m2nbk2ncd2ncw2ne32nrk2nsb2nyo2nzh2nzk2nzk2o5c2o662o682o6a2o6c2o6d2o6f2o6l2o6o2o6s2o722o73",
+    "2odc2odi2odk2odn2odp2odq2ods2oe62oe82ojo2olc2on72onf2onf2pkw2pkz2pl12plr2plt2plu2plw2plw2plz2plz",
+    "2pm12pma2pmc2pmf2pmh2pmh2pmj2pmj2pmq2pmq2pmv2pmv2pmx2pmx2pmz2pmz2pn12pn32pn52pn62pn82pn82pnb2pnb",
+    "2pnd2pnd2pnf2pnf2pnh2pnh2pnj2pnj2pnl2pnm2pno2pno2pnr2pnu2pnw2po22po42po72po92poc2poe2poe2pog2pop",
+    "2por2pp72ppd2ppf2pph2ppl2ppn2pq32t4w3q3j3q4g3ti53ti83xyl3xyo43q843qo447x464g46jh47pc4bii4bio4i2h",
+])
+let continueRanges = strings.concatParts([
+    "001c001l001t002i002n002n002p003e004q004q005100510053005300560056005c005y0060006u006w00jl00jq00k1",
+    "00kg00kk00ks00ks00ku00ku00lc00ok00om00on00oq00ot00ov00ov00p200p600p800p800pa00pt00pv00s500s700w1",
+    "00w300w700wa010v010x011y012101210128013c013l014t014v014v014x014y0150015101530153015c01620167016a",
+    "0174017e017k019l019q01cj01cl01cs01cv01d401d601do01dr01dr01e801fu01fx01ip01j401kl01kq01kq01kt01kt",
+    "01kw01m501mo01nf01nk01nu01o001on01op01ov01p301r501r701ur01uu01v301v501vn01vp01vw01vz01w001w301wo",
+    "01wq01ww01wy01wy01x201x501x801xg01xj01xk01xn01xq01xz01xz01y401y501y701yb01ye01yp01z001z001z201z2",
+    "01z501z701z901ze01zj01zk01zn0208020a020g020i020j020l020m020o020p020s020s020u020y0213021402170219",
+    "021d021d021l021o021q021q021y022d022p022r022t0231023302350237023s023u02400242024302450249024c024l",
+    "024n024p024r024t024w024w025c025f025i025r026102670269026b026d026k026n026o026r027c027e027k027m027n",
+    "027p027t027w028402870288028b028d028l028n028s028t028v028z0292029b029d029d029u029v029x02a202a602a8",
+    "02aa02ad02ah02ai02ak02ak02am02an02ar02as02aw02ay02b202bd02bi02bm02bq02bs02bu02bx02c002c002c702c7",
+    "02cm02cv02dc02do02dq02ds02du02eg02ei02ex02f002f802fa02fc02fe02fh02fp02fq02fs02fu02fw02fx02g002g3",
+    "02g602gf02gw02gz02h102h802ha02hc02he02i002i202ib02id02ih02ik02is02iu02iw02iy02j102j902ja02jg02ji",
+    "02jk02jn02jq02jz02k102k302kg02ks02ku02kw02ky02mc02me02mg02mi02mm02ms02mv02n302n702na02nj02nu02nz",
+    "02o102o302o502om02oq02pd02pf02pn02pp02pp02ps02py02q202q202q702qc02qe02qe02qg02qn02qu02r302r602r7",
+    "02rl02t602tc02tq02ts02u102v502v602v802v802va02ve02vg02w302w502w502w702wt02ww02x002x202x202x402xa",
+    "02xc02xl02xo02xr02yo02yo02zc02zd02zk02zt030503050307030703090309030e030n030p031o031t032c032e032v",
+    "032x033w03460346035s037t038003a503a803b903bb03bb03bh03bh03bk03cq03cs03m003m203m503m803me03mg03mg",
+    "03mi03ml03mo03ns03nu03nx03o003ow03oy03p103p403pa03pc03pc03pe03ph03pk03py03q003rk03rm03rp03rs03tm",
+    "03tp03tr03u103u903uo03v303vk03xx03y003y503y904fg04fj04fz04g104gq04gw04iy04j204jc04jk04k504kf04l0",
+    "04lc04lv04m804mk04mm04mo04mq04mr04n404pf04pj04pj04po04pp04ps04q104qz04r104r304rd04rk04u004u804ve",
+    "04vk04xh04xs04ym04yo04yz04z404zf04zq050t050w0510051c052j052o053d053k053u054w055n055s057i057k058c",
+    "058f058p058w0595059j059j059s05a505a705b105b405bf05c005e405e805eh05ez05f705fk05ir05j405kn05kw05l5",
+    "05l905ml05mo05my05n405oa05od05of05ow05oy05p005q205q8065106540659065c066d066g066l066o066v066x066x",
+    "066z066z067106710673067x0680069g069i069o069q069q069u069w069y06a406a806ab06ae06aj06ao06b006b606b8",
+    "06ba06bg06bw06bx06db06dc06dw06dw06ep06ep06f306f306fk06fw06hc06ho06ht06ht06hx06i806iq06iq06iv06iv",
+    "06iy06j706j906j906jc06jh06jo06jo06jq06jq06js06js06ju06k906kc06kf06kl06kp06ku06ku06lc06mg08ow08v8",
+    "08vf08vn08w008x108x308x308x908x908xc08yv08z308z308zj0906090g090m090o090u090w09120914091a091c091i",
+    "091k091q091s091y092009260928093309hh09hj09i909in09ip09it09iw09j009j509li09ll09lr09lt09of09ol09pr",
+    "09pt09se09sw09tr09v409vj0a9s0fcv0feo0wi40wk00wl90wlc0wss0wsw0wtn0wu80wvj0wvo0wvx0wvz0wz50x070x0f",
+    "0x0i0x3c0x3f0x5o0x690x7r0x7w0x7w0x8g0x9v0xa80xc50xcg0xcp0xcw0xdj0xdn0xdn0xdp0xf10xf40xg30xgg0xh8",
+    "0xhc0xj40xjj0xjt0xk00xku0xkw0xme0xmo0xn10xn40xnd0xnk0xo60xoa0xqa0xqz0xr10xr40xrj0xrm0xrq0xs10xs6",
+    "0xs90xse0xsh0xsm0xsw0xt20xt40xta0xtc0xui0xuk0xux0xv40xyi0xyk0xyl0xyo0xyx0xz416lf16ls16me16mj16nv",
+    "1d6o1dgt1dgw1djt1dkw1dl21dlf1dlj1dlp1dm01dm21dme1dmg1dmk1dmm1dmm1dmo1dmp1dmr1dms1dmu1dpt1dqr1e0t",
+    "1e1c1e331e361e4n1e5s1e631e681e6n1e741e7j1e7n1e7o1e8d1e8f1e9c1e9g1e9i1ed81eds1ee11ee91eey1ef31ef3",
+    "1ef51efu1eg51eim1eiq1eiv1eiy1ej31ej61ejb1eje1ejg1ekg1ekr1ekt1eli1elk1em21em41em51em71eml1emo1en1",
+    "1eo01ere1etc1eus1eyl1eyl1f281f301f341f4g1f4w1f4w1f5s1f6n1f711f7u1f801f961f9c1fa51fa81fb71fbc1fbj",
+    "1fbl1fbp1fcw1fh91fhc1fhl1fhs1fir1fiw1fjv1fk01fl31flc1fmr1fn41fne1fng1fnu1fnw1fo21fo41fo51fo71foh",
+    "1foj1fox1foz1fp51fp71fp81fpc1fqr1fr41fzq1g001g0l1g0w1g131g1s1g1x1g1z1g341g361g3e1g5c1g5h1g5k1g5k",
+    "1g5m1g6t1g6v1g6w1g701g701g731g7p1g801g8m1g8w1g9q1gbk1gc21gc41gc51gcg1gd11gdc1ge11ge81gex1gg01ghj",
+    "1ghq1ghr1gjk1gjn1gjp1gjq1gjw1gk31gk51gk71gk91gl11gl41gl61glb1glb1gm81gn01gn41gnw1gow1gp31gp51gpy",
+    "1gqo1gs51gsg1gt11gtc1gtu1gu81gup1gxs1gzs1h1c1h2q1h341h4i1h4w1h5z1h681h6h1h6o1h7p1h7t1h7x1h7z1h8l",
+    "1hfk1hgp1hgr1hgs1hgw1hgx1hhe1hhj1hiy1hjw1hk71hk71hkg1hlc1hm81hmt1ho01hok1hpc1hpy1hq81hs61ht21hth",
+    "1htr1hve1hvm1hvm1hw01hwo1hww1hx51hxc1hys1hyu1hz31hz81hzb1hzk1i0j1i0m1i0m1i0w1i2s1i2x1i301i321i3e",
+    "1i3g1i3g1i4g1i4x1i4z1i5z1i661i691i801i861i881i881i8a1i8d1i8f1i8t1i8v1i941i9c1iay1ib41ibd1ibk1ibn",
+    "1ibp1ibw1ibz1ic01ic31ico1icq1icw1icy1icz1id11id51id71idg1idj1idk1idn1idp1ids1ids1idz1idz1ie51ieb",
+    "1iee1iek1ieo1ies1if41ifd1iff1iff1ifi1ifi1ifk1igl1ign1igw1igy1igy1ih11ih11ih31ih61ih81ihf1iht1ihu",
+    "1iio1ikq1ikw1il51ila1ild1im81io51io71io71iog1iop1itc1iut1iuw1iv41ivs1ivx1iww1iyo1iys1iys1iz41izd",
+    "1j0g1j201j281j2h1j2o1j371j401j4q1j4t1j571j5c1j5l1j5s1j5y1jb41jcq1jfk1jhl1ji71jie1jih1jih1jik1jir",
+    "1jit1jiu1jiw1jjp1jjr1jjs1jjv1jk31jkg1jkp1jmo1jmv1jmy1jo71joa1joh1joj1jok1jpc1jr21jrb1jrb1jrk1jtl",
+    "1jtp1jtp1ju81jw81jz41jzb1k1s1k2o1k341k3d1k3k1k3s1k3u1k521k541k5c1k5s1k611k6q1k7j1k7m1k871k891k8m",
+    "1kao1kau1kaw1kax1kaz1kc61kca1kca1kcc1kcd1kcf1kcn1kcw1kd51kdc1kdh1kdj1kdk1kdm1kem1keo1kep1ker1kew",
+    "1kf41kfd1kfk1kgr1kgw1kh51ko01kom1kow1kpc1kpe1kqi1kqm1kqq1kr41kre1kts1kts1kw01lll1log1lri1ls01lxf",
+    "1nyo1o1c1o1s1ovj1ow01owl1oww1rzu1s001sg61xq81xrt1z401zjs1zk01zku1zkw1zl51zlc1zni1znk1znt1zo01zot",
+    "1zow1zp01zpc1zqu1zr41zr71zrk1zrt1zs31zsn1zst1ztb205c206k206o206x20cg20e720f420fs20fv20gj20hs20ju",
+    "20jz20lj20lr20m720o020o120o320o420og20om20ow26dx26f326fy26io26lu2dbk2dbn2dbp2dbv2dbx2dby2dc02dk2",
+    "2dki2dki2dlc2dle2dlh2dlh2dlw2dlz2dm82dx72fpc2fsa2fsg2fss2fsw2ft42ftc2ftl2ftp2ftq2j1s2j212jgg2jhp",
+    "2jhs2jie2jxh2jxl2jxp2jxu2jy32jya2jyd2jyj2jze2jzh2k3m2k3o2kg02kic2kie2kkc2kke2kkf2kki2kki2kkl2kkm",
+    "2kkp2kks2kku2kl52kl72kl72kl92klf2klh2kn92knb2kne2knh2kno2knq2knw2kny2kop2kor2kou2kow2kp02kp22kp2",
+    "2kp62kpc2kpe2kyt2kyw2kzk2kzm2l0a2l0c2l162l182l1w2l1y2l2s2l2u2l3i2l3k2l4e2l4g2l542l562l602l622l6q",
+    "2l6s2l6z2l722l8f2lmo2lo62lob2lpo2lpx2lpx2lqc2lqc2lqz2lr32lr52lrj2mm82mn22mn92mne2mtc2mti2mtk2mu0",
+    "2mu32mu92mub2muc2mue2mui2muo2mwd2mxb2mxb2n0g2n1o2n1s2n252n282n2h2n2m2n2m2nbk2nce2ncw2neh2nrk2nsp",
+    "2nyo2nzu2o5c2o662o682o6t2o722o732odc2odi2odk2odn2odp2odq2ods2oe62oe82ojo2ok02ok62olc2onf2onk2ont",
+    "2pkw2pkz2pl12plr2plt2plu2plw2plw2plz2plz2pm12pma2pmc2pmf2pmh2pmh2pmj2pmj2pmq2pmq2pmv2pmv2pmx2pmx",
+    "2pmz2pmz2pn12pn32pn52pn62pn82pn82pnb2pnb2pnd2pnd2pnf2pnf2pnh2pnh2pnj2pnj2pnl2pnm2pno2pno2pnr2pnu",
+    "2pnw2po22po42po72po92poc2poe2poe2pog2pop2por2pp72ppd2ppf2pph2ppl2ppn2pq32sc02sc92t4w3q3j3q4g3ti5",
+    "3ti83xyl3xyo43q843qo447x464g46jh47pc4bii4bio4i2hjo5cjobz",
+])
+
+export func codePoint(scalar: string) -> int {
+    let utf8 = bytes.fromString(scalar)
+    let first = bytes.at(utf8, 0) ?? 0
+    if first < 128 { return first; }
+    mut point = first % 8
+    if first < 224 { point = first % 32; }
+    else if first < 240 { point = first % 16; }
+    mut index = 1
+    while index < bytes.len(utf8) {
+        point = point * 64 + ((bytes.at(utf8, index) ?? 0) % 64)
+        index = index + 1
+    }
+    return point
+}
+
+func bound(data: Bytes, offset: int) -> int {
+    mut value = 0
+    mut index = offset
+    while index < offset + 4 {
+        let digit = bytes.at(data, index) ?? 0
+        if digit >= 97 { value = value * 36 + digit - 87; }
+        else { value = value * 36 + digit - 48; }
+        index = index + 1
+    }
+    return value
+}
+
+func inRanges(scalar: string, ranges: string) -> bool {
+    let point = codePoint(scalar)
+    let data = bytes.fromString(ranges)
+    mut low = 0
+    mut high = bytes.len(data) / 8
+    while low < high {
+        let mid = (low + high) / 2
+        if point < bound(data, mid * 8) { high = mid; }
+        else if point > bound(data, mid * 8 + 4) { low = mid + 1; }
+        else { return true; }
+    }
+    return false
+}
+
+export func isStart(scalar: string) -> bool {
+    if strings.byteLen(scalar) <= 1 {
+        return scalar != "" && strings.allAsciiIn(scalar, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$")
+    }
+    return inRanges(scalar, startRanges)
+}
+
+export func isContinue(scalar: string) -> bool {
+    if strings.byteLen(scalar) <= 1 {
+        return scalar != "" && strings.allAsciiIn(scalar, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$")
+    }
+    let point = codePoint(scalar)
+    return point == 8204 || point == 8205 || inRanges(scalar, continueRanges)
+}
+
+export func codeUnitLength(text: string) -> int {
+    let scalars = strings.len(text)
+    if strings.byteLen(text) == scalars { return scalars; }
+    mut length = scalars
+    mut index = 0
+    while index < scalars {
+        if codePoint(strings.substring(text, index, index + 1)) >= 65536 { length = length + 1; }
+        index = index + 1
+    }
+    return length
+}

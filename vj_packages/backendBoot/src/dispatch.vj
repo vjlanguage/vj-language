@@ -2,7 +2,44 @@ import http from "std.http"
 import { Request, Response, Header, Server, ServerConfig } from "std.http"
 import strings from "std.string"
 import matcher from "./matcher"
-import { Action, Application, Context, DispatchMode, ErrorMiddleware, FrameworkError, Handler, Layer, MethodHandler, Middleware, Next, Outcome, PathParameter, RouteState, RouterState } from "./types"
+import { Action, Application, Context, DispatchMode, DispatchNext, DispatchView, ErrorCause, FrameworkError, Handler, Layer, Middleware, Next, Outcome, ParameterHandler, ParameterLookup, ParameterValue, PathMatch, PathParameter, RouteState, RouterState } from "./types"
+
+enum ParameterDecision { Continue, SkipRoute, ExitRouter, Fail(FrameworkError, ErrorCause) }
+struct ParameterMemo { name: string, matched: ParameterValue, value: ParameterLookup, decision: ParameterDecision }
+struct ParameterCache {
+    read: func() -> [ParameterMemo],
+    write: func(ParameterMemo) -> void,
+}
+struct Cursor {
+    take: func(int) -> int,
+    context: func() -> Context,
+    update: func(Context) -> void,
+    finish: Next,
+    finished: func() -> bool,
+}
+
+struct RouterDispatch {
+    router: RouterState,
+    cursor: Cursor,
+    outer: DispatchNext,
+    parentParameters: [PathParameter],
+    parentBaseUrl: string,
+    advertise: func(RouteState) -> void,
+    allowed: func() -> [string],
+    parameterCache: ParameterCache,
+}
+struct RouteDispatch {
+    route: RouteState,
+    cursor: Cursor,
+    method: string,
+    outer: DispatchNext,
+}
+struct ParameterPass {
+    names: [string],
+    handlers: [ParameterHandler],
+    cache: ParameterCache,
+    finish: DispatchNext,
+}
 
 func response(status: int, body: string, headers: [Header]) -> Response {
     return Response { status: status, body: body, headers: headers, filePath: "", removeFileAfterOpen: false }
@@ -14,42 +51,61 @@ func requestPath(request: Request, path: string) -> Request {
 }
 func scoped(context: Context, path: string, baseUrl: string, parameters: [PathParameter], application: Application) -> Context {
     return Context { request: requestPath(context.request, path), baseUrl: baseUrl,
-        originalUrl: context.originalUrl, parameters: parameters, application: application }
+        originalUrl: context.originalUrl, parameters: parameters, application: application, errorCause: context.errorCause }
+}
+func updatedParameters(context: Context, parameters: [PathParameter]) -> Context {
+    return Context { request: context.request, baseUrl: context.baseUrl, originalUrl: context.originalUrl,
+        parameters: parameters, application: context.application, errorCause: context.errorCause }
+}
+func withCause(context: Context, cause: ErrorCause) -> Context {
+    return Context { request: context.request, baseUrl: context.baseUrl, originalUrl: context.originalUrl,
+        parameters: context.parameters, application: context.application, errorCause: cause }
+}
+func layerCursor(context: Context, outer: DispatchNext) -> Cursor {
+    mut index = 0
+    mut current = context
+    mut finished = false
+    return Cursor {
+        take: (length: int) => {
+            if index >= length { return -1; }
+            let position = index
+            index = index + 1
+            return position
+        },
+        context: () => current,
+        update: (outgoing: Context) => { current = outgoing; if !finished { outer.update(outgoing); } },
+        finish: (action: Action) => { finished = true; return outer.proceed(action); },
+        finished: () => finished,
+    }
 }
 func restore(context: Context, parent: Context, consumed: string, prefix: bool, addedSlash: bool) -> Context {
     mut path = context.request.path
     if prefix && consumed != "" {
-        if addedSlash && path == "/" { path = consumed; }
-        else { path = `${consumed}${path}`; }
+        if addedSlash && (path == "/" || (strings.endsWith(consumed, "/") && strings.startsWith(path, "/"))) {
+            path = strings.substring(path, 1, strings.len(path))
+        }
+        path = `${consumed}${path}`
     }
     return scoped(context, path, parent.baseUrl, parent.parameters, context.application)
 }
 func routeMethod(route: RouteState, incoming: string) -> string {
     if incoming != "HEAD" { return incoming; }
-    for entry in route.read() { if entry.method == "HEAD" { return incoming; } }
+    for entry in route.read() { if entry.registersMethod && entry.method == "HEAD" { return incoming; } }
     return "GET"
 }
 func routeAccepts(route: RouteState, method: string) -> bool {
     let selected = routeMethod(route, method)
     for entry in route.read() {
-        match entry.handler {
-            Handler::Normal(_handler) => { if entry.method == "*" || entry.method == selected { return true; } },
-            _ => {},
-        }
+        if entry.registersMethod && (entry.method == "*" || entry.method == selected) { return true; }
     }
     return false
 }
 func advertised(route: RouteState, previous: [string]) -> [string] {
     mut methods = previous
     for entry in route.read() {
-        match entry.handler {
-            Handler::Normal(_handler) => {
-                if entry.method != "*" {
-                    methods.append(entry.method)
-                    if entry.method == "GET" { methods.append("HEAD"); }
-                }
-            },
-            _ => {},
+        if entry.registersMethod && entry.method != "*" {
+            methods.append(entry.method)
+            if entry.method == "GET" { methods.append("HEAD"); }
         }
     }
     return methods
@@ -79,155 +135,476 @@ func optionsResponse(methods: [string]) -> Response {
         }
     }
     let allow = strings.concatParts(parts)
-    return response(200, allow, [Header { name: "allow", value: allow }, Header { name: "content-type", value: "text/plain; charset=utf-8" }])
+    return response(200, allow, [Header { name: "allow", value: allow }, Header { name: "content-type", value: "text/plain" },
+        Header { name: "x-content-type-options", value: "nosniff" }])
 }
 async func repeated(context: Context) -> Outcome {
-    return Outcome::Failed(FrameworkError { status: 500, message: "continuation_already_called" }, context)
+    return Outcome::Failed(FrameworkError { status: 500, message: "continuation_already_called" }, withCause(context, ErrorCause::Explicit))
 }
-async func invoke(handler: Handler, mode: DispatchMode, context: Context, next: Next) -> Outcome {
+func userAction(action: Action, mode: DispatchMode, incoming: Context) -> Action {
+    match action {
+        Action::Fail(error, context) => {
+            mut cause = ErrorCause::Explicit
+            match mode {
+                DispatchMode::Error(previous) => {
+                    if previous.status == error.status && previous.message == error.message { cause = incoming.errorCause; }
+                },
+                _ => {},
+            }
+            return Action::Fail(error, withCause(context, cause))
+        },
+        _ => {},
+    }
+    match mode {
+        DispatchMode::Request => { return action; },
+        DispatchMode::Error(_error) => {
+            match action {
+                Action::Continue(context) => { return Action::Continue(withCause(context, ErrorCause::None)); },
+                Action::SkipRoute(context) => { return Action::SkipRoute(withCause(context, ErrorCause::None)); },
+                Action::ExitRouter(context) => { return Action::ExitRouter(withCause(context, ErrorCause::None)); },
+                _ => { return action; },
+            }
+        },
+    }
+}
+async func rejectCallback(next: DispatchNext, called: bool, context: Context, error: FrameworkError, cause: ErrorCause) -> Outcome {
+    if called { return await next.reject(error, cause); }
+    return await next.proceed(Action::Fail(error, withCause(context, cause)))
+}
+async func rejectValue(next: DispatchNext, called: bool, context: Context, reason: any, message: string) -> Outcome {
+    let error = FrameworkError { status: 500, message: message }
+    return await rejectCallback(next, called, context, error, ErrorCause::Original(reason))
+}
+func rejectionMessage(falsy: bool, value: string) -> string {
+    if falsy { return "Rejected promise"; }
+    return value
+}
+async func rejectText(next: DispatchNext, called: bool, context: Context, reason: string) -> Outcome {
+    if reason == "route" || reason == "router" {
+        mut current = context
+        if called { current = next.view.read(); }
+        let recovered = withCause(current, ErrorCause::None)
+        if reason == "route" { return await next.proceed(Action::SkipRoute(recovered)); }
+        return await next.proceed(Action::ExitRouter(recovered))
+    }
+    return await rejectValue(next, called, context, reason, rejectionMessage(reason == "", reason))
+}
+async func invokeCallback(run: Middleware, mode: DispatchMode, context: Context, next: DispatchNext) -> Outcome {
+    next.view.write(context)
     mut called = false
     let once: Next = (action: Action) => {
         if called { return repeated(context); }
         called = true
-        return next(action)
+        let outgoing = userAction(action, mode, context)
+        next.view.write(actionContext(outgoing))
+        return next.proceed(outgoing)
     }
+    try {
+        return await run(context, once)
+    } catch (reason: FrameworkError) {
+        return await rejectCallback(next, called, context, reason, ErrorCause::Thrown(reason))
+    } catch (reason: string) {
+        return await rejectText(next, called, context, reason)
+    } catch (reason: bool) {
+        return await rejectValue(next, called, context, reason, rejectionMessage(!reason, "true"))
+    } catch (reason: int) {
+        return await rejectValue(next, called, context, reason, rejectionMessage(reason == 0, `${reason}`))
+    } catch (reason: float) {
+        return await rejectValue(next, called, context, reason, rejectionMessage(reason == 0.0 || reason != reason, `${reason}`))
+    } catch (reason: null) {
+        return await rejectValue(next, called, context, reason, "Rejected promise")
+    } catch (reason) {
+        return await rejectValue(next, called, context, reason, "internal server error")
+    }
+}
+async func invoke(handler: Handler, mode: DispatchMode, context: Context, next: DispatchNext) -> Outcome {
     match mode {
         DispatchMode::Request => {
             match handler {
-                Handler::Normal(run) => { return await run(context, once); },
-                Handler::Error(_run) => { return await once(Action::Continue(context)); },
+                Handler::Normal(run) => { return await invokeCallback(run, mode, context, next); },
+                Handler::Error(_run) => { return await next.proceed(Action::Continue(context)); },
+                Handler::Mounted(run) => { return await run(context, next); },
             }
         },
         DispatchMode::Error(error) => {
             match handler {
-                Handler::Normal(_run) => { return await once(Action::Fail(error, context)); },
-                Handler::Error(run) => { return await run(error, context, once); },
+                Handler::Error(run) => {
+                    let callback: Middleware = (current: Context, proceed: Next) => run(error, current, proceed)
+                    return await invokeCallback(callback, mode, context, next)
+                },
+                _ => { return await next.proceed(Action::Fail(error, context)); },
             }
         },
     }
 }
-async func continueRouter(router: RouterState, index: int, parentParameters: [PathParameter], parent: Context,
-    consumed: string, prefix: bool, addedSlash: bool, allowed: [string], action: Action) -> Outcome {
+async func finishRouter(scope: RouterDispatch, context: Context) -> Outcome {
+    let allowed = scope.allowed()
+    if allowed.length > 0 { return Outcome::Respond(optionsResponse(allowed)); }
+    return await scope.cursor.finish(Action::Continue(context))
+}
+async func rejectRouter(scope: RouterDispatch, error: FrameworkError, cause: ErrorCause) -> Outcome {
+    mut current = scope.cursor.context()
+    if scope.cursor.finished() { current = scope.outer.view.read(); }
+    return await advance(scope, withCause(current, cause), DispatchMode::Error(error))
+}
+async func continueRouter(scope: RouterDispatch, parent: Context,
+    consumed: string, prefix: bool, addedSlash: bool, action: Action) -> Outcome {
+    let context = restore(actionContext(action), parent, consumed, prefix, addedSlash)
     match action {
-        Action::Continue(context) => { return await advance(router, index, parentParameters, restore(context, parent, consumed, prefix, addedSlash), DispatchMode::Request, allowed); },
-        Action::SkipRoute(context) => { return await advance(router, index, parentParameters, restore(context, parent, consumed, prefix, addedSlash), DispatchMode::Request, allowed); },
-        Action::ExitRouter(context) => { return Outcome::Fallthrough(restore(context, parent, consumed, prefix, addedSlash)); },
-        Action::Fail(error, context) => { return await advance(router, index, parentParameters, restore(context, parent, consumed, prefix, addedSlash), DispatchMode::Error(error), allowed); },
+        Action::ExitRouter(_context) => { return await finishRouter(scope, context); },
+        Action::Fail(error, _context) => { return await advance(scope, context, DispatchMode::Error(error)); },
+        _ => { return await advance(scope, context, DispatchMode::Request); },
     }
 }
-async func advance(router: RouterState, index: int, parentParameters: [PathParameter], context: Context, mode: DispatchMode, allowed: [string]) -> Outcome {
-    let layers = router.read()
-    if index >= layers.length {
-        match mode {
-            DispatchMode::Error(error) => { return Outcome::Failed(error, context); },
-            DispatchMode::Request => {
-                if context.request.method == "OPTIONS" && allowed.length > 0 { return Outcome::Respond(optionsResponse(allowed)); }
-                return Outcome::Fallthrough(context)
-            },
-        }
-    }
-    let layer = layers[index]
-    let pattern = match layer { Layer::Use(path, _handler) => path, Layer::Endpoint(path, _route) => path }
-    let prefix = match layer { Layer::Use(_path, _handler) => true, _ => false }
-    let matched = matcher.matchPath(pattern, context.request.path, prefix, router.options)
-    if matched.error != "" {
-        match mode {
-            DispatchMode::Error(_error) => { return await advance(router, index + 1, parentParameters, context, mode, allowed); },
-            DispatchMode::Request => {
-                return await advance(router, index + 1, parentParameters, context,
-                    DispatchMode::Error(FrameworkError { status: 400, message: matched.error }), allowed)
-            },
-        }
-    }
-    if !matched.matched { return await advance(router, index + 1, parentParameters, context, mode, allowed); }
-    match layer {
-        Layer::Endpoint(_path, route) => {
-            match mode {
-                DispatchMode::Error(_error) => { return await advance(router, index + 1, parentParameters, context, mode, allowed); },
-                _ => {},
+
+func createParameterCache() -> ParameterCache {
+    mut values: [ParameterMemo] = []
+    return ParameterCache {
+        read: () => values,
+        write: (entry: ParameterMemo) => {
+            mut index = 0
+            while index < values.length {
+                if values[index].name == entry.name { values[index] = entry; return; }
+                index = index + 1
             }
-            if !routeAccepts(route, context.request.method) {
-                mut methods = allowed
-                if context.request.method == "OPTIONS" { methods = advertised(route, allowed); }
-                return await advance(router, index + 1, parentParameters, context, mode, methods)
+            values.append(entry)
+        },
+    }
+}
+
+func actionContext(action: Action) -> Context {
+    return match action {
+        Action::Continue(context) => context,
+        Action::SkipRoute(context) => context,
+        Action::ExitRouter(context) => context,
+        Action::Fail(_error, context) => context,
+    }
+}
+
+func actionDecision(action: Action) -> ParameterDecision {
+    return match action {
+        Action::Continue(_context) => ParameterDecision::Continue,
+        Action::SkipRoute(_context) => ParameterDecision::SkipRoute,
+        Action::ExitRouter(_context) => ParameterDecision::ExitRouter,
+        Action::Fail(error, context) => ParameterDecision::Fail(error, context.errorCause),
+    }
+}
+
+async func afterParameter(pass: ParameterPass, index: int, context: Context, decision: ParameterDecision) -> Outcome {
+    match decision {
+        ParameterDecision::Continue => { return await processParameters(pass, index + 1, context); },
+        ParameterDecision::SkipRoute => { return await pass.finish.proceed(Action::SkipRoute(context)); },
+        ParameterDecision::ExitRouter => { return await pass.finish.proceed(Action::ExitRouter(context)); },
+        ParameterDecision::Fail(error, cause) => { return await pass.finish.proceed(Action::Fail(error, withCause(context, cause))); },
+    }
+}
+
+func rememberParameter(pass: ParameterPass, index: int, value: ParameterValue, context: Context, decision: ParameterDecision) -> void {
+    let name = pass.names[index]
+    pass.cache.write(ParameterMemo { name: name, matched: value, value: matcher.parameterValue(context.parameters, name), decision: decision })
+}
+async func continueParameter(pass: ParameterPass, index: int, value: ParameterValue, callback: int, action: Action) -> Outcome {
+    let context = actionContext(action)
+    let decision = actionDecision(action)
+    rememberParameter(pass, index, value, context, decision)
+    pass.finish.update(context)
+    match decision {
+        ParameterDecision::Continue => { return await runParameter(pass, index, value, callback, context); },
+        _ => { return await afterParameter(pass, index, context, decision); },
+    }
+}
+async func rejectParameter(pass: ParameterPass, index: int, value: ParameterValue, context: Context, error: FrameworkError, cause: ErrorCause) -> Outcome {
+    rememberParameter(pass, index, value, context, ParameterDecision::Fail(error, cause))
+    return await pass.finish.reject(error, cause)
+}
+
+async func runParameter(pass: ParameterPass, index: int, value: ParameterValue, callback: int, context: Context) -> Outcome {
+    let name = pass.names[index]
+    mut position = callback
+    while position < pass.handlers.length {
+        let handler = pass.handlers[position]
+        if handler.name == name {
+            let next = DispatchNext {
+                proceed: (action: Action) => continueParameter(pass, index, value, position + 1, action),
+                reject: (error: FrameworkError, cause: ErrorCause) => rejectParameter(pass, index, value, context, error, cause),
+                update: pass.finish.update,
+                view: pass.finish.view,
+            }
+            let run: Middleware = (current: Context, proceed: Next) => handler.run(current, proceed, value, name)
+            return await invoke(Handler::Normal(run), DispatchMode::Request, context, next)
+        }
+        position = position + 1
+    }
+    return await processParameters(pass, index + 1, context)
+}
+
+func sameParameter(left: ParameterValue, right: ParameterValue) -> bool {
+    match left {
+        ParameterValue::Scalar(text) => {
+            match right { ParameterValue::Scalar(other) => { return text == other; }, _ => {} }
+        },
+        ParameterValue::Utf16(units) => {
+            match right {
+                ParameterValue::Utf16(other) => {
+                    if units.length != other.length { return false; }
+                    mut index = 0
+                    while index < units.length {
+                        if units[index] != other[index] { return false; }
+                        index = index + 1
+                    }
+                    return true
+                },
+                _ => {},
             }
         },
         _ => {},
     }
-    mut parameters = matched.parameters
-    if router.options.mergeParams { parameters = matcher.mergeParameters(parentParameters, parameters); }
+    return false
+}
+
+func reuseParameter(entry: ParameterMemo, name: string, value: ParameterValue) -> bool {
+    if entry.name != name { return false; }
+    match entry.decision { ParameterDecision::Fail(_error, _cause) => { return true; }, _ => {} }
+    return sameParameter(entry.matched, value)
+}
+
+async func processParameters(pass: ParameterPass, index: int, context: Context) -> Outcome {
+    if index >= pass.names.length || pass.handlers.length == 0 { return await pass.finish.proceed(Action::Continue(context)); }
+    let name = pass.names[index]
+    match matcher.parameterValue(context.parameters, name) {
+        ParameterLookup::Missing => { return await processParameters(pass, index + 1, context); },
+        ParameterLookup::Found(value) => {
+            for entry in pass.cache.read() {
+                if reuseParameter(entry, name, value) {
+                    let parameters = match entry.value {
+                        ParameterLookup::Found(updated) => matcher.setParameter(context.parameters, name, updated),
+                        ParameterLookup::Missing => matcher.removeParameter(context.parameters, name),
+                    }
+                    return await afterParameter(pass, index, updatedParameters(context, parameters), entry.decision)
+                }
+            }
+            return await runParameter(pass, index, value, 0, context)
+        },
+    }
+}
+async func advance(scope: RouterDispatch, context: Context, mode: DispatchMode) -> Outcome {
+    let layers = scope.router.read()
+    scope.cursor.update(context)
+    let index = scope.cursor.take(layers.length)
+    if index < 0 {
+        match mode {
+            DispatchMode::Error(error) => {
+                if scope.cursor.finished() { return await scope.outer.reject(error, context.errorCause); }
+                return await scope.cursor.finish(Action::Fail(error, context))
+            },
+            DispatchMode::Request => { return await finishRouter(scope, context); },
+        }
+    }
+    let layer = layers[index]
+    let matches = match layer { Layer::Use(path, _handler) => path, Layer::Endpoint(path, _route) => path }
+    let prefix = match layer { Layer::Use(_path, _handler) => true, _ => false }
+    mut consumed = ""
+    mut parameters: [PathParameter] = []
+    match matches(context.request.path) {
+        PathMatch::None => { return await advance(scope, context, mode); },
+        PathMatch::Found(path, captures) => { consumed = path; parameters = captures; },
+        PathMatch::Invalid(status, message) => {
+            match mode {
+                DispatchMode::Error(_error) => { return await advance(scope, context, mode); },
+                DispatchMode::Request => {
+                    let error = FrameworkError { status: status, message: message }
+                    return await advance(scope, withCause(context, ErrorCause::Explicit), DispatchMode::Error(error))
+                },
+            }
+        }
+    }
+    match layer {
+        Layer::Endpoint(_path, route) => {
+            match mode {
+                DispatchMode::Error(_error) => { return await advance(scope, context, mode); },
+                _ => {},
+            }
+            if !routeAccepts(route, context.request.method) && context.request.method != "HEAD" {
+                if context.request.method == "OPTIONS" { scope.advertise(route); }
+                return await advance(scope, context, mode)
+            }
+        },
+        _ => {},
+    }
+    let captures = parameters
+    if scope.router.options().mergeParams { parameters = matcher.mergeParameters(scope.parentParameters, parameters); }
+    let incoming = updatedParameters(context, parameters)
+    let handlers = scope.router.readParameterHandlers()
+    if handlers.length == 0 || captures.length == 0 {
+        return await invokeMatchedLayer(scope, context, layer, consumed, mode, incoming)
+    }
+    let finish = DispatchNext {
+        proceed: (action: Action) => afterLayerParameters(scope, context, layer, consumed, mode, action),
+        reject: (error: FrameworkError, cause: ErrorCause) => rejectAfterParameters(scope, context, mode, error, cause),
+        update: (updated: Context) => scope.cursor.update(updatedParameters(updated, context.parameters)),
+        view: scope.outer.view,
+    }
+    let pass = ParameterPass { names: matcher.captureKeys(captures), handlers: handlers, cache: scope.parameterCache, finish: finish }
+    return await processParameters(pass, 0, incoming)
+}
+async func rejectAfterParameters(scope: RouterDispatch, parent: Context, mode: DispatchMode, error: FrameworkError, cause: ErrorCause) -> Outcome {
+    match mode {
+        DispatchMode::Error(previous) => { return await rejectRouter(scope, previous, parent.errorCause); },
+        DispatchMode::Request => { return await rejectRouter(scope, error, cause); },
+    }
+}
+
+async func afterLayerParameters(scope: RouterDispatch, parent: Context, layer: Layer, consumed: string,
+    mode: DispatchMode, action: Action) -> Outcome {
+    let context = actionContext(action)
+    match action {
+        Action::Continue(_context) => { return await invokeMatchedLayer(scope, parent, layer, consumed, mode, context); },
+        _ => {
+            match mode {
+                DispatchMode::Error(error) => {
+                    return await continueRouter(scope, parent, "", false, false, Action::Fail(error, withCause(context, parent.errorCause)))
+                },
+                _ => { return await continueRouter(scope, parent, "", false, false, action); },
+            }
+        },
+    }
+}
+
+async func invokeMatchedLayer(scope: RouterDispatch, parent: Context, layer: Layer, consumed: string,
+    mode: DispatchMode, context: Context) -> Outcome {
+    let prefix = match layer { Layer::Use(_path, _handler) => true, _ => false }
     mut path = context.request.path
     mut baseUrl = context.baseUrl
     mut addedSlash = false
-    if prefix && matched.consumed != "" {
-        path = strings.substring(path, strings.len(matched.consumed), strings.len(path))
-        if path == "" { path = "/"; addedSlash = true; }
-        baseUrl = `${baseUrl}${matched.consumed}`
+    if prefix && consumed != "" {
+        let consumedLength = strings.len(consumed)
+        let original = parent.request.path
+        let originalLength = strings.len(original)
+        if !strings.startsWith(original, consumed) || (consumedLength < originalLength && strings.substring(original, consumedLength, consumedLength + 1) != "/") {
+            return await advance(scope, updatedParameters(context, parent.parameters), mode)
+        }
+        let rewrittenLength = strings.len(path)
+        if consumedLength >= rewrittenLength { path = ""; }
+        else { path = strings.substring(path, consumedLength, rewrittenLength); }
+        if !strings.startsWith(path, "/") { path = "/" + path; addedSlash = true; }
+        mut base = consumed
+        if strings.endsWith(base, "/") { base = strings.substring(base, 0, strings.len(base) - 1); }
+        baseUrl = `${scope.parentBaseUrl}${base}`
     }
-    let incoming = scoped(context, path, baseUrl, parameters, context.application)
-    let next: Next = (action: Action) => continueRouter(router, index + 1, parentParameters, context,
-        matched.consumed, prefix, addedSlash, allowed, action)
+    let incoming = scoped(context, path, baseUrl, context.parameters, context.application)
+    mut forwarded = false
+    let next = DispatchNext {
+        proceed: (outgoing: Action) => {
+            if forwarded { return continueRouter(scope, parent, "", false, false, outgoing); }
+            forwarded = true
+            return continueRouter(scope, parent, consumed, prefix, addedSlash, outgoing)
+        },
+        reject: (error: FrameworkError, cause: ErrorCause) => rejectRouter(scope, error, cause),
+        update: (updated: Context) => scope.cursor.update(restore(updated, parent, consumed, prefix, addedSlash)),
+        view: scope.outer.view,
+    }
     match layer {
         Layer::Use(_path, handler) => { return await invoke(handler, mode, incoming, next); },
-        Layer::Endpoint(_path, route) => { return await routeAdvance(route, 0, routeMethod(route, incoming.request.method), incoming, DispatchMode::Request, next); },
+        Layer::Endpoint(_path, route) => {
+            let current = RouteDispatch { route: route, cursor: layerCursor(incoming, next), method: routeMethod(route, incoming.request.method), outer: next }
+            return await routeAdvance(current, incoming, DispatchMode::Request)
+        },
     }
 }
-async func continueRoute(route: RouteState, index: int, method: string, outer: Next, action: Action) -> Outcome {
+async func continueRoute(scope: RouteDispatch, action: Action) -> Outcome {
     match action {
-        Action::Continue(context) => { return await routeAdvance(route, index, method, context, DispatchMode::Request, outer); },
-        Action::SkipRoute(context) => { return await outer(Action::Continue(context)); },
-        Action::ExitRouter(context) => { return await outer(Action::ExitRouter(context)); },
-        Action::Fail(error, context) => { return await routeAdvance(route, index, method, context, DispatchMode::Error(error), outer); },
+        Action::Continue(context) => { return await routeAdvance(scope, context, DispatchMode::Request); },
+        Action::SkipRoute(context) => { return await scope.cursor.finish(Action::Continue(context)); },
+        Action::ExitRouter(context) => { return await scope.cursor.finish(Action::ExitRouter(context)); },
+        Action::Fail(error, context) => { return await routeAdvance(scope, context, DispatchMode::Error(error)); },
     }
 }
-async func routeAdvance(route: RouteState, index: int, method: string, context: Context, mode: DispatchMode, outer: Next) -> Outcome {
-    let handlers = route.read()
-    if index >= handlers.length {
+async func rejectRoute(scope: RouteDispatch, error: FrameworkError, cause: ErrorCause) -> Outcome {
+    mut current = scope.cursor.context()
+    if scope.cursor.finished() { current = scope.outer.view.read(); }
+    return await routeAdvance(scope, withCause(current, cause), DispatchMode::Error(error))
+}
+async func routeAdvance(scope: RouteDispatch, context: Context, mode: DispatchMode) -> Outcome {
+    let handlers = scope.route.read()
+    scope.cursor.update(context)
+    let index = scope.cursor.take(handlers.length)
+    if index < 0 {
         match mode {
-            DispatchMode::Request => { return await outer(Action::Continue(context)); },
-            DispatchMode::Error(error) => { return await outer(Action::Fail(error, context)); },
+            DispatchMode::Request => { return await scope.cursor.finish(Action::Continue(context)); },
+            DispatchMode::Error(error) => {
+                if scope.cursor.finished() { return await scope.outer.reject(error, context.errorCause); }
+                return await scope.cursor.finish(Action::Fail(error, context))
+            },
         }
     }
     let entry = handlers[index]
-    if entry.method != "*" && entry.method != method { return await routeAdvance(route, index + 1, method, context, mode, outer); }
-    let next: Next = (action: Action) => continueRoute(route, index + 1, method, outer, action)
+    if entry.method != "*" && entry.method != scope.method { return await routeAdvance(scope, context, mode); }
+    let next = DispatchNext {
+        proceed: (action: Action) => continueRoute(scope, action),
+        reject: (error: FrameworkError, cause: ErrorCause) => rejectRoute(scope, error, cause),
+        update: scope.cursor.update,
+        view: scope.outer.view,
+    }
     return await invoke(entry.handler, mode, context, next)
 }
-export async func dispatch(router: RouterState, context: Context) -> Outcome {
-    return await advance(router, 0, context.parameters, context, DispatchMode::Request, [])
+async func dispatch(router: RouterState, context: Context, outer: DispatchNext) -> Outcome {
+    let _ = router.options()
+    let wantsOptions = context.request.method == "OPTIONS"
+    mut allowed: [string] = []
+    let scope = RouterDispatch { router: router, cursor: layerCursor(context, outer), outer: outer, parentParameters: context.parameters, parentBaseUrl: context.baseUrl,
+        advertise: (route: RouteState) => { if wantsOptions { allowed = advertised(route, allowed); } }, allowed: () => allowed,
+        parameterCache: createParameterCache() }
+    return await advance(scope, context, DispatchMode::Request)
 }
-export async func mounted(child: RouterState, parentIsApplication: bool, context: Context, next: Next) -> Outcome {
+func restoreMount(leaving: Context, application: Application) -> Context {
+    return scoped(leaving, leaving.request.path, leaving.baseUrl, leaving.parameters, application)
+}
+async func leaveMount(application: Application, next: Next, action: Action) -> Outcome {
+    let restored = restoreMount(actionContext(action), application)
+    match action {
+        Action::Fail(error, _context) => { return await next(Action::Fail(error, restored)); },
+        _ => { return await next(Action::Continue(restored)); },
+    }
+}
+export async func mounted(child: RouterState, parentIsApplication: bool, context: Context, next: DispatchNext) -> Outcome {
     mut application = context.application
     if child.isApplication { application = child.application; }
     let incoming = scoped(context, context.request.path, context.baseUrl, context.parameters, application)
-    let result = await dispatch(child, incoming)
-    match result {
-        Outcome::Fallthrough(leaving) => {
-            mut restored = leaving
-            if parentIsApplication && child.isApplication {
-                restored = scoped(leaving, leaving.request.path, leaving.baseUrl, leaving.parameters, context.application)
-            }
-            return await next(Action::Continue(restored))
-        },
-        Outcome::Failed(error, leaving) => {
-            mut restored = leaving
-            if parentIsApplication && child.isApplication {
-                restored = scoped(leaving, leaving.request.path, leaving.baseUrl, leaving.parameters, context.application)
-            }
-            return await next(Action::Fail(error, restored))
-        },
-        _ => { return result; },
+    if !parentIsApplication || !child.isApplication { return await dispatch(child, incoming, next); }
+    let outer = DispatchNext {
+        proceed: (action: Action) => leaveMount(context.application, next.proceed, action),
+        reject: next.reject,
+        update: (updated: Context) => next.update(restoreMount(updated, context.application)),
+        view: next.view,
+    }
+    return await dispatch(child, incoming, outer)
+}
+async func finishApp(action: Action) -> Outcome {
+    match action {
+        Action::Fail(error, context) => { return Outcome::Failed(error, context); },
+        _ => { return Outcome::Fallthrough(actionContext(action)); },
     }
 }
 export async func handle(router: RouterState, request: Request) -> Response {
     mut originalUrl = request.path
     if request.query != "" { originalUrl = `${originalUrl}?${request.query}`; }
-    let context = Context { request: request, baseUrl: "", originalUrl: originalUrl, parameters: [], application: router.application }
-    let result = await dispatch(router, context)
+    let context = Context { request: request, baseUrl: "", originalUrl: originalUrl, parameters: [], application: router.application, errorCause: ErrorCause::None }
+    mut live = context
+    let view = DispatchView { read: () => live, write: (context: Context) => { live = context; } }
+    let outer = DispatchNext { proceed: (action: Action) => { view.write(actionContext(action)); return finishApp(action); },
+        reject: (error: FrameworkError, cause: ErrorCause) => finishApp(Action::Fail(error, withCause(context, cause))),
+        update: (_context: Context) => {}, view: view }
+    let result = await dispatch(router, context, outer)
     match result {
         Outcome::Respond(value) => { return value; },
         Outcome::Fallthrough(_context) => { return response(404, "not found", []); },
-        Outcome::Failed(error, _context) => {
+        Outcome::Failed(error, failed) => {
+            match failed.errorCause {
+                ErrorCause::Original(_reason) => {
+                    return response(500, "{\"error\":\"internal_error\"}", [Header { name: "content-type", value: "application/json" }])
+                },
+                _ => {},
+            }
             if error.message == "continuation_already_called" {
                 return response(500, "{\"error\":\"continuation_already_called\"}", [Header { name: "content-type", value: "application/json" }])
             }

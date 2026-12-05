@@ -1,11 +1,11 @@
-import { Application, Layer, MethodHandler, RouteState, RouterState, RouterOptions, Setting, SettingLookup } from "./types"
+import { Application, Handler, HandlerGroup, HandlerRegistration, Layer, MethodHandler, ParameterHandler, Path, RouteState, RouterState, RouterOptions, Setting, SettingLookup } from "./types"
 
 func createApplication(isApplication: bool) -> Application {
     mut name = ""
     if isApplication { name = "app"; }
     mut settings: [Setting] = []
     mut parent: SettingLookup = (_key: string) => null
-    mut path = "/"
+    mut target = Path::Pattern("/")
     mut parentName: func() -> string = () => ""
     return Application {
         name: () => { if name != "" { return name; } return parentName() },
@@ -19,25 +19,63 @@ func createApplication(isApplication: bool) -> Application {
             return parent(key)
         },
         writeSetting: (key: string, value: string) => { settings.append(Setting { name: key, value: value }) },
-        attach: (mountPath: string, ownerName: func() -> string, lookup: SettingLookup) => {
-            path = mountPath
+        attach: (path: Path, ownerName: func() -> string, lookup: SettingLookup) => {
+            target = path
             parentName = ownerName
             parent = lookup
         },
-        mountPath: () => path,
+        mountPath: () => {
+            match target { Path::Pattern(path) => { return path; }, _ => { return ""; } }
+        },
+        mountTarget: () => target,
         parentName: () => parentName(),
     }
 }
 
-export func createRouterState(options: RouterOptions, isApplication: bool) -> RouterState {
+export func createRouterState(options: RouterOptions, isApplication: bool, inheritOptions: bool) -> RouterState {
     mut layers: [Layer] = []
+    mut parameterHandlers: [ParameterHandler] = []
+    let application = createApplication(isApplication)
+    mut configured = !isApplication
+    mut resolved = options
+    if isApplication && !inheritOptions {
+        if options.caseSensitive { application.writeSetting("case sensitive routing", "true"); }
+        else { application.writeSetting("case sensitive routing", "false"); }
+        if options.strict { application.writeSetting("strict routing", "true"); }
+        else { application.writeSetting("strict routing", "false"); }
+    }
     return RouterState {
         add: (layer: Layer) => { layers.append(layer) },
         read: () => layers,
-        options: options,
+        options: () => {
+            if !configured {
+                resolved = RouterOptions {
+                    caseSensitive: (application.setting("case sensitive routing") ?? "") == "true",
+                    strict: (application.setting("strict routing") ?? "") == "true",
+                    mergeParams: options.mergeParams,
+                }
+                configured = true
+            }
+            return resolved
+        },
+        addParameterHandler: (handler: ParameterHandler) => { parameterHandlers.append(handler) },
+        readParameterHandlers: () => parameterHandlers,
         isApplication: isApplication,
-        application: createApplication(isApplication),
+        application: application,
     }
+}
+
+export func flattenHandlers(group: HandlerGroup, stack: [HandlerRegistration]) -> [HandlerRegistration] {
+    mut flat = stack
+    match group {
+        HandlerGroup::Normal(handler) => { flat.append(HandlerRegistration::Callback(Handler::Normal(handler))); },
+        HandlerGroup::Error(handler) => { flat.append(HandlerRegistration::Callback(Handler::Error(handler))); },
+        HandlerGroup::Mount(router) => { flat.append(HandlerRegistration::Mount(router)); },
+        HandlerGroup::Group(children) => {
+            for child in children { flat = flattenHandlers(child, flat); }
+        },
+    }
+    return flat
 }
 
 export func createRouteState() -> RouteState {
