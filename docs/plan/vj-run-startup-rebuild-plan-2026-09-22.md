@@ -4,7 +4,9 @@
 > **Applicability:** Historical reference.
 
 Date: 2026-09-22
-Status: Active hard requirement
+Archived status at snapshot: active hard requirement. This proposal is not a
+current startup contract; verify startup behavior against the current source
+map and maintained gates.
 
 ## Objective
 

@@ -1,8 +1,8 @@
-# Startup investigation after direct code-owner replacement
+# Historical startup-owner investigation
 
-Status: measured ownership boundaries and source observations; next frontend
-architecture is not selected or implemented. Scope: ordinary C++ source startup,
-complete static checking before effects, ARM64/macOS. Rust remains unchanged.
+<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->
+> **Applicability:** Source findings and cutover gates recorded for the 2026-10-04 product generation. Use the [current architecture map](vj-current-architecture-2026-11-09.md) for current product routing.
+
 
 A subsequent [unchanged native owner census](vj-cpp-semantic-startup-owner-results-2026-10-04.md)
 validates five processes and 600,000 responses. It measures complete validation

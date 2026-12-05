@@ -4,9 +4,8 @@
 > **Applicability:** Historical reference.
 
 Date: 2026-09-22 (updated 2026-09-23)
-Status: Active owner plan; design/build gates are evidence requirements, not
-reasons to defer source investigation. Implementation proceeds in bounded
-owner slices, each with focused tests and a verified toolchain.
+Archived status at snapshot: active owner plan. The implementation directions
+below are historical and do not establish current source ownership.
 
 **Cross-language priority:** P0 owner task under the standard-library
 conformance audit. This plan owns the canonical DB resource and result contract;

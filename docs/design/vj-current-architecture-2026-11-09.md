@@ -52,8 +52,6 @@ Rust features do not select the ordinary product or establish parity with C++.
 
 ## Reading the boundaries
 
-- Current routing is defined by [`src/main.cpp`](../../src/main.cpp),
-  [`build/runtime.zig`](../../build/runtime.zig), and the [product runner](../../engine/cpp/src/cpp_product_runner.cpp).
 - This map records product selection and implementation scope. It does not
   certify language, standard-library, platform, or performance acceptance.
   Dated checkpoints are historical evidence; verify claims against current

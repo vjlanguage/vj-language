@@ -1,6 +1,8 @@
-# Five C++ products after physical legacy execution retirement
+# Reported historical five-policy scorecard
 
-Status: terminal acquisition and independent replay for the fixed scenarios below. The legacy execution owners are retired. Broader language, auxiliary-tool, and formal release acceptance remain incomplete.
+<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->
+> **Applicability:** This is a reported scorecard for the 2026-10-05 product generation. Its cited acquisition directory is absent from this checkout, so its values and replay claims cannot be independently verified here. They do not qualify the current product.
+
 
 ## Scope and identity
 
@@ -220,14 +222,8 @@ Each absolute cell is median [minimum, maximum] over ten runs. Ratios include th
 
 ## Remaining gap and decision boundary
 
-Failed published metric gates: 0. Details are retained in `metric-gates.json`; scope is only the fixed measured scenarios.
+The reported scorecard found no failed median gates for these fixed scenarios.
 
 CPU per validated read remains above Node for all five products. The mechanism responsible for that remaining cost has not been established by CPU profiling. Throughput and low memory do not remove that CPU gap. No matched old-owner A/B acquisition isolates the effect of the ownership refactor.
 
-The evidence supports continuing C++ work; the conditional Rust fallback is not activated. The default build selects cpp-native-baseline, and the old VM/debug/server/REPL implementations were physically removed. Retired interactive/debug commands are not replacement feature parity. Broader semantic, artifact, package/release, and application parity gates remain open. No universal backend winner or full performance-goal completion is declared.
-
-## Provenance and reproduction
-
-Raw reports, per-cohort commands and deliberate environments, source/Rust pins, Node/observer/product identities, installed dependency closure, artifacts, and final cohort databases are retained in `docs/plan/evidence/cpp-retired-owner-five-policy-20261005T091343Z/`. See its README for acquisition order and limitations. Installed Express and bcryptjs match their lockfile versions. Final database/sidecar byte copies are checked before independent SQLite integrity checks on separate copies; these are twenty final cohort states, not all four hundred process states.
-
-Fresh acquisitions require a new evidence directory and generated-product directory, unchanged pinned inputs, dependency pinning, setup, and the guarded compare driver. Do not rerun the driver over populated cohort directories. Scored measurement must run separately from builds. Product providers, LLVM dynamic libraries, and external zstd bytes are pinned before measurement and rechecked around every cohort. All 80,219 source/vendor inputs have an authenticated retained source archive. The earlier provider-unqualified capture is preserved separately in `vj-cpp-common-owner-five-policy-results-2026-10-05.md`; its AOT tail failure is not erased by this remeasurement.
+This fixed-scenario scorecard records no universal strategy ranking. See the [current architecture map](vj-current-architecture-2026-11-09.md) for current product routing.

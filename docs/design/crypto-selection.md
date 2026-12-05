@@ -38,7 +38,7 @@ Preferred: `vj_jwt_sign_eddsa` / `vj_jwt_validate_eddsa` (alg: EdDSA, Ed25519)
 
 Validate claims consistently with `vj_jwt_validate_*` plus `VjJwtValidationOptions`.
 
-**Not recommended by default (available when required by an integration party):** ES512, RSA1_5, and similar algorithms. HS384/HS512, OAEP-SHA1, and PKCS#1 v1.5 encryption are implemented; see the legacy notes in [`include/vj/crypto.hpp`](../../include/vj/crypto.hpp).
+**Not recommended by default (available when required by an integration party):** ES512, RSA1_5, and similar algorithms.
 
 ## Asymmetric encryption / signatures
 
@@ -59,7 +59,6 @@ Validate claims consistently with `vj_jwt_validate_*` plus `VjJwtValidationOptio
 - **libsodium**: random numbers, SHA-256/512, HMAC, HKDF, Argon2, Ed25519, EdDSA JWT, XChaCha, and AES-GCM.
 - **mbedTLS**: SHA-384, legacy digest/HMAC, PBKDF2, AES-CBC/CTR, RSA, and ECDSA JWT.
 
-See the header comments in `include/vj/crypto.hpp`.
 
 ## VJ language layer
 

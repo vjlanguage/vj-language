@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import sys
 
 from check_english_documentation import documentation_files
@@ -18,6 +19,10 @@ OBSOLETE_SCOPE_TEXT = (
     "> **Applicability:** Historical reference. The retained body describes an earlier",
     "[current source-state reference]",
 )
+ACTIVE_STATUS = re.compile(r"^\s*(?:>\s*)?Status:\s*(?:active|current)\b", re.IGNORECASE)
+ACTIVE_APPLICABILITY = re.compile(
+    r"^\s*>\s*\*\*Applicability:\*\*\s*Current\b", re.IGNORECASE
+)
 
 
 def scope_violations(text: str) -> list[str]:
@@ -31,6 +36,16 @@ def scope_violations(text: str) -> list[str]:
     )
     if marker is None:
         return violations
+    header = []
+    for line in lines[marker + 1 :]:
+        if line.startswith("## "):
+            break
+        header.append(line)
+    if any(
+        ACTIVE_STATUS.search(line) or ACTIVE_APPLICABILITY.search(line)
+        for line in header
+    ):
+        violations.append("historical scope contradicts active status")
     notice = []
     for line in lines[marker + 1 :]:
         if not line.startswith("> "):

@@ -1,6 +1,8 @@
-# Five C++ products after common execution-owner integration
+# Reported historical common-owner scorecard
 
-Status: terminal acquisition and independent replay for the fixed scenarios below. Strict provider provenance is incomplete: provider byte identities were first captured after launch, so these observations do not qualify final default-product acceptance. Full product cutover and whole-language acceptance remain incomplete.
+<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->
+> **Applicability:** Reported results for the 2026-10-05 product generation. The cited acquisition directory is absent from this checkout, so values and replay claims cannot be independently verified here. They do not qualify the current product.
+
 
 ## Scope and identity
 
@@ -220,14 +222,8 @@ Each absolute cell is median [minimum, maximum] over ten runs. Ratios include th
 
 ## Remaining gap and decision boundary
 
-Failed published metric gates: 1. AOT persisted-write round 4 has VJ p95 19.121333 ms versus Node 9.469542 ms (2.019246 times). Details are retained in `metric-gates.json`; scope is only the fixed measured scenarios.
+The report records one failed persisted-write p95 pair for the fixed measured scenarios.
 
 CPU per validated read remains above Node for all five products. The mechanism responsible for that remaining cost has not been established by CPU profiling. Throughput and low memory do not remove that CPU gap. No matched old-owner A/B acquisition isolates the effect of the ownership refactor.
 
-The evidence supports continuing C++ work; the conditional Rust fallback is not activated. The default build still selects legacy. Default-owner, REPL/debug, broader semantic and artifact mapping, package/release, and representative API parity gates remain open. No universal backend winner or full performance-goal completion is declared.
-
-## Provenance and reproduction
-
-Raw reports, per-cohort commands and deliberate environments, source/Rust pins, Node/observer/product identities, installed dependency closure, artifacts, and final cohort databases are retained in `docs/plan/evidence/cpp-sync-host-five-policy-20261005T065717Z/`. See its README for acquisition order and limitations. Installed Express and bcryptjs match their lockfile versions. Final database/sidecar byte copies are checked before independent SQLite integrity checks on separate copies; these are twenty final cohort states, not all four hundred process states.
-
-Fresh acquisitions require a new evidence directory and generated-product directory, unchanged pinned inputs, dependency pinning, setup, and the guarded compare driver. Do not rerun the driver over populated cohort directories. Scored measurement must run separately from builds. Provider dependency identity capture timing and concurrent partial replay are disclosed in the acquisition README.
+This fixed-workload report records no universal strategy ranking. See the [current architecture map](vj-current-architecture-2026-11-09.md) for current routing.

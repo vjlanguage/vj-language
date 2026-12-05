@@ -1,7 +1,7 @@
 # Module IR Phase Contract
 
-<!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference.
+<!-- VJ-DOC-SCOPE: current contributor contract; reviewed 2026-12-05 -->
+> **Applicability:** Current contributor contract for module/import compilation phases and reuse in the C++ compiler.
 
 ## Purpose
 
@@ -12,9 +12,6 @@ It does **not** describe every historical detail of the pipeline.
 That implementation snapshot stays in
 [module-ir-compilation-pipeline.md](module-ir-compilation-pipeline.md).
 
-When contributor docs, release docs, and code comments need one concise
-module/import model, route them here and keep this file aligned with
-`include/vj/module.hpp`.
 
 ## Canonical Top-Level Phases
 
@@ -26,7 +23,7 @@ For one module build, contributors should think in this order:
 4. `local helper IR`
 5. `exported function IR`
 6. `imported entry-point IR`
-6. `runtime init / finalize`
+7. `runtime init / finalize`
 
 The loader-owned pre-IR contract is fixed in `include/vj/module.hpp` as:
 

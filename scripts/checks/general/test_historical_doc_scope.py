@@ -23,6 +23,33 @@ class HistoricalDocScopeTest(unittest.TestCase):
             ["historical scope repeats obsolete guidance"],
         )
 
+    def test_historical_scope_rejects_active_status_in_header(self):
+        text = "\n".join(
+            [
+                "<!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->",
+                "> **Applicability:** Historical reference.",
+                "Status: Active implementation contract.",
+                "## Problem",
+            ]
+        )
+        self.assertEqual(
+            linter.scope_violations(text),
+            ["historical scope contradicts active status"],
+        )
+
+    def test_historical_scope_rejects_current_applicability(self):
+        text = "\n".join(
+            [
+                "<!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->",
+                "> **Applicability:** Current contributor contract.",
+                "## Contract",
+            ]
+        )
+        self.assertEqual(
+            linter.scope_violations(text),
+            ["historical scope contradicts active status"],
+        )
+
 
     def test_repeated_product_direction_banner_is_rejected_everywhere(self):
         text = "\n".join(

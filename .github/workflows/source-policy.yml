@@ -28,5 +28,8 @@ jobs:
     - name: Test documentation traversal
       run: python3 scripts/checks/general/test_english_documentation.py
 
+    - name: Check module and import contract documentation
+      run: python3 scripts/checks/release/check_release_module_import_docs.py
+
     - name: Check unavailable local references are labeled
       run: python3 scripts/checks/general/check_missing_local_links.py
