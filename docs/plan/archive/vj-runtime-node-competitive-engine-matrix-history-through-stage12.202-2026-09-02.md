@@ -4825,7 +4825,7 @@ VM/native VJ fixture evidence is not applicable to this cell.
 ### Stage12.59 P3-01 version parse Result boundary — 2026-08-31
 
 The version-parse contract is recorded in
-[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md).
+[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md) (unavailable).
 `version_parse` now returns `VJVersionParseResult`, distinguishing invalid
 arguments from invalid format and constructing the parsed value transactionally
 without a nullable output pointer or partial writes. Version-constraint,
@@ -4842,7 +4842,7 @@ VM/native VJ fixture evidence is not applicable to this cell.
 ### Stage12.60 P3-01 version constraint parse Result boundary — 2026-08-31
 
 The version-constraint contract is recorded in
-[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md).
+[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md) (unavailable).
 `version_constraint_parse` now returns `VJVersionConstraintParseResult`,
 distinguishing invalid arguments, invalid constraint syntax, and arena
 allocation failure. Recursive AND-chain parsing propagates child failures
@@ -4860,7 +4860,7 @@ exposure, VM/native VJ fixture evidence is not applicable to this cell.
 ### Stage12.61 P3-01 version to string Result boundary — 2026-08-31
 
 The version-formatting contract is recorded in
-[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md).
+[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md) (unavailable).
 `version_to_string` now returns `VJVersionToStringResult`, distinguishing
 invalid arguments, fixed-buffer format overflow, and arena allocation failure.
 It checks the required `snprintf` length before copying, and constraint
@@ -4878,7 +4878,7 @@ VM/native VJ fixture evidence is not applicable to this cell.
 ### Stage12.62 P3-01 version constraint to string Result boundary — 2026-08-31
 
 The constraint-formatting contract is recorded in
-[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md).
+[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md) (unavailable).
 `version_constraint_to_string` now returns
 `VJVersionConstraintToStringResult`, distinguishing invalid arguments, unknown
 or oversized formatting, and arena allocation failure. Recursive formatting

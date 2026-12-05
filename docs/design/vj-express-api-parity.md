@@ -32,7 +32,7 @@ Express's application settings are individually part of the public API: `case se
 
 ## Request API
 
-VJ request data is split between [`std.httpTypes.Request`](../../engine/stdlib/std/httpTypes.vj), routing [`Context`](../../vj_packages/backendBoot/src/types.vj), and per-request [`RequestState`](../../vj_packages/backendBoot/src/types.vj). Dispatch creates `originalUrl` from `path` plus the raw `query` and maintains `baseUrl` and the mount-relative path ([`dispatch.vj`](../../vj_packages/backendBoot/src/dispatch.vj:47)).
+VJ request data is split between [`std.httpTypes.Request`](../../engine/stdlib/std/httpTypes.vj), routing [`Context`](../../vj_packages/backendBoot/src/types.vj), and per-request [`RequestState`](../../vj_packages/backendBoot/src/types.vj). Dispatch creates `originalUrl` from `path` plus the raw `query` and maintains `baseUrl` and the mount-relative path ([`dispatch.vj`](../../vj_packages/backendBoot/src/dispatch.vj#L47)).
 
 | Express public API | Status | VJ surface and concrete gap |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ VJ request data is split between [`std.httpTypes.Request`](../../engine/stdlib/s
 
 ## Response API
 
-The transport value is [`std.httpTypes.Response`](../../engine/stdlib/std/httpTypes.vj:64): status, headers, text body, optional local file path, and temporary-file ownership. Backend handlers return this value in `Outcome.Respond` (`types.vj:51-56`; response production in `dispatch.vj:44-45`). This is a response description, not Express's mutable `ServerResponse`-derived object.
+The transport value is [`std.httpTypes.Response`](../../engine/stdlib/std/httpTypes.vj#L64): status, headers, text body, optional local file path, and temporary-file ownership. Backend handlers return this value in `Outcome.Respond` (`types.vj:51-56`; response production in `dispatch.vj:44-45`). This is a response description, not Express's mutable `ServerResponse`-derived object.
 
 | Express public API | Status | VJ surface and concrete gap |
 | --- | --- | --- |
