@@ -144,13 +144,13 @@ The ordered package passes the full source HTTP, startup, disconnect/drain, and 
 Evidence roots:
 
 - [Selected native build and source records](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/README.md)
-- [Ordered source TCP cases](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/ordered-source/results.json) and [checked-program cases](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/ordered-program/results.json)
-- [Package HTTP and persisted writes](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/http/results.json)
-- [Plugin and bind failures](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/startup/results.json)
-- [Lifecycle TCP and SQLite observations](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/lifecycle/results.json)
-- [Extracted payload consumer](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/payload/consumer/results.json)
-- [Failed-handler cleanup, source](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/failed-handler-source/results.json) and [checked program](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/failed-handler-program/results.json)
-- [Compiler qualification](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/compiler/results.json)
+- [Ordered source TCP cases](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/final-ordered-source/results.json) and [checked-program cases](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/final-ordered-program/results.json)
+- [Package HTTP and persisted writes](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/final-http/results.json)
+- [Plugin and bind failures](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/final-startup/results.json)
+- [Lifecycle TCP and SQLite observations](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/final-lifecycle/results.json)
+- [Extracted payload consumer](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/final-payload/consumer/results.json)
+- [Failed-handler cleanup, source](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/final-failed-handler-source/results.json) and [checked program](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/final-failed-handler-program/results.json)
+- [Compiler qualification](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/final-compiler/results.json)
 - [Express TCP oracle](../plan/evidence/vj-backend-boot-build-2026-12-05/express-reference-results.json)
 
 ## Experiments and selected designs
@@ -167,13 +167,13 @@ The equal-work benchmark uses separate consumers. The raw consumer has its own d
 
 | Measurement | Bare `std.httpRouter` | Ordered package |
 | --- | ---: | ---: |
-| Median of run median latency, ms | 0.0496 | 0.1446 |
-| Median of run p95 latency, ms | 0.0615 | 0.1798 |
-| Median process RSS, KiB | 25,808 | 38,032 |
+| Median of run median latency, ms | 0.0450 | 0.1498 |
+| Median of run p95 latency, ms | 0.0723 | 0.1936 |
+| Median process RSS, KiB | 25,872 | 38,016 |
 | Measured responses | 2,500 | 2,500 |
 | Response errors | 0 | 0 |
 
-On this sequential loopback workload, ordered dispatch adds 0.0950 ms to the median, about 2.92 times the raw latency. It provides ordered continuation, scoped mounts, and guarded middleware beyond direct indexed dispatch. The interactive host and closed-loop driver are part of the measurements. These results do not establish concurrent capacity, worker scaling, or a production budget. [Raw paired samples and process exits](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/overhead-isolated-consumers/results.json)
+On this sequential loopback workload, ordered dispatch adds 0.1048 ms to the median, about 3.33 times the raw latency. It provides ordered continuation, scoped mounts, and guarded middleware beyond direct indexed dispatch. The interactive host and closed-loop driver are part of the measurements. These results do not establish concurrent capacity, worker scaling, or a production budget. [Raw paired samples and process exits](../plan/evidence/vj-backend-boot-shutdown-2026-12-05/final-overhead/results.json)
 
 ## Package and consumer organization
 
