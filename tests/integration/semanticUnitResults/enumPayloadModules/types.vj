@@ -1,0 +1,4 @@
+export enum Value { Empty, Single(int), Pair(int, int), Record { left: int, right: int } }
+export type Reader = func(Value) -> int
+export type ReaderFactory = func(int) -> Reader
+export struct ReaderSet { read: Reader, readers: [Reader] }

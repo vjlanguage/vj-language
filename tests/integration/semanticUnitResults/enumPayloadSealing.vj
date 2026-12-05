@@ -1,0 +1,18 @@
+import io from "std.io"
+import strings from "std.string"
+import reader from "./enumPayloadModules/reader"
+enum LocalValue { Empty, Single(int), Pair(int, int), Record { left: int, right: int } }
+func readLocal(value: LocalValue) -> int {
+    match value {
+        LocalValue::Empty => { return 0; },
+        LocalValue::Single(number) => { return number; },
+        LocalValue::Pair(left, right) => { return left + right; },
+        LocalValue::Record { left, right } => { return left + right; },
+    }
+    return 0
+}
+func main() -> int {
+    let local = readLocal(LocalValue::Record(3, 4)) + readLocal(LocalValue::Empty) + readLocal(LocalValue::Single(1)) + readLocal(LocalValue::Pair(2, 3))
+    io.print(`ENUM_PAYLOAD_${strings.fromInt(local + reader.evaluate())}`)
+    return 0
+}

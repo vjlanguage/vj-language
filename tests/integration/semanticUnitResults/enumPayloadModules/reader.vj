@@ -1,0 +1,20 @@
+import { Value, Reader, ReaderFactory, ReaderSet } from "./types"
+export func read(value: Value) -> int {
+    match value {
+        Value::Empty => { return 0; },
+        Value::Single(number) => { return number; },
+        Value::Pair(left, right) => { return left + right; },
+        Value::Record { left, right } => { return left + right; },
+    }
+    return 0
+}
+export func createReaders(offset: int) -> ReaderSet {
+    let factory: ReaderFactory = (base: int) => (value: Value) => read(value) + base
+    let reader: Reader = factory(offset)
+    let readers: [Reader] = [reader]
+    return ReaderSet { read: reader, readers: readers }
+}
+export func evaluate() -> int {
+    let readers = createReaders(10)
+    return read(Value::Record(3, 4)) + read(Value::Empty) + read(Value::Single(1)) + read(Value::Pair(2, 3)) + readers.read(Value::Single(1)) + readers.readers[0](Value::Pair(2, 3))
+}

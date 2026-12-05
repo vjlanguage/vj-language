@@ -41,6 +41,7 @@ namespace vj::engine::cpp {
 
 struct CheckedExpressionVariantPayload final {
     std::uint32_t layout = 0;
+    std::uint32_t type_root = 0;
     std::vector<const Type*> fields;
     std::vector<std::string> names;
 };
@@ -770,6 +771,11 @@ private:
                 if (structure) initializer = typed_statement_expression(structure, structure->declaration_initializer_expression_index);
                 const auto initializer_id = structure
                     ? sealed_expression_id(structure->declaration_initializer_expression_index) : std::nullopt;
+                if (binding && binding->name && std::string_view(binding->name) == "_") {
+                    if (!initializer_id && !initializer) return true;
+                    return initializer_id ? sealed_expression(*initializer_id, depth + 1).has_value()
+                        : expression(initializer, depth + 1).has_value();
+                }
                 const auto type = value_type(declared_type);
                 const auto* initializer_type = structure && initializer_id
                     ? sealed_expression_type(*initializer_id) : expression_type(initializer);
@@ -1889,10 +1895,15 @@ private:
             found = match;
         }
         if (found == type_identities_->end()) return fail("direct CFG generated value lacks an owned canonical type anchor");
+        return publish_owned_root(value, found->second);
+    }
+    std::optional<uint32_t> publish_owned_root(std::optional<uint32_t> value, std::uint32_t identity) {
+        if (!value || !type_identities_) return value;
+        if (!identity) return fail("direct CFG generated value lacks an owned type root");
         if (*value >= tables_.value_type_roots.size()) tables_.value_type_roots.resize(*value + 1);
         auto& root = tables_.value_type_roots[*value];
-        if (root && root != found->second) return fail("direct CFG generated aggregate has a conflicting canonical type anchor");
-        root = found->second;
+        if (root && root != identity) return fail("direct CFG generated aggregate has a conflicting canonical type anchor");
+        root = identity;
         return value;
     }
     bool bind_payload_identifier(const ASTPattern* pattern, const Type* expected, std::uint32_t value) {
@@ -1958,8 +1969,8 @@ private:
         } else {
             fail("direct CFG enum aggregate pattern form is not implemented"); return false;
         }
-        const auto payload = publish_checked_root(aggregate_call(static_cast<uint32_t>(VariantOperation::Payload), layouts_->at(type),
-            VJ_CPP_SCALAR_HANDLE, arguments, variant_runtime_module), pattern_type(&inner));
+        const auto payload = publish_owned_root(aggregate_call(static_cast<uint32_t>(VariantOperation::Payload), layouts_->at(type),
+            VJ_CPP_SCALAR_HANDLE, arguments, variant_runtime_module), descriptor->type_root);
         if (!payload) return false;
         for (const auto& [pattern, index] : projections) {
             if (pattern && pattern->kind == ASTPatternKind::PATTERN_WILDCARD) continue;
@@ -2018,8 +2029,8 @@ private:
         } else {
             fail("direct CFG enum aggregate pattern form is not implemented"); return false;
         }
-        const auto payload = publish_checked_root(aggregate_call(static_cast<uint32_t>(VariantOperation::Payload), layouts_->at(type),
-            VJ_CPP_SCALAR_HANDLE, arguments, variant_runtime_module), inner.type);
+        const auto payload = publish_owned_root(aggregate_call(static_cast<uint32_t>(VariantOperation::Payload), layouts_->at(type),
+            VJ_CPP_SCALAR_HANDLE, arguments, variant_runtime_module), descriptor->type_root);
         if (!payload) return false;
         for (const auto& [pattern, index] : projections) {
             if (!pattern) { fail("direct CFG enum payload pattern is outside the sealed product"); return false; }
@@ -2062,8 +2073,8 @@ private:
             const auto* descriptor = variant_payload(result_type, variant);
             if (!descriptor || !descriptor->layout || descriptor->fields.size() != payload.size())
                 return fail("direct CFG enum aggregate payload lacks its bound schema");
-            const auto record = aggregate_call(static_cast<uint32_t>(RecordOperation::Construct), descriptor->layout,
-                VJ_CPP_SCALAR_HANDLE, payload, record_runtime_module);
+            const auto record = publish_owned_root(aggregate_call(static_cast<uint32_t>(RecordOperation::Construct), descriptor->layout,
+                VJ_CPP_SCALAR_HANDLE, payload, record_runtime_module), descriptor->type_root);
             if (!record) return std::nullopt;
             arguments.push_back(*record);
         } else arguments.insert(arguments.end(), payload.begin(), payload.end());

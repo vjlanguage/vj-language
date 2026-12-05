@@ -1,0 +1,7 @@
+import { Layer, Lookup } from "./types"
+export func count() -> int {
+    mut layers: [Layer] = []
+    let lookup: Lookup = (_key: string) => null
+    layers.append(Layer::Item(4))
+    return layers.length
+}

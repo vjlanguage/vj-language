@@ -1,0 +1,2 @@
+export enum Layer { Item(int) }
+export type Lookup = func(string) -> string?

@@ -41,7 +41,8 @@ public:
         for (const auto* input : inputs) {
             if (!input) { error = "type graph link contains an invalid package graph"; return std::nullopt; }
             for (const auto& node : input->nodes())
-                if (node.nominal_declaration_id && node.has_declaration_offset &&
+                if (node.nominal_declaration_id && node.nominal_alternative == UINT32_MAX &&
+                    node.has_declaration_offset &&
                     !node.defining_module.empty() && !node.name.empty())
                     stable_nominals.emplace(StableNominalKey{
                         std::pmr::string{node.defining_module, resource},
@@ -55,6 +56,18 @@ public:
                 error = "type graph link contains an invalid package graph"; return std::nullopt;
             }
             const auto base = static_cast<std::uint32_t>(nodes.size());
+            std::pmr::map<std::uint32_t, std::uint32_t> nominal_ids{resource};
+            for (const auto& node : input->nodes()) {
+                if (!node.nominal_declaration_id || node.nominal_alternative != UINT32_MAX ||
+                    !node.has_declaration_offset || node.defining_module.empty() || node.name.empty()) continue;
+                const StableNominalKey key{std::pmr::string{node.defining_module, resource},
+                    std::pmr::string{node.name, resource}, node.declaration_offset};
+                const auto found = stable_nominals.find(key);
+                if (found == stable_nominals.end()) {
+                    error = "type graph link lost a stable nominal declaration"; return std::nullopt;
+                }
+                nominal_ids.emplace(node.nominal_declaration_id, found->second);
+            }
             CheckedTypeGraphRemapRow remap(input->nodes().size(),
                 ComponentCandidateAllocator<std::uint32_t>{candidate_memory});
             for (std::size_t index = 0; index < input->nodes().size(); ++index)
@@ -67,13 +80,8 @@ public:
                 // records without declaration provenance; rebasing those IDs
                 // keeps unrelated internal records isolated.
                 if (node.nominal_declaration_id) {
-                    if (node.has_declaration_offset && !node.defining_module.empty() && !node.name.empty()) {
-                        const StableNominalKey key{std::pmr::string{node.defining_module, resource},
-                            std::pmr::string{node.name, resource}, node.declaration_offset};
-                        const auto found = stable_nominals.find(key);
-                        if (found == stable_nominals.end()) {
-                            error = "type graph link lost a stable nominal declaration"; return std::nullopt;
-                        }
+                    if (const auto found = nominal_ids.find(node.nominal_declaration_id);
+                        found != nominal_ids.end()) {
                         node.nominal_declaration_id = found->second;
                     } else {
                         if (node.nominal_declaration_id > UINT32_MAX - nominal_base) {
@@ -101,7 +109,7 @@ public:
             remaps.push_back(std::move(remap));
             std::uint32_t package_nominal_max = 0;
             for (const auto& node : input->nodes())
-                if (!(node.has_declaration_offset && !node.defining_module.empty() && !node.name.empty()))
+                if (!nominal_ids.contains(node.nominal_declaration_id))
                     package_nominal_max = std::max(package_nominal_max, node.nominal_declaration_id);
             if (package_nominal_max > UINT32_MAX - nominal_base) {
                 error = "type graph link nominal declaration space overflow"; return std::nullopt;

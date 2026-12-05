@@ -4820,15 +4820,6 @@ static bool semantic_try_bind_package_import(SemanticAnalyzer* analyzer,
                 break;
             case DECL_STRUCT:
                 imported_kind = SYMBOL_STRUCT;
-                if (const char* origin = analyzer->package_session->origin_path(declaration)) {
-                    VJModule* owner = analyzer->package_session->definition_owner(origin);
-                    if (owner && owner->semantic_symbol_table) {
-                        const Symbol* owner_symbol = symbol_table_lookup(
-                            static_cast<SymbolTable*>(owner->semantic_symbol_table),
-                            declaration->name.c_str());
-                        if (owner_symbol && owner_symbol->type) imported_type = owner_symbol->type;
-                    }
-                }
                 break;
             case DECL_ENUM:
                 imported_kind = SYMBOL_ENUM;
@@ -4844,6 +4835,17 @@ static bool semantic_try_bind_package_import(SemanticAnalyzer* analyzer,
                 break;
             default:
                 return false;
+        }
+        if (imported_kind != SYMBOL_FUNCTION) {
+            if (const char* origin = analyzer->package_session->origin_path(declaration)) {
+                VJModule* owner = analyzer->package_session->definition_owner(origin);
+                if (owner && owner->semantic_symbol_table) {
+                    const Symbol* owner_symbol = symbol_table_lookup(
+                        static_cast<SymbolTable*>(owner->semantic_symbol_table),
+                        declaration->name.c_str());
+                    if (owner_symbol && owner_symbol->type) imported_type = owner_symbol->type;
+                }
+            }
         }
         const auto* existing = symbol_table_lookup_local(analyzer->symbol_table,
                                       std::string(local_name, local_length).c_str());
@@ -4870,6 +4872,17 @@ static bool semantic_try_bind_package_import(SemanticAnalyzer* analyzer,
         const char* origin = analyzer->package_session->origin_path(candidate.declaration);
         symbol->module_path = origin ? semantic_arena_strdup(analyzer->arena, origin) : nullptr;
         symbol->type = candidate.type;
+        if (candidate.kind == SYMBOL_ENUM && origin) {
+            VJModule* owner = analyzer->package_session->definition_owner(origin);
+            const VJModuleSymbol* module_symbol = owner ? module_get_symbol(
+                owner, candidate.declaration->name.c_str(), candidate.declaration->name.size()) : nullptr;
+            ASTDecl* enum_decl = semantic_unwrap_export_decl(candidate.declaration->declaration);
+            if (module_symbol && enum_decl && enum_decl->type == DECL_ENUM) {
+                symbol->enum_decl = &enum_decl->as.enum_decl;
+                semantic_import_enum_variants(analyzer, owner, module_symbol,
+                                              symbol->name, location);
+            }
+        }
         if (candidate.kind == SYMBOL_FUNCTION) {
             semantic_set_imported_function_effect(
                 analyzer, symbol, candidate.declaration->name.c_str(),

@@ -1,0 +1,16 @@
+import io from "std.io"
+import strings from "std.string"
+func mark(value: int) -> int {
+    io.print(`DISCARD_${strings.fromInt(value)}`)
+    return value
+}
+func markString(value: int) -> string {
+    io.print(`DISCARD_${strings.fromInt(value)}`)
+    return "saved"
+}
+func main() -> int {
+    let _ = mark(1)
+    let _ = markString(2)
+    io.print("DISCARDS_DONE")
+    return 0
+}

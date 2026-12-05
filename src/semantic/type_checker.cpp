@@ -8683,8 +8683,9 @@ Type* type_check_member(TypeChecker* checker, const ASTExpr* expr) { // NOLINT(r
                                            ? type_checker_decl_as_function(
                                                  method_sym->declaration)
                                            : nullptr;
-            if (!method_from_nominal_owner && method_sym && method_decl) {
-                if (!type_checker_complete_function_result(checker, method_sym, expr->location))
+            if (method_sym && method_decl) {
+                if (!method_from_nominal_owner &&
+                    !type_checker_complete_function_result(checker, method_sym, expr->location))
                     return type_error(checker->types);
                 const_cast<ASTExpr*>(expr)->as.member.checked_binding = method_sym;
             }
@@ -10672,6 +10673,15 @@ static void bind_pattern_variables_impl(TypeChecker* checker, const ASTPattern* 
             ASTEnumVariant const* declaration = variant ? variant->enum_variant : nullptr;
             const ASTPattern* inner = pattern->as.variant.inner;
             if (!inner || !declaration) break;
+            if (inner->kind == PATTERN_TUPLE || inner->kind == PATTERN_STRUCT) {
+                if (!type_checker_retain_pattern_fields(checker, inner)) return;
+                auto* checked_inner = const_cast<ASTPattern*>(inner);
+                checked_inner->checked_type = inferred_type;
+                checked_inner->checked_binding = nullptr;
+                checked_inner->checked_variant = nullptr;
+                publish_checked_body_fact(checker, CheckedBodyFact::Kind::Pattern,
+                                          nullptr, nullptr, inner);
+            }
             VJModule* owner_module = type_checker_resolve_enum_variant_owner(checker, variant);
             if (declaration->tuple_type_count > 0) {
                 if (inner->kind == PATTERN_TUPLE) {

@@ -1,0 +1,7 @@
+import io from "std.io"
+import strings from "std.string"
+import factory from "./importedBodyTypes/factory"
+func main() -> int {
+    io.print(strings.fromInt(factory.count()))
+    return 0
+}
