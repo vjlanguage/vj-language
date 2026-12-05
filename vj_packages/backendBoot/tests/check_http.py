@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix="backend-boot-contract-") as directory:
     def count():
         with sqlite3.connect(database) as db:
             return db.execute("SELECT COUNT(*) FROM writes").fetchone()[0]
-    results = {}
+    results = {"passed": False, "entry": str(entry), "runtime": str(args.runtime.resolve())}
     log_path = args.evidence / "server.log"
     with log_path.open("w") as log:
         process = subprocess.Popen([str(args.runtime.resolve()), "run", str(entry)], env=environment,
@@ -55,20 +55,27 @@ with tempfile.TemporaryDirectory(prefix="backend-boot-contract-") as directory:
                 expected = "a+b" if value == "a%2Bb" else value
                 assert result == {"status": 200, "body": f"outer(inner({expected}))"}, result
             results["shortCircuit"] = request("POST", "/protected/writes")
-            assert results["shortCircuit"]["status"] == 403 and count() == 0
+            results["writesAfterShortCircuit"] = count()
+            assert results["shortCircuit"]["status"] == 403 and results["writesAfterShortCircuit"] == 0
             results["doubleCall"] = request("POST", "/protected/writes?double")
-            assert results["doubleCall"]["status"] == 500 and count() == 1
+            results["writesAfterDoubleCall"] = count()
+            assert results["doubleCall"]["status"] == 500 and results["writesAfterDoubleCall"] == 1
             results["asyncFailure"] = request("POST", "/protected/writes?once", "fail")
-            assert results["asyncFailure"]["status"] == 500 and count() == 1
+            results["writesAfterAsyncFailure"] = count()
+            assert results["asyncFailure"]["status"] == 500 and results["writesAfterAsyncFailure"] == 1
             results["afterFailure"] = request("POST", "/protected/writes?once")
-            assert results["afterFailure"]["status"] == 201 and count() == 2
+            results["writesAfterRecovery"] = count()
+            assert results["afterFailure"]["status"] == 201 and results["writesAfterRecovery"] == 2
             process.terminate()
             results["exit"] = process.wait(timeout=5)
             assert results["exit"] == 0
+            results["writesAtExit"] = count()
+            results["cleanupCount"] = log_path.read_text().splitlines().count("storage-stopped")
+            assert results["writesAtExit"] == 2 and results["cleanupCount"] == 1
+            results["passed"] = True
         finally:
             if process.poll() is None:
                 process.kill()
                 process.wait()
             (args.evidence / "results.json").write_text(json.dumps(results, indent=2) + "\n")
-    assert log_path.read_text().splitlines().count("storage-stopped") == 1
 print("backendBoot package TCP contract passed")
