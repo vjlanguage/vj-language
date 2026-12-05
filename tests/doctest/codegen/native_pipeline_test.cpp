@@ -2237,6 +2237,11 @@ TEST_CASE("native_pipeline_runs_external_route_callable_contract") {
                                    "external_route_callable.out");
 }
 
+TEST_CASE("native_pipeline_runs_route_index_boundaries_contract") {
+    assert_program_builds_and_runs("tests/integration/routeIndexBoundaries.vj",
+                                   "route_index_boundaries.out", "ROUTE_INDEX_PASS");
+}
+
 // A user module under a directory named "express" must remain an application
 // link unit. The prebuilt stdlib classifier must not turn this imported route
 // wrapper into an unresolved external declaration.
