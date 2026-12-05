@@ -237,8 +237,6 @@ private:
                     [&](auto effect,std::string& effect_error){return effect(effect_error);},detail);
             return runtime_.aggregate().execute(operation,access,detail,plan);
         },error,&settled_failure);
-        if(!completed && nested_bind_diagnostic())
-            std::fprintf(stderr,"[nested-bind] effect-failed slot=%zu failure=%u queued=%u detail=%s\n",id.slot(),static_cast<unsigned>(settled_failure),runtime_.scheduler().cleanup_requeued(id)?1U:0U,error.c_str());
         if(!completed && settled_failure!=ComponentTaskStore::FailureKind::None){
             // The scheduler has already settled and released this slot. The
             // terminal owner must still receive the original identity so an

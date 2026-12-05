@@ -6,11 +6,6 @@
 #include <cstdio>
 #include <deque>
 namespace vj::engine::cpp {
-inline bool nested_bind_diagnostic() noexcept {
-    static unsigned count = 0;
-    return vj::runtime::startup_trace_process_enabled() && count++ < 8;
-}
-
 // Thread-owned execution slots. Reservation precedes preparation; commit contains
 // no allocation or callback. Await notification and execution share slot ownership.
 class ComponentJobScheduler final {
@@ -294,10 +289,6 @@ private:
     }
     std::optional<ComponentTaskStore::FailureKind> settle_failure(std::size_t index,ComponentTaskStore::FailureKind kind,std::string& error){
         auto& slot=state_->slots[index];
-        if(nested_bind_diagnostic()) {
-            const auto* frame=slot.job && !slot.job->frames_.empty()?&slot.job->frames_.back():nullptr;
-            std::fprintf(stderr,"[nested-bind] settle slot=%zu phase=%u frames=%zu wait=%u sync=%u frame-phase=%u function=%u cursor=%u diagnostic=%s\n",index,static_cast<unsigned>(slot.phase),slot.job?slot.job->frames_.size():0,slot.wait?1U:0U,slot.synchronous_result?1U:0U,frame?static_cast<unsigned>(frame->phase):UINT32_MAX,frame && frame->execution?frame->execution->function:UINT32_MAX,frame && frame->execution && frame->execution->cleanup_cursor?1U:0U,error.c_str());
-        }
         // The OOM boundary must itself be allocation-free.  In particular,
         // the test allocator deliberately rejects every allocation while the
         // scheduler is converting bad_alloc into a typed failure.  Building a
@@ -314,21 +305,6 @@ private:
                         error += "; cleanup_cursor=active";
                 }
             }
-        }
-        if(slot.synchronous_result){
-            // Pump::terminal treats this result as retired, so reclaim a plain
-            // root frame in this turn when its cleanup state is settled. A
-            // nested or unsettled frame remains owned because resetting it
-            // would discard live continuation state.
-            if(!slot.job || slot.job->reusable())state_->release(index);
-            else if(slot.job && slot.root && slot.job->frames_.size()==1){
-                std::string retirement_error;
-                if(slot.job->cleanup_retirement_ready(*slot.root,retirement_error) &&
-                   slot.job->pop(*slot.root,retirement_error) && slot.job->reusable())
-                    state_->release(index);
-                else if(error.empty())error="failed synchronous job frame remains owned for retirement";
-            }else if(error.empty())error="failed synchronous job frame remains owned for retirement";
-            return kind;
         }
         std::string settlement_error;
         if(slot.job && slot.root && std::any_of(slot.job->frames_.begin(),slot.job->frames_.end(),[](const auto& frame){
@@ -348,14 +324,14 @@ private:
             }
             return ComponentTaskStore::FailureKind::None;
         }
-        bool settled=false;
-        if(kind==ComponentTaskStore::FailureKind::OutOfMemory){
-            settled=slot.job->reject_failed_producer_out_of_memory(*slot.root,settlement_error);
+        if(slot.synchronous_result){
+            for(auto& frame:slot.job->frames_)frame.phase=ComponentJobFrames::Phase::Failed;
         }else{
-            std::string diagnostic=error;
-            settled=slot.job->reject_failed_producer(*slot.root,std::move(diagnostic),settlement_error);
+            const bool settled=kind==ComponentTaskStore::FailureKind::OutOfMemory
+                ? slot.job->reject_failed_producer_out_of_memory(*slot.root,settlement_error)
+                : slot.job->reject_failed_producer(*slot.root,std::string(error),settlement_error);
+            if(!settled)return {};
         }
-        if(!settled)return {};
         // Producer rejection marks the frame Failed but does not pop it.  Do
         // not release a frame that still owns cleanup or nested call state.
         // A plain failed root has no continuation left, however, so retire it
@@ -765,7 +741,10 @@ public:
     ~ComponentJobScheduler(){
         if(state_->thread!=std::this_thread::get_id() || state_->busy || state_->collecting || state_->enumerating)std::terminate();
         std::string error;
-        if(!shutdown(error))std::terminate();
+        if(!shutdown(error)){
+            std::fprintf(stderr,"[component-scheduler] shutdown failed: %s\n",error.c_str());
+            std::terminate();
+        }
         state_->stopped=true;
     }
     std::optional<Reservation> reserve(std::string& error){
@@ -1029,13 +1008,9 @@ private:
                 return Step{boundary,ComponentTaskStore::FailureKind::None};
             }
             if(slot.wait){
-                if(slot.pending_cleanup_failure && nested_bind_diagnostic())
-                    std::fprintf(stderr,"[nested-bind] wait-before-cleanup slot=%zu notification=%p\n",id.slot_,static_cast<void*>(slot.wait.get()));
                 ComponentCostProfile::Scope await_scope(state_->cost_profile,ComponentCostProfile::Phase::Await);
                 if(!slot.job->complete_await(active(slot),slot.wait,error)){
                     if(!failed(slot))return {};
-                    if(nested_bind_diagnostic())
-                        std::fprintf(stderr,"[nested-bind] failed-await slot=%zu\n",id.slot_);
                     slot.wait.reset();
                     auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);if(!kind)return {};return Step{{},*kind};
                 }
@@ -1112,8 +1087,6 @@ private:
                 if(slot.pending_cleanup_failure && slot.pending_cleanup_owner &&
                    *slot.pending_cleanup_owner<slot.job->frames_.size()){
                     const auto owner=*slot.pending_cleanup_owner;
-                    if(nested_bind_diagnostic())
-                        std::fprintf(stderr,"[nested-bind] cleanup slot=%zu owner=%zu frames=%zu cursor=%u\n",id.slot_,owner,slot.job->frames_.size(),slot.job->frames_[owner].execution->cleanup_cursor?1U:0U);
                     if(owner+1!=slot.job->frames_.size()){
                         const auto& cleanup_frame=slot.job->frames_[owner];
                         if(cleanup_frame.execution && !cleanup_frame.execution->cleanup_cursor){

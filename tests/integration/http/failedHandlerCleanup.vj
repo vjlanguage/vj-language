@@ -1,0 +1,35 @@
+import bytes from "std.bytes"
+import clock from "std.clock"
+import db from "std.db"
+import { Database } from "std.db"
+import env from "std.env"
+import fs from "std.fs"
+import http from "std.http"
+import { Request, Response, ServerConfig } from "std.http"
+import io from "std.io"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+
+func response(status: int, body: string) -> Response {
+    return Response { status: status, headers: [], body: body, filePath: "", removeFileAfterOpen: false }
+}
+
+async func dispatch(database: Database, request: Request) -> Response {
+    if request.path == "/health" { return response(200, "ok"); }
+    defer {
+        let _ = await fs.writeBytesAsync(env.get("HTTP_CLEANUP_PATH"), bytes.fromString("request-cleanup"))
+        io.print("request-cleanup")
+    }
+    await clock.sleep(5)
+    let _ = await db.execute(database, "INSERT INTO deliberately_missing_table DEFAULT VALUES", [])
+    return response(200, "unexpected success")
+}
+
+async func main() -> int {
+    let port = match json.parseValue(env.get("HTTP_COMPUTE_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
+    let database = await db.open("sqlite::memory:")
+    defer { await db.close(database) }
+    await http.serve(ServerConfig { host: "127.0.0.1", port: port, maxRequestBodyBytes: 1024 },
+        (request: Request) => dispatch(database, request))
+    return 0
+}
