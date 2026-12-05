@@ -11,7 +11,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[3]
 ARTIFACT_GATE = ROOT / "scripts/checks/product/vjblog/check_vjblog_native_artifact_startup.sh"
 SPECIALIZED_GATES = (
-    ("startup-image", ROOT / "scripts/checks/runtime/check_vj_startup_image_restore_order.py"),
+    ("retired-startup-image-cli", ROOT / "scripts/checks/runtime/check_vj_retired_startup_image_cli.py"),
     ("native-artifact-vjapp", ROOT / "scripts/checks/runtime/check_vj_native_artifact_vjapp_contract.py"),
     ("gc-resource", ROOT / "scripts/checks/runtime/check_vj_gc_resource_boundaries.py"),
     ("task-actor", ROOT / "scripts/checks/runtime/check_vj_task_actor_supervision_contract.py"),
@@ -54,7 +54,7 @@ def main() -> int:
 
     print(
         "vj P0-03 exclusive-capability evidence: PASS "
-        "(six owning gates, VM/native/failure coverage, real VJBlog artifact startup)"
+        "(six specialized gates and real VJBlog artifact startup)"
     )
     return 0
 
