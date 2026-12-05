@@ -431,6 +431,27 @@ static std::vector<std::unique_ptr<SqlitePool::Lease>> occupy_sqlite_pool(Databa
     REQUIRE_UNARY(!held.empty() && held.size()<64);
     return held;
 }
+static void native_continuation_fairness_bounds_repeated_head_bypass(){
+    std::shared_ptr<void> issuer=std::make_shared<int>(1);
+    std::shared_ptr<void> resource=std::make_shared<int>(2);
+    NativeAdmissionFairness fairness;
+    auto first=std::make_shared<NativeAdmissionTurn>(issuer,resource);
+    REQUIRE_UNARY(fairness.permits(resource,17,first));
+    auto first_bypass=fairness.prepare(resource,17,first);
+    first_bypass.commit();
+
+    const auto now=NativeAdmissionTurn::Clock::now();
+    REQUIRE_UNARY(first->consume(issuer,resource,now,1));
+    REQUIRE_UNARY(first->complete(now,1));
+    REQUIRE_UNARY(fairness.permits(resource,17,first));
+
+    auto next=std::make_shared<NativeAdmissionTurn>(issuer,resource);
+    REQUIRE_UNARY(!fairness.permits(resource,17,next));
+    REQUIRE_UNARY(fairness.permits(resource,18,next));
+
+    first->expire();
+    REQUIRE_UNARY(!fairness.permits(resource,17,first));
+}
 static void saturated_pool_admission_retries_after_release(){
     Fixture f;const auto file=(vj::test::module_temp_root()/
         ("vj-pool-admission-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".sqlite")).string();
@@ -1041,6 +1062,10 @@ TEST_CASE("asynchronous_read_admission") {
 
 TEST_CASE("writer_cleanup_releases_admission_retry") {
     writer_cleanup_releases_admission_retry();
+}
+
+TEST_CASE("native_continuation_fairness_bounds_repeated_head_bypass") {
+    native_continuation_fairness_bounds_repeated_head_bypass();
 }
 
 TEST_CASE("saturated_pool_admission_retries_after_release") {
