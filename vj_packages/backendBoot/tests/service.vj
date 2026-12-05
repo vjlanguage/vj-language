@@ -80,7 +80,8 @@ async func serveApplication(database: Database) -> void {
     let protectedRoutes = boot.createRouter().useMiddleware(protect).post("/writes",
         (context: Context, next: Next) => writeOutcome(database, context, next))
     let app = boot.createApp().mount("/public", publicRoutes).mount("/api", apiRoutes).mount("/protected", protectedRoutes)
-    await app.listen(port)
+    let server = await app.listen(port)
+    let _ = await server.closed()
 
 }
 

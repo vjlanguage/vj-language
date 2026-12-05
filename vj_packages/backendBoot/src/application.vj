@@ -1,10 +1,10 @@
-import { Request, Response, ServerConfig } from "std.http"
+import { Request, Response, Server, ServerConfig } from "std.http"
 import routes from "./routes"
 import dispatch from "./dispatch"
 import matcher from "./matcher"
 import strings from "std.string"
 import { Action, Application, Context, ErrorMiddleware, Handler, Layer, MethodHandler, Middleware, Next, Outcome, RouteState, RouterOptions, RouterState } from "./types"
-export { Request, Response, Header, ServerConfig } from "std.http"
+export { Request, Response, Header, Server, ServerAddress, ServerConfig, ShutdownResult } from "std.http"
 export { Action, Application, Context, ErrorMiddleware, FrameworkError, Middleware, Next, Outcome, PathParameter, RouteHandler, RouterOptions } from "./types"
 export { parameter } from "./matcher"
 
@@ -77,8 +77,8 @@ impl Router {
     }
     func setting(name: string) -> string? { return self.state.application.setting(name); }
     func handle(request: Request) -> Task<Response> { return dispatch.handle(self.state, request); }
-    func listenOn(config: ServerConfig) -> Task<void> { return dispatch.serve(self.state, config); }
-    func listen(port: int) -> Task<void> {
+    func listenOn(config: ServerConfig) -> Task<Server> { return dispatch.listen(self.state, config); }
+    func listen(port: int) -> Task<Server> {
         return self.listenOn(ServerConfig { host: "0.0.0.0", port: port, maxRequestBodyBytes: 1048576 })
     }
 }

@@ -3,5 +3,6 @@ import { application } from "./app"
 
 async func main() -> void {
     let app = application()
-    await app.listen(3000)
+    let server = await app.listen(3000)
+    let _ = await server.closed()
 }

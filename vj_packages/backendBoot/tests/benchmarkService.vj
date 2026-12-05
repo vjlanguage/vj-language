@@ -18,5 +18,6 @@ async func main() -> void {
     let config = ServerConfig { host: "127.0.0.1", port: port, maxRequestBodyBytes: 4096 }
     let api = boot.createRouter().useMiddleware(passthrough).get("/objects/:id", respond)
     let app = boot.createApp().mount("/api", api)
-    await app.listenOn(config)
+    let server = await app.listenOn(config)
+    let _ = await server.closed()
 }

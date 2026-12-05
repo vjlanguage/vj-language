@@ -11,6 +11,7 @@ import tempfile
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("runtime", type=Path)
 parser.add_argument("--evidence", type=Path, required=True)
+parser.add_argument("--entry", type=Path, default=Path(__file__).with_name("service.vj"))
 args = parser.parse_args()
 args.evidence.mkdir(parents=True, exist_ok=True)
 results = {}
@@ -26,7 +27,7 @@ for case in ("pluginFailure", "bindFailure"):
         env = dict(os.environ, VJ_ENV_FILE=os.devnull, VJ_ROUTE_TEST_PORT=str(port),
                    BOOT_DATABASE=str(database), BOOT_FAIL_PLUGIN="1" if case == "pluginFailure" else "0")
         with (args.evidence / f"{case}.log").open("w") as log:
-            process = subprocess.Popen([str(args.runtime.resolve()), "run", str(Path(__file__).with_name("service.vj"))],
+            process = subprocess.Popen([str(args.runtime.resolve()), "run", str(args.entry.resolve())],
                                        env=env, stdout=log, stderr=log)
             timed_out = False
             try:

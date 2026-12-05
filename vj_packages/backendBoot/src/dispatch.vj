@@ -1,5 +1,5 @@
 import http from "std.http"
-import { Request, Response, Header, ServerConfig } from "std.http"
+import { Request, Response, Header, Server, ServerConfig } from "std.http"
 import strings from "std.string"
 import matcher from "./matcher"
 import { Action, Application, Context, DispatchMode, ErrorMiddleware, FrameworkError, Handler, Layer, MethodHandler, Middleware, Next, Outcome, PathParameter, RouteState, RouterState } from "./types"
@@ -235,6 +235,6 @@ export async func handle(router: RouterState, request: Request) -> Response {
         },
     }
 }
-export func serve(router: RouterState, config: ServerConfig) -> Task<void> {
-    return http.serve(config, (request: Request) => handle(router, request))
+export func listen(router: RouterState, config: ServerConfig) -> Task<Server> {
+    return http.listen(config, (request: Request) => handle(router, request))
 }

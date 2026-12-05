@@ -1,6 +1,6 @@
 # Backend boot
 
-Backend boot is an experimental VJ source package for backend server applications. It follows Express's ordered middleware and mountable router model. Version 0.1.0 is not a commercial release. It requires compiler/runtime capabilities from VJ commit `df0c0173`, including the modular type fixes and joined failed-handler cleanup.
+Backend boot is an experimental VJ source package for backend server applications. It follows Express's ordered middleware and mountable router model. Version 0.1.0 is not a commercial release. It requires compiler/runtime capabilities from VJ commit `77acbb6c`, including public `std.http.Server`, nullable records and joined asynchronous cleanup.
 
 Create an app without opening a listener. Compose routers in modules, then let a separate server entrypoint own listening and resources.
 
@@ -20,7 +20,7 @@ export func application() -> Router {
 }
 ```
 
-The server entrypoint calls `await app.listen(3000)`. Use `listenOn(ServerConfig)` to select the bind address and body limit. The example under `examples/serverApp` separates the application, server, and health router.
+The server entrypoint acquires a Server with `let server = await app.listen(3000)` and keeps application resources alive with `let _ = await server.closed()`. Use `listenOn(ServerConfig)` to select the bind address and body limit. The example under `examples/serverApp` separates the application, server, and health router.
 
 Router copies share registration identity. Registering a child route after mounting the child remains visible. `route(path)` creates a shared Route at the current stack position. Later `.get(handler)` or `.post(handler)` calls add handlers without moving it.
 
@@ -35,7 +35,7 @@ Router copies share registration identity. Registering a child route after mount
 | `mount(path, child)` | Mount a Router or Application scope |
 | `named(name)`, `set(name, value)`, `setting(name)` | Configure application identity and custom string settings |
 | `handle(request)` | Dispatch without opening a socket |
-| `listenOn(config)`, `listen(port)` | Run the runtime-owned service task |
+| `listenOn(config)`, `listen(port)` | Acquire a bound Server |
 
 VJ reserves `use` and `delete`, so the package uses the names above. `createApp` and `createRouter` return the same Router composition handle. An application factory marks an application scope. An ordinary Router does not create an application scope. Direct App-to-App mounts establish child identity and custom-setting fallback, then restore the parent on continuation. An App passed through an ordinary Router follows Express middleware behavior: it does not receive the App-to-App settings hook, and subsequent handlers retain the child application identity.
 
@@ -56,7 +56,9 @@ The candidate matcher supports literal paths and whole-segment `:name` parameter
 
 Import `Plugin<T>` and `withPlugin` from `backendBoot/plugins`. Nest scopes in dependency order and pass acquired capabilities to route constructors. Each start function owns partial acquisitions until it returns. Successful scopes release in reverse order after their consumer settles.
 
-The public HTTP API returns a service-lifetime task. It has no separate listening-server handle, programmatic bind-ready operation, or close/deadline API. Process-signal drain and client-disconnect cancellation belong to the runtime. Unexpected failed Tasks produce transport-level 500 responses; automatic forwarding into package error middleware requires runtime support. Explicit typed failures use the package's error pipeline.
+The public Server API separates listener acquisition from service lifetime. `address()` exposes the bound endpoint while listening. `close()` stops admission and drains accepted requests. `closeWithin(milliseconds)` adds a deadline; `closed()` observes completion without initiating shutdown. Shutdown returns `Drained` or `DeadlineExceeded` after request cleanup. Closing one listener preserves siblings and the application entrypoint.
+
+Process-signal drain and client-disconnect cancellation belong to the runtime. Unexpected failed Tasks produce transport-level 500 responses; automatic forwarding into package error middleware requires runtime support. Explicit typed failures use the package's error pipeline.
 
 Run these gates with the selected compiler and fresh evidence directories:
 
@@ -69,4 +71,4 @@ python3 vj_packages/backendBoot/tests/check_lifecycle.py "$vj" --evidence "$outp
 python3 vj_packages/backendBoot/tests/check_payload.py "$vj" --evidence "$output/payload"
 ```
 
-The payload gate archives only `vj.json` and `src`, extracts outside the repository, and runs a consumer with separately declared storage. The source HTTP, startup, lifecycle, and extracted-payload gates pass on the qualified native ARM64 macOS compiler. Ordered routing also passes checked-program mode. Full Express conformance and public server lifecycle gates remain open. See the repository's [design and acceptance plan](../../docs/design/vj-backend-boot-framework-proposal.md) for evidence and remaining release work.
+The payload gate archives only `vj.json` and `src`, extracts outside the repository, and runs a consumer with separately declared storage. HTTP, startup, lifecycle and ordered routing gates pass in source and checked-program modes on native ARM64 macOS, ReleaseFast with LLVM. Public Server lifecycle gates pass with 1–4 execution workers and the default reactor in both modes. Extracted source payload consumption also passes. Full Express conformance, other targets and public registry publication remain release gates. See the [application and Server contract](../../docs/design/vj-backend-boot-public-server-contract.md) and [design and acceptance plan](../../docs/design/vj-backend-boot-framework-proposal.md).

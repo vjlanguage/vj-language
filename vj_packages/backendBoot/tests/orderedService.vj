@@ -150,5 +150,6 @@ export func application() -> Router {
 async func main() -> void {
     let port = match json.parseValue(env.get("VJ_ROUTE_TEST_PORT")) { JsonValue::Integer(value) => value, _ => 0 }
     let app = application()
-    await app.listen(port)
+    let server = await app.listen(port)
+    let _ = await server.closed()
 }
