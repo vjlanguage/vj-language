@@ -12,7 +12,7 @@ Startup investigation must attribute exclusive graph discovery, package resoluti
 
 ## Current request evidence
 
-[Archived diagnostics and manifests](../plan/evidence/cpp-primitive-boundary-attribution-2026-10-02/summary.json) describe the frozen `cpp-direct-cfg-continuation-2026-10-02` native product, not a new binary.
+[Archived diagnostics and manifests](../plan/evidence/cpp-primitive-boundary-attribution-2026-10-02/summary.json) (unavailable) describe the frozen `cpp-direct-cfg-continuation-2026-10-02` native product, not a new binary.
 
 | Observation | Result | Interpretation limit |
 | --- | ---: | --- |

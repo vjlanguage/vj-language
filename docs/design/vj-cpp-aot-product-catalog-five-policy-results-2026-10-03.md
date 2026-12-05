@@ -138,7 +138,7 @@ repository snapshot. Full commands, environments, raw reports and logs are archi
 - Policies have separate Node cohorts. Ratios do not establish a randomized causal ranking between policies or a causal improvement over predecessors.
 - The host is not isolated. Concurrent read-only evidence audits ran during acquisition; no product builds or additional application workloads were launched.
 
-[Archived evidence and qualification](../plan/evidence/cpp-aot-product-catalog-final-2026-10-03/README.md).
+[Archived evidence and qualification](../plan/evidence/cpp-aot-product-catalog-final-2026-10-03/README.md) (unavailable).
 [Object catalog contract and cost investigation](vj-cpp-continuation-object-catalog-2026-10-03.md).
 
 ## Decision and remaining work

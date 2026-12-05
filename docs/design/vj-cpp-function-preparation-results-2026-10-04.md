@@ -63,7 +63,7 @@ warnings; a successful command is not a warning-free release claim.
 inventory newly created unlisted files.
 
 Fresh selected builds and execution records are retained in
-[`cpp-function-preparation-2026-10-04`](../plan/evidence/cpp-function-preparation-2026-10-04/).
+[`cpp-function-preparation-2026-10-04`](../plan/evidence/cpp-function-preparation-2026-10-04/) (unavailable).
 The acquisition script, copied project inputs, hashes, command environments,
 stdout/stderr, process-group ownership receipts and executed binary hashes are
 retained. The capture does not pin all SDK, LLVM or vendored dependency inputs;

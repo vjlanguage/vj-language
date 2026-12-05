@@ -123,9 +123,9 @@ listener readiness and polling are not fully reconciled. Nested lowering scopes
 must not be summed with their parent. There is no matching preceding-generation
 trace here, so the source startup median increase is not causally attributed.
 
-Evidence: [family diagnosis](../plan/evidence/resolved-family-probe-diagnostic-1791595233741937000/family-attribution.json),
-[paired acquisition](../plan/evidence/resolved-family-probe-diagnostic-1791595233741937000/validation.json)
-and [source/restoration](../plan/evidence/resolved-family-probe-source-1791595141060754000/probe.json).
+Evidence: [family diagnosis](../plan/evidence/resolved-family-probe-diagnostic-1791595233741937000/family-attribution.json) (unavailable),
+[paired acquisition](../plan/evidence/resolved-family-probe-diagnostic-1791595233741937000/validation.json) (unavailable)
+and [source/restoration](../plan/evidence/resolved-family-probe-source-1791595141060754000/probe.json) (unavailable).
 
 ## Migration checkpoint: private shared computation
 
@@ -134,7 +134,7 @@ computation methods. Their exact plan/frame/reference admission and RAII scratch
 guards remain in the public entry. The session is the only additional friend
 for the forthcoming lexical authority; no caller currently bypasses admission.
 Readonly C++ review approved this extraction. Twelve normal regressions passed in
-[the retained acquisition](../plan/evidence/synchronous-borrow-computation-regression-1791596079912376000/validation.json).
+[the retained acquisition](../plan/evidence/synchronous-borrow-computation-regression-1791596079912376000/validation.json) (unavailable).
 The terminal source archive and product identities were authenticated; experiment-owned
 generated products were retired (68,776,446 bytes). Sanitizer and ordinary product
 acceptance for the completed capability remain pending.
@@ -174,7 +174,7 @@ Fresh normal acquisition: `synchronous-borrow-lifecycle-regression-1791596579169
 
 Final lifecycle source review approved the thread-first correction. Twelve normal
 regression suites passed with authenticated unchanged source pins in
-[the fresh acquisition](../plan/evidence/synchronous-borrow-lifecycle-regression-1791596579169657000/validation.json).
+[the fresh acquisition](../plan/evidence/synchronous-borrow-lifecycle-regression-1791596579169657000/validation.json) (unavailable).
 This is component correctness evidence, not ordinary product or performance
 acceptance. Keep generated products leased for the next validation stage.
 Two rejected generations retained verified source archives and logs while their
@@ -183,7 +183,7 @@ owned generated products were retired, releasing 137,731,189 bytes in total.
 ## Sanitizer and generated exception acceptance
 
 Twelve ASan/UBSan suites passed in
-[qualification](../plan/evidence/synchronous-borrow-sanitizer-qualification-1791597017149022000/validation.json).
+[qualification](../plan/evidence/synchronous-borrow-sanitizer-qualification-1791597017149022000/validation.json) (unavailable).
 The initial sanitizer acquisition failed before tests because macOS ASan rejects
 `detect_leaks=1`; its failures remain retained. The supported qualification uses
 `detect_leaks=0` and UBSan halt-on-error. Leak detection is unaccepted.
@@ -193,7 +193,7 @@ throwing synchronous helper inside a session-owned borrow. It checks the sentine
 exception, exact instruction 2, HelperRejected exit, uninitialized destination,
 and reacquisition of both physical frame and scratch after propagation. Both
 normal and sanitizer builds passed
-[the qualified gate](../plan/evidence/synchronous-borrow-native-exception-qualified-1791597116842797000/validation.json).
+[the qualified gate](../plan/evidence/synchronous-borrow-native-exception-qualified-1791597116842797000/validation.json) (unavailable).
 Fixture and invocation share `VJ_CPP_COMPONENT_BASELINE` qualification; review
 approved the guard. Reference-only ports retain portable borrow tests but have
 not been executed in this acquisition. Production sources were unchanged by
@@ -208,4 +208,4 @@ but these do not establish a performance benefit. The implementation is rejected
 and seven exact prior source files restored. Retain this record to prevent
 reintroducing the same unsupported causal premise. Capability-specific exclusive
 CPU costs remain unmeasured; the result establishes net regression only.
-See [comparison and restoration](../plan/evidence/synchronous-borrow-performance-stage-1791597306442909000/derived-comparison.json).
+See [comparison and restoration](../plan/evidence/synchronous-borrow-performance-stage-1791597306442909000/derived-comparison.json) (unavailable).

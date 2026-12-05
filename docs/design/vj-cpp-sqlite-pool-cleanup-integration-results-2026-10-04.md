@@ -103,6 +103,6 @@ Next complete failure fixtures and explicit WAL checkpoint/outcome handling,
 then qualify the ordinary product profile, rebuild all five C++ policies and
 repeat the equivalent Node.js comparisons. The broader goal remains active.
 
-[Final test command](../plan/evidence/cpp-sqlite-pool-cleanup-integration-2026-10-04/final-test-command.json).
-[Final JUnit](../plan/evidence/cpp-sqlite-pool-cleanup-integration-2026-10-04/final-junit.xml).
-[Pool sanitizer receipt](../plan/evidence/cpp-sqlite-pool-cleanup-integration-2026-10-04/pool-tsan-command.json).
+[Final test command](../plan/evidence/cpp-sqlite-pool-cleanup-integration-2026-10-04/final-test-command.json) (unavailable).
+[Final JUnit](../plan/evidence/cpp-sqlite-pool-cleanup-integration-2026-10-04/final-junit.xml) (unavailable).
+[Pool sanitizer receipt](../plan/evidence/cpp-sqlite-pool-cleanup-integration-2026-10-04/pool-tsan-command.json) (unavailable).

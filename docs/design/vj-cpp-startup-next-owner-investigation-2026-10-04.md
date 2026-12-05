@@ -55,7 +55,7 @@ refer to the archived 7,710-input generation before four unused files were retir
 They validate real application behavior and code/source lifecycle, but are
 instrumented observations and are excluded from comparative scores. The rebuilt
 7,706-input generation has completed its separate uninstrumented matrix and
-independent replay. [Current results](vj-cpp-direct-code-owner-five-policy-results-2026-10-04.md)
+independent replay. [Dated results report; acquisition unavailable](vj-cpp-direct-code-owner-five-policy-results-2026-10-04.md)
 retain the AOT write p95 failure; the archived diagnostic timings remain
 generation-specific.
 

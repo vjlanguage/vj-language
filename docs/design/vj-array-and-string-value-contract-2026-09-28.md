@@ -2,18 +2,17 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-09-28
-Status: Initial Unicode-aware string API, copy-on-write append, and indexed replacement implemented in the replacement runtime; broader array and string APIs remain pending
+Status: Copy-on-write array append/indexed replacement and the documented Unicode string API are implemented; broader library operations and allocation-cost qualification remain open
 Scope: Array storage, mutation, string encoding, indexing units, and standard-library migration
 
 ## Why this boundary is next
 
-Before the array mutation slice, the replacement engine represented arrays as
-immutable shared `Arc<[RuntimeValue]>` values. It now uses copy-on-write
-`Arc<Vec<RuntimeValue>>` storage for explicit append, while the `Array<T>` loop
-contract and broader array operations remain incomplete. The replacement
+The replacement engine stores arrays in copy-on-write `Arc<Vec<RuntimeValue>>`
+storage. The implemented language surface includes array length, indexing,
+append, indexed replacement, and snapshot iteration; broader array operations
+remain incomplete. The replacement
 `std.array` module is intentionally unnecessary for the selected source
 closure: array length, indexing, append, and indexed replacement are language
 operations. The initial `std.string` module is implemented with explicit
@@ -108,28 +107,14 @@ copy-on-write storage. The expected cost is reference-count traffic and an
 O(n) copy on the first mutation after a value has been shared. Profiles must
 measure whether that cost is acceptable on the fixed VJBlog workload.
 
-## Required compiler and runtime changes
+## Remaining scope
 
-- The type checker must reject mutation through an immutable binding and
-  resolve array operation result/element types before CFG construction.
-- Typed HIR/CFG must represent mutation of the resolved local binding
-  explicitly. It cannot encode mutation as a call to an arbitrary user
-  function whose effects are unknown.
-- The interpreter must detach shared storage before mutation, retain capacity
-  on unique storage, and update the target binding only after a successful
-  bounds/type check. Failed operations leave the prior value unchanged.
-- Async suspension may retain arrays but cannot retain a mutable-storage
-  borrow. Mutation runs as a non-suspending operation on the interpreter
-  owner.
-- Root visitation must traverse every array element after storage changes.
-  Old snapshots remain valid roots until their owning values become
-  unreachable.
-- UTF-8 byte slicing must reject negative, reversed, out-of-range, or
-  non-boundary offsets without panicking. Scalar iteration must be correct for
-  multi-byte UTF-8 and empty strings.
-- The replacement standard-library API should use these operations. Legacy
-  `_array_*` and `_string_*` intrinsic families are behavioral evidence only;
-  they are not ABI requirements and must not be ported wholesale.
+The implemented array and string guarantees are enforced by body checking,
+typed CFG operations, runtime value semantics, and focused CLI regressions.
+Allocation and copy costs still need measurement on a fixed workload before
+any complexity claim is treated as measured performance. Generic sorting,
+hashing, grapheme indexing, normalization, and locale-sensitive operations
+are not part of the current API.
 
 ## Migration and validation sequence
 
@@ -180,10 +165,9 @@ runtime rather than copied from the legacy intrinsic family.
 
 Ordinary CLI process tests cover a multi-byte string containing both a
 two-byte and a four-byte UTF-8 scalar, byte/scalar lengths, scalar search,
-scalar slicing, and out-of-range failure. This slice makes `std.string`
-available to the replacement source resolver. It does not make VJBlog
-executable: the ordinary-run diagnostic still reports 11 absent standard
-library modules. Performance remains unmeasured.
+scalar slicing, and out-of-range failure. The string source API is available
+to the replacement resolver. Full application qualification and performance
+remain unmeasured.
 
 The replacement interpreter stores arrays as `Arc<Vec<RuntimeValue>>`.
 Source code can query an array's read-only `length`, append with

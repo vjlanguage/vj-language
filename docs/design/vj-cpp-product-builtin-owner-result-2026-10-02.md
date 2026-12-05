@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: implemented and verified for the representative public-read workload. Startup and end-of-load RSS improve in a controlled comparison. Sustained CPU improvement is not established. The full language goal remains incomplete. Rust, Cargo, and Rust FFI were not changed.
 
@@ -35,7 +34,7 @@ Ten alternating pairs use the retained previous typed-slot binary and the new ty
 
 Readiness decreases by 7.35% in the paired sample; end RSS decreases by 19.77%. Both intervals exclude 1. Throughput and p95 move by less than one percent; these are small sampled changes, not evidence that request execution architecture was fixed. CPU per response remains unchanged at the median and does not prove a stable improvement. Readiness uses response polling, so its resolution is limited by polling and scheduling.
 
-[Complete observations, spread, and before/after compiler hashes](../plan/evidence/cpp-product-builtin-owner-controlled-comparison-2026-10-02.json).
+[Complete observations, spread, and before/after compiler hashes](../plan/evidence/cpp-product-builtin-owner-controlled-comparison-2026-10-02.json) (unavailable).
 
 ## Diagnostic attribution
 
@@ -47,7 +46,7 @@ Readiness decreases by 7.35% in the paired sample; end RSS decreases by 19.77%. 
 
 The previous retained ownership diagnostic totaled 7.051–7.160 ms of builtin installation for 51 modules. Current sums are 0.266–0.280 ms for the same 51 modules. Per-module three-decimal rounding contributes up to approximately 0.026 ms sum uncertainty. Each diagnostic validates all 19 path contracts. Intervals are nested and cannot be added; instrumentation perturbs timing. Diagnostic subtraction is not an end-to-end performance claim. No body checking or host publication is deferred to request execution.
 
-[Diagnostic summary](../plan/evidence/cpp-product-builtin-owner-profile-summary-2026-10-02.json). Complete stderr and phase traces are retained beside it.
+[Diagnostic summary](../plan/evidence/cpp-product-builtin-owner-profile-summary-2026-10-02.json) (unavailable). Complete stderr and phase traces are retained beside it.
 
 ## Five-strategy Node comparison
 
@@ -64,7 +63,7 @@ Ten equivalent cold-source pairs per flag validate one million measured response
 | CPU per valid response (ms) | 0.1510 | 0.0740 | 2.0405 | 2.0270–2.0685 | Fail |
 | End RSS (MiB) | 106.9844 | 92.7109 | 1.1521 | 1.1495–1.2013 | Pass |
 
-[Complete results](../plan/evidence/cpp-product-builtin-owner-five-native-2026-10-02.json).
+[Complete results](../plan/evidence/cpp-product-builtin-owner-five-native-2026-10-02.json) (unavailable).
 
 ### cpp-typed-slot-interpreter
 
@@ -77,7 +76,7 @@ Ten equivalent cold-source pairs per flag validate one million measured response
 | CPU per valid response (ms) | 0.1260 | 0.0740 | 1.7047 | 1.6892–1.7211 | Pass |
 | End RSS (MiB) | 67.3984 | 93.0703 | 0.7251 | 0.7214–0.7458 | Pass |
 
-[Complete results](../plan/evidence/cpp-product-builtin-owner-five-typed-slot-interpreter-2026-10-02.json).
+[Complete results](../plan/evidence/cpp-product-builtin-owner-five-typed-slot-interpreter-2026-10-02.json) (unavailable).
 
 ### cpp-tiered-jit
 
@@ -90,7 +89,7 @@ Ten equivalent cold-source pairs per flag validate one million measured response
 | CPU per valid response (ms) | 0.2330 | 0.0740 | 3.1892 | 3.1295–3.2055 | Fail |
 | End RSS (MiB) | 118.6094 | 92.8125 | 1.2856 | 1.2726–1.3089 | Pass |
 
-[Complete results](../plan/evidence/cpp-product-builtin-owner-five-tiered-2026-10-02.json).
+[Complete results](../plan/evidence/cpp-product-builtin-owner-five-tiered-2026-10-02.json) (unavailable).
 
 ### cpp-trace-jit
 
@@ -103,7 +102,7 @@ Ten equivalent cold-source pairs per flag validate one million measured response
 | CPU per valid response (ms) | 0.2010 | 0.0740 | 2.7230 | 2.7162–2.7534 | Fail |
 | End RSS (MiB) | 84.6484 | 92.6094 | 0.9155 | 0.9084–0.9594 | Pass |
 
-[Complete results](../plan/evidence/cpp-product-builtin-owner-five-trace-2026-10-02.json).
+[Complete results](../plan/evidence/cpp-product-builtin-owner-five-trace-2026-10-02.json) (unavailable).
 
 ### cpp-whole-program-aot
 
@@ -116,10 +115,10 @@ Ten equivalent cold-source pairs per flag validate one million measured response
 | CPU per valid response (ms) | 0.2475 | 0.0740 | 3.3378 | 3.3223–3.3716 | Fail |
 | End RSS (MiB) | 125.1641 | 92.7500 | 1.3479 | 1.3454–1.3971 | Pass |
 
-[Complete results](../plan/evidence/cpp-product-builtin-owner-five-whole-program-aot-2026-10-02.json).
+[Complete results](../plan/evidence/cpp-product-builtin-owner-five-whole-program-aot-2026-10-02.json) (unavailable).
 
 ## Remaining work and reproduction
 
 Typed-slot meets the six sampled public-read gates. Other strategies retain CPU and/or throughput/p95 shortfalls. These results do not establish full authentication, mutation, media, HTML, source-free warm startup, peak RSS, long-duration behavior, or graceful lifecycle parity. C++ processes terminate by SIGTERM. The language goal is incomplete and C++ remains selected; this positive result does not trigger a Rust fallback.
 
-Run the retained helpers sequentially from the repository root: run_acceptance.py, run_controlled_comparison.py, run_builtin_fixtures.py, and run_complete_profile.py under zig-out/performance/cpp-product-builtin-owner-2026-10-02. The first runs guarded builds, selected-product checks, and all five Node comparisons. The controlled helper selects the retained previous stage explicitly. Do not run other builds or loads concurrently. Exact flags, source hashes, binary identities, workloads, and limitations are in the [stage manifest](../plan/evidence/cpp-product-builtin-owner-stage-2026-10-02.json).
+Run the retained helpers sequentially from the repository root: run_acceptance.py, run_controlled_comparison.py, run_builtin_fixtures.py, and run_complete_profile.py under zig-out/performance/cpp-product-builtin-owner-2026-10-02. The first runs guarded builds, selected-product checks, and all five Node comparisons. The controlled helper selects the retained previous stage explicitly. Do not run other builds or loads concurrently. Exact flags, source hashes, binary identities, workloads, and limitations are in the [stage manifest](../plan/evidence/cpp-product-builtin-owner-stage-2026-10-02.json) (unavailable).

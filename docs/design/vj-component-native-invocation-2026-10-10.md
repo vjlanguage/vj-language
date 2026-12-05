@@ -86,7 +86,7 @@ invocation boundary. Its source CPU median is 0.399076 ms (0.394120–0.399640),
 median is 0.399503 ms, and paired Node is 0.028409 ms. Source CPU remains 14.05×
 Node. This is a boundary correction, not an accepted overall performance gain.
 
-The [paired comparison](../plan/evidence/component-native-invocation-lease-performance-stage-1791587309357856000/derived-comparison.json)
+The [paired comparison](../plan/evidence/component-native-invocation-lease-performance-stage-1791587309357856000/derived-comparison.json) (unavailable)
 retains all three 15-second rounds per source/artifact/Node lane, concurrency 16,
 unchanged application/data/response contract and independent replay. Node server
 capacity, filesystem coldness and separate listen readiness remain unqualified.
@@ -149,9 +149,9 @@ No sanitized ordinary CLI acceptance is asserted.
 
 Current correctness evidence:
 
-- [Machine/reference differential checks](../plan/evidence/component-baseline-machine-final-regression-1791587894001417000/validation.json).
-- [Ten normal targets](../plan/evidence/component-baseline-product-regression-1791587971638128000/validation.json), [ten CMake sanitizer targets](../plan/evidence/component-baseline-product-sanitized-1791587971638489000/validation.json).
-- [Ordinary CLI](../plan/evidence/component-baseline-product-cli-1791587971641234000/validation.json), [review disposition](../plan/evidence/component-baseline-product-cli-1791587971641234000/review-disposition.json).
+- [Machine/reference differential checks](../plan/evidence/component-baseline-machine-final-regression-1791587894001417000/validation.json) (unavailable).
+- [Ten normal targets](../plan/evidence/component-baseline-product-regression-1791587971638128000/validation.json) (unavailable), [ten CMake sanitizer targets](../plan/evidence/component-baseline-product-sanitized-1791587971638489000/validation.json) (unavailable).
+- [Ordinary CLI](../plan/evidence/component-baseline-product-cli-1791587971641234000/validation.json) (unavailable), [review disposition](../plan/evidence/component-baseline-product-cli-1791587971641234000/review-disposition.json) (unavailable).
 
 ## Paired intervention result and next priority
 

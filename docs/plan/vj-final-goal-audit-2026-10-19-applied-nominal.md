@@ -2,7 +2,7 @@
 
 As of 2026-10-18T16:39:29.977916+00:00. Scoped qualification passed; full replacement correctness did not.
 
-[Observation](metrics/vj-progress-observation-2026-10-19-applied-nominal.json) · [Sealed acceptance](evidence/applied-nominal-repair-20261018T160000Z/acceptance-scoped.json) · [Manifest](evidence/applied-nominal-repair-20261018T160000Z/payloads-final.json).
+[Observation](metrics/vj-progress-observation-2026-10-19-applied-nominal.json) · [Sealed acceptance](evidence/applied-nominal-repair-20261018T160000Z/acceptance-scoped.json) (unavailable) · [Manifest](evidence/applied-nominal-repair-20261018T160000Z/payloads-final.json) (unavailable).
 
 ## Accepted scope and movement
 

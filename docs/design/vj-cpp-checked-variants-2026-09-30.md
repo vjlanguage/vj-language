@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: design and runtime implementation in progress. Source enum execution and
 source database integration are not qualified.
@@ -78,7 +77,7 @@ complete checked alternative table, preserve the defining declaration and exact
 payload tuples, and remove that erasure in the C++ pipeline before admitting
 variant instructions. Runtime storage alone cannot establish source safety.
 
-[All-five build commands, hashes, and the remaining source failure](../plan/evidence/cpp-checked-variant-values-2026-09-30.json)
+[All-five build commands, hashes, and the remaining source failure](../plan/evidence/cpp-checked-variant-values-2026-09-30.json) (unavailable)
 record the qualification boundary. Review found no actionable issues in the
 runtime delta. Complete application metrics remain Unknown; no Rust edits or
 builds were performed.
@@ -137,14 +136,14 @@ The ordinary source checks exercise primitive alternatives, a heterogeneous
 Bool/Int/String tuple, a single forward-declared record payload, unit matching,
 parameter copies, and the imported recursive JsonValue object schema. Results
 and strategy-specific builds are recorded in
-[source execution evidence](../plan/evidence/cpp-variant-source-execution-2026-09-30.json).
+[source execution evidence](../plan/evidence/cpp-variant-source-execution-2026-09-30.json) (unavailable).
 The initial attempt is retained, including D's verifier failure, separately from
 the corrected revalidation. Component tests under all five CMake selections also
 reject malformed declared types, absent discriminants, and missing payloads;
-see [component evidence](../plan/evidence/cpp-variant-lowering-components-2026-09-30.json).
+see [component evidence](../plan/evidence/cpp-variant-lowering-components-2026-09-30.json) (unavailable).
 
 The complete VJBlog command still fails during static import preparation on
 `intrinsic.db`. No listener or equivalent workload starts in that probe:
-[application integration evidence](../plan/evidence/cpp-variant-application-probe-2026-09-30.json).
+[application integration evidence](../plan/evidence/cpp-variant-application-probe-2026-09-30.json) (unavailable).
 Source enum correctness does not qualify database pooling, source SqlValue Float
 execution, generic/nested enum coverage, full-app execution, or performance.

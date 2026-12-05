@@ -26,7 +26,7 @@ Native Debug passed 60/60; typed-slot Debug passed 58/58. Both builds and test r
 
 Emission fixtures exercise all ten actions, continuation resume, rejection of the old return value, malformed cursor words and null entries. Some fixtures intentionally isolate emission and are not complete admitted programs. Existing shared scheduler and HTTP lifecycle checks provide separate runtime evidence. None of these proves that full application async work reaches every generated entry.
 
-Exactly eight C++ files differ from the predecessor's 7,389 source identities. Rust/Cargo and workloads are unchanged. C++ review approved the protocol and acceptance wiring. [Retained logs, flags, source hashes and candidate snapshots](../plan/evidence/cpp-continuation-action-owner-2026-10-03/README.md).
+Exactly eight C++ files differ from the predecessor's 7,389 source identities. Rust/Cargo and workloads are unchanged. C++ review approved the protocol and acceptance wiring. [Retained logs, flags, source hashes and candidate snapshots](../plan/evidence/cpp-continuation-action-owner-2026-10-03/README.md) (unavailable).
 
 ## Remaining work and acceptance
 

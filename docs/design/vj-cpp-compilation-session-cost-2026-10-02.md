@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: diagnostic attribution and loader ownership implemented. Immutable builtin
 ownership and direct checked-CFG production remain proposed.
@@ -18,7 +17,7 @@ Three ordinary `vj run vjblog/api.vj` executions each validated all 19 public-re
 response contracts. Profiling uses the existing source-interface diagnostic flag;
 added clocks and output are disabled when that flag is absent.
 
-[Complete attribution, source and binary hashes, trace events, validation, and reproduction helper](../plan/evidence/cpp-semantic-initialization-attribution-2026-10-02.json).
+[Complete attribution, source and binary hashes, trace events, validation, and reproduction helper](../plan/evidence/cpp-semantic-initialization-attribution-2026-10-02.json) (unavailable).
 
 | Diagnostic interval | Round 1 ms | Round 2 ms | Round 3 ms |
 | --- | ---: | ---: | ---: |

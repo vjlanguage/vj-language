@@ -79,7 +79,7 @@ gain for these changed Node/harness inputs.
 
 ## Retention and reproduction
 
-[Evidence directory](../plan/evidence/node-wal-storage-owner-2026-10-04/)
+[Evidence directory](../plan/evidence/node-wal-storage-owner-2026-10-04/) (unavailable)
 contains the provisional attempt, review disposition, reviewed driver, exact
 commands/environments, input manifests, component output, raw application reports,
 filesystem checks and independent recheck. Application databases remain under

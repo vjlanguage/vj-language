@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: source contract integration in progress; runtime JSON operations are not
 qualified. The current public API includes dynamic parse/stringify and recursively
@@ -66,7 +65,7 @@ show that an unused unsupported Any host does not enter execution capture, while
 unused duplicate/foreign bindings still fail validation and a directly called
 Any host fails executable ABI admission. Existing backend execution tests in the
 same target remain enabled. Read-only C++ review found no actionable issues.
-[Reachability evidence](../plan/evidence/cpp-reachable-host-capture-2026-09-30.json)
+[Reachability evidence](../plan/evidence/cpp-reachable-host-capture-2026-09-30.json) (unavailable)
 records actual build selections, commands, outputs, and source hashes.
 
 B's frontend regression checks the canonical seven-alternative recursive enum,
@@ -75,7 +74,7 @@ constructs/matches an Integer and returns 42 through ordinary run. It performs n
 JSON parsing or serialization. A real dynamic parse call remains rejected by
 executable ABI admission. Wrong parameters and a private host call in unused
 bodies fail static checking; the latter prevents a main stdout sentinel.
-[Source evidence](../plan/evidence/cpp-json-source-contract-2026-09-30.json)
+[Source evidence](../plan/evidence/cpp-json-source-contract-2026-09-30.json) (unavailable)
 retains the initial unused-host failure and the corrected result. The complete
 application graph advances beyond intrinsic.json and stops at intrinsic.datetime.
 All A–E application performance metrics remain Unknown. No Rust/Cargo edits or

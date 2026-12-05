@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-02. Status: transport/service drain and POSIX standalone signal ownership implemented. All five ReleaseFast strategies pass the scoped pending-handler lifecycle cases and ordinary public-read comparison with normal exit. Complete lifecycle acceptance remains incomplete.
 
@@ -10,7 +9,7 @@ Date: 2026-10-02. Status: transport/service drain and POSIX standalone signal ow
 
 The retained checked-identifier-owner binaries were run through ordinary `vj run vjblog/api.vj` for each of the five C++ build flags. Each VJ and Node process completed 30 validated public-read responses before SIGTERM. All five C++ processes terminated with signal SIGTERM and no exit code; all five Node processes exited normally with code 0. Neither side required forced termination. These short runs verify shutdown behavior only and are not performance comparisons or full application parity.
 
-[Raw audit and compiler identities](../plan/evidence/cpp-lifecycle-audit-audit.json). The reproduction helper and complete per-strategy output are preserved under `docs/plan/evidence/cpp-lifecycle-audit-*`.
+[Raw audit and compiler identities](../plan/evidence/cpp-lifecycle-audit-audit.json) (unavailable). The reproduction helper and complete per-strategy output are preserved under `docs/plan/evidence/cpp-lifecycle-audit-*`.
 
 ## Owning root cause
 
@@ -46,8 +45,8 @@ The handler follows the [POSIX async-signal-safe function constraints](https://m
 
 The final typed-slot Debug binary completed two ordinary-source application runs: SIGTERM and SIGINT, each with concurrency 16 and 3,000 validated responses on health, posts and metadata. Both VJ and Node exited normally with code 0, no terminating signal and no forced kill. Harness-observed shutdown durations were 27.24/27.29 ms for SIGTERM and 28.30/27.11 ms for SIGINT (VJ/Node). These short Debug observations are lifecycle smoke results, not performance estimates. The signal was delivered after load completion; these runs do not prove drain under actively outstanding requests or source-level database close independently of process exit.
 
-- [Final binary identity and lifecycle results](../plan/evidence/cpp-direct-source-signal-shutdown-result-2026-10-02.json)
-- [Reproduction script](../plan/evidence/cpp-direct-source-signal-shutdown-run-2026-10-02.py)
+- [Final binary identity and lifecycle results](../plan/evidence/cpp-direct-source-signal-shutdown-result-2026-10-02.json) (unavailable)
+- [Reproduction script](../plan/evidence/cpp-direct-source-signal-shutdown-run-2026-10-02.py) (unavailable)
 
 At this initial smoke stage, outstanding checks included delivery during pending work and buffered output, abort and repeated signals, source database cleanup and port release, failure cases, pre-listen delivery and all-five ReleaseFast validation. The next section records subsequent checks and their limits. Previous performance scores belong to binaries without this signal owner and are not current-version acceptance evidence.
 
@@ -61,7 +60,7 @@ The marker precedes query submission. It establishes admitted handler work but d
 
 Subsequent ReleaseFast verification completed these same ordinary-command pending-handler cases for all five explicit C++ build flags. Each flag also completed ten paired public-read VJ/Node rounds, with normal exit required for all measured processes. The previously open all-five scoped check is now satisfied; broader lifecycle cases remain open. See [the current five-strategy results](vj-cpp-signal-owner-five-result-2026-10-02.md).
 
-[Ordinary-command raw results and compiler/fixture identities](../plan/evidence/cpp-signal-database-drain-debug-2026-10-02.json).
+[Ordinary-command raw results and compiler/fixture identities](../plan/evidence/cpp-signal-database-drain-debug-2026-10-02.json) (unavailable).
 
 Reproduction:
 

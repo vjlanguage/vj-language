@@ -71,7 +71,7 @@ admission, owner-thread settlement, failure and shutdown, then validate real log
 and writes before paired performance measurement. Keep authentication checks and
 normal product execution intact.
 
-[Commands, records, source identities and raw probe output](../plan/evidence/cpp-json-ingress-2026-10-02/SHA256SUMS.json).
+[Commands, records, source identities and raw probe output](../plan/evidence/cpp-json-ingress-2026-10-02/SHA256SUMS.json) (unavailable).
 Large retained binaries remain in `zig-out/performance/cpp-json-ingress-2026-10-02/`.
 Run `component_five.py`, `build_five.py`, `qualify_sources.py` and
 `native_checks.py full` / `native_checks.py asan` serially from that stage.

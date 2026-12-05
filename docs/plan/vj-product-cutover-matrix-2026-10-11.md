@@ -102,8 +102,8 @@ public-read requests at concurrency 1, 4, and 16 for source/program and the
 Node control. The reports retain absolute startup, throughput, p95,
 CPU-per-response, RSS, response-validation, and shutdown observations; their
 paired summaries record the corresponding ratios and confidence ranges. See
-the [VJ Blog source report](evidence/semantic-pack-host-contract-20261011/vjblog-source-scored-20261011.json)
-and [VJ Blog checked-program report](evidence/semantic-pack-host-contract-20261011/vjblog-program-scored-20261011.json).
+the [VJ Blog source report](evidence/semantic-pack-host-contract-20261011/vjblog-source-scored-20261011.json) (unavailable)
+and [VJ Blog checked-program report](evidence/semantic-pack-host-contract-20261011/vjblog-program-scored-20261011.json) (unavailable).
 
 The maintained async route contract also passed source and checked-program
 lanes after migrating its fixture and negative type contract to `std.http` and

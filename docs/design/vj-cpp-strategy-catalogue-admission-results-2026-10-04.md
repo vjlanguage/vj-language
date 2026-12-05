@@ -56,11 +56,11 @@ the new entry on the existing scheduler and requires the appended synchronous
 function to return through actual compiled dispatch within ten seconds. Permanent
 interpreter fallback cannot satisfy that assertion.
 
-[Build result](../plan/evidence/cpp-strategy-catalogue-admission-2026-10-04/tiered-layout-build-result.json)
-and [four executed tests](../plan/evidence/cpp-strategy-catalogue-admission-2026-10-04/tiered-execution-result.json)
+[Build result](../plan/evidence/cpp-strategy-catalogue-admission-2026-10-04/tiered-layout-build-result.json) (unavailable)
+and [four executed tests](../plan/evidence/cpp-strategy-catalogue-admission-2026-10-04/tiered-execution-result.json) (unavailable)
 are component evidence. The separate
-[Trace build](../plan/evidence/cpp-strategy-catalogue-admission-2026-10-04/trace-build-result.json)
-and [four Trace executions](../plan/evidence/cpp-strategy-catalogue-admission-2026-10-04/trace-execution-result.json)
+[Trace build](../plan/evidence/cpp-strategy-catalogue-admission-2026-10-04/trace-build-result.json) (unavailable)
+and [four Trace executions](../plan/evidence/cpp-strategy-catalogue-admission-2026-10-04/trace-execution-result.json) (unavailable)
 also pass. The Tiered build records 841 project input hashes; Trace records 839
 using its disclosed extension filter. Neither reports changed inputs during its
 build. This acquisition remains unsealed; complete dependency closure

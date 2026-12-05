@@ -49,13 +49,13 @@ The first integration failed real response correctness: Ready parked both old co
 
 ## Reproduction and retained evidence
 
-- [Ten-round analysis](../plan/evidence/cpp-writer-connection-budget-ten-rounds-20261008T154836Z/acceptance-analysis.json)
-- [Requirement-by-requirement audit](../plan/evidence/cpp-writer-connection-budget-ten-rounds-20261008T154836Z/completion-audit.json)
-- [Workload command](../plan/evidence/cpp-writer-connection-budget-ten-rounds-20261008T154836Z/mixed-command.json)
-- [Independent replay command](../plan/evidence/cpp-writer-connection-budget-ten-rounds-20261008T154836Z/replay-command.json)
-- [Product build command](../plan/evidence/cpp-writer-connection-budget-product-20261008T154309Z/build-command.json)
-- [Product source identities and snapshot](../plan/evidence/cpp-writer-connection-budget-product-20261008T154309Z/source-identities.json)
-- [Exact component population](../plan/evidence/cpp-writer-connection-budget-components-20261008T154309Z/population-check.json)
+- [Ten-round analysis](../plan/evidence/cpp-writer-connection-budget-ten-rounds-20261008T154836Z/acceptance-analysis.json) (unavailable)
+- [Requirement-by-requirement audit](../plan/evidence/cpp-writer-connection-budget-ten-rounds-20261008T154836Z/completion-audit.json) (unavailable)
+- [Workload command](../plan/evidence/cpp-writer-connection-budget-ten-rounds-20261008T154836Z/mixed-command.json) (unavailable)
+- [Independent replay command](../plan/evidence/cpp-writer-connection-budget-ten-rounds-20261008T154836Z/replay-command.json) (unavailable)
+- [Product build command](../plan/evidence/cpp-writer-connection-budget-product-20261008T154309Z/build-command.json) (unavailable)
+- [Product source identities and snapshot](../plan/evidence/cpp-writer-connection-budget-product-20261008T154309Z/source-identities.json) (unavailable)
+- [Exact component population](../plan/evidence/cpp-writer-connection-budget-components-20261008T154309Z/population-check.json) (unavailable)
 - [Design and failed-candidate history](../design/vj-bounded-native-execution-turn-2026-10-08.md)
 
 To reacquire, copy the retained acquisition script into a new unique directory under `docs/plan/evidence/`, preserving its authenticated product/workload references, then execute it. Completed directories are immutable inputs, not reusable output locations. Rebuilding requires a new prefix and fresh binary identities. Use a separate copy of an archive for replay so retained reports are not overwritten.

@@ -1,7 +1,7 @@
 # Final-goal audit: indexed expression lowering
 
 RED; goal active. [Board](metrics/CURRENT.md).
-[Authenticated evidence](evidence/indexed-expressions-20261018T094520Z/acceptance-scoped.json).
+[Authenticated evidence](evidence/indexed-expressions-20261018T094520Z/acceptance-scoped.json) (unavailable).
 
 G0/8, required portable consumers 0/6, two known blocker families open,
 all six performance categories unknown. No Node comparison ran.

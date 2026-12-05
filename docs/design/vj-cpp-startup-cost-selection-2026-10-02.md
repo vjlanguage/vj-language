@@ -104,8 +104,8 @@ It has no measured startup benefit and is not counted as resolving this gate.
 
 ## Evidence
 
-[Cost-selection records and raw-log hashes](../plan/evidence/cpp-startup-cost-selection-2026-10-02.json)
+[Cost-selection records and raw-log hashes](../plan/evidence/cpp-startup-cost-selection-2026-10-02.json) (unavailable)
 contain the six per-run sums, record counts, limitations and source comparisons.
 Original logs, qualification results and identities are retained in the
-[frontend evidence manifest](../plan/evidence/cpp-current-frontend-cost-2026-10-02/SHA256SUMS.json).
+[frontend evidence manifest](../plan/evidence/cpp-current-frontend-cost-2026-10-02/SHA256SUMS.json) (unavailable).
 No fresh application launch or performance run was performed for this reanalysis.

@@ -76,13 +76,13 @@ readiness of a different producer.
 
 1. Done 2026-11-03: frozen `v1.0.0-rc.1` at `5413d15e` on `release/v1.0.0-rc`
    with recorded producer identity
-   ([identity](evidence/rc-freeze-20261103-local/identity.json)). Still open:
+   ([identity](evidence/rc-freeze-20261103-local/identity.json) (unavailable)). Still open:
    release archive, tag, formal acceptance and an independent reproducible
    rebuild (R01-R04).
 2. Done 2026-11-03: the complete VJ-only gate passed on the rc.1 producer for
    native ARM64 macOS, including provider invalidation (C08) and warmed
    request-bound JIT in the source and program lanes
-   ([gate](evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json)).
+   ([gate](evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json) (unavailable)).
    The cancellation matrix by itself still shows no request-bound JIT lane.
 3. Fix the supported target matrix (R05) and the GC stress, checked fallback
    and deoptimization evidence for C09.

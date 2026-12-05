@@ -4,9 +4,9 @@
 
 The component runtime can complete authenticated host calls directly inside a
 checked frame turn. Existing phase timing surrounds scheduler-mediated effects
-and therefore does not measure the completed inline calls. Component cost
-profile schema v9 records caller-thread CPU time for those completed effects by
-compiler host identity.
+and therefore does not measure the completed inline calls. The component cost
+profile records caller-thread CPU time for completed effects by compiler host
+identity.
 
 This is diagnostic accounting only. It does not change host dispatch or the
 program result.
@@ -45,8 +45,9 @@ or owner thread remains a diagnostic failure, not a language-level effect.
 
 - Unit coverage verifies completed, discarded, unattributed, and sampled
   inline-effect records with a deterministic clock.
-- Current ARM64 source/program/AOT service checks must emit schema v9 and an
-  `inlineHostEffects` object while preserving response contracts and shutdown.
+- Current ARM64 source/program/AOT service checks must emit the current profile
+  schema and an `inlineHostEffects` object while preserving response contracts
+  and shutdown.
 - For VJ Blog `/health`, direct identity counts must reconcile with four
   `FsIsDirectory`, two `DbQuery`, and one `JsonStringifyValue` per validated
   response, allowing separately identified startup/readiness calls.

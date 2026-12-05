@@ -1,8 +1,7 @@
 # VJ startup restore order contract
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 Prepared `.vjimg` startup is a linear ownership handoff. A fresh process must
 observe these boundaries in order:

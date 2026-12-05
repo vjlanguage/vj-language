@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-02. Status: scoped implementation retained with controlled benefit.
 Full goal and full-language acceptance remain incomplete.
@@ -97,12 +96,12 @@ host transitions need further ownership/effect attribution.
 
 ## Evidence and reproduction
 
-[Five-strategy summary](../plan/evidence/cpp-owned-temporary-transfer-2026-10-02/summary.json),
-[controlled results](../plan/evidence/cpp-owned-temporary-transfer-2026-10-02/controlled-summary.json),
-[ordinary ownership fixtures](../plan/evidence/cpp-owned-temporary-transfer-2026-10-02/owned-acceptance.json),
-[legacy test failure](../plan/evidence/cpp-owned-temporary-transfer-2026-10-02/legacy-lowering-build.json),
-[allocation deltas](../plan/evidence/cpp-owned-temporary-transfer-2026-10-02/cpp-whole-program-aot-host-delta.json),
-and [checksums](../plan/evidence/cpp-owned-temporary-transfer-2026-10-02/SHA256-MANIFEST.json).
+[Five-strategy summary](../plan/evidence/cpp-owned-temporary-transfer-2026-10-02/summary.json) (unavailable),
+[controlled results](../plan/evidence/cpp-owned-temporary-transfer-2026-10-02/controlled-summary.json) (unavailable),
+[ordinary ownership fixtures](../plan/evidence/cpp-owned-temporary-transfer-2026-10-02/owned-acceptance.json) (unavailable),
+[legacy test failure](../plan/evidence/cpp-owned-temporary-transfer-2026-10-02/legacy-lowering-build.json) (unavailable),
+[allocation deltas](../plan/evidence/cpp-owned-temporary-transfer-2026-10-02/cpp-whole-program-aot-host-delta.json) (unavailable),
+and [checksums](../plan/evidence/cpp-owned-temporary-transfer-2026-10-02/SHA256-MANIFEST.json) (unavailable).
 
 Retained stage: `zig-out/performance/cpp-owned-temporary-transfer-2026-10-02`.
 Use its `build_five.py`, `qualify_owned.py`, `controlled_typed.py`,

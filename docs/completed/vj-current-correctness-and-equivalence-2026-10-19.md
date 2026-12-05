@@ -50,8 +50,8 @@ Node.js ratios remain unknown. No final-goal condition is newly declared closed.
 
 Evidence:
 
-- [Prerequisite and worker verification](../plan/evidence/correctness-refresh-20261019T075513Z/verification.json)
-  and [seal](../plan/evidence/correctness-refresh-20261019T075513Z/seal.json).
-- [Current HTTP verification](../plan/evidence/current-http-equivalence-20261019T081447Z/verification.json)
-  and [seal](../plan/evidence/current-http-equivalence-20261019T081447Z/seal.json).
+- [Prerequisite and worker verification](../plan/evidence/correctness-refresh-20261019T075513Z/verification.json) (unavailable)
+  and [seal](../plan/evidence/correctness-refresh-20261019T075513Z/seal.json) (unavailable).
+- [Current HTTP verification](../plan/evidence/current-http-equivalence-20261019T081447Z/verification.json) (unavailable)
+  and [seal](../plan/evidence/current-http-equivalence-20261019T081447Z/seal.json) (unavailable).
 - [Quantitative decision board](../plan/metrics/CURRENT.md).

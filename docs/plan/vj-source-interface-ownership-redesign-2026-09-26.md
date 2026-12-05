@@ -1,8 +1,7 @@
 # Source Interface Ownership Redesign (2026-09-26)
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 ## Decision Status
 
@@ -16,7 +15,7 @@ The exact import-declaration CPU sub-operation remains unresolved. This design a
 
 ## Evidence From the Current Implementation
 
-The source-cold profile prepared 50 source interfaces across 112 dependency edges in 90.64 ms, with 117.41 ms reported for semantic analysis including that interval. A subsequent instrumented run found 22 source-load records across 18 paths during implementation hydration. Their per-module diagnostic durations summed to 15.74 ms, including 2.33 ms of parsing and 9.64 ms of semantic binding. This is overlapping instrumented work, not a separate wall-time delta or proof of the total cold-start gap. Reproduction and full evidence boundaries are in [`vj-source-interface-profile-2026-09-26`](../research/evidence/vj-source-interface-profile-2026-09-26/README.md).
+The source-cold profile prepared 50 source interfaces across 112 dependency edges in 90.64 ms, with 117.41 ms reported for semantic analysis including that interval. A subsequent instrumented run found 22 source-load records across 18 paths during implementation hydration. Their per-module diagnostic durations summed to 15.74 ms, including 2.33 ms of parsing and 9.64 ms of semantic binding. This is overlapping instrumented work, not a separate wall-time delta or proof of the total cold-start gap. Reproduction and full evidence boundaries are in [`vj-source-interface-profile-2026-09-26`](../research/evidence/vj-source-interface-profile-2026-09-26/README.md) (unavailable).
 
 The code establishes these ownership facts:
 

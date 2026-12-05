@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-09-28; current C++ status updated 2026-09-30.
 
@@ -2286,7 +2285,7 @@ embedded NUL and distinct equal allocations. Invalid, foreign, stale and
 moved-from values fail explicitly. The regression is built under all five
 selected C++ schemes. Source IR comparison lowering and backend transport
 remain incomplete; the environment lifecycle fixture containing equality does
-not yet pass. [Contract](../design/vj-cpp-string-equality-contract-2026-09-30.md)
+not yet pass. [Contract](../design/vj-cpp-string-value-contracts.md)
 and correctness evidence (unavailable retained target: `evidence/cpp-string-value-equality-2026-09-30.json`)
 record this boundary. Application performance metrics remain Unknown.
 
@@ -2301,7 +2300,7 @@ comparison; no Rust source or ABI layout was changed. Conservative runtime
 call boundaries remain and are not claimed as a performance optimization.
 
 Evidence (unavailable retained target: `evidence/cpp-source-string-equality-2026-09-30.json`) records commands,
-outputs and source hashes. [Contract](../design/vj-cpp-string-equality-contract-2026-09-30.md)
+outputs and source hashes. [Contract](../design/vj-cpp-string-value-contracts.md)
 records the selected mechanism and its trace limitation.
 
 A fresh `vj-compiler run vjblog/api.vj` application probe failed before execution
@@ -2486,7 +2485,7 @@ uses explicit correct expected tags and values.
 
 All five product builds, five formal frontend checks, 40 backend test entries,
 and 15 ordinary source runs passed after the repair. The
-[string contract](../design/vj-cpp-string-concatenation-contract-2026-09-30.md)
+[string contract](../design/vj-cpp-string-value-contracts.md)
 records ownership, copying costs and the deferred representation decision.
 These checks do not establish native promotion, trace execution of host helpers,
 or application performance. The complete application still needs standard host

@@ -31,7 +31,7 @@ The candidate and all borrowed node pointers require the catalogue to outlive th
 
 ## Verification and review
 
-[Corrected command acquisition](../plan/evidence/cpp-session-type-catalogue-2026-10-04/corrected-commands.json)
+[Corrected command acquisition](../plan/evidence/cpp-session-type-catalogue-2026-10-04/corrected-commands.json) (unavailable)
 records four successful compile/run commands, ordinary and ASan/UBSan. Tests cover
 private preparation, exclusion and abandonment/retry, idempotent commit, pinned
 old addresses and IDs, recursive equivalence across captures, distinct scalar
@@ -85,14 +85,14 @@ positions. Commit and repeated commit prohibit ordinary scalar `operator new`.
 The current vector/map allocations use that form; the fixture does not intercept
 array or over-aligned allocation operators. No production allocator is replaced.
 
-[Eight fresh compile/run commands](../plan/evidence/cpp-session-type-catalogue-failure-gates-postprobe-2026-10-04/commands.json)
+[Eight fresh compile/run commands](../plan/evidence/cpp-session-type-catalogue-failure-gates-postprobe-2026-10-04/commands.json) (unavailable)
 pass normally and under ASan/UBSan. The compiler-emitted dependency records identify
 16 inputs, whose hashes match pre-acquisition values. Project input bytes are
 copied, and the external SDK metadata is hash-identified. These are explicit
 non-system dependencies, not a complete compiler/toolchain identity archive.
 This acquisition remains unsealed.
 
-[Actual Typed build and execution](../plan/evidence/cpp-session-type-catalogue-failure-gates-bound-2026-10-04/typed-commands.json)
+[Actual Typed build and execution](../plan/evidence/cpp-session-type-catalogue-failure-gates-bound-2026-10-04/typed-commands.json) (unavailable)
 configure and build both registered tests in Release `cpp-typed-slot-interpreter`
 and execute them successfully. The target's parent library and build registration
 are exercised; this does not establish that product source lowering uses the new
@@ -105,7 +105,7 @@ acquisition encountered a build-owner global `ps` timeout after a successful
 compiler exit. Both failures remain retained. The build-owner root was corrected:
 kernel-confirmed group absence skips global scanning, while an observation timeout
 keeps ownership live for bounded retry. Six owner regression tests pass.
-[Owner fix evidence](../plan/evidence/cpp-build-retirement-probe-2026-10-04/regressions.json).
+[Owner fix evidence](../plan/evidence/cpp-build-retirement-probe-2026-10-04/regressions.json) (unavailable).
 The final acquisition uses the corrected owner and pre-pinned SDK input.
 
 C++ and general reviews found no actionable correctness issue. Cross-capture

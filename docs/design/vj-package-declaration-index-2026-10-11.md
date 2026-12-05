@@ -203,7 +203,7 @@ shutdown after this change; the run measured 9.076 ms package discovery and
 10.228 ms root semantic analysis. These numbers are migration diagnostics, not
 Node.js parity evidence.
 
-Evidence: [`summary-package-type-resolver-v1.json`](../plan/evidence/vj-artifact-startup-20261011/summary-package-type-resolver-v1.json).
+Evidence: [`summary-package-type-resolver-v1.json`](../plan/evidence/vj-artifact-startup-20261011/summary-package-type-resolver-v1.json) (unavailable).
 
 Named import binding support remains in the prototype. It is not a product
 performance result and does not authorize a Node.js parity claim.

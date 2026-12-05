@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: component-snapshot; reviewed 2026-10-02 -->
 > **Applicability:** Component snapshot. The retained body describes this component at its recorded scope; commands, examples, versions, and feature lists have not been requalified for the current language direction. It is not a current release or language-support promise.
-> Use the [accepted product direction](../../docs/design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../../docs/design/vj-current-state-2026-10-02.md) for current entry points.
 
 Working examples demonstrating the VJ Express web framework.
 
@@ -278,6 +277,6 @@ listen(app, 3000);
 
 ## See Also
 
-- [stdlib/express/README.md](../../stdlib/express/README.md) - Full API documentation
+- [stdlib/express/README.md](../../stdlib/express/README.md) (unavailable) - Full API documentation
 - [examples/demos/expressDemo.vj](../demos/expressDemo.vj) - Original demo kept on the below-GA public demo lane, not a preferred GA onboarding entrypoint
 - [docs/express/express-operations-checklist.md](../../docs/express/express-operations-checklist.md) - Stage 9C operations checklist and deployment runbook template

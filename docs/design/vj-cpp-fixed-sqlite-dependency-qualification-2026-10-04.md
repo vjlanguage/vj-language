@@ -83,6 +83,6 @@ semantics, independent-connection and recovery gates before WAL integration.
 
 ## Evidence
 
-[Retained acquisition and verification](../plan/evidence/cpp-sqlite-fixed-upstream-qualification-2026-10-04/).
+[Retained acquisition and verification](../plan/evidence/cpp-sqlite-fixed-upstream-qualification-2026-10-04/) (unavailable).
 Component and full-native command receipts, source guards, exact test inventory,
 JUnit files and independent results are separate from product/performance claims.

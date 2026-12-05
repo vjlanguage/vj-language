@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: B source Task behavior and A-E common component correctness verified.
 Complete application performance remains unmeasured.
@@ -37,8 +36,8 @@ and checked-lowering tests, including wrong array layout/unknown layout rejectio
 and `[int]?` to `[string]` unwrap rejection. Read-only review's result-compatibility
 finding was fixed and reviewed as resolved.
 
-[B source evidence](../plan/evidence/cpp-nullable-array-task-source-2026-09-30.json)
-and [five component builds](../plan/evidence/cpp-nullable-array-five-components-2026-09-30.json).
+[B source evidence](../plan/evidence/cpp-nullable-array-task-source-2026-09-30.json) (unavailable)
+and [five component builds](../plan/evidence/cpp-nullable-array-five-components-2026-09-30.json) (unavailable).
 A/C/D/E source async Task integration is not established by shared component tests.
 General null argument conversion also remains incomplete.
 

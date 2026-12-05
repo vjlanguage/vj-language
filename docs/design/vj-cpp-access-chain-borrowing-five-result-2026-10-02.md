@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-02. Status: retained scoped implementation with controlled
 typed-slot benefit. Full language and goal acceptance remain incomplete.
@@ -93,12 +92,12 @@ escape, root and suspension contracts. Expected additional benefit is unknown.
 
 ## Evidence and reproduction
 
-[Five-strategy summary](../plan/evidence/cpp-access-chain-borrowing-2026-10-02/summary.json),
-[controlled samples](../plan/evidence/cpp-access-chain-borrowing-2026-10-02/controlled-summary.json),
-[product fixtures](../plan/evidence/cpp-access-chain-borrowing-2026-10-02/chain-acceptance.json),
-[sanitizer check](../plan/evidence/cpp-access-chain-borrowing-2026-10-02/asan-value-store.json),
-[allocation diagnostic](../plan/evidence/cpp-access-chain-borrowing-2026-10-02/cpp-whole-program-aot-host-delta.json),
-and [checksums](../plan/evidence/cpp-access-chain-borrowing-2026-10-02/SHA256-MANIFEST.json).
+[Five-strategy summary](../plan/evidence/cpp-access-chain-borrowing-2026-10-02/summary.json) (unavailable),
+[controlled samples](../plan/evidence/cpp-access-chain-borrowing-2026-10-02/controlled-summary.json) (unavailable),
+[product fixtures](../plan/evidence/cpp-access-chain-borrowing-2026-10-02/chain-acceptance.json) (unavailable),
+[sanitizer check](../plan/evidence/cpp-access-chain-borrowing-2026-10-02/asan-value-store.json) (unavailable),
+[allocation diagnostic](../plan/evidence/cpp-access-chain-borrowing-2026-10-02/cpp-whole-program-aot-host-delta.json) (unavailable),
+and [checksums](../plan/evidence/cpp-access-chain-borrowing-2026-10-02/SHA256-MANIFEST.json) (unavailable).
 
 Retained stage: `zig-out/performance/cpp-access-chain-borrowing-2026-10-02`.
 From the frozen source checkout, run `build_five.py`, `qualify_chain.py`,

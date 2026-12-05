@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-09-28
 Status: Replacement boundary selected; typed monomorphic prelude declarations, pre-execution host ABI linking, synchronous `std.io`/`std.json` adapters, and the clock/date adapters described below are implemented; broader application-service coverage remains incomplete
@@ -78,47 +77,16 @@ Chrono rather than reimplementing calendar rules in the host adapter. Sources:
 [Go `time`](https://pkg.go.dev/time),
 [Chrono `NaiveDateTime`](https://docs.rs/chrono/latest/chrono/struct.NaiveDateTime.html).
 
-## Source inventory and limits
+## Current scope
 
-A textual scan found 776 distinct underscore-prefixed call spellings in
-non-test `.vj` files below `stdlib/`. This is not a builtin count: it includes
-wrapper-local helpers and application/library implementation functions. The
-legacy semantic registration and contract headers also contain large groups
-of broad `any` contracts and variadic operations. Neither source is sufficient
-to derive accurate replacement signatures.
-
-A current Rust CLI diagnostic of the 85-source VJBlog/Express import closure
-against the legacy standard-library source reports 465 unresolved names:
-435 underscore-prefixed runtime calls and 30 other globals, across 26 source
-files in the earlier snapshot. These represent 394 distinct unresolved names.
-The selected production source has since removed its legacy array calls and
-direct `std.array` imports. The refreshed legacy-overlay probe reports the
-same unresolved-name total across 27 source files because the old `std.json`
-still imports the old `std.array`; the replacement's default import path does
-not. The fresh ordinary CLI probe on 2026-09-28 finds 18 directly imported
-`std.*` modules across VJBlog and Express, with eight missing from the
-replacement root: `std.object`, `std.dispatch`, `std.promise`, `std.net`,
-`std.process`, `std.crypto`, `std.task`, and `std.markdown`. The missing imports
-are concentrated in the old Express product graph; they are not a request to
-recreate its intrinsic surface. The new `std.url` query parser is implemented
-for migration to the replacement request/router model. These workload counts
-do not define a host ABI or justify porting the legacy intrinsic table.
-`std.env` is now implemented as an owned environment snapshot; see the
-[environment runtime boundary](vj-environment-runtime-boundary-2026-09-28.md)
-and the dated [VJBlog replacement standard-library
-inventory](../research/vjblog-replacement-standard-library-blockers-2026-09-28.md).
-The replacement now provides `std.clock` and `std.datetime`; VJBlog and the
-Express source use the new APIs for timestamps, elapsed measurements, UTC
-formatting/parsing, and asynchronous worker delays. The full VJBlog graph still
-still needs process, crypto, task, markdown, and migrated HTTP/database
-composition; the legacy Express imports also mention object, dispatch,
-promise, and network modules. Filesystem path/metadata and environment access
-are implemented, but file contents and application migration remain incomplete.
-
-Before adding an intrinsic, the implementation must identify its actual
-runtime owner and source callers, define the typed contract and failure/effect
-behavior, and prove the wrapper uses it. Undocumented or unused legacy entries
-do not migrate automatically.
+The source-only Rust package remains separate from the selected Zig/C++
+product. Host interfaces are explicit toolchain-owned graph nodes; only
+compiler-owned standard-library modules may import `intrinsic.*`, and the
+active host validates linked signatures before initialization. The current
+standard-library and application module inventory is owned by the source tree
+and package manifests; dated closure counts in archived probes are not current
+coverage claims. Add an intrinsic only for a typed standard-library wrapper
+with an identified runtime owner.
 
 ## Implementation boundary
 
@@ -184,42 +152,22 @@ provided by the importing module.
    only to source paths inside the toolchain standard-library root and rejects
    application packages rooted within that root. Host imports support named
    functions only; default and namespace imports fail semantic validation.
-5. Partially implemented: `intrinsic.io` provides stdout writes,
-   `intrinsic.json` provides JSON parse/stringify/validation,
+5. Implemented boundaries include `intrinsic.io` stdout writes,
+   `intrinsic.json` parse/stringify/validation,
    `intrinsic.env` provides owned process-environment snapshot access, and
    `intrinsic.url` provides ordered form-urlencoded query pairs through the
    `std.url` wrapper. Filesystem path/metadata, clock/date, HTTP, and SQLite
    adapters are also present at their typed boundaries; full application
-   lifecycle and behavior remain incomplete.
+   full application lifecycle and behavior remain incomplete.
 6. Not started: model generic/type-dependent call contracts, failures, effects,
    and host-value ownership without erasing them to `any`.
-7. Partially implemented: source wrappers for `std.io` and `std.json` pass
-   static checking and process-level behavior tests. The complete replacement
-   standard library has not been checked or validated.
-8. Partially implemented: the Rust `vj` binary target runs synchronous
-   zero-argument programs through the source driver. It is not wired into the
+7. Source wrappers for `std.io` and `std.json` have focused process-level
+   coverage; this does not establish full standard-library coverage.
+8. The Rust `vj` binary target runs asynchronous entry programs through the
+   source driver and validated CFG cache. It is not wired into the
    repository's current launcher, and no fixed application workload or
    performance metric has been validated.
 
-## Acceptance gates
-
-- A source import resolves to one canonical source module; an intrinsic import
-  resolves to one host module from the selected toolchain interface.
-- Repeated imports of one source or host module produce one graph node and one
-  declaration identity per exported item.
-- User packages cannot resolve any intrinsic namespace path, even if they
-  guess a valid host module or ABI key. Compiler-owned standard-library
-  modules can resolve only the host modules shipped by their selected
-  toolchain.
-- Host declarations are checked with the same type compatibility rules as
-  source functions and remain bodyless external declarations in the checked
-  program.
-- An absent or incompatible host ABI key is diagnosed before user initializers,
-  listeners, database mutations, or other program effects.
-- The graph never invents source text for a host module, and the parser is never
-  called for a host node.
-- Host contracts state sync/async behavior, failure mapping, and ownership
-  before the runtime exposes any operation that can suspend or retain values.
-- These structural and semantic gates do not count as performance evidence;
-  ordinary cold-source and warm-artifact application benchmarks remain
-  required.
+Host-node identity, import provenance, typed declarations, and pre-initializer
+link validation are enforced by the resolver, graph builder, and runtime linker
+fixtures. Their implementations own those mechanics.

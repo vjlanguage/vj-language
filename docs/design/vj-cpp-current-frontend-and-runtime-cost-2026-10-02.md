@@ -62,7 +62,7 @@ Independent inclusive VJ known-frame attribution finds continuation callbacks in
 
 ## Evidence and reproduction
 
-[SHA-256 archive manifest](../plan/evidence/cpp-current-frontend-cost-2026-10-02/SHA256SUMS.json) covers full frontend logs/traces, distinct parse/pass records, qualification results, source/binary/resource identities, sampler options/tool output, exported Running stacks, classifiers and summaries. Raw `.trace` bundles remain locally; exported XML is archived. Generated fixtures and executable binaries are excluded from the archive.
+[SHA-256 archive manifest](../plan/evidence/cpp-current-frontend-cost-2026-10-02/SHA256SUMS.json) (unavailable) covers full frontend logs/traces, distinct parse/pass records, qualification results, source/binary/resource identities, sampler options/tool output, exported Running stacks, classifiers and summaries. Raw `.trace` bundles remain locally; exported XML is archived. Generated fixtures and executable binaries are excluded from the archive.
 
 Run the recorded scripts serially from the repository root, retaining the primitive-stage products and resources:
 

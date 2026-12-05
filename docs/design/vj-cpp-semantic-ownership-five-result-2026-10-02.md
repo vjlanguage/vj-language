@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: measured checkpoint; the overall language goal is incomplete.
 
@@ -63,4 +62,4 @@ Full authenticated/mutating application behavior, media and HTML routes, warm ar
 
 ## Evidence
 
-[Full result](../plan/evidence/cpp-semantic-overload-owner-five-result-2026-10-02.json). Per-strategy raw JSON/logs, build manifests, source identities, fixture results, and orchestration scripts share the `cpp-semantic-overload-owner-five` evidence prefix. The immutable binaries are retained under `zig-out/performance/cpp-semantic-overload-owner-five-2026-10-02/`.
+[Full result](../plan/evidence/cpp-semantic-overload-owner-five-result-2026-10-02.json) (unavailable). Per-strategy raw JSON/logs, build manifests, source identities, fixture results, and orchestration scripts share the `cpp-semantic-overload-owner-five` evidence prefix. The immutable binaries are retained under `zig-out/performance/cpp-semantic-overload-owner-five-2026-10-02/`.

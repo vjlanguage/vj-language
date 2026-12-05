@@ -1,8 +1,7 @@
 # WF-POSTGA-010 Linux arm64 Container Evidence
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 **Cell:** `WF-POSTGA-010`  
 **Evidence class:** reproducible Linux arm64 container clean-profile run  
@@ -24,11 +23,15 @@ The compose lane mounts the checkout but uses separate tmpfs filesystems for
 `/workspace/zig-out` and `/workspace/.zig-cache`. The build therefore cannot
 reuse the macOS host's generated product or cache.
 
-## Command
+## Recorded command
 
 ```text
 VJ_ZIG=/opt/zig/zig bash scripts/workflow/gates/check_post_ga_010.sh
 ```
+
+This command was run at the recorded revision. Its Workflow targets are not
+registered by the current root build, and the gate script is no longer present
+in this checkout.
 
 ## Results
 

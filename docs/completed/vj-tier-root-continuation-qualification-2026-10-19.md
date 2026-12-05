@@ -2,7 +2,7 @@
 
 As of 2026-10-19T05:49:59.517730+00:00. **RED; goal active; complete replacement correctness remains open.**
 
-[Observation](../plan/metrics/vj-progress-observation-2026-10-19-tier-root-continuation.json) · [Verification](../plan/evidence/tier-root-continuation-20261019T053936Z/verification.json) · [Byte seal](../plan/evidence/tier-root-continuation-20261019T053936Z/seal.json) · [Design](../design/vj-tier-root-continuation-qualification-2026-10-19.md).
+[Observation](../plan/metrics/vj-progress-observation-2026-10-19-tier-root-continuation.json) · [Verification](../plan/evidence/tier-root-continuation-20261019T053936Z/verification.json) (unavailable) · [Byte seal](../plan/evidence/tier-root-continuation-20261019T053936Z/seal.json) (unavailable) · [Design](../design/vj-tier-root-continuation-qualification-2026-10-19.md).
 
 ## Development movement
 

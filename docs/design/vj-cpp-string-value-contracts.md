@@ -1,0 +1,5 @@
+# C++ string value contracts
+
+`ValueStore::concatenate_strings` validates both owners/kinds, checks combined length, materializes the exact bytes before publishing, and preserves embedded NUL. `strings_equal` compares byte sequences after the same handle validation; distinct handles with equal content compare equal. Compiler-owned `StringConcat`, `StringEqual`, and `StringNotEqual` identities are declared in [`compiler_host_contract.hpp`](../../include/vj/compiler_host_contract.hpp) and dispatched by [`component_string.hpp`](../../engine/cpp/include/vj/component_string.hpp).
+
+Implementation owners: [`value_store.cpp`](../../engine/cpp/src/value_store.cpp) and [`component_string.hpp`](../../engine/cpp/include/vj/component_string.hpp). Edge-case test sources: [`value_store_test.cpp`](../../engine/cpp/tests/value_store_test.cpp) and [`component_product_session_test.cpp`](../../tests/doctest/engine/component_product_session_test.cpp). The 2026-09-30 evidence JSON files are absent; this map makes no five-strategy or application-performance claim.

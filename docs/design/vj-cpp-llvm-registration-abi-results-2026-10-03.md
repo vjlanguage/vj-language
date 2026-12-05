@@ -105,7 +105,7 @@ Three separately instrumented typed-slot launches qualified 30,000 real public-r
 
 The generic-IR stage from the historical 75 ms generation is absent from ordinary C++ source execution. The next design question distinguishes complete semantic checking from executable materialization. Escaped route callbacks can be reachable in the whole program while not executing during startup. Static reachability counts alone do not decide whether their CFG/root maps belong on the startup critical path. Actual function demand must be measured before a lazy materialization owner is selected; this is not permission to skip uncalled-body diagnostics, GC roots or executable capability checks.
 
-[Final-generation raw measurements and checksums](../plan/evidence/cpp-llvm-registration-abi-owner-2026-10-03). [Registration design](vj-cpp-llvm-registration-owner-2026-10-03.md). [Archived preceding ABI-1 results](vj-cpp-llvm-registration-results-2026-10-03.md).
+[Final-generation raw measurements and checksums](../plan/evidence/cpp-llvm-registration-abi-owner-2026-10-03) (unavailable). [Registration design](vj-cpp-llvm-registration-owner-2026-10-03.md). [Archived preceding ABI-1 results](vj-cpp-llvm-registration-results-2026-10-03.md).
 
 ## Executable demand follow-up
 

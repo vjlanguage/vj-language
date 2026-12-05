@@ -1,17 +1,17 @@
 # WF-POSTGA-010 Evidence — Contextual-Control Lowering and Runtime
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
-**Status:** Implementation evidence updated; cell remains open pending the
-standard Linux arm64 clean-profile gate.
+**Status at the recorded revision:** Implementation evidence was updated; the
+cell remained open pending the standard Linux arm64 clean-profile gate.
 
 **Owner:** `WF-POSTGA-010`
 
 ## Implemented boundary
 
-The source path is now wired through the native VJ workflow boundary:
+At the recorded revision, the source path was wired through the native VJ
+workflow boundary:
 
 ```text
 delay/timer/awaitEvent source
@@ -22,7 +22,7 @@ delay/timer/awaitEvent source
   -> generated native operation metadata and native runtime seam
 ```
 
-The durable `awaitEvent` path now enforces:
+The durable `awaitEvent` path at that revision enforced:
 
 - exact workflow-instance correlation on recorded and claimed events;
 - atomic subscription + timeout-timer persistence;
@@ -34,16 +34,16 @@ The durable `awaitEvent` path now enforces:
 
 ## Focused evidence
 
-The reproducible focused gate is:
+The focused gate used for this historical run was:
 
 ```text
 scripts/workflow/gates/check_post_ga_010.sh
 ```
 
-It runs the grammar-ownership check and the three build commands below in
-order and prints each build summary; macOS arm64 currently completes the gate
-with inventory `17 accepted heads / 16 AST owners`, then `21/21`, `44/44`, and
-`49/49`.
+At the recorded revision, it ran the grammar-ownership check and the three
+build commands below. The root build graph no longer registers the Workflow
+targets, and this legacy gate was removed from the manual release workflow.
+The results below describe only the recorded 2026-08-16 run.
 
 On macOS arm64, with `-Dre2=false`:
 
@@ -83,16 +83,17 @@ The generated native fixture validates the three contextual operations,
 normalized values `5`, `7`, and `9`, binding `order.approved`, suspension IDs
 `1`, `2`, and `3`, and terminal success.
 
-Linux arm64 container evidence is now also available using the clean
+The historical Linux arm64 container run used the clean
 `docker/linux-release` lane. The same focused lowering/durable command passed
 `21/21`, the dynamic native gate passed `44/44`, and the static native gate
 passed `49/49`. The dynamic verifier consumes the Linux namespace's
 `libvj_core.so`; the static verifier consumes that namespace's
-`libvj_core.a`. On the latest rerun, the exact shared entrypoint
-`VJ_ZIG=/opt/zig/zig bash scripts/workflow/gates/check_post_ga_010.sh` passed all
-three gates. This is container evidence only and is recorded separately from
-hosted Linux-machine evidence. Full environment and namespace details are
-recorded in
+`libvj_core.a`. The recorded container run used the exact shared entrypoint
+`VJ_ZIG=/opt/zig/zig bash scripts/workflow/gates/check_post_ga_010.sh` and
+passed all three gates at that revision. This is container evidence only and
+is recorded separately from hosted Linux-machine evidence. The command is no
+longer available in the current checkout. Full environment and namespace
+details are recorded in
 `vj-language-native-workflow-post-ga-wfpostga010-linux-arm64-container-evidence-2026-08-16.md`.
 
 ## Remaining closure gate

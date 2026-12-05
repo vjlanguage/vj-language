@@ -2,7 +2,7 @@
 
 As of 2026-10-19T05:38:01.935730+00:00. **RED; goal active; complete replacement correctness remains open.**
 
-[Observation](../plan/metrics/vj-progress-observation-2026-10-19-active-host-close.json) · [Verification](../plan/evidence/active-host-close-20261019T052432Z/verification.json) · [Byte seal](../plan/evidence/active-host-close-20261019T052432Z/seal.json) · [Design](../design/vj-active-native-service-qualification-2026-10-19.md).
+[Observation](../plan/metrics/vj-progress-observation-2026-10-19-active-host-close.json) · [Verification](../plan/evidence/active-host-close-20261019T052432Z/verification.json) (unavailable) · [Byte seal](../plan/evidence/active-host-close-20261019T052432Z/seal.json) (unavailable) · [Design](../design/vj-active-native-service-qualification-2026-10-19.md).
 
 ## Development movement
 

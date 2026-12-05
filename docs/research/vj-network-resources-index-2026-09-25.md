@@ -1,8 +1,7 @@
 # VJ Network Resource Index
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 **Date:** 2026-09-25
 **Purpose:** Provide one entry point for research on the VJ network stack, HTTP server, and network performance.
@@ -25,7 +24,7 @@ VJ API / Express
 
 | Question | VJ material | Upstream primary source | Current status |
 |---|---|---|---|
-| Is the network migration still a bottleneck or active task? | [B10 closure evidence](../plan/evidence/vj-network-libhv-libuv-b10-closure/README.md) | [libuv releases](https://github.com/libuv/libuv/releases) | macOS/Linux arm64 migration is closed. Do not reopen it. Windows deferral is a platform-acceptance item. |
+| Is the network migration still a bottleneck or active task? | [B10 closure evidence](../plan/evidence/vj-network-libhv-libuv-b10-closure/README.md) (unavailable) | [libuv releases](https://github.com/libuv/libuv/releases) | macOS/Linux arm64 migration is closed. Do not reopen it. Windows deferral is a platform-acceptance item. |
 | Which layer parses, copies, and dispatches HTTP requests? | [Migration capability matrix](../plan/vj-network-libhv-to-libuv-migration-matrix-2026-08-31.md) | [Node llhttp binding](https://github.com/nodejs/node/blob/main/src/node_http_parser.cc), [llhttp state machine and generator](https://github.com/nodejs/llhttp) | Study parser and HTTP boundaries. Upstream parser benchmarks do not replace VJ end-to-end measurements. |
 | How are socket I/O, worker I/O, and callback ownership divided? | [Network resource lifecycle contract](../plan/vj-language-network-resource-task-contract-2026-07-30.md) | [libuv design](https://docs.libuv.org/en/v1.x/design.html), [thread pool](https://docs.libuv.org/en/v1.x/threadpool.html), [Node event-loop guide](https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop) | TCP network I/O runs on the loop thread; blocking file, DNS, or user work uses the shared worker pool; VJ callbacks must resume on their owner. |
 | Where are timeout, close, and cancellation semantics defined? | [Timeout and close contract](../plan/vj-language-network-timeout-close-contract-2026-07-30.md) | [libuv handles and requests](https://docs.libuv.org/en/v1.x/design.html) | The VJ contract is normative; libuv lifecycle rules provide only the lower-level boundary. |
@@ -51,7 +50,7 @@ The network topic alone provides no evidence that the libuv migration caused or 
 |---|---|---|
 | Backend capabilities, API mapping, and B00–B10 acceptance | [`vj-network-libhv-to-libuv-migration-matrix-2026-08-31.md`](../plan/vj-network-libhv-to-libuv-migration-matrix-2026-08-31.md) | Migration decisions and capability matrix. B00–B10 are closed; use as historical architecture and acceptance evidence, not as an open queue. |
 | Migration schedule, dependencies, and deferrals | [`vj-network-libhv-to-libuv-reverse-schedule-2026-09-02.md`](../plan/vj-network-libhv-to-libuv-reverse-schedule-2026-09-02.md) | Audit the completed migration scope and Windows deferral; not a new implementation plan. |
-| Final libhv removal evidence | [`b10-closure/README.md`](../plan/evidence/vj-network-libhv-libuv-b10-closure/README.md) | Migration endpoint, including maintenance cleanup, focused suites, VM/native checks, packaging, and SBOM evidence. |
+| Final libhv removal evidence | [`b10-closure/README.md`](../plan/evidence/vj-network-libhv-libuv-b10-closure/README.md) (unavailable) | Migration endpoint, including maintenance cleanup, focused suites, VM/native checks, packaging, and SBOM evidence. |
 | VJ network handles and task/GC/shutdown ownership | [`vj-language-network-resource-task-contract-2026-07-30.md`](../plan/vj-language-network-resource-task-contract-2026-07-30.md) | Consult for handle capture, cancellation, `defer`, and runtime shutdown. |
 | Network API layering | [`vj-language-network-http-library-boundary-2026-07-30.md`](../plan/vj-language-network-http-library-boundary-2026-07-30.md) | Responsibilities of `std.net`, `std.http`, and HTTP frameworks. |
 | Timeout and close semantics | [`vj-language-network-timeout-close-contract-2026-07-30.md`](../plan/vj-language-network-timeout-close-contract-2026-07-30.md) | Language contracts for timeout, half-close, and close behavior. |

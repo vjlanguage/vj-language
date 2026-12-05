@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 **Status: rejected as a performance solution.** The experiment remains
 selectable for reproducibility, but `eager` stays the default. It does not
@@ -47,7 +46,7 @@ observation served the ordinary cold-source `vj run vjblog/api.vj` path and
 300 validated responses at concurrency 1, 4, and 16. Every measured response
 body and relevant header passed the shared Node-equivalent contract. Raw rows,
 build identities, and deterministic bootstrap intervals are in
-[`cpp-ir-startup-eager-reachable-interleaved-2026-10-01.json`](../plan/evidence/cpp-ir-startup-eager-reachable-interleaved-2026-10-01.json).
+[`cpp-ir-startup-eager-reachable-interleaved-2026-10-01.json`](../plan/evidence/cpp-ir-startup-eager-reachable-interleaved-2026-10-01.json) (unavailable).
 
 | Concurrency | Reachable/eager ready time | Reachable/eager throughput | Reachable/eager p95 | Reachable/eager CPU/response | Reachable/eager RSS |
 | ---: | ---: | ---: | ---: | ---: | ---: |

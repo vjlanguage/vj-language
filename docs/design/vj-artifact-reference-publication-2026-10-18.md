@@ -1,6 +1,7 @@
 # One artifact body and reference publication boundary
 
-Status: implementation in progress; acceptance unproven.
+Status: historical implementation checkpoint. The source links below describe
+the retained publication path.
 
 ## Evidence and design comparison
 
@@ -41,9 +42,12 @@ The synchronous artifact entry borrows the caller's source for its full duration
 The initial component and optimized owner retain their generation/source lifetimes
 until replacement component creation succeeds. Existing body-job transactions and
 locks publish immutable bodies and proofs; no new concurrent ownership is added.
-Allocation/admission failure returns the existing diagnostic and publishes no
-artifact file. Partial checked body publication may remain valid in the source
-owner, using the existing retry semantics; no user effects execute while building.
+Preparation failures occur before the artifact writer. The CLI publishes the
+artifact and its source manifest in separate steps. A manifest write failure
+can therefore leave an artifact file even though the command reports failure.
+Adjacent reuse requires a matching manifest on the next launch.
+[Artifact writer](../../engine/cpp/src/cpp_product_artifact.cpp) ·
+[CLI publication order](../../src/main.cpp)
 No format change is required: canonical exports and reference rows already have
 wire representations. A changed executable producer invalidates older packages;
 retain the old producer/artifacts and all failed acquisitions as historical data.
@@ -73,7 +77,7 @@ the artifact encoder retains full certificate admission. Keep the separate
 transactional certificate-refresh primitive used by admission-failure tests; it
 publishes no bodies and is not an alternate execution owner.
 
-## Further application-provider failure
+## Historical application-provider failure
 
 `cli-v1` passes source, ordinary program/AOT construction and execution, then fails
 at valid explicit application-interface execution before the manifest mutation.
@@ -82,10 +86,11 @@ but `compile_checked_graph` loads only one optional standard artifact and perfor
 all external registration under that branch. The semantic owner is present;
 the executable provider is absent. Do not relabel that declaration as source,
 substitute an environment selector, or count manifest-only invalidation as tested.
-General graph-owned provider admission remains an open part of B2. It must bind
-canonical exports to one combined closure and account for overlapping transitive
-packages, global/initializer ownership and retained storage generations; arbitrary
-function-only slicing would duplicate or lose runtime data ownership.
+The retained compiler collects provider paths from graph nodes with authenticated
+executable owners, canonicalizes the paths, and rejects conflicting file identities.
+The fixture includes stale, refreshed, and nested application providers.
+[Provider discovery](../../engine/cpp/src/cpp_product_compile.cpp) ·
+[Publication fixture](../../engine/cpp/tests/artifact_reference_publication_test.py)
 
 Scoped review also finds spelling/path-stem fallbacks in execution-instance
 external alias lookup. The general provider boundary must register exact canonical

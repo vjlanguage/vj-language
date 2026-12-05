@@ -2,10 +2,9 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-09-28
-Status: Product entrypoint cut over to the replacement router with 32 routes; security headers, request IDs, Origin policy, CORS preflight, and bounded fixed-window rate limiting now use replacement middleware/runtime; post/page/media mutations and remaining shared middleware parity remain incomplete
+Status: Product entrypoint uses the replacement router for public, authentication, admin-read, taxonomy, and site-settings routes; post/page/media mutations and whole-application route parity remain incomplete
 Scope: Replace the VJBlog Express application graph with one VJ-owned HTTP router and the replacement `std.http` runtime
 
 ## Current ownership and root cause
@@ -33,8 +32,8 @@ the VJBlog listener through the replacement router. Seven old imports remain
 in unreachable legacy Express modules; they are evidence about the retired
 graph, not a list of wrappers to recreate. The active entrypoint is exercised
 against a file-backed SQLite fixture over TCP. Full route parity remains
-incomplete because post/page/media mutations and shared middleware are not yet
-migrated.
+incomplete because post/page/media mutations and remaining middleware parity
+are not yet migrated.
 
 ## Target application composition
 
@@ -86,12 +85,12 @@ conflicts, create/update/delete responses, join cleanup, settings readback, and
 author profile persistence. The services value is immutable for the route-
 table lifetime and captured by route closures. Post/page/media mutation routes
 remain unmigrated. Security headers, request IDs, Origin checks, and configured
-CORS preflight, and process-local fixed-window rate limiting now use the new VJ
-middleware/runtime owner and are tested over the product TCP path. Request
+CORS preflight, and process-local fixed-window rate limiting use the new VJ
+middleware/runtime owner and have product TCP coverage. Request
 logging, trusted-proxy deployment behavior, TLS listener support, transport
 body-limit error conversion, distributed rate limiting, and JSON
-not-found/handler-error mapping remain unmigrated and must be resolved before
-whole-app parity. The fixed-window state contract and its capacity trade-off
+not-found/handler-error mapping remain open. The fixed-window state contract
+and its capacity trade-off
 are recorded in the [rate-limit runtime decision](vj-http-rate-limit-runtime-boundary-2026-09-28.md).
 Admin reads and taxonomy lookups use
 `std.db.queryOrNull` only where an explicit fallback is defined; strict queries

@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-02. Status: experimental prototype removed from production source.
 
@@ -14,7 +13,7 @@ An earlier callback scheduling defect was fixed inside the prototype: socket cal
 
 The next transport design must own socket lifecycle and pending output independently of request dispatch lifecycle, including bodyless responses, keepalive reuse, client abort, and automatic uWebSockets close. Drain completion requires no admitted dispatch work and no pending output. Registering a process signal handler remains premature until that contract is correct.
 
-[Experimental patch](../plan/evidence/cpp-http-drain-rejected-prototype-2026-10-02.patch). The patch is diagnostic history only and must not be applied as a production solution. Rust and Cargo were not modified. The current five-strategy lifecycle failure remains unresolved.
+[Experimental patch](../plan/evidence/cpp-http-drain-rejected-prototype-2026-10-02.patch) (unavailable). The patch is diagnostic history only and must not be applied as a production solution. Rust and Cargo were not modified. The current five-strategy lifecycle failure remains unresolved.
 
 ## Socket-buffer interface experiment
 

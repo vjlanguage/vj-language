@@ -83,5 +83,5 @@ wire the normal product profile and rebuild all five policies for equivalent
 Node.js comparisons. No gain is assigned to this component before that comparison.
 
 [Lifecycle contract](vj-cpp-sqlite-storage-lifecycle-contract-2026-10-04.md).
-[Component evidence](../plan/evidence/cpp-sqlite-storage-config-2026-10-04/component-qualification.json).
-[Final JUnit report](../plan/evidence/cpp-sqlite-storage-config-2026-10-04/final-component-junit.xml).
+[Component evidence](../plan/evidence/cpp-sqlite-storage-config-2026-10-04/component-qualification.json) (unavailable).
+[Final JUnit report](../plan/evidence/cpp-sqlite-storage-config-2026-10-04/final-component-junit.xml) (unavailable).

@@ -46,9 +46,11 @@ It does not claim the full Rust architecture or implemented portable encoding.
   callable expression IDs must be unique, in bounds and have checked bindings.
   Host signatures retain compiler contract validation. Root and binding snapshots
   use checked records, never a rewalk of executable syntax.
-- Deferred jobs and discovery share the exact cached immutable body. Sealing is
-  synchronized by the existing body-cache mutex. No source analyzer is required
-  for a cache hit; publication needs the source analyzer only once on a miss.
+- Discovery and deferred jobs share the immutable body cache.
+  `typed_body_for` checks the cache under its mutex. On a miss it materializes
+  a body from the package store when available, or seals a source analyzer
+  summary. [Body cache](../../engine/cpp/include/vj/checked_execution_instances.hpp) ·
+  [Retained-body fixture](../../engine/cpp/tests/support/checked_callable_entry.hpp)
 - Source declaration, type and binding pointers remain generation provenance.
   They are not durable wire IDs; the portable codec must replace/authenticate
   those edges. No source-free package acceptance is claimed here.

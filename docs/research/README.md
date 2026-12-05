@@ -1,8 +1,7 @@
 # VJ Research Resource Index
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 This directory is the entry point for research on the VJ language, compiler, and runtime. Choose resources from measured VJ problems, study mature implementations, and turn findings into VJ decisions and validation work. Do not collect links merely to maximize cross-language coverage.
 
@@ -40,7 +39,7 @@ This directory is the entry point for research on the VJ language, compiler, and
 
 - [Node.js diagnostics](https://nodejs.org/en/learn/diagnostics) and [Node flame graphs](https://nodejs.org/en/learn/diagnostics/flame-graphs): production-path sampling.
 - [Go diagnostics and pprof](https://go.dev/doc/diagnostics) and [Linux perf](https://perf.wiki.kernel.org/index.php/Main_Page): CPU, heap, blocking, lock, and sampling tools.
-- Keep VJ measurement evidence separate from the external-source shelf: HTTP and Node comparison data (unavailable retained target: `evidence/vj-default-http-node-runtime-2026-09-25/`) and [JIT symbol-mapping experiment](evidence/vj-jit-code-map-2026-09-25/). Raw profiles and benchmark files are evidence attachments, not conclusions; link conclusions to the relevant analysis document.
+- Keep VJ measurement evidence separate from the external-source shelf: HTTP and Node comparison data (unavailable retained target: `evidence/vj-default-http-node-runtime-2026-09-25/`) and [JIT symbol-mapping experiment](evidence/vj-jit-code-map-2026-09-25/) (unavailable). Raw profiles and benchmark files are evidence attachments, not conclusions; link conclusions to the relevant analysis document.
 
 ## Resource governance
 

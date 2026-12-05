@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-02. Status: five compiled strategies validated on sampled public reads; overall goal incomplete.
 
@@ -39,7 +38,7 @@ Values below are medians with observed min–max ranges. Ratio intervals are 95%
 | cpuMsPerValidatedResponse | 0.15 [0.149, 0.152] | 0.075 [0.074, 0.077] | 1.993333–2.027027 | Unstable |
 | rssBytesAtEnd | 1.12452e+08 [1.12034e+08, 1.12706e+08] | 9.71244e+07 [9.26351e+07, 9.80419e+07] | 1.151121–1.208385 | Pass |
 
-[Raw observations](../plan/evidence/cpp-checked-identifier-owner-five-native.json).
+[Raw observations](../plan/evidence/cpp-checked-identifier-owner-five-native.json) (unavailable).
 
 ### typed-slot-interpreter
 
@@ -52,7 +51,7 @@ Values below are medians with observed min–max ranges. Ratio intervals are 95%
 | cpuMsPerValidatedResponse | 0.123 [0.122, 0.124] | 0.074 [0.073, 0.075] | 1.644324–1.671233 | Pass |
 | rssBytesAtEnd | 7.04266e+07 [7.01891e+07, 7.06642e+07] | 9.73619e+07 [9.29628e+07, 9.79763e+07] | 0.720067–0.739735 | Pass |
 
-[Raw observations](../plan/evidence/cpp-checked-identifier-owner-five-typed-slot-interpreter.json).
+[Raw observations](../plan/evidence/cpp-checked-identifier-owner-five-typed-slot-interpreter.json) (unavailable).
 
 ### tiered
 
@@ -65,7 +64,7 @@ Values below are medians with observed min–max ranges. Ratio intervals are 95%
 | cpuMsPerValidatedResponse | 0.2305 [0.227, 0.238] | 0.074 [0.073, 0.075] | 3.081081–3.167748 | Fail |
 | rssBytesAtEnd | 1.24805e+08 [1.18817e+08, 1.25649e+08] | 9.71571e+07 [9.26188e+07, 9.7665e+07] | 1.273478–1.347595 | Pass |
 
-[Raw observations](../plan/evidence/cpp-checked-identifier-owner-five-tiered.json).
+[Raw observations](../plan/evidence/cpp-checked-identifier-owner-five-tiered.json) (unavailable).
 
 ### trace
 
@@ -78,7 +77,7 @@ Values below are medians with observed min–max ranges. Ratio intervals are 95%
 | cpuMsPerValidatedResponse | 0.202 [0.199, 0.205] | 0.0745 [0.073, 0.075] | 2.700000–2.731532 | Fail |
 | rssBytesAtEnd | 8.8449e+07 [8.83098e+07, 8.86211e+07] | 9.74111e+07 [9.30775e+07, 9.80746e+07] | 0.903756–0.948312 | Pass |
 
-[Raw observations](../plan/evidence/cpp-checked-identifier-owner-five-trace.json).
+[Raw observations](../plan/evidence/cpp-checked-identifier-owner-five-trace.json) (unavailable).
 
 ### whole-program-aot
 
@@ -91,7 +90,7 @@ Values below are medians with observed min–max ranges. Ratio intervals are 95%
 | cpuMsPerValidatedResponse | 0.2475 [0.246, 0.25] | 0.074 [0.073, 0.075] | 3.315586–3.378378 | Fail |
 | rssBytesAtEnd | 1.30433e+08 [1.29155e+08, 1.31236e+08] | 9.73537e+07 [9.27334e+07, 9.77633e+07] | 1.333054–1.377906 | Pass |
 
-[Raw observations](../plan/evidence/cpp-checked-identifier-owner-five-whole-program-aot.json).
+[Raw observations](../plan/evidence/cpp-checked-identifier-owner-five-whole-program-aot.json) (unavailable).
 
 ## Correctness and controlled interpretation
 
@@ -105,4 +104,4 @@ Full authenticated/mutation/media/HTML equivalence, warm source-free artifact st
 
 Retained immutable binaries and helper scripts: `zig-out/performance/cpp-checked-identifier-owner-2026-10-02`. Run `run_acceptance.py`, `run_builtin_fixtures.py`, and `run_controlled_comparison.py` sequentially. The controlled baseline is the retained contiguous-activation typed-slot binary.
 
-[Stage manifest](../plan/evidence/cpp-checked-identifier-owner-stage.json) records build flags, compiler/launcher/source/helper hashes, environment, source revision, and dirty-worktree status. Logs and helper copies are preserved under `docs/plan/evidence/cpp-checked-identifier-owner-*`.
+[Stage manifest](../plan/evidence/cpp-checked-identifier-owner-stage.json) (unavailable) records build flags, compiler/launcher/source/helper hashes, environment, source revision, and dirty-worktree status. Logs and helper copies are preserved under `docs/plan/evidence/cpp-checked-identifier-owner-*`.

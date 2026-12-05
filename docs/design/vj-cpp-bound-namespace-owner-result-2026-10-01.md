@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 ## Measured diagnosis and design
 
@@ -20,10 +19,10 @@ The focused module-owner test passes canonical namespace identity with a file ab
 
 ## Evidence
 
-- [Namespace compilation attribution](../plan/evidence/cpp-namespace-owner-cost-attribution-2026-10-01.json)
-- [Rejected type-cost hypothesis](../plan/evidence/cpp-ir-type-cost-attribution-2026-10-01.json)
-- [Production delta](../plan/evidence/cpp-bound-namespace-owner-change-2026-10-01.patch)
-- [Build identities](../plan/evidence/cpp-bound-namespace-owner-build-identities-2026-10-01.json)
+- [Namespace compilation attribution](../plan/evidence/cpp-namespace-owner-cost-attribution-2026-10-01.json) (unavailable)
+- [Rejected type-cost hypothesis](../plan/evidence/cpp-ir-type-cost-attribution-2026-10-01.json) (unavailable)
+- [Production delta](../plan/evidence/cpp-bound-namespace-owner-change-2026-10-01.patch) (unavailable)
+- [Build identities](../plan/evidence/cpp-bound-namespace-owner-build-identities-2026-10-01.json) (unavailable)
 
 All diagnostic source instrumentation was removed before the candidate product build. The initial A/B attempt overlapped focused-test compilation and is explicitly rejected for performance conclusions in the preserved diagnostic evidence. The admitted A/B run was started after both processes were terminal.
 
@@ -39,8 +38,8 @@ Ten alternating pairs per concurrency ran ordinary `vj run vjblog/api.vj` with 3
 
 All ten candidate/Node readiness ratios per concurrency were below 2; confidence interval upper bounds were also below 2. This passes the sampled-workload cold-source readiness gate for this build. Complete application differential parity, other strategies at this new stage, and valid-artifact warm startup remain unverified. The 300-response run does not prove sustained-runtime acceptance.
 
-- [Admitted controlled comparison](../plan/evidence/cpp-bound-namespace-owner-typed-ab-2026-10-01.json)
-- [Rejected compilation-overlap run](../plan/evidence/cpp-bound-namespace-owner-typed-ab-confounded-diagnostic-2026-10-01.json)
+- [Admitted controlled comparison](../plan/evidence/cpp-bound-namespace-owner-typed-ab-2026-10-01.json) (unavailable)
+- [Rejected compilation-overlap run](../plan/evidence/cpp-bound-namespace-owner-typed-ab-confounded-diagnostic-2026-10-01.json) (unavailable)
 
 ## Ten-round load confirmation
 
@@ -57,10 +56,10 @@ Concurrency 16, 10,000 requests per runtime per pair, ten alternating VJ/Node pa
 
 Units: readiness and p95 are milliseconds, CPU is milliseconds per validated response, RSS is bytes, throughput is responses per second. The raw evidence includes all observations, absolute ranges, quartiles, and confidence intervals. The sampled workload still excludes full application differential acceptance and warm valid-artifact startup. No overall goal completion is claimed.
 
-- [Load-confirmation evidence](../plan/evidence/cpp-bound-namespace-owner-typed-c16-10000-2026-10-01.json)
+- [Load-confirmation evidence](../plan/evidence/cpp-bound-namespace-owner-typed-c16-10000-2026-10-01.json) (unavailable)
 
 ## Post-repair diagnostic
 
 A separate traced run (not a benchmark) recorded `semantic.analysis` 29.153 ms, `source.interface-prepare` 28.433 ms, `ir.generate` 19.022 ms, `cpp.checked-program-lowering` 6.577 ms, `cpp.typed-program-setup` 10.328 ms. Semantic/interface scopes overlap and must not be added. Further gains must be established by new operation attribution; full application initialization remains incompletely attributed.
 
-- [Post-repair trace](../plan/evidence/cpp-bound-namespace-owner-current-startup-phase-2026-10-01.json)
+- [Post-repair trace](../plan/evidence/cpp-bound-namespace-owner-current-startup-phase-2026-10-01.json) (unavailable)

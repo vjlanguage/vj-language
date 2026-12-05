@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Inventory VJ fenced documentation examples before compiling them."""
 
+import argparse
 import os
 from pathlib import Path
 import re
@@ -14,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[3]
 OUTPUT = ROOT / "docs/plan/vj-documentation-example-inventory.md"
 SEARCH_ROOTS = [ROOT / "README.md", ROOT / "docs", ROOT / "examples"]
 ACTIVE_SUFFIXES = {".md", ".markdown"}
-EXCLUDED_PARTS = {"completed", "bugs", "migration", "archive"}
+EXCLUDED_PARTS = {"completed", "bugs", "migration", "archive", "evidence"}
 CONTRACT_DOCS = {
     "docs/design/grammar.md",
     "docs/reference/language-reference.md",
@@ -115,9 +116,23 @@ def unsupported_collection_calls(
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write", action="store_true",
+                        help="refresh the full active-example inventory")
+    parser.add_argument("--compile-main", action="store_true",
+                        help="compile every standalone example containing func main")
+    parser.add_argument("--compile-doc", action="append", default=[], metavar="PATH",
+                        help="compile standalone examples from one active Markdown path")
+    parser.add_argument("--compile-contract", action="store_true",
+                        help="compile standalone examples from contract documents")
+    parser.add_argument("--compile-grammar-contract", action="store_true",
+                        help="compile all executable grammar examples")
+    args = parser.parse_args()
     records = extract()
     rendered = render(records)
-    if "--write" in sys.argv:
+    compiler_environment = os.environ.copy()
+    compiler_environment.setdefault("VJ_STDLIB_PATH", str(ROOT / "stdlib"))
+    if args.write:
         OUTPUT.write_text(rendered)
     elif not OUTPUT.exists() or OUTPUT.read_text() != rendered:
         print("ERROR: documentation example inventory is stale; run with --write")
@@ -137,18 +152,27 @@ def main() -> int:
         for failure in unsupported:
             print(f"  {failure}")
         return 1
-    if "--compile-main" in sys.argv:
+    if args.compile_main or args.compile_doc:
         failures = 0
-        candidates = [record for record in records if "func main" in record[3]]
+        selected_docs = set(args.compile_doc)
+        candidates = [record for record in records
+                      if record[2] == "executable" and "func main" in record[3]
+                      and (not selected_docs or record[0] in selected_docs)]
+        missing_docs = selected_docs - {record[0] for record in records}
+        if missing_docs:
+            print("ERROR: requested compile document is not in the active example inventory")
+            for path in sorted(missing_docs):
+                print(f"  {path}")
+            return 1
         print(f"Compiling standalone candidates: {len(candidates)}")
         for index, (path, line, _, text) in enumerate(candidates):
-            with tempfile.TemporaryDirectory(prefix="vj-doc-example-") as directory:
+            with tempfile.TemporaryDirectory(prefix="vj-doc-example-", dir=ROOT) as directory:
                 source = Path(directory) / f"example-{index}.vj"
-                output = Path(directory) / "example.o"
+                output = Path(directory) / "example"
                 source.write_text(text + "\n")
                 result = subprocess.run(
-                    [os.path.join(os.environ["VJ_ARTIFACT_ROOT"], "bin", "vj"), "build", str(source), "--emit", "obj", "-o", str(output)],
-                    cwd=ROOT, text=True, capture_output=True, timeout=60,
+                    [os.path.join(os.environ["VJ_ARTIFACT_ROOT"], "bin", "vj"), "build", str(source), "--emit", "executable", "-o", str(output)],
+                    cwd=ROOT, env=compiler_environment, text=True, capture_output=True, timeout=60,
                 )
                 if result.returncode != 0:
                     failures += 1
@@ -160,7 +184,7 @@ def main() -> int:
         print(f"Standalone documentation candidates: {len(candidates) - failures}/{len(candidates)} passed")
         if failures:
             return 1
-    if "--compile-contract" in sys.argv:
+    if args.compile_contract:
         candidates = [
             record for record in records
             if record[0] in CONTRACT_DOCS and record[2] == "executable"
@@ -169,13 +193,13 @@ def main() -> int:
         print(f"Contract documentation candidates: {len(candidates)}")
         failures = 0
         for index, (path, line, _, text) in enumerate(candidates):
-            with tempfile.TemporaryDirectory(prefix="vj-doc-contract-") as directory:
+            with tempfile.TemporaryDirectory(prefix="vj-doc-contract-", dir=ROOT) as directory:
                 source = Path(directory) / f"example-{index}.vj"
-                output = Path(directory) / "example.o"
+                output = Path(directory) / "example"
                 source.write_text(text + "\n")
                 result = subprocess.run(
-                    [os.path.join(os.environ["VJ_ARTIFACT_ROOT"], "bin", "vj"), "build", str(source), "--emit", "obj", "-o", str(output)],
-                    cwd=ROOT, text=True, capture_output=True, timeout=60,
+                    [os.path.join(os.environ["VJ_ARTIFACT_ROOT"], "bin", "vj"), "build", str(source), "--emit", "executable", "-o", str(output)],
+                    cwd=ROOT, env=compiler_environment, text=True, capture_output=True, timeout=60,
                 )
                 if result.returncode != 0:
                     failures += 1
@@ -187,7 +211,7 @@ def main() -> int:
         print(f"Contract documentation candidates: {len(candidates) - failures}/{len(candidates)} passed")
         if failures:
             return 1
-    if "--compile-grammar-contract" in sys.argv:
+    if args.compile_grammar_contract:
         grammar_records = [record for record in records if record[0] == "docs/design/grammar.md"]
         missing_main = [record for record in grammar_records
                         if record[2] == "executable" and "func main" not in record[3]]
@@ -199,13 +223,13 @@ def main() -> int:
         failures = 0
         print(f"Grammar documentation candidates: {len(grammar_records)}")
         for index, (path, line, _, text) in enumerate(grammar_records):
-            with tempfile.TemporaryDirectory(prefix="vj-doc-grammar-") as directory:
+            with tempfile.TemporaryDirectory(prefix="vj-doc-grammar-", dir=ROOT) as directory:
                 source = Path(directory) / f"example-{index}.vj"
                 output = Path(directory) / "example.o"
                 source.write_text(text + "\n")
                 result = subprocess.run(
                     [os.path.join(os.environ["VJ_ARTIFACT_ROOT"], "bin", "vj"), "build", str(source), "--emit", "obj", "-o", str(output)],
-                    cwd=ROOT, text=True, capture_output=True, timeout=60,
+                    cwd=ROOT, env=compiler_environment, text=True, capture_output=True, timeout=60,
                 )
                 if result.returncode != 0:
                     failures += 1

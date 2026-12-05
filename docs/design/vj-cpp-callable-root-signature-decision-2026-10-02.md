@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: implemented; focused tests, all-five ReleaseFast application comparisons and controlled retained typed-slot validation completed. Full goal acceptance remains incomplete.
 
@@ -24,7 +23,7 @@ Acceptance: existing scheduler/host-root tests plus explicit foreign/malformed f
 
 [V8 GlobalHandles](https://chromium.googlesource.com/v8/v8/+/refs/heads/main/src/handles/global-handles.cc) maintains owned handle nodes and separately visits strong roots. [cppgc persistent regions](https://chromium.googlesource.com/v8/v8.git/+/HEAD/include/cppgc/internal/persistent-node.h) expose allocated persistent nodes and root iteration. These mechanisms motivate keeping root registration tied to authoritative identity ownership. They do not imply that VJ can remove its current graph validation: value construction and mutation ownership would need separate evidence before that larger change.
 
-[Matched current diagnostic](../plan/evidence/cpp-signal-owner-request-profile-pair-2026-10-02.json). [Native callable-root disassembly](../plan/evidence/cpp-signal-owner-host-roots-disassembly-2026-10-02.txt).
+[Matched current diagnostic](../plan/evidence/cpp-signal-owner-request-profile-pair-2026-10-02.json) (unavailable). [Native callable-root disassembly](../plan/evidence/cpp-signal-owner-host-roots-disassembly-2026-10-02.txt) (unavailable).
 
 ## Validation result
 

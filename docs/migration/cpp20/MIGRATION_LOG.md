@@ -1,8 +1,7 @@
 # C++20 Migration Log
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 > **Historical chronology (2026-05 – 2026-06).** Migration is complete; production builds are C++20 single-track. For current status see [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) and [cpp-single-track-implementation-plan.md](../../plan/cpp-single-track-implementation-plan.md).
 

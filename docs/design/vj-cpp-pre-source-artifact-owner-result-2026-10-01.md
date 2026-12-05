@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 ## Confirmed defect
 
@@ -64,11 +63,11 @@ require the separate long sweeps.
 
 ## Evidence and reproduction
 
-- [Current source-phase diagnostic](../plan/evidence/cpp-current-owner-startup-diagnostic-2026-10-01.json)
-- [Current semantic graph diagnostic](../plan/evidence/cpp-current-owner-semantic-diagnostic-2026-10-01.json)
-- [Compiler-entry and listener attribution before removal](../plan/evidence/cpp-current-cli-listener-boundary-diagnostic-2026-10-01.json)
-- [Compiler-entry attribution after removal](../plan/evidence/cpp-removed-pre-source-owner-diagnostic-2026-10-01.json)
-- [Controlled ordinary-command comparison and binary hashes](../plan/evidence/cpp-pre-source-owner-ordinary-typed-ab-2026-10-01.json)
+- [Current source-phase diagnostic](../plan/evidence/cpp-current-owner-startup-diagnostic-2026-10-01.json) (unavailable)
+- [Current semantic graph diagnostic](../plan/evidence/cpp-current-owner-semantic-diagnostic-2026-10-01.json) (unavailable)
+- [Compiler-entry and listener attribution before removal](../plan/evidence/cpp-current-cli-listener-boundary-diagnostic-2026-10-01.json) (unavailable)
+- [Compiler-entry attribution after removal](../plan/evidence/cpp-removed-pre-source-owner-diagnostic-2026-10-01.json) (unavailable)
+- [Controlled ordinary-command comparison and binary hashes](../plan/evidence/cpp-pre-source-owner-ordinary-typed-ab-2026-10-01.json) (unavailable)
 
 Retained before/after artifact trees are under
 `zig-out/performance/pre-source-artifact-owner-2026-10-01/{baseline,typed}`.
@@ -140,11 +139,11 @@ A fresh ordinary-command lifecycle check of the retained typed build still
 failed: C++ exited by SIGTERM, whereas Node returned exit code zero. Neither
 required a forced kill. This idle-stop check is insufficient for in-flight
 shutdown acceptance even if it later passes; the current failure already blocks
-full lifecycle equivalence. [Current lifecycle evidence](../plan/evidence/cpp-pre-source-owner-graceful-lifecycle-2026-10-01.json).
+full lifecycle equivalence. [Current lifecycle evidence](../plan/evidence/cpp-pre-source-owner-graceful-lifecycle-2026-10-01.json) (unavailable).
 
-- [Focused correctness matrix, including the failure](../plan/evidence/cpp-pre-source-owner-five-correctness-2026-10-01.json)
-- [Five build identities and retained artifacts](../plan/evidence/cpp-pre-source-owner-five-build-identities-2026-10-01.json)
-- [Admission ownership delta](../plan/evidence/cpp-pre-source-artifact-owner-change-2026-10-01.patch)
+- [Focused correctness matrix, including the failure](../plan/evidence/cpp-pre-source-owner-five-correctness-2026-10-01.json) (unavailable)
+- [Five build identities and retained artifacts](../plan/evidence/cpp-pre-source-owner-five-build-identities-2026-10-01.json) (unavailable)
+- [Admission ownership delta](../plan/evidence/cpp-pre-source-artifact-owner-change-2026-10-01.patch) (unavailable)
 
 ### Absolute values, variation, and individual gates
 
@@ -154,7 +153,7 @@ RSS is bytes; throughput is responses per second. Ratio intervals are paired
 
 ### native
 
-[Raw evidence](../plan/evidence/cpp-pre-source-owner-five-native-public-read-c16-10000-2026-10-01.json)
+[Raw evidence](../plan/evidence/cpp-pre-source-owner-five-native-public-read-c16-10000-2026-10-01.json) (unavailable)
 
 | Metric | VJ median | Node median | VJ range | Ratio 95% interval | Gate |
 |---|---:|---:|---|---|---|
@@ -167,7 +166,7 @@ RSS is bytes; throughput is responses per second. Ratio intervals are paired
 
 ### typed
 
-[Raw evidence](../plan/evidence/cpp-pre-source-owner-five-typed-public-read-c16-10000-2026-10-01.json)
+[Raw evidence](../plan/evidence/cpp-pre-source-owner-five-typed-public-read-c16-10000-2026-10-01.json) (unavailable)
 
 | Metric | VJ median | Node median | VJ range | Ratio 95% interval | Gate |
 |---|---:|---:|---|---|---|
@@ -180,7 +179,7 @@ RSS is bytes; throughput is responses per second. Ratio intervals are paired
 
 ### tiered
 
-[Raw evidence](../plan/evidence/cpp-pre-source-owner-five-tiered-public-read-c16-10000-2026-10-01.json)
+[Raw evidence](../plan/evidence/cpp-pre-source-owner-five-tiered-public-read-c16-10000-2026-10-01.json) (unavailable)
 
 | Metric | VJ median | Node median | VJ range | Ratio 95% interval | Gate |
 |---|---:|---:|---|---|---|
@@ -193,7 +192,7 @@ RSS is bytes; throughput is responses per second. Ratio intervals are paired
 
 ### trace
 
-[Raw evidence](../plan/evidence/cpp-pre-source-owner-five-trace-public-read-c16-10000-2026-10-01.json)
+[Raw evidence](../plan/evidence/cpp-pre-source-owner-five-trace-public-read-c16-10000-2026-10-01.json) (unavailable)
 
 | Metric | VJ median | Node median | VJ range | Ratio 95% interval | Gate |
 |---|---:|---:|---|---|---|
@@ -206,7 +205,7 @@ RSS is bytes; throughput is responses per second. Ratio intervals are paired
 
 ### aot
 
-[Raw evidence](../plan/evidence/cpp-pre-source-owner-five-aot-public-read-c16-10000-2026-10-01.json)
+[Raw evidence](../plan/evidence/cpp-pre-source-owner-five-aot-public-read-c16-10000-2026-10-01.json) (unavailable)
 
 | Metric | VJ median | Node median | VJ range | Ratio 95% interval | Gate |
 |---|---:|---:|---|---|---|

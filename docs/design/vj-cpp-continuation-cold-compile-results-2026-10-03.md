@@ -1,10 +1,13 @@
-# C++ Direct Baseline Continuation Compilation: Verified Results
+# Historical C++ Direct Baseline Continuation Compilation Results
 
-Status: scoped component and application results. The broader language-performance goal remains active. Rust/Cargo inputs are unchanged. Only native ARM64 macOS ReleaseFast application behavior is qualified here.
+<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->
+> **Applicability:** Historical measurement record for the 2026-10-03 acquisition generation. Its raw acquisition directory is absent from this checkout; figures below are reported results, not independently verifiable current qualification.
+
+The record describes a scoped component and application comparison on native ARM64 macOS ReleaseFast. It does not establish current implementation status or current product qualification. Current product execution and native-baseline routing are mapped in [the current architecture](vj-current-architecture-2026-11-09.md); bounded native admission state is defined in [`native_continuation.hpp`](../../engine/cpp/include/vj/native_continuation.hpp), and baseline preparation is owned by [`component_execution_tiers.hpp`](../../engine/cpp/include/vj/component_execution_tiers.hpp).
 
 ## Root mechanism and replacement
 
-The current ordinary C++ source command already performs complete static checking and lowers directly to checked typed CFG. The historical generic-IR stage and its 44/75 ms diagnostic costs are not the current owner. This round replaces a separate request-time compiler owner.
+At the measured acquisition generation, the ordinary C++ source command performed complete static checking and lowered directly to checked typed CFG. The historical generic-IR stage and its 44/75 ms diagnostic costs are not the current owner. This round replaced a separate request-time compiler owner at that revision. Its class name is absent from current source.
 
 `NativeContinuationCompiler::compile` used to construct and verify LLVM continuation IR and invoke the generic native compiler on the runtime thread at the existing hot64 admission point. Each ordinary application requested ten asynchronous function bodies. Combined observations measured 27.222–29.939 ms of serialized compilation, with individual calls up to 6.135 ms. Foreground scalar-subset preparation and publication were far too small to explain that occupancy.
 
@@ -16,7 +19,7 @@ The shared direct emitter supports ARM64/x86-64 Mach-O and ELF. Only macOS ARM64
 
 ## Reproduction and qualification
 
-The [retained evidence](../plan/evidence/cpp-cold-continuation-direct-mc-2026-10-03/README.md) binds 7,414 input identities, five fresh products, exact dependency/migrator identities, commands, environments, reports and terminal process groups. The source delta against the immediately preceding compiler generation is exactly `engine/cpp/src/native_codegen_program.cpp`. Build each policy with `scripts/maintenance/vj_build.sh -Dcpp-solution=<policy> -Doptimize=ReleaseFast`.
+The cited retained acquisition directory is absent from this checkout. The recorded comparison describes 7,414 input identities, five fresh products, dependency and migrator identities, commands, environments, reports and terminal process groups; these details cannot be independently checked here. The report states that the source delta against the immediately preceding compiler generation was `engine/cpp/src/native_codegen_program.cpp`. Its reproduction command belongs to that acquisition and is not a current qualification instruction.
 
 All 175 ordinary-source gates pass. Fresh focused native-codegen, shared-scheduler and strategy-call tests pass 3/3. An initial component driver selected a nonexistent target; that failed attempt is retained. The corrected driver selects actual registered targets, executes the nonempty CTest/JUnit matrix, and passes. It is not reported as a passing original attempt.
 
@@ -371,10 +374,6 @@ Time, CPU and memory gates require the upper paired median interval at or below 
 | Early | public-read | cpp-tiered-jit | Load CPU/valid response (ms) | 1 | 0.240930 | 0.108010 | 2.230630 |
 
 Extended individual gates: 1000 passed, 0 failed. Early individual gates: 497 passed, 3 failed. No rows are discarded or reclassified by the result writer.
-## Remaining owner and next gate
+## Historical result boundary
 
-The combined diagnostic still observes 107.995–158.134 ms of background compilation CPU per early-load process. Every response overlaps some background work. That correlation cannot discriminate slow requests or establish contention as the remaining latency cause. Scalar preparation/publication remains small. The synchronous continuation root is replaced and its reduction is confirmed; the remaining CPU/tail mechanism must be measured on the current generation rather than attributed by assumption.
-
-The next evidence-driven investigation must separate native scalar validation/root-map work, LLVM emission/materialization, worker scheduling and client/runtime pauses, especially around retained early-load outliers. Repeated validation and liveness of already compiled functions are source-level candidates, not yet quantified bottlenecks. Do not change thresholds, cancel more compiler work, prewarm a special application, or suppress failures to improve a short score.
-
-Keep the broader goal active until representative semantic contracts, normal artifact startup and complete resource/lifecycle boundaries are qualified. This component demonstrates a mature compiler mechanism with a measured application effect; it does not establish that all VJ bottlenecks are resolved.
+The remaining-owner analysis and proposed next measurements belonged to the 2026-10-03 generation. They are not current work instructions; the recorded open gates and correlations apply only to that acquisition.

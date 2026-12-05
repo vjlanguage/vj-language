@@ -5,7 +5,6 @@
 
 <!-- VJ-DOC-SCOPE: component-snapshot; reviewed 2026-10-02 -->
 > **Applicability:** Component snapshot. The retained body describes this component at its recorded scope; commands, examples, versions, and feature lists have not been requalified for the current language direction. It is not a current release or language-support promise.
-> Use the [accepted product direction](../../docs/design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../../docs/design/vj-current-state-2026-10-02.md) for current entry points.
 
 ## Overview
 The struct system in the VJ language has been significantly enhanced during this session. Structs are now a core feature with full support for:

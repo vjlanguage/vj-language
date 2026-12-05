@@ -14,7 +14,7 @@ The repository build default remains legacy. These results qualify the selected 
 
 ## Correctness and causal control
 
-Five ReleaseFast builds, fifteen route smoke checks and one hundred ordinary-source gates pass. Three assertion-active Debug components pass: SQLite connection, worker queue and database task service. They pass again with schema-2 observation enabled, recording 26 complete connection lifecycles. Additional regression cases cover parameter isolation, constraint-error recovery, schema replacement, detached rows, eviction pressure, oversized SQL and allocation-free C++ close/destruction. Read-only C++ review reports no blocking findings. A later correctness-only supplement, using unchanged production SQL sources, passes five assertion-active Debug database CTests, four successive C++ admission allocation failures, exact 64-entry LRU and charge-derived 2 MiB retention boundaries, oversized retirement, and binding-error recovery. SQLite C allocator fault injection and additional platforms remain unqualified. [Qualification commands and raw counters](../plan/evidence/cpp-sqlite-statement-owner-qualification-2026-10-03/README.md). These tests do not establish additional performance gains.
+Five ReleaseFast builds, fifteen route smoke checks and one hundred ordinary-source gates pass. Three assertion-active Debug components pass: SQLite connection, worker queue and database task service. They pass again with schema-2 observation enabled, recording 26 complete connection lifecycles. Additional regression cases cover parameter isolation, constraint-error recovery, schema replacement, detached rows, eviction pressure, oversized SQL and allocation-free C++ close/destruction. Read-only C++ review reports no blocking findings. A later correctness-only supplement, using unchanged production SQL sources, passes five assertion-active Debug database CTests, four successive C++ admission allocation failures, exact 64-entry LRU and charge-derived 2 MiB retention boundaries, oversized retirement, and binding-error recovery. SQLite C allocator fault injection and additional platforms remain unqualified. [Qualification commands and raw counters](../plan/evidence/cpp-sqlite-statement-owner-qualification-2026-10-03/README.md) (unavailable). These tests do not establish additional performance gains.
 
 Three separate instrumented nineteen-route acquisitions validate 120,000 responses. Each executes 56,874 queries/resets and twenty explicit prepare/finalize calls. SQLite automatic recompile work remains in step and is not counted as an explicit preparation. Instrumentation density changes, so those CPU intervals do not score performance.
 
@@ -39,7 +39,7 @@ Each table reports absolute medians and complete min–max ranges plus paired VJ
 | CPU per valid response, ms | 0.065125 (0.064833–0.065750) | 0.061542 (0.061417–0.061917) | 1.057435 [1.054770, 1.062962] |
 | End RSS, bytes | 85524480.000000 (84328448.000000–86097920.000000) | 114827264.000000 (114360320.000000–126320640.000000) | 0.738280 [0.678971, 0.747297] |
 
-[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-native-baseline.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-native-baseline.longer-extended-public-read.json) (unavailable).
 
 ### `cpp-typed-slot-interpreter`
 
@@ -52,7 +52,7 @@ Each table reports absolute medians and complete min–max ranges plus paired VJ
 | CPU per valid response, ms | 0.068958 (0.068667–0.069500) | 0.061667 (0.061250–0.061917) | 1.117886 [1.113514, 1.127027] |
 | End RSS, bytes | 45703168.000000 (45367296.000000–45989888.000000) | 114696192.000000 (114327552.000000–126287872.000000) | 0.398316 [0.362087, 0.400800] |
 
-[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-typed-slot-interpreter.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-typed-slot-interpreter.longer-extended-public-read.json) (unavailable).
 
 ### `cpp-tiered-jit`
 
@@ -65,7 +65,7 @@ Each table reports absolute medians and complete min–max ranges plus paired VJ
 | CPU per valid response, ms | 0.067583 (0.067333–0.067917) | 0.061667 (0.061417–0.061917) | 1.096620 [1.094727, 1.097973] |
 | End RSS, bytes | 97476608.000000 (96567296.000000–98648064.000000) | 114540544.000000 (114016256.000000–125861888.000000) | 0.850283 [0.844483, 0.857975] |
 
-[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-tiered-jit.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-tiered-jit.longer-extended-public-read.json) (unavailable).
 
 ### `cpp-trace-jit`
 
@@ -78,7 +78,7 @@ Each table reports absolute medians and complete min–max ranges plus paired VJ
 | CPU per valid response, ms | 0.070292 (0.069833–0.070833) | 0.061500 (0.061000–0.062000) | 1.142953 [1.137063, 1.148477] |
 | End RSS, bytes | 45752320.000000 (45629440.000000–46333952.000000) | 114589696.000000 (109772800.000000–125747200.000000) | 0.400773 [0.397762, 0.405953] |
 
-[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-trace-jit.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-trace-jit.longer-extended-public-read.json) (unavailable).
 
 ### `cpp-whole-program-aot`
 
@@ -91,7 +91,7 @@ Each table reports absolute medians and complete min–max ranges plus paired VJ
 | CPU per valid response, ms | 0.064042 (0.063750–0.065083) | 0.061583 (0.061333–0.062083) | 1.038591 [1.036490, 1.042713] |
 | End RSS, bytes | 86687744.000000 (86392832.000000–86867968.000000) | 114483200.000000 (114245632.000000–126124032.000000) | 0.756780 [0.754363, 0.757647] |
 
-[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-whole-program-aot.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-whole-program-aot.longer-extended-public-read.json) (unavailable).
 
 ## Authenticated category edits
 
@@ -106,7 +106,7 @@ Each table reports absolute medians and complete min–max ranges plus paired VJ
 | CPU per valid response, ms | 0.320500 (0.319000–0.325000) | 0.280000 (0.275000–0.286000) | 1.150540 [1.134752, 1.156786] |
 | End RSS, bytes | 87982080.000000 (87048192.000000–88981504.000000) | 99287040.000000 (99057664.000000–99926016.000000) | 0.884108 [0.878733, 0.891017] |
 
-[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-native-baseline.json).
+[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-native-baseline.json) (unavailable).
 
 ### `cpp-typed-slot-interpreter`
 
@@ -119,7 +119,7 @@ Each table reports absolute medians and complete min–max ranges plus paired VJ
 | CPU per valid response, ms | 0.331000 (0.329000–0.335000) | 0.282500 (0.281000–0.285000) | 1.175219 [1.164332, 1.182940] |
 | End RSS, bytes | 45301760.000000 (45203456.000000–45465600.000000) | 99483648.000000 (99106816.000000–99991552.000000) | 0.455205 [0.454216, 0.456770] |
 
-[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-typed-slot-interpreter.json).
+[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-typed-slot-interpreter.json) (unavailable).
 
 ### `cpp-tiered-jit`
 
@@ -132,7 +132,7 @@ Each table reports absolute medians and complete min–max ranges plus paired VJ
 | CPU per valid response, ms | 0.345000 (0.342000–0.355000) | 0.281000 (0.278000–0.292000) | 1.225988 [1.215753, 1.237410] |
 | End RSS, bytes | 110403584.000000 (108249088.000000–110837760.000000) | 99295232.000000 (98942976.000000–99827712.000000) | 1.109561 [1.108195, 1.114849] |
 
-[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-tiered-jit.json).
+[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-tiered-jit.json) (unavailable).
 
 ### `cpp-trace-jit`
 
@@ -145,7 +145,7 @@ Each table reports absolute medians and complete min–max ranges plus paired VJ
 | CPU per valid response, ms | 0.336000 (0.332000–0.342000) | 0.282000 (0.279000–0.285000) | 1.195382 [1.187624, 1.203943] |
 | End RSS, bytes | 45629440.000000 (45449216.000000–46006272.000000) | 99581952.000000 (98992128.000000–99909632.000000) | 0.458166 [0.456595, 0.460627] |
 
-[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-trace-jit.json).
+[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-trace-jit.json) (unavailable).
 
 ### `cpp-whole-program-aot`
 
@@ -158,7 +158,7 @@ Each table reports absolute medians and complete min–max ranges plus paired VJ
 | CPU per valid response, ms | 0.315000 (0.309000–0.320000) | 0.282500 (0.281000–0.288000) | 1.113074 [1.106007, 1.128114] |
 | End RSS, bytes | 88989696.000000 (88571904.000000–89227264.000000) | 99409920.000000 (99205120.000000–99991552.000000) | 0.894962 [0.889674, 0.896908] |
 
-[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-whole-program-aot.json).
+[Raw report](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/cpp-whole-program-aot.json) (unavailable).
 
 ## Interpretation and next owner
 
@@ -166,4 +166,4 @@ The connection-owned executable lifetime removes a measured repeated-compilation
 
 On reads, CPU per response remains 1.039–1.143x Node. On category edits it remains 1.113–1.226x Node. The remaining CPU gap must be attributed using the current generation. Tiered category-edit end RSS is 1.110x Node; memory is not uniformly lower. Source readiness satisfies the initial fixed-workload gate, but the SQL replacement did not establish a frontend startup gain. The canonical checked compilation-session/catalog and separated executable materialization replacement remain unfinished.
 
-[Statement ownership, phase CPU and control evidence](vj-cpp-sqlite-cost-boundary-2026-10-03.md). [Startup owner replacement](vj-cpp-checked-function-materialization-2026-10-03.md). [Commands and frozen evidence](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/README.md).
+[Statement ownership, phase CPU and control evidence](vj-cpp-sqlite-cost-boundary-2026-10-03.md). [Startup owner replacement](vj-cpp-checked-function-materialization-2026-10-03.md). [Commands and frozen evidence](../plan/evidence/cpp-sqlite-statement-owner-2026-10-03/README.md) (unavailable).

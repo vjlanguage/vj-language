@@ -8,7 +8,7 @@ All five products use the same 7,399 authenticated product inputs. This generati
 
 The ordinary source product path performs complete static checking before effects. Source artifacts/cache shortcuts, client diagnostics, startup tracing, tier tracing and experimental A/B selectors are disabled in formal acquisition. Cold source means no source artifact reuse; the OS file cache was not purged. Node 24.14.1 and Express 5.2.1 dependencies are pinned by 10,895 file identities.
 
-Build each policy with `scripts/maintenance/vj_build.sh -Dcpp-solution=<policy> -Doptimize=ReleaseFast`. Exact build, application, dataset and load commands are retained in the [evidence directory](../plan/evidence/cpp-emitter-binding-five-policy-2026-10-03/README.md). Acquisition drivers retain every pair and failure. Independent verifiers reproduce bootstrap statistics (10,000 samples, seed 20260927). Pairwise ratio medians are not quotients of marginal medians.
+Build each policy with `scripts/maintenance/vj_build.sh -Dcpp-solution=<policy> -Doptimize=ReleaseFast`. Exact build, application, dataset and load commands are retained in the [evidence directory](../plan/evidence/cpp-emitter-binding-five-policy-2026-10-03/README.md) (unavailable). Acquisition drivers retain every pair and failure. Independent verifiers reproduce bootstrap statistics (10,000 samples, seed 20260927). Pairwise ratio medians are not quotients of marginal medians.
 
 ## Qualification
 

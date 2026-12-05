@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-02. Status: ownership component accepted; no overall performance gain established.
 C++ only. Complete native program-state/async integration remains incomplete.
@@ -107,10 +106,10 @@ Complete native async, valid-artifact warm startup, authenticated writes/media, 
 
 Retained products: zig-out/performance/cpp-program-state-layout-roots-2026-10-02/. Run accept_serial.py then finish_acceptance.py serially against the frozen identities. Never rebuild or edit production sources during measurement. The first-control script uses the retained first-layout candidate; controlled_typed.py uses the pre-component host-registration product. Binary paths and guarded build configurations are recorded in builds.json.
 
-- [Final raw evidence and scripts](../plan/evidence/cpp-program-state-layout-roots-2026-10-02/summary.json)
-- [Controlled original/final results](../plan/evidence/cpp-program-state-layout-roots-2026-10-02/controlled-summary.json)
-- [Direct first/final results](../plan/evidence/cpp-program-state-layout-roots-2026-10-02/first-control/controlled-summary.json)
-- [Startup owner diagnostics](../plan/evidence/cpp-program-state-layout-roots-2026-10-02/startup-owner-summary.json)
-- [Preserved negative first candidate](../plan/evidence/cpp-program-state-layout-first-2026-10-02/controlled-summary.json)
-- [Source and binary verification](../plan/evidence/cpp-program-state-layout-roots-2026-10-02/final-identities.json)
-- [Evidence hashes](../plan/evidence/cpp-program-state-layout-roots-2026-10-02/SHA256SUMS)
+- [Final raw evidence and scripts](../plan/evidence/cpp-program-state-layout-roots-2026-10-02/summary.json) (unavailable)
+- [Controlled original/final results](../plan/evidence/cpp-program-state-layout-roots-2026-10-02/controlled-summary.json) (unavailable)
+- [Direct first/final results](../plan/evidence/cpp-program-state-layout-roots-2026-10-02/first-control/controlled-summary.json) (unavailable)
+- [Startup owner diagnostics](../plan/evidence/cpp-program-state-layout-roots-2026-10-02/startup-owner-summary.json) (unavailable)
+- [Preserved negative first candidate](../plan/evidence/cpp-program-state-layout-first-2026-10-02/controlled-summary.json) (unavailable)
+- [Source and binary verification](../plan/evidence/cpp-program-state-layout-roots-2026-10-02/final-identities.json) (unavailable)
+- [Evidence hashes](../plan/evidence/cpp-program-state-layout-roots-2026-10-02/SHA256SUMS) (unavailable)

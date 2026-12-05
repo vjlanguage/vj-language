@@ -47,7 +47,7 @@ binary under `zig-out`. Unstaged packaging requires the caller's canonical
 `VJ_ARTIFACT_ROOT` before output creation or build invocation. Explicit staged
 input remains subject to existing stage-content checks.
 
-[Focused verification](../plan/evidence/cpp-release-package-root-preflight-2026-10-04/verification.json)
+[Focused verification](../plan/evidence/cpp-release-package-root-preflight-2026-10-04/verification.json) (unavailable)
 checks five failure-boundary cases: missing root, empty root, shared root,
 explicit isolated root and explicit staged input. The first three fail before
 output creation or build invocation. The explicit-root case reaches staging with
@@ -75,7 +75,7 @@ owns build admission, process groups, timeout and disk protection. Existing nest
 release propagation passes the selected strategy and startup mode to child builds.
 This establishes argument routing, not final artifact identity.
 
-[Source-bound checks](../plan/evidence/cpp-release-entry-selection-2026-10-04/verification.json)
+[Source-bound checks](../plan/evidence/cpp-release-entry-selection-2026-10-04/verification.json) (unavailable)
 pass four test methods comprising 32 isolated entry invocations: all five C++
 strategies with both startup modes on both channels, legacy/eager, omitted flags,
 invalid selections and prebuilt rejection. The guarded wrapper and compiler are

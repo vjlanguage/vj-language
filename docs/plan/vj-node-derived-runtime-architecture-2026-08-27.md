@@ -1,8 +1,12 @@
-# Node-Derived VJ Runtime Architecture Plan
+# Node-derived runtime research record
 
-<!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+**Status:** Historical research and experiment record, dated 2026-08-27 through 2026-08-30. This file is not an implementation queue or current architecture authority. Its proposals, measurements, and acceptance gates describe the state at the dated checkpoints.
+
+For current product routing, see [VJ current architecture](../design/vj-current-architecture-2026-11-09.md). For current runtime ownership contracts, see [HTTP runtime boundary](../design/vj-http-runtime-boundary-2026-09-28.md), [native runtime values and roots](../design/vj-native-runtime-values-and-roots-2026-09-29.md), and [execution owner convergence](../design/vj-cpp-execution-owner-convergence-2026-10-05.md). These documents also remain dated records; verify present behavior in their cited source owners.
+
+The historical plan, acceptance batches, and experiment checkpoints are retained below as research provenance. The Node/V8 references pinned by the original investigation remain useful for mechanism research, but are not VJ implementation specifications.
+
+---
 
 Date: 2026-08-27
 
@@ -365,7 +369,7 @@ specializes hot code using observed representations. It is also the first order
 that can remove the measured approximately 2.2 ms owner-thread dispatch interval
 instead of merely moving its work between representations.
 
-## Execution batches
+## Historical execution batches (2026-08-27)
 
 | Batch | Deliverable | Gate |
 |---|---|---|
@@ -381,6 +385,8 @@ instead of merely moving its work between representations.
 | NDVJ-10 | Bytecode-linear baseline native compiler | Single-pass bytecode lowering, interpreter-compatible frames, builtin/runtime calls, compile-cost budget, debugger/profiler/exception parity |
 | NDVJ-11 | VM-realm libuv ownership | One `uv_loop_t`, handle registry, wakeup handle, task registry, and teardown path per VM realm; host-only compatibility realm remains explicit |
 | NDVJ-12 | Multi-realm lifecycle and scaling proof | Destroying one VM cannot cancel another VM's timer/work/socket; c1/c16/c64 owner-loop scaling, restart, cancellation, and leak checks |
+
+These batches record the original research plan; they are not current work order.
 
 ## Evidence baseline
 

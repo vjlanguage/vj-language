@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-09-27
 Status: Selected by user; read-only checked-program publication is implemented for the currently checked language subset; complete language coverage and runtime integration remain incomplete
@@ -68,11 +67,10 @@ and [TypeScript compiler options](https://www.typescriptlang.org/docs/handbook/c
 
 ## Selected policy
 
-The selected policy is Option A: all semantic errors in the entry point's
-reachable source graph must be reported before `main` or any user-visible side
-effect. This includes errors in uncalled function bodies. The user selected
-complete static checking on 2026-09-27. Runtime-dependent behavior remains a
-runtime concern; this policy does not attempt to predict dynamic I/O results.
+The user selected Option A on 2026-09-27. Semantic validation of the entry
+point's transitive static-import graph must complete before `main` or any
+user-visible side effect. This includes uncalled function bodies.
+Runtime-dependent behavior remains a runtime concern.
 If the product instead chooses a dynamic language model, specify its runtime
 error semantics separately rather than presenting lazy static checking as
 equivalent to eager checking.
@@ -117,16 +115,17 @@ execution, valid reachable programs run, unreachable unimported modules do not
 affect a program, and diagnostic output is deterministic across worker counts.
 Side-effect sentinels must remain untouched when semantic validation fails.
 
+The Rust CLI fixture requires a type error, exit status 1, and empty standard
+output for an invalid uncalled function. The C++ semantic fixtures check
+expression and block lambdas inside uncalled functions. The C++ launcher
+checks the source frontend before compiling it for execution.
+[Rust CLI fixture](../../engine/tests/cli.rs) ·
+[C++ semantic fixtures](../../tests/doctest/semantic/lambda_semantic_test.cpp) ·
+[C++ launcher](../../src/main.cpp)
+
 Benchmark the selected representative applications through ordinary
 `vj run app.vj`, first from clean source and then from a valid artifact. Report
 frontend phase costs without instrumentation in the scored runs. The cold
 source path must meet the active paired 2x gates; if it does not, profile and
 redesign the frontend or language contract. Do not weaken validation silently
 or use a prepared-only path to claim a pass.
-
-## Decision record
-
-On 2026-09-27, the user selected complete static checking before execution,
-including uncalled function bodies in reachable source units. This decision
-sets language behavior; it does not claim that an implementation or performance
-gate has passed.

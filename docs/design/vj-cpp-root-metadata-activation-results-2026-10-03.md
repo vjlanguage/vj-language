@@ -123,4 +123,4 @@ Source profiles previously assigned approximately 20 ms to complete semantic adm
 
 Effective-artifact hot startup, full application differential parity, peak RSS, additional applications/platforms and long-duration stability remain unknown. The overall goal remains active.
 
-[Current evidence](../plan/evidence/cpp-root-metadata-activation-owner-2026-10-03/final-qualification.json). [Retained comparison](../plan/evidence/cpp-root-metadata-activation-owner-2026-10-03/retained-comparison/summary.json). [Rejected candidate](../plan/evidence/cpp-root-map-demand-2026-10-03/retained-comparison/summary.json). [Ownership design](vj-cpp-checked-function-materialization-2026-10-03.md).
+[Current evidence](../plan/evidence/cpp-root-metadata-activation-owner-2026-10-03/final-qualification.json) (unavailable). [Retained comparison](../plan/evidence/cpp-root-metadata-activation-owner-2026-10-03/retained-comparison/summary.json) (unavailable). [Rejected candidate](../plan/evidence/cpp-root-map-demand-2026-10-03/retained-comparison/summary.json) (unavailable). [Ownership design](vj-cpp-checked-function-materialization-2026-10-03.md).

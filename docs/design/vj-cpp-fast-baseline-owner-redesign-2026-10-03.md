@@ -4,7 +4,7 @@ Status: native-baseline owner implemented; explicit admission-state correction a
 ordinary-source qualification pass. See the
 [current results, retained AOT failure and evidence limits](vj-cpp-baseline-admission-state-results-2026-10-03.md).
 Rust is outside this change. This decision follows the admitted six-process
-[worker cost evidence](../plan/evidence/cpp-native-worker-phases-2026-10-03/README.md).
+[worker cost evidence](../plan/evidence/cpp-native-worker-phases-2026-10-03/README.md) (unavailable).
 
 ## Confirmed cost and limits
 

@@ -79,7 +79,7 @@ Frozen input count: 7,315. Owned delta: four existing files (CMakeLists.txt, typ
 
 Serial reproduction scripts and exact commands are archived: verify_and_build.py, build_five.py, qualify_sources.py, measure.py, compare_five.py, summarize_five.py, controlled_native.py. Guarded product builds use scripts/maintenance/vj_build.sh -Dcpp-solution=<flag> -Doptimize=ReleaseFast. Measurements use node scripts/benchmarks/run_vjblog_api_baseline.mjs with the recorded source lane, cache setting, fixed paths, c16 and request count. Reproduction needs retained previous/current products and their resource bundles; an arbitrary rebuild cannot stand in for the measured revision.
 
-[Raw reports, source snapshots, scripts and checksum manifest](../plan/evidence/cpp-borrow-admission-2026-10-02/SHA256SUMS.json).
+[Raw reports, source snapshots, scripts and checksum manifest](../plan/evidence/cpp-borrow-admission-2026-10-02/SHA256SUMS.json) (unavailable).
 
 ## Next ownership boundary
 

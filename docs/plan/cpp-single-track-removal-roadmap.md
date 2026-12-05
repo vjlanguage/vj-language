@@ -1,8 +1,7 @@
 # C++ Single-Track Removal Roadmap
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 > **Status (2026-06-17):** Waves 1–4 **complete** (project-owned C eliminated; vendor C retained). Wave 4ks cleaned doc drift and stale file-header gate comments. Sections below marked *historical* describe pre-convergence state. See [cpp-single-track-implementation-plan.md](cpp-single-track-implementation-plan.md) for the wave log.
 

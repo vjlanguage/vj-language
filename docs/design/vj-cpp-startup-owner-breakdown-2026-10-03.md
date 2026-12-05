@@ -6,7 +6,7 @@ Status: retained dependency reanalysis plus implemented C++ lowering subphase in
 
 The historical 75 ms generic-IR cost is not the current C++ startup path. The ordinary C++ branch in `src/main.cpp` calls `vj_cpp_product_run` and returns before the legacy generic-IR branch. The current checked source owner still constructs every checked CFG body eagerly.
 
-The [retained input and aggregate evidence](../plan/evidence/cpp-startup-owner-breakdown-2026-10-03/summary.json) contains three authenticated diagnostic logs, their SHA-256 identities, and hashes of the inspected source. These are the previous activation-owner acquisition, not new runs. Each acquisition completed 10,000 validated public-read responses. Timers and synchronous diagnostic output affect timings; none of the following values is a comparative performance score.
+The [retained input and aggregate evidence](../plan/evidence/cpp-startup-owner-breakdown-2026-10-03/summary.json) (unavailable) contains three authenticated diagnostic logs, their SHA-256 identities, and hashes of the inspected source. These are the previous activation-owner acquisition, not new runs. Each acquisition completed 10,000 validated public-read responses. Timers and synchronous diagnostic output affect timings; none of the following values is a comparative performance score.
 
 ## Dependency checking attribution
 
@@ -79,7 +79,7 @@ type and binding owner boundaries rather than replacing the small AST walk alone
 The binding stage still requires decomposition; no individual reference-closure
 or nominal-query cost has been isolated.
 
-[Fresh commands, traces, product identities, source snapshots and qualification inputs](../plan/evidence/cpp-startup-subphases-2026-10-03/diagnostic/subphase-summary.json)
+[Fresh commands, traces, product identities, source snapshots and qualification inputs](../plan/evidence/cpp-startup-subphases-2026-10-03/diagnostic/subphase-summary.json) (unavailable)
 are archived with SHA-256 checksums. The retained predecessor/Node score remains
 the preceding activation-owner checkpoint; these instrumented values do not replace it.
 

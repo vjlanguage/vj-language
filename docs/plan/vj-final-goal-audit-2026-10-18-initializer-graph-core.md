@@ -3,7 +3,7 @@
 Date: 2026-10-18 Asia/Singapore. Status: RED, full replacement incomplete.
 
 [Current indicators](metrics/CURRENT.md) and
-[authenticated acquisition](evidence/initializer-graph-core-20261018T004706Z/acceptance-scoped.json)
+[authenticated acquisition](evidence/initializer-graph-core-20261018T004706Z/acceptance-scoped.json) (unavailable)
 are the current evidence boundary. The implementation decision precedes this
 change: [initialization graph](../design/vj-module-initialization-graph-2026-10-18.md).
 

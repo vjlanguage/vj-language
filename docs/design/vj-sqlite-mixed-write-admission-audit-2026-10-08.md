@@ -77,7 +77,7 @@ The next implementation boundary is pool writer tickets and connection reservati
 
 `SqlitePool` now owns intrusive FIFO writer tickets under its existing state mutex. Queued/granted-unbound writers reserve the last available connection; a bound writer leaves spare connections available to reads. Foreign/repeated ticket use is rejected. Bound authority cannot be destroyed until its recorded lease generation retires. Ticket and lease allocation failures preserve queue/slot invariants.
 
-[ASan/UBSan component evidence](../plan/evidence/cpp-writer-admission-component-v2-20261008T072439Z/README.md) and read-only C++ review pass. This API is not yet called by `DatabaseTaskService`; transaction cleanup pins and writable-query classification remain implementation work. The production binary and its failed workload are unchanged.
+[ASan/UBSan component evidence](../plan/evidence/cpp-writer-admission-component-v2-20261008T072439Z/README.md) (unavailable) and read-only C++ review pass. This API is not yet called by `DatabaseTaskService`; transaction cleanup pins and writable-query classification remain implementation work. The production binary and its failed workload are unchanged.
 
 
 ## Service integration component checkpoint
@@ -86,14 +86,14 @@ The C++ database service now requests FIFO writer authority before connection ad
 
 Completion drain collects ready retirement receipts before dispatching waiting jobs. This ordering releases the previous writer ticket before the next eligibility scan in the same owner turn; the reverse ordering could leave a successor waiting without guaranteed new notification. A deterministic service regression observes the next writer lease when the prior task settles. Generic INSERT RETURNING also passes through the service continuation.
 
-[ASan/UBSan acquisition](../plan/evidence/cpp-writer-handoff-green-20261008T074209Z/README.md) passes all four selected component targets, with unchanged input hashes and retained source snapshots. Read-only C++ review reports no further actionable finding in this integration scope. The earlier red record contains CTest exit 8 but lacks stdout/stderr, so the precise failing assertion is not independently established.
+[ASan/UBSan acquisition](../plan/evidence/cpp-writer-handoff-green-20261008T074209Z/README.md) (unavailable) passes all four selected component targets, with unchanged input hashes and retained source snapshots. Read-only C++ review reports no further actionable finding in this integration scope. The earlier red record contains CTest exit 8 but lacks stdout/stderr, so the precise failing assertion is not independently established.
 
 These are component results. Rebuild the ordinary ReleaseFast product, rerun semantic/read/write gates, and reproduce the original four-writer/twelve-reader workload before claiming the production failure fixed or scoring performance.
 
 
 ## Fair writer ordinary-product qualification — 2026-10-08
 
-[New binary qualification](../plan/evidence/cpp-fair-writer-product-20261008T074341Z/README.md) passes the guarded ReleaseFast build, 121 semantic commands, 1,116 expanded source/artifact/Node read responses and 32 write/fault cases. Recorded build inputs and the binary stayed unchanged.
+[New binary qualification](../plan/evidence/cpp-fair-writer-product-20261008T074341Z/README.md) (unavailable) passes the guarded ReleaseFast build, 121 semantic commands, 1,116 expanded source/artifact/Node read responses and 32 write/fault cases. Recorded build inputs and the binary stayed unchanged.
 
 The original four-writer/twelve-reader configuration now passes all four lanes: 14,000 valid responses, 400 complete lifecycles and 2,400 audit revisions each. Persistence before and after graceful shutdown, process retirement and independent replay pass. The previous failing generation remains archived; this new single-round acquisition qualifies the fixed workload, not general concurrency or public cancellation.
 

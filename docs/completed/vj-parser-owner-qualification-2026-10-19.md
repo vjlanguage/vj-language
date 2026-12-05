@@ -2,7 +2,7 @@
 
 **Scoped delivery passed; complete replacement gate false; goal active.**
 
-[Current board](../plan/metrics/CURRENT.md) · [Observation](../plan/metrics/vj-progress-observation-2026-10-19-parser-owner.json) · [Raw verification](../plan/evidence/parser-owner-20261019T040703Z/verification-scoped.json) · [Byte seal](../plan/evidence/parser-owner-20261019T040703Z/seal-scoped.json).
+[Current board](../plan/metrics/CURRENT.md) · [Observation](../plan/metrics/vj-progress-observation-2026-10-19-parser-owner.json) · [Raw verification](../plan/evidence/parser-owner-20261019T040703Z/verification-scoped.json) (unavailable) · [Byte seal](../plan/evidence/parser-owner-20261019T040703Z/seal-scoped.json) (unavailable).
 
 The ordinary real Blog migration reproduced four leaked allocations /3,680 bytes in each baseline build. The separately allocated parser cache had no execution consumer and no destroy path; reset discarded its arena-held pointer. The complete obsolete mechanism is retired, including public types/functions and wrappers. This is an intentional embedding API/ABI change, not a compatibility adapter. Active adaptive prediction, fallback, memoization and semantic validation timing remain unchanged.
 

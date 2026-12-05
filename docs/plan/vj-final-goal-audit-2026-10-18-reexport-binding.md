@@ -2,7 +2,7 @@
 
 Date: 2026-10-18 Asia/Singapore. RED. Goal remains active.
 [Current board](metrics/CURRENT.md) and
-[sealed acceptance](evidence/reexport-binding-20261018T021447Z/acceptance-scoped.json).
+[sealed acceptance](evidence/reexport-binding-20261018T021447Z/acceptance-scoped.json) (unavailable).
 
 | Original final requirement | Current result | Required remaining proof |
 |---|---|---|

@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: synchronous clock reads are implemented. All strategies share one checked host owner.
 Unix seconds and milliseconds use system_clock; monotonic milliseconds use
@@ -26,7 +25,7 @@ Int64 reads, monotonic ordering for steady_clock only, invalid host identities,
 wrong result types, unexpected arguments, and unchanged results on rejection.
 Read-only review caught wall-clock ordering assumptions in the initial tests;
 the corrected tests remove those assumptions rather than constrain system time.
-[Component evidence](../plan/evidence/cpp-clock-host-2026-09-30.json) preserves
+[Component evidence](../plan/evidence/cpp-clock-host-2026-09-30.json) (unavailable) preserves
 initial build outputs and corrected qualification. No per-strategy application
 performance is inferred from these shared component checks.
 
@@ -35,6 +34,6 @@ returns 42. An unused async function with a string sleep argument fails static
 checking. A private clock host call in an unused function is rejected before IR.
 An actual sleep call reaches execution and fails explicitly; no delayed Task
 support is claimed. The full VJBlog graph now stops at missing intrinsic.json.
-[Source evidence](../plan/evidence/cpp-clock-source-2026-09-30.json) records the
+[Source evidence](../plan/evidence/cpp-clock-source-2026-09-30.json) (unavailable) records the
 commands, binary identity, outputs, and corrected source hashes. Frontend tests
 also pass. No Rust or Cargo files were edited or built.

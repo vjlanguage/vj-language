@@ -34,7 +34,7 @@ queues are historical and do not define current work.
 - [Repository working rules](AGENTS.md)
 - [Documentation index](docs/README.md)
 - [Design records and scope notes](docs/design/README.md)
-- [Current source-state reference](docs/design/vj-current-state-2026-10-02.md)
+- [Current architecture](docs/design/vj-current-architecture-2026-11-09.md)
 - [macOS ARM64 candidate installation](docs/guides/macos-candidate-install.md)
 - [Documentation audit](docs/completed/vj-documentation-reconciliation-audit-2026-10-02.md)
 
@@ -88,7 +88,7 @@ test cases use the module's C++ compilation flags. Store suites under
 
 Older architecture, feature, package, and release records carry explicit lifecycle
 notices. Dated Rust replacement decisions and C++ implementation records are
-separated by owner in the [source-state reference](docs/design/vj-current-state-2026-10-02.md). This product direction does
+separated by owner in the [current architecture map](docs/design/vj-current-architecture-2026-11-09.md). This product direction does
 not select or change the host implementation language or build system.
 
 Use dated evidence only for its stated implementation and workload. Report

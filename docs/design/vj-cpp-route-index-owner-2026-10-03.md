@@ -121,8 +121,8 @@ before/after HTTP application verifies its externally visible semantics.
 
 ## Retained evidence
 
-- [Five-strategy boundary census](../plan/evidence/cpp-read-boundary-census-2026-10-03/summary.json)
+- [Five-strategy boundary census](../plan/evidence/cpp-read-boundary-census-2026-10-03/summary.json) (unavailable)
   retains acquisition scripts, raw counters, response qualifications and hashes.
-- [Component qualification](../plan/evidence/cpp-route-index-component-2026-10-03/qualification.json)
+- [Component qualification](../plan/evidence/cpp-route-index-component-2026-10-03/qualification.json) (unavailable)
   records exact commands, compiler identity, input hashes and the independent
   differential/ownership gate. No ordinary-product benchmark is attached.

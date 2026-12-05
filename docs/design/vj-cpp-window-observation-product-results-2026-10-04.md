@@ -15,7 +15,7 @@ about 15 seconds; this is ten times the previous 10,000-request capture size.
 
 ## Evidence and equivalence
 
-The [sealed evidence directory](../plan/evidence/cpp-window-product-admission-2026-10-04/README.md)
+The [sealed evidence directory](../plan/evidence/cpp-window-product-admission-2026-10-04/README.md) (unavailable)
 contains 55 authenticated files totaling 27,899,820 bytes. The fresh product's
 187 files are pinned separately and retained in `zig-out/performance/`.
 A manifest pins 72,898 source/build inputs, and selected changed sources are
@@ -70,7 +70,7 @@ The maximum worker is PID 49084, job 26957, operation 49 (`DbExecuteOrNull`),
 retirement window 1. Its wall interval is 67.711 ms and its own worker CPU is
 0.030750 ms. Queue admission for that same job is 0.001 ms, service lease
 0.342 ms, handoff 0.018 ms and settlement 0.001 ms. Publication and settlement
-succeed without a worker error. The [complete exemplar](../plan/evidence/cpp-window-product-admission-2026-10-04/largest-worker-exemplar.json)
+succeed without a worker error. The [complete exemplar](../plan/evidence/cpp-window-product-admission-2026-10-04/largest-worker-exemplar.json) (unavailable)
 is retained against the authenticated ledger hash.
 
 This localizes one current long elapsed interval inside database worker

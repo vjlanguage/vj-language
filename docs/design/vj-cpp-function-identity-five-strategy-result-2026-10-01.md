@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: scoped stage measured; overall language goal incomplete. No Rust source
 was changed in this stage. All five implementation flags remain separate builds.
@@ -38,7 +37,7 @@ public-read workload does not establish the full goal.
 
 [Raw stage manifest, binary identities, absolute values, spread, and paired 95%
 intervals](../plan/evidence/cpp-function-identity-five-stage-2026-10-01.json).
-[Ordinary callable correctness](../plan/evidence/cpp-trace-function-identity-five-correctness-2026-10-01.json).
+[Ordinary callable correctness](../plan/evidence/cpp-trace-function-identity-five-correctness-2026-10-01.json) (unavailable).
 
 ## Current remaining startup attribution
 
@@ -52,8 +51,8 @@ The checked-CFG lowering and typed-program setup are additional measured owners.
 A replacement must account for validation, copy ownership, and liveness work
 across these boundaries before removing them.
 
-[Function attribution](../plan/evidence/cpp-current-checked-program-function-cost-2026-10-01.json).
-[Phase attribution](../plan/evidence/cpp-current-checked-program-phase-cost-2026-10-01.json).
+[Function attribution](../plan/evidence/cpp-current-checked-program-function-cost-2026-10-01.json) (unavailable).
+[Phase attribution](../plan/evidence/cpp-current-checked-program-phase-cost-2026-10-01.json) (unavailable).
 
 The next measurement must separate semantic lookup/type conversion, executable
 instruction construction, and program validation/copy work. Repeated source

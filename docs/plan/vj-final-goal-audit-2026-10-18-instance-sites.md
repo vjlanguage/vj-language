@@ -1,7 +1,7 @@
 # Final-goal audit: checked instance use-site ownership
 
 2026-10-18. **RED**. [Board](metrics/CURRENT.md).
-[Scoped acceptance](evidence/checked-instance-sites-20261018T075005Z/acceptance-scoped.json).
+[Scoped acceptance](evidence/checked-instance-sites-20261018T075005Z/acceptance-scoped.json) (unavailable).
 [Design](../design/vj-checked-instance-sites-2026-10-18.md).
 
 One owner contract repaired: concrete callable references are scoped to one

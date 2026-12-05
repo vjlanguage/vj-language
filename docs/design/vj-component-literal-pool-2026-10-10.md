@@ -81,6 +81,6 @@ Operation counts alone were insufficient to rank CPU costs. Prioritize quantifyi
 common builtin boundaries and managed-call/frame work before further redesign.
 Node throughput remains a client-bound lower bound, not an accepted capacity ceiling.
 
-The [comparison](../plan/evidence/component-literal-pool-performance-stage-1791584472117670000/derived-comparison.json)
+The [comparison](../plan/evidence/component-literal-pool-performance-stage-1791584472117670000/derived-comparison.json) (unavailable)
 and [scoreboard](../plan/vj-mainstream-performance-scoreboard-2026-09-26.md) record
 all absolute values, round ranges, ratios and remaining gates.

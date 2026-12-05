@@ -8,7 +8,7 @@ Scope: Project documentation and local website copy. No publication performed.
 | Requirement | Evidence and disposition |
 | --- | --- |
 | Record accepted direction and three change-review questions | [Direction](../design/vj-agent-first-direction-2026-10-02.md), root README, and AGENTS.md contain the accepted policy. Four foundation contracts remain next language-development work, not implemented by cleanup. |
-| Reconcile implementation authority | [Current source-state reference](../design/vj-current-state-2026-10-02.md) cites actual Make/Zig options, launcher, C++ runner, Cargo manifest, and package owners. Dated Rust and C++ descriptions have distinct scopes; no new implementation language is selected. |
+| Reconcile implementation authority | The [November architecture map](../design/vj-current-architecture-2026-11-09.md) owns current product routing. The October source-state checkpoint remains a dated evidence log. Dated Rust and C++ descriptions have distinct scopes; no new implementation language is selected. |
 | Remove retired queue authority | Root and docs indexes, contribution guidance, GitHub agent instructions, and website direction/roadmap point to the accepted policy. Retained queue bodies have historical applicability notices and cannot select work. |
 | Inventory architecture, release, reference, and component surfaces | [Per-file inventory](vj-documentation-reconciliation-inventory-2026-10-02.md) covers every discovered project Markdown file and records lifecycle, surface, disposition, missing evidence, and inspected bytes. |
 | Correct operational guidance | Setup/testing/package pages cite current owning files, use guarded build entry points, and distinguish source inspection from execution. No unverified installer, registry, platform, or runtime claim is promoted. |
@@ -63,7 +63,7 @@ release, or benchmark goals.
 Values/sharing, error propagation, task lifecycle, resource release, package
 compatibility, interoperability, stable diagnostics, and deployment require explicit
 contracts and workload evidence. They remain visible in the accepted direction and
-source-state reference. Recording them is the completed documentation obligation;
+accepted direction. Recording them is the completed documentation obligation;
 implementing them is outside this cleanup task. Retired queues remain historical.
 
 No commits, pushes, or deployment were performed. Existing unrelated source work

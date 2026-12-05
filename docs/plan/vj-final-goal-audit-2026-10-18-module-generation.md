@@ -1,7 +1,7 @@
 # VJ final-goal audit: module generations
 
 Observation: 2026-10-18 Asia/Singapore. RED; original acceptance0/8; major blockers2.
-Goal active. [Evidence](evidence/module-generation-20261018T001425Z/acceptance-scoped.json) and
+Goal active. [Evidence](evidence/module-generation-20261018T001425Z/acceptance-scoped.json) (unavailable) and
 [fixed indicators](metrics/CURRENT.md) bind this checkpoint.
 
 | Original requirement | Current evidence and disposition |

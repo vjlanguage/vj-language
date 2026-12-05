@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-02. Status: implemented; typed-slot controlled comparison completed; five-strategy sampled acceptance completed.
 
@@ -35,4 +34,4 @@ Ten alternating typed-slot pairs used 19 public read routes at concurrency 16, w
 
 Startup intervals include 1, so this is not a verified startup improvement. Throughput falls approximately 0.26% and p95 increases approximately 0.33%; these intervals exclude 1 in this run family. CPU and end RSS intervals include 1. The lookup defect is not established as a major cost. The owner correction remains a semantic-boundary change under further acceptance, not a performance success. Full application equivalence, warm artifacts, peak RSS, and lifecycle parity remain unverified.
 
-[Raw observations](../plan/evidence/cpp-checked-identifier-owner-controlled-comparison.json), [stage identity](../plan/evidence/cpp-checked-identifier-owner-stage.json).
+[Raw observations](../plan/evidence/cpp-checked-identifier-owner-controlled-comparison.json) (unavailable), [stage identity](../plan/evidence/cpp-checked-identifier-owner-stage.json) (unavailable).

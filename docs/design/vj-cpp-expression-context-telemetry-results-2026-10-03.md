@@ -24,4 +24,4 @@ Native all-cases readiness of 881.708 ms is retained as an unexplained observati
 
 The comparator uses Node built-in HTTP because this stateless service requires no Express-specific middleware. Input/schema/output/errors are qualified under the scoped corpus; arbitrary JSON/protocol/lifecycle parity remains unknown. Source caches and adjacent artifacts are disabled in the normal source lane; OS caches are not purged. Prior VJBlog scores remain tied to their previous generation and are not new-generation performance evidence.
 
-Evidence: [sealed cohort](../plan/evidence/cpp-expression-context-owner-2026-10-03/README.md). Design: [context ownership](vj-cpp-assignment-context-owner-2026-10-03.md). Workload: [telemetry contract](vj-cpp-telemetry-workload-decision-2026-10-03.md).
+Evidence: [sealed cohort](../plan/evidence/cpp-expression-context-owner-2026-10-03/README.md) (unavailable). Design: [context ownership](vj-cpp-assignment-context-owner-2026-10-03.md). Workload: [telemetry contract](vj-cpp-telemetry-workload-decision-2026-10-03.md).

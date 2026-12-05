@@ -2,19 +2,23 @@
 
 ## Status
 
-This document defines the replacement design for language-level `throw`,
-`try/catch/finally`, and `defer` in the component execution path. It is a
-design contract, not an implementation or performance result.
+This document defines future language-level `try/catch/finally` semantics for
+the component execution path. It is a design proposal, not a performance
+result. The scheduler queues registered cleanup before rejecting an
+asynchronous producer failure; direct source-throw acceptance for awaited
+cleanup remains unverified. `defer` registration and joined runtime cleanup
+are tracked in the [cleanup-region contract](vj-async-cleanup-regions-2026-10-19.md).
 
 ## Current boundary
 
-The checked component CFG currently represents `throw value` as a terminal
-`FAILURE` terminator. `ComponentJobFrames` converts that terminator into a
-rejected task and stops the current execution. A direct call has no admitted
-exception continuation, so a failure in a callee cannot be caught by its
-caller. `try`, `catch`, `finally`, and `defer` are therefore rejected by the
-component producer instead of being lowered through a partial compatibility
-path.
+The checked component CFG represents `throw value` as a terminal `FAILURE`
+terminator. It has no admitted catch continuation, so a failure in a callee
+cannot be caught by its caller. `try`, `catch`, and `finally` remain
+unsupported. Registered cleanup is separate: the scheduler's asynchronous
+producer-failure path schedules pending regions before rejection, but a
+language `FAILURE` terminator currently marks execution failed and aborts
+remaining cleanup. A throw-specific awaited-cleanup fixture is still missing.
+`defer` has authenticated registration and joined return/cancellation handling.
 
 ## Replacement model
 
@@ -75,8 +79,10 @@ may bypass those owners.
   new failure outward.
 - Frame collection sees pending thrown values, handler records, and cleanup
   continuations as roots until the transfer is completed.
-- Cancellation and allocation failure use the same cleanup protocol as
-  language failure; they must not bypass `finally` or `defer` ownership.
+- Cancellation must enter the joined cleanup protocol before publishing its
+  terminal outcome. Allocation-failure behavior and cleanup-on-language-failure
+  still require implementation and probes; neither may discard registered
+  cleanup ownership.
 
 ## Data-flow design
 

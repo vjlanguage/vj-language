@@ -2,7 +2,7 @@
 
 Date: 2026-10-18 Asia/Singapore. RED; full replacement incomplete.
 
-[Indicators](metrics/CURRENT.md), [authenticated acceptance](evidence/initializer-storage-binding-20261018T011254Z/acceptance-scoped.json)
+[Indicators](metrics/CURRENT.md), [authenticated acceptance](evidence/initializer-storage-binding-20261018T011254Z/acceptance-scoped.json) (unavailable)
 and [preimplementation binding invariants](../design/vj-module-initialization-graph-2026-10-18.md)
 define the current evidence boundary.
 

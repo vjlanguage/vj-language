@@ -12,7 +12,7 @@ All 100 ordinary-source semantic gates passed, including uncalled invalid bodies
 
 These two short workloads do not establish whole-application differential parity or language-wide acceptance. CPU per response excludes setup, warmup and shutdown. RSS is end-of-load, not peak memory. Effective-artifact hot startup, additional applications/platforms and long-duration behavior remain open. Historical 213/251 ms tails did not recur in the 50 diagnostic launches and remain unresolved. A fresh Node comparison validates the current generation; it is not a paired predecessor/new experiment, so no speedup or regression-neutrality claim is made for this metadata change.
 
-Raw JSON, commands, checksums, source snapshots and qualification records are retained in [the evidence directory](../plan/evidence/cpp-startup-clock-owner-2026-10-03). Diagnostic ownership and interpretation are in [the clock design](vj-cpp-startup-clock-owner-2026-10-03.md).
+Raw JSON, commands, checksums, source snapshots and qualification records are retained in [the evidence directory](../plan/evidence/cpp-startup-clock-owner-2026-10-03) (unavailable). Diagnostic ownership and interpretation are in [the clock design](vj-cpp-startup-clock-owner-2026-10-03.md).
 
 ## public-read
 

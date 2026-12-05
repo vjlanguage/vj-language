@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-01
 
@@ -48,11 +47,11 @@ bootstrap intervals.
 | Trace JIT | 3.579x (3.504–3.651) | 0.334x (0.332–0.336) | 2.652x (2.643–2.672) | 3.098x (3.067–3.121) | 1.085x (1.081–1.089) |
 | Whole-program AOT | 3.625x (3.406–3.698) | 0.536x (0.534–0.540) | 1.804x (1.787–1.814) | 3.657x (3.632–3.701) | 1.511x (1.507–1.513) |
 
-Raw paired data: [Native](../plan/evidence/cpp-void-call-native-c16-10000-2026-10-01.json),
-[Typed-slot](../plan/evidence/cpp-void-call-typed-c16-10000-2026-10-01.json),
-[Tiered](../plan/evidence/cpp-void-call-tiered-c16-10000-2026-10-01.json),
-[Trace](../plan/evidence/cpp-void-call-trace-c16-10000-2026-10-01.json),
-and [AOT](../plan/evidence/cpp-void-call-aot-c16-10000-2026-10-01.json).
+Raw paired data: [Native](../plan/evidence/cpp-void-call-native-c16-10000-2026-10-01.json) (unavailable),
+[Typed-slot](../plan/evidence/cpp-void-call-typed-c16-10000-2026-10-01.json) (unavailable),
+[Tiered](../plan/evidence/cpp-void-call-tiered-c16-10000-2026-10-01.json) (unavailable),
+[Trace](../plan/evidence/cpp-void-call-trace-c16-10000-2026-10-01.json) (unavailable),
+and [AOT](../plan/evidence/cpp-void-call-aot-c16-10000-2026-10-01.json) (unavailable).
 
 These are valid Node-relative measurements of the changed C++ products, not a
 counterbalanced before/after experiment. They do not establish that permitting

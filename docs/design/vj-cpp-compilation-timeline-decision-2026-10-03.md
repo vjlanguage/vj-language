@@ -1,6 +1,6 @@
 # C++ Compilation Lifecycle Attribution
 
-Status: diagnostic implementation under qualification. No engine performance gain or root-cause conclusion is established. Rust/Cargo is outside scope.
+Status: historical 2026-10-03 diagnostic record. The cited acquisition is not present in this checkout. Its measurements and gate statements are not current qualification.
 
 ## Question and source owners
 
@@ -34,9 +34,9 @@ All five ReleaseFast builds and 175 ordinary-source gates pass. Focused observer
 
 Across the six captures, runtime-thread subset preparation totals 0.104–0.198 ms per application, with a maximum individual preparation of 0.020 ms. Runtime publication totals 0.001959–0.005953 ms. These measured foreground scopes cannot explain multi-millisecond request stalls. Background compilation totals 110.324–147.616 ms wall and 110.320–143.870 ms thread CPU. Every measured request overlaps some background compilation, so overlap alone cannot discriminate slow requests or prove worker contention. The provisional foreground-subset hypothesis is rejected as the main explanation for this cohort.
 
-The unmeasured owner is synchronous continuation compilation in typed_slot_interpreter.cpp: after 64 async-function entries, the runtime calls NativeContinuationCompiler::compile. Unlike the AOT catalog's direct MC path, that method still creates and verifies an LLVM IR module, adds it to LLJIT and forces compilation with lookup. This is a current source fact, not yet a quantified cause. Extend attribution to that owner before selecting its replacement.
+At the recorded revision, the unmeasured owner was synchronous continuation compilation in `typed_slot_interpreter.cpp`, through `NativeContinuationCompiler::compile`. That class and source file are absent from the current checkout, so this is a historical owner description, not a current source fact. Current baseline preparation and admission owners are `component_execution_tiers.hpp` and `native_continuation.hpp`.
 
-[Retained asynchronous diagnostic evidence](../plan/evidence/cpp-compilation-timeline-2026-10-03/README.md) is a separate immutable generation. Later source changes require new builds and gates; these observations do not transfer automatically.
+[Retained asynchronous diagnostic evidence](../plan/evidence/cpp-compilation-timeline-2026-10-03/README.md) (unavailable) is a separate immutable generation. Later source changes require new builds and gates; these observations do not transfer automatically.
 
 ## Combined observation generation
 

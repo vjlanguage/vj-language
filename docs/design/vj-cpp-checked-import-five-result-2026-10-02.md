@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: the checked import failure boundary is implemented and five C++ ReleaseFast variants are built and compared. The overall language goal remains incomplete. No performance gain is attributed to the correctness repair. Rust implementation, Cargo, and Rust FFI were not changed.
 
@@ -29,7 +28,7 @@ Every flag has ten ordinary cold-source VJ/Node pairs, 19 public-read paths, con
 | CPU per valid response (ms) | 0.1515 | 0.0760 | 2.0333 | 1.9739–2.1097 | Unstable |
 | End RSS (MiB) | 124.0312 | 93.0469 | 1.3334 | 1.3293–1.3639 | Pass |
 
-[All round observations, absolute spread, and identities](../plan/evidence/cpp-checked-import-five-native-2026-10-02.json).
+[All round observations, absolute spread, and identities](../plan/evidence/cpp-checked-import-five-native-2026-10-02.json) (unavailable).
 
 ### cpp-typed-slot-interpreter
 
@@ -42,7 +41,7 @@ Every flag has ten ordinary cold-source VJ/Node pairs, 19 public-read paths, con
 | CPU per valid response (ms) | 0.1300 | 0.0795 | 1.6689 | 1.5595–1.7112 | Pass |
 | End RSS (MiB) | 84.2188 | 93.0156 | 0.9076 | 0.9021–0.9435 | Pass |
 
-[All round observations, absolute spread, and identities](../plan/evidence/cpp-checked-import-five-typed-slot-interpreter-2026-10-02.json).
+[All round observations, absolute spread, and identities](../plan/evidence/cpp-checked-import-five-typed-slot-interpreter-2026-10-02.json) (unavailable).
 
 ### cpp-tiered-jit
 
@@ -55,7 +54,7 @@ Every flag has ten ordinary cold-source VJ/Node pairs, 19 public-read paths, con
 | CPU per valid response (ms) | 0.2440 | 0.0800 | 3.0687 | 2.8554–3.2121 | Fail |
 | End RSS (MiB) | 135.8594 | 92.6328 | 1.4647 | 1.4534–1.5465 | Pass |
 
-[All round observations, absolute spread, and identities](../plan/evidence/cpp-checked-import-five-tiered-2026-10-02.json).
+[All round observations, absolute spread, and identities](../plan/evidence/cpp-checked-import-five-tiered-2026-10-02.json) (unavailable).
 
 ### cpp-trace-jit
 
@@ -68,7 +67,7 @@ Every flag has ten ordinary cold-source VJ/Node pairs, 19 public-read paths, con
 | CPU per valid response (ms) | 0.2090 | 0.0775 | 2.7788 | 2.6625–2.8863 | Fail |
 | End RSS (MiB) | 101.3984 | 93.0312 | 1.0894 | 1.0864–1.1175 | Pass |
 
-[All round observations, absolute spread, and identities](../plan/evidence/cpp-checked-import-five-trace-2026-10-02.json).
+[All round observations, absolute spread, and identities](../plan/evidence/cpp-checked-import-five-trace-2026-10-02.json) (unavailable).
 
 ### cpp-whole-program-aot
 
@@ -81,7 +80,7 @@ Every flag has ten ordinary cold-source VJ/Node pairs, 19 public-read paths, con
 | CPU per valid response (ms) | 0.2495 | 0.0740 | 3.3467 | 3.3200–3.3784 | Fail |
 | End RSS (MiB) | 141.5938 | 90.9219 | 1.5562 | 1.5196–1.5945 | Pass |
 
-[All round observations, absolute spread, and identities](../plan/evidence/cpp-checked-import-five-whole-program-aot-2026-10-02.json).
+[All round observations, absolute spread, and identities](../plan/evidence/cpp-checked-import-five-whole-program-aot-2026-10-02.json) (unavailable).
 
 ## Interpretation and next architectural boundary
 
@@ -93,4 +92,4 @@ The production pipeline still builds generic IR and lowers it to checked CFG. Sh
 
 Run python3 zig-out/performance/cpp-checked-import-five-2026-10-02/run_acceptance.py from the repository root. The helper serially runs guarded Debug/ReleaseFast checks, builds the five flags, retains binaries, runs equivalent Node comparisons, then verifies ordinary fixtures. Each product can also be built using scripts/maintenance/vj_build.sh -Dcpp-solution=<flag> -Doptimize=ReleaseFast. Do not run builds or other loads concurrently with comparisons.
 
-[Stage manifest with project source and binary hashes](../plan/evidence/cpp-checked-import-five-stage-2026-10-02.json), [ordinary fixture evidence](../plan/evidence/cpp-checked-import-five-fixtures-2026-10-02.json). Full logs and immutable binaries are retained under zig-out/performance/cpp-checked-import-five-2026-10-02.
+[Stage manifest with project source and binary hashes](../plan/evidence/cpp-checked-import-five-stage-2026-10-02.json) (unavailable), [ordinary fixture evidence](../plan/evidence/cpp-checked-import-five-fixtures-2026-10-02.json) (unavailable). Full logs and immutable binaries are retained under zig-out/performance/cpp-checked-import-five-2026-10-02.

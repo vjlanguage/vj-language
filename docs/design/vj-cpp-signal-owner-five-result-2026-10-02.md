@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 ## Scope and identity
 
@@ -59,10 +58,10 @@ The full goal remains incomplete: valid-artifact hot startup, authenticated writ
 
 Retained binaries: `zig-out/performance/cpp-signal-owner-five-2026-10-02/<strategy>/bin/`. Each build uses its explicit `-Dcpp-solution=<strategy>` flag and `-Doptimize=ReleaseFast`. The build and comparison scripts enforce frozen source and retained binary identities. Performance comparison requires normal exit for every row.
 
-- [All metrics, identities and lifecycle rows](../plan/evidence/cpp-signal-owner-five-2026-10-02-result.json)
-- [Build flags and binary SHA-256](../plan/evidence/cpp-signal-owner-five-2026-10-02-builds.json)
-- [Frozen source identities](../plan/evidence/cpp-signal-owner-five-2026-10-02-source-identities.json)
-- [All-five pending-handler lifecycle results](../plan/evidence/cpp-signal-owner-five-2026-10-02-lifecycle-result.json)
-- [Build reproduction](../plan/evidence/cpp-signal-owner-five-2026-10-02-build_five.py)
-- [Lifecycle reproduction](../plan/evidence/cpp-signal-owner-five-2026-10-02-lifecycle_five.py)
-- [Performance reproduction](../plan/evidence/cpp-signal-owner-five-2026-10-02-compare_five.py)
+- [All metrics, identities and lifecycle rows](../plan/evidence/cpp-signal-owner-five-2026-10-02-result.json) (unavailable)
+- [Build flags and binary SHA-256](../plan/evidence/cpp-signal-owner-five-2026-10-02-builds.json) (unavailable)
+- [Frozen source identities](../plan/evidence/cpp-signal-owner-five-2026-10-02-source-identities.json) (unavailable)
+- [All-five pending-handler lifecycle results](../plan/evidence/cpp-signal-owner-five-2026-10-02-lifecycle-result.json) (unavailable)
+- [Build reproduction](../plan/evidence/cpp-signal-owner-five-2026-10-02-build_five.py) (unavailable)
+- [Lifecycle reproduction](../plan/evidence/cpp-signal-owner-five-2026-10-02-lifecycle_five.py) (unavailable)
+- [Performance reproduction](../plan/evidence/cpp-signal-owner-five-2026-10-02-compare_five.py) (unavailable)

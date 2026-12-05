@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 ## Implemented change
 
@@ -54,9 +53,9 @@ Typed-slot still uses about 1.61 times Node CPU per response and delivers about 
 
 ## Evidence
 
-- [All metrics, build identities and controlled comparison](../plan/evidence/cpp-callable-root-five-2026-10-02-result.json)
-- [Five-strategy build reproduction](../plan/evidence/cpp-callable-root-five-2026-10-02-build_five.py)
-- [Five-strategy performance reproduction](../plan/evidence/cpp-callable-root-five-2026-10-02-compare_five.py)
-- [Controlled retained-binary reproduction](../plan/evidence/cpp-callable-root-five-2026-10-02-compare_retained_typed.py)
-- [Lifecycle results](../plan/evidence/cpp-callable-root-five-2026-10-02-lifecycle-result.json)
+- [All metrics, build identities and controlled comparison](../plan/evidence/cpp-callable-root-five-2026-10-02-result.json) (unavailable)
+- [Five-strategy build reproduction](../plan/evidence/cpp-callable-root-five-2026-10-02-build_five.py) (unavailable)
+- [Five-strategy performance reproduction](../plan/evidence/cpp-callable-root-five-2026-10-02-compare_five.py) (unavailable)
+- [Controlled retained-binary reproduction](../plan/evidence/cpp-callable-root-five-2026-10-02-compare_retained_typed.py) (unavailable)
+- [Lifecycle results](../plan/evidence/cpp-callable-root-five-2026-10-02-lifecycle-result.json) (unavailable)
 - [Ownership design and source research](vj-cpp-callable-root-signature-decision-2026-10-02.md)

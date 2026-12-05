@@ -1,8 +1,7 @@
 # VJ Runtime and Express Competitiveness Batch Tasks
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 > Historical archive through Stage12.202. This file preserves checkpoint
 > evidence but is not an active task-selection authority. Use
@@ -1680,7 +1679,7 @@ evidence gate remain open.
 #### P3-01 database integer-value Option boundary checkpoint — 2026-08-31
 
 The accepted integer-value slice is recorded in
-[`vj-runtime-option-result-database-integer-value-contract-2026-08-31.md`](../../design/vj-runtime-option-result-database-integer-value-contract-2026-08-31.md).
+[`vj-runtime-option-result-database-integer-value-contract-2026-08-31.md`](../../design/vj-runtime-option-result-database-integer-value-contract-2026-08-31.md) (unavailable).
 The public `std.db.getIntResult` boundary now returns canonical `Option<int>`:
 present integers, including zero, are `Option::Some(value)`, while SQL NULL,
 invalid columns, and invalid result handles are `Option::None`. The checked
@@ -7785,7 +7784,7 @@ exposure, so a VJ VM/native fixture is not applicable to this slice.
 #### P3-01 version parse Result boundary checkpoint — 2026-08-31
 
 The version-parse contract is recorded in
-[`vj-runtime-option-result-version-parse-contract-2026-08-31.md`](../../design/vj-runtime-option-result-version-parse-contract-2026-08-31.md).
+[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md).
 `version_parse` now returns `VJVersionParseResult`, distinguishing invalid
 arguments from invalid format and constructing the parsed value transactionally
 without a nullable output pointer or partial writes. Version-constraint,
@@ -7803,7 +7802,7 @@ fixture is not applicable to this slice.
 #### P3-01 version constraint parse Result boundary checkpoint — 2026-08-31
 
 The version-constraint contract is recorded in
-[`vj-runtime-option-result-version-constraint-contract-2026-08-31.md`](../../design/vj-runtime-option-result-version-constraint-contract-2026-08-31.md).
+[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md).
 `version_constraint_parse` now returns `VJVersionConstraintParseResult`,
 distinguishing invalid arguments, invalid constraint syntax, and arena
 allocation failure. Recursive AND-chain parsing propagates child failures
@@ -7822,7 +7821,7 @@ fixture is not applicable to this slice.
 #### P3-01 version to string Result boundary checkpoint — 2026-08-31
 
 The version-formatting contract is recorded in
-[`vj-runtime-option-result-version-to-string-contract-2026-08-31.md`](../../design/vj-runtime-option-result-version-to-string-contract-2026-08-31.md).
+[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md).
 `version_to_string` now returns `VJVersionToStringResult`, distinguishing
 invalid arguments, fixed-buffer format overflow, and arena allocation failure.
 It checks the required `snprintf` length before copying, and constraint
@@ -7841,7 +7840,7 @@ slice.
 #### P3-01 version constraint to string Result boundary checkpoint — 2026-08-31
 
 The constraint-formatting contract is recorded in
-[`vj-runtime-option-result-version-constraint-to-string-contract-2026-08-31.md`](../../design/vj-runtime-option-result-version-constraint-to-string-contract-2026-08-31.md).
+[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md).
 `version_constraint_to_string` now returns
 `VJVersionConstraintToStringResult`, distinguishing invalid arguments, unknown
 or oversized formatting, and arena allocation failure. Recursive formatting

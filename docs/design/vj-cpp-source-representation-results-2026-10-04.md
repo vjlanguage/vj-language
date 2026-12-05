@@ -62,7 +62,7 @@ Retain the unchanged fixture and repeat ordinary source gates for all five flags
 accepted products proceed to fresh equivalent Node application acquisitions.
 
 [Design](vj-cpp-source-representation-owner-2026-10-04.md).
-[Retained capture](../plan/evidence/cpp-source-representation-final-2026-10-04/commands.json).
+[Retained capture](../plan/evidence/cpp-source-representation-final-2026-10-04/commands.json) (unavailable).
 
 ## Latest acquisition state
 

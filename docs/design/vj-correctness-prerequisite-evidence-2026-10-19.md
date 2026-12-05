@@ -30,5 +30,5 @@ input handling, business logic, output, errors, side effects, background work,
 cancellation, and shutdown for the exact measured workload. Each performance
 metric and startup lane remains independent; missing evidence remains unknown.
 
-Current evidence: [sealed prerequisite](../plan/evidence/correctness-refresh-20261019T075513Z/correctness-prerequisite-seal.json)
-and [accepted obligations](../plan/evidence/correctness-refresh-20261019T075513Z/accepted-obligations.json).
+Current evidence: [sealed prerequisite](../plan/evidence/correctness-refresh-20261019T075513Z/correctness-prerequisite-seal.json) (unavailable)
+and [accepted obligations](../plan/evidence/correctness-refresh-20261019T075513Z/accepted-obligations.json) (unavailable).

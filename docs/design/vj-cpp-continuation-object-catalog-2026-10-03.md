@@ -1,13 +1,10 @@
 # Checked Continuation Object Catalog
 
-Status: component implemented and all five Debug suites passed. This component does not yet select ordinary
-product AOT admission or establish application coverage or performance.
+Status: dated 2026-10-03 component and integration investigation. Its linked component and acquisition evidence is absent from this checkout; implementation and suite results below are historical report claims, not current qualification.
 
 ## Boundary
 
-The current AOT policy still compiles hot asynchronous continuations at runtime.
-Replace its code-production boundary with one relocatable object catalog; do not
-lower the hot threshold and relabel runtime compilation as AOT.
+The recorded design targeted replacing hot asynchronous continuation compilation with one relocatable object catalog. Current source ownership should be read from the current architecture and checked against the selected product build.
 
 The first component shares one checked-function emitter between JIT and object
 generation. A synchronous immutable list of fully materialized function pointers
@@ -33,7 +30,7 @@ The provider ABI changes strictly; old providers are rejected, with no adapter.
 The provider receives caller-owned result storage and writes it only after the
 complete catalog succeeds. Exceptions remain contained by the provider boundary.
 
-## Required migration and acceptance
+## Recorded migration and acceptance plan
 
 First qualify multi-entry object execution, shared action emission, failure with
 no partial entry publication, retry, and survival of previously compiled entries.
@@ -52,14 +49,14 @@ Retain all five flagged policies, disclose executed coverage, compare unchanged
 real read/write contracts, and retain individual failures. Current frozen scores
 do not transfer to this source generation.
 
-## Current verification and next owner
+## Historical component checkpoint
 
 Native/tiered/trace/AOT Debug each pass 60/60; typed-slot passes 58/58, with
 assertions active. C++ review approves the component. Exactly seven C++ files
 changed; Rust/Cargo and workload sources are unchanged. No current-generation
 product performance result is claimed.
 
-Source audit identifies the next replacement boundary. `cpp_product_runner.cpp`
+The dated source audit identified a next replacement boundary. `cpp_product_runner.cpp`
 constructs `StrategyCallExecutor` and installs its direct-call/eligibility
 callbacks before creating the scheduler. `strategy_call_executor.cpp` still
 submits AOT synchronous subsets to its asynchronous compiler and falls back
@@ -74,11 +71,11 @@ initializer. The catalog must include every admitted function and resolve all
 entries before invocation. Install canonical function/signature/result-type
 identities first; eliminate alternate synchronous AOT dispatch and use the
 same authenticated action owner for synchronous and asynchronous entries.
-This integration is not implemented yet.
+The acquisition later reported implementation of ordinary AOT integration; the current source state and selected route are not established by this absent snapshot.
 
-[Retained component evidence](../plan/evidence/cpp-continuation-object-catalog-2026-10-03/README.md).
+The retained component evidence path is absent from this checkout; the preceding component results are historical claims.
 
-## Ordinary AOT product integration (2026-10-03)
+## Ordinary AOT product integration reported in 2026-10-03
 
 Implemented after the component checkpoint: `prepare_aot_catalog` materializes
 all registered bodies and root maps before initial execution. A private compiler
@@ -223,7 +220,7 @@ exceeds the startup budget, evaluate a direct baseline emitter and its canonical
 frame/action contract; another round of semantic-loader tuning would target a
 small measured fraction of this AOT problem.
 
-[Applied collector, full diagnostic evidence and limitations](../plan/evidence/cpp-aot-cost-attribution-2026-10-03/README.md).
+[Applied collector, full diagnostic evidence and limitations](../plan/evidence/cpp-aot-cost-attribution-2026-10-03/README.md) (unavailable).
 
 ### Fast complete-catalog implementation checkpoint
 
@@ -268,7 +265,7 @@ compiler. If its remaining cold cost fails the gate, compare a direct baseline
 emitter with the existing canonical frame/action contract or separately qualified
 native artifact loading; do not remove static checks or omit catalog entries.
 
-[Fast object experiment, snapshots and diagnostics](../plan/evidence/cpp-aot-fast-object-2026-10-03/README.md).
+[Fast object experiment, snapshots and diagnostics](../plan/evidence/cpp-aot-fast-object-2026-10-03/README.md) (unavailable).
 
 
 ### Next design: direct baseline object emission
@@ -355,7 +352,7 @@ directly, measuring emission and final object writing separately. The checked
 program and complete publication contract remain the owning boundary. Native
 instruction size, pointer access/register ownership, independent arithmetic/phi/
 callback oracles and target ABI coverage require validation before new scoring.
-[Failed candidate source, commands, diagnostics and checks](../plan/evidence/cpp-direct-baseline-object-2026-10-03/README.md).
+[Failed candidate source, commands, diagnostics and checks](../plan/evidence/cpp-direct-baseline-object-2026-10-03/README.md) (unavailable).
 
 ## Structured MC replacement checkpoint
 
@@ -390,7 +387,7 @@ before new formal results. SysV x86-64 and ELF are implemented but execution par
 is unverified. Windows/COFF, arm64e and ILP32 are explicitly rejected. Independent
 unwind qualification, full semantic parity and source-free artifacts remain open.
 
-[Archived commands, source identities and diagnostics](../plan/evidence/cpp-direct-mc-object-2026-10-03/README.md).
+[Archived commands, source identities and diagnostics](../plan/evidence/cpp-direct-mc-object-2026-10-03/README.md) (unavailable).
 
 ### Frontend attribution in the retained MC diagnostic cohort
 

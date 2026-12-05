@@ -1,7 +1,7 @@
 # Final-goal audit: common external template construction
 
 RED; goal active. [Board](metrics/CURRENT.md).
-[Evidence](evidence/external-template-construction-20261018T104820Z/acceptance-scoped.json).
+[Evidence](evidence/external-template-construction-20261018T104820Z/acceptance-scoped.json) (unavailable).
 
 Portable consumers advanced from 0/6 to 6/6. G remains 0/8, known blocker families
 remain two, and performance remains 0 accepted/6 unknown. Source/package

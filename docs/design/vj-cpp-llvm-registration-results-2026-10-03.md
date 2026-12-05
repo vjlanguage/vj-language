@@ -90,4 +90,4 @@ The historical generic-IR startup stage is absent from ordinary C++ source execu
 
 Whole-application differential parity, effective-artifact hot startup, peak memory, broad applications/platforms and long duration remain unknown. The whole-language goal is active. No Rust/Cargo changes, commit or push occurred.
 
-[Raw measurements, commands, source snapshots and checksums](../plan/evidence/cpp-llvm-registration-owner-2026-10-03). [Registration design](vj-cpp-llvm-registration-owner-2026-10-03.md).
+[Raw measurements, commands, source snapshots and checksums](../plan/evidence/cpp-llvm-registration-owner-2026-10-03) (unavailable). [Registration design](vj-cpp-llvm-registration-owner-2026-10-03.md).

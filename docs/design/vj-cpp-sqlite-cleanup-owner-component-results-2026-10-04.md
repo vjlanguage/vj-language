@@ -103,6 +103,6 @@ Then complete WAL recovery/profile qualification, rebuild the five C++ products
 and run equivalent Node.js comparisons. The prior scored AOT latency failure
 remains unresolved.
 
-[Repeated-run receipt](../plan/evidence/cpp-sqlite-cleanup-owner-component-2026-10-04/repeated-component-command.json).
-[ThreadSanitizer run receipt](../plan/evidence/cpp-sqlite-cleanup-owner-component-2026-10-04/final-tsan-command.json).
-[Selected regression JUnit](../plan/evidence/cpp-sqlite-cleanup-owner-component-2026-10-04/final-regression-junit.xml).
+[Repeated-run receipt](../plan/evidence/cpp-sqlite-cleanup-owner-component-2026-10-04/repeated-component-command.json) (unavailable).
+[ThreadSanitizer run receipt](../plan/evidence/cpp-sqlite-cleanup-owner-component-2026-10-04/final-tsan-command.json) (unavailable).
+[Selected regression JUnit](../plan/evidence/cpp-sqlite-cleanup-owner-component-2026-10-04/final-regression-junit.xml) (unavailable).

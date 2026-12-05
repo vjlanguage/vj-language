@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: implemented and verified for the stated checking boundary. This is a
 correctness repair and a fresh performance checkpoint, not a demonstrated speedup.
@@ -17,7 +16,7 @@ uncalled functions, including an imported uncalled function. Each invalid progra
 then executes `main` and creates the test directory. The repaired product rejects
 all three before execution, and creates no directory. A valid entry-point control
 still creates the same directory. See the
-[before/after boundary evidence](../plan/evidence/cpp-lambda-validation-before-after-boundary-2026-10-02.json).
+[before/after boundary evidence](../plan/evidence/cpp-lambda-validation-before-after-boundary-2026-10-02.json) (unavailable).
 
 The checker now uses inferred signatures for contextual parameter and return
 types while always validating bodies. Block lambdas have their own function
@@ -54,7 +53,7 @@ an actual filesystem side effect with a passing positive control. The separate
 `std.io.print` binding failure remains an unaccepted runtime feature; these
 negative tests do not establish that feature's implementation.
 
-[All 55 ordinary-command observations](../plan/evidence/cpp-lambda-validation-correctness-2026-10-02.json).
+[All 55 ordinary-command observations](../plan/evidence/cpp-lambda-validation-correctness-2026-10-02.json) (unavailable).
 
 ## Equivalent measured workload
 
@@ -69,7 +68,7 @@ logging is used in these performance runs.
 Environment: Apple M4, macOS ARM64, Node v24.14.1. Exact revision, dirty-worktree
 source hashes, compiler hashes, build identities, workloads, observations,
 absolute ranges, bootstrap intervals, and qualification are retained in the
-[stage evidence](../plan/evidence/cpp-lambda-validation-stage-2026-10-02.json).
+[stage evidence](../plan/evidence/cpp-lambda-validation-stage-2026-10-02.json) (unavailable).
 Ratios below are medians of paired VJ/Node ratios, not ratios of absolute medians.
 Intervals use the harness's deterministic 95% percentile bootstrap. RSS is end
 memory, not peak memory. Native CPU and AOT p95 are unstable at the threshold;
@@ -159,7 +158,7 @@ semantic time. Per-declaration logging changes cost, so comparison to older,
 differently instrumented 30–31 ms traces is not a causal repair-cost estimate.
 The 0.001 ms formatting resolution also limits sums of small operations.
 
-[Complete diagnostic, traces, counts, and limitations](../plan/evidence/cpp-lambda-validation-complete-semantic-profile-2026-10-02.json).
+[Complete diagnostic, traces, counts, and limitations](../plan/evidence/cpp-lambda-validation-complete-semantic-profile-2026-10-02.json) (unavailable).
 
 The next startup decision needs complete pass and publication attribution,
 including type resolution, semantic-only validation, and module state setup.

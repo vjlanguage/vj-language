@@ -1,6 +1,6 @@
 # Final-goal audit: dependent parameter admission
 
-Evidence: [sealed cohort](evidence/dependent-parameter-repair-20261018T151050Z/seal.json). Observation:
+Evidence: [sealed cohort](evidence/dependent-parameter-repair-20261018T151050Z/seal.json) (unavailable). Observation:
 [quantitative checkpoint](metrics/vj-progress-observation-2026-10-18-dependent-parameters.json). As of 2026-10-18T15:47:01.605684+00:00.
 
 G1/G2/G3 remain accepted through authenticated unchanged owner/coordination source

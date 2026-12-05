@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 ## Scope and root cause
 
@@ -34,9 +33,9 @@ The result supports a startup improvement on the sampled workload. The 2x startu
 
 Evidence:
 
-- [Controlled comparison](../plan/evidence/cpp-semantic-bound-owner-typed-ab-2026-10-01.json)
-- [Compilation attribution](../plan/evidence/cpp-semantic-owner-attribution-2026-10-01.json)
-- [Production change](../plan/evidence/cpp-semantic-bound-owner-change-2026-10-01.patch)
+- [Controlled comparison](../plan/evidence/cpp-semantic-bound-owner-typed-ab-2026-10-01.json) (unavailable)
+- [Compilation attribution](../plan/evidence/cpp-semantic-owner-attribution-2026-10-01.json) (unavailable)
+- [Production change](../plan/evidence/cpp-semantic-bound-owner-change-2026-10-01.patch) (unavailable)
 
 ## Next investigation
 

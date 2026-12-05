@@ -1,8 +1,7 @@
 # VJ Crypto Selection Guide
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 > Default choices for new code; legacy algorithms are only for integrating with existing systems.
 
@@ -39,7 +38,7 @@ Preferred: `vj_jwt_sign_eddsa` / `vj_jwt_validate_eddsa` (alg: EdDSA, Ed25519)
 
 Validate claims consistently with `vj_jwt_validate_*` plus `VjJwtValidationOptions`.
 
-**Not recommended by default (available when required by an integration party):** ES512, RSA1_5, and similar algorithms. HS384/HS512, OAEP-SHA1, and PKCS#1 v1.5 encryption are implemented; see the legacy notes in `crypto.h`.
+**Not recommended by default (available when required by an integration party):** ES512, RSA1_5, and similar algorithms. HS384/HS512, OAEP-SHA1, and PKCS#1 v1.5 encryption are implemented; see the legacy notes in [`include/vj/crypto.hpp`](../../include/vj/crypto.hpp).
 
 ## Asymmetric encryption / signatures
 

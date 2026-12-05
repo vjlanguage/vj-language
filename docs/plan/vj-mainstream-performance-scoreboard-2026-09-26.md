@@ -2,7 +2,7 @@
 
 | Workload | Valid responses | Direct request throughput | Fused entries / completions | Evidence | Status |
 |---|---:|---:|---:|---|---|
-| `vjExpressMiddlewareBenchmarkServer.vj`, ordinary `vj run`, `GET /health` | 500 | Unknown | 509 / 1,000 | [`component-async-indirect-fusion-20261012`](evidence/component-async-indirect-fusion-20261012/README.md) | Correctness passed; VJ-only diagnostic |
+| `vjExpressMiddlewareBenchmarkServer.vj`, ordinary `vj run`, `GET /health` | 500 | Unknown | 509 / 1,000 | [`component-async-indirect-fusion-20261012`](evidence/component-async-indirect-fusion-20261012/README.md) (unavailable) | Correctness passed; VJ-only diagnostic |
 
 Authenticated direct and indirect calls now reuse the persistent job activation,
 producer Task/root contract, and managed frame chain. The scheduler no longer
@@ -13,7 +13,7 @@ qualified with the same workload and measurement protocol.
 
 | Workload | Lanes | Validity | Native handoffs | Evidence | Status |
 |---|---|---|---:|---|---|
-| `scripts/checks/product/vjblog/check_vjblog_async_route_http.sh` | source and checked program | success, rejection, abort cleanup, shutdown passed | 0 | [`vjblog-async-route-component-20261012`](evidence/vjblog-async-route-component-20261012/README.md) | Correctness and boundary check passed; Node parity not measured |
+| `scripts/checks/product/vjblog/check_vjblog_async_route_http.sh` | source and checked program | success, rejection, abort cleanup, shutdown passed | 0 | [`vjblog-async-route-component-20261012`](evidence/vjblog-async-route-component-20261012/README.md) (unavailable) | Correctness and boundary check passed; Node parity not measured |
 
 VJ Blog now uses the same package/runtime and activation contract as the
 Express-shaped middleware workload. This is correctness and boundary evidence,
@@ -23,7 +23,7 @@ separate from the performance gate.
 
 | Workload | Valid responses | Native handoffs | Evidence | Status |
 |---|---:|---:|---|---|
-| `vjExpressMiddlewareBenchmarkServer.vj`, ordinary source run, `GET /health` | 500 | 1,476 | [`component-indirect-native-20261012`](evidence/component-indirect-native-20261012/README.md) | Historical pre-activation measurement |
+| `vjExpressMiddlewareBenchmarkServer.vj`, ordinary source run, `GET /health` | 500 | 1,476 | [`component-indirect-native-20261012`](evidence/component-indirect-native-20261012/README.md) (unavailable) | Historical pre-activation measurement |
 
 The native ABI now resolves authenticated direct and indirect targets in the
 current activation. Asynchronous targets enter the persistent producer path;
@@ -37,7 +37,7 @@ not change the Node parity result.
 
 | Workload / package | Artifact ready | Throughput | p95 | CPU/response | Evidence | Status |
 |---|---:|---:|---:|---:|---|---|
-| `vjblog/api.vj`, ordinary checked artifact, 1,000 sequential requests | 27.307 ms | 3,818.772 req/s | 0.339 ms | 0.20 ms | [`component-terminal-reason-20261012`](evidence/component-terminal-reason-20261012/README.md) | Correctness passed; cause attribution complete |
+| `vjblog/api.vj`, ordinary checked artifact, 1,000 sequential requests | 27.307 ms | 3,818.772 req/s | 0.339 ms | 0.20 ms | [`component-terminal-reason-20261012`](evidence/component-terminal-reason-20261012/README.md) (unavailable) | Correctness passed; cause attribution complete |
 
 Cause-level profiling now reports 5,285 handoffs: 1,990 indirect-call operation
 handoffs and 3,295 asynchronous direct-call handoffs. Terminal handoffs are zero.
@@ -47,7 +47,7 @@ The next root-cause work is indirect-call admission and asynchronous suspension.
 
 | Workload / package | Startup median | Throughput | p95 | CPU/response | Evidence | Status |
 |---|---:|---:|---:|---:|---|---|
-| `vjblog/api.vj`, ordinary checked artifact, 1,000 sequential requests | 27.307 ms | 3,818.772 req/s | 0.339 ms | 0.20 ms | [`component-terminal-continuation-20261012`](evidence/component-terminal-continuation-20261012/README.md) | Correctness passed; Node parity not remeasured |
+| `vjblog/api.vj`, ordinary checked artifact, 1,000 sequential requests | 27.307 ms | 3,818.772 req/s | 0.339 ms | 0.20 ms | [`component-terminal-continuation-20261012`](evidence/component-terminal-continuation-20261012/README.md) (unavailable) | Correctness passed; Node parity not remeasured |
 
 Explicit native `Return` and `Await` exits removed 44,800 terminator handoffs from the
 focused profile. Cause-level profiling leaves 1,990 ordinary operation handoffs and
@@ -57,7 +57,7 @@ focused profile. Cause-level profiling leaves 1,990 ordinary operation handoffs 
 
 | Workload / package | Startup median | Throughput | p95 | CPU/response | Evidence | Status |
 |---|---:|---:|---:|---:|---|---|
-| `vjblog/api.vj`, ordinary checked artifact, 1,000 sequential requests | 26.981 ms | 3,863.740 req/s | 0.373 ms | 0.20 ms | [`component-array-native-20261012`](evidence/component-array-native-20261012/README.md) | Correctness passed; Node parity not remeasured |
+| `vjblog/api.vj`, ordinary checked artifact, 1,000 sequential requests | 26.981 ms | 3,863.740 req/s | 0.373 ms | 0.20 ms | [`component-array-native-20261012`](evidence/component-array-native-20261012/README.md) (unavailable) | Correctness passed; Node parity not remeasured |
 
 The bounded allocation path reduced native runs and handoffs from 65,916 to 50,085
 and removed all 15,831 opcode-24 handoffs. Capacity exhaustion still returns through
@@ -68,7 +68,7 @@ root-cost categories are opcode 1, opcode 9, opcode 18, opcode 19, and async dir
 
 | Workload / package | Startup median | Throughput | p95 | CPU/response | Evidence | Status |
 |---|---:|---:|---:|---:|---|---|
-| `vjblog/api.vj`, ordinary checked artifact, 1,000 sequential requests | 27.585 ms | 3,332.110 req/s | 0.482 ms | 0.24 ms | [`component-global-native-20261012`](evidence/component-global-native-20261012/README.md) | Correctness passed; parity gates remain open |
+| `vjblog/api.vj`, ordinary checked artifact, 1,000 sequential requests | 27.585 ms | 3,332.110 req/s | 0.482 ms | 0.24 ms | [`component-global-native-20261012`](evidence/component-global-native-20261012/README.md) (unavailable) | Correctness passed; parity gates remain open |
 
 This slice executes admitted global slot transfers inside the native continuation.
 The focused profile reduced native runs and handoffs from 66,570 to 65,916 and removed
@@ -239,43 +239,43 @@ are not transferred to the current product owner.
 
 ## 2026-10-10 automatic indirect scheduler regression acceptance
 
-[Seven normal and seven ASan/UBSan gates](evidence/job-indirect-scheduler-regression-gates-1791630285742249000/README.md) pass automatic shared/copied synchronous/asynchronous dispatch, quantum-one GC, and existing scheduler call/queue/await/spawn protocols. 98589386 generated bytes were retired after authenticated evidence and ownership checks. Async preparation failures, replay/cancellation, reference capture breadth and native/product integration remain pending. New-owner product performance remains unknown; preceding product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
+[Seven normal and seven ASan/UBSan gates](evidence/job-indirect-scheduler-regression-gates-1791630285742249000/README.md) (unavailable) pass automatic shared/copied synchronous/asynchronous dispatch, quantum-one GC, and existing scheduler call/queue/await/spawn protocols. 98589386 generated bytes were retired after authenticated evidence and ownership checks. Async preparation failures, replay/cancellation, reference capture breadth and native/product integration remain pending. New-owner product performance remains unknown; preceding product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
 
 ## 2026-10-10 automatic indirect dispatch checkpoint
 
-[Three normal and three ASan/UBSan gates](evidence/job-automatic-indirect-gates-1791630193596091000/README.md) pass automatic shared/copied synchronous/asynchronous indirect dispatch inside admitted async roots. Quantum-one execution and joint GC after each step pass. The scheduler selects one authenticated private invocation and uses the common synchronous entry or async reservation/commit owner. Generated products (38,787,408 bytes) are retired. A separate seven-target scheduler regression acquisition is running; async preparation failures/replay, native and ordinary-product gates remain pending. New-owner product performance remains unknown; preceding product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
+[Three normal and three ASan/UBSan gates](evidence/job-automatic-indirect-gates-1791630193596091000/README.md) (unavailable) pass automatic shared/copied synchronous/asynchronous indirect dispatch inside admitted async roots. Quantum-one execution and joint GC after each step pass. The scheduler selects one authenticated private invocation and uses the common synchronous entry or async reservation/commit owner. Generated products (38,787,408 bytes) are retired. A separate seven-target scheduler regression acquisition is running; async preparation failures/replay, native and ordinary-product gates remain pending. New-owner product performance remains unknown; preceding product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
 
 ## 2026-10-10 unified synchronous/asynchronous capture checkpoint
 
-[Three normal and three ASan/UBSan gates](evidence/job-async-capture-gates-1791629852476283000/README.md) pass shared/copied async preparation, reserved-child GC, allocation-free commit, parent retirement and independent child Task completion alongside synchronous/direct-call regressions. Target selection and capture installation now use shared private kernels; public root binding still rejects captured bodies. 38592272 generated bytes were retired. Automatic indirect scheduler dispatch, async failure/replay and wider scheduler/native/product gates remain pending. New-owner product performance is unknown; preceding product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
+[Three normal and three ASan/UBSan gates](evidence/job-async-capture-gates-1791629852476283000/README.md) (unavailable) pass shared/copied async preparation, reserved-child GC, allocation-free commit, parent retirement and independent child Task completion alongside synchronous/direct-call regressions. Target selection and capture installation now use shared private kernels; public root binding still rejects captured bodies. 38592272 generated bytes were retired. Automatic indirect scheduler dispatch, async failure/replay and wider scheduler/native/product gates remain pending. New-owner product performance is unknown; preceding product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
 
 ## 2026-10-10 indirect entry rollback and direct-call regressions
 
-[Three normal and three ASan/UBSan gates](evidence/job-indirect-rollback-regression-gates-1791629422841408000/README.md) pass actual indirect shared/copied calls, callable-authority rejection, four observed child-entry allocation failures with unchanged caller/receiver and successful retry, executed direct-call/cursor and frame protocol regressions. Fourteen creation fault positions remain passing. 36915320 generated bytes were retired after source/binary/process authentication. Scheduler shared selection, async captured preparation and ordinary-product integration remain pending. New-owner product performance is unknown; previous product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
+[Three normal and three ASan/UBSan gates](evidence/job-indirect-rollback-regression-gates-1791629422841408000/README.md) (unavailable) pass actual indirect shared/copied calls, callable-authority rejection, four observed child-entry allocation failures with unchanged caller/receiver and successful retry, executed direct-call/cursor and frame protocol regressions. Fourteen creation fault positions remain passing. 36915320 generated bytes were retired after source/binary/process authentication. Scheduler shared selection, async captured preparation and ordinary-product integration remain pending. New-owner product performance is unknown; previous product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
 
 ## 2026-10-10 synchronous job captured invocation
 
-[Normal and ASan/UBSan checkpoint](evidence/job-indirect-capture-gates-1791629234514688000/README.md) passes actual shared/copied CALL_INDIRECT execution, child capture installation, entered-child GC, executed return and parent resumption. 19305919 generated bytes were retired after evidence authentication. Direct and indirect entry now share the child/argument/call-edge publication kernel. Call-entry allocation failure, rejection and direct-call regression gates remain pending, followed by scheduler/async/native and ordinary-product integration. New-owner product performance remains unknown; previous product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
+[Normal and ASan/UBSan checkpoint](evidence/job-indirect-capture-gates-1791629234514688000/README.md) (unavailable) passes actual shared/copied CALL_INDIRECT execution, child capture installation, entered-child GC, executed return and parent resumption. 19305919 generated bytes were retired after evidence authentication. Direct and indirect entry now share the child/argument/call-edge publication kernel. Call-entry allocation failure, rejection and direct-call regression gates remain pending, followed by scheduler/async/native and ordinary-product integration. New-owner product performance remains unknown; previous product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
 
 ## 2026-10-10 direct closure first promotion and failure sweep
 
-[Normal and ASan/UBSan acquisition](evidence/job-closure-typed-sweep-gates-1791628952059179000/README.md) passes actual first-MAKE_CLOSURE shared promotion, direct inline copied captures, and all 14 observed operator-new failure positions. Partial promotions preserve values and rooted cells; failure prevents SSA-result publication and further execution. 18876491 generated bytes were retired after evidence authentication. The two preceding fixture-admission failures are retained and corrected without weakening admission. Builder/zero-capture tests are now registered in the main CMake suite; that registration still requires a fresh main-suite gate. Copied capture from an already promoted source, captured indirect invocation and product selection remain pending. New-owner product performance remains unknown; previous product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
+[Normal and ASan/UBSan acquisition](evidence/job-closure-typed-sweep-gates-1791628952059179000/README.md) (unavailable) passes actual first-MAKE_CLOSURE shared promotion, direct inline copied captures, and all 14 observed operator-new failure positions. Partial promotions preserve values and rooted cells; failure prevents SSA-result publication and further execution. 18876491 generated bytes were retired after evidence authentication. The two preceding fixture-admission failures are retained and corrected without weakening admission. Builder/zero-capture tests are now registered in the main CMake suite; that registration still requires a fresh main-suite gate. Copied capture from an already promoted source, captured indirect invocation and product selection remain pending. New-owner product performance remains unknown; previous product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
 
 ## 2026-10-10 direct job closure checkpoint
 
-[Normal and ASan/UBSan acquisition](evidence/job-direct-closure-gates-1791628673569494000/README.md) passes actual job MAKE_CLOSURE completion using an existing shared binding, typed callable result publication, stable cell identity and joint GC. 18670703 generated bytes were retired. New code bypasses per-capture owned-value construction in the job owner. First-promotion, copied capture and partial-failure job integration gates remain pending, as does ordinary-product selection. Performance remains unknown for the new owner; previous product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
+[Normal and ASan/UBSan acquisition](evidence/job-direct-closure-gates-1791628673569494000/README.md) (unavailable) passes actual job MAKE_CLOSURE completion using an existing shared binding, typed callable result publication, stable cell identity and joint GC. 18670703 generated bytes were retired. New code bypasses per-capture owned-value construction in the job owner. First-promotion, copied capture and partial-failure job integration gates remain pending, as does ordinary-product selection. Performance remains unknown for the new owner; previous product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
 
 ## 2026-10-10 closure authority and zero-width acceptance
 
-[Two normal and two ASan/UBSan gates](evidence/canonical-capture-authority-zero-gates-1791628538723387000/README.md) pass exact-authority rejection, zero-width ordered captures, incomplete-producer rejection, and joint GC retention/reclamation alongside builder failure recovery. 28975418 generated bytes were retired after authentication. Job MAKE_CLOSURE integration is next; new-owner product performance remains unknown. Previous product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
+[Two normal and two ASan/UBSan gates](evidence/canonical-capture-authority-zero-gates-1791628538723387000/README.md) (unavailable) pass exact-authority rejection, zero-width ordered captures, incomplete-producer rejection, and joint GC retention/reclamation alongside builder failure recovery. 28975418 generated bytes were retired after authentication. Job MAKE_CLOSURE integration is next; new-owner product performance remains unknown. Previous product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
 
 ## 2026-10-10 closure publication failure acceptance
 
-[Successor acquisition](evidence/canonical-capture-publication-gates-1791628438791706000/README.md) passes normal and ASan/UBSan producer-exception and final-publication allocation-failure gates, including subsequent owner recovery. 16933693 generated bytes were retired with verified evidence and ownership receipts. Foreign-proof and zero-width builder coverage and job/product integration remain pending. New owner performance is unknown; preceding product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
+[Successor acquisition](evidence/canonical-capture-publication-gates-1791628438791706000/README.md) (unavailable) passes normal and ASan/UBSan producer-exception and final-publication allocation-failure gates, including subsequent owner recovery. 16933693 generated bytes were retired with verified evidence and ownership receipts. Foreign-proof and zero-width builder coverage and job/product integration remain pending. New owner performance is unknown; preceding product CPU/p95/throughput ratios remain 7.2007x/4.2844x/0.1758x Node.
 
 ## 2026-10-10 canonical closure builder acceptance
 
-[Independent acquisition](evidence/canonical-capture-builder-gates-1791628367063606000/README.md) passes normal and ASan/UBSan executions with 146 authenticated project/harness dependency inputs. Copied canonical values and cell snapshots enter private flat closure storage directly; publication requires a complete capture sequence in the active owner/root scope. Shared-cell identity, malformed producer rejection, initial allocation failure, and GC retention/reclamation pass. Generated products (16,863,229 bytes) were retired with terminal process and empty-handle receipts. Leak detection is disabled; SDK contents are not fully pinned.
+[Independent acquisition](evidence/canonical-capture-builder-gates-1791628367063606000/README.md) (unavailable) passes normal and ASan/UBSan executions with 146 authenticated project/harness dependency inputs. Copied canonical values and cell snapshots enter private flat closure storage directly; publication requires a complete capture sequence in the active owner/root scope. Shared-cell identity, malformed producer rejection, initial allocation failure, and GC retention/reclamation pass. Generated products (16,863,229 bytes) were retired with terminal process and empty-handle receipts. Leak detection is disabled; SDK contents are not fully pinned.
 
 This builder is not yet wired to job MAKE_CLOSURE or the ordinary product. Performance remains unknown for the new job owner. Final map-publication allocation failure and producer-exception coverage are under a separate successor acquisition; foreign-authority and zero-width builder cases remain pending. The preceding measured product ratios remain CPU 7.2007x, p95 4.2844x and observed throughput 0.1758x Node; this component gate does not improve those measured results.
 
@@ -284,7 +284,7 @@ This builder is not yet wired to job MAKE_CLOSURE or the ordinary product. Perfo
 ## Flat retained capture acceptance (2026-10-10)
 
 All 41 normal and 41 ASan/UBSan component gates pass.
-[Evidence](evidence/job-flat-capture-gates-1791626600390422000/README.md)
+[Evidence](evidence/job-flat-capture-gates-1791626600390422000/README.md) (unavailable)
 authenticates the exact test populations and 66 selected source pins/copies.
 This is selected-input stability; complete compilation/tool/SDK provenance is
 not established by that acquisition. Generated products totaling 694,362,073
@@ -304,7 +304,7 @@ The full flat-capture candidate passes 41/41 normal component gates; its full
 ASan/UBSan acquisition remains live. An independent zero-width copied/shared
 capture fixture passes both normal and ASan/UBSan executions with project
 dependency, SDK metadata and tool identity authentication.
-[Zero-width evidence](evidence/zero-flat-capture-provenance-gates-1791627321152013000/README.md)
+[Zero-width evidence](evidence/zero-flat-capture-provenance-gates-1791627321152013000/README.md) (unavailable)
 retains 132 input snapshots; 16,152,401 bytes of that generation's products are
 retired. Independent zero-width acceptance does not substitute for full regression.
 
@@ -317,7 +317,7 @@ performance is unknown; preceding telemetry CPU/p95/throughput ratios remain
 ## Job shared-local execution acceptance (2026-10-10)
 
 Five normal and five ASan/UBSan component gates pass.
-[Evidence](evidence/job-shared-local-complete-gates-1791626152757938000/README.md) authenticates 64 source pins,
+[Evidence](evidence/job-shared-local-complete-gates-1791626152757938000/README.md) (unavailable) authenticates 64 source pins,
 first-load record promotion, allocation-disabled distinct writes and loads,
 cell identity, exact root ownership, inline exclusion, joint collection and
 capacity-failure preservation. Generated products totaling 63,432,632 bytes are
@@ -334,7 +334,7 @@ ratios remain 7.2007x/4.2844x/0.1758x Node. Full goal acceptance remains open.
 
 Four normal and four ASan/UBSan gates pass for immutable shared binding indices,
 payload budgeting, zero-width bindings and frame/environment regressions.
-[Evidence](evidence/job-binding-layout-gates-1791625396011322000/README.md) authenticates 63 source pins.
+[Evidence](evidence/job-binding-layout-gates-1791625396011322000/README.md) (unavailable) authenticates 63 source pins.
 Generated products totaling 44,900,419 bytes are retired. Binding installation,
 access exclusion, joint tracing and captured job calls remain unimplemented.
 The prior forty-test acceptance belongs to its preceding generation. New product
@@ -345,7 +345,7 @@ performance remains unknown; preceding telemetry CPU/p95/throughput ratios remai
 ## Flat shared-cell storage acceptance (2026-10-10)
 
 The candidate passes 40 normal and 40 ASan/UBSan component gates.
-[evidence](evidence/job-environment-cell-root-gates-1791624396289299000/README.md) authenticates 63 source
+[evidence](evidence/job-environment-cell-root-gates-1791624396289299000/README.md) (unavailable) authenticates 63 source
 pins and retained copies. Generated products totaling 694,925,887 bytes are retired;
 source snapshots, failures, logs, JUnit and binary hashes remain archived.
 Shared-cell writes now commit preallocated flat words and consume construction
@@ -359,7 +359,7 @@ remain incomplete. Latest measured telemetry CPU/p95/throughput ratios remain
 ## Shared-cell migration checkpoint (2026-10-10, normal build only)
 
 The flat shared-cell storage candidate passes all 40 normal component gates in
-[evidence](evidence/job-environment-cell-root-gates-1791624396289299000/checkpoint.md).
+[evidence](evidence/job-environment-cell-root-gates-1791624396289299000/checkpoint.md) (unavailable).
 The ASan/UBSan acquisition remains running; full candidate acceptance is pending.
 The predecessor failures retain a missing indirect-test execution link dependency
 and a stale diagnostic read of a pruned intermediate result, both corrected at
@@ -373,7 +373,7 @@ fully selected in the ordinary product; captured calls, native event roots and h
 effects remain integration work. Full goal acceptance remains open.
 
 
-[Exact-source acquisition](../plan/evidence/job-scheduler-spawn-gates-1791621302280369000/validation.json)
+[Exact-source acquisition](../plan/evidence/job-scheduler-spawn-gates-1791621302280369000/validation.json) (unavailable)
 passes 35 normal and 35 ASan/UBSan executables. Public and in-job admission share
 one private reservation/preparation/commit kernel, preserving external Reservation
 ownership/reentrancy checks. Actual async Effects create independently owned children,
@@ -409,7 +409,7 @@ the remaining quantum. Uncommitted children roll back before parent failure is
 settled. Actual capacity/preparation exceptions use automatic execution/OOM rejection.
 
 The 35-target normal/generated and ASan/UBSan acquisition is running in
-[the exact-source directory](../plan/evidence/job-scheduler-spawn-gates-1791621302280369000/validation.json).
+[the exact-source directory](../plan/evidence/job-scheduler-spawn-gates-1791621302280369000/validation.json) (unavailable).
 New gates use real async parent/child spawn and Await with record/Void results,
 quantum1/32, capacity1 failure, thirty-two allocation budgets, child authority/
 exception failures, rooted joint GC, independent-child draining and full slot reuse.
@@ -433,7 +433,7 @@ Yield returns the job to the tail and requires another pop before execution.
 Source review accepted queue/count ownership and the new fixture scope.
 
 The 33-target normal/generated and ASan/UBSan acquisition is running in
-[the exact-source directory](../plan/evidence/job-scheduler-queue-gates-1791620460293682000/validation.json).
+[the exact-source directory](../plan/evidence/job-scheduler-queue-gates-1791620460293682000/validation.json) (unavailable).
 Six scheduler queue/call/Await gates run before the full matrix. New cases cover
 three distinguishable quantum1 jobs, head/middle/tail and single-entry removal,
 capacity/stale-generation reuse, allocation-disabled successful queue mutations,
@@ -445,7 +445,7 @@ throughput 0.1758x Node. Instruction FIFO rotation is not a wall-clock latency c
 
 # Nested scheduler dispatch correctness checkpoint — 2026-10-10
 
-[Exact-source acquisition](../plan/evidence/job-scheduler-call-root-gates-1791619899958525000/validation.json)
+[Exact-source acquisition](../plan/evidence/job-scheduler-call-root-gates-1791619899958525000/validation.json) (unavailable)
 passes 31 normal and 31 ASan/UBSan executables. Scheduler dispatch derives the
 deepest job cursor, automatically enters admitted synchronous direct calls and
 retires non-root Returns within one cumulative quantum. Actual call capacity/OOM
@@ -473,7 +473,7 @@ telemetry product ratios remain CPU 7.2007x, p95 4.2844x and throughput 0.1758x 
 The corrected nested-call candidate passes all 31 normal executables, including
 reference/generated nested dispatch, bounded quantum, stack-capacity/OOM and leaf
 failure cases. ASan/UBSan gates are running in
-[the exact-source directory](../plan/evidence/job-scheduler-call-root-gates-1791619899958525000/validation.json).
+[the exact-source directory](../plan/evidence/job-scheduler-call-root-gates-1791619899958525000/validation.json) (unavailable).
 This is normal correctness evidence, not full sanitizer or product acceptance.
 
 A second failed fixture acquisition exposed its missing immutable code-root policy:
@@ -492,7 +492,7 @@ without fault instructions, 2 for a nonterminal Void call and 3 for the remainin
 cases. Initial source snapshots, failure logs and disposition remain retained.
 C++ review found this fixture defect and no runtime ownership/quantum blocker.
 The corrected 31-target acquisition is running in
-[the exact-source directory](../plan/evidence/job-scheduler-call-corrected-gates-1791619789335855000/validation.json).
+[the exact-source directory](../plan/evidence/job-scheduler-call-corrected-gates-1791619789335855000/validation.json) (unavailable).
 This is not nested-dispatch or product performance acceptance.
 
 # Nested scheduler dispatch candidate — 2026-10-10
@@ -503,7 +503,7 @@ quantum. Only root Return reaches producer completion. Actual call allocation/ca
 and execution failures route through producer rejection. Await/resume addresses the
 current deepest frame rather than assuming the producer root. The 31-target normal
 and ASan/UBSan acquisition is running in
-[the exact-source directory](../plan/evidence/job-scheduler-call-gates-1791619654785726000/validation.json).
+[the exact-source directory](../plan/evidence/job-scheduler-call-gates-1791619654785726000/validation.json) (unavailable).
 New gates cover record/Void results, 1/3/24 helper frames, bounded quantum, GC,
 capacity/OOM and leaf authority/exception failures. This candidate is not accepted
 or selected by ordinary product execution; performance remains unknown.
@@ -525,7 +525,7 @@ its domain, slot, generation, Waiting phase and exact token. Wait completion pre
 further instructions; actual issuance/resume failures use automatic producer rejection.
 Cancellation releases Running/Waiting jobs, and shutdown releases queued and suspended
 jobs. The 29-target reference/generated normal and ASan/UBSan acquisition is running
-in [the exact-source directory](../plan/evidence/job-scheduler-await-gates-1791619249006160000/validation.json).
+in [the exact-source directory](../plan/evidence/job-scheduler-await-gates-1791619249006160000/validation.json) (unavailable).
 The candidate is not accepted yet and is not selected by ordinary product execution.
 New-owner performance remains unknown; last measured telemetry ratios remain CPU
 7.2007x, p95 4.2844x and throughput 0.1758x Node.
@@ -539,7 +539,7 @@ products, which must be released when the successor no longer needs them.
 
 # Automatic failure routing checkpoint — 2026-10-10
 
-[Exact-source acquisition](../plan/evidence/job-automatic-failure-gates-1791617625988745000/validation.json)
+[Exact-source acquisition](../plan/evidence/job-automatic-failure-gates-1791617625988745000/validation.json) (unavailable)
 passes 27 normal and 27 ASan/UBSan executables. Scheduler advance distinguishes
 normal boundaries from rejected-task outcomes; only actual failed execution frames
 trigger rejection. Finish automatically routes result-escape failure before slot
@@ -560,7 +560,7 @@ telemetry ratios remain CPU 7.2007x, p95 4.2844x and observed throughput 0.1758x
 
 # Explicit failure settlement checkpoint — 2026-10-10
 
-[Exact-source acquisition](../plan/evidence/job-failure-settlement-gates-1791616308456273000/validation.json)
+[Exact-source acquisition](../plan/evidence/job-failure-settlement-gates-1791616308456273000/validation.json) (unavailable)
 passes 27 normal and 27 ASan/UBSan executables. Task rejection accepts moved owned
 diagnostics, and OutOfMemory failure is represented without allocating diagnostic
 text during settlement. Job rejection requires an actual failed execution and exact
@@ -579,7 +579,7 @@ throughput 0.1758x Node; correctness acceptance does not establish product parit
 
 # Scheduler admission correctness checkpoint — 2026-10-10
 
-[Exact-source acquisition](../plan/evidence/job-scheduler-admission-gates-1791615342894655000/validation.json)
+[Exact-source acquisition](../plan/evidence/job-scheduler-admission-gates-1791615342894655000/validation.json) (unavailable)
 passes 26 normal and 26 ASan/UBSan executables. Bounded slot reservation precedes
 child preparation; commit publishes the Task, advances the parent and queues the
 child without allocation. Tests exercise duplicate commit/preparation, full capacity,
@@ -598,7 +598,7 @@ observed throughput 0.1758x Node; this checkpoint does not establish product par
 
 # Async call preparation checkpoint — 2026-10-10
 
-[Exact-source acquisition](../plan/evidence/job-async-preparation-final-gates-1791614447955555000/validation.json)
+[Exact-source acquisition](../plan/evidence/job-async-preparation-final-gates-1791614447955555000/validation.json) (unavailable)
 passes 26 normal and 26 ASan/UBSan executables. Actual pending direct async calls
 prepare independent child jobs, copy canonical parameters, inherit program/service
 owners and bind producer Tasks while leaving parent destinations/cursors untouched.
@@ -619,7 +619,7 @@ checkpoint does not establish product performance progress or completion.
 
 # Cross-job argument preparation checkpoint — 2026-10-10
 
-[Exact-source validation](../plan/evidence/job-cross-transfer-corrected-gates-1791613428547265000/validation.json)
+[Exact-source validation](../plan/evidence/job-cross-transfer-corrected-gates-1791613428547265000/validation.json) (unavailable)
 passes 24 normal and 24 ASan/UBSan executables. The shared staged transfer kernel
 supports distinct job storage with exact canonical/reference ownership and dual
 lexical guards. Tests establish allocation-disabled successful transfer, unchanged
@@ -637,7 +637,7 @@ throughput 0.1758x Node. This is correctness acceptance, not product parity.
 # Root producer correctness checkpoint — 2026-10-10
 
 Job-owned async root results pass 24 normal and 24 ASan/UBSan executables in
-[the exact-source acquisition](../plan/evidence/job-producer-corrected-gates-1791612740455097000/validation.json).
+[the exact-source acquisition](../plan/evidence/job-producer-corrected-gates-1791612740455097000/validation.json) (unavailable).
 Producer Task roots survive settlement until root retirement; owned results survive
 stack release. Source snapshots were authenticated and 414,733,970 generated bytes
 retired. Sanitizers cover C++ hosts/helpers, not emitted code; leak detection was
@@ -648,19 +648,19 @@ remain 7.2007x/4.2844x/0.1758x Node for the fixed telemetry workload.
 
 # Await correctness checkpoint (2026-10-10)
 
-The C++ job owner pins its Task store and keeps wait notifications inline. It authenticates dequeued notifications, checks terminal Task state and publishes directly before entering the resume block. Twenty-four normal and twenty-four ASan/UBSan gates passed the [final acquisition](evidence/job-await-corrected-gates-1791611786939212000/validation.json), covering immediate resume GC, multiword results, terminal states, same-site replay rejection and cancellation. Source archives were authenticated and generated products retired. Scheduler, async producer/capture/native host/result orchestration and complete product selection remain pending. New-owner startup/CPU/p95/throughput are unknown; component gates do not satisfy performance acceptance.
+The C++ job owner pins its Task store and keeps wait notifications inline. It authenticates dequeued notifications, checks terminal Task state and publishes directly before entering the resume block. Twenty-four normal and twenty-four ASan/UBSan gates passed the [final acquisition](evidence/job-await-corrected-gates-1791611786939212000/validation.json) (unavailable), covering immediate resume GC, multiword results, terminal states, same-site replay rejection and cancellation. Source archives were authenticated and generated products retired. Scheduler, async producer/capture/native host/result orchestration and complete product selection remain pending. New-owner startup/CPU/p95/throughput are unknown; component gates do not satisfy performance acceptance.
 
 # Module state correctness checkpoint (2026-10-10)
 
-The new C++ module storage retains typed globals and validation scratch once per session. Job global completion authenticates pending instructions, publishes directly and advances only after success. Twenty-one normal and twenty-one ASan/UBSan gates passed the [final acquisition](evidence/job-module-final-gates-1791611207873407000/validation.json). Source archives were authenticated and products retired. Initializer orchestration and complete session singleton/root-chain integration remain pending, along with Await/capture/native host/result lifecycle. This owner is not yet selected by ordinary product execution; new-owner startup/CPU/p95/throughput are unknown. Component correctness is not performance acceptance.
+The new C++ module storage retains typed globals and validation scratch once per session. Job global completion authenticates pending instructions, publishes directly and advances only after success. Twenty-one normal and twenty-one ASan/UBSan gates passed the [final acquisition](evidence/job-module-final-gates-1791611207873407000/validation.json) (unavailable). Source archives were authenticated and products retired. Initializer orchestration and complete session singleton/root-chain integration remain pending, along with Await/capture/native host/result lifecycle. This owner is not yet selected by ordinary product execution; new-owner startup/CPU/p95/throughput are unknown. Component correctness is not performance acceptance.
 
 # Allocating job correctness checkpoint (2026-10-10)
 
-Twenty normal and twenty ASan/UBSan executables passed the [final allocating gates](evidence/job-array-failure-gates-1791610300168936000/validation.json). The job executes authenticated allocating String/Array operations with one capacity retry, terminal exhaustion, success-only cursor advancement and fail-closed exceptions. OOM, oversized split and invalid fixed/dynamic array update gates passed. Source archives were authenticated and generated products retired. These component gates do not qualify ordinary product execution or performance. Next migrate module globals, host boundaries and task/capture/result lifecycle; then qualify the complete application. New-owner startup/CPU/p95/throughput remain unknown.
+Twenty normal and twenty ASan/UBSan executables passed the [final allocating gates](evidence/job-array-failure-gates-1791610300168936000/validation.json) (unavailable). The job executes authenticated allocating String/Array operations with one capacity retry, terminal exhaustion, success-only cursor advancement and fail-closed exceptions. OOM, oversized split and invalid fixed/dynamic array update gates passed. Source archives were authenticated and generated products retired. These component gates do not qualify ordinary product execution or performance. Next migrate module globals, host boundaries and task/capture/result lifecycle; then qualify the complete application. New-owner startup/CPU/p95/throughput remain unknown.
 
 # Capacity correctness checkpoint (2026-10-10)
 
-Twenty normal and twenty ASan/UBSan executables passed the [capacity acquisition](evidence/job-capacity-gates-1791609042909736000/validation.json). Heap capacity snapshots and split preflight passed exact-capacity, short-by-one, rejection-without-publication and collection regression gates. Source copies were verified and generated products retired. This does not enable allocating kernels in the job owner or establish product performance. Next implement authenticated pending-operation completion, bounded collection retry and failure cleanup. New-owner startup/CPU/p95/throughput remain unknown.
+Twenty normal and twenty ASan/UBSan executables passed the [capacity acquisition](evidence/job-capacity-gates-1791609042909736000/validation.json) (unavailable). Heap capacity snapshots and split preflight passed exact-capacity, short-by-one, rejection-without-publication and collection regression gates. Source copies were verified and generated products retired. This does not enable allocating kernels in the job owner or establish product performance. Next implement authenticated pending-operation completion, bounded collection retry and failure cleanup. New-owner startup/CPU/p95/throughput remain unknown.
 
 # Job kernel correctness checkpoint (2026-10-10)
 
@@ -672,8 +672,8 @@ retired (362,441,585 bytes). This is component acceptance, not product acceptanc
 and one rejected malformed empty-Void fixture. Descriptor result type and the
 Return no-value sentinel were corrected without weakening admission.
 
-Evidence: [completed acquisition](evidence/job-shared-kernel-corrected-gates-1791608608773522000/validation.json)
-and [failed predecessor](evidence/job-shared-kernel-gates-1791608328875308000/validation.json).
+Evidence: [completed acquisition](evidence/job-shared-kernel-corrected-gates-1791608608773522000/validation.json) (unavailable)
+and [failed predecessor](evidence/job-shared-kernel-gates-1791608328875308000/validation.json) (unavailable).
 
 | Requirement | Current evidence | Remaining gate |
 | --- | --- | --- |
@@ -716,9 +716,9 @@ and managed call/frame ownership against measured costs. The preceding accepted
 7.21x CPU checkpoint remains the last accepted generation; no current rebuilt
 restoration performance is claimed.
 
-Evidence: [comparison](evidence/synchronous-borrow-performance-stage-1791597306442909000/derived-comparison.json),
-[acquisition](evidence/synchronous-borrow-performance-stage-1791597306442909000/validation.json),
-[restoration](evidence/synchronous-borrow-performance-stage-1791597306442909000/rejection-and-restoration.json).
+Evidence: [comparison](evidence/synchronous-borrow-performance-stage-1791597306442909000/derived-comparison.json) (unavailable),
+[acquisition](evidence/synchronous-borrow-performance-stage-1791597306442909000/validation.json) (unavailable),
+[restoration](evidence/synchronous-borrow-performance-stage-1791597306442909000/rejection-and-restoration.json) (unavailable).
 
 The following candidate records are historical and superseded by rejection.
 
@@ -732,8 +732,8 @@ Leak detection is unsupported and unaccepted on this macOS configuration.
 Ordinary product correctness and paired performance remain pending. Current candidate performance is unknown; the
 7.21x CPU and 4.10x p95 below describe the preceding accepted generation only.
 
-Evidence: [normal regression](evidence/synchronous-borrow-lifecycle-regression-1791596579169657000/validation.json),
-[review](evidence/synchronous-borrow-lifecycle-regression-1791596579169657000/review-disposition.json),
+Evidence: [normal regression](evidence/synchronous-borrow-lifecycle-regression-1791596579169657000/validation.json) (unavailable),
+[review](evidence/synchronous-borrow-lifecycle-regression-1791596579169657000/review-disposition.json) (unavailable),
 [design](../design/vj-synchronous-borrow-authority-2026-10-10.md).
 
 # Historical near-parity reconciliation (2026-10-10)
@@ -761,7 +761,7 @@ may dilute language-execution overhead, but that causal interpretation remains a
 hypothesis until exclusive costs or a controlled intervention supports it.
 
 Historical report: [mixed-workload completion](../completed/vj-cpp-mixed-workload-acceptance-2026-10-09.md).
-Current evidence: [paired telemetry comparison](evidence/resolved-operation-performance-stage-1791594574805594000/derived-comparison.json).
+Current evidence: [paired telemetry comparison](evidence/resolved-operation-performance-stage-1791594574805594000/derived-comparison.json) (unavailable).
 
 # Resolved operation execution product checkpoint (2026-10-10)
 
@@ -828,10 +828,10 @@ and both repaired coverage gaps are retained; they did not supersede acceptance.
 
 Evidence:
 
-- [Paired comparison](evidence/resolved-operation-performance-stage-1791594574805594000/derived-comparison.json)
-- [Acquisition and binary/input identities](evidence/resolved-operation-performance-stage-1791594574805594000/validation.json)
-- [Normal regression](evidence/resolved-operation-final-regression-1791594253290712000/validation.json), [sanitized regression](evidence/resolved-operation-sanitized-1791594254520942000/validation.json), and [ordinary CLI checks](evidence/resolved-operation-final-cli-1791594255810865000/validation.json)
-- [Implementation source and review](evidence/resolved-operation-source-1791593708531668000/source-state.json)
+- [Paired comparison](evidence/resolved-operation-performance-stage-1791594574805594000/derived-comparison.json) (unavailable)
+- [Acquisition and binary/input identities](evidence/resolved-operation-performance-stage-1791594574805594000/validation.json) (unavailable)
+- [Normal regression](evidence/resolved-operation-final-regression-1791594253290712000/validation.json) (unavailable), [sanitized regression](evidence/resolved-operation-sanitized-1791594254520942000/validation.json) (unavailable), and [ordinary CLI checks](evidence/resolved-operation-final-cli-1791594255810865000/validation.json) (unavailable)
+- [Implementation source and review](evidence/resolved-operation-source-1791593708531668000/source-state.json) (unavailable)
 - [Architecture and migration contract](../design/vj-resolved-operation-execution-2026-10-10.md)
 
 The following checkpoints describe preceding generations, not this product's
@@ -905,9 +905,9 @@ explicit safe points, dynamic-check boundaries and an ordinary paired interventi
 
 Evidence:
 
-- [Paired comparison](evidence/canonical-value-flow-performance-stage-1791591884789164000/derived-comparison.json), [acquisition](evidence/telemetry-sustained-1791591886297332000/acquisition.json), [independent seal](evidence/telemetry-sustained-1791591886297332000/closeout.json).
-- [Twelve normal targets](evidence/canonical-value-flow-final-regression-1791591551345119000/validation.json), [twelve sanitizer targets](evidence/canonical-value-flow-final-sanitized-1791591551345061000/validation.json), [ordinary CLI](evidence/canonical-value-flow-final-cli-1791591551347484000/validation.json), [review](evidence/canonical-value-flow-final-cli-1791591551347484000/review-disposition.json).
-- [Rejected ordinary generation](evidence/canonical-value-flow-cli-1791591226300869000/validation.json), [equivalent-child reproduction](evidence/canonical-equivalent-projection-reproduction-1791591372801149000/validation.json), [value-flow design](../design/vj-canonical-value-flow-2026-10-10.md).
+- [Paired comparison](evidence/canonical-value-flow-performance-stage-1791591884789164000/derived-comparison.json) (unavailable), [acquisition](evidence/telemetry-sustained-1791591886297332000/acquisition.json) (unavailable), [independent seal](evidence/telemetry-sustained-1791591886297332000/closeout.json) (unavailable).
+- [Twelve normal targets](evidence/canonical-value-flow-final-regression-1791591551345119000/validation.json) (unavailable), [twelve sanitizer targets](evidence/canonical-value-flow-final-sanitized-1791591551345061000/validation.json) (unavailable), [ordinary CLI](evidence/canonical-value-flow-final-cli-1791591551347484000/validation.json) (unavailable), [review](evidence/canonical-value-flow-final-cli-1791591551347484000/review-disposition.json) (unavailable).
+- [Rejected ordinary generation](evidence/canonical-value-flow-cli-1791591226300869000/validation.json) (unavailable), [equivalent-child reproduction](evidence/canonical-equivalent-projection-reproduction-1791591372801149000/validation.json) (unavailable), [value-flow design](../design/vj-canonical-value-flow-2026-10-10.md).
 
 The following checkpoints describe their historical generations.
 
@@ -989,9 +989,9 @@ not a permanent compatibility contract. Full static checking remains before effe
 
 Evidence:
 
-- [Paired performance comparison](evidence/component-synchronous-owner-performance-stage-1791590233868957000/derived-comparison.json), [acquisition](evidence/telemetry-sustained-1791590235335898000/acquisition.json), [independent seal](evidence/telemetry-sustained-1791590235335898000/closeout.json).
-- [Eleven normal targets](evidence/component-synchronous-owner-verified-regression-1791589768948222000/validation.json), [eleven sanitizer targets](evidence/component-synchronous-owner-sanitized-1791589947742570000/validation.json), [ordinary CLI](evidence/component-synchronous-owner-cli-1791589947744694000/validation.json), [review disposition](evidence/component-synchronous-owner-cli-1791589947744694000/review-disposition.json).
-- [Paired diagnosis](evidence/component-synchronous-owner-phase-diagnostic-1791590416177123000/attribution-comparison.json), [diagnostic replay](evidence/component-synchronous-owner-phase-diagnostic-1791590416177123000/diagnostic-independent-replay.json).
+- [Paired performance comparison](evidence/component-synchronous-owner-performance-stage-1791590233868957000/derived-comparison.json) (unavailable), [acquisition](evidence/telemetry-sustained-1791590235335898000/acquisition.json) (unavailable), [independent seal](evidence/telemetry-sustained-1791590235335898000/closeout.json) (unavailable).
+- [Eleven normal targets](evidence/component-synchronous-owner-verified-regression-1791589768948222000/validation.json) (unavailable), [eleven sanitizer targets](evidence/component-synchronous-owner-sanitized-1791589947742570000/validation.json) (unavailable), [ordinary CLI](evidence/component-synchronous-owner-cli-1791589947744694000/validation.json) (unavailable), [review disposition](evidence/component-synchronous-owner-cli-1791589947744694000/review-disposition.json) (unavailable).
+- [Paired diagnosis](evidence/component-synchronous-owner-phase-diagnostic-1791590416177123000/attribution-comparison.json) (unavailable), [diagnostic replay](evidence/component-synchronous-owner-phase-diagnostic-1791590416177123000/diagnostic-independent-replay.json) (unavailable).
 
 The following checkpoints are historical evidence for their exact generations.
 
@@ -1061,9 +1061,9 @@ unknown until that change reaches the ordinary equivalent workload.
 
 Evidence:
 
-- [Paired comparison](evidence/component-baseline-product-performance-stage-1791588246788647000/derived-comparison.json), [acquisition](evidence/telemetry-sustained-1791588248287614000/acquisition.json), [independent seal](evidence/telemetry-sustained-1791588248287614000/closeout.json).
-- [Ten normal targets](evidence/component-baseline-product-regression-1791587971638128000/validation.json), [ten CMake sanitizer targets](evidence/component-baseline-product-sanitized-1791587971638489000/validation.json), [ordinary CLI](evidence/component-baseline-product-cli-1791587971641234000/validation.json), [review](evidence/component-baseline-product-cli-1791587971641234000/review-disposition.json).
-- [Post-integration phase diagnosis](evidence/component-baseline-phase-diagnostic-1791588567291502000/attribution-comparison.json), [diagnostic replay](evidence/component-baseline-phase-diagnostic-1791588567291502000/diagnostic-independent-replay.json).
+- [Paired comparison](evidence/component-baseline-product-performance-stage-1791588246788647000/derived-comparison.json) (unavailable), [acquisition](evidence/telemetry-sustained-1791588248287614000/acquisition.json) (unavailable), [independent seal](evidence/telemetry-sustained-1791588248287614000/closeout.json) (unavailable).
+- [Ten normal targets](evidence/component-baseline-product-regression-1791587971638128000/validation.json) (unavailable), [ten CMake sanitizer targets](evidence/component-baseline-product-sanitized-1791587971638489000/validation.json) (unavailable), [ordinary CLI](evidence/component-baseline-product-cli-1791587971641234000/validation.json) (unavailable), [review](evidence/component-baseline-product-cli-1791587971641234000/review-disposition.json) (unavailable).
+- [Post-integration phase diagnosis](evidence/component-baseline-phase-diagnostic-1791588567291502000/attribution-comparison.json) (unavailable), [diagnostic replay](evidence/component-baseline-phase-diagnostic-1791588567291502000/diagnostic-independent-replay.json) (unavailable).
 
 The following checkpoints are historical evidence for their exact generations.
 Their wording does not establish current acceptance.
@@ -1112,9 +1112,9 @@ but does not prove bytecode dispatch alone accounts for the remaining gap.
 
 Evidence:
 
-- [Paired comparison](evidence/component-native-invocation-lease-performance-stage-1791587309357856000/derived-comparison.json), [acquisition](evidence/telemetry-sustained-1791587310786185000/acquisition.json), [seal](evidence/telemetry-sustained-1791587310786185000/closeout.json).
-- [Normal regression](evidence/component-native-invocation-lease-regression-1791587062587459000/validation.json), [sanitizers](evidence/component-native-invocation-lease-sanitized-1791587065051388000/validation.json), [ordinary CLI](evidence/component-native-invocation-lease-cli-1791587063821937000/validation.json).
-- [Rejected initial envelope](evidence/component-native-invocation-performance-stage-1791586194722965000/derived-comparison.json), [rejected transfer correction](evidence/component-native-invocation-final-cost-performance-stage-1791586735442680000/derived-comparison.json).
+- [Paired comparison](evidence/component-native-invocation-lease-performance-stage-1791587309357856000/derived-comparison.json) (unavailable), [acquisition](evidence/telemetry-sustained-1791587310786185000/acquisition.json) (unavailable), [seal](evidence/telemetry-sustained-1791587310786185000/closeout.json) (unavailable).
+- [Normal regression](evidence/component-native-invocation-lease-regression-1791587062587459000/validation.json) (unavailable), [sanitizers](evidence/component-native-invocation-lease-sanitized-1791587065051388000/validation.json) (unavailable), [ordinary CLI](evidence/component-native-invocation-lease-cli-1791587063821937000/validation.json) (unavailable).
+- [Rejected initial envelope](evidence/component-native-invocation-performance-stage-1791586194722965000/derived-comparison.json) (unavailable), [rejected transfer correction](evidence/component-native-invocation-final-cost-performance-stage-1791586735442680000/derived-comparison.json) (unavailable).
 
 # Execution attribution update (2026-10-10)
 
@@ -1144,9 +1144,9 @@ measurement overhead. The full language goal stays open.
 
 Evidence:
 
-- [Attribution comparison](evidence/component-sampled-phase-sparse-diagnostic-1791585351153191000/attribution-comparison.json), [period 128](evidence/component-sampled-phase-diagnostic-1791585264688760000/validation.json), [period 1024](evidence/component-sampled-phase-sparse-diagnostic-1791585351153191000/validation.json).
-- [Profiler correctness](evidence/component-sampled-phase-final-correctness-1791585231118618000/validation.json), [ordinary CLI](evidence/component-sampled-phase-cli-1791585211950027000/validation.json).
-- [Native acquisition failure](evidence/component-native-stack-diagnostic-1791584805038587000/validation.json), [independent sampler probe](evidence/native-sampler-tool-probe-1791584886801509000/probe.json), [authorization probe](evidence/native-sampler-authorization-probe-1791584992341079000/probe.json).
+- [Attribution comparison](evidence/component-sampled-phase-sparse-diagnostic-1791585351153191000/attribution-comparison.json) (unavailable), [period 128](evidence/component-sampled-phase-diagnostic-1791585264688760000/validation.json) (unavailable), [period 1024](evidence/component-sampled-phase-sparse-diagnostic-1791585351153191000/validation.json) (unavailable).
+- [Profiler correctness](evidence/component-sampled-phase-final-correctness-1791585231118618000/validation.json) (unavailable), [ordinary CLI](evidence/component-sampled-phase-cli-1791585211950027000/validation.json) (unavailable).
+- [Native acquisition failure](evidence/component-native-stack-diagnostic-1791584805038587000/validation.json) (unavailable), [independent sampler probe](evidence/native-sampler-tool-probe-1791584886801509000/probe.json) (unavailable), [authorization probe](evidence/native-sampler-authorization-probe-1791584992341079000/probe.json) (unavailable).
 
 # Runtime literal ownership checkpoint (2026-10-10)
 
@@ -1196,9 +1196,9 @@ The component-native baseline proposal remains unimplemented.
 
 Evidence:
 
-- [Acquisition](evidence/telemetry-sustained-1791584473584376000/acquisition.json), [independent replay](evidence/telemetry-sustained-1791584473584376000/independent-replay-v2.json), [seal](evidence/telemetry-sustained-1791584473584376000/closeout.json).
-- [Comparison](evidence/component-literal-pool-performance-stage-1791584472117670000/derived-comparison.json), [historical operation-count attribution](evidence/component-literal-root-attribution-1791584196618933000/attribution.json).
-- [Normal regression](evidence/component-literal-pool-final-regression-1791584224486658000/validation.json), [sanitizers](evidence/component-literal-pool-final-sanitized-1791584226970022000/validation.json), [ordinary CLI](evidence/component-literal-pool-final-cli-1791584225787907000/validation.json), [review](evidence/component-literal-pool-final-cli-1791584225787907000/review-disposition.json).
+- [Acquisition](evidence/telemetry-sustained-1791584473584376000/acquisition.json) (unavailable), [independent replay](evidence/telemetry-sustained-1791584473584376000/independent-replay-v2.json) (unavailable), [seal](evidence/telemetry-sustained-1791584473584376000/closeout.json) (unavailable).
+- [Comparison](evidence/component-literal-pool-performance-stage-1791584472117670000/derived-comparison.json) (unavailable), [historical operation-count attribution](evidence/component-literal-root-attribution-1791584196618933000/attribution.json) (unavailable).
+- [Normal regression](evidence/component-literal-pool-final-regression-1791584224486658000/validation.json) (unavailable), [sanitizers](evidence/component-literal-pool-final-sanitized-1791584226970022000/validation.json) (unavailable), [ordinary CLI](evidence/component-literal-pool-final-cli-1791584225787907000/validation.json) (unavailable), [review](evidence/component-literal-pool-final-cli-1791584225787907000/review-disposition.json) (unavailable).
 
 # Canonical execution borrow checkpoint (2026-10-10)
 
@@ -1246,9 +1246,9 @@ remains a proposal; no component-native tier or native performance gain is claim
 
 Evidence:
 
-- [Acquisition](evidence/telemetry-sustained-1791583750861658000/acquisition.json), [independent replay](evidence/telemetry-sustained-1791583750861658000/independent-replay-v2.json), [seal](evidence/telemetry-sustained-1791583750861658000/closeout.json).
-- [Comparison](evidence/component-execution-borrow-performance-stage-1791583750075224000/derived-comparison.json).
-- [Normal regression](evidence/component-execution-borrow-regression-1791583489199000000/validation.json), [sanitizers](evidence/component-execution-borrow-sanitized-1791583491534642000/validation.json), [ordinary CLI](evidence/component-execution-borrow-cli-1791583490340555000/validation.json).
+- [Acquisition](evidence/telemetry-sustained-1791583750861658000/acquisition.json) (unavailable), [independent replay](evidence/telemetry-sustained-1791583750861658000/independent-replay-v2.json) (unavailable), [seal](evidence/telemetry-sustained-1791583750861658000/closeout.json) (unavailable).
+- [Comparison](evidence/component-execution-borrow-performance-stage-1791583750075224000/derived-comparison.json) (unavailable).
+- [Normal regression](evidence/component-execution-borrow-regression-1791583489199000000/validation.json) (unavailable), [sanitizers](evidence/component-execution-borrow-sanitized-1791583491534642000/validation.json) (unavailable), [ordinary CLI](evidence/component-execution-borrow-cli-1791583490340555000/validation.json) (unavailable).
 
 # Synchronous String owner checkpoint (2026-10-10)
 
@@ -1299,9 +1299,9 @@ records alternatives, ownership, expected effects and limits.
 
 Evidence:
 
-- [Paired acquisition](evidence/telemetry-sustained-1791582317656111000/acquisition.json), [independent replay](evidence/telemetry-sustained-1791582317656111000/independent-replay-v2.json), [seal](evidence/telemetry-sustained-1791582317656111000/closeout.json).
-- [Comparison](evidence/component-synchronous-string-performance-stage-1791582315317915000/derived-comparison.json), [post-change diagnosis](evidence/component-synchronous-string-function-diagnostic-1791582536822124000/validation.json).
-- [Normal regression](evidence/component-synchronous-string-final-regression-1791581986773778000/validation.json), [sanitizers](evidence/component-synchronous-string-final-sanitized-1791581989259777000/validation.json), [ordinary CLI](evidence/component-synchronous-string-final-cli-1791581988051736000/validation.json).
+- [Paired acquisition](evidence/telemetry-sustained-1791582317656111000/acquisition.json) (unavailable), [independent replay](evidence/telemetry-sustained-1791582317656111000/independent-replay-v2.json) (unavailable), [seal](evidence/telemetry-sustained-1791582317656111000/closeout.json) (unavailable).
+- [Comparison](evidence/component-synchronous-string-performance-stage-1791582315317915000/derived-comparison.json) (unavailable), [post-change diagnosis](evidence/component-synchronous-string-function-diagnostic-1791582536822124000/validation.json) (unavailable).
+- [Normal regression](evidence/component-synchronous-string-final-regression-1791581986773778000/validation.json) (unavailable), [sanitizers](evidence/component-synchronous-string-final-sanitized-1791581989259777000/validation.json) (unavailable), [ordinary CLI](evidence/component-synchronous-string-final-cli-1791581988051736000/validation.json) (unavailable).
 
 # Synchronous component publication checkpoint (2026-10-10)
 
@@ -1356,9 +1356,9 @@ It does not change business source code or introduce a benchmark-only path.
 
 Evidence:
 
-- [Final paired acquisition](evidence/telemetry-sustained-1791580770841207000/acquisition.json), [independent replay](evidence/telemetry-sustained-1791580770841207000/independent-replay-v2.json), [seal](evidence/telemetry-sustained-1791580770841207000/closeout.json).
-- [Derived comparison](evidence/component-synchronous-publication-final-performance-stage-1791580769383585000/derived-comparison.json).
-- [Normal regression](evidence/component-synchronous-publication-final-regression-1791580551554003000/validation.json), [sanitizers](evidence/component-synchronous-publication-final-sanitized-1791580560148826000/validation.json), [ordinary CLI](evidence/component-synchronous-publication-final-cli-1791580552754732000/validation.json).
+- [Final paired acquisition](evidence/telemetry-sustained-1791580770841207000/acquisition.json) (unavailable), [independent replay](evidence/telemetry-sustained-1791580770841207000/independent-replay-v2.json) (unavailable), [seal](evidence/telemetry-sustained-1791580770841207000/closeout.json) (unavailable).
+- [Derived comparison](evidence/component-synchronous-publication-final-performance-stage-1791580769383585000/derived-comparison.json) (unavailable).
+- [Normal regression](evidence/component-synchronous-publication-final-regression-1791580551554003000/validation.json) (unavailable), [sanitizers](evidence/component-synchronous-publication-final-sanitized-1791580560148826000/validation.json) (unavailable), [ordinary CLI](evidence/component-synchronous-publication-final-cli-1791580552754732000/validation.json) (unavailable).
 - [Design and source mechanism](../design/vj-synchronous-component-publication-2026-10-10.md).
 
 # Native database scheduling checkpoint (2026-10-10)
@@ -1490,9 +1490,9 @@ checkpoints below; retained acquisitions still describe their own binaries.
 | Current scored performance | Ten-round V4 acquisition/replay pass 248,000 responses and every selected per-pair Node floor | Separate readiness/first-response endpoints; artifact/write/other concurrency timing |
 | Historical small-workload attribution | Original 1.402–1.487 CPU ratios retained with original work/control differences | No causally matched explanation accepted |
 
-[Current correctness evidence](evidence/cpp-normalized-parameters-v4-20261007T193728Z/README.md)
+[Current correctness evidence](evidence/cpp-normalized-parameters-v4-20261007T193728Z/README.md) (unavailable)
 retains commands, inputs, product identity, failures and reviews.
-The completed [SQLite-policy v2 comparison](evidence/cpp-sqlite-policy-v2-20261007T183834Z/comparison.md)
+The completed [SQLite-policy v2 comparison](evidence/cpp-sqlite-policy-v2-20261007T183834Z/comparison.md) (unavailable)
 validates 248,000 reads across ten rounds. Its new-VJ medians are 49.188 ms startup
 proxy, 209.932 responses/s, 163.613 ms p95, 9.556 ms CPU/response and 60.102 MiB
 peak RSS; all selected per-pair Node floors pass. Relative to its stats-enabled
@@ -1503,7 +1503,7 @@ phase endpoints were not serialized for independent reconstruction.
 No completion percentage, whole-goal acceptance or current-version performance
 gain is inferred from a passing component, older installation or partial cohort.
 
-The [expanded identity suite](evidence/cpp-generic-identity-admission-20261007T201934Z/README.md)
+The [expanded identity suite](evidence/cpp-generic-identity-admission-20261007T201934Z/README.md) (unavailable)
 reveals legal generic call rejection under method/impl name shadowing, separately
 from missing concrete instance execution. The earlier 90/93 suite is retained
 as a narrower checkpoint. No binary was rebuilt for this coverage expansion.
@@ -1521,7 +1521,7 @@ as a narrower checkpoint. No binary was rebuilt for this coverage expansion.
 All selected floors also pass against Node sync in every pair. Relative to
 the earlier same-policy VJ product, CPU is 1.004, throughput 0.999 and p95
 1.001 at paired medians; this is not a speed improvement claim. See
-[complete current results and limits](evidence/cpp-normalized-parameters-v4-20261007T193728Z/comparison.md).
+[complete current results and limits](evidence/cpp-normalized-parameters-v4-20261007T193728Z/comparison.md) (unavailable).
 
 # Historical production checkpoint (superseded generation)
 
@@ -1532,20 +1532,20 @@ returns structured HTTP 500 health failures. Seventeen targeted tests pass. Five
 post-readiness table-removal faults pass across ordinary staged VJ source, Node
 synchronous and Node two-worker execution (fifteen product cases), including
 required headers and graceful process-group exit. See the
-[fault evidence](evidence/cpp-health-control-admission-20261006T142035Z-v3/README.md).
+[fault evidence](evidence/cpp-health-control-admission-20261006T142035Z-v3/README.md) (unavailable).
 
 This is a correctness/equivalence repair, not a performance improvement. Expanded
 performance and the new control's CPU ratios are **unknown**. D14K generation
 now passes reproducibility and selected-read admission: 31 model-derived cases,
 four source/artifact/Node lanes and 1,116 validated responses, with unchanged
 databases and graceful process-group exit. See
-[the D14K evidence](evidence/cpp-d14k-admission-20261006T143658Z/README.md).
+[the D14K evidence](evidence/cpp-d14k-admission-20261006T143658Z/README.md) (unavailable).
 Post/taxonomy atomicity now has retained before/after evidence: the old Node
 control left partial state in all six fault cases while VJ preserved state in
 all six. The revised Node transaction owner passes all twelve rollback cases;
 source/artifact and both Node modes also pass the six-phase post lifecycle,
 deletion and post-shutdown state checks. See
-[the post admission](evidence/cpp-post-atomicity-audit-20261006T144424Z/README.md).
+[the post admission](evidence/cpp-post-atomicity-audit-20261006T144424Z/README.md) (unavailable).
 The default native product now passes 32 fault/lifecycle/busy/concurrent-writer
 cases across source, artifact and both Node modes. Investigation fixed two C++
 ownership defects: handler rejection previously closed the whole HTTP service;
@@ -1553,21 +1553,21 @@ then rejected transaction queries retained a connection lease until GC. Typed
 task observation isolates request failure, deterministic lease retirement
 restores pool progress, and a general nullable transaction query lets the app
 explicitly roll back expected SQL failures. See
-[the concurrency evidence](evidence/cpp-post-concurrency-audit-20261006T145546Z/README.md).
+[the concurrency evidence](evidence/cpp-post-concurrency-audit-20261006T145546Z/README.md) (unavailable).
 Four other fresh C++ strategies now pass shared-runtime requalification: 4,464
 validated reads, 128 post fault/lifecycle/busy/concurrent-writer cases, and four
 imported-unused-body static negatives. Actual execution manifests, configuration,
 binary bytes and unchanged inputs are audited. This is correctness evidence;
 no performance was measured. Outer-driver interruption cleanup remains unqualified.
-See [the four-policy acquisition](evidence/cpp-strategy-requalification-20261007T162101Z/README.md).
+See [the four-policy acquisition](evidence/cpp-strategy-requalification-20261007T162101Z/README.md) (unavailable).
 The freshly staged native product and copied declared app now pass 1,116 selected
 D14K reads and 32 selected post cases from an empty external working directory.
 Exact installation/source identities, state and terminal groups are retained in
-[clean-install evidence](evidence/cpp-clean-install-current-20261007T163349Z/README.md).
+[clean-install evidence](evidence/cpp-clean-install-current-20261007T163349Z/README.md) (unavailable).
 An explicit-manifest imported-unused-body negative passes; the no-manifest attempt
 lacks a useful diagnostic. Concurrent read snapshots, uniqueness races, public
 cancellation and broader installed application coverage remain pending.
-Fresh [D14K paired profiles](evidence/cpp-d14k-paired-profile-20261007T164221Z/README.md)
+Fresh [D14K paired profiles](evidence/cpp-d14k-paired-profile-20261007T164221Z/README.md) (unavailable)
 now validate 6,200 responses per native-source/Node-sync/Node-worker lane.
 Sampled running CPU is 59.754/56.197/60.395 seconds respectively; this is diagnostic
 attribution, not scored performance. VJ's database workers account for 97.8%.
@@ -1616,7 +1616,7 @@ is not replacement feature parity. See [the retirement record](../completed/vj-c
 
 The largest quantified remaining measured gap is read CPU: paired medians are
 1.402–1.487 times Node. An ordinary native-baseline Time Profiler capture is now retained in the
-[current evidence](evidence/cpp-retired-owner-five-policy-20261005T091343Z/nativeRequestProfile/README.md).
+[current evidence](evidence/cpp-retired-owner-five-policy-20261005T091343Z/nativeRequestProfile/README.md) (unavailable).
 SQLite query-worker and checked execution frames are significant inclusive
 regions. Their Node-relative excess cost remains **unknown**: the Node child
 was not profiled and sampled regions overlap. Next work is a paired Node profile
@@ -1706,7 +1706,7 @@ execution, other-target and minimum-OS gates remain incomplete.
 [Evidence and limits](../design/vj-cpp-release-input-binding-results-2026-10-04.md).
 
 [All absolute values, ranges, paired ratios and failures](../design/vj-cpp-persist-five-policy-results-2026-10-04.md).
-[Raw acquisition, source identities, replay and archives](evidence/cpp-persist-five-policy-comparison-2026-10-04/README.md).
+[Raw acquisition, source identities, replay and archives](evidence/cpp-persist-five-policy-comparison-2026-10-04/README.md) (unavailable).
 [Production cutover ownership audit](../design/vj-cpp-startup-next-owner-investigation-2026-10-04.md).
 
 Current diagnostic update: independently replayed trace-JIT/WAL, native/WAL and
@@ -1819,8 +1819,8 @@ mode, authorizer, recovery, checkpoint/close and lifecycle qualification before
 integration and equivalent retesting. Warm artifacts, CPU-heavy/broader workloads,
 other platforms and full-product sanitizers remain unknown. The goal is active.
 
-[All five policies, absolute values, observed ranges and exact evidence](../design/vj-cpp-fixed-sqlite-five-policy-results-2026-10-04.md).
-[Per-pair threshold accounting](evidence/cpp-fixed-sqlite-delete-performance-2026-10-04/core-strict-observed-thresholds.json).
+[Dated five-policy report; acquisition unavailable](../design/vj-cpp-fixed-sqlite-five-policy-results-2026-10-04.md).
+[Per-pair threshold accounting](evidence/cpp-fixed-sqlite-delete-performance-2026-10-04/core-strict-observed-thresholds.json) (unavailable).
 [Durable-storage candidate](../design/vj-cpp-sqlite-durable-storage-owner-decision-2026-10-04.md).
 [Reviewed storage lifecycle contract](../design/vj-cpp-sqlite-storage-lifecycle-contract-2026-10-04.md).
 The contract specifies worker-owned cleanup, bounded retirement capacity and
@@ -1919,7 +1919,7 @@ This is a design candidate, not an implemented fix or a new performance score.
 
 Warm valid artifacts, CPU-heavy applications, broader application/lifecycle coverage and other platforms remain unknown. The broader goal remains active. An archived AOT predecessor/candidate control shows a paired startup reduction of 27.7%; it is separate from current rebuilt-product Node qualification.
 
-[All policies, absolute values, ranges and evidence](../design/vj-cpp-direct-code-owner-five-policy-results-2026-10-04.md).
+[Dated code-owner report; acquisition unavailable](../design/vj-cpp-direct-code-owner-five-policy-results-2026-10-04.md).
 [Next startup owner investigation](../design/vj-cpp-startup-next-owner-investigation-2026-10-04.md).
 
 An unchanged native startup census independently validates five ordinary processes and 600,000 responses: outer semantic wall is 20.450 ms median, including 19.865 ms interface preparation. Complete validation is 4.348 ms, with type checking 2.528 ms and listener checks 1.167 ms nested inside it. All processes have one parse owner per 53 canonical modules and one three-pass record set per module. These instrumented observations are excluded from scores and do not establish unique inner AST visits. [Current owner census and decision](../design/vj-cpp-semantic-startup-owner-results-2026-10-04.md).
@@ -2026,12 +2026,12 @@ Extended evidence: 13,000,000 validated load responses, 200 normal exits, 998 in
 | --- | --- | --- |
 | First native-tier owner | Direct checked emission/canonical frames; ordinary generated execution proved | Broader workload acceptance; no new causal startup gain claimed |
 | Resource failure/retry | 100 interpreted results, one failed launch and one message; capacity-progress unit checks | Full HTTP fault/lifecycle behavior is outside this scalar proof |
-| Cold-source startup/read/write | Current all-policy metric matrix retained below in linked results | Complete application differential parity |
-| AOT read startup round 10 | 149.213291 ms, 2.503708x Node; 23 connection refusals through 142.303750 ms | Exact exceptional-delay root unresolved; five fresh traces establish eager catalog owner, not the failed round's cause |
+| Cold-source startup/read/write | October report-only all-policy matrix; raw acquisition is unavailable | Complete application differential parity |
+| AOT read startup round 10 | report states 149.213291 ms, 2.503708x Node, and 23 refusals; raw acquisition unavailable | Exact exceptional-delay root unresolved; five fresh traces establish eager catalog owner, not the failed round's cause |
 | Valid artifacts, full lifecycle, CPU-heavy values, other platforms | Unknown for this version | Fresh contracts and cost attribution before architectural changes |
 
-[Current absolute ranges and all five policies](../design/vj-cpp-baseline-admission-state-results-2026-10-03.md).
-[Current source/product archives and reproducible evidence](evidence/cpp-baseline-admission-state-2026-10-03/README.md).
+[October report-only summary; raw acquisition unavailable](../design/vj-cpp-baseline-admission-state-results-2026-10-03.md).
+[Current source/product archives and reproducible evidence](evidence/cpp-baseline-admission-state-2026-10-03/README.md) (unavailable).
 
 The broader goal remains active. Historical sections below retain their own source/product scope.
 
@@ -2067,14 +2067,14 @@ complete differential parity and the broader goal remain open.
 
 | Work item | Evidence/current conclusion | Next acceptance |
 | --- | --- | --- |
-| Heavyweight first native tier | Causal early-read improvement; 97 sync +17 async bodies execute generated computation in three diagnostic processes | Correct sticky thread-start failure and capacity-driven admission; requalify changed generation |
-| Cold-source startup | Fixed early and extended Node gates pass; causal new startup gain unresolved | Broader source/artifact contracts and complete lifecycle |
+| Heavyweight first native tier | October report describes an early-read improvement and generated computation; raw acquisition is unavailable | Correct sticky thread-start failure and capacity-driven admission; requalify changed generation |
+| Cold-source startup | October report states fixed gates passed; acquisition unavailable, startup gain unverified | Broader source/artifact contracts and complete lifecycle |
 | Admission failures | Boolean API conflates busy, stopped and unavailable; failure was not observed in this cohort | Explicit terminal fallback, visible reason, bounded retry; no per-instruction resource retry |
-| Extended read/write | All 100 paired and 1,000 individual gates pass | Full application parity remains unknown |
+| Extended read/write | October report states 100 paired and 1,000 individual gates passed; acquisition unavailable | Full application parity remains unknown |
 | CPU-heavy values, warm artifacts, full-lifetime resources, other targets | Unknown for this generation | Fresh evidence before selecting the next root owner |
 
-[All absolute ranges, intervals, policy results and limits](../design/vj-cpp-checked-frame-baseline-results-2026-10-03.md).
-[Retained evidence](evidence/cpp-checked-frame-baseline-2026-10-03/README.md).
+[October report-only metric summary; raw acquisition unavailable](../design/vj-cpp-checked-frame-baseline-results-2026-10-03.md).
+[Retained evidence](evidence/cpp-checked-frame-baseline-2026-10-03/README.md) (unavailable).
 
 All sections below are historical records and must not substitute for new-generation evidence.
 
@@ -2104,7 +2104,7 @@ remains unknown. The initial diagnostic collector is rejected for a missing outp
 freshness precondition; a separate six-process acquisition supplies accepted evidence.
 A composed replay row-count mistake is corrected in a separate retained command.
 
-[Exact six-process costs and preserved evidence](evidence/cpp-native-worker-phases-2026-10-03/README.md).
+[Exact six-process costs and preserved evidence](evidence/cpp-native-worker-phases-2026-10-03/README.md) (unavailable).
 [Selected owner redesign and retirement gates](../design/vj-cpp-fast-baseline-owner-redesign-2026-10-03.md).
 
 # Historical scored generation: direct baseline continuation compilation (2026-10-03)
@@ -2137,7 +2137,7 @@ Ratios are medians of matched-pair ratios, not quotients of marginal medians. Na
 
 The initial extended collector completed five read cohorts, then failed its first write preflight because explicit read paths violate the contract-owned mutation-path rule. The corrected collector adds five fresh write cohorts; independent replay authenticates both origins and excludes the rejected attempt. A mistaken native test target was also retained and corrected to actual registered tests. These are resolved acquisition/qualification configuration errors, not passing original attempts or engine failures.
 
-[Complete current metrics and decisions](../design/vj-cpp-continuation-cold-compile-results-2026-10-03.md). [Retained source/product/dependency archives, raw captures and independent replays](evidence/cpp-cold-continuation-direct-mc-2026-10-03/README.md).
+[Complete current metrics and decisions](../design/vj-cpp-continuation-cold-compile-results-2026-10-03.md). [Retained source/product/dependency archives, raw captures and independent replays](evidence/cpp-cold-continuation-direct-mc-2026-10-03/README.md) (unavailable).
 
 All sections below are historical records of their own product generations. Their evidence is preserved and must not be substituted for current-generation qualification.
 
@@ -2149,7 +2149,7 @@ Current independent diagnostic replay puts complete semantic admission at 17.483
 
 Startup qualification does not qualify sustained performance. Native and tiered early-load p95 fail in all ten pairs each: paired medians 2.865992 [2.755690, 3.030877] and 2.974503 [2.846540, 3.092739]. Four CPU/response pairs also fail. The next overall work prioritizes foreground subset admission, compiler queue/worker cost, publication and fallback scheduling over already-qualified AOT startup; worker contention remains a hypothesis until response-timeline evidence identifies its cost. They remain in the raw report. Full language/application parity, valid-artifact startup, complete lifetime resources and broader workload/platform gates remain open. Current engine work must use these owners and limits, not historical 44/75 ms profiles. Rust remains untouched.
 
-[Current absolute values, ranges, intervals, root decisions and next design gate](../design/vj-cpp-current-startup-root-and-results-2026-10-03.md). [Raw and independently replayed evidence](evidence/cpp-current-startup-pinned-2026-10-03/README.md).
+[Current absolute values, ranges, intervals, root decisions and next design gate](../design/vj-cpp-current-startup-root-and-results-2026-10-03.md). [Raw and independently replayed evidence](evidence/cpp-current-startup-pinned-2026-10-03/README.md) (unavailable).
 
 # Historical investigation: JSON value construction and measurement admission (2026-10-03)
 
@@ -2165,7 +2165,7 @@ The ordinary C++ path has already removed the historical generic-IR stage. The n
 
 The next architecture investigation targets common enum payloads, typed record storage, final-value JSON construction and checked projections. It is not a change of implementation language. Mature V8 property storage, Go/Serde typed decoding and Swift enum layouts provide mechanisms to compare; no telemetry-specific host shortcut is selected. First-observer delays must not be attributed to the compiler or JIT. Historical sealed startup and VJBlog scores below retain their original generation, workload and measurement scope.
 
-[Current ownership, exact structural model, design comparisons and limits](../design/vj-cpp-telemetry-value-representation-study-2026-10-03.md). [Semantic-owner evidence](evidence/cpp-expression-context-owner-2026-10-03/README.md).
+[Current ownership, exact structural model, design comparisons and limits](../design/vj-cpp-telemetry-value-representation-study-2026-10-03.md). [Semantic-owner evidence](evidence/cpp-expression-context-owner-2026-10-03/README.md) (unavailable).
 
 # Historical startup acceptance: exact first-response qualification (2026-10-03)
 
@@ -2187,7 +2187,7 @@ The separate sealed long-load resource cohort validates twelve million responses
 
 Next: expand representative application, error/cancellation and resource-lifecycle coverage and establish normal valid-artifact startup. Further engine work requires current root-cost attribution and controlled old/new equivalents; benchmark correctness is not a new engine gain.
 
-[Twenty startup metrics, ranges and intervals](../design/vj-cpp-qualified-first-response-five-policy-results-2026-10-03.md). [First-response owner contract](../design/vj-cpp-first-response-qualification-decision-2026-10-03.md). [Sealed startup evidence](evidence/cpp-qualified-startup-resources-2026-10-03/README.md). [Separate long-load resource results](../design/vj-cpp-process-resource-five-policy-results-2026-10-03.md).
+[Twenty startup metrics, ranges and intervals](../design/vj-cpp-qualified-first-response-five-policy-results-2026-10-03.md). [First-response owner contract](../design/vj-cpp-first-response-qualification-decision-2026-10-03.md). [Sealed startup evidence](evidence/cpp-qualified-startup-resources-2026-10-03/README.md) (unavailable). [Separate long-load resource results](../design/vj-cpp-process-resource-five-policy-results-2026-10-03.md).
 
 # Historical measurement scope correction: process resources (2026-10-03)
 
@@ -2223,7 +2223,7 @@ Additional attribution on these unchanged products validates ten instrumented or
 
 The broader goal remains active: full language/application parity, warm artifacts, startup CPU, peak RSS, independent x86 execution/unwind and broader platform/profile coverage remain unqualified. End RSS is not peak memory.
 
-[All sixty absolute metrics, ranges, confidence intervals and limits](../design/vj-cpp-continuation-dispatch-five-policy-results-2026-10-03.md). [Dispatch ownership and bounds contract](../design/vj-cpp-continuation-dispatch-decision-2026-10-03.md). [Retained products and reproduction evidence](evidence/cpp-continuation-dispatch-2026-10-03/README.md). [Read-only frontend ownership audit](evidence/cpp-continuation-dispatch-2026-10-03/frontend-owner-audit.json).
+[All sixty absolute metrics, ranges, confidence intervals and limits](../design/vj-cpp-continuation-dispatch-five-policy-results-2026-10-03.md). [Dispatch ownership and bounds contract](../design/vj-cpp-continuation-dispatch-decision-2026-10-03.md). [Retained products and reproduction evidence](evidence/cpp-continuation-dispatch-2026-10-03/README.md) (unavailable). [Read-only frontend ownership audit](evidence/cpp-continuation-dispatch-2026-10-03/frontend-owner-audit.json) (unavailable).
 
 # Historical scoped verification: native frame-base binding (2026-10-03)
 
@@ -2247,7 +2247,7 @@ New source-admission attribution on these unchanged products validates ten addit
 
 The broader goal remains active. Full language/application parity, warm artifacts, startup CPU, peak RSS, independent unwind checks and other-platform execution remain unqualified. Next work must attribute remaining startup and request costs before selecting another ownership or lowering redesign; cursor/dispatch code size alone does not establish the largest runtime bottleneck.
 
-[All absolute metrics, ranges, intervals and limitations](../design/vj-cpp-frame-base-binding-five-policy-results-2026-10-03.md). [Ownership and ABI contract](../design/vj-cpp-frame-base-binding-decision-2026-10-03.md). [Retained reproduction evidence](evidence/cpp-frame-base-binding-2026-10-03/README.md).
+[All absolute metrics, ranges, intervals and limitations](../design/vj-cpp-frame-base-binding-five-policy-results-2026-10-03.md). [Ownership and ABI contract](../design/vj-cpp-frame-base-binding-decision-2026-10-03.md). [Retained reproduction evidence](evidence/cpp-frame-base-binding-2026-10-03/README.md) (unavailable).
 
 # Historical source: native expansion observer (2026-10-03)
 
@@ -2257,7 +2257,7 @@ Of 444,228 generated instructions, 98,657 (22.21%) reload stable frame-array poi
 
 Next selected component: bind five stable frame bases to callee-saved registers while preserving canonical arrays, cursor/root ownership, borrowed lifetimes and ABI/unwind requirements. Implementation and matched correctness/performance acceptance remain pending. The last five-policy scores below belong to their sealed predecessor products.
 
-[Complete counts, diagnostic ranges and review corrections](../design/vj-cpp-native-expansion-census-results-2026-10-03.md). [Frame-base binding contract](../design/vj-cpp-frame-base-binding-decision-2026-10-03.md). [Retained observer evidence](evidence/cpp-native-expansion-census-2026-10-03/README.md).
+[Complete counts, diagnostic ranges and review corrections](../design/vj-cpp-native-expansion-census-results-2026-10-03.md). [Frame-base binding contract](../design/vj-cpp-frame-base-binding-decision-2026-10-03.md). [Retained observer evidence](evidence/cpp-native-expansion-census-2026-10-03/README.md) (unavailable).
 
 # Historical scoped verification: emitter binding across five C++ policies (2026-10-03)
 
@@ -2275,7 +2275,7 @@ These are paired-ratio medians, not quotients of marginal medians. All p95, load
 
 Next: quantify the unchanged 444,228 native instructions by disjoint frame/cursor/flag/dispatch categories, then select the next ownership/emission redesign using cost evidence and root/resume/failure invariants.
 
-[Sixty absolute metrics, ranges, confidence intervals and limitations](../design/vj-cpp-emitter-binding-five-policy-results-2026-10-03.md). [Retained products and evidence](evidence/cpp-emitter-binding-five-policy-2026-10-03/README.md). [Next design investigation](../design/vj-cpp-continuation-publication-investigation-2026-10-03.md). Historical evidence below remains generation-specific.
+[Sixty absolute metrics, ranges, confidence intervals and limitations](../design/vj-cpp-emitter-binding-five-policy-results-2026-10-03.md). [Retained products and evidence](evidence/cpp-emitter-binding-five-policy-2026-10-03/README.md) (unavailable). [Next design investigation](../design/vj-cpp-continuation-publication-investigation-2026-10-03.md). Historical evidence below remains generation-specific.
 
 # Historical AOT-only verification: native emitter identity binding (2026-10-03)
 
@@ -2292,7 +2292,7 @@ Current C++ AOT candidate: 31 ordinary-source gates and ARM64/x86 target-metadat
 
 Scope is the explicit populated 19-route public-read contract, native ARM64 macOS ReleaseFast, AOT only. The paired-ratio median is not the quotient of marginal medians. Full application parity, this generation's other-policy and persisted-edit qualification, warm startup, startup CPU, peak memory and platform/profile coverage remain unknown; the broader goal remains active. Historical failures below remain part of their own generations. Next architectural investigation must quantify the 444,228-machine-instruction expansion and remaining emission/frame/resume costs before selecting another redesign.
 
-[Current design, ranges, confidence intervals and limitations](../design/vj-cpp-native-emitter-binding-2026-10-03.md). [Retained evidence and product archive](evidence/cpp-native-emitter-cost-study-2026-10-03/README.md). The preceding [component-provider five-policy generation](evidence/cpp-component-provider-five-policy-2026-10-03/README.md) remains separately sealed; its scores are not this candidate's other-policy proof.
+[Current design, ranges, confidence intervals and limitations](../design/vj-cpp-native-emitter-binding-2026-10-03.md). [Retained evidence and product archive](evidence/cpp-native-emitter-cost-study-2026-10-03/README.md) (unavailable). The preceding [component-provider five-policy generation](evidence/cpp-component-provider-five-policy-2026-10-03/README.md) (unavailable) remains separately sealed; its scores are not this candidate's other-policy proof.
 
 # Historical verified generation: native constant-address selection (2026-10-03)
 
@@ -2305,7 +2305,7 @@ Next C++ component is the [database task timeline](../design/vj-cpp-database-tas
 with disjoint lease/queue/worker/handoff/settlement intervals; implementation and
 measurement are pending. Further raw acquisition must use retained evidence storage
 independent of generated build directories.
-[Artifact-loss record](evidence/cpp-current-write-tail-client-unavailable-2026-10-03/README.md).
+[Artifact-loss record](evidence/cpp-current-write-tail-client-unavailable-2026-10-03/README.md) (unavailable).
 
 The C++ direct MC emitter uses encodable slot displacements for all functions,
 retaining general addressing beyond target limits. Complete static checks and the
@@ -2421,7 +2421,7 @@ in `zig-out/performance/cpp-direct-mc-final-2026-10-03`; the first policy comple
 2,400,000 validated read responses with twenty normal child exits. This is an
 acquisition checkpoint; complete current-generation Node ratios remain unknown. Cross-platform execution, independent unwind checks, hot
 artifacts and complete application/language parity remain open.
-[Retained structured-MC diagnostics](evidence/cpp-direct-mc-object-2026-10-03/README.md).
+[Retained structured-MC diagnostics](evidence/cpp-direct-mc-object-2026-10-03/README.md) (unavailable).
 
 # Historical failed experiment: direct text assembly regresses cold AOT (2026-10-03)
 
@@ -2438,7 +2438,7 @@ The next owning change removes the text intermediary and submits structured MC
 instructions directly, separating emission from object finalization. Additional
 independent arithmetic/phi/callback and target checks remain; Windows, arm64e and
 cross-platform parity are incomplete. No full-goal completion is claimed.
-[Source identities, commands, review scope and failed diagnostic evidence](evidence/cpp-direct-baseline-object-2026-10-03/README.md).
+[Source identities, commands, review scope and failed diagnostic evidence](evidence/cpp-direct-baseline-object-2026-10-03/README.md) (unavailable).
 
 # Historical completed comparison: LLVM-None complete C++ AOT catalog (2026-10-03)
 
@@ -2666,7 +2666,7 @@ Source audit distinguishes synchronous-subset admission from existing hot async 
 
 Source audit confirms that the selected C++ path already preserves async source declarations and directly checks/lowers `Task<T>` call results with `T` body completion. The previous candidate's assumption of active legacy Promise wrappers was incorrect. No production rewrite or startup saving is claimed.
 
-The existing eight-program, three-input direct async test now checks declaration/import counts, source return syntax, async flags and absence of legacy wrappers; two assertion-active frontend runs pass. Frozen identity comparison finds only this C++ test changed among 7,389 sources, with all 124 product and 109 resource identities unchanged. Rust/Cargo are unchanged. The qualified performance generation below remains the production evidence. [Audit, review, test logs and identities](evidence/cpp-direct-async-owner-audit-2026-10-03/README.md).
+The existing eight-program, three-input direct async test now checks declaration/import counts, source return syntax, async flags and absence of legacy wrappers; two assertion-active frontend runs pass. Frozen identity comparison finds only this C++ test changed among 7,389 sources, with all 124 product and 109 resource identities unchanged. Rust/Cargo are unchanged. The qualified performance generation below remains the production evidence. [Audit, review, test logs and identities](evidence/cpp-direct-async-owner-audit-2026-10-03/README.md) (unavailable).
 
 The next candidate remains checked-body/call-fact ownership for effect analysis. Its costs, necessary traversals, semantics and benefits need evidence before implementation. The overall goal remains active.
 
@@ -2791,7 +2791,7 @@ Four frozen ordinary-source acquisitions qualify 15,000,000 measured responses a
 | Runtime attribution | Separate 400,000-response native/Node thread diagnostic passes; sleeping shutdown monitor separated from active requests; generated-code symbols remain incomplete | Wall-stack counts are not CPU fractions; retain JIT function ownership before ranking runtime roots |
 | Product scope | Five selected ReleaseFast build policies; no Rust/Cargo edits | Default legacy product unqualified; whole-application AOT, hot artifact, broad parity/platforms remain incomplete |
 
-[Absolute values, ranges, confidence intervals, commands and evidence](../design/vj-cpp-five-product-full-workload-results-2026-10-03.md).
+[Dated five-product report; acquisition unavailable](../design/vj-cpp-five-product-full-workload-results-2026-10-03.md).
 
 # Previous scoped checkpoint: C++ host type publication owner (2026-10-03)
 
@@ -3344,7 +3344,6 @@ Follow-up primitive-boundary diagnosis adds three instrumented native runs with 
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
 
 The C++ type-resolution pass no longer pre-walks named function bodies and initializers before TypeChecker validation. Match coverage and binding obligations now belong to body checking; enum acceptance consumes canonical checked identities. Uncalled invalid bodies reject before effects. Five frozen ReleaseFast products pass 50 ordinary source checks; Debug semantic checks pass 175/175. No Rust input changed.
 
@@ -3841,37 +3840,37 @@ coverage boundaries; they are not the current performance result.
 
 ## C++ canonical HTTP host type resolution (2026-09-30)
 
-The shared host graph now resolves the six actual std.httpTypes nominal records, Handler(Request) -> Task<Response>, and Task<void>. Resolution requires finalized canonical declarations and never substitutes a same-name source type or loads a missing owner. Frontend tests validate identity, declaration provenance, and an owned IR snapshot after source destruction. Graph validation rejects malformed edges, parameter cycles, and unknown kinds. Fresh B builds, eight CTests, and four ordinary source checks pass. [Evidence](evidence/cpp-host-nominal-resolution-2026-09-30.json).
+The shared host graph now resolves the six actual std.httpTypes nominal records, Handler(Request) -> Task<Response>, and Task<void>. Resolution requires finalized canonical declarations and never substitutes a same-name source type or loads a missing owner. Frontend tests validate identity, declaration provenance, and an owned IR snapshot after source destruction. Graph validation rejects malformed edges, parameter cycles, and unknown kinds. Fresh B builds, eight CTests, and four ordinary source checks pass. [Evidence](evidence/cpp-host-nominal-resolution-2026-09-30.json) (unavailable).
 
 Resolved execution contract binding, actual HTTP host registration, networking, and complete application qualification remain incomplete. The execution matcher rejects these new shapes until binding exists. This is compiler contract progress, not a measured performance gain. All five application metrics remain Unknown; Rust was untouched.
 
 ## C++ host publication phase (2026-09-30)
 
-Host signatures now publish after imported identities and source declaration signatures, before global initializer inference and function-body checks. C++ declaration resolution separates signatures from initializer/lambda analysis; deferred materialization does not replay global inference. Frontend tests cover direct global initialization and two global lambda forms. Seven ordinary B probes pass, including exact-name/exact-signature source provenance and unused-body rejection before effects. [Raw evidence](evidence/cpp-host-publication-phase-2026-09-30.json).
+Host signatures now publish after imported identities and source declaration signatures, before global initializer inference and function-body checks. C++ declaration resolution separates signatures from initializer/lambda analysis; deferred materialization does not replay global inference. Frontend tests cover direct global initialization and two global lambda forms. Seven ordinary B probes pass, including exact-name/exact-signature source provenance and unused-body rejection before effects. [Raw evidence](evidence/cpp-host-publication-phase-2026-09-30.json) (unavailable).
 
 Nominal host graph nodes, Function/Task constructors, real HTTP I/O, and complete A–E application qualification remain incomplete. No startup or throughput improvement is inferred from this phase change; all application metrics remain Unknown. Rust was untouched.
 
 ## C++ HTTP protocol ownership and source execution (2026-09-30)
 
-HTTP records and Handler now have one host-independent declaration owner, std.httpTypes. The public std.http module imports/reexports them. This removes the proposed circular dependency of a host importing its own service facade. Ordinary B validates protocol reexports, Request headers and Bytes, a captured Handler, and Task<Response> with Int(42). An identical-shaped wrong nominal Response is rejected in an unused body before effects. Explicit null nullable record fields now lower to typed absence; a Bytes? record returns canonical Null. [Raw correctness evidence](evidence/cpp-http-protocol-types-2026-09-30.json).
+HTTP records and Handler now have one host-independent declaration owner, std.httpTypes. The public std.http module imports/reexports them. This removes the proposed circular dependency of a host importing its own service facade. Ordinary B validates protocol reexports, Request headers and Bytes, a captured Handler, and Task<Response> with Int(42). An identical-shaped wrong nominal Response is rejected in an unused body before effects. Explicit null nullable record fields now lower to typed absence; a Bytes? record returns canonical Null. [Raw correctness evidence](evidence/cpp-http-protocol-types-2026-09-30.json) (unavailable).
 
 The real intrinsic.http provider, host signature publication after declarations, listener, external task lifecycle, and complete application remain incomplete. A/C/D/E are not qualified by these B checks. Every full-application performance metric remains Unknown. Rust source and builds were untouched.
 
 ## C++ shared host type graph (2026-09-30)
 
-Semantic registration and execution binding now consume one compiler-owned type graph instead of separately encoding nested arrays and nullable shapes. Exact-length parameter ranges remove the former three-parameter cap. Fresh B builds, eight CTests, and four ordinary-source probes pass. [Raw correctness evidence](evidence/cpp-host-type-graph-2026-09-30.json).
+Semantic registration and execution binding now consume one compiler-owned type graph instead of separately encoding nested arrays and nullable shapes. Exact-length parameter ranges remove the former three-parameter cap. Fresh B builds, eight CTests, and four ordinary-source probes pass. [Raw correctness evidence](evidence/cpp-host-type-graph-2026-09-30.json) (unavailable).
 
 HTTP still requires canonical nominal declaration resolution, Function/Task edges, publication after declarations, and real transport integration. This is structural progress toward application execution, not measured startup or throughput improvement. All five full-application performance results remain Unknown. Rust was not edited or built.
 
 ## B task-returning captured handler (2026-09-30)
 
-Ordinary B now verifies a captured lambda in a Route field returning an async compute Task, then awaiting it in main, with Int(42). [Actual command, source and binary hashes, and output](evidence/cpp-captured-async-handler-2026-09-30.json). This is synchronous lambda construction with an async result, not async-lambda syntax or network I/O coverage.
+Ordinary B now verifies a captured lambda in a Route field returning an async compute Task, then awaiting it in main, with Int(42). [Actual command, source and binary hashes, and output](evidence/cpp-captured-async-handler-2026-09-30.json) (unavailable). This is synchronous lambda construction with an async result, not async-lambda syntax or network I/O coverage.
 
 HTTP source admission still lacks intrinsic.http and a host contract able to express canonical nominal, Function, and Task shapes and registration of four-parameter operations. The parameter-capacity restriction has since been removed. [Required registry redesign](../design/vj-cpp-http-host-boundary-2026-09-30.md). It is not implemented yet. Complete application startup/runtime metrics remain Unknown. No Rust changes were made.
 
 ## Ordinary B callable aggregates (2026-09-30)
 
-B now executes an escaping captured handler through a Route field and an array element. A third ordinary-source probe creates 300 discarded routes, awaits an immediate child, and invokes the retained Route handler. All three return Int(42). Fresh B product/frontend checks and eight CTests pass. [Source hashes and actual outputs](evidence/cpp-handler-aggregate-source-2026-09-30.json); [ownership and tracing contract](../design/vj-cpp-callable-aggregate-tracing-2026-09-30.md).
+B now executes an escaping captured handler through a Route field and an array element. A third ordinary-source probe creates 300 discarded routes, awaits an immediate child, and invokes the retained Route handler. All three return Int(42). Fresh B product/frontend checks and eight CTests pass. [Source hashes and actual outputs](evidence/cpp-handler-aggregate-source-2026-09-30.json) (unavailable); [ownership and tracing contract](../design/vj-cpp-callable-aggregate-tracing-2026-09-30.md).
 
 Independent closure sweeping is disabled for the attached product heap; dispatch collection uses the combined coordinator. Nullable callables, cross-domain cycle acceptance, full host signature checks, other selector handler coverage, and real HTTP remain incomplete. All complete-application performance metrics remain Unknown. No Rust changes were made.
 
@@ -3887,19 +3886,19 @@ The async factory awaits an immediate child, returns a captured lambda, and the 
 
 ## B captured-source correctness checkpoint (2026-09-30)
 
-B now executes captured closures through the ordinary source command using its owned V2 capture table. Six probes pass: escaping Int and String captures, shared mutable counters, nested sibling sharing, aggregate capture with independent-copy mutation, and retention across an immediate child await. Fresh B CTest passes all eight cases. [Raw commands, hashes, outputs, and limits](evidence/cpp-captured-source-execution-2026-09-30.json).
+B now executes captured closures through the ordinary source command using its owned V2 capture table. Six probes pass: escaping Int and String captures, shared mutable counters, nested sibling sharing, aggregate capture with independent-copy mutation, and retention across an immediate child await. Fresh B CTest passes all eight cases. [Raw commands, hashes, outputs, and limits](evidence/cpp-captured-source-execution-2026-09-30.json) (unavailable).
 
 Other selectors still require captured-environment integration. Externally pending async I/O, forced collection, HTTP handler retention, and full application execution are not established by these checks. All complete-application startup/runtime metrics remain Unknown. No Rust implementation changes were made.
 
 ## Trace backend callable checkpoint (2026-09-30)
 
-D now transports callable values and dispatches indirect calls with target bounds and parameter/result checks. Its fresh ordinary build passes named callback, returned lambda, and recursive relay fixtures with Int(42); a fresh CMake build passes eight CTests, including an incompatible runtime result-signature rejection. [Evidence](evidence/cpp-trace-callable-flow-2026-09-30.json).
+D now transports callable values and dispatches indirect calls with target bounds and parameter/result checks. Its fresh ordinary build passes named callback, returned lambda, and recursive relay fixtures with Int(42); a fresh CMake build passes eight CTests, including an incompatible runtime result-signature rejection. [Evidence](evidence/cpp-trace-callable-flow-2026-09-30.json) (unavailable).
 
 Calls execute in the trace backend's ordinary activation interpreter and are not compiled into native traces. Earlier D descriptor rejection is superseded. Captured closures and real HTTP remain incomplete; every complete-application performance metric remains Unknown. No Rust code changed.
 
 ## Native callable flow checkpoint (2026-09-30)
 
-A/E now propagate function identities across arguments and returned values with an iterative whole-program analysis, preserving indirect-call target validation. Fresh ordinary product builds pass three source fixtures each, including a returned lambda and recursive callback relay, all yielding Int(42). A fresh native build passes eight CTests. [Raw results and source identity](evidence/cpp-native-callable-flow-2026-09-30.json).
+A/E now propagate function identities across arguments and returned values with an iterative whole-program analysis, preserving indirect-call target validation. Fresh ordinary product builds pass three source fixtures each, including a returned lambda and recursive callback relay, all yielding Int(42). A fresh native build passes eight CTests. [Raw results and source identity](evidence/cpp-native-callable-flow-2026-09-30.json) (unavailable).
 
 This supersedes A/E's function-result rejection in the earlier checkpoint. D, captured closure environments, and real HTTP remain incomplete. Complete-application startup/runtime metrics remain Unknown. No Rust code changed.
 
@@ -3974,7 +3973,7 @@ recorded 225 strategy backend calls overall and 42 startup calls to
 `compileRoute`; D returned the same responses through product fallback but had
 four trace-compilation failures, including `compileRoute`. B has no strategy
 trace hook, so its empty trace is not interpreted as zero execution. See the
-[route-correctness evidence](evidence/cpp-five-strategy-route-correctness-2026-10-01.json).
+[route-correctness evidence](evidence/cpp-five-strategy-route-correctness-2026-10-01.json) (unavailable).
 
 The C Tiered failure was traced to a per-root subprogram's separate closure
 table. Its checked interpreter rejected a function identity that remained owned
@@ -4001,11 +4000,11 @@ These results cover `/health`, `/api/posts`, and `/api/metadata` only; complete
 VJBlog equivalence remains **Unknown**. The raw files include absolute samples,
 paired ratios, ranges, IQR, bootstrap confidence intervals, and per-metric
 qualification status:
-[A](evidence/cpp-native-baseline-releasefast-node-paired-2026-10-01.json),
-[B](evidence/cpp-typed-slot-interpreter-releasefast-node-paired-2026-10-01.json),
-[C](evidence/cpp-tiered-jit-releasefast-node-paired-2026-10-01.json),
-[D](evidence/cpp-trace-jit-releasefast-node-paired-2026-10-01.json), and
-[E](evidence/cpp-whole-program-aot-releasefast-node-paired-2026-10-01.json).
+[A](evidence/cpp-native-baseline-releasefast-node-paired-2026-10-01.json) (unavailable),
+[B](evidence/cpp-typed-slot-interpreter-releasefast-node-paired-2026-10-01.json) (unavailable),
+[C](evidence/cpp-tiered-jit-releasefast-node-paired-2026-10-01.json) (unavailable),
+[D](evidence/cpp-trace-jit-releasefast-node-paired-2026-10-01.json) (unavailable), and
+[E](evidence/cpp-whole-program-aot-releasefast-node-paired-2026-10-01.json) (unavailable).
 
 | Strategy | Cold ready median (VJ / Node; ratio) | Throughput ratio at C1 / C4 / C16 / C64 | p95 ratio range | CPU/response ratio range | End RSS ratio range |
 | --- | --- | --- | --- | --- | --- |
@@ -4054,13 +4053,13 @@ The ordinary source-lane benchmark was repeated with the same three validated
 routes, cold source cache, concurrency 16, 10,000 requests, and ten
 interleaved VJ/Node pairs. All ten pairs qualified with no rejected pairs in
 each run. Raw samples:
-[Tiered](evidence/cpp-tiered-overlap-dedup-c16-10000-2026-10-01.json),
-[Native](evidence/cpp-native-overlap-dedup-c16-10000-2026-10-01.json), and
-[AOT](evidence/cpp-aot-overlap-dedup-c16-10000-2026-10-01.json). The earlier
+[Tiered](evidence/cpp-tiered-overlap-dedup-c16-10000-2026-10-01.json) (unavailable),
+[Native](evidence/cpp-native-overlap-dedup-c16-10000-2026-10-01.json) (unavailable), and
+[AOT](evidence/cpp-aot-overlap-dedup-c16-10000-2026-10-01.json) (unavailable). The earlier
 same-setting matrix is retained for the exploratory comparison:
-[Tiered before](evidence/cpp-current-fiveway-tiered-c16-10000-2026-10-01.json),
-[Native before](evidence/cpp-current-fiveway-native-c16-10000-2026-10-01.json),
-[AOT before](evidence/cpp-current-fiveway-aot-c16-10000-2026-10-01.json).
+[Tiered before](evidence/cpp-current-fiveway-tiered-c16-10000-2026-10-01.json) (unavailable),
+[Native before](evidence/cpp-current-fiveway-native-c16-10000-2026-10-01.json) (unavailable),
+[AOT before](evidence/cpp-current-fiveway-aot-c16-10000-2026-10-01.json) (unavailable).
 
 | Strategy | Metric | Earlier median VJ / Node (ratio) | After median VJ / Node (ratio) | After VJ sample range |
 | --- | --- | --- | --- | --- |
@@ -4452,7 +4451,7 @@ first pair widened the raw timing range, but the paired median intervals remain
 inside the startup gate. End-of-sample RSS cannot establish peak or steady-state
 memory. The exact raw pairs, environment, workload, binary hash, and
 reproduction metadata are retained in
-[evidence/vjblog-public-routes-2026-09-28](evidence/vjblog-public-routes-2026-09-28/README.md).
+[evidence/vjblog-public-routes-2026-09-28](evidence/vjblog-public-routes-2026-09-28/README.md) (unavailable).
 
 ### Dense CFG temporary slots (2026-09-28)
 
@@ -4486,7 +4485,7 @@ interpreter frame/task advancement, `RuntimeValue` clone/drop, local-binding
 hashing, and allocation. The sample does not give controlled exclusive CPU
 shares, so these are the next attribution candidates rather than a final
 single-root claim. See the [slot-layout decision](../design/vj-cfg-register-slots-2026-09-28.md)
-and the [paired raw data and profiles](evidence/vjblog-public-routes-2026-09-28/README.md).
+and the [paired raw data and profiles](evidence/vjblog-public-routes-2026-09-28/README.md) (unavailable).
 
 The latest completed performance comparison is the five-pair dirty-tree
 ReleaseFast checkpoint below. It predates the current 12-route Node control and
@@ -4744,7 +4743,7 @@ legacy checkpoint, `source-compiler` was selected; its 476.78 ms first-health me
 diagnostic source-interface preparation cost of about 92–96 ms across 50
 interfaces, nested within about 118–124 ms semantic analysis. These nested
 intervals are not additive. See the dated
-[source-interface evidence](../research/evidence/vj-reset-current-baseline-2026-09-27/README.md)
+[source-interface evidence](../research/evidence/vj-reset-current-baseline-2026-09-27/README.md) (unavailable)
 and [startup root-cause profile](../design/vj-startup-and-request-performance-root-cause-2026-09-25.md).
 
 The legacy parser/HIR, integer-only LLVM, and integer-only Rust/Cranelift
@@ -4776,7 +4775,7 @@ before the full target design was decided and is a disposable experiment; its
 correctness checks do not select Cranelift as a backend. Execution engine,
 collector, scheduler, and package model remain unselected. The slice
 has no application benchmark. See the
-[source-interface evidence](../research/evidence/vj-reset-current-baseline-2026-09-27/README.md).
+[source-interface evidence](../research/evidence/vj-reset-current-baseline-2026-09-27/README.md) (unavailable).
 
 ## Cold-start mechanism evidence from V8
 
@@ -5472,7 +5471,7 @@ changes. Five counterbalanced 100,000-request runs per runtime used concurrency
 body/header validation, and graceful shutdown. The VJ executable selected a
 validated linked image in all five warm runs. The evidence and all raw reports
 are in
-[`the 2026-09-27 current-tree bundle`](../research/evidence/vjblog-current-performance-2026-09-27/README.md).
+[`the 2026-09-27 current-tree bundle`](../research/evidence/vjblog-current-performance-2026-09-27/README.md) (unavailable).
 
 | Metric | VJ median | Node median | VJ / Node | Initial 2x gate |
 |---|---:|---:|---:|---|
@@ -5521,7 +5520,7 @@ gate edit. It must define task ownership across pre-await execution, live-frame
 capture, continuation restore and selection, exception propagation, and
 settlement, then pass the real VM/native route contract before any ordinary-path
 performance comparison. The evidence is documented in
-[`the async baseline-entry experiment`](../research/evidence/vjblog-current-performance-2026-09-27/README.md#async-baseline-entry-experiment-rejected).
+[`the async baseline-entry experiment`](../research/evidence/vjblog-current-performance-2026-09-27/README.md#async-baseline-entry-experiment-rejected) (unavailable).
 The contract and implementation order are recorded in
 [`the async activation tier design`](../design/vj-async-activation-tier-contract-2026-09-27.md).
 
@@ -5669,7 +5668,7 @@ control's eight-worker SQLite pool. All ten processes validated every response
 status, body, and relevant header, then shut down gracefully. Every VJ process
 selected a warm linked image; profiler and tier tracing were disabled. The
 full report and source identities are in
-[`vjblog-current-performance-2026-09-27/README.md`](../research/evidence/vjblog-current-performance-2026-09-27/README.md).
+[`vjblog-current-performance-2026-09-27/README.md`](../research/evidence/vjblog-current-performance-2026-09-27/README.md) (unavailable).
 
 | Metric | VJ median | Node median | Paired VJ/Node | Initial gate |
 |---|---:|---:|---:|---|
@@ -5758,7 +5757,7 @@ disabled, every status/body/relevant header passed validation, and all
 processes shut down gracefully. The current ReleaseFast binary and runner
 identities, all raw reports, ranges, and the single-use transition observation
 are recorded in the
-[`owner-scope evidence refresh`](../research/evidence/vjblog-current-performance-2026-09-27/README.md#owner-scope-admission-refresh-2026-09-27).
+[`owner-scope evidence refresh`](../research/evidence/vjblog-current-performance-2026-09-27/README.md#owner-scope-admission-refresh-2026-09-27) (unavailable).
 
 | Metric | VJ median (range) | Node median (range) | Paired ratio | Gate |
 |---|---:|---:|---:|---|
@@ -5791,7 +5790,7 @@ validated every response and graceful shutdown. It recorded 9,796 req/s and
 0.169 ms CPU per VJ response, versus 31,801 req/s and 0.070 ms for Node. The
 VJ throughput was 30.8% of Node; VJ CPU per response was 2.41x Node. The raw
 report, complete paired ranges, and binary provenance are in the
-[`value-boundary correction evidence`](../research/evidence/vjblog-current-performance-2026-09-27/README.md#public-value-boundary-correction-recheck-2026-09-27).
+[`value-boundary correction evidence`](../research/evidence/vjblog-current-performance-2026-09-27/README.md#public-value-boundary-correction-recheck-2026-09-27) (unavailable).
 The validation fix has no measured speedup. Do not pursue the earlier
 integrated-native `/health` diagnostic as the current product-path defect:
 the ordinary benchmark selector used a linked image and the VM owner loop,
@@ -5856,7 +5855,7 @@ req/s versus Node at 28,473 req/s; CPU per valid response was 0.189 ms versus
 0.076 ms, and p95 was 0.675 ms versus 0.235 ms. Warm readiness was 101.47 ms
 versus 75.27 ms. All 20,000 responses per process passed status/body/header
 checks. Full paired measurements and raw evidence are in the
-[internal call boundary report](../research/evidence/vjblog-current-performance-2026-09-27/README.md#internal-call-admission-boundary-2026-09-27).
+[internal call boundary report](../research/evidence/vjblog-current-performance-2026-09-27/README.md#internal-call-admission-boundary-2026-09-27) (unavailable).
 These results do not justify another micro-optimization of call admission;
 continue from the measured request-path dispatch and execution costs. Goal
 remains unmet.
@@ -5928,7 +5927,7 @@ against the source-built equivalents, then rerun the full oracle on the
 ordinary selector. No runtime optimization is accepted from these diagnostics.
 
 Full measurements and diagnostic limitations are documented in the
-[`source versus linked evidence`](../research/evidence/vjblog-current-performance-2026-09-27/README.md#source-compiler-versus-linked-image-path-refresh-2026-09-27).
+[`source versus linked evidence`](../research/evidence/vjblog-current-performance-2026-09-27/README.md#source-compiler-versus-linked-image-path-refresh-2026-09-27) (unavailable).
 The performance goal remains unmet.
 
 ### Corrected linked-image root cause and retained-provider result (2026-09-27)
@@ -5995,7 +5994,7 @@ The Node control matches the exercised three-route contract and full route
 path/middleware graph, but uses placeholder handlers for routes outside the
 measured request set. Treat whole-application cold-start equivalence as
 provisional until the unmeasured handler/dependency graph is matched. Full
-methods and evidence are in the [rebuilt-product record](../research/evidence/vjblog-current-performance-2026-09-27/README.md#rebuilt-default-product-artifact-and-cold-source-attribution-2026-09-27).
+methods and evidence are in the [rebuilt-product record](../research/evidence/vjblog-current-performance-2026-09-27/README.md#rebuilt-default-product-artifact-and-cold-source-attribution-2026-09-27) (unavailable).
 The goal remains active.
 
 ### Compiler/runtime identity rehash removed from lazy admission (2026-09-27)
@@ -6047,7 +6046,7 @@ startup reduction with no request-path gain demonstrated. Startup remains
 5.67x Node and all-path readiness 6.27x Node; goal not met.
 
 The original stack profile and both five-run records are linked from the
-[current performance evidence](../research/evidence/vjblog-current-performance-2026-09-27/README.md#launcher-identity-reuse-and-matched-cold-default-recheck-2026-09-27).
+[current performance evidence](../research/evidence/vjblog-current-performance-2026-09-27/README.md#launcher-identity-reuse-and-matched-cold-default-recheck-2026-09-27) (unavailable).
 Next work must profile the remaining cold-start interval under the ordinary
 selector and target its largest measured cost. Do not infer a parser or route
 optimization from the old pre-fix stacks.
@@ -6080,7 +6079,7 @@ Preserve exact-byte compiler/runtime invalidation; first profile per-file
 read/digest cost, then evaluate a concurrent digest without changing the
 identity contract. Separately investigate why the application interface pack
 is unavailable on the cold source path before changing interface ownership.
-Raw data and limitations are in the [warm-start evidence](../research/evidence/vjblog-current-performance-2026-09-27/README.md#ordinary-warm-startup-and-remaining-launcher-cost-2026-09-27).
+Raw data and limitations are in the [warm-start evidence](../research/evidence/vjblog-current-performance-2026-09-27/README.md#ordinary-warm-startup-and-remaining-launcher-cost-2026-09-27) (unavailable).
 
 ### Parallel identity digests: warm launch improves; cold startup still fails (2026-09-27)
 
@@ -6148,7 +6147,7 @@ Warm request p95 also remains outside the 2x gate and requires its own
 equivalent paired run after any execution-engine replacement.
 
 Full process JSON and logs are retained in
-[`vj-reset-current-baseline-2026-09-27`](../research/evidence/vj-reset-current-baseline-2026-09-27/README.md).
+[`vj-reset-current-baseline-2026-09-27`](../research/evidence/vj-reset-current-baseline-2026-09-27/README.md) (unavailable).
 
 
 ### Historical dirty-tree warm linked-artifact baseline (2026-09-27)
@@ -6173,7 +6172,7 @@ Warm p95 is outside the 2x target. Throughput passes narrowly, and route-level
 results do not prove full application equivalence because Node still has
 placeholder handlers outside the three measured routes. Keep the cold-source
 startup failure separate. Raw records and the reproduction script are in the
-[current reset baseline evidence](../research/evidence/vj-reset-current-baseline-2026-09-27/README.md).
+[current reset baseline evidence](../research/evidence/vj-reset-current-baseline-2026-09-27/README.md) (unavailable).
 
 ## Historical replacement-engine root-cause checkpoint (2026-09-28)
 
@@ -6227,7 +6226,7 @@ the 2.339x category-route CPU ratio is the execution model retained after the
 C++-to-Rust rewrite, not the host implementation language or SQLite alone.
 The matching 10-pair result remains the performance comparison; profiler runs
 are diagnostic only. Raw call graphs and per-run validation records are linked
-in the [route evidence report](evidence/vjblog-public-routes-2026-09-28/README.md#direct-sample-call-graph-follow-up-for-the-234x-route).
+in the [route evidence report](evidence/vjblog-public-routes-2026-09-28/README.md#direct-sample-call-graph-follow-up-for-the-234x-route) (unavailable).
 
 The next causal experiment must measure per-response CFG operations, VJ call
 and continuation transitions, dynamic-value copies/allocations, host calls,
@@ -6254,7 +6253,7 @@ settings. At concurrency 64 p95 was 2.655x Node and failed; p95 at concurrency
 1 was Unstable around the 2x threshold. Startup was 0.333-0.338x Node for
 first health at all concurrency settings. This is a route-slice finding, not
 full-app equivalence. The exact results, absolute ranges, IQRs, and raw data
-are in the [concurrency scaling report](evidence/vjblog-public-routes-2026-09-28/README.md#concurrency-scaling-and-cpu-saturation-2026-09-28).
+are in the [concurrency scaling report](evidence/vjblog-public-routes-2026-09-28/README.md#concurrency-scaling-and-cpu-saturation-2026-09-28) (unavailable).
 
 The process reaches its request-throughput ceiling near 9k req/s at
 concurrency four while retaining excess CPU per response. Source structure and
@@ -6337,7 +6336,7 @@ crosses interpreter calls and `advance_task`; top-of-stack counts also include
 253 `RuntimeValue` clones, 223 drops, 295 tiny allocations, and 167 frees.
 These samples strengthen the execution-model diagnosis but do not separate
 exclusive CPU shares. The profile and complete route-validation record are in
-the [current B evidence](evidence/vjblog-public-routes-2026-09-28/README.md#current-worktree-category-route-profile-2026-09-29).
+the [current B evidence](evidence/vjblog-public-routes-2026-09-28/README.md#current-worktree-category-route-profile-2026-09-29) (unavailable).
 The next causal experiment must quantify the exclusive cost of interpreter
 dispatch and task transitions against value ownership, host calls, and SQL
 work before selecting a structural optimization.
@@ -6446,7 +6445,7 @@ This CPU interval overlaps the previous 2.229x result, so no causal
 improvement is established. The complete 40-process raw record and workload
 reproduction are in the
 session-boundary evidence (unavailable retained target: `evidence/vjblog-public-routes-2026-09-28/solution-rust-b-session-boundary-2026-09-29-raw.json`)
-and its [run report](evidence/vjblog-public-routes-2026-09-28/README.md).
+and its [run report](evidence/vjblog-public-routes-2026-09-28/README.md) (unavailable).
 
 ### Rust B bounded synchronous-frame reuse replay (2026-09-29)
 
@@ -6735,8 +6734,8 @@ enum representation, canonical host signatures, a bounded worker service,
 transaction leases, task completion and shutdown. These are the next acceptance
 gates. No performance gain or expected numerical benefit is established.
 
-Evidence: [program and filesystem](evidence/cpp-program-entry-filesystem-2026-09-30.json),
-[all-five SQLite component results](evidence/cpp-sqlite-connection-2026-09-30.json),
+Evidence: [program and filesystem](evidence/cpp-program-entry-filesystem-2026-09-30.json) (unavailable),
+[all-five SQLite component results](evidence/cpp-sqlite-connection-2026-09-30.json) (unavailable),
 and [database ownership design](../design/vj-cpp-sqlite-boundary-2026-09-30.md).
 No Rust files were modified or built in this checkpoint. Existing dirty Rust files
 are preexisting work and remain untouched. No commit or push was performed.
@@ -6747,7 +6746,7 @@ The next database prerequisite is implemented in the shared ValueStore: exact
 variant schemas, active tags, optional payloads, immutable storage, aggregate
 value isolation, and GC traversal. All five build selections pass the focused
 variant runtime test, and B passes its complete 23-test component suite.
-[Reproducible evidence](evidence/cpp-checked-variant-values-2026-09-30.json)
+[Reproducible evidence](evidence/cpp-checked-variant-values-2026-09-30.json) (unavailable)
 includes the ordinary source probe that still fails on unsupported enum IR.
 
 The confirmed integration cause is incomplete checked enum publication: nominal
@@ -6766,7 +6765,7 @@ enum matching, heterogeneous tuple and single-record payloads with unit matching
 and imported recursive JsonValue construction. Each build uses its own
 `-Dcpp-solution` selection; commands, binary hashes, source hashes, output, and
 the initial D failure are retained in
-[source evidence](evidence/cpp-variant-source-execution-2026-09-30.json).
+[source evidence](evidence/cpp-variant-source-execution-2026-09-30.json) (unavailable).
 
 The source integration fixes complete enum schema publication, forward-declared
 payload signatures, exact tuple fields, discriminant-checked extraction, and
@@ -6783,7 +6782,7 @@ The fresh complete VJBlog probe stops before application effects because
 connection component already exists, but canonical source capability/type
 binding, bounded workers, pinned transactions, completion ownership, and shutdown
 remain the next integration work. See
-[application probe](evidence/cpp-variant-application-probe-2026-09-30.json).
+[application probe](evidence/cpp-variant-application-probe-2026-09-30.json) (unavailable).
 All five full-application cold/hot startup, first-request, sustained throughput,
 p95, CPU-per-response, and memory metrics remain **Unknown**. No Rust/Cargo edits,
 Rust builds, commit, or push were performed in this checkpoint.
@@ -6801,7 +6800,7 @@ and focused runs). B's ordinary product builds and component suite passes 23/23.
 Real file tests cover 400 concurrent updates, outstanding leases during close,
 public-owner destruction, and rollback on final release/reopen. These are
 ownership/correctness results, not equivalent application benchmarks.
-[Evidence](evidence/cpp-sqlite-pool-leases-2026-09-30.json) retains both initial
+[Evidence](evidence/cpp-sqlite-pool-leases-2026-09-30.json) (unavailable) retains both initial
 and corrected tests and hashes. Worker queues, canonical source host binding,
 generational transaction capabilities, scheduler completion, and close/cancel
 lifecycle remain necessary before VJBlog can run. All five complete-application
@@ -6820,7 +6819,7 @@ All five selected CMake builds and worker tests pass (5/5). B's component suite
 passes 24/24. Tests include completed-result saturation, concurrent jobs,
 same-connection transaction reuse, error completion, stop/drain behavior, and
 worker allocation failure without process termination or lost lease ownership.
-[Evidence](evidence/cpp-sqlite-worker-queue-2026-09-30.json) records commands,
+[Evidence](evidence/cpp-sqlite-worker-queue-2026-09-30.json) (unavailable) records commands,
 hashes, and output. These are native component correctness checks.
 
 The next owner must publish canonical source database capabilities and settle
@@ -6836,13 +6835,13 @@ canonical std.dbTypes declarations. B's public import/variant probe returns 42;
 wrong parameter elements and private host calls in unused bodies fail before
 execution. The frontend regression also passes after fixing anonymous-source
 enum identity. Source publication is distinct from database I/O host binding.
-[Source evidence](evidence/cpp-database-source-contract-2026-09-30.json).
+[Source evidence](evidence/cpp-database-source-contract-2026-09-30.json) (unavailable).
 
 Native database open now runs on the bounded worker queue and transfers exclusive
 pool ownership in its completion. All five freshly rebuilt focused worker tests
 pass, including open failure/recovery, rejected resource retention, accepted-open
 shutdown drain, and previous SQL/transaction ownership checks. Read-only review
-found no actionable issues. [Open evidence](evidence/cpp-sqlite-worker-open-2026-09-30.json).
+found no actionable issues. [Open evidence](evidence/cpp-sqlite-worker-open-2026-09-30.json) (unavailable).
 
 Full application execution is incomplete: the latest static-graph probe stops at
 missing intrinsic.crypto; database capability tokens, source Task settlement,
@@ -6857,7 +6856,7 @@ SigningKey and VerificationKey have distinct canonical identities in
 std.cryptoTypes; their identical record shapes do not permit cross-use. B's
 frontend regression passes, a public import fixture returns 42, and unused-body
 wrong parameters/private calls fail before execution. These are source checks,
-not cryptographic execution tests. [Evidence](evidence/cpp-crypto-source-contract-2026-09-30.json).
+not cryptographic execution tests. [Evidence](evidence/cpp-crypto-source-contract-2026-09-30.json) (unavailable).
 
 The full application graph advances from missing intrinsic.crypto to missing
 intrinsic.clock. Native cryptographic host operations, key capability lifetime,
@@ -6875,8 +6874,8 @@ built focused component tests pass. B's ordinary source fixture performs real
 clock reads and returns 42. Invalid parameters and private calls in unused bodies
 fail before execution; the frontend regression passes. Review required removal
 of wall-clock ordering assumptions; only monotonic time has an ordering contract.
-[Component evidence](evidence/cpp-clock-host-2026-09-30.json),
-[source evidence](evidence/cpp-clock-source-2026-09-30.json).
+[Component evidence](evidence/cpp-clock-host-2026-09-30.json) (unavailable),
+[source evidence](evidence/cpp-clock-source-2026-09-30.json) (unavailable).
 
 Sleep publishes its checked Task signature but explicitly fails at execution
 until real timer completion is connected. The full application graph advances
@@ -6900,8 +6899,8 @@ hosts, unused duplicate/foreign rejection, and reachable unsupported Any rejecti
 B's frontend checks pass for canonical JsonValue/JsonField and exact Any matching.
 A JSON import/enum source fixture returns 42; actual dynamic JSON parsing remains
 unsupported. These are compiler/correctness results, not parser or application
-performance results. [Reachability evidence](evidence/cpp-reachable-host-capture-2026-09-30.json),
-[source evidence](evidence/cpp-json-source-contract-2026-09-30.json).
+performance results. [Reachability evidence](evidence/cpp-reachable-host-capture-2026-09-30.json) (unavailable),
+[source evidence](evidence/cpp-json-source-contract-2026-09-30.json) (unavailable).
 
 The fixed application graph now stops at intrinsic.datetime. JSON runtime,
 database capability/Task settlement, cryptographic execution, and timers remain
@@ -6918,7 +6917,7 @@ fresh native component builds/tests pass for epoch/-1, leap dates, invalid input
 range failures, and owned results. Unsupported ordinal/week/timezone/epoch format
 representations return null explicitly; review caught and corrected silent field
 discard. Platform-format and Windows parity remain unqualified.
-[Native evidence](evidence/cpp-datetime-host-2026-09-30.json).
+[Native evidence](evidence/cpp-datetime-host-2026-09-30.json) (unavailable).
 
 An ordinary UTC source round trip exposed an IR owner defect: primitive optional
 coalescence omitted both correct presence testing and scalar unwrap. The C++
@@ -6926,7 +6925,7 @@ frontend now emits checked presence/unwrap operations while retaining lazy RHS.
 B's UTC and primitive-coalescence source fixtures return42; present zero/false,
 absence and fallback call counts are verified. Unused-body wrong arguments fail
 static checking. The original failing path remains in the evidence; the test was
-not rewritten to avoid coalescence. [Source evidence](evidence/cpp-datetime-source-2026-09-30.json).
+not rewritten to avoid coalescence. [Source evidence](evidence/cpp-datetime-source-2026-09-30.json) (unavailable).
 
 The complete source graph now stops at intrinsic.markdown. Native JSON execution,
 database source Task settlement, crypto, timers, and complete execution coverage
@@ -6939,8 +6938,8 @@ All five native Markdown component builds and focused tests pass. B's ordinary
 source fixture executes real rendering and returns 42; unused-body invalid
 arguments fail before IR. The dependency uses one build-owned header
 configuration and bundled cmark-gfm native implementation.
-[Component evidence](evidence/cpp-markdown-host-2026-09-30.json),
-[source evidence](evidence/cpp-markdown-source-2026-09-30.json).
+[Component evidence](evidence/cpp-markdown-host-2026-09-30.json) (unavailable),
+[source evidence](evidence/cpp-markdown-source-2026-09-30.json) (unavailable).
 
 Following the actual complete application graph identified a frontend defect:
 match block bodies were skipped entirely. The owner now checks these statements
@@ -6950,7 +6949,7 @@ actionable issue. This does not establish complete all-path return checking.
 The complete application advances to a static rejection of synchronous file
 removal from an async handler. Async filesystem ownership and host completion
 remain required; the rule was not disabled and the workload was not reduced.
-[Current source evidence](evidence/cpp-match-block-semantics-2026-09-30.json).
+[Current source evidence](evidence/cpp-match-block-semantics-2026-09-30.json) (unavailable).
 A–E startup, throughput, p95, CPU/response and memory remain **Unknown**.
 No Rust/Cargo edits or builds, commit or push were performed in this checkpoint.
 
@@ -6966,13 +6965,13 @@ to the program owner to support filesystem-only and before-listen awaits.
 Ten synchronous operations now share a detached native implementation suitable
 for worker use. Fresh A–E component builds/tests pass, including binary/exclusive
 writes, symlinks, failure cases, metadata lifetime and concurrent native callers.
-[Native evidence](evidence/cpp-native-filesystem-boundary-2026-09-30.json).
+[Native evidence](evidence/cpp-native-filesystem-boundary-2026-09-30.json) (unavailable).
 B's ordinary filesystem fixture returns 42 with its required environment setup.
 A source failure uncovered service initialization from unused imported hosts;
 runner initialization now follows checked retained host signatures. The NUL probe
 reaches the correct path error and emits no sentinel; missing metadata rejects,
 and ordinary Markdown returns 42. Fresh frontend tests and read-only C++ review
-pass. [Source evidence](evidence/cpp-filesystem-native-extraction-source-2026-09-30.json).
+pass. [Source evidence](evidence/cpp-filesystem-native-extraction-source-2026-09-30.json) (unavailable).
 
 This is native ownership/correctness progress. Source async I/O is not implemented,
 the complete application remains blocked on its async filesystem contract, and
@@ -6994,8 +6993,8 @@ completions without a listener, service co-existence/destruction, throw/reuse an
 existing network semantics. B's scheduled HTTP request regression and frontend
 build pass. Ordinary awaited/detached source probes validate exact binary bodies
 and 201/201/429/200 responses. Probes use harness termination and do not establish
-graceful source shutdown. [Native evidence](evidence/cpp-host-loop-2026-09-30.json),
-[source evidence](evidence/cpp-host-loop-source-2026-09-30.json).
+graceful source shutdown. [Native evidence](evidence/cpp-host-loop-2026-09-30.json) (unavailable),
+[source evidence](evidence/cpp-host-loop-source-2026-09-30.json) (unavailable).
 
 Next required integration is bounded filesystem submissions, typed Task settlement
 and awaited application I/O, followed by shared database/crypto/timer completion
@@ -7018,7 +7017,7 @@ undrained-result admission, rejected ownership, failure cases, shutdown, existin
 SQLite transaction/open/allocation-failure behavior, and 32 concurrent real file
 writes completing without any HTTP listener. B's product/frontend build passes;
 read-only C++ review found no actionable issues.
-[Evidence](evidence/cpp-native-worker-completion-2026-09-30.json).
+[Evidence](evidence/cpp-native-worker-completion-2026-09-30.json) (unavailable).
 
 The native completion boundary is ready for checked source Task publication.
 Source async filesystem contracts, typed settlement, payload-byte admission,
@@ -7039,8 +7038,8 @@ commit or push were performed in this checkpoint.
 
 The B product/frontend build and two focused component tests pass. Completion
 cleanup received read-only review with no remaining actionable findings.
-[Source evidence](evidence/cpp-filesystem-task-source-2026-09-30.json) and
-[component evidence](evidence/cpp-filesystem-task-service-2026-09-30.json) establish
+[Source evidence](evidence/cpp-filesystem-task-source-2026-09-30.json) (unavailable) and
+[component evidence](evidence/cpp-filesystem-task-service-2026-09-30.json) (unavailable) establish
 correctness scope only. The next design owner is typed global storage, including
 initialization order, capture identity, managed roots and program lifetime.
 Do not simplify application globals to fit the scalar-only restriction.
@@ -7060,7 +7059,7 @@ probes. VJBlog advances beyond scalar-only global admission but rejects a missin
 pointer edge reported with `_vjJsonParseValue`. This is execution coverage progress,
 not a measured performance improvement.
 
-[Evidence](evidence/cpp-typed-global-storage-2026-09-30.json) and
+[Evidence](evidence/cpp-typed-global-storage-2026-09-30.json) (unavailable) and
 [ownership design](../design/vj-cpp-typed-global-storage-2026-09-30.md). All A–E
 application metrics remain Unknown. No Rust/Cargo edits or builds, commit or push.
 
@@ -7077,7 +7076,7 @@ checked type shape reported with `_vjJsonParseValue`. Bytes-null equality remain
 a semantic defect; mutable global lambda capture remains an ownership defect.
 Neither failed gate was removed from evidence.
 
-[Raw evidence](evidence/cpp-nullable-global-source-2026-09-30.json). All five
+[Raw evidence](evidence/cpp-nullable-global-source-2026-09-30.json) (unavailable). All five
 complete-application startup/runtime comparisons remain Unknown. No Rust/Cargo
 edits or builds, commit or push occurred.
 
@@ -7095,7 +7094,7 @@ host type graph and now rejects an erased array in `createPage`, opcode 89.
 Dynamic JSON execution remains unimplemented; these source checks do not qualify
 parsing/serialization or full application behavior.
 
-[Raw evidence](evidence/cpp-enum-declaration-scope-2026-09-30.json). A–E complete
+[Raw evidence](evidence/cpp-enum-declaration-scope-2026-09-30.json) (unavailable). A–E complete
 application metrics remain Unknown; Rust/Cargo were not edited or built.
 
 ## C++ array coalescing context checkpoint (2026-09-30)
@@ -7110,7 +7109,7 @@ in loginConfigIsReady. Independent nullable array transport still rejects an
 untyped null pointer argument. Complete application correctness and A–E metrics
 remain Unknown; no performance gain is claimed.
 
-[Evidence](evidence/cpp-array-coalesce-context-2026-09-30.json) and
+[Evidence](evidence/cpp-array-coalesce-context-2026-09-30.json) (unavailable) and
 [design](../design/vj-cpp-array-coalesce-context-2026-09-30.md). Rust/Cargo were
 not modified or built; no commit or push occurred.
 
@@ -7130,8 +7129,8 @@ contract issues. This source fixture qualifies Boolean behavior, not hot-tier
 coverage or relative performance. VJBlog advances beyond loginConfigIsReady and
 stops on result lowering in taxonomyMutationRoutes::create.
 
-[Selector evidence](evidence/cpp-boolean-equality-five-backends-2026-09-30.json),
-[B/application evidence](evidence/cpp-boolean-equality-source-2026-09-30.json),
+[Selector evidence](evidence/cpp-boolean-equality-five-backends-2026-09-30.json) (unavailable),
+[B/application evidence](evidence/cpp-boolean-equality-source-2026-09-30.json) (unavailable),
 [design](../design/vj-cpp-boolean-equality-2026-09-30.md). Rust/Cargo were not edited
 or built; no commit or push occurred.
 
@@ -7149,8 +7148,8 @@ publicPostListRoutes::handlePosts. Complete app execution, database source hosts
 and A/C/D/E async integration are not qualified. All A-E performance metrics remain
 Unknown. No Rust/Cargo edits or builds, commit or push occurred.
 
-[Source evidence](evidence/cpp-nullable-array-task-source-2026-09-30.json),
-[component evidence](evidence/cpp-nullable-array-five-components-2026-09-30.json),
+[Source evidence](evidence/cpp-nullable-array-task-source-2026-09-30.json) (unavailable),
+[component evidence](evidence/cpp-nullable-array-five-components-2026-09-30.json) (unavailable),
 [design](../design/vj-cpp-nullable-array-tasks-2026-09-30.md).
 
 ## C++ integer division checkpoint (2026-09-30)
@@ -7295,7 +7294,7 @@ A fresh ordinary C++ B run served `GET /health` with HTTP 200,
 `application/json; charset=utf-8`, the expected security/cache headers, and a
 valid body reporting application and SQLite schema health. The server was stopped
 after capturing the response. The original single-request record is
-[superseded by the final three-route evidence](evidence/cpp-vjblog-default-routes-correctness-2026-10-01.json).
+[superseded by the final three-route evidence](evidence/cpp-vjblog-default-routes-correctness-2026-10-01.json) (unavailable).
 Three focused C++ tests (SQL codec, UUID and database Task service) pass;
 `git diff --check` passes. Read-only C++ review found and verified fixes for
 store-owner binding and malformed UTF-8 rejection; the final review found no
@@ -7313,11 +7312,11 @@ After B served all three benchmark-driver default GET paths (`/health`,
 `/api/posts`, `/api/metadata`) with HTTP 200 JSON responses, the same ordinary
 VJBlog source was built and run under A. The backend rejected the checked
 program before entry execution because its native program adapter excludes
-program globals. [A failure evidence](evidence/cpp-vjblog-native-baseline-program-state-blocker-2026-10-01.json).
+program globals. [A failure evidence](evidence/cpp-vjblog-native-baseline-program-state-blocker-2026-10-01.json) (unavailable).
 Source inspection confirms that C and D also explicitly reject globals or
 initializer state; E uses the same native program adapter. The verified B
 responses were status-checked, parsed as JSON, and checked for required fields
-and the `nosniff` response header. [Raw route evidence](evidence/cpp-vjblog-default-routes-correctness-2026-10-01.json).
+and the `nosniff` response header. [Raw route evidence](evidence/cpp-vjblog-default-routes-correctness-2026-10-01.json) (unavailable).
 B alone currently accepts these state tables. The common cause is missing
 cross-strategy program-instance state ownership, not evidence that the C++
 implementation language is inherently too slow.
@@ -7469,7 +7468,7 @@ coverage for its async/value-heavy functions, without changing Rust. All
 startup and throughput ratios remain Unknown for this C++ checkpoint. The
 trace probe ends the server with SIGINT and receives exit code -2, so graceful
 shutdown is not validated. Details and current binary hashes are in the
-[shared-scheduler correctness evidence](evidence/cpp-five-strategy-shared-scheduler-correctness-2026-10-01.json).
+[shared-scheduler correctness evidence](evidence/cpp-five-strategy-shared-scheduler-correctness-2026-10-01.json) (unavailable).
 
 ### C++ synchronous-call coverage on the public routes (2026-10-01)
 
@@ -7484,7 +7483,7 @@ another 404. Hot synchronous helper shapes include `routeMatches` (22 calls
 per request), `startsWith` wrappers (48 calls per `/api/posts` and
 `/api/metadata`), and, for `/api/posts`, `field` (40) and `text` (36). The
 complete route count summary and hashes are in the
-[shared-scheduler evidence](evidence/cpp-five-strategy-shared-scheduler-correctness-2026-10-01.json).
+[shared-scheduler evidence](evidence/cpp-five-strategy-shared-scheduler-correctness-2026-10-01.json) (unavailable).
 
 These counts are not CPU shares. They do establish why the current A/C/D/E
 variants cannot move the measured request result: route dispatch and response
@@ -7502,7 +7501,7 @@ and memory ratios remain Unknown for this C++ comparison.
 
 A 5-second macOS sample of the ordinary C++ VJBlog process showed that each scheduled host call rebuilt a root vector by walking every historical task slot, despite the product host callback not collecting. The product collector runs at scheduler safepoints, where it receives the complete scheduler root set. The C++ scheduler now retains reusable active-frame roots, releases terminal execution frames, and has an explicit host collection capability. Generic scheduler users remain conservative by default; the C++ product runner declares its host callbacks non-collecting. The test suite verifies both conservative root publication and the product capability behavior.
 
-A fresh ReleaseFast `cpp-native-baseline` build was measured through the ordinary cold-source benchmark path in 10 interleaved VJ/Node pairs at concurrency 1, 4, and 16, with 300 requests per pair. Every response passed exact status, body, and relevant-header checks for `GET /health`, `GET /api/posts`, and `GET /api/metadata`. [Raw paired evidence](evidence/cpp-vjblog-native-host-gc-capability-2026-10-01.json). This is a three-route diagnostic slice, not full VJBlog route parity; warm-artifact measurements remain Unknown.
+A fresh ReleaseFast `cpp-native-baseline` build was measured through the ordinary cold-source benchmark path in 10 interleaved VJ/Node pairs at concurrency 1, 4, and 16, with 300 requests per pair. Every response passed exact status, body, and relevant-header checks for `GET /health`, `GET /api/posts`, and `GET /api/metadata`. [Raw paired evidence](evidence/cpp-vjblog-native-host-gc-capability-2026-10-01.json) (unavailable). This is a three-route diagnostic slice, not full VJBlog route parity; warm-artifact measurements remain Unknown.
 
 | Concurrency | VJ ready (ms) | Node ready (ms) | Startup ratio | VJ throughput | Node throughput | VJ/Node throughput | VJ p95 (ms) | Node p95 (ms) | p95 ratio | VJ CPU/response (ms) | Node CPU/response (ms) | CPU ratio | VJ RSS (MiB) | Node RSS (MiB) | RSS ratio |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -7517,11 +7516,11 @@ The result is progress, not acceptance: startup remains over 3.6x Node, throughp
 
 ## C++ adaptive collection threshold benchmark (2026-10-01)
 
-A follow-up 5-second sample, captured during a one-round 15,000-request C16 diagnostic load, attributed about 57% of sampled product-thread stacks to collection in the prior build. `HttpService::pump` re-enters the scheduler per request; the scheduler used a fixed threshold of 256 total allocations, after which each collection traced roots, traversed the managed graph, and swept the full handle table. That diagnostic process did not terminate promptly after the run and was manually stopped, so only the captured stack profile is used for attribution; its timings are discarded. The detailed stack sample is preserved at [raw GC profile](evidence/cpp-vjblog-gc-root-cause-sample-2026-10-01.txt).
+A follow-up 5-second sample, captured during a one-round 15,000-request C16 diagnostic load, attributed about 57% of sampled product-thread stacks to collection in the prior build. `HttpService::pump` re-enters the scheduler per request; the scheduler used a fixed threshold of 256 total allocations, after which each collection traced roots, traversed the managed graph, and swept the full handle table. That diagnostic process did not terminate promptly after the run and was manually stopped, so only the captured stack profile is used for attribution; its timings are discarded. The detailed stack sample is preserved at [raw GC profile](evidence/cpp-vjblog-gc-root-cause-sample-2026-10-01.txt) (unavailable).
 
 The scheduler now sets its next allocation budget after collection to the greater of 256 or the post-collection live managed-handle count plus root count. The ValueStore tracks live handles as part of allocation and sweep. This applies the live-heap-growth principle described by the official [Go GC guide](https://go.dev/doc/gc-guide), while using VJ object/root counts as an explicit approximation rather than byte accounting. It is still a stop-the-world full collection; this change only reduces unnecessary cycle frequency.
 
-A fresh ReleaseFast C++ A build passed the same ordinary cold-source, three-route benchmark with 10 interleaved pairs per concurrency and exact status/body/header validation. The fresh CMake build passed all 40 C++ tests. [Raw paired evidence](evidence/cpp-vjblog-native-adaptive-gc-2026-10-01.json). Median results and independent gates are:
+A fresh ReleaseFast C++ A build passed the same ordinary cold-source, three-route benchmark with 10 interleaved pairs per concurrency and exact status/body/header validation. The fresh CMake build passed all 40 C++ tests. [Raw paired evidence](evidence/cpp-vjblog-native-adaptive-gc-2026-10-01.json) (unavailable). Median results and independent gates are:
 
 | Concurrency | VJ ready (ms) | Node ready (ms) | Startup ratio | VJ throughput | Node throughput | VJ/Node throughput | VJ p95 (ms) | Node p95 (ms) | p95 ratio | VJ CPU/response (ms) | Node CPU/response (ms) | CPU ratio | VJ RSS (MiB) | Node RSS (MiB) | RSS ratio |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -7536,11 +7535,11 @@ This confirms that the old fixed 256-allocation cadence was a major request-path
 
 ## C++ task lifetime and host-root snapshot removal (2026-10-01)
 
-The task registry now reclaims terminal task slots after their results become unreachable, advances a generation on slot reuse, and retains a completed result only while a Task handle or another published root can reach it. The design and invariants are recorded in [the C++ task lifetime decision](../design/vj-cpp-task-registry-lifetime-decision-2026-10-01.md). This addresses a confirmed history-dependent retention defect: a one-round 30,000-request concurrency-16 diagnostic ended at 59.4 MiB RSS, compared with 94.2 MiB for Node; the prior build had reached about 488 MiB. This is a retention diagnostic, not a qualifying throughput sample. The paired diagnostic is [preserved here](evidence/cpp-vjblog-native-task-reclamation-30k-diagnostic-2026-10-01.json).
+The task registry now reclaims terminal task slots after their results become unreachable, advances a generation on slot reuse, and retains a completed result only while a Task handle or another published root can reach it. The design and invariants are recorded in [the C++ task lifetime decision](../design/vj-cpp-task-registry-lifetime-decision-2026-10-01.md). This addresses a confirmed history-dependent retention defect: a one-round 30,000-request concurrency-16 diagnostic ended at 59.4 MiB RSS, compared with 94.2 MiB for Node; the prior build had reached about 488 MiB. This is a retention diagnostic, not a qualifying throughput sample. The paired diagnostic is [preserved here](evidence/cpp-vjblog-native-task-reclamation-30k-diagnostic-2026-10-01.json) (unavailable).
 
-A separate five-second sample of the task-reclamation build under that load showed `collect_active_roots_into` in 370 of 2,894 main-thread samples (about 12.8%). The C++ product host contract already forbids collection inside a host callback; collections happen at scheduler execution-step boundaries, where the complete frame roots are published. The interpreter now omits the per-host-call root scan only for executions with that explicit non-collecting contract. General scheduler and direct-execution paths retain conservative root publication. The before-change sample is [here](evidence/cpp-vjblog-native-pre-root-elision-profile-2026-10-01.txt), and the design/correctness boundary is in [the root-publication decision](../design/vj-cpp-host-root-publication-and-startup-findings-2026-10-01.md).
+A separate five-second sample of the task-reclamation build under that load showed `collect_active_roots_into` in 370 of 2,894 main-thread samples (about 12.8%). The C++ product host contract already forbids collection inside a host callback; collections happen at scheduler execution-step boundaries, where the complete frame roots are published. The interpreter now omits the per-host-call root scan only for executions with that explicit non-collecting contract. General scheduler and direct-execution paths retain conservative root publication. The before-change sample is [here](evidence/cpp-vjblog-native-pre-root-elision-profile-2026-10-01.txt) (unavailable), and the design/correctness boundary is in [the root-publication decision](../design/vj-cpp-host-root-publication-and-startup-findings-2026-10-01.md).
 
-The fresh ReleaseFast `cpp-native-baseline` build passed the ordinary cold-source benchmark with 10 interleaved VJ/Node pairs at concurrency 1, 4, and 16; each pair sent 300 requests and every measured response passed status, body, and relevant-header validation for the three read routes. Full response distributions and confidence intervals are in [raw paired evidence](evidence/cpp-vjblog-native-host-roots-elision-2026-10-01.json). This remains a three-route diagnostic slice; full-route differential behavior and warm-artifact metrics are Unknown.
+The fresh ReleaseFast `cpp-native-baseline` build passed the ordinary cold-source benchmark with 10 interleaved VJ/Node pairs at concurrency 1, 4, and 16; each pair sent 300 requests and every measured response passed status, body, and relevant-header validation for the three read routes. Full response distributions and confidence intervals are in [raw paired evidence](evidence/cpp-vjblog-native-host-roots-elision-2026-10-01.json) (unavailable). This remains a three-route diagnostic slice; full-route differential behavior and warm-artifact metrics are Unknown.
 
 | Concurrency | VJ ready (ms) | Node ready (ms) | Startup ratio | VJ throughput | Node throughput | VJ/Node throughput | VJ p95 (ms) | Node p95 (ms) | p95 ratio | VJ CPU/response (ms) | Node CPU/response (ms) | CPU ratio | VJ RSS (MiB) | Node RSS (MiB) | RSS ratio |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -7550,7 +7549,7 @@ The fresh ReleaseFast `cpp-native-baseline` build passed the ordinary cold-sourc
 
 This current C++ three-route slice clears the initial 2x/0.5 gates for throughput, p95, CPU per response, and RSS. Cold-source startup remains 3.40–3.65x Node and fails independently. It must not be hidden by request-path improvements.
 
-An instrumented ordinary cold-source run locates the remaining startup work: entry parse is under 1 ms, source-interface preparation is about 63 ms, and IR generation about 78 ms. The `semantic.analysis` event's 65 ms value is cumulative from the start of the encompassing semantic phase and overlaps interface preparation; a separate semantic profiler measured entry analysis at about 2.5 ms. A source-interface diagnostic visited 51 modules and 168 edges; its 63 ms wall time includes 17 ms parsing the graph, 10 ms loading module state, 7 ms scanning edges, and 46 ms cumulative dependency promotions. These subphase numbers overlap and must not be added. Checked-CFG lowering, application initialization, database setup, and listener publication account for the remainder. The detailed files are [startup phases](evidence/cpp-vjblog-native-startup-phase-diagnostic-2026-10-01.json) and [interface profile](evidence/cpp-vjblog-native-interface-phase-profile-2026-10-01.json). They are instrumented diagnostics and are not timing samples.
+An instrumented ordinary cold-source run locates the remaining startup work: entry parse is under 1 ms, source-interface preparation is about 63 ms, and IR generation about 78 ms. The `semantic.analysis` event's 65 ms value is cumulative from the start of the encompassing semantic phase and overlaps interface preparation; a separate semantic profiler measured entry analysis at about 2.5 ms. A source-interface diagnostic visited 51 modules and 168 edges; its 63 ms wall time includes 17 ms parsing the graph, 10 ms loading module state, 7 ms scanning edges, and 46 ms cumulative dependency promotions. These subphase numbers overlap and must not be added. Checked-CFG lowering, application initialization, database setup, and listener publication account for the remainder. The detailed files are [startup phases](evidence/cpp-vjblog-native-startup-phase-diagnostic-2026-10-01.json) (unavailable) and [interface profile](evidence/cpp-vjblog-native-interface-phase-profile-2026-10-01.json) (unavailable). They are instrumented diagnostics and are not timing samples.
 
 The confirmed startup bottleneck is frontend work, not C++ versus Rust engine implementation: full static checking across the imported graph plus IR construction for imported module support. The current C++ path checks all source bodies, then builds generic IR before lowering the reachable execution graph to checked CFG. Full static checking before `main` remains required. The next C++ design should test whether execution IR can be materialized on first reach after all bodies have already passed static checking, while preserving stable function/closure identities and async task behavior. V8's [lazy parsing design](https://v8.dev/blog/preparser) is relevant only for separating startup-critical execution code from later-needed function bodies; VJ must not adopt V8's less restrictive static-checking semantics. No lazy-body flag is approved for the C++ product until storage stability, closure reachability, async bodies, and failure behavior are designed and correctness-tested.
 
@@ -7602,7 +7601,7 @@ VJ divided by Node; the other ratios are VJ divided by Node. `Pass`, `Fail`, and
 | D trace JIT | 221.16/64.61 (3.392x; 3.348–3.696) | 6034/11065 (0.545; 0.532–0.556) | 3.87/2.53 (1.536x; 1.487–1.668) | 0.20/0.13 (1.500x; 1.375–1.583) | 104.47/75.52 MiB (1.384x; 1.381–1.385) |
 | E whole-program AOT | 219.58/60.55 (3.612x; 3.574–3.661) | 6129/11424 (0.533; 0.525–0.545) | 3.80/2.41 (1.561x; 1.534–1.628) | 0.20/0.10 (2.000x; 2.000–2.000) | 114.84/75.50 MiB (1.522x; 1.518–1.524) |
 
-Raw results: [A native](evidence/cpp-vjblog-native-host-roots-elision-2026-10-01.json), [B interpreter](evidence/cpp-vjblog-cpp-typed-slot-interpreter-node-2026-10-01.json), [C tiered JIT](evidence/cpp-vjblog-cpp-tiered-jit-node-2026-10-01.json), [D trace JIT](evidence/cpp-vjblog-cpp-trace-jit-node-2026-10-01.json), [E AOT](evidence/cpp-vjblog-cpp-whole-program-aot-node-2026-10-01.json).
+Raw results: [A native](evidence/cpp-vjblog-native-host-roots-elision-2026-10-01.json) (unavailable), [B interpreter](evidence/cpp-vjblog-cpp-typed-slot-interpreter-node-2026-10-01.json) (unavailable), [C tiered JIT](evidence/cpp-vjblog-cpp-tiered-jit-node-2026-10-01.json) (unavailable), [D trace JIT](evidence/cpp-vjblog-cpp-trace-jit-node-2026-10-01.json) (unavailable), [E AOT](evidence/cpp-vjblog-cpp-whole-program-aot-node-2026-10-01.json) (unavailable).
 
 These are five valid product-path measurements for the same three-route slice,
 not complete VJBlog equivalence. The route hashes match across all five flags.
@@ -7614,7 +7613,7 @@ host-alias resolution records zero alternate calls for native and tiered, and
 333 calls each for trace and AOT (144 during startup, then 57/90/42 across
 `/health`, `/api/posts`, and `/api/metadata`). Every strategy returned the same
 validated route bodies and headers. The exact binaries, function IDs, rejection
-reasons, and response hashes are in [backend reachability evidence](evidence/cpp-five-strategy-backend-reachability-2026-10-01.json).
+reasons, and response hashes are in [backend reachability evidence](evidence/cpp-five-strategy-backend-reachability-2026-10-01.json) (unavailable).
 The ReleaseFast builds did not include this lowering change, so the previous
 table is a baseline for the earlier source revision and is not a current
 backend comparison. Debug call counts prove execution reachability, not speed.
@@ -7685,7 +7684,7 @@ still fails the 2x startup gate. Tiered JIT is a serious regression in this
 product strategy. Native baseline and whole-program AOT spend far more time
 before readiness than typed-slot. These are three-route diagnostic
 measurements, not full-application equivalence or the final performance gate.
-Per-strategy raw distributions are [native](evidence/cpp-five-strategy-current-native-c1-releasefast-node-2026-10-01.json), [typed-slot](evidence/cpp-five-strategy-current-typed-c1-releasefast-node-2026-10-01.json), [tiered JIT](evidence/cpp-five-strategy-current-tiered-c1-releasefast-node-2026-10-01.json), [trace JIT](evidence/cpp-five-strategy-current-trace-c1-releasefast-node-2026-10-01.json), and [whole-program AOT](evidence/cpp-five-strategy-current-aot-c1-releasefast-node-2026-10-01.json).
+Per-strategy raw distributions are [native](evidence/cpp-five-strategy-current-native-c1-releasefast-node-2026-10-01.json) (unavailable), [typed-slot](evidence/cpp-five-strategy-current-typed-c1-releasefast-node-2026-10-01.json) (unavailable), [tiered JIT](evidence/cpp-five-strategy-current-tiered-c1-releasefast-node-2026-10-01.json) (unavailable), [trace JIT](evidence/cpp-five-strategy-current-trace-c1-releasefast-node-2026-10-01.json) (unavailable), and [whole-program AOT](evidence/cpp-five-strategy-current-aot-c1-releasefast-node-2026-10-01.json) (unavailable).
 
 The same 10-pair, 30-request workload was also measured at concurrency 4 and
 16. Values are absolute VJ/Node medians; ratios include deterministic 95%
@@ -7709,7 +7708,7 @@ At concurrency 4 and 16, typed-slot and Native Baseline request throughput
 overlap substantially; Native's cold startup remains roughly 11x Node and its
 RSS is about 1.8x. Typed-slot stays near 3.4x startup and 1.2x RSS. Tiered
 JIT's request-path regression persists across all three concurrency levels.
-The C4/C16 raw data are [native](evidence/cpp-five-strategy-current-native-c4c16-releasefast-node-2026-10-01.json), [typed-slot](evidence/cpp-five-strategy-current-typed-c4c16-releasefast-node-2026-10-01.json), [tiered JIT](evidence/cpp-five-strategy-current-tiered-c4c16-releasefast-node-2026-10-01.json), [trace JIT](evidence/cpp-five-strategy-current-trace-c4c16-releasefast-node-2026-10-01.json), and [whole-program AOT](evidence/cpp-five-strategy-current-aot-c4c16-releasefast-node-2026-10-01.json).
+The C4/C16 raw data are [native](evidence/cpp-five-strategy-current-native-c4c16-releasefast-node-2026-10-01.json) (unavailable), [typed-slot](evidence/cpp-five-strategy-current-typed-c4c16-releasefast-node-2026-10-01.json) (unavailable), [tiered JIT](evidence/cpp-five-strategy-current-tiered-c4c16-releasefast-node-2026-10-01.json) (unavailable), [trace JIT](evidence/cpp-five-strategy-current-trace-c4c16-releasefast-node-2026-10-01.json) (unavailable), and [whole-program AOT](evidence/cpp-five-strategy-current-aot-c4c16-releasefast-node-2026-10-01.json) (unavailable).
 
 ### Tiered cold-dispatch change before asynchronous compilation (2026-10-01)
 
@@ -7722,7 +7721,7 @@ concurrency 1/4/16/64, median startup remained 3.83x/3.87x/3.93x/3.88x Node,
 throughput remained 0.177x/0.146x/0.146x/0.139x, and CPU per validated response
 remained 5.35x/5.89x/5.94x/6.11x. All 40 pairs qualified response and execution
 path checks. This is no performance improvement and is not counted as goal
-progress. The before/after raw evidence is [the prior Tiered comparison](evidence/cpp-tiered-jit-releasefast-node-paired-2026-10-01.json) and [the post-change comparison](evidence/cpp-tiered-jit-post-hot-dispatch-releasefast-node-paired-2026-10-01.json).
+progress. The before/after raw evidence is [the prior Tiered comparison](evidence/cpp-tiered-jit-releasefast-node-paired-2026-10-01.json) (unavailable) and [the post-change comparison](evidence/cpp-tiered-jit-post-hot-dispatch-releasefast-node-paired-2026-10-01.json) (unavailable).
 
 The separate Debug backend-reachability evidence shows zero alternate-backend
 calls on the three application routes; actual hot helpers fail native CFG
@@ -7762,7 +7761,7 @@ not full-application equivalence and does not pass the overall performance
 gate. The remaining work is to reduce source-interface/IR startup time and the
 checked interpreter cost for helpers that are not eligible for native tier-up.
 See the [design decision and raw observations](../design/vj-cpp-tiered-hot-dispatch-decision-2026-10-01.md)
-and [benchmark evidence](evidence/cpp-tiered-jit-async-compile-1000-releasefast-node-2026-10-01.json).
+and [benchmark evidence](evidence/cpp-tiered-jit-async-compile-1000-releasefast-node-2026-10-01.json) (unavailable).
 
 ## Historical C++ five-strategy comparison at 1,000 requests (2026-10-01)
 
@@ -7811,14 +7810,14 @@ response remained 3.19x/3.28x/3.37x/3.49x and startup stayed 3.61x–3.67x.
 Longer load amortizes part of compilation, but the remaining runtime gap is
 still substantial. Debug-only route attribution found 26 native submissions
 and completions, but repeated fallback in non-scalar database and routing
-functions. See the [10,000-request distributions](evidence/cpp-native-async-10000-releasefast-node-2026-10-01.json)
-and [Debug trace summary](evidence/cpp-native-async-dispatch-trace-debug-summary-2026-10-01.json).
+functions. See the [10,000-request distributions](evidence/cpp-native-async-10000-releasefast-node-2026-10-01.json) (unavailable)
+and [Debug trace summary](evidence/cpp-native-async-dispatch-trace-debug-summary-2026-10-01.json) (unavailable).
 
-Raw current-source distributions: [Native baseline](evidence/cpp-native-current-1000-releasefast-node-2026-10-01.json),
-[Typed-slot](evidence/cpp-typed-current-1000-releasefast-node-2026-10-01.json),
-[Tiered JIT](evidence/cpp-tiered-jit-async-compile-1000-releasefast-node-2026-10-01.json),
-[Trace JIT](evidence/cpp-trace-current-1000-releasefast-node-2026-10-01.json),
-and [Whole-program AOT](evidence/cpp-aot-current-1000-releasefast-node-2026-10-01.json).
+Raw current-source distributions: [Native baseline](evidence/cpp-native-current-1000-releasefast-node-2026-10-01.json) (unavailable),
+[Typed-slot](evidence/cpp-typed-current-1000-releasefast-node-2026-10-01.json) (unavailable),
+[Tiered JIT](evidence/cpp-tiered-jit-async-compile-1000-releasefast-node-2026-10-01.json) (unavailable),
+[Trace JIT](evidence/cpp-trace-current-1000-releasefast-node-2026-10-01.json) (unavailable),
+and [Whole-program AOT](evidence/cpp-aot-current-1000-releasefast-node-2026-10-01.json) (unavailable).
 
 ## C++ reachable-IR startup experiment: no stable gain (2026-10-01)
 
@@ -7831,7 +7830,7 @@ concurrency 1/4/16 each validated 300 response bodies and relevant headers.
 
 Reachable/eager median ratios were 0.972/0.994/1.000 for ready time,
 0.993/0.999/1.006 for throughput, and 1.022/1.016/1.002 for RSS. Confidence
-intervals and all raw observations are in [the interleaved evidence](evidence/cpp-ir-startup-eager-reachable-interleaved-2026-10-01.json).
+intervals and all raw observations are in [the interleaved evidence](evidence/cpp-ir-startup-eager-reachable-interleaved-2026-10-01.json) (unavailable).
 Node-relative startup remained 3.214x–3.279x; throughput remained
 0.530–0.579 of Node. The experiment shifted code generation into entry-closure
 materialization without a stable end-to-end improvement, so it is not counted
@@ -7870,7 +7869,7 @@ was 0.467 versus 0.375 ms (1.257x), and RSS was 144.5 versus 74.6 MB
 is unknown due inadequate sample resolution. The workload validates three
 selected routes only, not full application equivalence. The [uninstrumented
 raw paired benchmark](evidence/cpp-native-shared-closures-uninstrumented-releasefast-node-paired-2026-10-01.json)
-is the performance evidence; the [instrumented data](evidence/cpp-native-shared-closures-releasefast-node-paired-2026-10-01.json)
+is the performance evidence; the [instrumented data](evidence/cpp-native-shared-closures-releasefast-node-paired-2026-10-01.json) (unavailable)
 is for attribution only.
 
 The diagnostic compile-event count fell from 33 to 24, but aggregate backend
@@ -7900,7 +7899,7 @@ throughput from 2,940 to 3,059 requests/s, p95 remained near 0.47 ms, and RSS
 changed from 144.5 to 134.3 MB. The sweeps were sequential, not interleaved;
 the three-route workload does not establish full app parity. Treat the small
 startup gain as preliminary until interleaved A/B confirmation. Startup still
-fails the 2x gate by a large margin. [Raw benchmark](evidence/cpp-native-shared-orc-session-uninstrumented-releasefast-node-paired-2026-10-01.json)
+fails the 2x gate by a large margin. [Raw benchmark](evidence/cpp-native-shared-orc-session-uninstrumented-releasefast-node-paired-2026-10-01.json) (unavailable)
 and [design decision](../design/vj-cpp-program-scoped-orc-session-decision-2026-10-01.md).
 
 ### Historical C++ source-startup phase probe (2026-10-01)
@@ -7911,7 +7910,7 @@ VJBlog fixture, all three measured routes, and validated every response. The
 trace is diagnostic only: it is one pair and startup instrumentation is
 enabled. The first validated response arrived at 215.02 ms; Node's paired
 observation was 105.51 ms. These observations are not a stable ratio estimate.
-The [raw trace and pair](evidence/cpp-native-startup-stage-probe-current-2026-10-01.json)
+The [raw trace and pair](evidence/cpp-native-startup-stage-probe-current-2026-10-01.json) (unavailable)
 preserve the build identity, exact workload, response validation, and timings.
 
 The trace attributes about 63.7 ms to source-interface preparation and 75.6 ms
@@ -7976,7 +7975,7 @@ showed 1,068 versus 94 main-thread `__sendto` stack observations. These are
 profile samples, not syscall counts. `execute_program_step` observations rose
 from 390 to 753, making checked-CFG execution/scheduler dispatch the next
 visible request-side lead after write batching. Raw profiles are preserved in
-the [A/B evidence](evidence/cpp-typed-slot-response-cork-ab-2026-10-01.json).
+the [A/B evidence](evidence/cpp-typed-slot-response-cork-ab-2026-10-01.json) (unavailable).
 
 To test whether that cost was unique to typed-slot, a separate 100,000-request
 AOT diagnostic at concurrency 16 captured another five-second profile through
@@ -7991,8 +7990,8 @@ presence while scheduler execution remains a large shared path; the next
 request-side investigation should follow scheduler/task dispatch and its
 boundary with interpreted CFG rather than tune only the AOT/JIT backend.
 The one-pair AOT run passed response qualification but is diagnostic-only and
-is not used as a performance result. Its artifacts are the [profile](evidence/cpp-cork-profile-aot-c16-100000-2026-10-01.txt)
-and [single-pair record](evidence/cpp-cork-profile-aot-c16-100000-2026-10-01.json).
+is not used as a performance result. Its artifacts are the [profile](evidence/cpp-cork-profile-aot-c16-100000-2026-10-01.txt) (unavailable)
+and [single-pair record](evidence/cpp-cork-profile-aot-c16-100000-2026-10-01.json) (unavailable).
 
 A matching Node-only diagnostic sampled the ordinary Node equivalent on the same
 three validated routes at concurrency 16 for 500,000 requests. Its five-second
@@ -8005,8 +8004,8 @@ Node's sampled request work is in HTTP parsing, V8 callbacks, and SQLite, while
 C++ AOT spends substantially more sampled stack time in scheduler/task stepping.
 The evidence supports prioritizing the shared C++ scheduler/runtime boundary;
 it does not yet identify which scheduler invariant or state transition should
-be removed. See the [Node profile](evidence/cpp-profile-node-only-c16-500000-2026-10-01.txt)
-and [one-run record](evidence/cpp-profile-node-only-c16-500000-2026-10-01.json).
+be removed. See the [Node profile](evidence/cpp-profile-node-only-c16-500000-2026-10-01.txt) (unavailable)
+and [one-run record](evidence/cpp-profile-node-only-c16-500000-2026-10-01.json) (unavailable).
 
 The current corked transport was then built and measured across all five C++
 strategies under one common 10-pair, 10,000-request, concurrency-16 workload.
@@ -8032,11 +8031,11 @@ claim that the overall performance goal is met. The full-app startup trace
 continues to identify source-interface preparation and generic IR construction
 as the largest measured startup owners; the cork change does not touch them.
 
-Raw current-strategy evidence: [native](evidence/cpp-five-cork-current-native-c16-10000-2026-10-01.json),
-[typed-slot](evidence/cpp-five-cork-current-typed-c16-10000-2026-10-01.json),
-[tiered JIT](evidence/cpp-five-cork-current-tiered-c16-10000-2026-10-01.json),
-[trace JIT](evidence/cpp-five-cork-current-trace-c16-10000-2026-10-01.json),
-and [whole-program AOT](evidence/cpp-five-cork-current-aot-c16-10000-2026-10-01.json).
+Raw current-strategy evidence: [native](evidence/cpp-five-cork-current-native-c16-10000-2026-10-01.json) (unavailable),
+[typed-slot](evidence/cpp-five-cork-current-typed-c16-10000-2026-10-01.json) (unavailable),
+[tiered JIT](evidence/cpp-five-cork-current-tiered-c16-10000-2026-10-01.json) (unavailable),
+[trace JIT](evidence/cpp-five-cork-current-trace-c16-10000-2026-10-01.json) (unavailable),
+and [whole-program AOT](evidence/cpp-five-cork-current-aot-c16-10000-2026-10-01.json) (unavailable).
 These five measurements used ReleaseFast artifacts built from the same source
 state with different strategy selectors. Rust source and Cargo configuration
 were not changed.
@@ -8081,10 +8080,10 @@ level. The official [LLVM JIT target-machine API](https://llvm.org/docs/doxygen/
 exposes this level; the benchmark shows that changing it does not address the
 measured whole-program compile cost.
 
-Raw evidence: [eager AOT result](evidence/cpp-aot-union-source-c16-10000-2026-10-01.json),
-[demand-driven AOT result](evidence/cpp-aot-demand-async-source-c16-10000-2026-10-01.json),
-[CodeGen Less experiment](evidence/cpp-aot-union-codegen-less-source-c16-10000-2026-10-01.json),
-and [single-pair startup attribution](evidence/cpp-aot-union-startup-profile-2026-10-01.json).
+Raw evidence: [eager AOT result](evidence/cpp-aot-union-source-c16-10000-2026-10-01.json) (unavailable),
+[demand-driven AOT result](evidence/cpp-aot-demand-async-source-c16-10000-2026-10-01.json) (unavailable),
+[CodeGen Less experiment](evidence/cpp-aot-union-codegen-less-source-c16-10000-2026-10-01.json) (unavailable),
+and [single-pair startup attribution](evidence/cpp-aot-union-startup-profile-2026-10-01.json) (unavailable).
 The profile is diagnostic only; the 10-pair results are the performance evidence.
 This is a C++ strategy result, not overall goal progress: source-interface and
 IR construction remain major startup owners, and the full VJBlog route set is
@@ -8107,11 +8106,11 @@ paired ratio distributions, and 95% bootstrap confidence intervals.
 
 | Strategy and raw evidence | First ready (ms) | Throughput (requests/s) | p95 (ms) | CPU per valid response (ms) | End RSS (MB) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Native baseline ([evidence](evidence/cpp-strategy-current-native-c16-10000-2026-10-01.json)) | 219.07 / 59.96 (3.65x) | 9,455 / 17,280 (0.548x) | 2.792 / 1.590 (1.75x) | 0.177 / 0.067 (2.64x) | 137.35 / 98.39 (1.40x) |
-| Typed-slot interpreter ([evidence](evidence/cpp-strategy-current-typed-c16-10000-2026-10-01.json)) | 208.78 / 62.68 (3.33x) | 9,461 / 17,690 (0.536x) | 2.567 / 1.571 (1.63x) | 0.137 / 0.065 (2.09x) | 93.97 / 98.44 (0.96x) |
-| Tiered JIT ([evidence](evidence/cpp-strategy-current-tiered-c16-10000-2026-10-01.json)) | 220.45 / 60.60 (3.60x) | 9,605 / 17,642 (0.543x) | 2.690 / 1.578 (1.71x) | 0.180 / 0.065 (2.76x) | 145.88 / 98.40 (1.48x) |
-| Trace JIT ([evidence](evidence/cpp-strategy-current-trace-c16-10000-2026-10-01.json)) | 222.18 / 63.67 (3.49x) | 5,747 / 17,708 (0.325x) | 4.232 / 1.569 (2.70x) | 0.206 / 0.065 (3.17x) | 111.36 / 98.55 (1.13x) |
-| Demand-driven whole-program AOT ([evidence](evidence/cpp-aot-demand-async-source-c16-10000-2026-10-01.json)) | 216.21 / 60.34 (3.59x) | 8,070 / 17,254 (0.468x) | 3.461 / 1.589 (2.16x) | 0.268 / 0.067 (3.98x) | 144.76 / 98.44 (1.47x) |
+| Native baseline ([evidence](evidence/cpp-strategy-current-native-c16-10000-2026-10-01.json) (unavailable)) | 219.07 / 59.96 (3.65x) | 9,455 / 17,280 (0.548x) | 2.792 / 1.590 (1.75x) | 0.177 / 0.067 (2.64x) | 137.35 / 98.39 (1.40x) |
+| Typed-slot interpreter ([evidence](evidence/cpp-strategy-current-typed-c16-10000-2026-10-01.json) (unavailable)) | 208.78 / 62.68 (3.33x) | 9,461 / 17,690 (0.536x) | 2.567 / 1.571 (1.63x) | 0.137 / 0.065 (2.09x) | 93.97 / 98.44 (0.96x) |
+| Tiered JIT ([evidence](evidence/cpp-strategy-current-tiered-c16-10000-2026-10-01.json) (unavailable)) | 220.45 / 60.60 (3.60x) | 9,605 / 17,642 (0.543x) | 2.690 / 1.578 (1.71x) | 0.180 / 0.065 (2.76x) | 145.88 / 98.40 (1.48x) |
+| Trace JIT ([evidence](evidence/cpp-strategy-current-trace-c16-10000-2026-10-01.json) (unavailable)) | 222.18 / 63.67 (3.49x) | 5,747 / 17,708 (0.325x) | 4.232 / 1.569 (2.70x) | 0.206 / 0.065 (3.17x) | 111.36 / 98.55 (1.13x) |
+| Demand-driven whole-program AOT ([evidence](evidence/cpp-aot-demand-async-source-c16-10000-2026-10-01.json) (unavailable)) | 216.21 / 60.34 (3.59x) | 8,070 / 17,254 (0.468x) | 3.461 / 1.589 (2.16x) | 0.268 / 0.067 (3.98x) | 144.76 / 98.44 (1.47x) |
 
 Typed-slot is the strongest current balance: it has the lowest ready time,
 lowest CPU per validated response, and lowest end RSS among these five, while
@@ -8143,11 +8142,11 @@ sample, min/max, IQR, paired ratios, and bootstrap intervals.
 
 | Strategy and evidence | Ready (ms) | Throughput (requests/s) | p95 (ms) | CPU/response (ms) | End RSS (MB) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Native baseline ([evidence](evidence/cpp-interpreter-scratch-reuse-native-c16-10000-2026-10-01.json)) | 215.77 / 60.75 (3.53x) | 9,737 / 17,417 (0.563x) | 2.779 / 1.582 (1.75x) | 0.175 / 0.066 (2.62x) | 138.22 / 98.48 (1.40x) |
-| Typed-slot ([evidence](evidence/cpp-interpreter-scratch-reuse-typed-c16-10000-2026-10-01.json)) | 203.12 / 60.49 (3.34x) | 10,546 / 17,596 (0.599x) | 2.306 / 1.570 (1.47x) | 0.125 / 0.065 (1.92x) | 94.25 / 98.44 (0.96x) |
-| Tiered JIT ([evidence](evidence/cpp-interpreter-scratch-reuse-tiered-c16-10000-2026-10-01.json)) | 221.55 / 61.53 (3.54x) | 9,618 / 17,015 (0.560x) | 2.757 / 1.606 (1.72x) | 0.182 / 0.068 (2.69x) | 145.51 / 98.16 (1.48x) |
-| Trace JIT ([evidence](evidence/cpp-interpreter-scratch-reuse-trace-c16-10000-2026-10-01.json)) | 223.33 / 66.74 (3.37x) | 5,745 / 16,735 (0.350x) | 4.353 / 1.615 (2.63x) | 0.207 / 0.069 (2.96x) | 111.30 / 98.75 (1.13x) |
-| Whole-program AOT ([evidence](evidence/cpp-interpreter-scratch-reuse-aot-c16-10000-2026-10-01.json)) | 223.50 / 65.10 (3.54x) | 8,302 / 16,830 (0.492x) | 3.312 / 1.607 (2.03x) | 0.265 / 0.068 (3.89x) | 144.79 / 98.49 (1.47x) |
+| Native baseline ([evidence](evidence/cpp-interpreter-scratch-reuse-native-c16-10000-2026-10-01.json) (unavailable)) | 215.77 / 60.75 (3.53x) | 9,737 / 17,417 (0.563x) | 2.779 / 1.582 (1.75x) | 0.175 / 0.066 (2.62x) | 138.22 / 98.48 (1.40x) |
+| Typed-slot ([evidence](evidence/cpp-interpreter-scratch-reuse-typed-c16-10000-2026-10-01.json) (unavailable)) | 203.12 / 60.49 (3.34x) | 10,546 / 17,596 (0.599x) | 2.306 / 1.570 (1.47x) | 0.125 / 0.065 (1.92x) | 94.25 / 98.44 (0.96x) |
+| Tiered JIT ([evidence](evidence/cpp-interpreter-scratch-reuse-tiered-c16-10000-2026-10-01.json) (unavailable)) | 221.55 / 61.53 (3.54x) | 9,618 / 17,015 (0.560x) | 2.757 / 1.606 (1.72x) | 0.182 / 0.068 (2.69x) | 145.51 / 98.16 (1.48x) |
+| Trace JIT ([evidence](evidence/cpp-interpreter-scratch-reuse-trace-c16-10000-2026-10-01.json) (unavailable)) | 223.33 / 66.74 (3.37x) | 5,745 / 16,735 (0.350x) | 4.353 / 1.615 (2.63x) | 0.207 / 0.069 (2.96x) | 111.30 / 98.75 (1.13x) |
+| Whole-program AOT ([evidence](evidence/cpp-interpreter-scratch-reuse-aot-c16-10000-2026-10-01.json) (unavailable)) | 223.50 / 65.10 (3.54x) | 8,302 / 16,830 (0.492x) | 3.312 / 1.607 (2.03x) | 0.265 / 0.068 (3.89x) | 144.79 / 98.49 (1.47x) |
 
 The candidate's throughput ratio improved against the preceding five-strategy
 matrix for all five selectors: 0.548→0.563 native, 0.536→0.599 typed-slot,
@@ -8172,11 +8171,11 @@ should be reviewed alongside these medians.
 
 | Strategy and evidence | Ready (ms) | Throughput (requests/s) | p95 (ms) | CPU/response (ms) | End RSS (MB) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Native baseline ([evidence](evidence/cpp-shared-activation-pool-native-c16-10000-2026-10-01.json)) | 230.27 / 63.70 (3.71x) | 9,819 / 17,136 (0.576x) | 2.755 / 1.593 (1.68x) | 0.172 / 0.067 (2.55x) | 132.92 / 98.42 (1.35x) |
-| Typed-slot ([evidence](evidence/cpp-shared-activation-pool-typed-c16-10000-2026-10-01.json)) | 208.60 / 67.61 (3.14x) | 10,076 / 16,494 (0.611x) | 2.476 / 1.634 (1.52x) | 0.130 / 0.069 (1.88x) | 89.54 / 98.64 (0.91x) |
-| Tiered JIT ([evidence](evidence/cpp-shared-activation-pool-tiered-c16-10000-2026-10-01.json)) | 222.06 / 67.75 (3.33x) | 9,648 / 16,660 (0.584x) | 2.793 / 1.618 (1.66x) | 0.181 / 0.069 (2.62x) | 141.46 / 98.55 (1.44x) |
-| Trace JIT ([evidence](evidence/cpp-shared-activation-pool-trace-c16-10000-2026-10-01.json)) | 224.86 / 61.02 (3.66x) | 6,027 / 17,177 (0.349x) | 4.053 / 1.595 (2.54x) | 0.198 / 0.067 (2.96x) | 106.79 / 98.61 (1.08x) |
-| Whole-program AOT ([evidence](evidence/cpp-shared-activation-pool-aot-c16-10000-2026-10-01.json)) | 230.81 / 67.56 (3.44x) | 8,480 / 16,248 (0.509x) | 3.202 / 1.664 (1.96x) | 0.260 / 0.071 (3.78x) | 140.82 / 98.44 (1.43x) |
+| Native baseline ([evidence](evidence/cpp-shared-activation-pool-native-c16-10000-2026-10-01.json) (unavailable)) | 230.27 / 63.70 (3.71x) | 9,819 / 17,136 (0.576x) | 2.755 / 1.593 (1.68x) | 0.172 / 0.067 (2.55x) | 132.92 / 98.42 (1.35x) |
+| Typed-slot ([evidence](evidence/cpp-shared-activation-pool-typed-c16-10000-2026-10-01.json) (unavailable)) | 208.60 / 67.61 (3.14x) | 10,076 / 16,494 (0.611x) | 2.476 / 1.634 (1.52x) | 0.130 / 0.069 (1.88x) | 89.54 / 98.64 (0.91x) |
+| Tiered JIT ([evidence](evidence/cpp-shared-activation-pool-tiered-c16-10000-2026-10-01.json) (unavailable)) | 222.06 / 67.75 (3.33x) | 9,648 / 16,660 (0.584x) | 2.793 / 1.618 (1.66x) | 0.181 / 0.069 (2.62x) | 141.46 / 98.55 (1.44x) |
+| Trace JIT ([evidence](evidence/cpp-shared-activation-pool-trace-c16-10000-2026-10-01.json) (unavailable)) | 224.86 / 61.02 (3.66x) | 6,027 / 17,177 (0.349x) | 4.053 / 1.595 (2.54x) | 0.198 / 0.067 (2.96x) | 106.79 / 98.61 (1.08x) |
+| Whole-program AOT ([evidence](evidence/cpp-shared-activation-pool-aot-c16-10000-2026-10-01.json) (unavailable)) | 230.81 / 67.56 (3.44x) | 8,480 / 16,248 (0.509x) | 3.202 / 1.664 (1.96x) | 0.260 / 0.071 (3.78x) | 140.82 / 98.44 (1.43x) |
 
 This second sweep's absolute medians show somewhat higher VJ throughput and
 lower CPU/response than the earlier baseline across the five selectors; end
@@ -8221,11 +8220,11 @@ checked-CFG execution and value access, with fresh cost attribution before
 another edit. Startup remains independently dominated by source-interface
 preparation and generic IR construction.
 
-Candidate raw evidence: [native](evidence/cpp-five-frame-root-elision-native-c16-10000-2026-10-01.json),
-[typed-slot](evidence/cpp-five-frame-root-elision-typed-c16-10000-2026-10-01.json),
-[tiered JIT](evidence/cpp-five-frame-root-elision-tiered-c16-10000-2026-10-01.json),
-[trace JIT](evidence/cpp-five-frame-root-elision-trace-c16-10000-2026-10-01.json),
-and [whole-program AOT](evidence/cpp-five-frame-root-elision-aot-c16-10000-2026-10-01.json).
+Candidate raw evidence: [native](evidence/cpp-five-frame-root-elision-native-c16-10000-2026-10-01.json) (unavailable),
+[typed-slot](evidence/cpp-five-frame-root-elision-typed-c16-10000-2026-10-01.json) (unavailable),
+[tiered JIT](evidence/cpp-five-frame-root-elision-tiered-c16-10000-2026-10-01.json) (unavailable),
+[trace JIT](evidence/cpp-five-frame-root-elision-trace-c16-10000-2026-10-01.json) (unavailable),
+and [whole-program AOT](evidence/cpp-five-frame-root-elision-aot-c16-10000-2026-10-01.json) (unavailable).
 This was a temporary C++ experiment; Rust source and Cargo configuration were
 not changed.
 
@@ -8256,7 +8255,7 @@ could not be verified through the selected C++ checked backend, which rejects
 the current caught-error/type shape. The 10-pair result is therefore an
 experiment on a valid migrated fixture, not an accepted product change. Keep
 the original health semantics until a fallback can be expressed and verified
-through the ordinary C++ product path. Raw evidence: [paired benchmark](evidence/cpp-route-attribution-health-merged-sql-typed-c16-10000-2026-10-01.json).
+through the ordinary C++ product path. Raw evidence: [paired benchmark](evidence/cpp-route-attribution-health-merged-sql-typed-c16-10000-2026-10-01.json) (unavailable).
 Rust source and Cargo configuration were not changed.
 
 ### ORC module function-body deduplication (2026-10-01)
@@ -8277,8 +8276,8 @@ readiness fell from 735.85 to 671.42 ms and all-path readiness from 921.47 to
 instrumented diagnostic reduced backend compile time from 716.47 to 638.12 ms
 and pre-readiness backend time from 536.70 to 471.24 ms. The sample validates
 three routes only; full application parity is not established. Startup still
-fails the 2x gate. See the [raw paired benchmark](evidence/cpp-native-deduplicated-functions-uninstrumented-releasefast-node-paired-2026-10-01.json),
-[startup diagnostic](evidence/cpp-native-deduplicated-functions-startup-diagnostic-2026-10-01.json),
+fails the 2x gate. See the [raw paired benchmark](evidence/cpp-native-deduplicated-functions-uninstrumented-releasefast-node-paired-2026-10-01.json) (unavailable),
+[startup diagnostic](evidence/cpp-native-deduplicated-functions-startup-diagnostic-2026-10-01.json) (unavailable),
 and [design decision](../design/vj-cpp-program-scoped-orc-session-decision-2026-10-01.md).
 
 ### Historical five-strategy C++ source-lane recheck (2026-10-01)
@@ -8295,11 +8294,11 @@ per-pair distributions and bootstrap intervals.
 
 | C++ strategy and evidence | Ready (ms) | Throughput (requests/s) | p95 (ms) | CPU / response (ms) | End RSS (MiB) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Native baseline ([evidence](evidence/cpp-current-fiveway-native-c16-10000-2026-10-01.json)) | 222.58 / 61.36 (3.61x) | 10,048 / 17,425 (0.578x) | 2.589 / 1.589 (1.62x) | 0.170 / 0.066 (2.58x) | 126.39 / 93.88 (1.35x) |
-| Typed-slot interpreter ([evidence](evidence/cpp-current-fiveway-typed-c16-10000-2026-10-01.json)) | 213.45 / 66.04 (3.26x) | 10,439 / 17,291 (0.606x) | 2.344 / 1.588 (1.48x) | 0.126 / 0.067 (1.88x) | 85.35 / 94.05 (0.91x) |
-| Tiered JIT ([evidence](evidence/cpp-current-fiveway-tiered-c16-10000-2026-10-01.json)) | 279.08 / 85.09 (3.44x) | 6,549 / 13,177 (0.505x) | 5.267 / 2.646 (2.07x) | 0.231 / 0.082 (2.84x) | 133.90 / 94.13 (1.43x) |
-| Trace JIT ([evidence](evidence/cpp-current-fiveway-trace-c16-10000-2026-10-01.json)) | 236.95 / 62.67 (3.73x) | 5,903 / 16,519 (0.352x) | 4.157 / 1.634 (2.59x) | 0.203 / 0.069 (2.96x) | 101.61 / 93.88 (1.08x) |
-| Whole-program AOT ([evidence](evidence/cpp-current-fiveway-aot-c16-10000-2026-10-01.json)) | 225.14 / 66.29 (3.48x) | 8,616 / 17,174 (0.502x) | 3.153 / 1.586 (1.97x) | 0.256 / 0.067 (3.81x) | 133.28 / 93.98 (1.42x) |
+| Native baseline ([evidence](evidence/cpp-current-fiveway-native-c16-10000-2026-10-01.json) (unavailable)) | 222.58 / 61.36 (3.61x) | 10,048 / 17,425 (0.578x) | 2.589 / 1.589 (1.62x) | 0.170 / 0.066 (2.58x) | 126.39 / 93.88 (1.35x) |
+| Typed-slot interpreter ([evidence](evidence/cpp-current-fiveway-typed-c16-10000-2026-10-01.json) (unavailable)) | 213.45 / 66.04 (3.26x) | 10,439 / 17,291 (0.606x) | 2.344 / 1.588 (1.48x) | 0.126 / 0.067 (1.88x) | 85.35 / 94.05 (0.91x) |
+| Tiered JIT ([evidence](evidence/cpp-current-fiveway-tiered-c16-10000-2026-10-01.json) (unavailable)) | 279.08 / 85.09 (3.44x) | 6,549 / 13,177 (0.505x) | 5.267 / 2.646 (2.07x) | 0.231 / 0.082 (2.84x) | 133.90 / 94.13 (1.43x) |
+| Trace JIT ([evidence](evidence/cpp-current-fiveway-trace-c16-10000-2026-10-01.json) (unavailable)) | 236.95 / 62.67 (3.73x) | 5,903 / 16,519 (0.352x) | 4.157 / 1.634 (2.59x) | 0.203 / 0.069 (2.96x) | 101.61 / 93.88 (1.08x) |
+| Whole-program AOT ([evidence](evidence/cpp-current-fiveway-aot-c16-10000-2026-10-01.json) (unavailable)) | 225.14 / 66.29 (3.48x) | 8,616 / 17,174 (0.502x) | 3.153 / 1.586 (1.97x) | 0.256 / 0.067 (3.81x) | 133.28 / 93.98 (1.42x) |
 
 Typed-slot remains the strongest sustained-runtime balance, but its cold ready
 time is 3.26x Node. No strategy meets every initial gate. The Tiered sample has
@@ -8337,7 +8336,7 @@ module loading, 6.872 ms to edge scanning, and 45.514 ms to promoting shallow
 interfaces and fully analyzing those modules. A later ordinary startup trace
 reported 77.627 ms in IR construction. These are diagnostics from separate
 runs, not additive, benchmark-grade phase timings. The interface breakdown is
-in [the native interface-phase evidence](evidence/cpp-vjblog-native-interface-phase-profile-2026-10-01.json).
+in [the native interface-phase evidence](evidence/cpp-vjblog-native-interface-phase-profile-2026-10-01.json) (unavailable).
 
 The confirmed architectural problem is broader: module graph admission and
 complete per-module checking are followed by eager executable-body generation
@@ -8380,7 +8379,7 @@ p95 was 0.291 and 0.242 ms; CPU was 0.133 ms per response for both; end RSS was
 89.3 and 77.7 MB. The single pair is explicitly diagnostic and below the
 ten-pair gate. It verifies the refactored materializer through the existing
 startup-time reachable walk, not first-call runtime installation; it shows no
-startup improvement. Raw data: [single-function materializer API check](evidence/cpp-single-function-materializer-api-check-2026-10-01.json).
+startup improvement. Raw data: [single-function materializer API check](evidence/cpp-single-function-materializer-api-check-2026-10-01.json) (unavailable).
 
 ### C++ void-call strategy coverage (2026-10-01)
 
@@ -8434,10 +8433,10 @@ temporary interface scaffold is removable state but is not the cause of the
 roughly 3.5x startup gap. Full semantic checking still has to happen; the next
 large target is removing the generic-IR-to-checked-CFG execution handoff and
 measuring the per-module full-check cost separately. Raw paired data:
-[AST-only owner](evidence/cpp-source-ast-only-owner-ab-2026-10-01.json) and
-[shallow-interface owner](evidence/cpp-source-shallow-interface-ab-2026-10-01.json).
+[AST-only owner](evidence/cpp-source-ast-only-owner-ab-2026-10-01.json) (unavailable) and
+[shallow-interface owner](evidence/cpp-source-shallow-interface-ab-2026-10-01.json) (unavailable).
 The one-run phase trace is diagnostic, not a score:
-[AST-only phase trace](evidence/cpp-source-ast-only-owner-phase-trace-2026-10-01.json).
+[AST-only phase trace](evidence/cpp-source-ast-only-owner-phase-trace-2026-10-01.json) (unavailable).
 
 ### C++ IR temporary-name allocation reduction (2026-10-01)
 
@@ -8461,7 +8460,7 @@ after at concurrency 4; and 214.67/60.46 ms (3.570x) before and
 median moved by about 4 ms, while the other two were effectively unchanged;
 VJ/Node paired intervals overlap. Throughput and CPU ratios also move in mixed
 directions. This does not show a stable end-to-end performance gain. The
-control data is in the [pre-change native run](evidence/cpp-vjblog-ir-temp-name-control-native-releasefast-node-paired-2026-10-01.json).
+control data is in the [pre-change native run](evidence/cpp-vjblog-ir-temp-name-control-native-releasefast-node-paired-2026-10-01.json) (unavailable).
 The source edit is retained as a small allocation and leak cleanup, not as a
 performance breakthrough. Full-app equivalence and warm-artifact results
 remain Unknown.
@@ -8483,11 +8482,11 @@ CPU 0.300 / 0.117 ms per response, RSS 122.5 / 79.3 MB; Typed-slot 197.69 /
 5,818 / 11,969 req/s, 4.130 / 2.180 ms, 0.200 / 0.100 ms, 106.6 / 79.2 MB;
 AOT 216.91 / 60.42 ms, 6,020 / 11,918 req/s, 3.960 / 2.280 ms,
 0.367 / 0.100 ms, 121.0 / 79.1 MB. Full paired distributions and response
-records are in the [Native](evidence/cpp-vjblog-ir-temp-name-releasefast-node-paired-2026-10-01.json),
-[Typed-slot](evidence/cpp-vjblog-ir-temp-name-typed-releasefast-node-paired-2026-10-01.json),
-[Tiered](evidence/cpp-vjblog-ir-temp-name-tiered-releasefast-node-paired-2026-10-01.json),
-[Trace](evidence/cpp-vjblog-ir-temp-name-trace-releasefast-node-paired-2026-10-01.json),
-and [AOT](evidence/cpp-vjblog-ir-temp-name-aot-releasefast-node-paired-2026-10-01.json)
+records are in the [Native](evidence/cpp-vjblog-ir-temp-name-releasefast-node-paired-2026-10-01.json) (unavailable),
+[Typed-slot](evidence/cpp-vjblog-ir-temp-name-typed-releasefast-node-paired-2026-10-01.json) (unavailable),
+[Tiered](evidence/cpp-vjblog-ir-temp-name-tiered-releasefast-node-paired-2026-10-01.json) (unavailable),
+[Trace](evidence/cpp-vjblog-ir-temp-name-trace-releasefast-node-paired-2026-10-01.json) (unavailable),
+and [AOT](evidence/cpp-vjblog-ir-temp-name-aot-releasefast-node-paired-2026-10-01.json) (unavailable)
 artifacts.
 
 The separate IR-instruction arena experiment also failed to show a stable
@@ -8497,11 +8496,11 @@ the same roughly 3.3–3.6x range. The allocator touched only IR instruction
 nodes and did not remove the repeated per-function lowering work. Its custom
 allocator and `-Dcpp-ir-allocation` option have been removed; the five
 counterbalanced candidate artifacts remain for reference:
-[Native](evidence/cpp-vjblog-ir-instruction-arena-native-releasefast-node-paired-2026-10-01.json),
-[Typed-slot](evidence/cpp-vjblog-ir-instruction-arena-typed-releasefast-node-paired-2026-10-01.json),
-[Tiered](evidence/cpp-vjblog-ir-instruction-arena-tiered-releasefast-node-paired-2026-10-01.json),
-[Trace](evidence/cpp-vjblog-ir-instruction-arena-trace-releasefast-node-paired-2026-10-01.json), and
-[AOT](evidence/cpp-vjblog-ir-instruction-arena-aot-releasefast-node-paired-2026-10-01.json).
+[Native](evidence/cpp-vjblog-ir-instruction-arena-native-releasefast-node-paired-2026-10-01.json) (unavailable),
+[Typed-slot](evidence/cpp-vjblog-ir-instruction-arena-typed-releasefast-node-paired-2026-10-01.json) (unavailable),
+[Tiered](evidence/cpp-vjblog-ir-instruction-arena-tiered-releasefast-node-paired-2026-10-01.json) (unavailable),
+[Trace](evidence/cpp-vjblog-ir-instruction-arena-trace-releasefast-node-paired-2026-10-01.json) (unavailable), and
+[AOT](evidence/cpp-vjblog-ir-instruction-arena-aot-releasefast-node-paired-2026-10-01.json) (unavailable).
 
 The evidence supports a workload-architecture diagnosis: VJ performs complete
 static checking of the imported source graph, then creates generic executable
@@ -8532,9 +8531,9 @@ lowering can overlap, so this is a distribution diagnostic rather than
 exclusive CPU attribution. No single oversized body explains the 77.627 ms
 traced IR phase: the cost is spread across hundreds of bodies. This one
 traced startup reached readiness in 213.43 ms and validated 10 responses and
-headers; it is diagnostic only. See the [profile summary](evidence/cpp-vjblog-ir-function-attribution-releasefast-2026-10-01.json),
-[per-function records](evidence/cpp-vjblog-ir-function-profile-releasefast-2026-10-01.tsv),
-and [phase trace](evidence/cpp-vjblog-ir-function-profile-startup-trace-releasefast-2026-10-01.jsonl).
+headers; it is diagnostic only. See the [profile summary](evidence/cpp-vjblog-ir-function-attribution-releasefast-2026-10-01.json) (unavailable),
+[per-function records](evidence/cpp-vjblog-ir-function-profile-releasefast-2026-10-01.tsv) (unavailable),
+and [phase trace](evidence/cpp-vjblog-ir-function-profile-startup-trace-releasefast-2026-10-01.jsonl) (unavailable).
 
 The existing `-Dcpp-ir-startup=reachable` candidate keeps semantic analysis
 eager and defers function-body lowering until it has a program reachability
@@ -8558,7 +8557,7 @@ callback identity and closure captures, and the checked execution model must
 represent or correctly exclude dynamic `Any` types. The present C++ backend
 does not yet satisfy that contract. Full Node-equivalent results for this
 candidate remain Unknown; the failed startup trace is retained at
-[reachable candidate trace](evidence/cpp-vjblog-reachable-ir-startup-phase-failure-2026-10-01.jsonl).
+[reachable candidate trace](evidence/cpp-vjblog-reachable-ir-startup-phase-failure-2026-10-01.jsonl) (unavailable).
 
 This boundary follows two mature mechanisms with different contracts. V8's
 [lazy parsing design](https://v8.dev/blog/preparser) does limited preparsing
@@ -8775,13 +8774,13 @@ C++ only. The ordinary command now owns SIGINT/SIGTERM notification on POSIX and
 
 No new ReleaseFast performance conclusion is available. Signal delivery during outstanding requests, independent database-close evidence, repeated signals, failure cases, Windows console shutdown and five-strategy lifecycle acceptance remain incomplete. Previous five-strategy ratios describe retained pre-integration binaries.
 
-Evidence: [shutdown ownership and scoped results](../design/vj-cpp-product-shutdown-ownership-decision-2026-10-02.md), [final binary identity and raw lifecycle summary](evidence/cpp-direct-source-signal-shutdown-result-2026-10-02.json).
+Evidence: [shutdown ownership and scoped results](../design/vj-cpp-product-shutdown-ownership-decision-2026-10-02.md), [final binary identity and raw lifecycle summary](evidence/cpp-direct-source-signal-shutdown-result-2026-10-02.json) (unavailable).
 
 ### Extended shutdown acceptance
 
 The focused Debug host-loop and HTTP-transport suites passed after adding signal ownership/restoration and an 8 MiB buffered-response drain case. Ordinary typed-slot Debug product cases also passed with repeated SIGTERM during an admitted pending handler: one returned the complete checked database-query response, the other aborted the client. Both reached source code after awaited database close, exited 0 and released the port.
 
-Evidence: [compiler and fixture identities plus product results](evidence/cpp-signal-database-drain-debug-2026-10-02.json). The admission marker precedes SQL submission; native SQLite query-start timing is not independently established. These are correctness results, not new performance measurements. All-five ReleaseFast lifecycle validation and current-version performance comparisons remain incomplete.
+Evidence: [compiler and fixture identities plus product results](evidence/cpp-signal-database-drain-debug-2026-10-02.json) (unavailable). The admission marker precedes SQL submission; native SQLite query-start timing is not independently established. These are correctness results, not new performance measurements. All-five ReleaseFast lifecycle validation and current-version performance comparisons remain incomplete.
 
 ## Signal-owner five-strategy ReleaseFast stage (2026-10-02)
 
@@ -9127,7 +9126,7 @@ Startup package-resolution diagnostics have a 1.644 ms median and do not explain
 
 The previous 7,287-input source manifest omitted 20 `engine/stdlib` resource inputs, and retained binaries lacked adjacent installed resources. Historical resource identity is therefore not fully proved. Earlier scores retain this provenance limitation; do not use them as fully frozen-product acceptance. Five complete bundles now retain ordinary executable-relative resources and 7,307 source identities, but have not yet been requalified or remeasured. Current performance under that corrected freeze is **unknown**.
 
-[Diagnostic raw records and archive hashes](evidence/cpp-async-boundary-attribution-2026-10-02/SHA256SUMS.json) retain package instrumentation, request samples, execution censuses and corrected product manifests. Wall-clock samples include waiting threads and are not CPU-time fractions. Rust and Cargo remain unchanged. Async native lowering is a design, not an implemented result.
+[Diagnostic raw records and archive hashes](evidence/cpp-async-boundary-attribution-2026-10-02/SHA256SUMS.json) (unavailable) retain package instrumentation, request samples, execution censuses and corrected product manifests. Wall-clock samples include waiting threads and are not CPU-time fractions. Rust and Cargo remain unchanged. Async native lowering is a design, not an implemented result.
 
 ## 2026-10-03: Component-linked C++ provider, two current equivalent workloads
 
@@ -9158,7 +9157,7 @@ Ratios are paired VJ/Node medians. See linked result documents for every absolut
 
 **Unmet or unknown acceptance:** complete application differential parity, valid-artifact warm startup, startup CPU, peak RSS, long-duration and broader-workload stability. Current ordinary non-macOS and sanitizer builds reject configuration pending ABI qualification; universal platform/profile replacement is incomplete. Current sampled gates pass, but the full performance floor is not declared complete.
 
-**Evidence:** [public-read results](../design/vj-cpp-component-provider-public-read-results-2026-10-03.md), [persisted-edit results](../design/vj-cpp-component-provider-category-edit-results-2026-10-03.md), [current owner attribution and design](../design/vj-cpp-startup-provider-boundary-2026-10-03.md), [retained raw acquisition](evidence/cpp-component-provider-five-policy-2026-10-03/README.md). A rejected initial read acquisition with a missing explicit route list is retained, not scored.
+**Evidence:** [public-read results](../design/vj-cpp-component-provider-public-read-results-2026-10-03.md), [persisted-edit results](../design/vj-cpp-component-provider-category-edit-results-2026-10-03.md), [current owner attribution and design](../design/vj-cpp-startup-provider-boundary-2026-10-03.md), [retained raw acquisition](evidence/cpp-component-provider-five-policy-2026-10-03/README.md) (unavailable). A rejected initial read acquisition with a missing explicit route list is retained, not scored.
 
 
 ## C++ native emitter identity binding: 2026-10-03 scoped candidate
@@ -9386,21 +9385,24 @@ and 3,399 Rust/Cargo inputs reverified unchanged after builds. All 180 ordinary
 source and 45 storage-profile/rejection gates pass with terminal zero qualifier
 invocations. See the [implementation boundary and gates](../design/vj-cpp-literal-owner-replacement-results-2026-10-04.md).
 
-The new complete thirty-cohort/ten-pair application comparison finished using
-the reviewed prior measurement/replay/archive owners with generation-specific
-paths and reviewed publication-text corrections. All 33 invocations terminated
-successfully; independent replay, thirty database archives, and publication
-passed. Prior accepted scores describe the prior pinned generation.
-Full immutable program ownership, common full-program validation, artifact codec
-and ordinary admission/publication remain incomplete; no warm-start result or
-goal completion is claimed.
+The October report records a thirty-cohort/ten-pair application comparison, 33
+successful invocations, independent replay, and thirty database archives. Its
+linked raw acquisition directory is absent from this checkout, so these are
+attributed historical report values, not independently reverified evidence.
+The [implementation note](../design/vj-cpp-literal-owner-replacement-results-2026-10-04.md)
+records current literal ownership and focused correctness coverage. Checked table
+serialization and explicit artifact encode/decode now exist; complete portable
+program ownership, ordinary-run artifact selection, and warm-start qualification
+remain separate gates.
 
-### Literal ownership generation: measured results and retained failure
+### Literal ownership generation: reported results and retained failure
 
-The fixed macOS ARM64/APFS comparison retains 600 comparative processes and
-26,200,000 validated load responses. The source path completes static checking;
-source caching and scored diagnostic traces remain disabled. All 3,399 pinned
-Rust/Cargo inputs remain unchanged.
+The October report attributes this fixed macOS ARM64/APFS comparison to 600
+comparative processes and 26,200,000 validated load responses. The raw acquisition
+directory and strict replay payload cited by the report are absent from this
+checkout. Treat the values below as attributed historical results, not current or
+independently reverified measurements. The source path was reported to complete
+static checking; source caching and scored diagnostic traces were reported disabled.
 
 | Metric | Range of cohort median paired VJ / Node ratios | Individual gate status |
 |---|---:|---|
@@ -9482,7 +9484,7 @@ See [results and evidence](../design/vj-cpp-write-publication-attribution-result
 
 Status: diagnostic implementation, fixture qualification and all-product version admission passed; no runtime fix or comparative score. The preserved 331-call fixture retains 115 fcntl calls over ten observed threads. The real SQLite fixture captures 297 calls including 109 target opens and three nested child observations; 100 concurrent journal opens, two CANTOPEN cases, output/errno equality and independent committed-state reopen pass. Strict replay rejects an invalid self-parent. Exact optimized ARM64 assembly ordering is reviewed at all nine publication sites.
 
-Twelve plain/injected version children cover the five retained C++ products and fixed Node v24.21.0; all terminate normally without residual groups. The six injected children have complete zero-call ledgers: both hooks are admitted for C++, neither for Node. Product, C++ source and Rust/Cargo inputs remain unchanged. The first plain-fixture API-boundary failure is preserved and sealed; a fresh corrected generation qualifies. See [qualification, failure disposition and boundaries](evidence/cpp-sqlite-vfs-open-observer-qualification-revised-2026-10-04/qualification-results.md).
+Twelve plain/injected version children cover the five retained C++ products and fixed Node v24.21.0; all terminate normally without residual groups. The six injected children have complete zero-call ledgers: both hooks are admitted for C++, neither for Node. Product, C++ source and Rust/Cargo inputs remain unchanged. The first plain-fixture API-boundary failure is preserved and sealed; a fresh corrected generation qualifies. See [qualification, failure disposition and boundaries](evidence/cpp-sqlite-vfs-open-observer-qualification-revised-2026-10-04/qualification-results.md) (unavailable).
 
 Next: fresh ordinary durable-write application acquisition with hierarchical open/syscall accounting. This determines whether xOpen occupies the retained lock-to-first-journal-write gap; it cannot retrospectively explain the earlier scored 2.148858x write-p95 failure. Parent open and nested call wall must not be summed. Startup scores, the failed p95 gate, default-product integration, warm artifacts and wider application/platform acceptance remain unchanged and incomplete. The goal remains active; the Rust fallback is not selected.
 
@@ -10634,11 +10636,11 @@ This advances ordinary source-product integration for the fixed cases, not compl
 The first new direct-host comparison is excluded: its inherited inventory omitted Express dependencies and CPP-BUILD packaged runtime inputs. Interruption also removed the guard and left its recorded detached benchmark group alive; that exact group was manually retired and the boundary retained. The successor independently snapshots all comparator dependencies/manifests and authenticates runtime receipts/files and LLVM before/after each cohort. Its driver isolates the guard, forwards controlled TERM/INT, and waits for cleanup. An actual driver TERM test passes with a terminal guard receipt, child reaping and no live group members; abrupt guard SIGKILL remains unqualified. Evidence: `evidence/cpp-direct-host-call-node-comparison-2026-10-05/` and `evidence/cpp-direct-host-call-node-comparison-retry-1-2026-10-05/`. Formal acquisition is running in retry-2; no new performance ratio is published yet.
 
 
-## 2026-10-05: Strict-type/direct-host generation, qualified five-strategy comparison
+## 2026-10-05: Strict-type/direct-host generation, report-only comparison
 
-Evidence: `evidence/cpp-direct-host-call-node-comparison-retry-2-2026-10-05/`; report: `../design/vj-cpp-direct-host-call-five-strategy-performance-2026-10-05.md`. Ten completed cohorts, 100 alternating VJ/Node pairs and 13 million validated responses pass independent command/identity/response/storage/lifecycle/raw-CPU/peak-memory/statistics/final-database replay. Inputs and all 44 Rust/Cargo identities remain unchanged. No sample was excluded. This is ordinary new-process source startup, not cold filesystem or valid-artifact startup; no causal speedup is assigned.
+Evidence: `evidence/cpp-direct-host-call-node-comparison-retry-2-2026-10-05/`; report: `../design/vj-cpp-direct-host-call-five-strategy-performance-2026-10-05.md`. The October report states ten cohorts, 100 alternating pairs, and 13 million validated responses with independent replay. Its cited acquisition directory is absent from this checkout, so counts, replay claims, and unchanged-input claims are report-only and not independently verified. No current performance result or causal speedup is claimed.
 
-| Strategy | Read first health / throughput / p95 / CPU / peak RSS, VJ over Node | Edit first health / throughput / p95 / CPU / peak RSS, VJ over Node | Individual failures |
+| Strategy | Reported read ratios: health / throughput / p95 / CPU / peak RSS | Reported edit ratios: health / throughput / p95 / CPU / peak RSS | Reported p95 failures |
 | --- | --- | --- | --- |
 | cpp-native-baseline | 0.828 / 1.119 / 1.016 / 1.153 / 0.430 | 0.781 / 1.155 / 0.718 / 1.062 / 0.491 | None |
 | cpp-typed-slot-interpreter | 0.780 / 1.119 / 1.022 / 1.190 / 0.420 | 0.784 / 1.140 / 0.736 / 1.094 / 0.481 | 2 edit p95 |
@@ -10751,7 +10753,7 @@ The goal remains active; Rust fallback and stdlib redesign remain disabled.
 
 ## Selected C++ product tool boundary audit (2026-10-05)
 
-[Acquisition](evidence/cpp-product-tool-boundary-audit-2026-10-05/README.md)
+[Acquisition](evidence/cpp-product-tool-boundary-audit-2026-10-05/README.md) (unavailable)
 checked the exact five ordinary-artifact products without rebuilding them.
 
 | Requirement | Observed result | Acceptance |
@@ -10774,7 +10776,7 @@ No Rust implementation or standard-library redesign was undertaken.
 
 ## Product session owner component (2026-10-05)
 
-[Acquisition](evidence/cpp-product-session-owner-2026-10-05/README.md)
+[Acquisition](evidence/cpp-product-session-owner-2026-10-05/README.md) (unavailable)
 qualifies the extracted opaque product runtime owner on five explicit flags.
 Ordinary `vj_cpp_product_run` now uses this owner. Compiler publication, artifact
 I/O and runtime execution have separate compilation units in both build systems.
@@ -10801,7 +10803,7 @@ must not be copied into this generation's current-ratio column.
 
 ## Native session-owner ordinary product qualification (2026-10-05)
 
-[Fresh acquisition](evidence/cpp-session-ordinary-native-2026-10-05/README.md)
+[Fresh acquisition](evidence/cpp-session-ordinary-native-2026-10-05/README.md) (unavailable)
 rebuilt `cpp-native-baseline` after session-owner extraction. The frontend target
 passed 20 complete source CFG admissions. All 44 fixed source/artifact/application
 commands met their expected outcomes; 12 source and five artifact execution cases
@@ -10818,7 +10820,7 @@ remaining flags, then fresh equivalent performance acquisition. The goal is acti
 
 ## Five session-owner ordinary products requalified (2026-10-05)
 
-[Authenticated aggregate](evidence/cpp-session-five-ordinary-products-2026-10-05/README.md)
+[Authenticated aggregate](evidence/cpp-session-five-ordinary-products-2026-10-05/README.md) (unavailable)
 qualifies newly rebuilt products after session-owner extraction. Each flag passed
 its frontend target with 20 complete source CFG admissions, the fixed 44-command
 ordinary source/artifact contract and independent mutation persistence checks.
@@ -10847,7 +10849,7 @@ stays active. Rust fallback and standard-library redesign remain disabled.
 
 ## Session-owner comparative acquisition started (2026-10-05)
 
-[Fresh matrix](evidence/cpp-session-node-comparison-2026-10-05/README.md)
+[Fresh matrix](evidence/cpp-session-node-comparison-2026-10-05/README.md) (unavailable)
 uses the five requalified products. Twenty planned cohorts cover ordinary cold
 source and separately reported explicit checked artifacts for the fixed read
 and persisted-edit contracts. Ten alternating pairs per cohort, concurrency 16,
@@ -10862,7 +10864,7 @@ incomplete; Rust fallback and standard-library redesign remain disabled.
 
 ### Cold-source acquisition checkpoint
 
-[Source-phase checkpoint](evidence/cpp-session-node-comparison-2026-10-05/acquisition-checkpoint-source-complete.json)
+[Source-phase checkpoint](evidence/cpp-session-node-comparison-2026-10-05/acquisition-checkpoint-source-complete.json) (unavailable)
 records all ten cold-source cohorts completed: five flags across both workloads,
 200 process runs and 13 million producer-validated responses. All ten acquisition
 groups retired. Final retained databases from all five edit cohorts independently
@@ -10934,7 +10936,7 @@ Task allocation. A persistent frontend must reserve code, state and scheduler
 admission together before accepting a cell. Current submission APIs do not
 provide that combined transaction.
 
-[Reservable FIFO evidence](evidence/cpp-submission-ready-queue-2026-10-05/README.md)
+[Reservable FIFO evidence](evidence/cpp-submission-ready-queue-2026-10-05/README.md) (unavailable)
 qualifies a private geometric ring queue with unchanged FIFO order, strong
 allocation-failure behavior and allocation-free insertion after reservation.
 Release and ASan/UBSan fixtures passed; four verification groups retired and
@@ -10949,7 +10951,7 @@ code/root lease and validates it across the five selected C++ strategies.
 
 All five build-selected execution solutions passed four tests each (20 executable tests; 30 configure/build/test commands). Preparation stages the code/global revision and root Task together; publication uses reserved FIFO and Task storage. Scalar allocation failure preserves the accepted revision, and a pending candidate excludes scheduler mutations.
 
-Evidence: [combined publication archive](evidence/cpp-scheduler-publication-2026-10-05/README.md). Exact source snapshots, five build selections, compiler/build metadata, product hashes, and 30 retired ownership receipts are authenticated. All 44 pinned Rust/Cargo inputs are unchanged.
+Evidence: [combined publication archive](evidence/cpp-scheduler-publication-2026-10-05/README.md) (unavailable). Exact source snapshots, five build selections, compiler/build metadata, product hashes, and 30 retired ownership receipts are authenticated. All 44 pinned Rust/Cargo inputs are unchanged.
 
 This is component correctness evidence, not a performance result. Public incremental source/REPL integration and default cutover remain incomplete. Combined-component sanitizer and background FIFO/heap integration gates remain open. Ordinary product correctness and performance must be reacquired for these source bytes. Prior Node ratios remain historical measurements of their original binaries.
 
@@ -10957,13 +10959,13 @@ This is component correctness evidence, not a performance result. Public increme
 
 Apple Clang/macOS 13.3 Typed ASan/UBSan passed three component tests. A fresh extended publication fixture passed in all five build selections plus Typed ASan/UBSan (six executions, 18 guarded compile/link/run commands). Abandoned candidates preserve queued background work; committed roots join FIFO behind that work, established through an observable global write/read. Runtime library bytes remain those of the prior publication component generation. C++ review reported no actionable findings. Rust/Cargo's 44 pinned identities remain unchanged.
 
-Evidence: [sanitizer acceptance](evidence/cpp-scheduler-publication-apple-13-3-sanitizers-2026-10-05/README.md), [background FIFO acceptance](evidence/cpp-scheduler-background-publication-2026-10-05/README.md). Failed LLVM 18 initialization and Apple macOS 11 deployment attempts remain independently archived. LeakSanitizer and macOS 11 remain unqualified. No application performance claim or default-cutover acceptance follows from these tests. Managed-heap publication and frontend/type/literal/source integration remain open.
+Evidence: [sanitizer acceptance](evidence/cpp-scheduler-publication-apple-13-3-sanitizers-2026-10-05/README.md) (unavailable), [background FIFO acceptance](evidence/cpp-scheduler-background-publication-2026-10-05/README.md) (unavailable). Failed LLVM 18 initialization and Apple macOS 11 deployment attempts remain independently archived. LeakSanitizer and macOS 11 remain unqualified. No application performance claim or default-cutover acceptance follows from these tests. Managed-heap publication and frontend/type/literal/source integration remain open.
 
 ## 2026-10-05: managed publication and exact Task reuse gates
 
 The extended scheduler publication fixture passed in five build-selected C++ variants and Typed Apple ASan/UBSan (six executions, 18 guarded commands). It validates managed String globals before/after commit, collection exclusion while a lease is pending, settled Task result roots, eventual unrooted-value reclamation, abandoned free-slot reservation, exact slot reuse with generation advancement, and rejection of stale handles even when the old slot is occupied again. The FIFO and failure-injection cases remain included. C++ review found no actionable issues.
 
-Evidence: [managed publication v3](evidence/cpp-scheduler-managed-publication-v3-2026-10-05/README.md). Runtime libraries remain unchanged from the prior authenticated component builds; fresh fixture source/products, link input identities and ownership retirement are archived. All 44 Rust/Cargo pins match. Failed fixture compilation and the preceding less-specific passing generation are retained separately.
+Evidence: [managed publication v3](evidence/cpp-scheduler-managed-publication-v3-2026-10-05/README.md) (unavailable). Runtime libraries remain unchanged from the prior authenticated component builds; fresh fixture source/products, link input identities and ownership retirement are archived. All 44 Rust/Cargo pins match. Failed fixture compilation and the preceding less-specific passing generation are retained separately.
 
 The defined internal scheduler publication heap/order gates pass; frontend/type/literal/source publication, public REPL, debugger and default cutover remain incomplete. These shared scheduler component checks do not establish application correctness or performance for every selected execution backend. No new Node ratio is published. LeakSanitizer and macOS 11 remain unqualified.
 
@@ -10971,19 +10973,19 @@ The defined internal scheduler publication heap/order gates pass; frontend/type/
 
 An owning gap was removed: checked aggregate binding previously published its layout tail before later code/root preparation could fail. ValueStore and the checked binder now share private prepare/commit registration. Eager registration also uses it; there is no second mutation path. Preparation reserves geometrically, abandonment preserves accepted IDs/values, and commit moves reserved descriptors without allocation.
 
-The new publication fixture and broad ValueStore fixture passed in Release and Apple ASan/UBSan (four executions, ten guarded commands). [Authenticated component evidence](evidence/cpp-aggregate-layout-publication-v3-2026-10-05/README.md) retains source/products/receipts, review and earlier failed acquisitions. All 44 Rust/Cargo pins match. Five-flag CMake integration, frontend/type/literal/source joint publication, public tools and ordinary correctness/performance reacquisition remain open. No new Node ratio is available.
+The new publication fixture and broad ValueStore fixture passed in Release and Apple ASan/UBSan (four executions, ten guarded commands). [Authenticated component evidence](evidence/cpp-aggregate-layout-publication-v3-2026-10-05/README.md) (unavailable) retains source/products/receipts, review and earlier failed acquisitions. All 44 Rust/Cargo pins match. Five-flag CMake integration, frontend/type/literal/source joint publication, public tools and ordinary correctness/performance reacquisition remain open. No new Node ratio is available.
 
 ## 2026-10-05: five-flag aggregate publication integration
 
-Five fresh CMake-selected builds passed four component tests each (20 executions; 30 guarded configure/build/test commands). This generation includes the prepared aggregate registry/binder and the final managed/FIFO scheduler fixture. [Authenticated integration evidence](evidence/cpp-aggregate-publication-five-flags-2026-10-05/README.md) includes actual flags, full source and product identities, and retirement verification. Rust/Cargo's 44 pinned inputs are unchanged.
+Five fresh CMake-selected builds passed four component tests each (20 executions; 30 guarded configure/build/test commands). This generation includes the prepared aggregate registry/binder and the final managed/FIFO scheduler fixture. [Authenticated integration evidence](evidence/cpp-aggregate-publication-five-flags-2026-10-05/README.md) (unavailable) includes actual flags, full source and product identities, and retirement verification. Rust/Cargo's 44 pinned inputs are unchanged.
 
 This passes shared component integration under the five selected builds. Frontend/type/literal/source joint admission, public tools, ordinary application correctness and fresh Node-equivalent performance remain open. No new performance ratio is published.
 
 ## 2026-10-05: joint literal-root publication and frontend boundary
 
-Five fresh Release flag selections and Typed Apple ASan/UBSan passed four shared component tests each (24 executions, 36 guarded commands). Newly materialized String constants now join the scheduler's persistent roots with the code/root transaction; omitted, foreign or invalid roots reject before publication. Collection before the first instruction and reuse from inactive accepted code pass. [Authenticated evidence](evidence/cpp-literal-root-publication-2026-10-05/README.md) retains this exact generation and independently retired groups. All 44 Rust/Cargo pins are unchanged. LeakSanitizer and macOS 11 sanitizer execution remain unqualified.
+Five fresh Release flag selections and Typed Apple ASan/UBSan passed four shared component tests each (24 executions, 36 guarded commands). Newly materialized String constants now join the scheduler's persistent roots with the code/root transaction; omitted, foreign or invalid roots reject before publication. Collection before the first instruction and reuse from inactive accepted code pass. [Authenticated evidence](evidence/cpp-literal-root-publication-2026-10-05/README.md) (unavailable) retains this exact generation and independently retired groups. All 44 Rust/Cargo pins are unchanged. LeakSanitizer and macOS 11 sanitizer execution remain unqualified.
 
-[The frontend source audit](evidence/cpp-incremental-frontend-boundary-2026-10-05/README.md) confirms that mutable accepted-symbol lookup and shared payloads make a raw parent scope or worker clone insufficient for isolated candidate checking. Current lowering assigns local IDs and emits the complete discovered graph. The next product work separates accepted declarations from candidate analysis and lowers a session tail with stable identities. This source evidence is not a failed-cell runtime reproduction or a measured performance attribution.
+[The frontend source audit](evidence/cpp-incremental-frontend-boundary-2026-10-05/README.md) (unavailable) confirms that mutable accepted-symbol lookup and shared payloads make a raw parent scope or worker clone insufficient for isolated candidate checking. Current lowering assigns local IDs and emits the complete discovered graph. The next product work separates accepted declarations from candidate analysis and lowers a session tail with stable identities. This source evidence is not a failed-cell runtime reproduction or a measured performance attribution.
 
 Public incremental source/REPL, debugger, default cutover and fresh ordinary Node-equivalent measurements remain incomplete. No new application ratio is available; earlier ratios identify their historical products. C++ remains selected and Rust fallback stays inactive.
 
@@ -10997,7 +10999,7 @@ Nested signatures check concrete shapes, exact arity and zero generic parameters
 Enum exhaustiveness diagnostics name the missing variant without relaxing rejection.
 
 Five root C++ flag selections passed 25 symbol-table and 45 semantic checks each
-(350 test-method executions). [Authenticated acquisition](evidence/cpp-declaration-reference-isolation-v5-2026-10-05/README.md)
+(350 test-method executions). [Authenticated acquisition](evidence/cpp-declaration-reference-isolation-v5-2026-10-05/README.md) (unavailable)
 retains source/product identities, full logs and independently retired build
 groups. One symbol executable and one selected semantic executable were reused
 across the selections; this qualifies their shared frontend, not runtime strategy
@@ -11022,7 +11024,7 @@ The entry now execs its final guard command, exposing the caller's lifetime
 directly. A regression using exact launcher bytes verifies caller identity and
 TERM/KILL cleanup through that entry. Five guarded eleven-method suites passed
 (55 executions); all groups independently retired and Rust/Cargo pins matched.
-[Retained evidence](evidence/build-canonical-parent-ownership-2026-10-05/README.md)
+[Retained evidence](evidence/build-canonical-parent-ownership-2026-10-05/README.md) (unavailable)
 separates this correction from the earlier narrower direct-guard acceptance.
 Forced KILL of the guard itself remains unqualified. This maintenance-boundary
 fix makes acquisition cancellation reliable for the tested caller-loss cases;
@@ -11038,7 +11040,7 @@ authenticate owner and exact type identity before narrowing; missing/unready
 owners cannot bypass rejection using an existing Type pointer.
 
 Five root flag selections passed 25 symbol and 46 selected semantic methods each
-(355 executions). [Authenticated fifth acquisition](evidence/cpp-imported-signature-owner-v5-2026-10-05/README.md)
+(355 executions). [Authenticated fifth acquisition](evidence/cpp-imported-signature-owner-v5-2026-10-05/README.md) (unavailable)
 includes real candidate calls of inferred-return, Any and generic functions,
 unchanged Symbol/function/return/parameter Type bytes after rejected checking and
 candidate retirement, negative owner/declaration cases and existing complete
@@ -11069,7 +11071,7 @@ addresses. Analyzer creation also releases partially initialized resources on
 failure. This compiler-core work supports backend/automation sessions and adds
 no language features or standard-library API.
 
-[Authenticated component evidence](evidence/cpp-accepted-declaration-index-v1-2026-10-05/README.md)
+[Authenticated component evidence](evidence/cpp-accepted-declaration-index-v1-2026-10-05/README.md) (unavailable)
 records five ReleaseFast flag selections, each passing 25 symbol-table and 47
 semantic methods: 360 executions. These flags reuse one binary identity per
 frontend executable. Retained binary hashes and current source pins match, 44
@@ -11102,7 +11104,7 @@ backend/automation sessions by making mutation boundaries explicit and improves
 agent verification through compile-time const checks and retained source review.
 It adds no language syntax, standard-library API or execution selector.
 
-[Authenticated compiler/IR acquisition](evidence/cpp-const-declaration-lookup-v5-2026-10-05/README.md)
+[Authenticated compiler/IR acquisition](evidence/cpp-const-declaration-lookup-v5-2026-10-05/README.md) (unavailable)
 passed 26 symbol-table and 47 selected semantic methods under each of the five
 ReleaseFast flags (365 executions), plus five complete checked type graph suite
 runs. Source and 44 Rust/Cargo pins match, retained binary inventories verify,
@@ -11132,7 +11134,7 @@ insertion checks actual Type arena ownership before storing new relation arrays,
 and semantic checking reports cross-owner failure. A local alias literal with an
 implementation on its underlying local struct remains valid.
 
-[Authenticated five-strategy evidence](evidence/cpp-candidate-read-scope-v4-2026-10-05/README.md)
+[Authenticated five-strategy evidence](evidence/cpp-candidate-read-scope-v4-2026-10-05/README.md) (unavailable)
 records 26 symbol and 49 semantic methods per strategy (375 executions), plus five
 complete selected frontend suites, each reporting 20 source CFG admissions.
 Fifteen actual verbose executable-launch records match retained binary hashes.
@@ -11165,7 +11167,7 @@ Empty-source semantic checking no longer returns a false completion before pass
 and module/export seals. It runs through the common driver, with the existing
 checked-graph admission requirements retained.
 
-[Authenticated identity acquisition](evidence/cpp-session-declaration-identities-v6-2026-10-05/README.md)
+[Authenticated identity acquisition](evidence/cpp-session-declaration-identities-v6-2026-10-05/README.md) (unavailable)
 records 26 symbol and 50 semantic methods per strategy (380 executions), plus five
 complete frontend suites and fifteen actual executable-launch identities. All
 1,015 source and 44 Rust/Cargo pins match; all five build groups are independently
@@ -11202,7 +11204,7 @@ wrong accepted layout. The withdrawn v1 acquisition retains its source and
 terminal ownership evidence; it is not a passing result.
 
 Fresh five-strategy Release component acquisition passed all 15 executable
-gates across 25 guarded commands. [Authenticated results](evidence/cpp-session-aggregate-layouts-v2-2026-10-05/README.md)
+gates across 25 guarded commands. [Authenticated results](evidence/cpp-session-aggregate-layouts-v2-2026-10-05/README.md) (unavailable)
 retain exact binary identities, source pins and process retirement evidence. All
 1,017 source pins and 44 Rust/Cargo pins match. Product tail lowering,
 nominal-token authentication, the full frontend/code/task transaction and ordinary
@@ -11220,7 +11222,7 @@ A separate post-ID check freezes each executable schema. The former caller-made
 instantiation token policy has been replaced. Five selected Release component
 builds passed 15 exact executables across 25 guarded commands, including nominal
 bucket extension allocation failures and reserved allocation-free commit.
-[Component evidence](evidence/cpp-session-nominal-identities-v1-2026-10-05/README.md).
+[Component evidence](evidence/cpp-session-nominal-identities-v1-2026-10-05/README.md) (unavailable).
 This replaces an identity policy; no bounded lookup cost or performance gain is
 claimed for growing generic-instance buckets.
 
@@ -11233,7 +11235,7 @@ layout preparation, reuses prior IDs across reversed alias capture and preserves
 an old record value after withdrawal. It rejects foreign domains, mismatched or
 missing origins and invalid uncalled bodies.
 
-[Combined source qualification](evidence/cpp-session-nominal-source-v2-2026-10-05/README.md)
+[Combined source qualification](evidence/cpp-session-nominal-source-v2-2026-10-05/README.md) (unavailable)
 contains 380 symbol/semantic method executions, five complete frontend suites,
 15 actual executable launches, matching 1,021 source and 44 Rust/Cargo pins, and
 independent process-group retirement evidence. The four successful v1 flags and
@@ -11334,7 +11336,7 @@ Rust fallback remains inactive and the goal remains incomplete.
 | Resource-service and frontend ownership | HTTP/database/filesystem/async clock, imported arena lifetime and ordinary CLI/REPL/debug routing | Incomplete |
 | Five-strategy final performance | Fresh full-product equivalent Node startup/runtime acquisition | Unknown |
 
-Evidence: [fresh compact acquisition](evidence/cpp-source-host-admission-v6-2026-10-05/README.md). Current ValueStore was compiled with retained strategy/core archives; no fresh whole-product or native-promotion claim is made. Three guarded drivers exited zero and retired their groups. Forty-four Rust/Cargo pins remained stable in this generation; Rust fallback remains inactive.
+Evidence: [fresh compact acquisition](evidence/cpp-source-host-admission-v6-2026-10-05/README.md) (unavailable). Current ValueStore was compiled with retained strategy/core archives; no fresh whole-product or native-promotion claim is made. Three guarded drivers exited zero and retired their groups. Forty-four Rust/Cargo pins remained stable in this generation; Rust fallback remains inactive.
 
 User-authorized disk cleanup overlapped earlier host acquisitions and removed JSON provenance and most source snapshots. Earlier narratives retain historical observations; their deleted identities are not reconstructed. This fresh generation retains approximately 6.7 MB of commands, logs, compact pins and changed-owner snapshots, with generated binaries outside evidence.
 
@@ -11355,7 +11357,7 @@ across its hydration-owner tree, guards parser sessions and arena-owns cache gro
 | Module/reference lifecycle | 81 constructed modules per suite, replacement, failed parse/check, views, repeat retirement, borrowed CLI and retained source release pass | Parallel hydration and allocation-failure injection not newly tested |
 | Review and provenance | Parser finding repaired/re-reviewed; source pins and all 44 Rust/Cargo pins stable; both build groups independently retired | No Rust fallback activated |
 
-Evidence: [compact final-source acquisition](evidence/cpp-import-source-lifetime-v3-2026-10-05/README.md).
+Evidence: [compact final-source acquisition](evidence/cpp-import-source-lifetime-v3-2026-10-05/README.md) (unavailable).
 The strategy suites rebuild compiler ownership source and current ValueStore while
 linking recorded retained execution archives. No total-memory or application
 performance conclusion is inferred from these correctness tests.
@@ -11374,7 +11376,7 @@ routing, followed by fresh five-strategy ordinary-product comparison.
 | Provenance and process ownership | 17,967 source/build/vendor pins and 44 Rust/Cargo pins stable; both driver groups independently retired | No Rust fallback activated |
 | Equivalent Node comparison | No new application acquisition | All current-source ratios unknown |
 
-Evidence: [fresh environment admission acquisition](evidence/cpp-session-environment-admission-v3-2026-10-05/README.md).
+Evidence: [fresh environment admission acquisition](evidence/cpp-session-environment-admission-v3-2026-10-05/README.md) (unavailable).
 These are correctness results. Cold-source/hot-artifact startup, first valid
 request, throughput, p95, CPU per valid response and RSS remain **unknown**.
 Next required work remains resource-service admission and ordinary product
@@ -11388,7 +11390,7 @@ layouts or authorize values before commit. Targeted aggregate publication tests,
 typed product library rebuild and the normal frontend suite passed. Foreign
 owner/graph and malformed bindings fail; withdrawal preserves accepted state.
 
-Evidence: [prepared binding qualification](evidence/cpp-prepared-host-record-20261005T100005/README.md).
+Evidence: [prepared binding qualification](evidence/cpp-prepared-host-record-20261005T100005/README.md) (unavailable).
 Host nominal authentication and full resource owners still need source-session
 integration. This is a correctness prerequisite, not performance acceptance.
 All current-source Node startup/runtime/resource ratios remain **unknown**;
@@ -11404,7 +11406,7 @@ fresh five-strategy ordinary-product comparisons remain required. Rust is unchan
 | Selected C++ builds | Normal plus five full frontend suites pass; all five product runners rebuilt | Whole application acceptance and benchmark comparison |
 | Provenance | 17,967 source/build/vendor and 44 Rust/Cargo pins stable; both build groups retired | Rust fallback inactive |
 
-Evidence: [final filesystem admission acquisition](evidence/cpp-session-filesystem-admission-v6-20261005/README.md).
+Evidence: [final filesystem admission acquisition](evidence/cpp-session-filesystem-admission-v6-20261005/README.md) (unavailable).
 These are correctness gates. Current-source cold-source/hot-artifact startup,
 first request, throughput, p95, CPU per valid response and RSS ratios against
 Node remain **unknown**. Next required work is async resource owner admission,
@@ -11420,7 +11422,7 @@ equivalent five-strategy application comparison.
 | Selected C++ policies | Normal plus five complete frontend suites pass against build-checked selected libraries | Ordinary product/application acceptance |
 | Provenance | 17,967 source/build/vendor and 44 Rust/Cargo pins stable; both driver groups independently retired | Rust fallback inactive |
 
-Evidence: [async filesystem admission](evidence/cpp-session-async-filesystem-admission-v1-20261005/README.md).
+Evidence: [async filesystem admission](evidence/cpp-session-async-filesystem-admission-v1-20261005/README.md) (unavailable).
 Correctness gates do not establish performance gains. Current-source cold-source/
 hot-artifact startup, first request, throughput, p95, CPU per valid response and
 RSS ratios against Node remain **unknown**. Remaining resource bindings, database,
@@ -11436,7 +11438,7 @@ comparison. Existing single-program-per-thread native loop ownership is retained
 | Selected C++ policies | Normal plus five complete frontend suites pass after library build checks | Whole ordinary application acceptance |
 | Provenance | 17,967 source/build/vendor and 44 Rust/Cargo pins stable; both guarded groups retired | Rust fallback inactive |
 
-Evidence: [typed JSON admission](evidence/cpp-session-json-admission-v1-20261005/README.md).
+Evidence: [typed JSON admission](evidence/cpp-session-json-admission-v1-20261005/README.md) (unavailable).
 These results establish correctness. Current-source cold-source/hot-artifact
 startup, first request, throughput, p95, CPU per valid response and RSS ratios
 against Node remain **unknown**. Next: provisional SQL codec and database completion
@@ -11452,7 +11454,7 @@ the fixed equivalent five-strategy application comparison.
 | Selected C++ policies | Five builds pass both complete database/layout suites: ten executions | Actual std.db source submission and ordinary application gates |
 | Provenance | 17,967 source/build/vendor and 44 Rust/Cargo pins stable; build group independently retired | Rust fallback inactive |
 
-Evidence: [database publication qualification](evidence/cpp-database-binding-five-v1-20261005/README.md).
+Evidence: [database publication qualification](evidence/cpp-database-binding-five-v1-20261005/README.md) (unavailable).
 Current-source cold/hot startup, first request, throughput, p95, CPU per valid
 response and RSS ratios remain **unknown**. No local correctness result is a
 performance gain. Next required work is actual database source-session admission,
@@ -11469,7 +11471,7 @@ comparison across all five C++ policies.
 | Five C++ selections | Five freshly built selected libraries and five complete frontend suites pass; normal suite passes | Equivalent application comparison |
 | Provenance | 17,967 source/build/vendor and 44 Rust/Cargo pins stable; both groups independently retired | Rust fallback inactive |
 
-Evidence: [database and module ownership qualification](evidence/cpp-session-database-admission-v6-20261005/README.md).
+Evidence: [database and module ownership qualification](evidence/cpp-session-database-admission-v6-20261005/README.md) (unavailable).
 The failed identity diagnostic remains in the preceding v5 acquisition.
 Current-source cold-source/hot-artifact startup, first valid request, throughput,
 p95, CPU per valid response and RSS ratios against Node remain **unknown**. This
@@ -11487,7 +11489,7 @@ application comparison with each actual selected C++ build.
 | Five C++ selections | Five selected library build checks and five complete frontend suites pass; normal suite passes | Equivalent startup/runtime/resource comparison |
 | Provenance | 17,967 source/build/vendor pins and 44 Rust/Cargo pins stable; both groups independently retired | Rust fallback inactive |
 
-Evidence: [bcrypt source-session qualification](evidence/cpp-session-bcrypt-admission-v1-20261005/README.md).
+Evidence: [bcrypt source-session qualification](evidence/cpp-session-bcrypt-admission-v1-20261005/README.md) (unavailable).
 Current-source cold-source/hot-artifact startup, first valid request, throughput,
 p95, CPU per valid response and RSS ratios against Node remain **unknown**.
 This is a correctness prerequisite. Next: HTTP protocol/routing/rate-limit
@@ -11504,7 +11506,7 @@ equivalent application comparison across all five actual C++ build selections.
 | Five C++ selections | Five selected library builds, five complete frontend suites and ten limiter test executions pass; normal frontend passes | Ordinary product switch and equivalent application comparison |
 | Provenance | 17,967 source/build/vendor and 44 Rust/Cargo pins stable; guarded driver group independently retired | Rust fallback inactive |
 
-Evidence: [route and rate-limit qualification](evidence/cpp-session-http-resources-atomic-v3-20261005/README.md).
+Evidence: [route and rate-limit qualification](evidence/cpp-session-http-resources-atomic-v3-20261005/README.md) (unavailable).
 Earlier failed/intermediate acquisitions remain archived and are not final
 acceptance. Current-source cold-source/hot-artifact startup, first valid request,
 throughput, p95, CPU per valid response and RSS ratios against Node remain
@@ -11522,7 +11524,7 @@ application comparison using each actual selected C++ build.
 | Five C++ selections | Five selected builds, five complete frontend suites and 20 protocol test executions pass; normal frontend passes | Ordinary frontend switch and equivalent application comparison |
 | Provenance | 17,968 source/build/vendor and 44 Rust/Cargo pins stable; guarded group independently retired | Rust fallback inactive |
 
-Evidence: [prepared HTTP protocol qualification](evidence/cpp-http-protocol-prepared-v1-20261005/README.md).
+Evidence: [prepared HTTP protocol qualification](evidence/cpp-http-protocol-prepared-v1-20261005/README.md) (unavailable).
 Synthetic binder fixtures establish ownership/schema behavior, not source-origin
 authentication or listener integration. Current-source cold-source/hot-artifact
 startup, first valid request, throughput, p95, CPU per valid response and RSS
@@ -11540,7 +11542,7 @@ equivalent application comparison across each actual C++ build selection.
 | Five C++ selections | Five full frontend suites, 20 protocol and 25 existing lifecycle executions pass; normal frontend passes | Fresh equivalent application performance comparison |
 | Provenance | 17,968 source/build/vendor and 44 Rust/Cargo pins stable; both guarded groups independently retired | Rust fallback inactive |
 
-Evidence: [source-session listener qualification](evidence/cpp-session-http-listener-v2-20261005/README.md).
+Evidence: [source-session listener qualification](evidence/cpp-session-http-listener-v2-20261005/README.md) (unavailable).
 These are correctness gates. Current-source cold-source/hot-artifact startup,
 first valid request, throughput, p95, CPU per valid response and RSS ratios
 against Node remain **unknown**. Next: complete ordinary CLI/REPL/debug routing
@@ -11744,15 +11746,15 @@ mapping and release gates remain open. The goal stays active.
 
 ## 2026-10-08: Bounded-pool source-read comparison independently replayed
 
-[Completed acquisition and scope](evidence/cpp-bounded-pool-20261007T165321Z/read-benchmark/README.md): 40 cohorts, ten alternating rounds, 248,000 validated responses, unchanged inputs and independent replay. All 100 individual Node metric floors pass for D14K source reads at concurrency 16. New/old paired medians: throughput 1.249, p95 0.757, CPU/response 1.471, RSS 1.136. The CPU regression remains a required investigation; selected floor acceptance does not establish full production completion. Startup is a retained ready/first-health proxy; raw startup and full client-phase endpoints are not independently reconstructable. Artifact, writes, cancellation, installation and broader matrix remain pending.
+[Completed acquisition and scope](evidence/cpp-bounded-pool-20261007T165321Z/read-benchmark/README.md) (unavailable): 40 cohorts, ten alternating rounds, 248,000 validated responses, unchanged inputs and independent replay. All 100 individual Node metric floors pass for D14K source reads at concurrency 16. New/old paired medians: throughput 1.249, p95 0.757, CPU/response 1.471, RSS 1.136. The CPU regression remains a required investigation; selected floor acceptance does not establish full production completion. Startup is a retained ready/first-health proxy; raw startup and full client-phase endpoints are not independently reconstructable. Artifact, writes, cancellation, installation and broader matrix remain pending.
 
 ## 2026-10-08: Dependency-completion product correctness checkpoint
 
-[Generation v4](evidence/cpp-function-completion-v4-20261008T010000Z/README.md) builds and passes 1,116 selected D14K reads plus all32 post cases across source/artifact/Node controls. Extended semantic matrix passes60/69; remaining receiver/generic source CFG failures are retained. Forward value/unit, chains, differing caller shadow types, namespace, annotated recursion and cross-overload gates pass. All44 Rust/Cargo pins unchanged. Current-version performance and clean installation remain unmeasured; previous pool ratios do not qualify this changed frontend generation.
+[Generation v4](evidence/cpp-function-completion-v4-20261008T010000Z/README.md) (unavailable) builds and passes 1,116 selected D14K reads plus all32 post cases across source/artifact/Node controls. Extended semantic matrix passes60/69; remaining receiver/generic source CFG failures are retained. Forward value/unit, chains, differing caller shadow types, namespace, annotated recursion and cross-overload gates pass. All44 Rust/Cargo pins unchanged. Current-version performance and clean installation remain unmeasured; previous pool ratios do not qualify this changed frontend generation.
 
 ## 2026-10-08: Shared SQLite policy reaches the ordinary product
 
-[Current admission](evidence/cpp-sqlite-policy-v2-20261007T183834Z/README.md) passes actual linked-default probe,1,116 selected reads and all32 post cases. CMake-only configuration failed to reach the Zig-built CLI; a shared force-included dependency policy now binds both owners. Independent allocator-ledger tests preserve leak detection with statistics disabled. Four component gates pass;44 Rust/Cargo pins unchanged. Ten-round source-read scoring is live; no new gain is accepted before independent replay. Receiver/generic execution, artifact/write performance, cancellation, installation and historical small-workload attribution remain pending.
+[Current admission](evidence/cpp-sqlite-policy-v2-20261007T183834Z/README.md) (unavailable) passes actual linked-default probe,1,116 selected reads and all32 post cases. CMake-only configuration failed to reach the Zig-built CLI; a shared force-included dependency policy now binds both owners. Independent allocator-ledger tests preserve leak detection with statistics disabled. Four component gates pass;44 Rust/Cargo pins unchanged. Ten-round source-read scoring is live; no new gain is accepted before independent replay. Receiver/generic execution, artifact/write performance, cancellation, installation and historical small-workload attribution remain pending.
 
 ## Shared SQLite policy: completed selected read comparison (2026-10-08)
 
@@ -11762,13 +11764,13 @@ New VJ median throughput is 209.932 responses/s, CPU is 9.556 ms/response,
 p95 is 163.613 ms, startup proxy is 49.188 ms and peak RSS is 60.102 MiB.
 The matched stats-enabled VJ medians are 129.919 responses/s and 14.194 ms CPU.
 This is current selected source-read evidence, not full production acceptance.
-See [absolute values, paired ranges and measurement limits](evidence/cpp-sqlite-policy-v2-20261007T183834Z/comparison.md).
+See [absolute values, paired ranges and measurement limits](evidence/cpp-sqlite-policy-v2-20261007T183834Z/comparison.md) (unavailable).
 Artifact/write performance, cancellation, fresh installation, receiver/generic
 execution and historical small-workload attribution remain open.
 
 ## Normalized parameter product checkpoint (2026-10-08)
 
-The [v4 product](evidence/cpp-normalized-parameters-v4-20261007T193728Z/README.md)
+The [v4 product](evidence/cpp-normalized-parameters-v4-20261007T193728Z/README.md) (unavailable)
 implements shared named/lambda formal publication and receiver-first calls.
 It passes 90/93 semantic commands, 1,116 selected reads, all 32 selected post
 cases, four predicate tests and the checked C++ frontend regression target.
@@ -11792,7 +11794,7 @@ The current v5 ten-round D14K source-read acquisition is now complete and indepe
 
 ## v5 fixed-source read score (terminal and independently replayed)
 
-[evidence/cpp-instance-equivalent-read-20261007T223557Z/comparison.md](evidence/cpp-instance-equivalent-read-20261007T223557Z/comparison.md) records ten rounds, 40 terminal cohorts and 248,000 valid responses; all 100 individual Node metric floors pass. V5 median [min, max]: combined readiness/first-health proxy 66.134166 ms [65.530916, 82.789833], throughput 203.463102 responses/s [200.827897, 206.884168], p95 170.036604 ms [168.215333, 173.014958], CPU 9.906595 ms/response [9.733129, 10.013229], peak RSS 65.523438 MiB [64.062500, 67.140625].
+[evidence/cpp-instance-equivalent-read-20261007T223557Z/comparison.md](evidence/cpp-instance-equivalent-read-20261007T223557Z/comparison.md) (unavailable) records ten rounds, 40 terminal cohorts and 248,000 valid responses; all 100 individual Node metric floors pass. V5 median [min, max]: combined readiness/first-health proxy 66.134166 ms [65.530916, 82.789833], throughput 203.463102 responses/s [200.827897, 206.884168], p95 170.036604 ms [168.215333, 173.014958], CPU 9.906595 ms/response [9.733129, 10.013229], peak RSS 65.523438 MiB [64.062500, 67.140625].
 
 Paired medians versus Node workers: startup proxy 0.769609, throughput 1.009265, p95 1.034934, CPU 0.994572, RSS 0.456078. Versus prior source: startup 1.169870 and RSS 1.065983 regress, while CPU 1.000289 and throughput 1.001207 are effectively unchanged. This is correctness integration with an observed startup/memory cost, not an overall performance improvement.
 
@@ -11800,25 +11802,25 @@ Separate application-ready/first-response endpoints, reconstructable complete ph
 
 ## Phase-qualified original small-read CPU acquisition (2026-10-08)
 
-[evidence/cpp-small-read-phase-profile-20261007T231703Z/README.md](evidence/cpp-small-read-phase-profile-20261007T231703Z/README.md) retains matching three-route ordinary-source VJ and Node controls, 960,000 validated responses, successful CPU traces, and request-phase alignment. All 64 supplemental helper dependency versions match the archived lockfile; historical installed-byte identity remains unproven. Inclusive execution/host/value/database observations now identify concrete investigation paths, but overlapping weights and unequal partial-window work counts do not explain excess CPU. Original 1.402–1.487 attribution remains open. Current-v5 small-read profiling and SQL work-unit reconciliation are next; no new-product performance gain or full acceptance is claimed.
+[evidence/cpp-small-read-phase-profile-20261007T231703Z/README.md](evidence/cpp-small-read-phase-profile-20261007T231703Z/README.md) (unavailable) retains matching three-route ordinary-source VJ and Node controls, 960,000 validated responses, successful CPU traces, and request-phase alignment. All 64 supplemental helper dependency versions match the archived lockfile; historical installed-byte identity remains unproven. Inclusive execution/host/value/database observations now identify concrete investigation paths, but overlapping weights and unequal partial-window work counts do not explain excess CPU. Original 1.402–1.487 attribution remains open. Current-v5 small-read profiling and SQL work-unit reconciliation are next; no new-product performance gain or full acceptance is claimed.
 
 ## Current v5 small-read CPU paths and historical SQL difference (2026-10-08)
 
-[evidence/cpp-current-small-read-phase-profile-20261007T231905Z/README.md](evidence/cpp-current-small-read-phase-profile-20261007T231905Z/README.md) authenticates the current v5 product, 960,000 validated responses, and two successful request-phase-qualified CPU traces. Execution/host/value costs remain visible. SQL reconciliation establishes a source-backed application-work difference: VJ health executes two conditional queries while the historical Node control combines them. The current repository Node control already follows the two-query sequence. The original ratio therefore includes an unquantified application-work contribution; it remains unexplained as an engine-only gap. Current two-query-control acquisition and actual SQL-work census are required next. No scored gain or full acceptance follows from these diagnostic traces.
+[evidence/cpp-current-small-read-phase-profile-20261007T231905Z/README.md](evidence/cpp-current-small-read-phase-profile-20261007T231905Z/README.md) (unavailable) authenticates the current v5 product, 960,000 validated responses, and two successful request-phase-qualified CPU traces. Execution/host/value costs remain visible. SQL reconciliation establishes a source-backed application-work difference: VJ health executes two conditional queries while the historical Node control combines them. The current repository Node control already follows the two-query sequence. The original ratio therefore includes an unquantified application-work contribution; it remains unexplained as an engine-only gap. Current two-query-control acquisition and actual SQL-work census are required next. No scored gain or full acceptance follows from these diagnostic traces.
 
 ## Current two-query small-read control: ten-round selected score (2026-10-08)
 
-[evidence/cpp-small-read-current-equivalent-score-20261007T232434Z/comparison.md](evidence/cpp-small-read-current-equivalent-score-20261007T232434Z/comparison.md) retains twenty terminal processes, ten alternating pairs, 2,400,000 validated responses and unchanged inputs. All 50 per-round core floors pass. Paired medians: startup first-health proxy 0.770458, throughput 1.275328, p95 0.694177, CPU/response 1.228347 and peak RSS 0.347007. CPU is 1.199039–1.440545 across pairs. Raw CPU/RSS reconstruct; startup endpoints, individual p95 samples and complete phase endpoints do not. This is current three-route source-read evidence at concurrency16; it does not explain historical excess or complete the expanded acceptance matrix.
+[evidence/cpp-small-read-current-equivalent-score-20261007T232434Z/comparison.md](evidence/cpp-small-read-current-equivalent-score-20261007T232434Z/comparison.md) (unavailable) retains twenty terminal processes, ten alternating pairs, 2,400,000 validated responses and unchanged inputs. All 50 per-round core floors pass. Paired medians: startup first-health proxy 0.770458, throughput 1.275328, p95 0.694177, CPU/response 1.228347 and peak RSS 0.347007. CPU is 1.199039–1.440545 across pairs. Raw CPU/RSS reconstruct; startup endpoints, individual p95 samples and complete phase endpoints do not. This is current three-route source-read evidence at concurrency16; it does not explain historical excess or complete the expanded acceptance matrix.
 
-The separate [SQL and execution census](evidence/cpp-small-read-sql-census-20261007T232206Z/README.md) qualifies 24,000 responses and 16,008 queries/SELECTs on each side after five Node setup PRAGMAs are separated. Metadata row shapes and connection counts differ. It records 1,120,846 function-entry events and 2,315,124 continuation calls, without scalar direct-call attempts or continuation compilation failures. Instrumented timings are excluded from scoring. A common-frame native-call design is a proposal, not an implemented gain.
+The separate [SQL and execution census](evidence/cpp-small-read-sql-census-20261007T232206Z/README.md) (unavailable) qualifies 24,000 responses and 16,008 queries/SELECTs on each side after five Node setup PRAGMAs are separated. Metadata row shapes and connection counts differ. It records 1,120,846 function-entry events and 2,315,124 continuation calls, without scalar direct-call attempts or continuation compilation failures. Instrumented timings are excluded from scoring. A common-frame native-call design is a proposal, not an implemented gain.
 
-The [current two-query-control profiles](evidence/cpp-small-read-two-query-profile-20261007T232810Z/README.md) now complete with 960,000 validated responses and phase-qualified traces matching the scored generation pins. VJ inclusive execution-loop38.63%, SQLite query33.57%, host dispatch14.06% and scheduler-value collection4.86% remain concrete owner observations. Overlapping partial-window weights do not complete historical A01 causal attribution. The call-boundary proposal remains conditional; cancellation/lifecycle and expanded performance gates remain incomplete.
+The [current two-query-control profiles](evidence/cpp-small-read-two-query-profile-20261007T232810Z/README.md) (unavailable) now complete with 960,000 validated responses and phase-qualified traces matching the scored generation pins. VJ inclusive execution-loop38.63%, SQLite query33.57%, host dispatch14.06% and scheduler-value collection4.86% remain concrete owner observations. Overlapping partial-window weights do not complete historical A01 causal attribution. The call-boundary proposal remains conditional; cancellation/lifecycle and expanded performance gates remain incomplete.
 
 ## Cancellation ownership product: current correctness and selected score (2026-10-08)
 
-[Product36b9e19a...cb73b](evidence/cpp-cancellation-product-20261007T234736Z/README.md) passes guarded build,121/121 semantic commands/32 static checks,1,116 D14K reads and32 post cases with42 Rust files unchanged. [Three ASan/UBSan component gates](evidence/cpp-scheduler-cancellation-v3-20261007T234614Z/README.md) establish session-root retention, cancelled native completion routing, reentry rejection and database observer disposal. Public/scoped cancellation remains incomplete.
+[Product36b9e19a...cb73b](evidence/cpp-cancellation-product-20261007T234736Z/README.md) (unavailable) passes guarded build,121/121 semantic commands/32 static checks,1,116 D14K reads and32 post cases with42 Rust files unchanged. [Three ASan/UBSan component gates](evidence/cpp-scheduler-cancellation-v3-20261007T234614Z/README.md) (unavailable) establish session-root retention, cancelled native completion routing, reentry rejection and database observer disposal. Public/scoped cancellation remains incomplete.
 
-[Fresh ten-pair source score](evidence/cpp-cancellation-small-read-score-20261007T235223Z/comparison.md) validates2,400,000 responses with unchanged inputs; all50 per-round core floors pass. Paired medians: qualified first-health startup proxy0.799369, throughput1.167077, p950.751173, CPU1.324240, peak RSS0.352780. CPU paired range1.280371–1.563612. Raw CPU/RSS reconstruct, startup/p95/full-phase endpoints do not. Evidence hashing overlapped acquisition wall time and timed-load overlap was not authenticated; preserve this limitation.
+[Fresh ten-pair source score](evidence/cpp-cancellation-small-read-score-20261007T235223Z/comparison.md) (unavailable) validates2,400,000 responses with unchanged inputs; all50 per-round core floors pass. Paired medians: qualified first-health startup proxy0.799369, throughput1.167077, p950.751173, CPU1.324240, peak RSS0.352780. CPU paired range1.280371–1.563612. Raw CPU/RSS reconstruct, startup/p95/full-phase endpoints do not. Evidence hashing overlapped acquisition wall time and timed-load overlap was not authenticated; preserve this limitation.
 
 Previous-v5 and current acquisitions differ in both runtime and Node observations, so ratio changes do not establish cancellation overhead causality. T01 source/request/polling/transaction/native cleanup gates, installed cancellation and expanded artifact/write performance remain open. Historical CPU attribution remains incomplete.
 
@@ -12041,7 +12043,7 @@ loop arms/rearms native one-shot wakeups and cancels them before unwatch. Rooted
 publication, ordering, GC, OOM and genuine armed destruction pass in 28 sanitizer
 commands (165 stable pins). Complete clock/filesystem source results 42, telemetry
 26 contracts/main 0 and full frontend regression pass (7,737 stable root pins).
-[Evidence](evidence/component-clock-1791564698924913000/README.md): review approval,
+[Evidence](evidence/component-clock-1791564698924913000/README.md) (unavailable): review approval,
 partial input closure, prior failures retained, 348,927,988 verified product bytes
 retired across six terminal generations.
 
@@ -12059,7 +12061,7 @@ initializers or rebuilding tables. Invalid targets reject before mutation;
 alternate root/global/result preservation and driver-authenticated native rounds
 pass. Twenty-eight sanitizer commands, full checked-source filesystem/result 42,
 telemetry 26 contracts/main 0 and complete frontend regression pass.
-[Evidence](evidence/component-root-submission-1791563224955920000/README.md) records
+[Evidence](evidence/component-root-submission-1791563224955920000/README.md) (unavailable) records
 review approval, stable pins, partial input closure and 151,457,994 verified product
 bytes retired.
 
@@ -12079,7 +12081,7 @@ polling. Tests prove callbacks submitted after Ready execute and HTTP binding
 failure leaves the original driver usable. Twenty-four sanitizer commands pass;
 real checked filesystem source returns 42, telemetry's 26 contracts/main result
 0 and the complete frontend regression pass.
-[Evidence](evidence/component-execution-loop-1791562663696838000/README.md) records
+[Evidence](evidence/component-execution-loop-1791562663696838000/README.md) (unavailable) records
 161 sanitizer/7,733 root source pins, review approval, partial input closure and
 148,218,550 verified product bytes retired across three terminal generations.
 
@@ -12098,7 +12100,7 @@ retire before effects. SIGTERM completes the service Task and main returns 0.
 The complete default C++ frontend regression passes after reconciling an obsolete
 raw-ABI structural target-guessing assertion with actual native dispatch rejection
 before host effects. Source review approves.
-[Evidence](evidence/component-full-source-1791562074345818000/README.md): guarded
+[Evidence](evidence/component-full-source-1791562074345818000/README.md) (unavailable): guarded
 root build, 7,731 stable primary pins, partial input closure, two generations with
 21,545,640 verified product bytes retired and prior failure retained.
 
@@ -12118,7 +12120,7 @@ and settle the service Task before source cleanup and final loop retirement.
 Real signals and pending-native 1 MiB response/cleanup gates pass under ASan/UBSan
 and TSan (20 commands, 160 stable pins). Source review approves; a prior sanitizer
 pass was rejected for missing shutdown exception containment.
-[Evidence](evidence/component-process-shutdown-1791561603215528000/README.md) retains
+[Evidence](evidence/component-process-shutdown-1791561603215528000/README.md) (unavailable) retains
 both generations, with 115,659,152 verified generated bytes retired. Full input
 closure remains partial; Windows standalone signals remain unsupported.
 
@@ -12137,7 +12139,7 @@ confirmation that value representation explains the complete historical gap.
   are shared unchanged with the existing owner; there is no ValueStore adapter.
 - Root boundary correction: Void host effects have no SSA result slot; source Set
   validates and acknowledges through complete_effect, including indirect calls.
-- Evidence: [environment source/ownership acceptance](evidence/component-process-environment-1791560999556394000/README.md).
+- Evidence: [environment source/ownership acceptance](evidence/component-process-environment-1791560999556394000/README.md) (unavailable).
   Broad parent: 23 commands, ASan/UBSan, TSan and 42 selected CTest cases. Enhanced
   tests: 20 sanitizer commands, only its test pin changed. 159 pins stable;
   complete input closure partially authenticated. C++ review approves.
@@ -12159,7 +12161,7 @@ confirmation that value representation explains the complete historical gap.
 - Root lifecycle correction: service keepalive cannot block a completed initializer.
   Native inputs defer in a bounded queue until full initialization admits callbacks;
   actual sleeping jobs remain authoritative for language dependencies.
-- Evidence: [source socket acceptance](evidence/component-source-http-1791559880745356000/README.md).
+- Evidence: [source socket acceptance](evidence/component-source-http-1791559880745356000/README.md) (unavailable).
   Broad parent: 23 passing commands, ASan/UBSan, TSan and 40 selected CTest cases.
   Enhanced tests: 20 sanitizer commands; only two test/fixture pins changed.
   154 pins stable per acquisition; complete input closure partially authenticated.
@@ -12177,7 +12179,7 @@ confirmation that value representation explains the complete historical gap.
 
 ### Current HTTP lifecycle owner and failure retirement
 
-- Current evidence: [23 commands, 40 selected CTest cases](evidence/component-http-service-1791558163087176000/README.md),
+- Current evidence: [23 commands, 40 selected CTest cases](evidence/component-http-service-1791558163087176000/README.md) (unavailable),
   fully instrumented ASan/UBSan and TSan socket tests, 153 unchanged primary pins.
   These results supersede earlier HTTP failure-ownership evidence; full build
   input-closure provenance remains partial.
@@ -12207,7 +12209,7 @@ confirmation that value representation explains the complete historical gap.
   output discard, routing retirement before fallible output copy and queue-owned
   late-registration notification. Physical native work remains retained after
   logical callback cancellation; worker join precedes loop wake disconnection.
-- Evidence: [23 commands and 40 selected CTest cases](evidence/component-http-service-1791557460948710000/README.md).
+- Evidence: [23 commands and 40 selected CTest cases](evidence/component-http-service-1791557460948710000/README.md) (unavailable).
   ASan/UBSan and actual TSan instrument transport/uSockets as well as typed execution.
   Real sockets cover 24 requests, NUL bodies, eight MiB slow output, FIFO-backed
   source await, peer abort, hard close, occupied listen, invalid response and open
@@ -12229,7 +12231,7 @@ confirmation that value representation explains the complete historical gap.
 - Root boundary correction: optional metadata comes from admitted layouts rather
   than assuming Nullable tags; Null|String and String|Null retain correct absence,
   presence, payload offsets and GC reachability through one shared layout owner.
-- Evidence: [eleven commands and 39 selected CTest cases](evidence/component-http-values-1791556136876386000/README.md),
+- Evidence: [eleven commands and 39 selected CTest cases](evidence/component-http-values-1791556136876386000/README.md) (unavailable),
   ASan/UBSan and TSan; exact primary pins unchanged. Source review approves; complete
   build input closure remains partially authenticated. Initial compile failure kept.
 - Storage: both terminal acquisitions inventoried/verified, then 114,944,953 generated
@@ -12250,7 +12252,7 @@ outputs stay rooted until consumed. Arena/monotonic IDs prevent foreign/stale
 cancellation. Callback cancellation retires waits/stacks while native operations
 retain their physical completion ownership.
 
-[Evidence](evidence/component-event-session-1791554271857114000/README.md) records
+[Evidence](evidence/component-event-session-1791554271857114000/README.md) (unavailable) records
 twenty-six broad CTest regressions and a later enhanced test generation; ASan/UBSan
 and actual TSan pass both. Tests cover ordered initialization, twelve event rounds
 without repeated entry, exact routing, admission OOM recovery, undelivered capacity,
@@ -12279,7 +12281,7 @@ reused by generic calls/spawns. Start and completion failures preserve the requi
 proof for safe retry or cancellation. Retired invocation metadata releases its
 handler binding; completed output remains independently rooted.
 
-[Evidence](evidence/component-callback-1791552727874252000/README.md) records
+[Evidence](evidence/component-callback-1791552727874252000/README.md) (unavailable) records
 twenty-five broad CTest regressions and a later enhanced callback generation.
 ASan/UBSan and actual TSan pass both; implementation pins are unchanged between
 them. Tests combine captured record calls, source-frame retirement, real filesystem
@@ -12304,7 +12306,7 @@ to the requested end. Length, search, slice, replacement, split, Unicode case/tr
 and integer formatting use the typed owner. This removes the repeated-work
 mechanism in the replacement; its share of the ordinary CPU gap is unknown.
 
-[Final evidence](evidence/component-string-1791551607073691000/README.md) separates
+[Final evidence](evidence/component-string-1791551607073691000/README.md) (unavailable) separates
 the twenty-four-case broad implementation regression from the later enhanced
 String test generation. ASan/UBSan and actual TSan pass both. Direct/native-indirect
 String and split calls validate exact results, while allocation failures preserve
@@ -13507,7 +13509,7 @@ coverage remain open. No completion percentage or expected speedup is assigned.
 | Acceptance | Proposal only; replacement and ordinary performance verification pending |
 | Experiment lifecycle | Diagnostic, CLI and unit acquisitions terminal; probe originals restored exactly and generated products retired with retained evidence |
 
-See the [execution-owner attribution](evidence/component-execution-owner-probe-diagnostic-1791593407288633000/execution-owner-attribution.json)
+See the [execution-owner attribution](evidence/component-execution-owner-probe-diagnostic-1791593407288633000/execution-owner-attribution.json) (unavailable)
 and [replacement design](../design/vj-resolved-operation-execution-2026-10-10.md).
 
 ## October 10 allocation attribution closeout
@@ -13531,9 +13533,9 @@ workload CPU before claiming a performance gain. Do not pool old shared owners.
 
 Production sources were restored exactly and temporary sources removed. Generated
 products totaling 27,049,220 bytes were released after terminal custody checks.
-[Attribution and caveats](evidence/allocation-runtime-diagnostic-1791600101450796000/allocation-attribution.json),
-[restoration](evidence/allocation-runtime-diagnostic-1791600101450796000/restoration.json),
-[product retirement](evidence/allocation-runtime-diagnostic-1791600101450796000/product-retirement.json).
+[Attribution and caveats](evidence/allocation-runtime-diagnostic-1791600101450796000/allocation-attribution.json) (unavailable),
+[restoration](evidence/allocation-runtime-diagnostic-1791600101450796000/restoration.json) (unavailable),
+[product retirement](evidence/allocation-runtime-diagnostic-1791600101450796000/product-retirement.json) (unavailable).
 
 ## October 10 job storage foundation
 
@@ -13555,7 +13557,7 @@ Callback CMake SQLite dependencies were repaired at their owner and revalidated.
 Current edited generation startup/CPU/p95/throughput ratios: unknown pending
 ordinary product requalification. The preceding resolved-operation performance
 checkpoint remains historical baseline evidence. No estimated speedup is claimed.
-[Gate evidence](evidence/admitted-frame-storage-qualified-1791600854463265000/validation.json).
+[Gate evidence](evidence/admitted-frame-storage-qualified-1791600854463265000/validation.json) (unavailable).
 
 ## October 10 ordinary prerequisite product qualification
 
@@ -13566,7 +13568,7 @@ visitation pass normal/ASan/UBSan registered tests without allocation inside the
 callbacks. Typed roots and job-frame execution integration remain pending.
 Current edited-generation performance ratios remain unknown; rebuilt product
 retained for uninstrumented requalification before owner migration.
-[CLI evidence](evidence/job-stack-prerequisite-cli-1791601271448808000/validation.json).
+[CLI evidence](evidence/job-stack-prerequisite-cli-1791601271448808000/validation.json) (unavailable).
 
 ## October 10 admitted-dimension performance acquisition
 
@@ -13602,8 +13604,8 @@ The confirmed allocation traffic motivates the intervention; CPU causality remai
 open. Filesystem coldness, independent listen readiness, Node capacity, workload
 breadth and other platforms remain unknown/unaccepted.
 
-[Analysis](evidence/admitted-frame-performance-stage-1791601659068706000/derived-comparison.json),
-[stage proof](evidence/admitted-frame-performance-stage-1791601659068706000/validation.json).
+[Analysis](evidence/admitted-frame-performance-stage-1791601659068706000/derived-comparison.json) (unavailable),
+[stage proof](evidence/admitted-frame-performance-stage-1791601659068706000/validation.json) (unavailable).
 
 ## October 10 typed job frame owner foundation
 
@@ -13617,7 +13619,7 @@ Next owner migration: execution cursor/call state, native helper publication,
 root registry and escaped result/task/callback lifecycle. The prior measured
 7.2007 CPU / 4.2844 p95 / 0.1758 observed throughput ratios remain baseline
 evidence, not new typed-owner results.
-[Coverage proof](evidence/typed-job-owner-failure-1791603642457462000/coverage-reconciliation.json).
+[Coverage proof](evidence/typed-job-owner-failure-1791603642457462000/coverage-reconciliation.json) (unavailable).
 
 
 ## 2026-10-10 inline job call ownership foundation
@@ -13627,7 +13629,7 @@ stages arguments before receiver invalidation; return checks initialized exact
 result shapes before publishing and retiring; cancellation preflights and retires
 subtrees deepest first. Call metadata no longer includes legacy frame ownership.
 
-[Accepted gates](evidence/inline-job-call-accepted-gates-1791604866529565000/validation.json):
+[Accepted gates](evidence/inline-job-call-accepted-gates-1791604866529565000/validation.json) (unavailable):
 eight normal and eight ASan/UBSan executables pass, including allocation-disabled
 warm calls, failed-entry rollback, discarded/void/zero-width return semantics,
 foreign/stale handles and real managed-reference GC argument/return handoff.
@@ -13652,7 +13654,7 @@ the pending instruction and target; completion requires an actually executed Ret
 with its exact result. Public writes cannot invent bound execution state. Validator
 exceptions fail the cursor closed; cancellation cannot resume waiting callers.
 
-[Exact-source gates](evidence/job-execution-gates-1791605288405300000/validation.json)
+[Exact-source gates](evidence/job-execution-gates-1791605288405300000/validation.json) (unavailable)
 pass nine normal and nine ASan/UBSan executables, including quantum-one cyclic phi,
 allocation-disabled advance, foreign binding, call/Return proof and failure/cancel
 state. Reviews accepted. Generated products were retired after source/log archival;
@@ -13675,7 +13677,7 @@ A collection-at-every-quantum loop exposed an existing cyclic-phi analysis defec
 interleaved destination kills and predecessor uses erased a still-needed swap
 input. The dataflow owner now kills all phi definitions before adding edge uses.
 
-[Accepted exact-source gates](evidence/job-cursor-gc-gates-1791605761114523000/validation.json):
+[Accepted exact-source gates](evidence/job-cursor-gc-gates-1791605761114523000/validation.json) (unavailable):
 eleven normal and eleven ASan/UBSan executables pass. A reconstructed old algorithm
 fails the exact cyclic-phi assertion; no historical-product measurement is inferred.
 Direct liveness and actual execution gates cover the swap. Real ValueStore GC
@@ -13699,7 +13701,7 @@ Native phi maps and helper plans remain bound to the exact admitted catalog;
 reference/phi callbacks contain exceptions until machine return. Shared aggregate
 and String helper execution remains pending, with explicit Handoff.
 
-[Final gates](evidence/job-native-accepted-gates-1791606762668177000/validation.json):
+[Final gates](evidence/job-native-accepted-gates-1791606762668177000/validation.json) (unavailable):
 fifteen normal and fifteen ASan/UBSan executables pass, including actual generated
 job execution, real managed-reference GC through generated calls/Return, catalog
 identity rejection, allocation-disabled paths, and existing baseline/code-memory
@@ -13731,7 +13733,7 @@ investigation.
 
 JSON decoding now has a named move-owned array publication entry, avoiding one
 copy from the decoder's vector into heap storage while retaining the existing
-validation and publication order. The [matched three-round acquisition](evidence/telemetry-sustained-1791632691592605000/README.md)
+validation and publication order. The [matched three-round acquisition](evidence/telemetry-sustained-1791632691592605000/README.md) (unavailable)
 measured native source medians of 4,335.67 responses/s, 4.901833 ms p95 and
 0.218062 ms CPU per response. Native artifact medians were 4,588.17 responses/s,
 4.558333 ms p95 and 0.214199 ms CPU per response. These are below the preceding
@@ -13743,7 +13745,7 @@ JSON node conversion, aggregate field access and managed boundary crossings.
 
 A five-second authenticated macOS sample inside an ordinary ten-second source
 load produced 3,713 main-thread observations. The categorized record is kept
-with the [source evidence](evidence/telemetry-sustained-1791632773609334000/round-01-source/sample-partition-component-categories.json).
+with the [source evidence](evidence/telemetry-sustained-1791632773609334000/round-01-source/sample-partition-component-categories.json) (unavailable).
 Value access and validation accounted for 16.40% of self observations, baseline
 execution 10.48%, JSON codec and materialization 8.32%, aggregate execution
 8.16%, host helpers 6.63% and heap access/validation 5.39%. These are sampled
@@ -13769,7 +13771,7 @@ performance goal remains open.
 
 JSON decoding now stages its already heap-admitted words through a private
 construction entry; the public construction API and commit-time authority walk
-remain unchanged. The [five-round matched acquisition](evidence/telemetry-sustained-1791633476914122000/README.md)
+remain unchanged. The [five-round matched acquisition](evidence/telemetry-sustained-1791633476914122000/README.md) (unavailable)
 passed all 26 qualification cases and measured native source medians of 4,640.55
 responses/s, 4.328208 ms p95 and 0.213711 ms CPU per response versus Node's
 26,585.01 responses/s, 1.027541 ms and 0.030163 ms. Ratios are 0.1745x
@@ -13781,7 +13783,7 @@ performance improvement; the main goal remains open.
 A direct canonical `VariantBuild` path passed the 26-case semantic
 qualification but produced only 4,159.64 responses/s with 5.695709 ms p95 and
 0.223072 ms CPU per response in the three-round ordinary acquisition. It was
-slower than the preceding generation and was removed. The [raw evidence](evidence/telemetry-sustained-1791633637876107000/README.md)
+slower than the preceding generation and was removed. The [raw evidence](evidence/telemetry-sustained-1791633637876107000/README.md) (unavailable)
 is retained; no performance progress is claimed.
 
 ## 2026-10-10 admitted operation dispatch checkpoint
@@ -13799,7 +13801,7 @@ remains open.
 ## 2026-10-10 synchronous activation frame reuse checkpoint
 
 The ordinary C++ product now reuses detached synchronous activation frames by
-checked frame layout. The [three-round matched acquisition](evidence/telemetry-sustained-1791634121399250000/README.md)
+checked frame layout. The [three-round matched acquisition](evidence/telemetry-sustained-1791634121399250000/README.md) (unavailable)
 passed all 26 qualification cases and all nine load lanes. Native source
 medians were 5,031.55 responses/s, 4.235125 ms p95 and 0.196975 ms CPU per
 response versus Node's 25,773.68 responses/s, 1.054541 ms and 0.031398 ms.
@@ -13812,7 +13814,7 @@ progress; the mainstream performance gate remains open.
 
 The ordinary C++ product now uses direct validated slot copies for distinct
 fresh callee frames while retaining staged transfer for overlapping maps. The
-[three-round matched acquisition](evidence/telemetry-sustained-1791634248525980000/README.md)
+[three-round matched acquisition](evidence/telemetry-sustained-1791634248525980000/README.md) (unavailable)
 passed all 26 qualification cases and all nine load lanes. Native source
 medians were 5,075.55 responses/s, 4.213542 ms p95 and 0.195504 ms CPU per
 response versus Node's 26,326.20 responses/s, 1.037541 ms and 0.031022 ms.
@@ -13823,7 +13825,7 @@ run-to-run variation and is not counted as performance progress.
 
 The ordinary C++ product added direct operand slot access for statically
 admitted aggregate plans while retaining defensive public reads. The
-[three-round matched acquisition](evidence/telemetry-sustained-1791634496917338000/README.md)
+[three-round matched acquisition](evidence/telemetry-sustained-1791634496917338000/README.md) (unavailable)
 passed all 26 qualification cases and all nine load lanes. Native source
 medians were 5,131.80 responses/s, 4.053125 ms p95 and 0.192896 ms CPU per
 response versus Node's 25,712.24 responses/s, 1.042458 ms and 0.031104 ms.
@@ -13848,7 +13850,7 @@ directly into canonical destination slots. This removes the repeated recursive
 shape and reference walk from the admitted path while preserving full
 validation for public and unadmitted publication.
 
-The [five-round matched acquisition](evidence/telemetry-sustained-1791635269834671000/README.md)
+The [five-round matched acquisition](evidence/telemetry-sustained-1791635269834671000/README.md) (unavailable)
 passed all 26 qualification cases and all 15 load lanes. Native source medians
 were 5,418.88 responses/s, 3.770167 ms p95 and 0.181814 ms CPU per response
 versus Node's 26,496.48 responses/s, 1.028291 ms and 0.030163 ms. Ratios are
@@ -13867,7 +13869,7 @@ transfer remain checked; repeated public ownership and site admission walks are
 removed only after activation-level admission. The aggregate publication fast
 path is gated by an activation-created `ComponentAdmittedExecutionKey`.
 
-The [five-round matched acquisition](evidence/telemetry-sustained-1791635671109468000/README.md)
+The [five-round matched acquisition](evidence/telemetry-sustained-1791635671109468000/README.md) (unavailable)
 passed all 26 qualification cases and all 15 load lanes. Native source medians
 were 5,652.91 responses/s, 3.849041 ms p95 and 0.175043 ms CPU per response
 versus Node's 27,196.04 responses/s, 1.005292 ms and 0.029764 ms. Ratios are
@@ -13881,7 +13883,7 @@ and CPU gates remain open.
 
 The checked synchronous call path now uses frozen frame ranges for argument
 transfer after preserving owner, initialization, shape and duplicate-destination
-checks. The [five-round matched acquisition](evidence/telemetry-sustained-1791635992136358000/README.md)
+checks. The [five-round matched acquisition](evidence/telemetry-sustained-1791635992136358000/README.md) (unavailable)
 passed all 26 qualification cases and all 15 load lanes. Native source medians
 were 5,640.48 responses/s, 3.880708 ms p95 and 0.174363 ms CPU per response
 versus Node's 27,218.91 responses/s, 1.014417 ms and 0.030118 ms. Ratios are
@@ -13907,7 +13909,7 @@ heap entry after recursively decoding every child through the same heap owner.
 The public `make_array_owned` path still performs full recursive reference
 validation for external and native callers.
 
-The [five-round matched acquisition](evidence/telemetry-sustained-1791636370775671000/README.md)
+The [five-round matched acquisition](evidence/telemetry-sustained-1791636370775671000/README.md) (unavailable)
 passed all 26 qualification cases and all 15 load lanes. Native source medians
 were 5,799.13 responses/s, 3.613458 ms p95 and 0.170367 ms CPU per response
 versus Node's 27,337.03 responses/s, 1.001667 ms and 0.029888 ms. Ratios are
@@ -13924,7 +13926,7 @@ span directly instead of reconstructing a public `CanonicalValue` and
 repeating its range, initialization, shape, and active-variant checks. The
 public defensive path is unchanged.
 
-The first [five-round acquisition](evidence/telemetry-sustained-1791636767530842000/README.md)
+The first [five-round acquisition](evidence/telemetry-sustained-1791636767530842000/README.md) (unavailable)
 was later rejected during review because its raw admitted entry did not fully
 enforce dynamic shape, overlap, and capability invariants. Its numbers are
 historical candidate evidence and are excluded from the scoreboard.
@@ -13934,7 +13936,7 @@ historical candidate evidence and are excluded from the scoreboard.
 The corrected admitted path requires `ComponentAdmittedExecutionKey`, retains
 range, initialization, and shared-cell checks, verifies selected-child and
 destination shape equivalence, checks exact span width, and uses overlap-safe
-`memmove` publication. The [five-round matched acquisition](evidence/telemetry-sustained-1791636998427527000/README.md)
+`memmove` publication. The [five-round matched acquisition](evidence/telemetry-sustained-1791636998427527000/README.md) (unavailable)
 passed all 26 qualification cases and all 15 load lanes. Native source
 medians were 5,771.23 responses/s, 3.626542 ms p95 and 0.171066 ms CPU per
 response versus Node's 26,953.72 responses/s, 1.022666 ms and 0.030150 ms.
@@ -13945,7 +13947,7 @@ so no performance progress is claimed. The mainstream gates remain open.
 ## 2026-10-10 final capability-safe projection boundary
 
 The final admitted projection boundary removes the remaining public raw frame
-entries and guards zero-width publication. The [five-round matched acquisition](evidence/telemetry-sustained-1791637154440030000/README.md)
+entries and guards zero-width publication. The [five-round matched acquisition](evidence/telemetry-sustained-1791637154440030000/README.md) (unavailable)
 passed all 26 qualification cases and all 15 load lanes. Native source
 medians were 5,776.78 responses/s, 3.740208 ms p95 and 0.170008 ms CPU per
 response versus Node's 27,062.36 responses/s, 1.011958 ms and 0.030021 ms.
@@ -14129,7 +14131,7 @@ required. Other allocating String operations retain the host boundary.
 
 The five-round ordinary telemetry replay passed 26/26 qualification cases in
 each source, checked-artifact, and Node.js lane. Evidence:
-[acquisition](evidence/telemetry-sustained-1791641625929665000/acquisition.json).
+[acquisition](evidence/telemetry-sustained-1791641625929665000/acquisition.json) (unavailable).
 
 | Metric | VJ source median [min, max] | Node median [min, max] | VJ / Node |
 |---|---:|---:|---:|
@@ -14155,7 +14157,7 @@ path remains active.
 
 The repaired generation passed 26/26 qualification cases in each lane for
 three ordinary rounds. Evidence:
-[acquisition](evidence/telemetry-sustained-1791642028932895000/acquisition.json).
+[acquisition](evidence/telemetry-sustained-1791642028932895000/acquisition.json) (unavailable).
 Source medians were 5,773.98 responses/s, 3.705959 ms p95, and 0.171627 ms CPU
 per valid response. Node medians were 27,318.43 responses/s, 1.010458 ms p95,
 and 0.030037 ms CPU. Current ratios are 0.2114x throughput, 3.667x p95, and
@@ -14262,7 +14264,7 @@ in every source, artifact and Node lane.
 | CPU per valid response (ms) | 0.168571 | 0.168521 | 0.030295 | 5.5644x |
 | Peak RSS (MiB) | 18.67 | 15.16 | 78.94 | 0.2364x |
 
-Evidence: [completed two-round acquisition](evidence/telemetry-sustained-1791644631534555000/acquisition.json).
+Evidence: [completed two-round acquisition](evidence/telemetry-sustained-1791644631534555000/acquisition.json) (unavailable).
 
 The candidate does not materially improve the preceding exact generation and
 receives no performance credit. Source inspection confirms that ordinary HTTP
@@ -14286,7 +14288,7 @@ The ordinary `vj run vjblog/api.vj` source lane was paired with the equivalent
 Node application for 10 pairs, 300 validated responses per observation, and
 concurrency levels 1, 4, and 16. Every response body and relevant header passed
 validation. The evidence is
-[`paired-10.json`](evidence/post-scheduler-wake-fix-20261011/paired-10.json).
+[`paired-10.json`](evidence/post-scheduler-wake-fix-20261011/paired-10.json) (unavailable).
 
 | Concurrency | Startup ratio | All-path startup ratio | Throughput ratio | p95 ratio | CPU/response ratio | RSS ratio | Evidence status |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -14303,7 +14305,7 @@ compilation, prepared images, or additional representative workloads.
 The checked-program artifact lane was then measured through the ordinary
 `vj run program.vjp` command. The artifact was produced by
 `vj build api.vj --emit program`; prepared startup images were not used. The
-10-pair evidence is [`linked-artifact-10.json`](evidence/post-scheduler-wake-fix-20261011/linked-artifact-10.json).
+10-pair evidence is [`linked-artifact-10.json`](evidence/post-scheduler-wake-fix-20261011/linked-artifact-10.json) (unavailable).
 
 | Concurrency | Artifact startup ratio | Artifact throughput ratio | Artifact p95 ratio | Artifact CPU ratio | Artifact RSS ratio | Evidence status |
 | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -14332,7 +14334,7 @@ program execution completed 2,000 and 10,000 validated requests at concurrency
 diagnostic evidence, not performance scores.
 
 The formal 10-pair artifact evidence is
-[`linked-artifact-gc-fix-10.json`](evidence/post-scheduler-wake-fix-20261011/linked-artifact-gc-fix-10.json).
+[`linked-artifact-gc-fix-10.json`](evidence/post-scheduler-wake-fix-20261011/linked-artifact-gc-fix-10.json) (unavailable).
 Median ratios are:
 
 | Concurrency | Startup | All-path startup | Throughput | p95 | CPU/response | RSS |
@@ -14355,7 +14357,7 @@ strings inside `ComponentHostExecutor::complete_job_effect`.
 
 The two copies now borrow the graph by const reference. Formal 10-pair
 checked-program evidence is
-[`linked-artifact-graph-fix-10.json`](evidence/post-scheduler-wake-fix-20261011/linked-artifact-graph-fix-10.json).
+[`linked-artifact-graph-fix-10.json`](evidence/post-scheduler-wake-fix-20261011/linked-artifact-graph-fix-10.json) (unavailable).
 
 | Concurrency | Startup | All-path startup | Throughput | p95 | CPU/response | RSS |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -14371,7 +14373,7 @@ Express workload receive the same evidence.
 
 The same type graph correction was measured through the ordinary source command
 `vj run vjblog/api.vj`; formal 10-pair evidence is
-[`source-graph-fix-10.json`](evidence/post-scheduler-wake-fix-20261011/source-graph-fix-10.json).
+[`source-graph-fix-10.json`](evidence/post-scheduler-wake-fix-20261011/source-graph-fix-10.json) (unavailable).
 
 | Concurrency | Startup | All-path startup | Throughput | p95 | CPU/response | RSS |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -14396,7 +14398,7 @@ The benchmark fixture was then migrated to the maintained `std.httpRouter` and
 `std.http` interfaces with the same three routes, methods, request bodies,
 response bodies, and graceful-shutdown contract as the Node Express control.
 Formal 10-pair evidence is
-[`express-http-router-10.json`](evidence/post-scheduler-wake-fix-20261011/express-http-router-10.json).
+[`express-http-router-10.json`](evidence/post-scheduler-wake-fix-20261011/express-http-router-10.json) (unavailable).
 
 | Concurrency | VJ throughput | Node throughput | VJ/Node | VJ p95 | Node p95 | VJ ready | Node ready |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -14411,7 +14413,7 @@ surface, so product-wide completion remains open.
 
 | Workload | Current evidence | Confirmed bottleneck | Decision | Implementation | Acceptance |
 |---|---|---|---|---|---|
-| VJBlog `/health`, ordinary component product | 5,000 validated source-lane responses; diagnostic only; 1,673 awaits and 6,676 database host calls; [archived evidence](evidence/async-continuation-fusion-20261011/README.md) | `std.db.query` forces every local read through a worker `Task`; the equivalent Node path uses prepared synchronous reads | Define an explicit bounded synchronous-read effect; keep generic reads asynchronous until that contract exists | C++ has an opt-in inline-read branch with contention fallback, but the ordinary product remains WorkerOnly; [root-cause design](../design/vj-direct-host-await-root-cause-2026-10-11.md) | Build and correctness gates pass. Performance ratios remain **unknown**; the diagnostic opt-in branch is excluded from acceptance |
+| VJBlog `/health`, ordinary component product | 5,000 validated source-lane responses; diagnostic only; 1,673 awaits and 6,676 database host calls; [archived evidence](evidence/async-continuation-fusion-20261011/README.md) (unavailable) | `std.db.query` forces every local read through a worker `Task`; the equivalent Node path uses prepared synchronous reads | Define an explicit bounded synchronous-read effect; keep generic reads asynchronous until that contract exists | C++ has an opt-in inline-read branch with contention fallback, but the ordinary product remains WorkerOnly; [root-cause design](../design/vj-direct-host-await-root-cause-2026-10-11.md) | Build and correctness gates pass. Performance ratios remain **unknown**; the diagnostic opt-in branch is excluded from acceptance |
 
 All Node.js parity metrics for this checkpoint remain unknown. No new Node.js
 comparison is published from this change.
@@ -14427,7 +14429,7 @@ trace had 58.414 ms initial admission, 2.062 ms forwarding rewrite, and 60.942
 ms forwarding re-admission. These runs were stopped before `listener.ready` and
 before a validated HTTP response, so the reduction is root-cause evidence and
 is excluded from performance scores. See
-[`component-startup-admission-baseline-20261011`](evidence/component-startup-admission-baseline-20261011/summary.json).
+[`component-startup-admission-baseline-20261011`](evidence/component-startup-admission-baseline-20261011/summary.json) (unavailable).
 
 # 2026-10-11 current-source startup attribution checkpoint
 
@@ -14441,7 +14443,7 @@ layout owner is the largest exclusive freeze interval. It combines frame,
 block/phi, call-target, root-liveness, and per-instruction operation-plan
 materialization for the whole admitted catalog. This is diagnostic evidence
 only; the run did not reach `listener.ready` or a validated HTTP response.
-See [`component-freeze-breakdown-20261011`](evidence/component-freeze-breakdown-20261011/summary.json).
+See [`component-freeze-breakdown-20261011`](evidence/component-freeze-breakdown-20261011/summary.json) (unavailable).
 
 # 2026-10-11 root-liveness worklist intervention
 
@@ -14452,7 +14454,7 @@ construction fell from 74.727 ms to 60.923 ms and the complete function-layout
 interval fell from 87.358 ms to 73.096 ms. The run remained diagnostic-only,
 without `listener.ready` or a validated HTTP response. Correctness gates for
 the component database, product owner, and VJBlog HTTP route pass. See
-[`component-root-worklist-20261011`](evidence/component-root-worklist-20261011/summary.json).
+[`component-root-worklist-20261011`](evidence/component-root-worklist-20261011/summary.json) (unavailable).
 
 An ordinary source invocation of the current C++ component product was traced
 against `vjblog/api.vj` with adjacent artifacts disabled. The trace assigns
@@ -14471,7 +14473,7 @@ baseline publication. Any reduction must preserve complete transitive static
 validation and the single checked program contract; deferring executable
 materialization is admissible only if its ownership, fallback, invalidation,
 and lifecycle rules are defined and verified first. Evidence:
-[`component-startup-attribution-20261011`](evidence/component-startup-attribution-20261011/summary.json).
+[`component-startup-attribution-20261011`](evidence/component-startup-attribution-20261011/summary.json) (unavailable).
 
 # 2026-10-11 root-map storage redesign checkpoint
 
@@ -14483,7 +14485,7 @@ diagnostic measured root liveness at 61.061 ms and the complete function-layout
 interval at 73.245 ms, statistically unchanged from the worklist checkpoint of
 60.923 ms and 73.096 ms. This is not a performance score and the acquisition
 stopped before `listener.ready` and a validated response. Evidence:
-[`component-root-leaf-fast-20261011`](evidence/component-root-leaf-fast-20261011/summary.json).
+[`component-root-leaf-fast-20261011`](evidence/component-root-leaf-fast-20261011/summary.json) (unavailable).
 
 The confirmed root cause is therefore not per-set allocation or temporary fact
 construction. Catalog-wide eager fixed-point liveness remains the next owner to
@@ -14496,7 +14498,7 @@ than `unordered_map` nodes and buckets. Component scheduler and product
 semantic gates pass. The ordinary VJBlog diagnostic measured root liveness at
 60.958 ms and function layouts at 73.134 ms, with no material timing change.
 This is a data-structure correction and is excluded from performance scores.
-Evidence: [`component-root-vector-20261011`](evidence/component-root-vector-20261011/summary.json).
+Evidence: [`component-root-vector-20261011`](evidence/component-root-vector-20261011/summary.json) (unavailable).
 
 # 2026-10-11 lazy root-map materialization checkpoint
 
@@ -14513,7 +14515,7 @@ product executable, the same VJBlog source trace measured:
 The trace reached `startup.end` at 460.054 ms but stopped before
 `listener.ready` and a validated response, so it is excluded from parity
 scores. Scheduler and component-product semantic gates pass, including lazy
-collection paths. Evidence: [`component-root-lazy-final-20261011`](evidence/component-root-lazy-final-20261011/summary.json).
+collection paths. Evidence: [`component-root-lazy-final-20261011`](evidence/component-root-lazy-final-20261011/summary.json) (unavailable).
 
 This confirms catalog-wide eager root-map construction as a real startup root
 cause. First collection, first valid request, memory retention, and coordinated
@@ -14528,7 +14530,7 @@ content type, cache policy, security headers, and SQLite readiness fields.
 validated health response was 556.591 ms from process spawn. Root-map startup
 cost remained zero. This is lifecycle evidence only; no Node.js comparison or
 sustained score is published. Evidence:
-[`component-root-lazy-health-20261011`](evidence/component-root-lazy-health-20261011/summary.json).
+[`component-root-lazy-health-20261011`](evidence/component-root-lazy-health-20261011/summary.json) (unavailable).
 
 # 2026-10-11 VJ-only health-load diagnostic
 
@@ -14542,7 +14544,7 @@ shut down with `SIGTERM` and exit code 0.
 This is a VJ-only diagnostic for the ordinary component product path. It is
 not a Node.js comparison, does not qualify the representative production
 matrix, and does not establish the performance gate. Evidence:
-[`vj-only-health-load-20261011-rerun`](evidence/vj-only-health-load-20261011-rerun/summary.json).
+[`vj-only-health-load-20261011-rerun`](evidence/vj-only-health-load-20261011-rerun/summary.json) (unavailable).
 
 # 2026-10-11 source-cold module attribution checkpoint
 
@@ -14561,7 +14563,7 @@ design boundary is an authenticated body-complete checked package for the
 transitive application graph, or an equivalent one-time compiler owner. The
 current declaration-only semantic pack cannot satisfy full static validation.
 This remains diagnostic evidence and is not a Node.js parity score. Evidence:
-[`vj-module-load-profile-20261011`](evidence/vj-module-load-profile-20261011/attribution.json).
+[`vj-module-load-profile-20261011`](evidence/vj-module-load-profile-20261011/attribution.json) (unavailable).
 
 # 2026-10-11 checked-artifact startup checkpoint
 
@@ -14578,8 +14580,8 @@ executable and reconstructs the checked tables on every process. The evidence
 supports a new root cause and design boundary: authenticated build identity,
 package invalidation, and lower-cost immutable section admission. This is a VJ
 diagnostic only; no Node.js ratio or acceptance score is published. Evidence:
-[`summary-final.json`](evidence/vj-artifact-startup-20261011/summary-final.json),
-[`startup-final.jsonl`](evidence/vj-artifact-startup-20261011/startup-final.jsonl).
+[`summary-final.json`](evidence/vj-artifact-startup-20261011/summary-final.json) (unavailable),
+[`startup-final.jsonl`](evidence/vj-artifact-startup-20261011/startup-final.jsonl) (unavailable).
 
 # 2026-10-11 producer build-ID checkpoint
 
@@ -14595,17 +14597,17 @@ remained 100.146 ms, and the first valid response fell from 520.744 ms to
 393.209 ms. This is a VJ-only diagnostic result; no Node.js ratio or acceptance
 score is published. The remaining artifact-load cost is checked table decoding
 and runtime metadata reconstruction. Evidence:
-[`summary-macho.json`](evidence/vj-artifact-startup-20261011/summary-macho.json),
-[`startup-macho.jsonl`](evidence/vj-artifact-startup-20261011/startup-macho.jsonl),
-[`old-artifact.stderr`](evidence/vj-artifact-startup-20261011/old-artifact.stderr).
+[`summary-macho.json`](evidence/vj-artifact-startup-20261011/summary-macho.json) (unavailable),
+[`startup-macho.jsonl`](evidence/vj-artifact-startup-20261011/startup-macho.jsonl) (unavailable),
+[`old-artifact.stderr`](evidence/vj-artifact-startup-20261011/old-artifact.stderr) (unavailable).
 
 The parser-hardening follow-up passed the component-product gate and preserved
 the producer mismatch rejection. The final rebuilt artifact returned HTTP 200
 with a validated health body; artifact load was 182.337 ms and first valid
 response was 389.847 ms. This remains VJ-only evidence and does not establish a
 Node.js ratio. Evidence:
-[`summary-final-macho.json`](evidence/vj-artifact-startup-20261011/summary-final-macho.json),
-[`startup-final-macho.jsonl`](evidence/vj-artifact-startup-20261011/startup-final-macho.jsonl).
+[`summary-final-macho.json`](evidence/vj-artifact-startup-20261011/summary-final-macho.json) (unavailable),
+[`startup-final-macho.jsonl`](evidence/vj-artifact-startup-20261011/startup-final-macho.jsonl) (unavailable).
 
 # 2026-10-11 duplicate artifact admission removal
 
@@ -14625,10 +14627,10 @@ capture. This compares with 182.337 ms in the previous Mach-O trace and
 does not establish a Node.js ratio or acceptance score.
 
 Evidence:
-[`summary-profile.json`](evidence/vj-artifact-startup-20261011/summary-profile.json),
-[`startup-profile-r1.jsonl`](evidence/vj-artifact-startup-20261011/startup-profile-r1.jsonl),
-[`startup-profile-r2.jsonl`](evidence/vj-artifact-startup-20261011/startup-profile-r2.jsonl),
-[`startup-profile-r3.jsonl`](evidence/vj-artifact-startup-20261011/startup-profile-r3.jsonl).
+[`summary-profile.json`](evidence/vj-artifact-startup-20261011/summary-profile.json) (unavailable),
+[`startup-profile-r1.jsonl`](evidence/vj-artifact-startup-20261011/startup-profile-r1.jsonl) (unavailable),
+[`startup-profile-r2.jsonl`](evidence/vj-artifact-startup-20261011/startup-profile-r2.jsonl) (unavailable),
+[`startup-profile-r3.jsonl`](evidence/vj-artifact-startup-20261011/startup-profile-r3.jsonl) (unavailable).
 
 
 # 2026-10-11 safe artifact preflight decision
@@ -14641,7 +14643,7 @@ files. The 100.597 ms single-pass run is rejected design evidence and is not
 included in the scoreboard. The accepted profile remains the three-round
 112.672 ms median after duplicate admission removal and layout-plan reuse.
 
-Evidence: [`summary-safe-final.json`](evidence/vj-artifact-startup-20261011/summary-safe-final.json).
+Evidence: [`summary-safe-final.json`](evidence/vj-artifact-startup-20261011/summary-safe-final.json) (unavailable).
 
 # 2026-10-11 CFG admission attribution checkpoint
 
@@ -14664,8 +14666,8 @@ derived type transfer as the next design owners; it does not establish a
 Node.js ratio or acceptance score.
 
 Evidence:
-[`startup-admission-profile.jsonl`](evidence/vj-artifact-startup-20261011/startup-admission-profile.jsonl),
-[`api-admission-profile.vjp`](evidence/vj-artifact-startup-20261011/api-admission-profile.vjp).
+[`startup-admission-profile.jsonl`](evidence/vj-artifact-startup-20261011/startup-admission-profile.jsonl) (unavailable),
+[`api-admission-profile.vjp`](evidence/vj-artifact-startup-20261011/api-admission-profile.vjp) (unavailable).
 
 # 2026-10-11 admission allocation checkpoint
 
@@ -14687,9 +14689,9 @@ shutdown, but first valid responses were 357.948--364.065 ms; overall startup
 improvement therefore remains unproven.
 
 Evidence:
-[`summary-reserve-traced.json`](evidence/vj-artifact-startup-20261011/summary-reserve-traced.json),
-[`summary-reserve.json`](evidence/vj-artifact-startup-20261011/summary-reserve.json),
-[`api-reserve-profile.vjp`](evidence/vj-artifact-startup-20261011/api-reserve-profile.vjp).
+[`summary-reserve-traced.json`](evidence/vj-artifact-startup-20261011/summary-reserve-traced.json) (unavailable),
+[`summary-reserve.json`](evidence/vj-artifact-startup-20261011/summary-reserve.json) (unavailable),
+[`api-reserve-profile.vjp`](evidence/vj-artifact-startup-20261011/api-reserve-profile.vjp) (unavailable).
 
 # 2026-10-11 rejected type-transfer reservation experiment
 
@@ -14701,7 +14703,7 @@ verified derived transfer facts in the checked package rather than adding more
 generic container reservations.
 
 Evidence:
-[`summary-transfer-reserve-traced.json`](evidence/vj-artifact-startup-20261011/summary-transfer-reserve-traced.json).
+[`summary-transfer-reserve-traced.json`](evidence/vj-artifact-startup-20261011/summary-transfer-reserve-traced.json) (unavailable).
 
 # 2026-10-11 rejected derived-type certificate experiment
 
@@ -14716,8 +14718,8 @@ to run complete deterministic type transfer.
 
 The prototype is diagnostic evidence only and is excluded from all acceptance
 metrics. Evidence:
-[`summary-derived-types-v2.json`](evidence/vj-artifact-startup-20261011/summary-derived-types-v2.json),
-[`api-derived-types-v2.vjp`](evidence/vj-artifact-startup-20261011/api-derived-types-v2.vjp).
+[`summary-derived-types-v2.json`](evidence/vj-artifact-startup-20261011/summary-derived-types-v2.json) (unavailable),
+[`api-derived-types-v2.vjp`](evidence/vj-artifact-startup-20261011/api-derived-types-v2.vjp) (unavailable).
 
 # 2026-10-11 rejected fully anchored transfer fast path
 
@@ -14734,8 +14736,8 @@ is the measured constraint phase or the package producer that leaves anchors
 missing; no direct-anchor shortcut is included in the accepted runtime.
 
 Evidence:
-[`summary-anchored-fast-path-v2.json`](evidence/vj-artifact-startup-20261011/summary-anchored-fast-path-v2.json),
-[`startup-anchored-fast-path-v2.jsonl`](evidence/vj-artifact-startup-20261011/startup-anchored-fast-path-v2.jsonl).
+[`summary-anchored-fast-path-v2.json`](evidence/vj-artifact-startup-20261011/summary-anchored-fast-path-v2.json) (unavailable),
+[`startup-anchored-fast-path-v2.jsonl`](evidence/vj-artifact-startup-20261011/startup-anchored-fast-path-v2.jsonl) (unavailable).
 
 # 2026-10-11 typed cold-start promotion checkpoint
 
@@ -14762,7 +14764,7 @@ has no Node.js ratio. The remaining root-cause work is to explain repeated
 pre-listener calls and remove first-response work at the owning scheduler or
 application-startup boundary.
 
-Evidence: [`summary-promotion-threshold8.json`](evidence/vj-artifact-startup-20261011/summary-promotion-threshold8.json).
+Evidence: [`summary-promotion-threshold8.json`](evidence/vj-artifact-startup-20261011/summary-promotion-threshold8.json) (unavailable).
 
 # 2026-10-11 typed startup boundary after first validated response
 
@@ -14787,7 +14789,7 @@ Thirteen native compilation events occurred after listener admission. This is
 evidence for the corrected tier boundary only; it is a single diagnostic round
 and has no Node.js ratio or product-level performance claim.
 
-Evidence: [`summary-promotion-post-first-response-v2.json`](evidence/vj-artifact-startup-20261011/summary-promotion-post-first-response-v2.json).
+Evidence: [`summary-promotion-post-first-response-v2.json`](evidence/vj-artifact-startup-20261011/summary-promotion-post-first-response-v2.json) (unavailable).
 
 # 2026-10-11 source-cold root-cause checkpoint
 
@@ -14807,7 +14809,7 @@ producer-owned immutable checked execution image that the source and artifact
 paths load without repeating semantic analysis, lowering, or raw-table
 admission.
 
-Evidence: [`summary-source-cold-current.json`](evidence/vj-artifact-startup-20261011/summary-source-cold-current.json),
+Evidence: [`summary-source-cold-current.json`](evidence/vj-artifact-startup-20261011/summary-source-cold-current.json) (unavailable),
 [`vj-source-startup-root-cause-2026-10-11.md`](../design/vj-source-startup-root-cause-2026-10-11.md).
 
 # 2026-10-11 function certificate and one-pass table decode
@@ -14843,7 +14845,7 @@ claim. Multi-round correctness evidence and serialization of aggregate/layout,
 host-binding, operation-plan, and runtime-baseline sections remain open.
 
 Evidence:
-[`summary-function-certificate-v5.json`](evidence/vj-artifact-startup-20261011/summary-function-certificate-v5.json),
+[`summary-function-certificate-v5.json`](evidence/vj-artifact-startup-20261011/summary-function-certificate-v5.json) (unavailable),
 [`vj-function-admission-certificate-2026-10-11.md`](../design/vj-function-admission-certificate-2026-10-11.md).
 
 # 2026-10-11 source-cold declaration-collection attribution
@@ -14861,7 +14863,7 @@ with one source-session owner, while retaining complete body checking before
 effects.
 
 Evidence:
-[`summary-source-semantic-pass-v1.json`](evidence/vj-artifact-startup-20261011/summary-source-semantic-pass-v1.json),
+[`summary-source-semantic-pass-v1.json`](evidence/vj-artifact-startup-20261011/summary-source-semantic-pass-v1.json) (unavailable),
 [`vj-source-startup-root-cause-2026-10-11.md`](../design/vj-source-startup-root-cause-2026-10-11.md).
 
 # 2026-10-11 direct import attribution
@@ -14881,7 +14883,7 @@ complete body checking before effects. This is diagnostic evidence only; no
 Node.js ratio or completion claim is made.
 
 Evidence:
-[`summary-source-import-binding-v1.json`](evidence/vj-artifact-startup-20261011/summary-source-import-binding-v1.json),
+[`summary-source-import-binding-v1.json`](evidence/vj-artifact-startup-20261011/summary-source-import-binding-v1.json) (unavailable),
 [`vj-source-startup-root-cause-2026-10-11.md`](../design/vj-source-startup-root-cause-2026-10-11.md).
 
 # 2026-10-11 package discovery integration
@@ -14899,7 +14901,7 @@ import binding is being migrated. The next gate is to consume the package index
 from semantic import binding and remove recursive module semantic ownership.
 
 Evidence:
-[`summary-package-discovery-v1.json`](evidence/vj-artifact-startup-20261011/summary-package-discovery-v1.json),
+[`summary-package-discovery-v1.json`](evidence/vj-artifact-startup-20261011/summary-package-discovery-v1.json) (unavailable),
 [`vj-package-declaration-index-2026-10-11.md`](../design/vj-package-declaration-index-2026-10-11.md).
 
 # 2026-10-11 package-index binding integration
@@ -14914,7 +14916,7 @@ root semantic analysis.
 This is correctness-preserving migration evidence, not a Node.js comparison.
 
 Evidence:
-[`summary-package-index-binding-v1.json`](evidence/vj-artifact-startup-20261011/summary-package-index-binding-v1.json),
+[`summary-package-index-binding-v1.json`](evidence/vj-artifact-startup-20261011/summary-package-index-binding-v1.json) (unavailable),
 [`vj-package-declaration-index-2026-10-11.md`](../design/vj-package-declaration-index-2026-10-11.md).
 
 # 2026-10-11 package type-resolver slice
@@ -14930,7 +14932,7 @@ This is correctness-preserving migration evidence, not a Node.js performance
 comparison.
 
 Evidence:
-[`summary-package-type-resolver-v1.json`](evidence/vj-artifact-startup-20261011/summary-package-type-resolver-v1.json),
+[`summary-package-type-resolver-v1.json`](evidence/vj-artifact-startup-20261011/summary-package-type-resolver-v1.json) (unavailable),
 [`vj-package-declaration-index-2026-10-11.md`](../design/vj-package-declaration-index-2026-10-11.md).
 
 ## 2026-10-11 checked synchronous call-fusion generation
@@ -15469,7 +15471,7 @@ comparison is claimed.
 
 The current C++ ReleaseFast product was rebuilt after the VJ database ownership fix. VJ now routes all database operations through the serialized worker owner; the prior inline-read path could overtake a pending writer and violate transaction-to-follow-up-read visibility. The Node worker control now has a strict writer-pending barrier: one writer at a time, parallel readers when no writer is pending, and writer priority when one is pending. A separate benchmark defect was also corrected: generated Python `__pycache__` bytecode is excluded from input identities, so replay cannot fail because the interpreter regenerated artifacts.
 
-Evidence: [`20261013-vjblog-d14k-mixed-w4-r12-r10-authoritative2`](evidence/20261013-vjblog-d14k-mixed-w4-r12-r10-authoritative2/README.md). Ten alternating rounds, 30 controls, and 420,000 validated responses passed. Independent replay passed all ten rounds and selected metric floors.
+Evidence: [`20261013-vjblog-d14k-mixed-w4-r12-r10-authoritative2`](evidence/20261013-vjblog-d14k-mixed-w4-r12-r10-authoritative2/README.md) (unavailable). Ten alternating rounds, 30 controls, and 420,000 validated responses passed. Independent replay passed all ten rounds and selected metric floors.
 
 | Metric | VJ | Node sync | VJ / Node sync | Node workers | VJ / Node workers |
 |---|---:|---:|---:|---:|---:|

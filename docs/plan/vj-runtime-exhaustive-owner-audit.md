@@ -1,14 +1,19 @@
 # VJ Runtime Exhaustive Owner Audit
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
-**Status:** Active execution contract  
+**Status:** Historical VM-era audit; not the current product contract.
 **Language:** English  
 **Objective:** Make `vj run app.vj` reach Node.js-class startup and server
 execution performance through direct root-cause redesign.  This audit does not
 accept a workaround, a narrow benchmark win, or a passing unit test as closure.
+
+The matrix below records the VM-era runtime audit. It is not the approved
+current release contract. The 2026-11-03 GA inventory is the current release
+readiness snapshot; its declared language/API scope and cross-runtime/performance
+gates remain incomplete. Current product routing is defined by the
+[architecture map](../design/vj-current-architecture-2026-11-09.md).
 
 ## Evidence rule
 

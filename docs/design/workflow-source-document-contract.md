@@ -1,8 +1,10 @@
-# Workflow Source Document Contract v1
+# Historical Workflow Source Document Proposal (2026-07-19)
 
-<!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
+<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->
+> **Applicability:** Historical proposal record, not a current product API.
+> The source-document service, operation names, and HTTP routes described here
+> were not found in the current repository source or build graph. The C++
+> workflow compiler, artifact, runtime, and sidecar code are separate owners.
 
 ## Canonical Persistence Boundary
 
@@ -43,8 +45,8 @@ baseline.
 | `compileSourceWorkflow` | `workflowId` | Recompiles persisted source and verifies the persisted sidecar against the resulting artifact before returning its identity and Workflow IR ABI. |
 | `validateSourceWorkflow` | `entryName`, `source`, optional `sidecar` | Validates ephemeral source through the same artifact pipeline without persistence. |
 
-These operations are the new production document path. They do not accept a
-JSON control-flow definition.
+This proposal described source-backed operations that did not accept a JSON
+control-flow definition. Do not treat them as currently available operations.
 
 Successful validation/compilation returns an engine-derived operation projection
 with stable ID, kind, binding, and complete source anchor, plus artifact
@@ -69,31 +71,24 @@ The same source contract is available from the loopback-only HTTP host:
 | Validate | `POST /v1/source-workflows/{workflowId}/validate` |
 | Compile | `POST /v1/source-workflows/{workflowId}/compile` |
 
-The HTTP service remains loopback-only at this stage. Its source route is
-deliberately separate from the historical `/v1/workflows/{workflowId}` JSON
-document route.
+The proposal described a loopback-only HTTP service and separated its routes
+from the earlier `/v1/workflows/{workflowId}` JSON document route. Neither
+route family is established as a current API by the repository source.
 
 ## Retired JSON Prototype
 
-WAM-005 removed the former `WorkflowDocument` JSON definition store,
-`saveWorkflow`, `getWorkflow`, `compileWorkflow`, `/v1/workflows/*` HTTP
-routes, Canvas JSON transports, and JSON-to-Workflow-IR compiler. There is no
-runtime compatibility path or implicit JSON conversion. The source contract in
-this document is the only workflow document API.
+The WAM-005 record says the former `WorkflowDocument` JSON definition store,
+`saveWorkflow`, `getWorkflow`, `compileWorkflow`, `/v1/workflows/*` HTTP routes,
+Canvas JSON transports, and JSON-to-Workflow-IR compiler were removed. The
+current repository does not contain the replacement source-document service
+described above; this page therefore records a proposed migration state, not a
+current workflow document API.
 
 ## Evidence
 
-`zig build test-workflow-source-document-api
-test-workflow-source-document-http-api test-workflow-document-api
-test-workflow-sidecar test-workflow-artifact test-workflow-source-lowering`
-passed on 2026-07-19. The source API proof uses a separate real process and
-SQLite database to save source, generate and return a sidecar, reload it,
-validate and compile the persisted source, return source-derived operation
-anchors, reject a stale sidecar after source changes, explicitly rebase its
-presentation payload only when requested, and reject semantically invalid VJ
-with an engine diagnostic without creating a document. The loopback HTTP proof
-covers `PUT`, `GET`, `POST validate`, `POST compile`, stale-sidecar rejection,
-and explicit rebase. The same source/HTTP tests prove a nested `if` projection
-retains explicit `then` and `else` children. The historical API regression also
-passed unchanged, proving migration retention has not become a fallback path
-for the new source API.
+The original 2026-07-19 report named
+`test-workflow-source-document-api` and
+`test-workflow-source-document-http-api` build targets. Those targets and the
+corresponding service operations were not found in the current repository. The
+reported test results are retained as historical evidence only; they do not
+establish current API availability or acceptance.

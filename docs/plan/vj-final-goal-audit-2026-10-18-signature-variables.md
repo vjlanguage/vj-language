@@ -1,7 +1,7 @@
 # Final-goal audit: generic signature variables
 
 2026-10-18 Asia/Singapore. RED; goal active.
-[Current board](metrics/CURRENT.md) and [sealed acceptance](evidence/generic-signature-variables-20261018T052929Z/acceptance-scoped.json).
+[Current board](metrics/CURRENT.md) and [sealed acceptance](evidence/generic-signature-variables-20261018T052929Z/acceptance-scoped.json) (unavailable).
 
 | Original requirement | Result | Remaining evidence |
 |---|---|---|

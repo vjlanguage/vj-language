@@ -6,18 +6,16 @@ close ordinary source initialization, B2, or the replacement correctness gate.
 
 ## Confirmed cost and root cause
 
-The ordinary failing probes show extra factory-only effects and reversed
-local/provider effects. The compiler still merges flat provider lists. Complete
-storage publication now distinguishes all owned initializers from the selected
-launch schedule, but VCU3 catalog validation requires every stored initializer
-in that schedule. Capture, VJLK9 and artifact22 therefore refuse graph-bearing
-programs explicitly. Removing those refusals without retaining authority would
-reintroduce the diagnosed loss of ownership.
+Historical ordinary probes reported extra factory-only effects and reversed
+local/provider effects. Raw diagnostic acquisitions cited by the related design are
+not present in this checkout; consult the dated final-goal audits for later scoped
+acquisitions. The current compiler and codec paths must be rechecked before integration; the
+statements below record the proposed boundary, not current verified behavior.
 
 The existing comparison of module records and dependency traversal in
 `vj-module-initialization-graph-2026-10-18.md` remains the semantic decision.
-This step implements that checked representation through artifact publication;
-it does not change evaluation order or introduce another execution tier.
+This proposal transports that checked representation through artifact publication;
+it does not specify a new evaluation order or execution tier.
 
 ## Selected design and alternatives
 

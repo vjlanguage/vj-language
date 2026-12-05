@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-01
 
@@ -51,10 +50,10 @@ remove and remeasure.
 
 The raw phase traces are:
 
-- [Native Baseline phase trace](../plan/evidence/cpp-vjblog-native-baseline-startup-phase-trace-2026-10-01.json)
-- [Typed Slot phase trace](../plan/evidence/cpp-vjblog-typed-slot-startup-phase-trace-2026-10-01.json)
-- [Tiered JIT phase trace](../plan/evidence/cpp-vjblog-tiered-jit-startup-phase-trace-2026-10-01.json)
-- [Whole Program AOT phase trace](../plan/evidence/cpp-vjblog-whole-program-aot-startup-phase-trace-2026-10-01.json)
+- [Native Baseline phase trace](../plan/evidence/cpp-vjblog-native-baseline-startup-phase-trace-2026-10-01.json) (unavailable)
+- [Typed Slot phase trace](../plan/evidence/cpp-vjblog-typed-slot-startup-phase-trace-2026-10-01.json) (unavailable)
+- [Tiered JIT phase trace](../plan/evidence/cpp-vjblog-tiered-jit-startup-phase-trace-2026-10-01.json) (unavailable)
+- [Whole Program AOT phase trace](../plan/evidence/cpp-vjblog-whole-program-aot-startup-phase-trace-2026-10-01.json) (unavailable)
 
 ## Decision
 
@@ -133,7 +132,7 @@ This did not improve the measured VJBlog workload. In the matched 10-pair,
 concurrency 1 and 3.86-3.93x at 4/16/64. Throughput remained 0.14-0.18x Node,
 and CPU per validated response remained 5.35-6.11x Node. These results are
 within the prior run's range and do not support a performance claim. The full
-paired distributions are in [the post-change benchmark](../plan/evidence/cpp-tiered-jit-post-hot-dispatch-releasefast-node-paired-2026-10-01.json).
+paired distributions are in [the post-change benchmark](../plan/evidence/cpp-tiered-jit-post-hot-dispatch-releasefast-node-paired-2026-10-01.json) (unavailable).
 
 ## Asynchronous tier-up follow-up (2026-10-01)
 
@@ -180,6 +179,6 @@ helpers may be ineligible for the native backend, so the async worker does not
 remove the interpreter cost for those functions. Source-interface/IR startup
 cost and the checked interpreter/request path remain open bottlenecks.
 
-The [raw benchmark evidence](../plan/evidence/cpp-tiered-jit-async-compile-1000-releasefast-node-2026-10-01.json)
+The [raw benchmark evidence](../plan/evidence/cpp-tiered-jit-async-compile-1000-releasefast-node-2026-10-01.json) (unavailable)
 records per-round results, exact workload, reproduction environment, build
 identity, and binary/source hashes.

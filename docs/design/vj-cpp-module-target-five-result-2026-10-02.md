@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 All five ReleaseFast strategies completed ten alternating ordinary cold-source VJ/Node pairs over the fixed 19 public-read paths, concurrency 16. All 1,000,000 measured response bodies and headers validated; all 100 processes exited normally. Frozen source and retained binary identities passed checks. Three focused product fixtures requalified under each explicit retained artifact owner (15/15); both negative fixtures reject before execution. Namespace overload selection is not yet covered by those fixtures. Rust was not changed.
 
@@ -14,7 +13,7 @@ All five ReleaseFast strategies completed ten alternating ordinary cold-source V
 | cpp-trace-jit | 1.0585 | 0.5186 | 2.2279 | 2.1006 | 0.7202 |
 | cpp-whole-program-aot | 1.0516 | 0.6373 | 1.7916 | 3.1419 | 1.1864 |
 
-Ratios are paired VJ/Node medians. [Absolute values, raw ratios and bootstrap intervals](../plan/evidence/cpp-module-target-five-2026-10-02-summary.json). End RSS is not peak memory. Controlled retained native before/after comparison completed; details follow. Separate stage sweeps cannot establish causal benefit. Hot artifacts, broader business workloads, long-run behavior and full lifecycle semantics remain unproven.
+Ratios are paired VJ/Node medians. [Absolute values, raw ratios and bootstrap intervals](../plan/evidence/cpp-module-target-five-2026-10-02-summary.json) (unavailable). End RSS is not peak memory. Controlled retained native before/after comparison completed; details follow. Separate stage sweeps cannot establish causal benefit. Hot artifacts, broader business workloads, long-run behavior and full lifecycle semantics remain unproven.
 
 ## Controlled retained native result
 
@@ -30,4 +29,4 @@ Ten alternating before/after pairs validated 200,000 responses with normal shutd
 
 The change improves throughput by 6.85% and p95 by 7.37%, but increases CPU per response by 4.41% and end RSS by 9.40%. Do not describe this as an across-the-board performance win. The semantic identity and shadowing corrections preserve correctness; native compilation policy must be investigated to reduce its additional cost.
 
-[Controlled evidence](../plan/evidence/cpp-module-target-five-2026-10-02-native-ab-result.json).
+[Controlled evidence](../plan/evidence/cpp-module-target-five-2026-10-02-native-ab-result.json) (unavailable).

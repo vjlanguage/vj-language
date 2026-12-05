@@ -1,7 +1,7 @@
 # Final-goal audit: checked body discovery
 
 2026-10-18. **RED**. [Board](metrics/CURRENT.md).
-[Scoped evidence](evidence/checked-body-discovery-20261018T071038Z/acceptance-scoped.json).
+[Scoped evidence](evidence/checked-body-discovery-20261018T071038Z/acceptance-scoped.json) (unavailable).
 [Design](../design/vj-checked-body-discovery-2026-10-18.md).
 
 One compiler authority root is repaired: instance discovery and delayed CFG

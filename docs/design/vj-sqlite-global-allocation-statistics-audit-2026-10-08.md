@@ -74,7 +74,7 @@ required where SQL does not dominate the workload.
 
 ## Matched ordinary-product profile checkpoint
 
-[Current product attribution](../plan/evidence/cpp-function-completion-v5-20261008T011500Z/paired-profile/README.md)
+[Current product attribution](../plan/evidence/cpp-function-completion-v5-20261008T011500Z/paired-profile/README.md) (unavailable)
 passes6,200 responses per lane with process/request-bound replay. Native sampled
 CPU87.690s; Node sync55.281s; Node workers60.606s. Native exclusive mutex-leaf
 CPU18.306s (20.876%), versus0.089s/0.168s. Native query ownership contains98.35%
@@ -139,4 +139,4 @@ unchanged command was used. Fresh product probe and correctness remain required.
 
 ## Current shared-policy product admission
 
-[Admission evidence](../plan/evidence/cpp-sqlite-policy-v2-20261007T183834Z/README.md) verifies ordinary `vj run` uses SQLite3.53.4 with explicit default0; all1,116 selected read responses and all32 post cases pass across source/artifact/Node controls. Four shared-policy components pass and44 Rust/Cargo pins remain unchanged. Ten-round scoring now compares this product against frozen stats-enabled v5 and both Node modes. Causal benefit and full production acceptance remain unproved until complete replay and the remaining matrix gates.
+[Admission evidence](../plan/evidence/cpp-sqlite-policy-v2-20261007T183834Z/README.md) (unavailable) verifies ordinary `vj run` uses SQLite3.53.4 with explicit default0; all1,116 selected read responses and all32 post cases pass across source/artifact/Node controls. Four shared-policy components pass and44 Rust/Cargo pins remain unchanged. Ten-round scoring now compares this product against frozen stats-enabled v5 and both Node modes. Causal benefit and full production acceptance remain unproved until complete replay and the remaining matrix gates.

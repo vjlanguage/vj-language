@@ -2,7 +2,7 @@
 
 **Scoped delivery passed; complete replacement gate false; goal active.**
 
-[Current board](../plan/metrics/CURRENT.md) · [Observation](../plan/metrics/vj-progress-observation-2026-10-19-initializer-authority.json) · [Raw verification](../plan/evidence/initializer-authority-20261019T042829Z/verification-scoped.json) · [Byte seal](../plan/evidence/initializer-authority-20261019T042829Z/seal-scoped.json).
+[Current board](../plan/metrics/CURRENT.md) · [Observation](../plan/metrics/vj-progress-observation-2026-10-19-initializer-authority.json) · [Raw verification](../plan/evidence/initializer-authority-20261019T042829Z/verification-scoped.json) (unavailable) · [Byte seal](../plan/evidence/initializer-authority-20261019T042829Z/seal-scoped.json) (unavailable).
 
 The freshly reproduced whole-component baseline reports five leaked nodes /320 bytes. All originate in copying the temporary initializer-authority unordered set during allocation failure. The local libc++ implementation lacks partial-construction cleanup, matching the LLVM upstream repair recorded in the design. The linker needs equality, not a second ownership structure: admitted graph uniqueness, independent membership checks and equal cardinality establish the same contract with one set. A substituted existing body with equal cardinality still rejects.
 

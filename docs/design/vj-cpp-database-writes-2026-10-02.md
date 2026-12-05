@@ -110,7 +110,7 @@ The final postcheck verifies 7,328 source inputs, 15 product binaries and 100
 standard-library resources. Compared with the crypto freeze, only 13 C++ owners
 and two source fixtures changed; no Rust or Cargo input changed. Review, frozen
 identities, raw comparisons, test results, reproduction helpers and before/after
-owner snapshots are preserved in the [111-file evidence manifest](../plan/evidence/cpp-database-writes-2026-10-02/SHA256SUMS.json).
+owner snapshots are preserved in the [111-file evidence manifest](../plan/evidence/cpp-database-writes-2026-10-02/SHA256SUMS.json) (unavailable).
 
 ## Equivalent application measurements
 

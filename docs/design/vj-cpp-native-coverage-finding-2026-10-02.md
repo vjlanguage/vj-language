@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 ## Verified observation
 
@@ -18,9 +17,9 @@ The next design investigation must map unsupported opcodes and failed compilatio
 
 ## Evidence
 
-- [Qualified workload](../plan/evidence/cpp-native-coverage-2026-10-02.json)
-- [Raw strategy events](../plan/evidence/cpp-native-coverage-2026-10-02.jsonl)
-- [Event summary and compiler identity](../plan/evidence/cpp-native-coverage-summary-2026-10-02.json)
+- [Qualified workload](../plan/evidence/cpp-native-coverage-2026-10-02.json) (unavailable)
+- [Raw strategy events](../plan/evidence/cpp-native-coverage-2026-10-02.jsonl) (unavailable)
+- [Event summary and compiler identity](../plan/evidence/cpp-native-coverage-summary-2026-10-02.json) (unavailable)
 
 ## Confirmed compilation failure mechanism
 
@@ -38,7 +37,7 @@ The rejected opcode mapping is indirect calls (19), closure creation (20), globa
 
 The C++ lowerer now retains final LLVM exit blocks and attaches PHI inputs after all source blocks are emitted. Read-only C++ review found no blockers; the guarded Debug native build passed. The repeated ordinary 19-path application diagnostic validated 1,000 response bodies and headers and exited normally. Both `routeMatches` and `isPolicyResponseHeader` emitted successful compilation events; no `compile_failed` event remained. This verifies removal of the observed compilation failures, not a throughput improvement. Dedicated loop/backedge regression coverage and uninstrumented five-strategy comparison remain pending.
 
-- [Post-correction qualified workload](../plan/evidence/cpp-native-phi-coverage-2026-10-02.json)
-- [Post-correction strategy trace](../plan/evidence/cpp-native-phi-coverage-2026-10-02.jsonl)
+- [Post-correction qualified workload](../plan/evidence/cpp-native-phi-coverage-2026-10-02.json) (unavailable)
+- [Post-correction strategy trace](../plan/evidence/cpp-native-phi-coverage-2026-10-02.jsonl) (unavailable)
 
 The focused native C++ suite now passes with an explicit direct-call-split loop backedge regression. The regression also exercises forward PHI values and verifies the sum 0 through 9 equals 45. Read-only review found no blockers. Five-strategy release comparison is the next gate.

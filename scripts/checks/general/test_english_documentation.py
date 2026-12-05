@@ -12,6 +12,15 @@ import check_english_documentation as linter
 
 
 class DocumentationTraversalTest(unittest.TestCase):
+    def test_fenced_code_literals_are_not_documentation_prose(self):
+        text = """English prose
+```vj
+let 变量 = \"示例\"
+```
+非英语 prose
+"""
+        self.assertEqual(linter.non_english_prose_lines(text), [5])
+
     def test_prunes_excluded_directories_before_scanning_them(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

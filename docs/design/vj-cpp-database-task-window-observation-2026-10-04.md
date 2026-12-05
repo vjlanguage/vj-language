@@ -30,7 +30,7 @@ This mechanism belongs to internal runtime diagnostics. It supports investigatio
 
 ## Verification
 
-The final source-bound receipt and snapshots are retained in [final verification](../plan/evidence/cpp-database-task-window-integration-final-2026-10-04/verification.json). Compilation and original integration logs are retained in [build verification](../plan/evidence/cpp-database-task-window-integration-2026-10-04/verification.json). Binaries remain under `zig-out/performance/cpp-database-task-window-integration-2026-10-04/bin/` with recorded hashes.
+The final source-bound receipt and snapshots are retained in [final verification](../plan/evidence/cpp-database-task-window-integration-final-2026-10-04/verification.json) (unavailable). Compilation and original integration logs are retained in [build verification](../plan/evidence/cpp-database-task-window-integration-2026-10-04/verification.json) (unavailable). Binaries remain under `zig-out/performance/cpp-database-task-window-integration-2026-10-04/bin/` with recorded hashes.
 
 Two C++20 standalone test executables compiled with `-O2 -Wall -Wextra -Wpedantic -UNDEBUG`; both compilation commands and final test commands exited zero. The pure collector checks 300,000 rows, exact counters and sums, fixed payload, retirement boundaries, out-of-order rows, independent phase maxima, equal-max ties, zero CPU, missing worker phases, ten outcomes, malformed intervals, invalid configurations, horizon exhaustion, and checked-sum overflow without partial mutation.
 

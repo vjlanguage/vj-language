@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-02. Status: measured diagnostic and design investigation;
 no performance improvement or completed replacement is claimed.
@@ -23,7 +22,7 @@ Its retained control establishes no overall startup benefit; correctness and
 local work removal are distinct from end-to-end improvement.
 
 References: [startup attribution](vj-cpp-current-startup-attribution-2026-10-02.md),
-[package-root retention decision](../plan/evidence/cpp-package-root-owner-2026-10-02/retention-decision.json).
+[package-root retention decision](../plan/evidence/cpp-package-root-owner-2026-10-02/retention-decision.json) (unavailable).
 
 ## Diagnostic contract
 
@@ -119,10 +118,10 @@ must be studied further before a VJ borrow/copy contract is adopted.
 
 ## Evidence and reproduction
 
-[Archived census](../plan/evidence/cpp-execution-census-2026-10-02/diagnostic-runs.json),
-[typed delta](../plan/evidence/cpp-execution-census-2026-10-02/cpp-typed-slot-interpreter-delta.json),
-[AOT delta](../plan/evidence/cpp-execution-census-2026-10-02/cpp-whole-program-aot-delta.json),
-and [checksums](../plan/evidence/cpp-execution-census-2026-10-02/SHA256-MANIFEST.json).
+[Archived census](../plan/evidence/cpp-execution-census-2026-10-02/diagnostic-runs.json) (unavailable),
+[typed delta](../plan/evidence/cpp-execution-census-2026-10-02/cpp-typed-slot-interpreter-delta.json) (unavailable),
+[AOT delta](../plan/evidence/cpp-execution-census-2026-10-02/cpp-whole-program-aot-delta.json) (unavailable),
+and [checksums](../plan/evidence/cpp-execution-census-2026-10-02/SHA256-MANIFEST.json) (unavailable).
 The archive includes run/build helpers, raw results, logs, dumps, unit
 acceptance, frozen source identities, and before/instrumented source snapshots.
 Retained product binaries are under

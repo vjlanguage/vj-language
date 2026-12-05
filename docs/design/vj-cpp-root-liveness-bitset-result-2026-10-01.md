@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: implemented and scoped acceptance passed; overall language goal remains
 incomplete. This stage modifies C++ only. Five flags retain separate builds.
@@ -34,8 +33,8 @@ actual ValueStore collection. Tests cover successor SSA and local String roots.
 - Four ordinary callable/import fixtures per strategy passed, 20/20.
 - Scoped C++ review approved implementation and regression tests.
 
-[Reordered-root failure and final test log](../plan/evidence/cpp-reordered-block-root-regression-2026-10-01.json).
-[Final five-product fixtures](../plan/evidence/cpp-root-liveness-final-five-correctness-2026-10-01.json).
+[Reordered-root failure and final test log](../plan/evidence/cpp-reordered-block-root-regression-2026-10-01.json) (unavailable).
+[Final five-product fixtures](../plan/evidence/cpp-root-liveness-final-five-correctness-2026-10-01.json) (unavailable).
 
 ## Ordinary-path controlled result
 
@@ -62,7 +61,7 @@ regression or a sustained-runtime optimization. Correct root publication is
 mandatory. The earlier pre-identity-fix A/B had a 7.7% startup estimate; it is
 historical and does not replace this final-version result.
 
-[All A/B observations, absolute values, ranges, and paired intervals](../plan/evidence/cpp-root-liveness-final-ordinary-typed-ab-2026-10-01.json).
+[All A/B observations, absolute values, ranges, and paired intervals](../plan/evidence/cpp-root-liveness-final-ordinary-typed-ab-2026-10-01.json) (unavailable).
 
 ## Final five-strategy Node comparison
 
@@ -107,8 +106,8 @@ The final three separately instrumented runs place root analysis at
 7.93/9.72 ms before. This local reduction is approximately 59% for root analysis;
 it must not be described as a 59% end-to-end startup improvement.
 
-[Before diagnostic](../plan/evidence/cpp-byte-root-liveness-preparation-diagnostic-2026-10-01.json).
-[Final diagnostic](../plan/evidence/cpp-root-liveness-final-preparation-diagnostic-2026-10-01.json).
+[Before diagnostic](../plan/evidence/cpp-byte-root-liveness-preparation-diagnostic-2026-10-01.json) (unavailable).
+[Final diagnostic](../plan/evidence/cpp-root-liveness-final-preparation-diagnostic-2026-10-01.json) (unavailable).
 
 Full authenticated/mutation/media/HTML equivalence, graceful process shutdown,
 and owned source-free warm artifacts remain unaccepted. The overall goal is

@@ -2,10 +2,9 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-09-28
-Status: Initial construction, read semantics, and checked host ABI construction implemented; mutation and generic initializer inference remain incomplete
+Status: Nominal construction, field reads, generic substitution from an expected type, and checked host ABI construction are implemented; struct field mutation is outside the current contract
 Scope: Struct construction, static field checking, typed lowering, runtime identity, and host-owned values
 
 ## Problem
@@ -33,9 +32,9 @@ field errors to runtime.
 - Structs are immutable values in the implemented language subset. Field
   mutation, methods, embedded fields, and field defaults are not currently
   part of the replacement contract.
-- A generic struct initializer may use type arguments supplied by an expected
-  nominal type. Inference of missing type arguments from field expressions
-  remains unsupported and must fail static checking.
+- A generic struct initializer uses type arguments supplied by an expected
+  nominal type; otherwise the initializer has no inferred type arguments and
+  fails assignment when that does not match the declared generic type.
 
 ## Implementation boundary
 
@@ -89,13 +88,8 @@ any representation change.
 - Struct fields cannot contain interpreter-owned handles in a host event
   value unless a future explicit callback/handle contract allows them.
 
-## Validation and remaining work
+## Scope
 
-End-to-end tests construct a struct with fields written out of declaration
-order, read fields through checked member access, verify generic runtime type
-identity, and run a generic struct through cold-source and validated-artifact
-paths. Negative checks cover missing, unknown, duplicate, and mistyped fields
-and duplicate field declarations. A host ABI test also verifies canonical
-field order and rejection of a mistyped field. Still needed before using
-records in `std.http`: nested structs and arrays, async spills, construction
-through the actual HTTP event producer, and corrupted artifact rejection.
+The initialized field-set, source evaluation order, nominal identity, and host
+layout checks are covered by compiler, runtime, and CLI tests. HTTP transport
+conversion remains owned by the HTTP and host-value boundaries.

@@ -55,7 +55,7 @@ range lookup, initialization, local transfer or CFG control. Nested Boundary and
 StringHost estimates overlap; rare phases with fewer than 30 samples are excluded
 from a stable ranking claim.
 
-See the [attribution comparison](../plan/evidence/component-sampled-phase-sparse-diagnostic-1791585351153191000/attribution-comparison.json)
+See the [attribution comparison](../plan/evidence/component-sampled-phase-sparse-diagnostic-1791585351153191000/attribution-comparison.json) (unavailable)
 for every seed, count, calibration, estimate and perturbation. Native sampling
 failure and the separate authorization probe remain retained evidence; developer
 mode being disabled is not established as the sole cause.

@@ -2,7 +2,7 @@
 
 Date: 2026-10-18 Asia/Singapore. RED; full replacement incomplete.
 
-[Indicators](metrics/CURRENT.md) and [authenticated acceptance](evidence/initializer-artifact-graph-20261018T012746Z/acceptance-scoped.json)
+[Indicators](metrics/CURRENT.md) and [authenticated acceptance](evidence/initializer-artifact-graph-20261018T012746Z/acceptance-scoped.json) (unavailable)
 define current qualification. The artifact-authority design is the initial
 preimplementation decision plus recorded root-cause discoveries; its proposal
 status is historical. Current implementation acceptance is stated here.

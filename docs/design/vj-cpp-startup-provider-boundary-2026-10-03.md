@@ -50,7 +50,7 @@ products. Object-catalog publication and executable lifetime contracts still app
    LLJIT/native-codegen closure, and 23 for the queried object/JITLink/MC closure.
    The smaller query is a feasibility inventory, not a complete VJ link graph.
 
-[Commands, outputs, dependency identity and source hashes](../plan/evidence/cpp-startup-provider-boundary-audit-2026-10-03/audit.json)
+[Commands, outputs, dependency identity and source hashes](../plan/evidence/cpp-startup-provider-boundary-audit-2026-10-03/audit.json) (unavailable)
 are retained. No application workload or timing was collected in this audit.
 
 ## Mature mechanisms and applicability
@@ -151,7 +151,7 @@ sanitizer ABI. This is an incomplete candidate limitation, not established
 platform/profile parity. Debug and ReleaseSafe provider compilation use undefined
 behavior traps; ReleaseSmall selects the corresponding size build profile.
 
-[Current candidate build and qualification evidence](../plan/evidence/cpp-component-provider-five-policy-2026-10-03/session.json)
+[Current candidate build and qualification evidence](../plan/evidence/cpp-component-provider-five-policy-2026-10-03/session.json) (unavailable)
 is separate from all previous scores. Both equivalent ordinary application
 acquisitions followed source qualification with diagnostics disabled and passed
 independent verification. Full adoption still requires platform/profile

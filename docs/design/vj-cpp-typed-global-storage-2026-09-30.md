@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: implementation and qualification in progress. No application performance claim.
 
@@ -66,7 +65,7 @@ remain open; successful representation admission does not establish complete
 global support. VJBlog now reaches a missing pointer-edge rejection reported
 while retaining `_vjJsonParseValue`. No type-graph validation was relaxed.
 
-[Raw evidence](../plan/evidence/cpp-typed-global-storage-2026-09-30.json) includes
+[Raw evidence](../plan/evidence/cpp-typed-global-storage-2026-09-30.json) (unavailable) includes
 failed and successful probes. Application startup and sustained metrics are
 still Unknown. A/C/D/E have not been qualified by this B checkpoint.
 
@@ -90,7 +89,7 @@ still fails its shared-local ownership check. VJBlog advances beyond the missing
 pointer-edge rejection but rejects an erased/unsupported type graph reported
 with `_vjJsonParseValue`; its exact owner needs further investigation. The earlier
 host diagnostic must not be treated as proof that the pointer defect belonged to
-that host. [Evidence](../plan/evidence/cpp-nullable-global-source-2026-09-30.json)
+that host. [Evidence](../plan/evidence/cpp-nullable-global-source-2026-09-30.json) (unavailable)
 records both passing and failing source cases. Full application execution, A/C/D/E
 qualification and every application performance metric remain incomplete/Unknown.
 No Rust/Cargo code was modified or built.

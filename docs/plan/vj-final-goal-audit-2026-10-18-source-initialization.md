@@ -2,7 +2,7 @@
 
 Date: 2026-10-18 Asia/Singapore. RED; full replacement incomplete.
 
-[Indicators](metrics/CURRENT.md) and [sealed acceptance](evidence/source-initialization-graph-20261018T015733Z/acceptance-scoped.json)
+[Indicators](metrics/CURRENT.md) and [sealed acceptance](evidence/source-initialization-graph-20261018T015733Z/acceptance-scoped.json) (unavailable)
 define this checkpoint. The preceding artifact-graph cohort is historical evidence.
 
 The sealed source construction catalog now derives module witnesses, ordered static

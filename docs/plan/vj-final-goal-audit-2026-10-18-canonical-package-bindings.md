@@ -1,7 +1,7 @@
 # Final-goal audit: canonical package bindings
 
 2026-10-18 19:37:38 +08:00. RED; goal active. [Board](metrics/CURRENT.md).
-[Sealed evidence](evidence/canonical-package-bindings-20261018T111032Z/acceptance-scoped.json).
+[Sealed evidence](evidence/canonical-package-bindings-20261018T111032Z/acceptance-scoped.json) (unavailable).
 
 | Original condition | Current status | Missing final evidence |
 |---|---|---|
@@ -30,7 +30,7 @@ remain diagnostic evidence. Their eventual success does not erase discovery.
 The original print scenario, the eight expanded cases and six prior consumers
 overlap and must not be summed as independent engineering units.
 
-[Scoped acceptance](evidence/canonical-package-bindings-20261018T111032Z/acceptance-scoped.json) seals
+[Scoped acceptance](evidence/canonical-package-bindings-20261018T111032Z/acceptance-scoped.json) (unavailable) seals
 3958 input and 53244 payload identities, including actual executed
 Fast/Safe product/database binaries, producers, stdlib, fixtures, raw output,
 traces and source/oracle reviews. Both original-print acquisitions use the

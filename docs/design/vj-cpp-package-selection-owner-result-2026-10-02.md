@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-02. Status: implemented; scoped correctness and fresh five-strategy
 public-read acceptance passed. Full goal acceptance remains incomplete.
@@ -110,8 +109,8 @@ The product shadowing fixture source and both baseline/candidate outputs are
 recorded separately. Recreate the fixture from fixtureSources before executing
 the recorded ordinary commands. Keep builds and sanitizers separate from timing.
 
-- [All current values and intervals](../plan/evidence/cpp-package-selection-owner-2026-10-02/summary.json)
-- [Component commands and sanitizer results](../plan/evidence/cpp-package-selection-owner-2026-10-02/component-tests.json)
-- [New product rejection](../plan/evidence/cpp-package-selection-owner-2026-10-02/package-shadowing-product.json)
-- [Retained baseline failure](../plan/evidence/cpp-package-selection-owner-2026-10-02/package-shadowing-baseline.json)
-- [Source, build, workload and review records](../plan/evidence/cpp-package-selection-owner-2026-10-02/SHA256SUMS.json)
+- [All current values and intervals](../plan/evidence/cpp-package-selection-owner-2026-10-02/summary.json) (unavailable)
+- [Component commands and sanitizer results](../plan/evidence/cpp-package-selection-owner-2026-10-02/component-tests.json) (unavailable)
+- [New product rejection](../plan/evidence/cpp-package-selection-owner-2026-10-02/package-shadowing-product.json) (unavailable)
+- [Retained baseline failure](../plan/evidence/cpp-package-selection-owner-2026-10-02/package-shadowing-baseline.json) (unavailable)
+- [Source, build, workload and review records](../plan/evidence/cpp-package-selection-owner-2026-10-02/SHA256SUMS.json) (unavailable)

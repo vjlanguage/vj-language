@@ -104,6 +104,6 @@ See [the proposed aggregate ownership reset](vj-cpp-aggregate-ownership-reset-20
 
 ## Evidence and reproduction
 
-Retained evidence: [manifest](../plan/evidence/cpp-value-flow-owner-2026-10-02/SHA256SUMS.json). Raw reports preserve per-round absolute values, ranges, environment, actual command path, dataset, response checks and build identity. Scripts retain source/binary verification. Reproduction requires the retained baseline/current bundles, not an arbitrary newly built binary.
+Retained evidence: [manifest](../plan/evidence/cpp-value-flow-owner-2026-10-02/SHA256SUMS.json) (unavailable). Raw reports preserve per-round absolute values, ranges, environment, actual command path, dataset, response checks and build identity. Scripts retain source/binary verification. Reproduction requires the retained baseline/current bundles, not an arbitrary newly built binary.
 
 Serial stage scripts: `build_five.py`, `qualify_sources.py`, `profile_value_flow.py`, `compare_five.py`, `summarize_five.py`, `controlled_native.py`. Build script invokes `scripts/maintenance/vj_build.sh -Dcpp-solution=<flag> -Doptimize=ReleaseFast`; measurement script invokes `node scripts/benchmarks/run_vjblog_api_baseline.mjs` with source lane, source cache off, 19 fixed paths, c16 and 10,000 requests. Distinct diagnostic processes require distinct output paths. Do not run builds, tests or measurements concurrently or change production inputs during them.

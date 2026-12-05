@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-09-27
 Status: Selected; manifest schema v1 and Rust resolver implemented; VJBlog and `vj-express` manifests now use the selected workspace/local-dependency/export model. The 2026-09-28 ordinary `vj run vjblog/api.vj` probe resolves the declared package graph, then stops on eight absent replacement `std.*` modules before whole-graph type checking. A process-level integration test imports VJBlog's public taxonomy module through its package self-reference export and exercises its HTTP/SQLite handlers. The earlier 86-source-module, 465-unresolved-name diagnostic came from an overlay with an empty prelude; it is historical and does not describe the current CLI result.

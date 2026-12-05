@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 ## Status
 
@@ -50,13 +49,13 @@ A repeated ordinary cold-source 19-path diagnostic validated all 1,000 response 
 
 These are capability/diagnostic results, not CPU shares or benchmark speedup. Namespace overload/shadowing/invalid-argument regression gates and uninstrumented five-strategy comparisons remain required.
 
-- [Qualified application result](../plan/evidence/cpp-module-target-coverage-2026-10-02.json)
-- [Raw coverage events](../plan/evidence/cpp-module-target-coverage-2026-10-02.jsonl)
+- [Qualified application result](../plan/evidence/cpp-module-target-coverage-2026-10-02.json) (unavailable)
+- [Raw coverage events](../plan/evidence/cpp-module-target-coverage-2026-10-02.jsonl) (unavailable)
 
 ## Focused product regression checkpoint
 
 `cppModuleTarget.vj` verifies a static namespace call and a first-class host callback, returning 42 through the ordinary Debug command. `cppModuleTargetInvalid.vj` is rejected during semantic checking with an argument-type diagnostic. Both gates pass.
 
-`cppModuleTargetShadow.vj` shadows the imported module with an integer. It currently reaches backend rejection (`source type graph has an invalid child table`) rather than a semantic member error. This is not a passing shadowing gate. Investigate the semantic binding/type owner before freezing the next five-strategy stage. No performance conclusion follows from these fixtures. [Raw fixture outcomes](../plan/evidence/cpp-module-target-fixtures-debug-2026-10-02.json).
+`cppModuleTargetShadow.vj` shadows the imported module with an integer. It currently reaches backend rejection (`source type graph has an invalid child table`) rather than a semantic member error. This is not a passing shadowing gate. Investigate the semantic binding/type owner before freezing the next five-strategy stage. No performance conclusion follows from these fixtures. [Raw fixture outcomes](../plan/evidence/cpp-module-target-fixtures-debug-2026-10-02.json) (unavailable).
 
 The shadowing defect was traced to a non-struct member fallback that looked up module-like names and bare member names despite the lexical receiver being a value. That fallback was deleted; resolved module lookup retains its earlier owner. The Debug build and read-only review passed. Static module/callback, invalid-argument and shadowing fixtures now pass their specific gates; both negative fixtures reject in semantic checking before Phase 3. The 19-path ordinary Debug application also requalified all 1,000 bodies and headers and exited normally after this deletion. Five-strategy ReleaseFast comparison is pending.

@@ -75,7 +75,7 @@ outside that interceptor's scope.
 3,399 pinned Rust/Cargo files match the prior baseline. The check does not
 inventory newly created unlisted files.
 
-[Final acquisition](../plan/evidence/cpp-accepted-layout-authority-final-2026-10-04/)
+[Final acquisition](../plan/evidence/cpp-accepted-layout-authority-final-2026-10-04/) (unavailable)
 retains fresh commands, source copies/hashes, environments, logs, ownership receipts
 and executed binary identities. Complete SDK, LLVM and vendor inputs are not
 qualified; the acquisition is unsealed. Earlier standalone ordinary/sanitizer

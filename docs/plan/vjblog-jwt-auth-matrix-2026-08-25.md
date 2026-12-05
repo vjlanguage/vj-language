@@ -1,8 +1,7 @@
 # VJ Blog JWT Authentication Refactor Matrix and Batch Task List
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 > **Execution authority:** This document is the implementation matrix and
 > batch queue for replacing the current vjblog server-session authentication
@@ -574,5 +573,5 @@ The JWT refactor is complete only when all of the following are true:
 - [`vjblog/FRONTEND_ARCHITECTURE.md`](../../vjblog/FRONTEND_ARCHITECTURE.md)
 - [`vjblog/OPERATIONS.md`](../../vjblog/OPERATIONS.md)
 - `vjblog/src/admin/auth.vj` (unavailable retained target: `../../vjblog/src/admin/auth.vj`)
-- [`vjblog/src/api/authHandlers.vj`](../../vjblog/src/api/authHandlers.vj)
+- [`vjblog/src/api/authHandlers.vj`](../../vjblog/src/api/authHandlers.vj) (unavailable)
 - [`vjblog/src/db/repositories/sessions.vj`](../../vjblog/src/db/repositories/sessions.vj)

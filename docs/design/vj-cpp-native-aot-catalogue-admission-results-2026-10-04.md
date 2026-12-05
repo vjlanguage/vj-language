@@ -17,7 +17,7 @@ reaped child processes and retired process groups:
 - Execute checked function append, scheduler submission and the strategy's
   existing backend test for each product.
 
-[Exact acquisition](../plan/evidence/cpp-native-aot-catalogue-admission-2026-10-04/commands.json)
+[Exact acquisition](../plan/evidence/cpp-native-aot-catalogue-admission-2026-10-04/commands.json) (unavailable)
 is unsealed component evidence. The project-input manifest is not yet a complete
 compiled dependency archive. No old product hash or performance score is assigned
 to these newly built binaries.
@@ -47,7 +47,7 @@ The fixture also verifies its returned value. The census is diagnostic and must
 not be used for performance comparison. The async caller remains below its own
 64-entry promotion threshold, which is expected for this fixture.
 
-[Native compiled-path verification](../plan/evidence/cpp-native-aot-catalogue-admission-2026-10-04/native-compiled-path-verification.json)
+[Native compiled-path verification](../plan/evidence/cpp-native-aot-catalogue-admission-2026-10-04/native-compiled-path-verification.json) (unavailable)
 records the raw census identity. This observed count is not a guarantee that every
 future run compiles before its second call; scheduling remains asynchronous.
 

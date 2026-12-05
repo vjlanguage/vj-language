@@ -2,7 +2,7 @@
 
 Status: restored as a provisional candidate, not a full-gate or release
 acceptance. It was initially rejected after a source-workload p99 signal; that
-finding remains recorded in [the original result](../plan/evidence/aarch64-linux-artifact-sha-candidate-20261102-local/summary.json).
+finding remains recorded in [the original result](../plan/evidence/aarch64-linux-artifact-sha-candidate-20261102-local/summary.json) (unavailable).
 Subsequent checked-artifact Blog HTTP measurements showed a 21.9% first-valid
 response improvement in four matched blocks, while an independent eight-block
 source p99 confirmation was inconclusive. Scoped lifecycle, invalidation,
@@ -12,7 +12,7 @@ source-cold acceptance remain unresolved.
 
 ## Evidence and design
 
-Eight instrumented ordinary Blog source starts on Linux ARM64 measured the artifact file SHA-256 portion at 1.848 ms mean and the independent admitted-file fingerprint at 0.946 ms. Timings are diagnostic and include added clock reads; see [the acquisition](../plan/evidence/aarch64-linux-artifact-digest-split-20261102-local/summary.json). The existing producer-image identity owner already uses the vendored Mbed TLS SHA-256 implementation with runtime ARM feature detection and software fallback. The artifact reader still uses libsodium for the same SHA-256 algorithm.
+Eight instrumented ordinary Blog source starts on Linux ARM64 measured the artifact file SHA-256 portion at 1.848 ms mean and the independent admitted-file fingerprint at 0.946 ms. Timings are diagnostic and include added clock reads; see [the acquisition](../plan/evidence/aarch64-linux-artifact-digest-split-20261102-local/summary.json) (unavailable). The existing producer-image identity owner already uses the vendored Mbed TLS SHA-256 implementation with runtime ARM feature detection and software fallback. The artifact reader still uses libsodium for the same SHA-256 algorithm.
 
 Reuse the existing `ProducerImageSha256` streaming owner for artifact content on builds with `VJ_PRODUCER_FAST_SHA256`; retain the existing Apple and other-target implementations. Mbed TLS documents [runtime ARM crypto detection and C fallback](https://mbed-tls.readthedocs.io/projects/api/en/v4.2.0/api/file/crypto__config_8h/). This proposal changes no artifact wire format, digest bytes, authenticated ranges, fingerprint, or producer identity contract.
 

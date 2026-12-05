@@ -5,7 +5,7 @@ Scope: Repository development, not certified end-user installation.
 
 ## Choose the implementation scope
 
-Read [source-state scopes](../design/vj-current-state-2026-10-02.md) first.
+Read the [current architecture map](../design/vj-current-architecture-2026-11-09.md) first.
 The root Makefile uses the guarded Zig build. A separate Rust package lives in
 engine; its toolchain and feature set are not interchangeable with the root product.
 

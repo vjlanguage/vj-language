@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 ## Confirmed root cause
 
@@ -31,6 +30,6 @@ array execution case still fails on an untyped null argument pointer; nullable
 array transport and execution are not qualified. Do not infer app readiness or
 performance from semantic context coverage.
 
-[Evidence](../plan/evidence/cpp-array-coalesce-context-2026-09-30.json).
+[Evidence](../plan/evidence/cpp-array-coalesce-context-2026-09-30.json) (unavailable).
 All five complete-application performance results remain Unknown. No Rust/Cargo
 code was modified or built.

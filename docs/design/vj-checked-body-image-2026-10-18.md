@@ -16,12 +16,9 @@ decision, not evidence that VJ implements Rust MIR or its semantics.
 
 ## Boundary and invariants
 
-`checked_body_image.hpp` contains owned scalar data, strings and vectors only.
-External type, symbol and declaration references are distinct one-based indices;
-zero denotes absence. Body expression, statement and pattern references are
-distinct zero-based indices with UINT32_MAX denoting absence. No process address
-or AST object is a wire identity. Literal floating values retain their exact bits;
-strings retain arbitrary bytes. One field schema drives storage and traversal.
+Body images own their data and use typed indices as wire identities. The field
+lists define storage, traversal, equality, and wire order.
+[Image types](../../include/vj/checked_body_image.hpp)
 
 The codec is a bounded transport parser, not executable-IR admission. Its caller
 must supply an authenticated universe identity and row counts. The header must
@@ -29,12 +26,21 @@ match before any variable-size body allocation. A matching header does not prove
 that a type is callable or a symbol belongs to its declaration. The package
 reference resolver and checked execution admission retain those obligations.
 
-The format has fixed magic and version, explicit little-endian fields, canonical
-booleans, length-prefixed vectors/strings and no accepted trailing data. Reference
-bounds, graph topology, entry shape and paired array shapes are validated. Unknown
-kinds, cycles and malformed inputs fail closed. Limits apply to bytes, aggregate
-elements and decoded allocation estimates, including validation scratch space.
-No malformed input falls back to source or an alternative execution selector.
+The writer emits body version 4. The reader accepts versions 1 through 4 and
+matches the expected universe before reading variable-length rows. Standalone
+decode rejects trailing bytes. The nested reader consumes one image and shares
+the enclosing decoder's resource budget. Shape validation checks reference
+bounds and graph structure within the supplied universe.
+[Codec](../../include/vj/checked_body_image_codec.hpp) ·
+[Round-trip and rejection fixtures](../../engine/cpp/tests/support/checked_body_image.hpp)
+
+The catalogue requires parent declarations to precede children and checks
+that children preserve the outer binder prefix. Each body has one catalogue
+owner and must agree with that owner's binders. Semantic-pack decode shares
+the catalogue budget across selected modules.
+[Catalogue codec](../../include/vj/checked_body_catalogue_codec.hpp) ·
+[Semantic-pack reader](../../src/module/module_semantic_pack.cpp) ·
+[Aggregate budget fixtures](../../engine/cpp/tests/support/checked_body_catalogue.hpp)
 
 ## Ownership, concurrency and failure
 

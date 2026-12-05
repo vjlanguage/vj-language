@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 ## Stage and reproduction
 
@@ -10,7 +9,7 @@ This stage adds canonical namespace identity consumption to the previous IR/func
 
 Each strategy ran ten alternating VJ/Node pairs at concurrency 16 with 10,000 responses per runtime per pair. VJ executed ordinary `vj run vjblog/api.vj` on the populated-response-contract-v2 database with source compilation, adjacent artifacts disabled, execution cache disabled, and no startup tracing. All 100 observations qualified and all 1,000,000 measured response statuses, bodies, and relevant headers validated. The workload remains `/health`, `/api/posts`, and `/api/metadata`. This is sampled-route evidence, not full application differential acceptance or warm-artifact acceptance.
 
-Use the matching artifact root from [build identities](../plan/evidence/cpp-bound-namespace-owner-five-build-identities-2026-10-01.json), set `BENCHMARK_VJBLOG_LANE=source BENCHMARK_COMPARE_NODE=1 BENCHMARK_ROUNDS=10 BENCHMARK_CONCURRENCIES=16 BENCHMARK_REQUESTS=10000 BENCHMARK_STARTUP_TRACE=0`, and run `node scripts/benchmarks/run_vjblog_api_baseline.mjs` with a new `BENCHMARK_OUTPUT`. Exact source-input and binary digests, build-info flags, dirty Git revision, and environment are recorded in that evidence.
+Use the matching artifact root from [build identities](../plan/evidence/cpp-bound-namespace-owner-five-build-identities-2026-10-01.json) (unavailable), set `BENCHMARK_VJBLOG_LANE=source BENCHMARK_COMPARE_NODE=1 BENCHMARK_ROUNDS=10 BENCHMARK_CONCURRENCIES=16 BENCHMARK_REQUESTS=10000 BENCHMARK_STARTUP_TRACE=0`, and run `node scripts/benchmarks/run_vjblog_api_baseline.mjs` with a new `BENCHMARK_OUTPUT`. Exact source-input and binary digests, build-info flags, dirty Git revision, and environment are recorded in that evidence.
 
 ## Paired median ratios
 
@@ -28,11 +27,11 @@ The C++ path has produced repeatable improvements. There is no basis for enablin
 
 ## Raw evidence
 
-- [native](../plan/evidence/cpp-bound-namespace-owner-five-native-c16-10000-2026-10-01.json)
-- [typed](../plan/evidence/cpp-bound-namespace-owner-five-typed-c16-10000-2026-10-01.json)
-- [tiered](../plan/evidence/cpp-bound-namespace-owner-five-tiered-c16-10000-2026-10-01.json)
-- [trace](../plan/evidence/cpp-bound-namespace-owner-five-trace-c16-10000-2026-10-01.json)
-- [aot](../plan/evidence/cpp-bound-namespace-owner-five-aot-c16-10000-2026-10-01.json)
+- [native](../plan/evidence/cpp-bound-namespace-owner-five-native-c16-10000-2026-10-01.json) (unavailable)
+- [typed](../plan/evidence/cpp-bound-namespace-owner-five-typed-c16-10000-2026-10-01.json) (unavailable)
+- [tiered](../plan/evidence/cpp-bound-namespace-owner-five-tiered-c16-10000-2026-10-01.json) (unavailable)
+- [trace](../plan/evidence/cpp-bound-namespace-owner-five-trace-c16-10000-2026-10-01.json) (unavailable)
+- [aot](../plan/evidence/cpp-bound-namespace-owner-five-aot-c16-10000-2026-10-01.json) (unavailable)
 
 ## Absolute values and variability
 

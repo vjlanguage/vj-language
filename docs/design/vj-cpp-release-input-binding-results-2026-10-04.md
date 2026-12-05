@@ -49,7 +49,7 @@ Thirteen verification commands pass:
 - Run four component suites, totaling 20 test methods, covering input identity,
   staged source/configuration binding, package preflight and build ownership.
 
-[Actual inputs, receipts, commands, outputs and source snapshots](../plan/evidence/cpp-release-input-binding-owned-2026-10-04/README.md).
+[Actual inputs, receipts, commands, outputs and source snapshots](../plan/evidence/cpp-release-input-binding-owned-2026-10-04/README.md) (unavailable).
 
 ## Build ownership correction
 

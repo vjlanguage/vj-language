@@ -119,7 +119,7 @@ application acceptance remain open; the overall goal is active.
 
 ## Reproduction and retained evidence
 
-[Evidence archive](../plan/evidence/cpp-request-cost-attribution-2026-10-02/SHA256SUMS.json)
+[Evidence archive](../plan/evidence/cpp-request-cost-attribution-2026-10-02/SHA256SUMS.json) (unavailable)
 contains CPU XML, weighted attribution, complete category leaf tables, census
 records, acquisition commands, benchmark reports, parsers and postchecks.
 Raw Instruments trace bundles and the environment-bearing trace TOC remain local

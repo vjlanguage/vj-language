@@ -1,7 +1,7 @@
 # Final-goal audit: private template composition
 
 2026-10-18 20:08:24 +08:00. RED; goal active. [Board](metrics/CURRENT.md).
-[Sealed evidence](evidence/private-template-composition-20261018T113836Z/acceptance-scoped.json).
+[Sealed evidence](evidence/private-template-composition-20261018T113836Z/acceptance-scoped.json) (unavailable).
 
 | Original final condition | Current status | Remaining proof |
 |---|---|---|
@@ -35,7 +35,7 @@ now admits an uncalled structure method while still rejecting a missing summary
 and a copied summary keyed by a foreign declaration. Source/program/AOT checks
 pass with authenticated artifact hashes/load phases and AOT image decoding.
 
-[Scoped acceptance](evidence/private-template-composition-20261018T113836Z/acceptance-scoped.json) seals
+[Scoped acceptance](evidence/private-template-composition-20261018T113836Z/acceptance-scoped.json) (unavailable) seals
 3995 input and 45904 payload identities. It retains executed
 Fast/Safe product/database binaries, producers, stdlib, fixtures, raw output,
 traces, implementation diff and scoped reviews. The original root-only and

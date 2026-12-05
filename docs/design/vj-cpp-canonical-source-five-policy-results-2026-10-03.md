@@ -41,7 +41,7 @@ Selected C++ policies are qualified independently. The repository's default lega
 | CPU per valid response, ms | 0.065708 (0.064667–0.066250) | 0.061667 (0.061417–0.062000) | 1.064778 [1.060862, 1.068386] |
 | End RSS, bytes | 84910080.000000 (83656704.000000–86310912.000000) | 114515968.000000 (114065408.000000–114835456.000000) | 0.741419 [0.735189, 0.747744] |
 
-[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-native-baseline.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-native-baseline.longer-extended-public-read.json) (unavailable).
 
 
 ### `cpp-typed-slot-interpreter`
@@ -56,7 +56,7 @@ Selected C++ policies are qualified independently. The repository's default lega
 | CPU per valid response, ms | 0.069000 (0.068750–0.069250) | 0.061583 (0.061250–0.061833) | 1.119513 [1.117727, 1.121951] |
 | End RSS, bytes | 45498368.000000 (45367296.000000–45711360.000000) | 114556928.000000 (114163712.000000–116097024.000000) | 0.397298 [0.394473, 0.398594] |
 
-[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-typed-slot-interpreter.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-typed-slot-interpreter.longer-extended-public-read.json) (unavailable).
 
 
 ### `cpp-tiered-jit`
@@ -71,7 +71,7 @@ Selected C++ policies are qualified independently. The repository's default lega
 | CPU per valid response, ms | 0.067583 (0.067167–0.068083) | 0.061625 (0.061333–0.061917) | 1.097167 [1.093784, 1.099185] |
 | End RSS, bytes | 96804864.000000 (96403456.000000–97271808.000000) | 114753536.000000 (114262016.000000–125681664.000000) | 0.842403 [0.806846, 0.847577] |
 
-[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-tiered-jit.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-tiered-jit.longer-extended-public-read.json) (unavailable).
 
 
 ### `cpp-trace-jit`
@@ -86,7 +86,7 @@ Selected C++ policies are qualified independently. The repository's default lega
 | CPU per valid response, ms | 0.070458 (0.070000–0.070667) | 0.061500 (0.061250–0.061833) | 1.144208 [1.139956, 1.149051] |
 | End RSS, bytes | 45899776.000000 (45531136.000000–46120960.000000) | 114491392.000000 (114294784.000000–125976576.000000) | 0.398613 [0.397988, 0.401116] |
 
-[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-trace-jit.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-trace-jit.longer-extended-public-read.json) (unavailable).
 
 
 ### `cpp-whole-program-aot`
@@ -101,7 +101,7 @@ Selected C++ policies are qualified independently. The repository's default lega
 | CPU per valid response, ms | 0.064833 (0.064333–0.065250) | 0.061667 (0.061500–0.061917) | 1.052063 [1.045760, 1.055256] |
 | End RSS, bytes | 86097920.000000 (85377024.000000–86507520.000000) | 114556928.000000 (114278400.000000–115228672.000000) | 0.752201 [0.746765, 0.753826] |
 
-[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-whole-program-aot.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-whole-program-aot.longer-extended-public-read.json) (unavailable).
 
 
 ## Retained native causal control
@@ -116,7 +116,7 @@ Selected C++ policies are qualified independently. The repository's default lega
 | rssBytes | 85319680.000000 (84230144.000000–86425600.000000) | 84254720.000000 (83443712.000000–85426176.000000) | 0.988536 [0.982990, 0.992601] |
 | p95Ms | 1.555624 (1.519625–1.567000) | 1.562145 (1.539208–1.582375) | 1.002827 [1.001394, 1.008301] |
 
-[Raw native control summary](../plan/evidence/cpp-canonical-source-owner-2026-10-03/retained-comparison/summary.json).
+[Raw native control summary](../plan/evidence/cpp-canonical-source-owner-2026-10-03/retained-comparison/summary.json) (unavailable).
 
 
 ## Authenticated category edits
@@ -134,7 +134,7 @@ Selected C++ policies are qualified independently. The repository's default lega
 | CPU per valid response, ms | 0.319000 (0.314000–0.321000) | 0.280500 (0.277000–0.287000) | 1.133218 [1.121096, 1.146429] |
 | End RSS, bytes | 87343104.000000 (86130688.000000–88621056.000000) | 99450880.000000 (98877440.000000–100040704.000000) | 0.877944 [0.874095, 0.888981] |
 
-[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-native-baseline.json).
+[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-native-baseline.json) (unavailable).
 
 
 ### `cpp-typed-slot-interpreter`
@@ -149,7 +149,7 @@ Selected C++ policies are qualified independently. The repository's default lega
 | CPU per valid response, ms | 0.329000 (0.326000–0.332000) | 0.281500 (0.279000–0.283000) | 1.175225 [1.161638, 1.180353] |
 | End RSS, bytes | 45105152.000000 (45039616.000000–45334528.000000) | 99540992.000000 (98959360.000000–99794944.000000) | 0.454216 [0.452624, 0.454666] |
 
-[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-typed-slot-interpreter.json).
+[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-typed-slot-interpreter.json) (unavailable).
 
 
 ### `cpp-tiered-jit`
@@ -164,7 +164,7 @@ Selected C++ policies are qualified independently. The repository's default lega
 | CPU per valid response, ms | 0.348500 (0.346000–0.356000) | 0.283000 (0.278000–0.287000) | 1.232397 [1.224561, 1.244604] |
 | End RSS, bytes | 109477888.000000 (107839488.000000–110641152.000000) | 99540992.000000 (99188736.000000–99942400.000000) | 1.097967 [1.085869, 1.106485] |
 
-[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-tiered-jit.json).
+[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-tiered-jit.json) (unavailable).
 
 
 ### `cpp-trace-jit`
@@ -179,7 +179,7 @@ Selected C++ policies are qualified independently. The repository's default lega
 | CPU per valid response, ms | 0.338500 (0.337000–0.340000) | 0.286500 (0.283000–0.291000) | 1.181820 [1.169550, 1.186298] |
 | End RSS, bytes | 45441024.000000 (45301760.000000–45727744.000000) | 99524608.000000 (98992128.000000–100007936.000000) | 0.457053 [0.456400, 0.458011] |
 
-[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-trace-jit.json).
+[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-trace-jit.json) (unavailable).
 
 
 ### `cpp-whole-program-aot`
@@ -194,7 +194,7 @@ Selected C++ policies are qualified independently. The repository's default lega
 | CPU per valid response, ms | 0.317000 (0.313000–0.326000) | 0.288000 (0.283000–0.292000) | 1.102612 [1.090278, 1.114983] |
 | End RSS, bytes | 88489984.000000 (88113152.000000–89980928.000000) | 99508224.000000 (98746368.000000–99745792.000000) | 0.890273 [0.887994, 0.891447] |
 
-[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-whole-program-aot.json).
+[Raw report](../plan/evidence/cpp-canonical-source-owner-2026-10-03/cpp-whole-program-aot.json) (unavailable).
 
 
 ## Acceptance and next root investigation
@@ -221,7 +221,7 @@ side effects. See the [ownership design and mature mechanisms](vj-cpp-checked-fu
 
 ## Reproduction and archive
 
-[Evidence archive](../plan/evidence/cpp-canonical-source-owner-2026-10-03/README.md)
+[Evidence archive](../plan/evidence/cpp-canonical-source-owner-2026-10-03/README.md) (unavailable)
 retains commands, logs, raw results, build/source/product/resource identities,
 review disposition, historical diagnostic streams and source snapshots.
 Retained binaries remain under the named frozen local stages, not in the

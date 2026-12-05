@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: two native UTC host operations are implemented. Two checked synchronous hosts preserve the
 public formatUtc(int,string)->string and parseUtc(string,string)->int? contract.
@@ -46,7 +45,7 @@ representations, formatting, empty format, invalid ABI, and out-of-range time.
 Read-only C++ review required correction of ignored ordinal/week fields; the
 corrected parser explicitly returns null. Windows/platform parity and locale
 format parity beyond this macOS qualification remain unverified.
-[Component evidence](../plan/evidence/cpp-datetime-host-2026-09-30.json).
+[Component evidence](../plan/evidence/cpp-datetime-host-2026-09-30.json) (unavailable).
 
 B's ordinary UTC round-trip fixture exposed a separate checked IR bug in primitive
 null coalescence. The nonempty branch stored an optional directly into a scalar
@@ -58,7 +57,7 @@ invalid-date fallback, present zero/false, absent Int/Bool, and fallback side-ef
 counts. They return 42 under B. Allocation failure paths attach instructions to
 block ownership before constructing their results. Reference-option coalescence
 and Float source execution are not qualified by these tests.
-[Source evidence](../plan/evidence/cpp-datetime-source-2026-09-30.json) preserves
+[Source evidence](../plan/evidence/cpp-datetime-source-2026-09-30.json) (unavailable) preserves
 initial store-type failure and corrected outputs. Frontend regression passes.
 The full VJBlog source graph passes date-time imports and stops at intrinsic.markdown.
 All full-application A–E performance metrics remain Unknown. Rust/Cargo were

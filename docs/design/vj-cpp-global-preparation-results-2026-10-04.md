@@ -63,7 +63,7 @@ rejection and stable old values. The existing radix layout tests retain large
 prefix and long extension coverage. Allocation-shape checks are not application
 performance results.
 
-[Acquisition records](../plan/evidence/cpp-global-preparation-2026-10-04/)
+[Acquisition records](../plan/evidence/cpp-global-preparation-2026-10-04/) (unavailable)
 retain the script, source copies and hashes, environments, compiler-emitted
 repository dependency records, logs, receipts and executed binary hashes. The
 capture is unsealed: SDK, LLVM and vendored dependency completeness is not

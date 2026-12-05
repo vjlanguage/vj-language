@@ -1,12 +1,11 @@
 # VJ Artifact Source Identity Validation
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 **Status:** Design and implementation checkpoint. A same-size, same-mtime source edit was reproduced on the ordinary `vj run` path: the selector admitted a linked startup image and executed the old program without entering the source frontend. This is a correctness defect in artifact admission and blocks startup performance claims until fixed.
 
-**Implementation:** The prepared-image and linked-image selectors now validate every canonical graph source from current bytes, verify the entry digest as a member of that graph, and recompute the graph digest before admission. The duplicate stat-authorized source and graph helpers were removed. Linked bytecode source fingerprints are now checked unconditionally; `VJ_LINKED_ARTIFACT_STRICT_SOURCE_CHECK` no longer weakens default admission. The focused selector test covers preserved-metadata entry and dependency edits. Current benchmark evidence and its limitations are recorded in [`vj-artifact-source-identity-2026-09-26`](../research/evidence/vj-artifact-source-identity-2026-09-26/README.md).
+**Implementation:** The prepared-image and linked-image selectors now validate every canonical graph source from current bytes, verify the entry digest as a member of that graph, and recompute the graph digest before admission. The duplicate stat-authorized source and graph helpers were removed. Linked bytecode source fingerprints are now checked unconditionally; `VJ_LINKED_ARTIFACT_STRICT_SOURCE_CHECK` no longer weakens default admission. The focused selector test covers preserved-metadata entry and dependency edits. Historical acquisition: `vj-artifact-source-identity-2026-09-26`. Its local evidence index is unavailable.
 
 ## Observed Root Cause
 
@@ -24,13 +23,20 @@ This invalidates the assumption that stored fingerprints authenticate current so
 - Apply the same default content-identity rule to prepared images, linked images, and linked bytecode artifacts. No environment switch may weaken the ordinary selector's correctness contract.
 - A valid unchanged artifact must still be selected before source parsing and semantic analysis. A mismatch must return to the normal compiler path; there is no stale-artifact fallback.
 
-## Implementation Shape
+## Retained C++ launch paths
 
-Centralize source validation in the artifact selector. For startup images, compute current SHA-256 values while validating the manifest's canonical graph records; require the entry record to match the entry fingerprint and recompute the aggregate graph digest from the validated path/digest pairs. Remove the stat-success shortcut as an admission path. Avoid hashing the entry twice when it is also a graph member.
+A source launch may reuse an adjacent `.vjp` after checking its v4 manifest.
+The reader checks source and artifact bytes after size and modification-time
+checks and replays the recorded resolution edges. A rejected adjacent artifact
+leaves the launcher on the source path. An explicit artifact launch checks the
+package and paired producer directly. Its stored source path supplies entry
+metadata. [Launcher](../../src/main.cpp) ·
+[Artifact reader](../../engine/cpp/src/cpp_product_artifact_reader.cpp)
 
-For linked bytecode manifests, use SHA-256 content fingerprints unconditionally and remove the `VJ_LINKED_ARTIFACT_STRICT_SOURCE_CHECK` behavioral gate. The application artifact manifest is versioned to v3; v2 manifests fail closed and are rebuilt from source. Preserve existing compiler, ABI, metadata-closure, image-container, and executable-body checks. Stat fields can remain serialized for format compatibility, but cannot authorize a hit.
-
-The existing run-cache and image selectors are distinct products. This change must not weaken their format validation or merge their invalidation rules; it only ensures that source bytes, rather than preserved filesystem metadata, authorize execution.
+The older linked bytecode and startup-image paths belong to this historical
+record. The retained launcher rejects `.vjbc` and `.vjimg` inputs.
+[Adjacent artifact fixture](../../engine/cpp/tests/resolution_artifact_identity_test.py) ·
+[Source-provider fixture](../../engine/cpp/tests/artifact_reference_publication_test.py)
 
 ## Required Regression Evidence
 

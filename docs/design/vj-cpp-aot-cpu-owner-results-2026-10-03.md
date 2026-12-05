@@ -72,4 +72,4 @@ Expected direction: lower cold-source startup and code-preparation CPU. Magnitud
 - Implement the separately documented code-memory owner, prove semantic/lifetime/unwind/platform contracts, then run uninstrumented alternating controls and fixed equivalent Node workloads.
 
 [Code-memory replacement candidate](vj-cpp-first-tier-code-memory-replacement-2026-10-03.md).
-[Replay and acquisition evidence](../plan/evidence/cpp-aot-cpu-owners-2026-10-03/README.md).
+[Replay and acquisition evidence](../plan/evidence/cpp-aot-cpu-owners-2026-10-03/README.md) (unavailable).

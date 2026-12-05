@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: implemented and verified for the checked subset and fixed public-read
 workload. The overall language performance goal remains incomplete.
@@ -108,8 +107,8 @@ Before rerunning, archive `shared-session-diagnostic.jsonl` in the retained root
 the diagnostic logger appends, and repeated rows must not be counted as one run.
 
 - [Decision](vj-cpp-tiered-compilation-session-decision-2026-10-01.md)
-- [Stage identities and full metric statistics](../plan/evidence/cpp-tiered-shared-session-five-stage-2026-10-01.json)
-- [Short comparison](../plan/evidence/cpp-tiered-shared-session-short-ab-2026-10-01.json)
-- [Long comparison](../plan/evidence/cpp-tiered-shared-session-long-ab-2026-10-01.json)
-- [Completed compilation diagnostic](../plan/evidence/cpp-tiered-shared-session-diagnostic-2026-10-01.json)
-- [Assertion and ordinary-source acceptance](../plan/evidence/cpp-tiered-shared-session-correctness-2026-10-01.json)
+- [Stage identities and full metric statistics](../plan/evidence/cpp-tiered-shared-session-five-stage-2026-10-01.json) (unavailable)
+- [Short comparison](../plan/evidence/cpp-tiered-shared-session-short-ab-2026-10-01.json) (unavailable)
+- [Long comparison](../plan/evidence/cpp-tiered-shared-session-long-ab-2026-10-01.json) (unavailable)
+- [Completed compilation diagnostic](../plan/evidence/cpp-tiered-shared-session-diagnostic-2026-10-01.json) (unavailable)
+- [Assertion and ordinary-source acceptance](../plan/evidence/cpp-tiered-shared-session-correctness-2026-10-01.json) (unavailable)

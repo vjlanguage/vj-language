@@ -1,7 +1,7 @@
 # Final-goal audit: checked method composition
 
 2026-10-18 20:19:37 +08:00. RED; goal active. [Board](metrics/CURRENT.md).
-[Sealed evidence](evidence/checked-method-composition-20261018T120928Z/acceptance-scoped.json).
+[Sealed evidence](evidence/checked-method-composition-20261018T120928Z/acceptance-scoped.json) (unavailable).
 
 | Original final condition | Current status | Remaining proof |
 |---|---|---|
@@ -37,7 +37,7 @@ an actual source file and requires the owning return-type diagnostic. The existi
 32-case semantic population additionally requalifies same-spelling implementation
 method generics and before-effects rejection. Constraint composition is unqualified.
 
-[Scoped acceptance](evidence/checked-method-composition-20261018T120928Z/acceptance-scoped.json) seals
+[Scoped acceptance](evidence/checked-method-composition-20261018T120928Z/acceptance-scoped.json) (unavailable) seals
 3997 input and 34269 payload identities. It retains executed
 Fast/Safe product/database binaries, producers, stdlib, fixtures, raw output,
 traces, implementation diff and scoped reviews. The original missing-outer-parameter failing test and intermediate runs remain diagnostic records, not overwritten passes.

@@ -169,11 +169,11 @@ no source-language feature or platform responsibility. All changes remain C++.
 
 ## Evidence and experiment closure
 
-- [Owner attribution](../plan/evidence/component-execution-owner-probe-diagnostic-1791593407288633000/execution-owner-attribution.json)
-- [Paired acquisition](../plan/evidence/component-execution-owner-probe-diagnostic-1791593407288633000/validation.json)
-- [Independent replay](../plan/evidence/component-execution-owner-probe-diagnostic-1791593407288633000/diagnostic-independent-replay.json)
-- [Source custody and exact restoration](../plan/evidence/component-execution-owner-probe-source-1791593168854647000/probe.json)
-- [Probe review](../plan/evidence/component-execution-owner-probe-source-1791593168854647000/review-disposition.json)
+- [Owner attribution](../plan/evidence/component-execution-owner-probe-diagnostic-1791593407288633000/execution-owner-attribution.json) (unavailable)
+- [Paired acquisition](../plan/evidence/component-execution-owner-probe-diagnostic-1791593407288633000/validation.json) (unavailable)
+- [Independent replay](../plan/evidence/component-execution-owner-probe-diagnostic-1791593407288633000/diagnostic-independent-replay.json) (unavailable)
+- [Source custody and exact restoration](../plan/evidence/component-execution-owner-probe-source-1791593168854647000/probe.json) (unavailable)
+- [Probe review](../plan/evidence/component-execution-owner-probe-source-1791593168854647000/review-disposition.json) (unavailable)
 
 All acquisitions are terminal. Four temporary probe files have been restored
 byte for byte. Their original/probe bytes, hashes, source archives, logs and
@@ -246,5 +246,5 @@ All acquisitions are terminal and response replay/sealing passes. Source archive
 original/candidate bytes, reviews, rejected-gate logs and benchmark records remain
 under evidence ownership. Generated product storage is retired only after custody
 and identities are verified; shared caches are retained. See the
-[comparison](../plan/evidence/resolved-operation-performance-stage-1791594574805594000/derived-comparison.json)
+[comparison](../plan/evidence/resolved-operation-performance-stage-1791594574805594000/derived-comparison.json) (unavailable)
 and [scoreboard](../plan/vj-mainstream-performance-scoreboard-2026-09-26.md).

@@ -6,24 +6,24 @@ Scope: Product priorities and evaluation of additions, modifications, and remova
 
 ## Product direction
 
-VJ prioritizes AI agents developing backend services and automation tools.
-The goal is reliable understanding, modification, verification, and delivery
-within bounded context, while keeping programs readable and reviewable by people.
-Agent-first is a design priority, not a guarantee that generated programs are correct.
+VJ prioritizes AI agents developing backend services and automation tools. Aim
+for reliable understanding, modification, verification, and delivery within
+bounded context, while keeping programs readable and reviewable by people.
 
 Keep the language core bounded. Workflow systems, visual editors, deployment
-consoles, and other platforms may evolve as packages or independent projects
-using public interfaces. This is an extension direction, not an instruction to
-restore retired queues or immediately split repositories. The compiler must
-not depend on a platform's business concepts or private implementation.
+consoles, and other platforms belong in packages or independent projects using
+public interfaces. This direction does not restore retired queues or require a
+repository split. The compiler must not depend on a platform's business concepts
+or private implementation.
 
-VM, JIT, and high performance remain relevant. Evaluate them through real
-workloads alongside checking latency, startup, deployment, memory, and runtime
-stability. No execution strategy is selected or added by this document.
+Evaluate execution strategies through real workloads, including checking
+latency, startup, deployment, memory, and runtime stability. This policy does
+not select a strategy.
 
 ## Required change review
 
-For each functional addition, modification, or removal, answer:
+For a functional addition, modification, or removal that needs product-level
+judgment, answer:
 
 | Question | Required explanation |
 | --- | --- |
@@ -32,54 +32,37 @@ For each functional addition, modification, or removal, answer:
 | Where does it belong: core, standard library, third-party package, or independent platform? | Explain ownership and why a smaller core change or public composition is insufficient. |
 
 Record a disposition: retain, add, modify, move out of core, remove, or defer.
-State the benefit, complexity cost, evidence, and validation method. Hypotheses
-remain unverified until measured. Answers need not all be positive: an internal
-correctness fix can have an indirect but explicit benefit. Scale the review to
-the change; a small fix needs a short rationale, not a separate design document.
-Semantic correctness, compatibility impact, and required acceptance checks remain
-mandatory regardless of the product review outcome.
+State the expected benefit, complexity cost, evidence, and validation. Mark
+hypotheses as unverified until measured. Scale the explanation to the change;
+an internal correctness fix may have an explicit indirect benefit. This review
+does not replace semantic correctness, compatibility review, or required tests.
 
-## Foundation before expansion
+## Foundations and validation
 
-First reconcile existing decisions and evidence into four coherent contracts:
+Reconcile four contract areas before broad language expansion: value sharing and
+transfer; error and cancellation outcomes; Task lifecycle, concurrency, and
+shutdown; resource release across success and failure. Define selected rules,
+open decisions, implementation scope, examples, counterexamples, and reproducible
+checks without creating competing semantic owners. This direction does not pick
+ownership syntax, error representation, structured concurrency, a collector,
+host language, or ABI.
 
-1. Values and sharing: assignment, copying, aliasing, mutation, capture, and
-   transfer across task boundaries.
-2. Errors: absence, recoverable failure, cancellation, program defects, and
-   uncertain outcomes of external operations.
-3. Task lifecycle: creation, parent/child relationships, completion, cancellation,
-   bounded concurrency, backpressure, and shutdown.
-4. Resource release: files, connections, transactions, and subprocesses across
-   success, failure, and cancellation; memory collection alone is insufficient.
+Validate with one backend and one automation task chosen before implementation.
+Measure behavioral, failure, cleanup, development/runtime, and agent outcomes
+separately; report bounded budgets, model/tool versions, and human intervention.
+VJBlog is a candidate workload, not the definition of language correctness.
 
-Each contract must identify selected rules, open decisions, implementation scope,
-examples, counterexamples, and reproducible acceptance checks. Existing decisions
-are inputs to reconcile, not permission to create competing semantic owners.
-This direction does not select ownership syntax, an error representation,
-structured concurrency, a collector, a host implementation language, or an ABI.
-
-Validate the contracts with one backend task and one automation task, selected
-before implementation. Define independent behavioral acceptance, failure and
-cleanup cases, and development/runtime measurements. VJBlog is a candidate backend
-workload, not the sole definition of language correctness. Test agent performance
-with bounded budgets and repeated tasks; report model/tool versions and human
-intervention. Separate agent success from runtime and language correctness.
-
-Develop version-aligned documentation, structured diagnostics, and semantic queries
-alongside these contracts. Tooling should share semantic rules, distinguish
-incomplete editor results from executable checked programs, and bind results to
-source versions. Package distribution, interoperability, and platform expansion
-follow demonstrated needs rather than an open-ended feature list.
+Develop version-aligned documentation, structured diagnostics, and source-bound
+semantic queries alongside the contracts. Add distribution, interoperability,
+and platform support when demonstrated needs justify them.
 
 ## Evidence and authority
 
-This document supersedes older product-priority descriptions where they conflict
-with the scope above. It does not silently supersede detailed semantic decisions
-or certify any existing feature, benchmark, release, or platform.
+This document governs product priorities when older descriptions conflict. It
+does not supersede detailed semantic decisions or certify implementation,
+benchmarks, releases, or platforms.
 
-Complete checking of the transitive static-import graph before user-visible
-execution remains the selected [validation timing policy](vj-semantic-validation-timing-decision-2026-09-27.md).
-Implementation-language and integration descriptions in older documents require
-scope and evidence reconciliation; file recency alone does not decide authority.
-Use the [documentation cleanup plan](../plan/vj-documentation-cleanup-2026-10-02.md)
-for the inventory and acceptance process. Historical queues remain inactive.
+The [validation timing decision](vj-semantic-validation-timing-decision-2026-09-27.md)
+owns the complete static-checking boundary. Older implementation and integration
+claims require scope and evidence review; recency alone does not confer authority.
+Historical queues remain inactive.

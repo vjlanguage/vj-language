@@ -1,7 +1,7 @@
 # VJ final-goal audit: ordinary source construction
 
 Observation: 2026-10-18 Asia/Singapore. RED. Original acceptance0/8; major blockers2.
-Goal active. [Scoped evidence](evidence/ordinary-source-units-20261017T234601Z/acceptance-scoped.json) and
+Goal active. [Scoped evidence](evidence/ordinary-source-units-20261017T234601Z/acceptance-scoped.json) (unavailable) and
 [current indicators](metrics/CURRENT.md) authenticate this checkpoint.
 
 | Original requirement | Current evidence and disposition |

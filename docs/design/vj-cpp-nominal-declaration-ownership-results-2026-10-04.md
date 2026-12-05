@@ -21,7 +21,7 @@ the type implementation's macro/include boundary. Rejected evidence is retained.
 
 ## Current evidence
 
-[Build and component acquisition](../plan/evidence/cpp-nominal-ownership-linked-2026-10-04/commands.json)
+[Build and component acquisition](../plan/evidence/cpp-nominal-ownership-linked-2026-10-04/commands.json) (unavailable)
 contains 12 successful guarded commands: three implementation syntax checks,
 two configurations, two component builds, four test executions and one actual
 Native ReleaseFast product build. The two component fixtures pass in Release
@@ -33,7 +33,7 @@ and independently hash-matched. This does not seal the entire external SDK,
 toolchain and vendor dependency closure. Integration fixture edits after the
 build have separate byte copies and identities in the product-check acquisition.
 
-[Ordinary product checks](../plan/evidence/cpp-nominal-ownership-product-checks-2026-10-04/product-checks.json)
+[Ordinary product checks](../plan/evidence/cpp-nominal-ownership-product-checks-2026-10-04/product-checks.json) (unavailable)
 use the actual `bin/vj` and `vj run <source>` without prepared artifacts or a
 lowering fallback. Four of six checks pass:
 
@@ -56,7 +56,7 @@ check establishes execution only, not a numeric return contract.
 
 ## Confirmed remaining lowering gaps
 
-[Three focused reproductions](../plan/evidence/cpp-nominal-ownership-product-checks-2026-10-04/reproductions/results.json)
+[Three focused reproductions](../plan/evidence/cpp-nominal-ownership-product-checks-2026-10-04/reproductions/results.json) (unavailable)
 retain exact source, commands and process ownership:
 
 - Imported generic alias/nested instantiation fails independently with

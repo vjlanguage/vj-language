@@ -1,7 +1,7 @@
 # Final-goal audit: shared indexed body topology
 
 RED; goal active. [Board](metrics/CURRENT.md).
-[Authenticated evidence](evidence/indexed-body-topology-20261018T100219Z/acceptance-scoped.json).
+[Authenticated evidence](evidence/indexed-body-topology-20261018T100219Z/acceptance-scoped.json) (unavailable).
 
 G0/8, required portable consumers 0/6, two known blocker families open,
 all six performance categories unknown. No Node comparison ran.

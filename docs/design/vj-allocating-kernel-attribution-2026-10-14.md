@@ -50,6 +50,6 @@ insufficient. Compare this existing contract with the root cursor's lifetime,
 capacity and retry semantics before extending it. Keep borrowed callees strict.
 
 Evidence is retained in
-[the attribution acquisition](../plan/evidence/allocating-kernel-attribution-20261014T114734Z/).
+[the attribution acquisition](../plan/evidence/allocating-kernel-attribution-20261014T114734Z/) (unavailable).
 All startup and full performance metrics for the new binary are unknown. Previous
 startup figures retain their earlier binary identity and are historical.

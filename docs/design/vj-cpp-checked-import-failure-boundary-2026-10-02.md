@@ -6,7 +6,6 @@ The later selected-product test environment and HTTP contract alignment passes 4
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: implemented correctness change. No startup or throughput gain is claimed.
 
@@ -33,6 +32,6 @@ The existing production path remains AST and semantic tables to generic IR to ch
 
 [V8 lazy parsing](https://v8.dev/blog/preparser) separates syntax and scope work from deferred bytecode compilation. VJ cannot copy its validation timing unchanged because VJ requires complete static checking before effects. [Go compiler architecture](https://github.com/golang/go/blob/master/src/cmd/compile/README.md) separates syntax and type checking from compiler IR production and subsequent lowering. These are design references, not evidence of VJ performance gains.
 
-[Stage identity and limitations](../plan/evidence/cpp-checked-import-errors-stage-2026-10-02.json), [benchmark observations](../plan/evidence/cpp-checked-import-errors-typed-node-2026-10-02.json), and [remaining IR diagnostics](../plan/evidence/cpp-checked-import-errors-ir-diagnostics-2026-10-02.txt).
+[Stage identity and limitations](../plan/evidence/cpp-checked-import-errors-stage-2026-10-02.json) (unavailable), [benchmark observations](../plan/evidence/cpp-checked-import-errors-typed-node-2026-10-02.json) (unavailable), and [remaining IR diagnostics](../plan/evidence/cpp-checked-import-errors-ir-diagnostics-2026-10-02.txt) (unavailable).
 
 Reproduce the product build with scripts/maintenance/vj_build.sh -Dcpp-solution=cpp-typed-slot-interpreter -Doptimize=ReleaseFast. Reproduce the scoped suite with the same command plus test-ir-builder and -Doptimize=Debug. Benchmark workload, binary selection, environment, and sampling parameters are retained in the benchmark JSON.

@@ -7,7 +7,7 @@ formal archive was created. All 104 archived files still authenticate and all
 7,392 source identities still match. Live product executables and the live-stage
 verification command are no longer available; rebuilding requires a newly
 identified product generation. Archived raw results and verifier source remain.
-[Subsequent diagnostic artifact-loss record](../plan/evidence/cpp-current-write-tail-client-unavailable-2026-10-03/README.md).
+[Subsequent diagnostic artifact-loss record](../plan/evidence/cpp-current-write-tail-client-unavailable-2026-10-03/README.md) (unavailable).
 
 ## Implementation and qualification
 
@@ -123,4 +123,4 @@ Next priority is request-level attribution of the retained persisted-write tail 
 
 The live products and scripts are under `zig-out/performance/cpp-mc-constant-address-final-2026-10-03`. Exact build, source-validation and comparison commands and environments are retained in the evidence. Independent verification: `python3 zig-out/performance/cpp-mc-constant-address-final-2026-10-03/verify_final_results.py`. A new acquisition requires a fresh directory; the drivers reject overwriting prior results.
 
-[Archived raw results, commands, verifiers, dependency identities and changed-source snapshots](../plan/evidence/cpp-mc-constant-address-final-2026-10-03/README.md). Generated executables remain outside the documentation archive. [Address-selection contract and diagnostics](vj-cpp-native-slot-address-selection-2026-10-03.md).
+[Archived raw results, commands, verifiers, dependency identities and changed-source snapshots](../plan/evidence/cpp-mc-constant-address-final-2026-10-03/README.md) (unavailable). Generated executables remain outside the documentation archive. [Address-selection contract and diagnostics](vj-cpp-native-slot-address-selection-2026-10-03.md).

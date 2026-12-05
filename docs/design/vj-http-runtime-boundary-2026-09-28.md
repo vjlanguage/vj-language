@@ -2,10 +2,9 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-09-28
-Status: Minimal HTTP/1 transport and VJ-owned compiled route-pattern table pass ordinary CLI process tests; request DTO now includes socket peer address and TLS state; lifecycle, protocol limits, workload parity, and performance validation remain incomplete
+Status: HTTP/1 transport, owned request DTOs, compiled route-pattern table, bounded request bodies, multipart parsing, and signal-driven listener shutdown are implemented; request cancellation/deadlines, protocol parity, workload parity, and performance validation remain incomplete
 Scope: HTTP listener, request dispatch, VJ handler execution, cancellation, and server shutdown
 
 ## Problem
@@ -87,22 +86,20 @@ hook. A release event drops the closure root after the host has completed all
 in-flight invocations for that registration. Callback-created tasks inherit
 the executable root's cancellation scope.
 
-A reusable bounded host-event queue is implemented. Tokio producers await
-semaphore permits before enqueueing; the interpreter owner receives with a
-blocking timeout outside the executor, so it can process cancellation. Each
-queued event retains its permit until dequeue. Closing rejects waiting
-producers, wakes the owner, and lets buffered events drain. A minimal Hyper
-HTTP/1 transport adapter now binds a configured IP literal and port, reads
-requests up to a fixed 1 MiB body limit, converts UTF-8 request data into owned
-DTOs, invokes a VJ top-level function or closure on the interpreter owner, and
-writes a structured VJ response. Per-connection admission limits, protocol
-deadlines, request cancellation, streaming, and graceful shutdown remain
-unimplemented.
+A reusable bounded host-event queue provides producer backpressure and a
+timeout-capable interpreter receive path. The Hyper HTTP/1 adapter binds a
+configured IP literal and port, buffers request bodies up to the configured
+limit capped at 64 MiB, parses multipart form data into owned DTOs, invokes a
+VJ function or closure on the interpreter owner, and writes a structured
+response. The HTTP service shares the process host-service runtime. There is
+no per-connection admission limit, request deadline, or disconnect-driven VJ
+callback cancellation.
 
-Shutdown first stops accepting connections, then cancels request contexts,
-allows active handlers to finish until a configured deadline, closes remaining
-connections, and settles the server task. Transport and handler failures remain
-failures; they cannot be converted into a successful empty response.
+Standalone signal shutdown stops accepting connections, closes active
+connections, and drains in-flight HTTP callbacks before the host service exits.
+The `serve` API has no configured shutdown deadline or disconnect-driven
+request-task cancellation. Transport and handler failures remain failures;
+they cannot be converted into a successful empty response.
 
 ## Mature implementation evidence
 
@@ -114,7 +111,7 @@ failures; they cannot be converted into a successful empty response.
 - **Go:** `net/http` makes handler/request lifetime explicit: a handler must
   finish using its response writer before returning, and `Server.Shutdown`
   closes listeners and idle connections before waiting for active work. VJ
-  adopts request-scoped completion and staged graceful shutdown, but not Go's
+  adopts request-scoped completion, but not Go's
   goroutine-per-connection execution model. See the official
   [`net/http` server implementation](https://go.dev/src/net/http/server.go)
   and [`Server.Shutdown`](https://go.dev/src/net/http/server.go?s=79801%3A84098).
@@ -214,7 +211,8 @@ state-partitioning semantics.
    records its current restrictions. The first `Handler`, `Request`,
    `Response`, header, and server configuration types are declared in
    `std.http` and checked at the host ABI. Request contexts, cancellation,
-   streaming bodies, and configurable transport policy still need design.
+   streaming bodies and configurable transport policy remain open design
+   boundaries.
 2. **Implemented scheduler boundary:** the executable driver runs async
    `main`, waits for typed host-task completions, invokes owner-retained VJ
    callbacks, roots callback tasks until completion, and returns callback
@@ -225,20 +223,21 @@ state-partitioning semantics.
    release events drop retained closure roots. Integration tests exercise an
    async callback that suspends on a host task, returns through the host, and
    releases its registration. Cold-source and validated artifact tests cover
-   async entry execution. The default process host now has an HTTP event
-   producer; other asynchronous I/O services remain unimplemented.
+   async entry execution. The default process host has HTTP, filesystem,
+   database, sleep, and bcrypt service operations on the shared runtime.
 3. **Implemented event bridge and initial HTTP path:** async producers and the blocking interpreter
    owner share a bounded queue with backpressure, timed receive, draining
    close, and rejection after close. Tests cover capacity blocking/release,
    close with a blocked producer, draining, and invalid capacity. A CLI
   integration test sends a real TCP request through ordinary `vj run` and
   validates status, content type, and body. This smoke test does not prove
-  protocol parity or lifecycle behavior. A second ordinary-process test
+  protocol parity. A second ordinary-process test
   executes HTTP → VJ callback → awaited SQLite query → HTTP response, proving
   the shared host-service owner can wake the single VJ interpreter owner after
   an async database operation while the route closure retains its database
-  capability. Explicit deadlines, admission
-   limits, disconnect cancellation, streaming, and graceful shutdown remain.
+  capability. Explicit request deadlines, per-connection admission limits,
+  disconnect cancellation, and streaming remain open. Standalone signal
+  shutdown and active-callback draining are implemented.
 4. **Pattern router implemented:** `std.httpRouter` owns method/path dispatch
    in VJ and supports named single-segment `:parameter` patterns. `serve`
    compiles each route into path segments before accepting requests; request
@@ -292,8 +291,9 @@ cold-source/validated artifact async entries, and ordinary CLI HTTP requests
 for exact routes, dynamic parameters, literal precedence, ambiguous registration
 order, and 404. Middleware composition is covered through ordinary `vj run`:
 outermost-first wrappers affect both successful routes and generated 404s. The
-HTTP server has no graceful-shutdown or cancellation
-contract yet. The default replacement standard library is missing 11 modules
+Standalone signal shutdown stops listeners and drains an active HTTP callback.
+There is no configured shutdown deadline or disconnect-driven VJ callback
+cancellation. The default replacement standard library is missing 11 modules
 directly imported by VJBlog/Express; using the legacy standard library exposes
 465 unresolved names. Neither
 observation is an HTTP performance profile. VJBlog startup, request

@@ -2,11 +2,10 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-09-28
-Status: Phase 1 implemented; asynchronous file-content operations and application migration remain incomplete
-Scope: Filesystem paths, metadata, directory creation, text/binary IO, and async ownership for the replacement runtime
+Status: Synchronous path, metadata, directory, and UTF-8 read operations plus bounded asynchronous byte-file operations are implemented; asynchronous text reads and VJBlog media migration remain incomplete
+Scope: Filesystem paths, metadata, directory creation, file operations, and async ownership for the replacement runtime
 
 ## Problem evidence
 
@@ -75,8 +74,7 @@ disk IO itself becomes nonblocking. Sources: [Tokio filesystem module](https://d
 
 ## Candidate source API
 
-The names below describe the intended separation, not an implemented or
-finalized public API:
+The source API includes these synchronous path and metadata operations:
 
 ```vj
 import fs from "std.fs"
@@ -84,8 +82,6 @@ import fs from "std.fs"
 let entryRoot = fs.entryDirectory()
 let configuredRoot = fs.absolutePath("data")
 let metadata = fs.metadata(configuredRoot)
-let contents = await fs.readText(configuredRoot) // Planned; not implemented.
-await fs.writeText(configuredRoot, contents) // Planned; not implemented.
 ```
 
 The concrete API must define whether write
@@ -106,6 +102,14 @@ modification timestamp. Missing metadata and other metadata errors propagate
 as host failures. `exists` and kind checks return false for missing entries
 and propagate other metadata errors.
 
+`readText` reads one complete UTF-8 file synchronously and propagates IO or
+UTF-8 errors. The async standard-library API provides bounded worker-backed
+existence, file/directory checks, directory creation, byte writes, private
+atomic replacement, create-new writes, removal, commit, and scoped advisory
+locks. It does not provide async text reads or a text-write wrapper. The worker
+service bounds queued input at 128 MiB per filesystem scope; this is an
+admission budget, not a single-file size guarantee.
+
 ## Ownership and failure model
 
 - The CLI supplies the canonical entry source path to the process host. The
@@ -118,13 +122,13 @@ and propagate other metadata errors.
   queues. VJ tasks own only their completion state; OS file handles remain in
   the host until an operation completes or an explicit future handle API is
   designed.
-- Whole-file text reads validate UTF-8 before returning. Binary data needs a
-  byte-buffer type decision and is not smuggled through `string`.
+- Whole-file text reads validate UTF-8 before returning. Async file APIs use
+  the `Bytes` type for binary data.
 - `createDirectory` is idempotent for an already existing directory; it does
   not create parent directories and returns false for other creation failures.
-- `writeText` uses create/truncate semantics unless an explicit append or
-  atomic-replace API is designed. It does not silently create missing parent
-  directories.
+- Async `writeBytes` creates or truncates; private replacement atomically
+  replaces with owner-only permissions. Neither silently creates missing
+  parent directories.
 - Delete removes a file or an empty directory and never recursively deletes a
   directory tree. Recursive deletion, if needed, is a separately named,
   explicitly dangerous capability.
@@ -157,9 +161,9 @@ and propagate other metadata errors.
 3. Trace the exact file operations required by the new VJBlog handler and
    startup graph after the Express composition is replaced. Do not implement
    APIs used only by retired Express paths as a reason to keep Express alive.
-4. **Implemented:** add explicit one-level directory creation. Implement async
-   whole-file read/write behind a typed `intrinsic.fs` ABI. Keep blocking work
-   off the interpreter owner and bound queue capacity.
+4. **Partially implemented:** one-level directory creation and typed async
+   byte operations run on the bounded shared host-service workers. Async text
+   reads, a text-write wrapper, and complete media migration remain open.
 5. Add ordinary `vj run` tests for relative and absolute paths, non-UTF-8 and
    NUL rejection, missing and permission-denied paths, directory/file
    distinction, text encoding, write truncation, delete behavior, and async

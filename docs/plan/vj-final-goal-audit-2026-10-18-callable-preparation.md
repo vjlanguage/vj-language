@@ -1,8 +1,8 @@
 # Final-goal audit: checked callable preparation
 
 2026-10-18. **RED**. [Board](metrics/CURRENT.md).
-[Scoped evidence](evidence/checked-callable-preparation-20261018T072415Z/acceptance-scoped.json).
-[Design](../design/vj-checked-callable-preparation-2026-10-18.md).
+[Scoped evidence](evidence/checked-callable-preparation-20261018T072415Z/acceptance-scoped.json) (unavailable).
+[Design](../design/vj-checked-callable-body-boundary.md).
 
 One compiler authority defect is repaired: named and closure type-root/frame
 preparation, global lexical sharing and delayed lowering use checked entries.

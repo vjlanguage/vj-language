@@ -29,7 +29,7 @@ A controlled old/new ordinary startup cohort can estimate the mechanism's effect
 
 ## Measured candidate, 2026-10-03
 
-Evidence: [retained study](../plan/evidence/cpp-native-emitter-cost-study-2026-10-03/README.md). The ordinary source compiler uses the changed emitter; there is no prepared artifact lane. LLVM 18.1.8, AppleClang/libc++ ABI 1, ARM64 macOS, Node 24.14.1 and Express 5.2.1 are the measured environment.
+Evidence: [retained study](../plan/evidence/cpp-native-emitter-cost-study-2026-10-03/README.md) (unavailable). The ordinary source compiler uses the changed emitter; there is no prepared artifact lane. LLVM 18.1.8, AppleClang/libc++ ABI 1, ARM64 macOS, Node 24.14.1 and Express 5.2.1 are the measured environment.
 
 Ten alternating old/new instrumented application pairs, with the same full catalog and 1,000 validated public-read responses per process, measured:
 

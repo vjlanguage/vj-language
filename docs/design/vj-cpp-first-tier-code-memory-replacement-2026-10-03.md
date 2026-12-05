@@ -277,4 +277,4 @@ configurations, full-product sanitizers, valid-artifact startup and CPU-heavy
 application qualification remain open. The broader mainstream-language goal
 remains active.
 
-[Current rebuilt-product results](vj-cpp-direct-code-owner-five-policy-results-2026-10-04.md).
+[Dated rebuilt-product report; acquisition unavailable](vj-cpp-direct-code-owner-five-policy-results-2026-10-04.md).

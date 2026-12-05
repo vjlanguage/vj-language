@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-02. Status: implemented, qualified, measured, then removed from production. C++ only; no Rust/Cargo changes. Full language goal remains incomplete.
 
@@ -82,9 +81,9 @@ The current strategy owner rejects every asynchronous function before examining 
 
 Warm artifacts, writes/media, peak memory, longer steady-state acceptance, platform coverage and complete native continuations remain incomplete. No completion percentage is assigned.
 
-- [Five-flag measurements](../plan/evidence/cpp-compact-execution-image-2026-10-02/summary.json)
-- [Short direct control](../plan/evidence/cpp-compact-execution-image-2026-10-02/controlled-summary.json)
-- [Extended direct control](../plan/evidence/cpp-compact-execution-image-2026-10-02/long-controlled-summary.json)
-- [Candidate implementation snapshots and diff](../plan/evidence/cpp-compact-execution-image-2026-10-02/component.diff)
-- [Retained-fix verification](../plan/evidence/cpp-compact-execution-image-2026-10-02/post-rejection-checks.json)
-- [Evidence identities](../plan/evidence/cpp-compact-execution-image-2026-10-02/SHA256-MANIFEST.json)
+- [Five-flag measurements](../plan/evidence/cpp-compact-execution-image-2026-10-02/summary.json) (unavailable)
+- [Short direct control](../plan/evidence/cpp-compact-execution-image-2026-10-02/controlled-summary.json) (unavailable)
+- [Extended direct control](../plan/evidence/cpp-compact-execution-image-2026-10-02/long-controlled-summary.json) (unavailable)
+- [Candidate implementation snapshots and diff](../plan/evidence/cpp-compact-execution-image-2026-10-02/component.diff) (unavailable)
+- [Retained-fix verification](../plan/evidence/cpp-compact-execution-image-2026-10-02/post-rejection-checks.json) (unavailable)
+- [Evidence identities](../plan/evidence/cpp-compact-execution-image-2026-10-02/SHA256-MANIFEST.json) (unavailable)

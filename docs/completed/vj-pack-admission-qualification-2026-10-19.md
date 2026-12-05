@@ -2,7 +2,7 @@
 
 **Scoped delivery passed; complete replacement gate false; goal active.**
 
-[Current board](../plan/metrics/CURRENT.md) · [Observation](../plan/metrics/vj-progress-observation-2026-10-19-pack-admission.json) · [Raw verification](../plan/evidence/pack-transaction-20261019T033145Z/verification-scoped.json) · [Byte seal](../plan/evidence/pack-transaction-20261019T033145Z/seal-scoped.json).
+[Current board](../plan/metrics/CURRENT.md) · [Observation](../plan/metrics/vj-progress-observation-2026-10-19-pack-admission.json) · [Raw verification](../plan/evidence/pack-transaction-20261019T033145Z/verification-scoped.json) (unavailable) · [Byte seal](../plan/evidence/pack-transaction-20261019T033145Z/seal-scoped.json) (unavailable).
 
 ## Problem and design
 

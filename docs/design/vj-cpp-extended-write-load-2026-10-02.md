@@ -20,7 +20,7 @@ database-write build records contain the exact commands and binary identities.
 ## Absolute medians
 
 Cells show VJ / paired Node medians. All values and each round are retained in
-[the summary](../plan/evidence/cpp-extended-write-load-2026-10-02/summary.json).
+[the summary](../plan/evidence/cpp-extended-write-load-2026-10-02/summary.json) (unavailable).
 End RSS is not peak memory. Load durations range from roughly 26 to 55 seconds
 per process across both runtimes; this is not a long-duration soak.
 
@@ -111,7 +111,7 @@ absent. All acquisition files must be fresh for a rerun. The summarizer requires
 the original frozen database-write product stage; the archive checksum manifest
 can be verified independently.
 
-[Retained evidence and checksums](../plan/evidence/cpp-extended-write-load-2026-10-02/SHA256SUMS.json)
+[Retained evidence and checksums](../plan/evidence/cpp-extended-write-load-2026-10-02/SHA256SUMS.json) (unavailable)
 include all reports, logs, command records, root counters, both driver versions,
 the summarizer and identity postchecks. Full application differential parity,
 normal warm artifacts, peak memory, long-duration lifecycle behavior and other

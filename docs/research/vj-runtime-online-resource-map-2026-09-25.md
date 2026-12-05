@@ -1,8 +1,7 @@
 # VJ Runtime Redesign: Online Resource Map
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 This page organizes authoritative design documents and source code by the VJ architecture questions they can help answer. It is a research index, not a porting checklist. Every adopted mechanism must be justified against VJ semantics and measured on the ordinary `vj run` product path. The broader existing study is [VJ Startup and Runtime Competitive Research](vj-startup-and-runtime-competitive-research-2026-09-21.md).
 

@@ -18,7 +18,7 @@ to implement new semantics, migrate languages, resume retired queues, or publish
 | --- | --- | --- |
 | P0 | Root README, docs/README.md, docs/design/README.md | Old current-priority labels routed readers to retired release/workflow work. Entry points corrected; linked bodies classified in the complete lifecycle inventory. |
 | P0 | AGENTS.md | Add accepted direction and mandatory three-question review. Date-bound summaries replaced by owner-scoped source inspection; historical decisions retained. |
-| P1 | docs/design/vj-replacement-implementation-language-decision-2026-09-27.md; docs/design/vj-runtime-architecture-2026-09-28.md; recent vj-cpp-* records | Rust/Cargo selection and implementation snapshots coexist with recent C++ product work. Owners and source routing are reconciled in the current source-state reference; historical results remain scoped. No strategy change inferred. |
+| P1 | docs/design/vj-replacement-implementation-language-decision-2026-09-27.md; docs/design/vj-runtime-architecture-2026-09-28.md; recent vj-cpp-* records | Rust/Cargo selection and implementation snapshots coexist with recent C++ product work. Owners and source routing are reconciled in the November architecture map; historical results remain scoped. No strategy change inferred. |
 | P1 | docs/design/architecture-overview.md; architecture.md; parser/type/IR references | Older architecture is historical; current navigation routes through accepted policy and source-state scopes. |
 | P1 | docs/project/RELEASE.md; docs/stages/README.md; docs/plan/vj-product-direction-2026-07-18.md and linked replacement queues | Historical release and roadmap authority removed through explicit applicability notices and corrected entry routes; results and unfinished historical checkboxes retained. |
 | P2 | docs/guides/first-time-setup.md; docs/guides/TESTING.md; docs/CONTRIBUTING.md; docs/reference/; docs/features/package-manager.md | Current guides rewritten against owners; old references and examples classified as unqualified historical material. No new execution acceptance claimed. |
@@ -80,7 +80,7 @@ closed; language implementation work requires its own task scope.
 
 ## Completion evidence
 
-The final audit links the source-state reference, current guides, website checks,
+The final audit links the source-state checkpoint, current guides, website checks,
 and full lifecycle/link inventory. The embedded maintenance check passes across
 all 1,113 project Markdown files at the recorded snapshot. All 904 retained VJ
 examples remain unqualified historical/scoped examples; none was promoted to current

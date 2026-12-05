@@ -27,7 +27,7 @@ Backend benefit is trustworthy concurrent-write diagnosis. Agent benefit is repr
 
 ## Pool observation component checkpoint
 
-[ASan/UBSan component evidence](../plan/evidence/cpp-database-observation-component-20261008T081111Z/README.md) passes slot/generation reuse and grant-versus-binding observations, with unchanged input hashes. Read-only C++ review reports no actionable issue. The service does not yet emit these fields, and SQL identity/transaction retirement observation remain unimplemented. Architecture review of the full contract remains pending. The production binary and its scored results are unchanged.
+[ASan/UBSan component evidence](../plan/evidence/cpp-database-observation-component-20261008T081111Z/README.md) (unavailable) passes slot/generation reuse and grant-versus-binding observations, with unchanged input hashes. Read-only C++ review reports no actionable issue. The service does not yet emit these fields, and SQL identity/transaction retirement observation remain unimplemented. Architecture review of the full contract remains pending. The production binary and its scored results are unchanged.
 
 
 ## Architecture review decisions
@@ -50,7 +50,7 @@ The service now stages accepted Begin origin on retirement ownership, constructs
 Initial C++ review identified missing successful-open row attribution and premature failed-Begin attribution. Both were corrected, and re-review reports no new issue. Failed/abandoned Begin attempts remain identifiable through their accepted job and retirement candidate; they are not labeled as published transaction capabilities. Component qualification is recorded separately below.
 
 
-[Final component evidence](../plan/evidence/cpp-database-owner-identity-final-20261008T081719Z/README.md) passes ASan/UBSan service/window tests and JSON origin/probe checks. It covers 156 tasks, 17 published pool origins, 23 published transaction origins and two writable-query classification probes. SQL registry and native-retirement event integration remain pending. No production or performance gate is transferred to the changed source.
+[Final component evidence](../plan/evidence/cpp-database-owner-identity-final-20261008T081719Z/README.md) (unavailable) passes ASan/UBSan service/window tests and JSON origin/probe checks. It covers 156 tasks, 17 published pool origins, 23 published transaction origins and two writable-query classification probes. SQL registry and native-retirement event integration remain pending. No production or performance gate is transferred to the changed source.
 
 
 ## Atomic statement registry component checkpoint
@@ -59,7 +59,7 @@ The exact-byte registry now stages a single execution-owner reservation before t
 
 Full schema 3 and window schema 4 emit SQL hex dictionaries and registry completion receipts; each SQL job/exemplar carries statement ordinal and parameter count. Parameter values remain excluded. Older diagnostic consumers require explicit schema updates; old acquisitions retain their original schema and evidence.
 
-[Final component evidence](../plan/evidence/cpp-database-sql-identity-final-20261008T082147Z/README.md) passes ASan/UBSan registry/service/window tests, C++ review and complete dictionary/reference validation. The first validation attempt wrongly required an epoch inside window exemplars; the corrected checker uses the containing window epoch and retains the failed attempt. Native-retirement events, writer timestamps and a fresh product acquisition remain pending.
+[Final component evidence](../plan/evidence/cpp-database-sql-identity-final-20261008T082147Z/README.md) (unavailable) passes ASan/UBSan registry/service/window tests, C++ review and complete dictionary/reference validation. The first validation attempt wrongly required an epoch inside window exemplars; the corrected checker uses the containing window epoch and retains the failed attempt. Native-retirement events, writer timestamps and a fresh product acquisition remain pending.
 
 
 ## Writer and retirement observation semantics
@@ -71,13 +71,13 @@ Schema 5 (full) and schema 6 (windows) add owner_retirement_observed and owner_r
 Retirement events release writer authority before output. Opt-in stream I/O and flushing are diagnostic overhead and must not be interpreted as uninstrumented performance. Multiple timelines may share one append file through distinct streams. A process-wide output mutex spans opening header+flush, individual retirement event+flush, and the entire final dictionary/job/window batch through close. This fixes interleaving at the journal owner rather than adding malformed-line recovery. Raw acquisition containing eight malformed rows is retained as unqualified evidence.
 
 
-[Final retirement component evidence](../plan/evidence/cpp-database-retirement-final-20261008T082859Z/README.md) passes ASan/UBSan service checks with full/window/disabled observation and read-only C++ review. Full and window ledgers each retain 47 unique acknowledgements (45 bound, two unbound) with exact counts and valid phase ordering. This qualifies observation structure only; fresh ordinary-product build/gates and instrumented workload acquisition remain required.
+[Final retirement component evidence](../plan/evidence/cpp-database-retirement-final-20261008T082859Z/README.md) (unavailable) passes ASan/UBSan service checks with full/window/disabled observation and read-only C++ review. Full and window ledgers each retain 47 unique acknowledgements (45 bound, two unbound) with exact counts and valid phase ordering. This qualifies observation structure only; fresh ordinary-product build/gates and instrumented workload acquisition remain required.
 
 ## Optional native failure phase extension
 
 Full job rows and window maximum-job exemplars now expose `nativeErrorPhaseSchema: 1` and `workerErrorPhase`. Values are 0 unknown/no error, 1 prepare, 2 bind, 3 step, 4 statement release/reset, and 5 transaction control. Existing row schemas and identities remain unchanged; this is an additive independently versioned observation. A successful native completion has phase zero. Unknown validation, allocation, setup and cleanup failures must not be inferred as step failures. The field describes the failing API boundary, not lock-holder identity or elapsed phase duration.
 
-Evidence: [corrected component gates](../plan/evidence/cpp-native-error-phase-components-20261008T092432Z/corrected/result.json), [full/window serialization](../plan/evidence/cpp-native-error-phase-components-20261008T092432Z/corrected/serialization-result.json), [mixed native step failure](../plan/evidence/cpp-native-error-phase-diagnostic-20261008T092703Z/native-phase-check.json).
+Evidence: [corrected component gates](../plan/evidence/cpp-native-error-phase-components-20261008T092432Z/corrected/result.json) (unavailable), [full/window serialization](../plan/evidence/cpp-native-error-phase-components-20261008T092432Z/corrected/serialization-result.json) (unavailable), [mixed native step failure](../plan/evidence/cpp-native-error-phase-diagnostic-20261008T092703Z/native-phase-check.json) (unavailable).
 
 ## Optional native attempt accounting extension
 
@@ -85,4 +85,4 @@ Full job rows and window exemplars expose `workerAttemptsSchema: 1`, `nativeAtte
 
 The synthetic resumed-row fixture independently checks final-attempt phase intervals separately from cumulative totals. Actual service fixture observations retain 163 full rows and 217 window exemplars, including real BUSY resumption. They intentionally contain exactly one premature DbOpen Task settlement: its rejected native publication reports an incomplete service ledger. Validators must authenticate that known fixture failure and reject additional failures; they must not relabel the ledger complete. Ownership acknowledgement counts, SQL dictionary ordinals and decoded byte totals are reconciled independently.
 
-Evidence: [component observations](../plan/evidence/cpp-cooperative-query-observation-v3-20261008T105900Z/result.json), [stronger retained-byte validation](../plan/evidence/cpp-cooperative-query-observation-v3-20261008T105900Z/auxiliary-recheck-result.json). This extension qualifies diagnostic structure, not product performance.
+Evidence: [component observations](../plan/evidence/cpp-cooperative-query-observation-v3-20261008T105900Z/result.json) (unavailable), [stronger retained-byte validation](../plan/evidence/cpp-cooperative-query-observation-v3-20261008T105900Z/auxiliary-recheck-result.json) (unavailable). This extension qualifies diagnostic structure, not product performance.

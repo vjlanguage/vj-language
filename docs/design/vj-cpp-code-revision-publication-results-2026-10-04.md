@@ -66,15 +66,15 @@ This component capture is not a sealed release or application performance experi
 Vendored compiler warnings are retained; successful commands do not mean warning-free
 builds.
 
-[Acquisition summary](../plan/evidence/cpp-code-revision-publication-final-2026-10-04/summary.json).
+[Acquisition summary](../plan/evidence/cpp-code-revision-publication-final-2026-10-04/summary.json) (unavailable).
 The 44 pinned Rust/Cargo files under `engine/` remained unchanged; verification
 is recorded separately and does not inventory new unlisted files. No Rust implementation was changed for this work.
 
 ## Acquisitions
 
-- [Final source-bound acquisition](../plan/evidence/cpp-code-revision-publication-final-2026-10-04/commands.json): completed successfully; the summary, command receipts and per-binary manifests are the authoritative component evidence.
-- [Initial rejected capture](../plan/evidence/cpp-code-revision-publication-2026-10-04/rejection.json): Native fixture referenced the absent strategy executor and failed to link. Review also identified exact-size global metadata growth and an ineligible Tiered/Trace compilation assertion. Production growth and fixture boundaries were corrected.
-- [Second rejected capture](../plan/evidence/cpp-code-revision-publication-reviewed-2026-10-04/rejection.json): new Typed fixture attempted to create an async child for a synchronous reader. The interface correctly rejected it. A checked async wrapper now calls the synchronous reader; production behavior was not weakened.
+- [Final source-bound acquisition](../plan/evidence/cpp-code-revision-publication-final-2026-10-04/commands.json) (unavailable): completed successfully; the summary, command receipts and per-binary manifests are the authoritative component evidence.
+- [Initial rejected capture](../plan/evidence/cpp-code-revision-publication-2026-10-04/rejection.json) (unavailable): Native fixture referenced the absent strategy executor and failed to link. Review also identified exact-size global metadata growth and an ineligible Tiered/Trace compilation assertion. Production growth and fixture boundaries were corrected.
+- [Second rejected capture](../plan/evidence/cpp-code-revision-publication-reviewed-2026-10-04/rejection.json) (unavailable): new Typed fixture attempted to create an async child for a synchronous reader. The interface correctly rejected it. A checked async wrapper now calls the synchronous reader; production behavior was not weakened.
 
 Failed captures, commands, source copies, logs and process receipts remain retained.
 Their successful narrow gates do not rehabilitate the rejected acquisition.

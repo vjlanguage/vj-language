@@ -28,6 +28,7 @@ GRAMMAR_ACTION_TEST = ROOT / "tests/doctest/parser/test_llstar_parser.cpp"
 INVENTORY = ROOT / "docs/plan/vj-language-syntax-inventory.md"
 DESIGN_GRAMMAR = ROOT / "docs/design/grammar.md"
 LANGUAGE_REFERENCE = ROOT / "docs/reference/language-reference.md"
+LEXER_IMPL = ROOT / "src/lexer/lexer.cpp"
 ARRAY_MODULE = ROOT / "stdlib/std/array.vj"
 API_REFERENCE = ROOT / "docs/reference/api-reference.md"
 OPERATOR_MATRIX = ROOT / "docs/plan/vj-language-operator-capability-matrix.md"
@@ -456,9 +457,10 @@ def check_grammar_source_authority() -> None:
     grammar = DESIGN_GRAMMAR.read_text()
     reference = LANGUAGE_REFERENCE.read_text()
     required_grammar_markers = (
-        "Checked EBNF reference; not executable grammar source",
+        "Partial EBNF reference; not executable grammar source",
         "The executable grammar source of truth is",
-        "This document is reference material checked by",
+        "The contract checker verifies rule inventory",
+        "does not compare every EBNF production body",
     )
     missing_grammar = [marker for marker in required_grammar_markers
                        if marker not in grammar]
@@ -475,6 +477,49 @@ def check_grammar_source_authority() -> None:
     if missing_reference:
         raise SystemExit(
             "language reference authority declaration missing: " + ", ".join(missing_reference)
+        )
+
+
+def check_language_reference_keywords() -> None:
+    lexer = LEXER_IMPL.read_text()
+    reference = LANGUAGE_REFERENCE.read_text()
+    lexer_keywords = set(re.findall(
+        r'\{"([a-zA-Z_]+)",\s*TokenType::KW_[A-Z_]+\}', lexer
+    ))
+    section = reference.split("### Keywords", 1)[1].split("### Keyword capability status", 1)[0]
+    fences = re.findall(r"```[^\n]*\n(.*?)```", section, flags=re.DOTALL)
+    if not fences:
+        raise SystemExit("language reference keyword list is missing")
+    documented = set(re.findall(r"\b[a-z][a-z_]*\b", fences[0]))
+    future_section = reference.split("### Future Keyword Candidates", 1)[1].split("### ", 1)[0]
+    future_fences = re.findall(r"```[^\n]*\n(.*?)```", future_section, flags=re.DOTALL)
+    future = set(re.findall(r"\b[a-z][a-z_]*\b", future_fences[0])) if future_fences else set()
+    missing = sorted(lexer_keywords - documented)
+    stale = sorted(documented - lexer_keywords)
+    reserved_future = sorted(lexer_keywords & future)
+    if missing or stale or reserved_future:
+        raise SystemExit(
+            "language reference keyword drift: "
+            f"missing={missing}, stale={stale}, reserved_future_candidates={reserved_future}"
+        )
+
+
+def check_api_reference_modules() -> None:
+    reference = API_REFERENCE.read_text()
+    table = reference.split("| Module | Source |", 1)[1].split("\n\n", 1)[0]
+    modules = set(re.findall(r"\b(std\.[a-zA-Z][a-zA-Z0-9_]*)\b", table))
+    missing = sorted(
+        module for module in modules
+        if not (ROOT / "stdlib/std" / f"{module.removeprefix('std.')}.vj").is_file()
+    )
+    links = re.findall(r"\]\((\.\./\.\./stdlib/std/[^)]+)\)", reference)
+    broken_links = sorted(
+        link for link in links if not (API_REFERENCE.parent / link).resolve().is_file()
+    )
+    if missing or broken_links:
+        raise SystemExit(
+            f"API reference module mismatch: missing modules={missing}, "
+            f"broken source links={broken_links}"
         )
 
 
@@ -700,6 +745,8 @@ def main() -> int:
     check_grammar_action_regression_evidence()
     check_grammar_graph_contract()
     check_grammar_source_authority()
+    check_language_reference_keywords()
+    check_api_reference_modules()
     check_ebnf_rule_coverage()
     check_operator_matrix(token_text, args.write_operator_matrix)
     check_syntax_inventory()
@@ -713,6 +760,8 @@ def main() -> int:
     print("Grammar action child-preservation regressions are registered in the LL(*) parser suite.")
     print("Grammar graph reachability and alternative ownership have runtime test evidence.")
     print("Grammar and language-reference documents declare their source-authority roles.")
+    print("Language reference keyword lists match the lexer reservation table.")
+    print("API reference module links resolve to maintained standard-library files.")
     print(f"Operator capability matrix classifies {len(operator_rows())} operator-like tokens.")
     print("Generated syntax inventory has one explicit row per token and grammar rule.")
     print("Active VJ source uses canonical module-alias imports.")

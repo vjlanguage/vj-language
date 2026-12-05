@@ -1,8 +1,7 @@
 # VJ lazy startup materialization contract
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 This contract defines the P2-01 boundary between a relocatable startup image
 and process-local VM objects. A startup image carries bytecode descriptors and

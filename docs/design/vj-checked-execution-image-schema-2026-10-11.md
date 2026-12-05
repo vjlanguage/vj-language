@@ -1,85 +1,25 @@
 # Checked Execution Image Schema
 
-## Purpose
+## Retained wire format
 
-The current VJ artifact is an incremental execution-image implementation.
-Format version 9 carries the version-5 type-transfer, function-certificate,
-and `VLY1` value-layout sections plus an authenticated
-pointer-free `EXI1` section for block plans, operation plans and native instruction
-metadata. The loader restores block and operation plans without rerunning CFG
-or opcode classification. Call-site objects and process-local capability
-binding are still runtime-derived, so the complete replacement image is not
-implemented yet.
+The current format version is defined in
+[checked_artifact_format.hpp](../../include/vj/checked_artifact_format.hpp).
+The encoder and decoder own the section order and bounds. The envelope
+checks the paired producer and a content digest over the artifact.
+[Artifact encoder and decoder](../../engine/cpp/include/vj/checked_program_artifact.hpp)
 
-## Image layers
+The decoder requires a construction catalog and explicit execution order.
+It links the catalog, compares the derived tables and type facts with the
+serialized data, and restores the component from the decoded layouts and
+execution image. A malformed optional native section rejects the artifact.
 
-The image is one immutable, self-contained package with four sections:
+Source launch freezes a checked component in memory. Artifact production
+writes the component through the encoder. Both routes publish a component
+for the shared runtime.
+[Source preparation and artifact production](../../engine/cpp/src/cpp_product_artifact.cpp) ·
+[Round-trip and retired-section tests](../../tests/doctest/engine/component_product_session_test.cpp)
 
-1. **Identity and manifest**
-   - format version and section table;
-   - compiler and runtime ABI identities;
-   - target architecture and value-layout policy;
-   - source/import fingerprints and dependency identities;
-   - entry function, initializer list, and maximum frame budget.
-2. **Semantic interface**
-   - canonical type graph and nominal ownership metadata;
-   - host nominal and host signature bindings;
-   - function signatures, result types, exported names, globals, captures, and
-     literals;
-   - package dependency interfaces needed for host and import validation.
-3. **Canonical checked program**
-   - every admitted function descriptor, parameter, block, instruction, Phi,
-     call argument, and type anchor;
-   - admitted scalar value and local types;
-   - closure and body-materialization status;
-   - checked aggregate layout plan and complete type-transfer facts.
-4. **Runtime baseline image**
-   - `VLY1` value layouts and frame ranges embedded in the `EXI1` image;
-   - direct, indirect, and closure call sites;
-   - operation plans and host-effect bindings;
-   - continuation metadata and optional native baseline sections;
-   - root-liveness maps may remain a validated lazy subsection because they are
-     execution metadata, not semantic authority.
-
-Every section is length-bounded and independently checksummed. The manifest
-binds section versions and offsets to the package identity. No section contains
-AST pointers, process addresses, allocator handles, callbacks, or runtime-owned
-arena identifiers.
-
-## Loader verifier
-
-The loader must perform these checks before publishing an image:
-
-1. validate the header, target ABI, compiler identity, section bounds, and
-   complete package digest;
-2. validate canonical type identities, graph edges, nominal ownership, and
-   section-local counts;
-3. validate that function descriptors, CFG indices, Phi edges, call arguments,
-   anchors, captures, signatures, and transfer facts agree in dimensions and
-   canonical identities;
-4. validate aggregate layouts, host operations, entry constraints, initializer
-   constraints, frame word budgets, and fallback metadata;
-5. construct the shared immutable owners in one publication transaction.
-
-The verifier must reject malformed or incompatible images. It must not call the
-source semantic analyzer, rediscover the source graph, or rerun the complete
-raw-table admission pass. A failed optional native or optimized section falls
-back to the canonical checked baseline without changing the image owner.
-
-## Producer contract
-
-The producer receives a fully checked `CheckedSourceProgram` and its frozen
-`CheckedComponentProgram`. It serializes the exact owners that were already
-validated. Serialization is the only place that may translate compiler-owned
-identities into image-local indices. The producer must verify that all derived
-vectors have the same function count before writing any section.
-
-The source compiler and explicit artifact compiler must use this same producer.
-The source launch may build the image when no package exists, but the runtime
-must consume the image interface; it must not run a second admission pipeline
-after production.
-
-## Migration order
+## Historical v9 migration
 
 1. Add pointer-free image data structures and bounded section readers. **Done
    for the version-9 table, type-transfer, function-certificate, value-layout,

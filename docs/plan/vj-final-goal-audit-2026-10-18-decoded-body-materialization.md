@@ -1,7 +1,7 @@
 # Final-goal audit: decoded named-body materialization
 
 RED; goal active. [Board](metrics/CURRENT.md).
-[Authenticated evidence](evidence/decoded-body-materialization-20261018T102415Z/acceptance-scoped.json).
+[Authenticated evidence](evidence/decoded-body-materialization-20261018T102415Z/acceptance-scoped.json) (unavailable).
 
 G0/8, portable consumers0/6, two known blocker families open, P0 accepted/6 unknown.
 No Node comparison ran. Decoded named bodies execute through the existing

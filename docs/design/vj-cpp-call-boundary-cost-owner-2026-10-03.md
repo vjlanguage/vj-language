@@ -30,7 +30,7 @@ The correction retains all attempted-phase counts but clocks only an approximate
 
 The sparse candidate passes disabled/enabled assertion-active typed component checks and read-only C++ review. Its small component fixtures emit 77 records and 231 attempted sections with zero selected timing samples, which is expected and does not imply zero CPU cost. Full Debug qualification passes 58/58; five ReleaseFast products and fifteen route checks pass in zig-out/performance/cpp-call-cost-sparse-observer-2026-10-03. Sparse real-workload acquisition is running. Current comparative scores remain unknown. Reacquire real-workload sparse records and a frozen disabled-observer control before making performance claims or choosing the call/action replacement.
 
-[Archived complete-timing observations and exact frozen source](../plan/evidence/cpp-call-boundary-cost-owner-2026-10-03/README.md).
+[Archived complete-timing observations and exact frozen source](../plan/evidence/cpp-call-boundary-cost-owner-2026-10-03/README.md) (unavailable).
 
 ## Sparse terminal evidence and next root boundary
 
@@ -40,4 +40,4 @@ A source audit identifies a concrete handoff mismatch: the async caller flattens
 
 LLVM [GC safepoints](https://llvm.org/docs/Statepoints.html) tie live reference availability to legal collection points. Borrow that invariant, not LLVM moving-pointer machinery: VJ uses authenticated handles and must preserve its own collector and Task ownership. Before changing spawn ABI, enumerate all collection-capable calls during body materialization, child construction and publication; require forced-collection, closure/shared-cell, external callback, failure/retry and independent-instance acceptance. Then compare frozen products through unchanged ordinary workloads. Startup materialization and full native coverage remain separate deliverables.
 
-[Raw sparse records, summaries, commands, identities and review](../plan/evidence/cpp-call-cost-sparse-observer-2026-10-03/README.md).
+[Raw sparse records, summaries, commands, identities and review](../plan/evidence/cpp-call-cost-sparse-observer-2026-10-03/README.md) (unavailable).

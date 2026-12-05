@@ -58,7 +58,7 @@ correctness in Docker.
 
 ### Scoped P2 post-warmup performance module
 
-**p2-canonical-freeze-postwarmup-performance-abba** passed scoped measurement acceptance on native ARM64 ReleaseFast with four B-A-A-B runs, response replay and paired confidence intervals. The A/B p95 ratios for source/program/AOT were 1.0319, 1.0173 and 1.0209; the throughput ratios were 0.9937, 0.9934 and 0.9948. Every 95% interval overlaps 1, so this does not establish a latency or throughput gain. It adds one unique measurement-module point; promotion-event latency and the parent P2 optimization contract remain pending. [Module receipt](evidence/ga-modules/p2-canonical-freeze-postwarmup-performance-abba/module-receipt.json) · [ABBA comparison](evidence/native-arm64-p2-canonical-elision-promotion-latency-abba-20261112-r1-local/comparison.json).
+**p2-canonical-freeze-postwarmup-performance-abba** passed scoped measurement acceptance on native ARM64 ReleaseFast with four B-A-A-B runs, response replay and paired confidence intervals. The A/B p95 ratios for source/program/AOT were 1.0319, 1.0173 and 1.0209; the throughput ratios were 0.9937, 0.9934 and 0.9948. Every 95% interval overlaps 1, so this does not establish a latency or throughput gain. It adds one unique measurement-module point; promotion-event latency and the parent P2 optimization contract remain pending. [Module receipt](evidence/ga-modules/p2-canonical-freeze-postwarmup-performance-abba/module-receipt.json) · [ABBA comparison](evidence/native-arm64-p2-canonical-elision-promotion-latency-abba-20261112-r1-local/comparison.json) (unavailable).
 
 ### Latest scoped P2 owner-wakeup lifecycle module
 
@@ -71,7 +71,7 @@ correctness/lifecycle point. It is not a latency benchmark or P2 contract closur
 
 ### Latest scoped P1 Express host-effect attribution module
 
-**p1-current-express-host-effect-fallback** passed on ARM64 ReleaseFast producer `5a7ab8aff92e0e3e4ebc3ac3a258fd6605cba8e7dd4fbacdccf0f1a96ec35970`: 40 Express responses validated in each source/program lane, with matching canonical responses. Each lane recorded exactly one checked `CALL_HOST` at host module 10 ordinal 33 and one native `HostDeferred` handoff; source had nine total checked dispatch steps, program one. This confirms the remaining dispatch is the host-effect/cancellation boundary; checked fallback remains required. The module adds one point; P1 performance closure remains pending. No latency, throughput, Node ratio or confidence interval was measured. [Module receipt](evidence/ga-modules/p1-current-express-host-effect-fallback/module-receipt.json) · [Attribution](evidence/native-arm64-p1-current-a-profile-express-20261112-local/analysis.json).
+**p1-current-express-host-effect-fallback** passed on ARM64 ReleaseFast producer `5a7ab8aff92e0e3e4ebc3ac3a258fd6605cba8e7dd4fbacdccf0f1a96ec35970`: 40 Express responses validated in each source/program lane, with matching canonical responses. Each lane recorded exactly one checked `CALL_HOST` at host module 10 ordinal 33 and one native `HostDeferred` handoff; source had nine total checked dispatch steps, program one. This confirms the remaining dispatch is the host-effect/cancellation boundary; checked fallback remains required. The module adds one point; P1 performance closure remains pending. No latency, throughput, Node ratio or confidence interval was measured. [Module receipt](evidence/ga-modules/p1-current-express-host-effect-fallback/module-receipt.json) · [Attribution](evidence/native-arm64-p1-current-a-profile-express-20261112-local/analysis.json) (unavailable).
 
 ### Latest scoped P1 typed-slot service-attribution module
 
@@ -83,11 +83,11 @@ Express, Blog API, migration and worker. The 23 checked dispatches reconcile to
 baseline execution. This adds one diagnostic point only; no before/after
 reduction, performance gain, Node ratio or P1 contract closure was measured.
 [Module receipt](evidence/ga-modules/p1-current-typed-slot-service-attribution/module-receipt.json)
-· [Attribution](evidence/native-arm64-p1-typedslot-function-opcode-20261111-local/function-opcode-attribution.json).
+· [Attribution](evidence/native-arm64-p1-typedslot-function-opcode-20261111-local/function-opcode-attribution.json) (unavailable).
 
 ### Latest scoped P2 memory-reduction module
 
-**p2-intermediate-canonical-freeze-rss** passed on ARM64 ReleaseFast producer `5a7ab8aff92e0e3e4ebc3ac3a258fd6605cba8e7dd4fbacdccf0f1a96ec35970`. In repeated B-A-A-B source/program Blog runs, sampled peak RSS means decreased for all fully observed service roles: source API 165,024 to 161,824 KiB (−1.94%); source worker 40,528 to 39,688 KiB (−2.07%); program API 117,888 to 114,696 KiB (−2.71%); program worker 33,432 to 32,608 KiB (−2.46%). Every run passed scoped correctness and canonical response/database parity. Migration sampling was incomplete and excluded. The 50 ms sampled peaks are not true high-water marks; no latency, throughput, confidence interval or Node ratio was collected. This adds one unique point; the parent P2 service/performance contract remains pending. [Module receipt](evidence/ga-modules/p2-intermediate-canonical-freeze-rss/module-receipt.json) · [ABBA comparison](evidence/native-arm64-p2-canonical-elision-rss-abba-20261112-local/comparison.json).
+**p2-intermediate-canonical-freeze-rss** passed on ARM64 ReleaseFast producer `5a7ab8aff92e0e3e4ebc3ac3a258fd6605cba8e7dd4fbacdccf0f1a96ec35970`. In repeated B-A-A-B source/program Blog runs, sampled peak RSS means decreased for all fully observed service roles: source API 165,024 to 161,824 KiB (−1.94%); source worker 40,528 to 39,688 KiB (−2.07%); program API 117,888 to 114,696 KiB (−2.71%); program worker 33,432 to 32,608 KiB (−2.46%). Every run passed scoped correctness and canonical response/database parity. Migration sampling was incomplete and excluded. The 50 ms sampled peaks are not true high-water marks; no latency, throughput, confidence interval or Node ratio was collected. This adds one unique point; the parent P2 service/performance contract remains pending. [Module receipt](evidence/ga-modules/p2-intermediate-canonical-freeze-rss/module-receipt.json) · [ABBA comparison](evidence/native-arm64-p2-canonical-elision-rss-abba-20261112-local/comparison.json) (unavailable).
 
 The dated notes below preserve the score and evidence visible at each historical
 checkpoint. Their family fractions are not additional overall scores. The only
@@ -148,7 +148,7 @@ The 2026-11-10 follow-up ledger is **20/35 checkpoints (57.14%)** after excludin
 
 The 2026-11-11 P1 `safeRequestId` ARM64 acquisition passed its correctness smoke on the exact ReleaseFast producer: baseline and candidate each completed the public-read route checks with request-ID echo and response validation. Performance timing was deferred because the predeclared host-admission rule was not met; the visible Cursor extension-host process alone consumed about one CPU core. This is setup/correctness evidence only: P1 remains 0/1, the follow-up checkpoint ledger remains 20/35, and cumulative GA remains 18/26 (69.23%). No x86 performance result is used.
 
-The 2026-11-11 ARM64 request-ID correctness follow-up also matched baseline and candidate across six cases each: a valid 36-byte ID, empty ID with correlation fallback, disallowed ASCII with and without correlation fallback, and the 128/129-byte boundary. All 12 responses had equal status/body/application headers; both read-only database copies retained the seed digest. This closes only the selected behavior check; P1 remains **0/1**, follow-up remains **20/35 checkpoints and 3/7 contracts**, and GA remains **18/26 (69.23%)**. Timing was not collected. [Result](evidence/native-arm64-p1-safe-request-id-abba-20261110-local/request-id-invalid-correctness-20261111-local/result.json) · [Acquisition plan](evidence/native-arm64-p1-safe-request-id-abba-20261110-local/request-id-invalid-correctness-20261111-local/acquisition-plan.json) · [Evidence manifest](evidence/native-arm64-p1-safe-request-id-abba-20261110-local/request-id-invalid-correctness-20261111-local/evidence-files.sha256.json).
+The 2026-11-11 ARM64 request-ID correctness follow-up also matched baseline and candidate across six cases each: a valid 36-byte ID, empty ID with correlation fallback, disallowed ASCII with and without correlation fallback, and the 128/129-byte boundary. All 12 responses had equal status/body/application headers; both read-only database copies retained the seed digest. This closes only the selected behavior check; P1 remains **0/1**, follow-up remains **20/35 checkpoints and 3/7 contracts**, and GA remains **18/26 (69.23%)**. Timing was not collected. [Result](evidence/native-arm64-p1-safe-request-id-abba-20261110-local/request-id-invalid-correctness-20261111-local/result.json) (unavailable) · [Acquisition plan](evidence/native-arm64-p1-safe-request-id-abba-20261110-local/request-id-invalid-correctness-20261111-local/acquisition-plan.json) (unavailable) · [Evidence manifest](evidence/native-arm64-p1-safe-request-id-abba-20261110-local/request-id-invalid-correctness-20261111-local/evidence-files.sha256.json) (unavailable).
 
 Priority 1 upload correctness prerequisite (v255) passed for the retained ARM64
 RC1 candidate/baseline pair. Each producer passed 8 Express and 98 Blog source
@@ -158,43 +158,43 @@ length and canonical response hash. Both validated the 400 malformed-upload and
 effects; semantic database digests matched. These producers are RC1, not the
 current GA1 producer with SHA-256
 `837224c9bb40e267913558f6919c95056f72d620306c0a5c52a22e3ea2cee272`. No performance was
-measured, so P1 remains 0/1 and this adds no GA gate receipt. See the [v255 result](evidence/native-arm64-p1-bytes-inline-upload-correctness-v255-20261108-local/result.json)
-and [SHA256 manifest](evidence/native-arm64-p1-bytes-inline-upload-correctness-v255-20261108-local/evidence-files.sha256.json).
+measured, so P1 remains 0/1 and this adds no GA gate receipt. See the [v255 result](evidence/native-arm64-p1-bytes-inline-upload-correctness-v255-20261108-local/result.json) (unavailable)
+and [SHA256 manifest](evidence/native-arm64-p1-bytes-inline-upload-correctness-v255-20261108-local/evidence-files.sha256.json) (unavailable).
 
 The same ARM64 candidate `ef2ea266…78f86af` passed source, program and AOT
 service checks with coordinated tiers and GC stress. Each lane validated 8
 Express and 102 Blog responses; canonical responses and semantic database
 states matched. This is scoped candidate correctness, not a matched performance
 result, full correctness gate or Linux qualification. P1 remains open and
-overall GA remains 18/26. [Verification](evidence/native-arm64-p1-bytes-inline-3lane-gc-20261108-local/verification.json).
+overall GA remains 18/26. [Verification](evidence/native-arm64-p1-bytes-inline-3lane-gc-20261108-local/verification.json) (unavailable).
 
 The matching baseline also passed the three-lane coordinated-tier and GC-stress
 service run. For each lane, 7 Express and 101 Blog canonical API responses
 and the semantic database state matched the candidate. Five Blog request input
 hashes differ in each lane, and generated metadata identities differ, so this
 does not prove byte-identical workload equivalence. P1 remains open.
-[Comparison](evidence/native-arm64-p1-bytes-baseline-3lane-gc-20261108-local/verification.json).
+[Comparison](evidence/native-arm64-p1-bytes-baseline-3lane-gc-20261108-local/verification.json) (unavailable).
 
 All five differing request hashes in each lane belong to refresh or logout
 requests whose pinned fixture constructs bodies from runtime-generated refresh
 tokens. Raw bodies were not retained, so that attribution is an inference.
 The successful upload request body hash matched between producers in all three
-lanes. [Input attribution](evidence/native-arm64-p1-input-difference-attribution-20261108-local/verification.json).
+lanes. [Input attribution](evidence/native-arm64-p1-input-difference-attribution-20261108-local/verification.json) (unavailable).
 
 Two standard-library package builds with the same ARM64 producer and output
 root produced different bytes: 19,755 differing positions in the program and
 16 in the semantic pack. Each program includes its own generated temporary
 entry path. That proves same-producer byte nondeterminism and one changing
 input, but not that the path explains every difference. This is not a P1
-performance result. [Reproduction](evidence/native-arm64-stdlib-same-producer-rebuild-20261108-local/verification.json).
+performance result. [Reproduction](evidence/native-arm64-stdlib-same-producer-rebuild-20261108-local/verification.json) (unavailable).
 
 With a fixed generated entry, two builds by the same producer were byte-identical
 for both the program and semantic pack. A baseline/candidate fixed-entry run
 still differed: their program artifacts retained different standard-library path
 prefixes 382 times, despite a common explicit `VJ_STDLIB_PATH`. The prefix
 length difference matches the artifact length difference, but replacing the
-prefix bytes alone does not make the artifacts equal. [Same-producer control](evidence/native-arm64-stdlib-fixed-entry-20261108-local/verification.json),
-[pair attribution](evidence/native-arm64-stdlib-pair-fixed-entry-20261108-local/path-attribution.json).
+prefix bytes alone does not make the artifacts equal. [Same-producer control](evidence/native-arm64-stdlib-fixed-entry-20261108-local/verification.json) (unavailable),
+[pair attribution](evidence/native-arm64-stdlib-pair-fixed-entry-20261108-local/path-attribution.json) (unavailable).
 
 Installed semantic-pack auto-discovery caused the retained producer to import
 its old source identities while building into a different output root. The
@@ -207,21 +207,21 @@ With auto-discovery disabled and one
 entry/source root, the baseline and candidate program bodies after the
 88-byte producer/integrity header are byte-identical. Semantic packs still
 have distinct bytes in two fields. This is scoped provenance and functional
-evidence, not a latency result or P1 closure. [Owner regression](evidence/native-arm64-stdlib-packaging-owner-fix-20261108-local/verification.json),
-[body comparison](evidence/native-arm64-stdlib-pair-no-installed-20261108-local/payload-attribution.json).
+evidence, not a latency result or P1 closure. [Owner regression](evidence/native-arm64-stdlib-packaging-owner-fix-20261108-local/verification.json) (unavailable),
+[body comparison](evidence/native-arm64-stdlib-pair-no-installed-20261108-local/payload-attribution.json) (unavailable).
 
 The owner-boundary fix also passed a guarded native ARM64 ReleaseFast rebuild
 and the real two-installation source-isolation regression on producer
 `fe9d6ae3…93303ce`. An ordinary bytes fixture exited 42 with installed semantic
 pack loading observed. This adds ReleaseFast correctness evidence, not a P1
-performance result or Linux qualification. [Verification](evidence/native-arm64-stdlib-packaging-owner-releasefast-20261108-local/verification.json).
+performance result or Linux qualification. [Verification](evidence/native-arm64-stdlib-packaging-owner-releasefast-20261108-local/verification.json) (unavailable).
 
 That ReleaseFast producer also passed source, program and AOT Express/Blog
 service checks with coordinated tiers and GC stress. Each lane validated 8
 Express and 102 Blog responses; 7 Express and 101 Blog canonical API responses
 and semantic database state matched the previous candidate, while five
 refresh/logout input hashes differed. This adds scoped correctness evidence,
-not performance acceptance. [Service comparison](evidence/native-arm64-stdlib-owner-releasefast-service-20261108-local/verification.json).
+not performance acceptance. [Service comparison](evidence/native-arm64-stdlib-owner-releasefast-service-20261108-local/verification.json) (unavailable).
 
 The exact candidate producer with a newly rebuilt package passed source,
 program and AOT Express/Blog service checks with coordinated tiers and GC
@@ -230,11 +230,11 @@ the prior candidate package, 7 Express and 101 Blog canonical responses and
 semantic database state matched per lane; five refresh/logout request input
 hashes differed. Source Blog startup observed semantic-pack loading. This is
 scoped correctness, not a P1 performance or Linux qualification.
-[Verification](evidence/native-arm64-stdlib-package-service-20261108-local/verification.json).
+[Verification](evidence/native-arm64-stdlib-package-service-20261108-local/verification.json) (unavailable).
 
 The v255 acquisition plan and summary transcribe the candidate hash incorrectly.
 The v254 producer record and v255's independently captured before/after
-[identities](evidence/native-arm64-p1-bytes-inline-upload-correctness-v255-20261108-local/candidate/identities.json)
+[identities](evidence/native-arm64-p1-bytes-inline-upload-correctness-v255-20261108-local/candidate/identities.json) (unavailable)
 identify it as `ef2ea26602e32f0f1d3389ed40a5c49185c7030a418ab5c43d784f9f9efb86af`.
 The retained candidate matches that hash. The original v255 records remain
 unchanged; use the captured identities for producer attribution.
@@ -249,9 +249,9 @@ effects matched the same-producer control. Program Blog API and worker each
 recorded both a candidate failure and a candidate publication; aggregate
 counters alone do not establish their event order. The AOT processes passed
 but did not create a compiler worker, so no AOT fault was injected. No latency
-or Node.js comparison was acquired, and P2 remains open. [Control](evidence/native-arm64-p2-pool-recovery-service-20261108-123905-local/result.json)
-· [Source fault cohort](evidence/native-arm64-p2-pthread-fault-service-20261108-124146-local/result.json)
-· [Program/AOT fault cohort](evidence/native-arm64-p2-pthread-fault-program-aot-20261108-124410-local/result.json).
+or Node.js comparison was acquired, and P2 remains open. [Control](evidence/native-arm64-p2-pool-recovery-service-20261108-123905-local/result.json) (unavailable)
+· [Source fault cohort](evidence/native-arm64-p2-pthread-fault-service-20261108-124146-local/result.json) (unavailable)
+· [Program/AOT fault cohort](evidence/native-arm64-p2-pthread-fault-program-aot-20261108-124410-local/result.json) (unavailable).
 
 The same focused compiler-pool failure-and-recovery regression passed on
 `x86_64-linux.5.10...6.19-gnu.2.31` in a Linux amd64 container emulated on
@@ -260,8 +260,8 @@ used separate x86 target caches. This confirms the scoped Linux regression;
 it does not establish native x86 performance or complete P2 acceptance. The
 initial container invocation exited 143 because its guard had PID 1 as its
 parent; an init process and persistent shell provided the required parent.
-See the [test result](evidence/x86-emulated-p2-pool-recovery-init-20261108-125403-local/result.json)
-and [verification](evidence/x86-emulated-p2-pool-recovery-init-20261108-125403-local/verification.json).
+See the [test result](evidence/x86-emulated-p2-pool-recovery-init-20261108-125403-local/result.json) (unavailable)
+and [verification](evidence/x86-emulated-p2-pool-recovery-init-20261108-125403-local/verification.json) (unavailable).
 
 The broader `test-component-product` suite also passed on the same emulated
 Linux x86_64 target with Debug, LLVM disabled and the x86 direct baseline
@@ -269,8 +269,8 @@ enabled. It includes the compiler-pool recovery and native cursor test steps.
 The complete suite initially exceeded a 4 GiB container limit, including with
 one build job; it passed with one job and an 8 GiB limit. This is scoped test
 evidence, not native performance or release qualification. Overall GA remains
-18/26 and P1/P2 remain open. See the [result](evidence/x86-emulated-component-product-8g-20261108-130814-local/result.json)
-and [verification](evidence/x86-emulated-component-product-8g-20261108-130814-local/verification.json).
+18/26 and P1/P2 remain open. See the [result](evidence/x86-emulated-component-product-8g-20261108-130814-local/result.json) (unavailable)
+and [verification](evidence/x86-emulated-component-product-8g-20261108-130814-local/verification.json) (unavailable).
 
 Current x86 Linux Debug producer `8c073b4ac5a530da980632a257a147e9caa4abfe083d9a971095b5a2356ab875`
 passed scoped source, checked-program and AOT service correctness in the
@@ -279,8 +279,8 @@ emulated container with coordinated tiers and GC stress. Each lane validated
 across 16 database tables matched. Diagnostic optimized-instruction totals were
 30,348 source, 29,750 program and 184,419 AOT. These counts are not a
 performance comparison. P1/P2 remain open and overall GA remains 18/26. See the
-[result](evidence/x86-emulated-current-service-20261108-131744-local/result.json)
-and [verification](evidence/x86-emulated-current-service-20261108-131744-local/verification.json).
+[result](evidence/x86-emulated-current-service-20261108-131744-local/result.json) (unavailable)
+and [verification](evidence/x86-emulated-current-service-20261108-131744-local/verification.json) (unavailable).
 
 An x86 emulated fault cohort injected `EAGAIN` at the exact compiler-pool
 worker entry in each source and program service process. Source observed later
@@ -290,7 +290,7 @@ intercepted worker. All three lanes passed scoped service checks; canonical
 responses and 16-table database states matched the same-producer control.
 Five Blog API request input hashes differed between runs, so that comparison
 does not establish identical request bytes. P2 remains open. See the
-[fault verification](evidence/x86-emulated-p2-pthread-fault-20261108-132135-local/verification.json).
+[fault verification](evidence/x86-emulated-p2-pthread-fault-20261108-132135-local/verification.json) (unavailable).
 
 The current emulated x86 Debug producer `e1ebe670…ed811f7f` passed
 coordinated-tier and GC-stress service checks across source, program and AOT;
@@ -298,7 +298,7 @@ each validated 40 Express and 102 Blog responses, with canonical responses
 and semantic database states matching. Optimized opcode completions and trace
 attempts were observed in Express, migration, Blog API and worker on all
 three lanes. This is scoped execution evidence, not automatic-promotion timing,
-native x86 performance or P2 closure. [Verification](evidence/x86-emulated-stdlib-owner-service-20261108-local/verification.json).
+native x86 performance or P2 closure. [Verification](evidence/x86-emulated-stdlib-owner-service-20261108-local/verification.json) (unavailable).
 
 With no explicit baseline or mid-tier environment settings, the same emulated
 x86 Debug producer passed source and program service checks with diagnostic
@@ -308,12 +308,12 @@ recorded a submission but no publication before exit. Optimized opcode
 completions were observed in all four workloads, without attribution linking
 them to the published candidates. Cross-lane canonical responses and database
 states matched. P2 and native performance acceptance remain open; cumulative
-GA coverage remains 18/26. [Verification](evidence/x86-emulated-p2-default-promotion-20261108-local/verification.json).
+GA coverage remains 18/26. [Verification](evidence/x86-emulated-p2-default-promotion-20261108-local/verification.json) (unavailable).
 
 The same traces show the first JIT feedback threshold before the first native
 optimized publication within each source/program workload process. Timestamp
 order alone does not identify the function or attribute executions to a
-published candidate. [Event order](evidence/x86-emulated-p2-default-promotion-20261108-local/feedback-publication-order.json).
+published candidate. [Event order](evidence/x86-emulated-p2-default-promotion-20261108-local/feedback-publication-order.json) (unavailable).
 
 The component scheduler fixture now checks the pinned original plan, the
 published candidate plan and the replacement plan after invalidation. Its
@@ -321,17 +321,17 @@ native ARM64 Debug executable passed, with retained standard output and exact
 source and executable identities. The guarded build was interrupted after
 cache growth exceeded its declared budget; the executable was run directly.
 This does not identify candidate execution in a real service or close P2.
-[Verification](evidence/native-arm64-p2-generation-plan-ownership-20261108-local/verification.json).
+[Verification](evidence/native-arm64-p2-generation-plan-ownership-20261108-local/verification.json) (unavailable).
 The guarded ARM64 Debug component-product chain subsequently completed with
 exit code 0 using the same test executable, including the source/program/AOT
 bytes GC regression. Automatic cache pruning was disabled and net target
 storage growth was 841,204 KiB within the 2 GiB resumption budget. This does
-not close P2 or establish a performance result. [Guarded verification](evidence/native-arm64-p2-generation-guarded-resume-20261108-local/verification.json).
+not close P2 or establish a performance result. [Guarded verification](evidence/native-arm64-p2-generation-guarded-resume-20261108-local/verification.json) (unavailable).
 The same plan-ownership assertions and component-product chain also passed on
 the isolated x86_64 Linux Debug target under ARM64 emulation. Source/program/AOT
 bytes conversion with GC stress passed in that run. This is target-specific
 correctness evidence, not native x86 performance or release qualification.
-[x86 verification](evidence/x86-emulated-p2-generation-plan-ownership-20261108-local/verification.json).
+[x86 verification](evidence/x86-emulated-p2-generation-plan-ownership-20261108-local/verification.json) (unavailable).
 
 The November 7 ARM64 ReleaseFast public-read run after the automatic-pump
 binding fix completed three correctness lanes on producer
@@ -339,8 +339,8 @@ binding fix completed three correctness lanes on producer
 Source, checked-program and AOT each validated 512 response bodies and
 headers. The acquisition records performance as not acquired, so this adds
 scoped correctness evidence only; it does not close P2 or add a GA gate.
-[Receipt](evidence/native-arm64-p2-auto-pump-missing-binding-fix-20261107-local/receipt/receipt.json)
-· [Run report](evidence/native-arm64-p2-auto-pump-missing-binding-fix-20261107-local/payload/report.json).
+[Receipt](evidence/native-arm64-p2-auto-pump-missing-binding-fix-20261107-local/receipt/receipt.json) (unavailable)
+· [Run report](evidence/native-arm64-p2-auto-pump-missing-binding-fix-20261107-local/payload/report.json) (unavailable).
 
 The exact GA1 Linux x86_64 producer runs in the available linux/amd64
 container, but its released semantic standard-library package is rejected by
@@ -350,13 +350,13 @@ source snapshot. The probe retained both failed service attempts and archive
 identities; no authentication bypass, opcode attribution or performance
 measurement was used. This is an artifact provenance blocker, not a container
 or CPU limitation. P1 remains 0/1 and cumulative GA remains 18/26.
-[Analysis](evidence/native-x86-p1-ga1-opcode-counter-probe-20261109-local/analysis.md)
-· [Acquisition record](evidence/native-x86-p1-ga1-opcode-counter-probe-20261109-local/acquisition-plan.json).
+[Analysis](evidence/native-x86-p1-ga1-opcode-counter-probe-20261109-local/analysis.md) (unavailable)
+· [Acquisition record](evidence/native-x86-p1-ga1-opcode-counter-probe-20261109-local/acquisition-plan.json) (unavailable).
 
 The trace budget regression now requires a positive budget-exit count rather
 than only parsing it. The native ARM64 Debug component suite passed with one
 budget exit, checked continuation and the expected result. This closes the
-specific test assertion gap; it does not complete P3. [Test evidence](evidence/native-arm64-trace-budget-assert-20261108-133137-local/verification.json).
+specific test assertion gap; it does not complete P3. [Test evidence](evidence/native-arm64-trace-budget-assert-20261108-133137-local/verification.json) (unavailable).
 
 An ordered program fault cohort recorded the component compiler-pool worker
 entry returning `EAGAIN`, followed in the same process by successful worker
@@ -365,18 +365,18 @@ then recorded one candidate publication; candidate-event timestamps were not
 captured. Express and migration recorded the injected failure without a later
 worker creation in their observed runs. Responses and database state matched
 the same-producer control. These intervals describe the retry cooldown, not a
-performance comparison. [Ordered fault evidence](evidence/native-arm64-p2-pthread-fault-order-20261108-124704-local/result.json).
+performance comparison. [Ordered fault evidence](evidence/native-arm64-p2-pthread-fault-order-20261108-124704-local/result.json) (unavailable).
 
 The corresponding source cohort recorded one failed compiler-worker creation
 followed by successful creation in each of the four service processes, with
 first-success intervals of 0.335–1.974 ms. Responses and database state matched
 the source control. Candidate failure counts were zero, and the precise caller
 of the failed creation was not captured. These diagnostic intervals are not
-service latency measurements. [Source order evidence](evidence/native-arm64-p2-pthread-fault-order-source-20261108-124836-local/result.json).
+service latency measurements. [Source order evidence](evidence/native-arm64-p2-pthread-fault-order-source-20261108-124836-local/result.json) (unavailable).
 
-The 2026-11-08 05:28:50 +08:00 ABBA preflight observed 1.542 cores of relevant foreground load, above the <1-core admission threshold; timing remains deferred. See the [preflight capture](evidence/native-arm64-p1-bytes-inline-upload-correctness-v255-20261108-local/p1-host-load-preflight.json).
+The 2026-11-08 05:28:50 +08:00 ABBA preflight observed 1.542 cores of relevant foreground load, above the <1-core admission threshold; timing remains deferred. See the [preflight capture](evidence/native-arm64-p1-bytes-inline-upload-correctness-v255-20261108-local/p1-host-load-preflight.json) (unavailable).
 
-The preceding scoped async-filesystem-inline ABBA measured 16 sessions and 4,352 validated uploads. Candidate/baseline p95 ratio was 1.0049 (95% CI 0.9185–1.0995); throughput ratio was 0.9745 (95% CI 0.9468–1.0031). Both intervals include parity, so this experiment demonstrated no benefit and leaves P1 open. It does not measure the later `BytesFromString` candidate. See the [ABBA result](evidence/native-arm64-p1-async-fs-inline-ab250-20261108-local/result.json).
+The preceding scoped async-filesystem-inline ABBA measured 16 sessions and 4,352 validated uploads. Candidate/baseline p95 ratio was 1.0049 (95% CI 0.9185–1.0995); throughput ratio was 0.9745 (95% CI 0.9468–1.0031). Both intervals include parity, so this experiment demonstrated no benefit and leaves P1 open. It does not measure the later `BytesFromString` candidate. See the [ABBA result](evidence/native-arm64-p1-async-fs-inline-ab250-20261108-local/result.json) (unavailable).
 
 The v254 upload workload reaches the candidate operation: each valid PNG passes through `validateUpload`, which calls `bytes.fromString("PNG")` once before `storeUpload`. The v250 ABBA therefore cannot substitute for the v254 measurement because it tested a different inline-host admission change. See [`mediaMutationRoutes.vj`](../../vjblog/src/api/mediaMutationRoutes.vj#L185).
 
@@ -388,7 +388,7 @@ was 1.082 (95% CI 0.926–1.264); throughput ratio was 0.940 (95% CI
 interval includes parity; the throughput result is unfavorable, but this
 diagnostic does not qualify the formal P1 gate or establish causation under
 the observed load and differing generated metadata. No Node.js comparison
-was acquired. P1 and overall GA remain unchanged. [Diagnostic result](evidence/native-arm64-p1-inline-loaded-abba-20261108-133901-local/verification.json).
+was acquired. P1 and overall GA remain unchanged. [Diagnostic result](evidence/native-arm64-p1-inline-loaded-abba-20261108-133901-local/verification.json) (unavailable).
 
 Two subsequent loaded-host ABBA repetitions added eight blocks and 32 fresh
 sessions; all 8,704 uploads including warmups, media files and SQLite checks
@@ -397,7 +397,7 @@ and throughput ratio 0.951 (95% CI 0.915–0.988). Twenty-eight selected
 foreground-load samples averaged 1.134 cores. This repeats the unfavorable
 throughput direction but does not satisfy formal host admission or isolate the
 different generated stdlib metadata; it is diagnostic, not a P1 acceptance or
-causal regression verdict. [Replication](evidence/native-arm64-p1-inline-loaded-repeat-20261108-134050-local/verification.json).
+causal regression verdict. [Replication](evidence/native-arm64-p1-inline-loaded-repeat-20261108-134050-local/verification.json) (unavailable).
 
 An A/A control with the exact same baseline binary and installed stdlib on both
 arms ran eight blocks and validated 8,704 uploads including warmups. Its pooled
@@ -405,7 +405,7 @@ throughput A/B ratio was 0.974 (95% CI 0.914–1.038); one four-block repeat was
 0.954 despite identical producers. A similarly sized imbalance can therefore
 occur without a code difference. The separate A/A and A/B cohorts do not prove
 the cause of the A/B difference, and neither satisfies formal host admission.
-[A/A control](evidence/native-arm64-p1-upload-aa-control-20261108-134453-local/verification.json).
+[A/A control](evidence/native-arm64-p1-upload-aa-control-20261108-134453-local/verification.json) (unavailable).
 
 An interleaved design paired eight A/B blocks with eight same-binary A/A blocks,
 alternating condition order; 64 sessions validated 17,408 uploads including
@@ -422,8 +422,8 @@ for 32,000 measured uploads, but did not reproduce a request above 100 ms. Its
 four requests above 10 ms spent nearly all observed time in the server handler
 span, which does not distinguish scheduler, filesystem or database delays.
 These diagnostics do not replace the full-sample result or qualify P1.
-[Outlier analysis](evidence/native-arm64-p1-aa-outlier-attribution-20261108-134833-local/result.json)
-· [Request correlation](evidence/native-arm64-p1-upload-request-attribution-20261108-134855-local/verification.json).
+[Outlier analysis](evidence/native-arm64-p1-aa-outlier-attribution-20261108-134833-local/result.json) (unavailable)
+· [Request correlation](evidence/native-arm64-p1-upload-request-attribution-20261108-134855-local/verification.json) (unavailable).
 
 An additional bounded instrumented cohort joined all 1,600 measured upload
 requests to transport and database profiles with no dropped request entries.
@@ -432,8 +432,8 @@ thread CPU p95 was 0.841 ms. The scopes overlap and instrumentation perturbs
 timing. A separate function-CPU cohort validated 864 uploads and identified
 `createMedia`, `lookupAuthenticatedUser`, and `storeUpload` as leading
 process-wide function scopes. Neither observation establishes a latency cause
-or P1 benefit. [Request/DB correlation](evidence/native-arm64-p1-upload-database-correlation-20261108-135321-local/verification.json)
-· [Function attribution](evidence/native-arm64-p1-upload-function-cpu-20261108-135421-local/verification.json).
+or P1 benefit. [Request/DB correlation](evidence/native-arm64-p1-upload-database-correlation-20261108-135321-local/verification.json) (unavailable)
+· [Function attribution](evidence/native-arm64-p1-upload-function-cpu-20261108-135421-local/verification.json) (unavailable).
 
 An instrumented four-process upload cohort sampled the exact baseline and
 candidate server PIDs and validated 16,448 uploads including warmups, files and
@@ -442,7 +442,7 @@ as well as worker and event-loop waits. Top-of-stack fsync sample counts were
 129 and 116 for candidate processes, and 118 and 127 for baseline processes.
 These counts aggregate threads and cannot explain the throughput difference or
 establish request-latency shares. The durability contract remains unchanged.
-[Sample evidence](evidence/native-arm64-p1-upload-cpu-attribution-20261108-134204-local/verification.json).
+[Sample evidence](evidence/native-arm64-p1-upload-cpu-attribution-20261108-134204-local/verification.json) (unavailable).
 
 The paired P1 diagnostic source-service runs observed one `std.bytes`
 `BytesFromString` checked dispatch in the baseline and zero in the candidate;
@@ -451,7 +451,7 @@ their scoped service checks and matched canonical responses and database state.
 These steps are not opcode counts or elapsed time. The producers' generated
 `stdlib.vjp` and `stdlib.vjsi` hashes also differ, limiting causal attribution;
 five Blog request input hashes differed between runs. P1 remains open pending
-matched timing and target qualification. [Diagnostic evidence](evidence/native-arm64-p1-bytes-inline-tier-compare-20261108-132530-local/verification.json).
+matched timing and target qualification. [Diagnostic evidence](evidence/native-arm64-p1-bytes-inline-tier-compare-20261108-132530-local/verification.json) (unavailable).
 
 The retained v33 cost profiles also contain native opcode counts: 171,997
 attempts for the baseline and 172,433 for the candidate, with per-tier counts
@@ -459,7 +459,7 @@ reconciled. The `null` checked opcode-attempt field in the original summary
 does not mean native opcode attempts are absent. Checked dispatch steps and
 native opcode attempts have different accounting boundaries, so these counts
 do not establish a typed-slot/native instruction ratio or causal benefit.
-[Counter recovery](evidence/native-arm64-p1-native-opcode-counter-recovery-20261108-local/verification.json).
+[Counter recovery](evidence/native-arm64-p1-native-opcode-counter-recovery-20261108-local/verification.json) (unavailable).
 
 The retained P1 producer pair also ran the same 128-iteration bytes fixture
 with GC stress. The baseline performed 384 `BytesFromString` checked host
@@ -467,49 +467,49 @@ calls; the inline candidate performed 384 inline calls, and both returned 42.
 The current ReleaseFast producer passed source, program and AOT with empty and
 multibyte strings retained across an `await`; each lane recorded 384 inline
 conversions and returned 42. This synthetic regression does not establish a
-workload speedup or Linux qualification. [Evidence](evidence/native-arm64-p1-bytes-inline-gc-20261108-local/verification.json),
+workload speedup or Linux qualification. [Evidence](evidence/native-arm64-p1-bytes-inline-gc-20261108-local/verification.json) (unavailable),
 [test](../../tests/integration/test_bytes_inline_gc.py).
 
 The bytes/GC test is now part of the native `test-component-product` graph
 and has a focused `test-component-bytes-inline-gc` entry. The guarded ARM64
 ReleaseFast entry passed on producer `fe9d6ae3…93303ce`; this preserves the
 regression check without claiming performance or a new GA gate.
-[Build gate](evidence/native-arm64-p1-bytes-inline-gc-build-gate-20261108-local/verification.json).
+[Build gate](evidence/native-arm64-p1-bytes-inline-gc-build-gate-20261108-local/verification.json) (unavailable).
 
 The same guarded entry passed in the emulated Linux x86_64 Debug container on
 the current producer `e1ebe670…ed811f7f`. Its three-lane bytes/GC regression
 and separate old-package source-isolation regression both passed. This does
 not substitute for native x86 performance or qualify the published GA1
-producer. [Verification](evidence/x86-emulated-p1-bytes-inline-gc-build-gate-20261108-local/verification.json).
+producer. [Verification](evidence/x86-emulated-p1-bytes-inline-gc-build-gate-20261108-local/verification.json) (unavailable).
 
 The same bytes/GC regression passed source, program and AOT on the retained
 Linux x86_64 Debug producer `8c073b4a…35ab875` in an emulated container. Each
 lane returned 42 with 384 inline conversions and no checked conversion. This
 is emulated correctness evidence; native x86 performance and exact GA1
-qualification remain open. [Verification](evidence/x86-emulated-p1-bytes-inline-gc-20261108-local/verification.json).
+qualification remain open. [Verification](evidence/x86-emulated-p1-bytes-inline-gc-20261108-local/verification.json) (unavailable).
 
 In that candidate cohort the remaining ten Blog API checked dispatches are one
 HTTP serve, two key loads and seven asynchronous filesystem operations; Express
 has one HTTP serve, while migration and worker have none. These are aggregate
 checked-dispatch observations rather than an opcode or CPU profile. Their
-effect boundaries must remain intact. [Identity attribution](evidence/native-arm64-p1-dispatch-boundaries-20261108-132949-local/result.json).
+effect boundaries must remain intact. [Identity attribution](evidence/native-arm64-p1-dispatch-boundaries-20261108-132949-local/result.json) (unavailable).
 
 The two standard-library checked artifacts have byte-identical transfer,
 layout, execution and empty native sections. Their tables, linked and storage
 sections differ, and their entry paths identify different experiment worktrees
 and generated temporary directories. This narrows the difference but does not
-prove that paths account for every changed metadata byte. [Section comparison](evidence/native-arm64-p1-stdlib-section-comparison-20261108-132823-local/result.json).
+prove that paths account for every changed metadata byte. [Section comparison](evidence/native-arm64-p1-stdlib-section-comparison-20261108-132823-local/result.json) (unavailable).
 
-The exact GA1 producer is the published Linux x86_64 asset (`837224c9…e272`, target `x86_64-linux.5.10...6.19-gnu.2.31`). The v226 GA1 P1 record is only a same-producer instruction-share baseline derived from the legacy audit; its source-build provenance is not accepted and it has no before/after optimization comparison. ARM64 macOS RC1 v250/v254 results are candidate-specific and cannot qualify the GA1 Linux target. See the [GA1 asset recovery](evidence/ga1-release-asset-recovery-20261106-local/result.json) and [v226 P1 baseline](evidence/p1-ga1-typed-slot-native-instruction-share-v226-20261106-local/result.json).
+The exact GA1 producer is the published Linux x86_64 asset (`837224c9…e272`, target `x86_64-linux.5.10...6.19-gnu.2.31`). The v226 GA1 P1 record is only a same-producer instruction-share baseline derived from the legacy audit; its source-build provenance is not accepted and it has no before/after optimization comparison. ARM64 macOS RC1 v250/v254 results are candidate-specific and cannot qualify the GA1 Linux target. See the [GA1 asset recovery](evidence/ga1-release-asset-recovery-20261106-local/result.json) (unavailable) and [v226 P1 baseline](evidence/p1-ga1-typed-slot-native-instruction-share-v226-20261106-local/result.json) (unavailable).
 
-The November 9 native-x86 replay ran the exact GA1 producer and the current-source GNU 2.31 candidate against 180 Express-shaped responses each; both exited successfully and all three response hashes matched. The profile counters still cannot support a typed-slot/native ratio: GA1 v5 counts checked-loop entries, while candidate v34 counts validated opcode dispatches. The sampled current-source service profiles attribute the remaining checked dispatches to HTTP, crypto-key and filesystem host effects. These must stay behind their checked owners; no safe pure checked hotspot was identified, so P1 has no justified eligibility expansion from this workload. This resolves the current attribution question, not P1 acceptance: the complete Blog/database/program/AOT gate, an isolated optimization with comparable before/after counters, and the required Node.js comparison remain outstanding. Overall GA remains **69.23% (18/26)**. [Native replay](evidence/native-x86-p1-ga1-matched-gnu231-20261109-local/native-host-replay/result.json) · [Current-source attribution](evidence/native-x86-p1-v34-typed-slot-native-counts-20261109-local/analysis.json).
+The November 9 native-x86 replay ran the exact GA1 producer and the current-source GNU 2.31 candidate against 180 Express-shaped responses each; both exited successfully and all three response hashes matched. The profile counters still cannot support a typed-slot/native ratio: GA1 v5 counts checked-loop entries, while candidate v34 counts validated opcode dispatches. The sampled current-source service profiles attribute the remaining checked dispatches to HTTP, crypto-key and filesystem host effects. These must stay behind their checked owners; no safe pure checked hotspot was identified, so P1 has no justified eligibility expansion from this workload. This resolves the current attribution question, not P1 acceptance: the complete Blog/database/program/AOT gate, an isolated optimization with comparable before/after counters, and the required Node.js comparison remain outstanding. Overall GA remains **69.23% (18/26)**. [Native replay](evidence/native-x86-p1-ga1-matched-gnu231-20261109-local/native-host-replay/result.json) (unavailable) · [Current-source attribution](evidence/native-x86-p1-v34-typed-slot-native-counts-20261109-local/analysis.json) (unavailable).
 
 The GA1 tag source increments its checked counter at the start of each loop
 iteration, including terminator-only iterations; current source increments
 after an actual operation is obtained and validated. The counts are therefore
 not directly comparable. The GA1 executable's source provenance and the
 historical 880,090 aggregate lineage remain unverified, so the tag-source
-finding is not attributed to that binary. [Counter semantics](evidence/p1-ga1-checked-counter-semantics-20261108-135159-local/result.json).
+finding is not attributed to that binary. [Counter semantics](evidence/p1-ga1-checked-counter-semantics-20261108-135159-local/result.json) (unavailable).
 
 The local Mac and its Docker daemon are ARM64. A separate native Linux x86_64 host is now available for diagnostics; its current ReleaseFast target is glibc 2.35, while GA1 is pinned to glibc 2.31. The corrected request-ID source-lane ABBA is native x86 evidence for that current producer only. It does not qualify the GA1 P1 target or replace typed-slot/native-baseline attribution, matched tier evidence, and the Node.js comparison.
 
@@ -536,14 +536,14 @@ improvement under concurrent load, not a typed-slot/native-baseline reduction. T
 producer comes from a dirty current worktree, runs on glibc 2.39 rather than
 the GA1 runtime's glibc 2.31, and has no Node.js comparison because the full
 replacement correctness gate is false. It adds no GA/P1 acceptance credit.
-[Acquisition](evidence/native-x86-p1-safe-request-id-ga231-abba-fixed-publish-20261109-local/acquisition-plan.json)
-· [Analysis](evidence/native-x86-p1-safe-request-id-ga231-abba-fixed-publish-20261109-local/analysis.json).
+[Acquisition](evidence/native-x86-p1-safe-request-id-ga231-abba-fixed-publish-20261109-local/acquisition-plan.json) (unavailable)
+· [Analysis](evidence/native-x86-p1-safe-request-id-ga231-abba-fixed-publish-20261109-local/analysis.json) (unavailable).
 
 The earlier v65 P4 diagnostic snapshot verified request-ID propagation into
 async database timing records. It is superseded by the v69/v70 P4 optimization
 stage below; its historical values (follow-up 1/7 and P4 0/1) are not current.
 The v65 evidence remains available at
-[evidence/native-arm64-p4-request-correlated-db-stages-v65-20261105-local/result.json](evidence/native-arm64-p4-request-correlated-db-stages-v65-20261105-local/result.json).
+[evidence/native-arm64-p4-request-correlated-db-stages-v65-20261105-local/result.json](evidence/native-arm64-p4-request-correlated-db-stages-v65-20261105-local/result.json) (unavailable).
 
 This round, the Linux ARM64 ReleaseFast producer passed both
 `test-early-baseline-initializer` and the complete `test-component-native-cursor`
@@ -552,7 +552,7 @@ Together they cover all four C09 dimensions, so cumulative verified gate coverag
 advances monotonically from **11/26** to **12/26 (46.15%)**. The latest macOS
 candidate has 11/26 gates passing; Linux correctness evidence does not qualify
 that candidate. No Linux performance or Node.js comparison was run. See
-the [C09 result](evidence/aarch64-linux-arm64-deoptimization-matrix-20261103-local/result.json).
+the [C09 result](evidence/aarch64-linux-arm64-deoptimization-matrix-20261103-local/result.json) (unavailable).
 
 Priority 1 profiling also ran natively on ARM64 with the retained owner-corrected
 GA1 workload inputs. The source identity hashes match across 121 common app and
@@ -567,8 +567,8 @@ do not. These counts are not a valid before/after ratio. Priority 1 remains open
 this profile does not change the 46.15% cumulative gate total. A separate
 `--baseline-tier-only` replay also passed the same responses, but JIT, optimized,
 and trace work remained observable, so it did not isolate baseline behavior. See
-the [ARM64 profile result](evidence/native-arm64-ga1-workload-current-runtime-profile-20261103-local/profile-summary.json)
-and [counter-unit audit](evidence/native-arm64-ga1-workload-current-runtime-profile-20261103-local/analysis.md).
+the [ARM64 profile result](evidence/native-arm64-ga1-workload-current-runtime-profile-20261103-local/profile-summary.json) (unavailable)
+and [counter-unit audit](evidence/native-arm64-ga1-workload-current-runtime-profile-20261103-local/analysis.md) (unavailable).
 
 Machine-readable counts, producer identities, and inventory hashes are in the
 [cumulative ledger](vj-ga-cumulative-verified-progress-20261103.json). The
@@ -593,7 +593,7 @@ checked typed-slot instructions, all opcode 13 (`CALL_HOST`). Its v21 profile
 has no native opcode-attempt denominator, so the candidate's typed-slot/native
 baseline ratio remains unknown; rooted entry counts and consumed budget are not
 substitutes. No direct, machine, or linear eligibility rejections were recorded
-in these service profiles. See the [candidate diagnosis](evidence/native-arm64-ga-candidate-4b64-tier-diagnostic-20261103-local/candidate-tier-analysis.md).
+in these service profiles. See the [candidate diagnosis](evidence/native-arm64-ga-candidate-4b64-tier-diagnostic-20261103-local/candidate-tier-analysis.md) (unavailable).
 
 A separate v23 diagnostic producer on the same workload source tree reported 97,920 / 97,912 /
 38 native baseline opcode attempts for source/program/AOT and 12 typed-slot
@@ -605,8 +605,8 @@ not a GA release artifact. Full replacement correctness, latency, and startup
 acceptance remain open. This work does not close an optimization contract or
 advance cumulative verified gate coverage. The one canonical overall GA progress
 remains **46.15% (12/26)**; the latest macOS ARM64 candidate remains **11/26 gates
-passed**, and release remains not ready. See the [v23 profile result](evidence/native-arm64-v22-service-profile-20261103-local/v23-profile-result.json)
-and [analysis](evidence/native-arm64-v22-service-profile-20261103-local/v23-analysis.md).
+passed**, and release remains not ready. See the [v23 profile result](evidence/native-arm64-v22-service-profile-20261103-local/v23-profile-result.json) (unavailable)
+and [analysis](evidence/native-arm64-v22-service-profile-20261103-local/v23-analysis.md) (unavailable).
 
 ### Trace specialization attribution
 
@@ -624,8 +624,8 @@ is the recorded post-publication trace-entry count; it is distinct from complete
 instructions and exit outcomes. The native ARM64 `test-component-product` suite
 passed, covering trace scheduling/drain, allocation retry, checked-loop budget
 recovery, accounting, and publication retirement; active service cancellation
-and deoptimization behavior remain unproved. See the [trace diagnosis](evidence/native-arm64-ga-candidate-4b64-tier-diagnostic-20261103-local/trace-analysis.md)
-and [retained test result](evidence/trace-lifecycle-test-20261103-local/result.json).
+and deoptimization behavior remain unproved. See the [trace diagnosis](evidence/native-arm64-ga-candidate-4b64-tier-diagnostic-20261103-local/trace-analysis.md) (unavailable)
+and [retained test result](evidence/trace-lifecycle-test-20261103-local/result.json) (unavailable).
 
 The canonical cumulative overall GA progress remains **46.15% (12/26)**; the
 latest macOS ARM64 candidate remains **11/26 gates passed**. This attribution
@@ -642,10 +642,10 @@ program, and AOT replays each passed 40 Express and 98 Blog response checks.
 Across lanes, Express hashes match for all 39 shared responses; Blog API body
 hash differences decreased from 48 to 12 among 97 common requests. Remaining
 differences are runtime-generated outputs and are retained, not masked. This
-improves workload state reproducibility, not performance. See the [analysis](evidence/native-arm64-blog-seed-normalization-20261103-local/analysis.md)
-and [machine result](evidence/native-arm64-blog-seed-normalization-20261103-local/result.json).
+improves workload state reproducibility, not performance. See the [analysis](evidence/native-arm64-blog-seed-normalization-20261103-local/analysis.md) (unavailable)
+and [machine result](evidence/native-arm64-blog-seed-normalization-20261103-local/result.json) (unavailable).
 
-A v23 diagnostic producer on the same normalized workload adds a same-unit opcode-attempt denominator for exploratory tier attribution: typed-slot instructions/native opcode attempts are 12/265,926 in source, 12/265,926 in program, and 12/226,868 in AOT. Attempts are summed from the four mutually exclusive `nativeOpcodeAttemptsByTier` cost-profile counters; tier entry attempts are a different field. All typed-slot observations are `CALL_HOST`; no hot pure opcode was found to justify widening native baseline eligibility. The v23 binary differs from the exact release candidate, so these ratios are diagnostic-only and do not establish a before/after improvement. See the [profile analysis](evidence/native-arm64-v23-normalized-workload-profile-20261103-local/analysis.md) and [machine result](evidence/native-arm64-v23-normalized-workload-profile-20261103-local/result.json).
+A v23 diagnostic producer on the same normalized workload adds a same-unit opcode-attempt denominator for exploratory tier attribution: typed-slot instructions/native opcode attempts are 12/265,926 in source, 12/265,926 in program, and 12/226,868 in AOT. Attempts are summed from the four mutually exclusive `nativeOpcodeAttemptsByTier` cost-profile counters; tier entry attempts are a different field. All typed-slot observations are `CALL_HOST`; no hot pure opcode was found to justify widening native baseline eligibility. The v23 binary differs from the exact release candidate, so these ratios are diagnostic-only and do not establish a before/after improvement. See the [profile analysis](evidence/native-arm64-v23-normalized-workload-profile-20261103-local/analysis.md) (unavailable) and [machine result](evidence/native-arm64-v23-normalized-workload-profile-20261103-local/result.json) (unavailable).
 
 The canonical cumulative overall GA progress remains **46.15%
 (12/26)**; the latest macOS ARM64 candidate remains **11/26 gates passed**.
@@ -674,14 +674,14 @@ active request, concurrent invalidation/fallback interleavings, full acceptance,
 and performance remain open. No
 Node comparison ran. See the [final cross-lane
 result](evidence/native-arm64-cross-lane-response-final-20261103-local/result.json)
-and [analysis](evidence/native-arm64-cross-lane-response-final-20261103-local/analysis.md).
+and [analysis](evidence/native-arm64-cross-lane-response-final-20261103-local/analysis.md) (unavailable).
 This adds no GA gate receipt.
 
 ### Active computation cancellation, shutdown and trace evidence
 
 The native ARM64 computation-cancellation verifier passed all nine source/program/AOT × cancel/drainAbort/drainComplete scenarios with 42 validated responses and clean exits. Request-specific attribution confirms optimized-tier execution during source/program cancellation (65,536 rooted optimized instructions each) and AOT cancellation (65,436 borrowed optimized instructions). SIGTERM during active computation passed both drain-abort and drain-complete behavior. The prior verifier incorrectly required JIT-tier counts; it now requires optimized-tier counts for the canceled request and reports JIT separately.
 
-A trace was threshold-triggered at the 64-backedge limit and published in every scenario. Attempts/exits reconciled, zero orphan exits/completions were recorded, and exit reasons are retained. The roughly 0.09 ms threshold-to-publication interval is wall latency, not compiler CPU time. Performance benefit and equivalent before/after timings remain unknown. See the [active shutdown result](evidence/native-arm64-active-shutdown-cancellation-qualified-20261103-local/result.json) and [analysis](evidence/native-arm64-active-shutdown-cancellation-qualified-20261103-local/analysis.md).
+A trace was threshold-triggered at the 64-backedge limit and published in every scenario. Attempts/exits reconciled, zero orphan exits/completions were recorded, and exit reasons are retained. The roughly 0.09 ms threshold-to-publication interval is wall latency, not compiler CPU time. Performance benefit and equivalent before/after timings remain unknown. See the [active shutdown result](evidence/native-arm64-active-shutdown-cancellation-qualified-20261103-local/result.json) (unavailable) and [analysis](evidence/native-arm64-active-shutdown-cancellation-qualified-20261103-local/analysis.md) (unavailable).
 
 The single cumulative overall GA progress remains **46.15% (12/26)**; this lifecycle evidence adds no GA gate receipt. P2/P3 remain open pending complete invalidation/fallback and measured performance acceptance.
 
@@ -691,12 +691,12 @@ The single cumulative GA progress remains **46.15% (12/26)**; this source/progra
 
 ### Priority 1 typed-slot owner attribution
 
-The v23 normalized source/program/AOT service profiles now resolve the 12 checked typed-slot observations by workload and function: 11 are in Blog API upload/filesystem helpers, one is Express `http::serve`, and migration/worker have zero. Every observation is opcode 13 (`CALL_HOST`); there are no native eligibility rejects or direct/indirect fallback events. Per-workload shares remain below 0.014% in this diagnostic cohort. This provides no safe recurring pure operation to expand into native baseline and does not qualify the exact v21 release candidate, whose native opcode denominator is unknown. No runtime eligibility change was made. See the [attribution](evidence/native-arm64-v23-normalized-workload-profile-20261103-local/typed-slot-owner-attribution.json). The single cumulative GA progress remains **46.15% (12/26)**.
+The v23 normalized source/program/AOT service profiles now resolve the 12 checked typed-slot observations by workload and function: 11 are in Blog API upload/filesystem helpers, one is Express `http::serve`, and migration/worker have zero. Every observation is opcode 13 (`CALL_HOST`); there are no native eligibility rejects or direct/indirect fallback events. Per-workload shares remain below 0.014% in this diagnostic cohort. This provides no safe recurring pure operation to expand into native baseline and does not qualify the exact v21 release candidate, whose native opcode denominator is unknown. No runtime eligibility change was made. See the [attribution](evidence/native-arm64-v23-normalized-workload-profile-20261103-local/typed-slot-owner-attribution.json) (unavailable). The single cumulative GA progress remains **46.15% (12/26)**.
 
 
 ### Priority 2 product-suite revalidation
 
-The guarded native ARM64 `test-component-product` command exited 0 after current-worktree changes. The suite includes checked-feedback optimized publication through synchronous and asynchronous source/program JIT, stale-plan retry, attached async-root cancellation, and broader product correctness tests. Reproducible command, source manifest, exact test executable hash, and full stdout are in the [acquisition](evidence/native-arm64-source-program-promotion-test-20261103-local/result.json). This remains scoped product evidence: live concurrent HTTP invalidation/fallback and measured performance benefit are open. It adds no GA gate receipt; the single cumulative GA progress remains **46.15% (12/26)**.
+The guarded native ARM64 `test-component-product` command exited 0 after current-worktree changes. The suite includes checked-feedback optimized publication through synchronous and asynchronous source/program JIT, stale-plan retry, attached async-root cancellation, and broader product correctness tests. Reproducible command, source manifest, exact test executable hash, and full stdout are in the [acquisition](evidence/native-arm64-source-program-promotion-test-20261103-local/result.json) (unavailable). This remains scoped product evidence: live concurrent HTTP invalidation/fallback and measured performance benefit are open. It adds no GA gate receipt; the single cumulative GA progress remains **46.15% (12/26)**.
 
 #### Request-tier retention and source/program optimized cancellation, 2026-11-04
 
@@ -704,7 +704,7 @@ Root cause: the 256-entry request-tier ledger retained completed requests indefi
 
 On final native ARM64 Debug producer `69f46f00e31773898b53efd6b30a2aba10fe817c982081382eea736d630fe9b8`, the real HTTP fixture and exact checked-program artifact passed both source/program lanes. At 16 warmups, each exact canceled request had **65,432 completed borrowed JIT instructions** and zero optimized instructions. At 64 warmups, each lane had **65,701 aggregate optimized instructions**, with **65,483 rooted optimized instructions completed before abort** on the exact `work` request. Attribution remained `incomplete=false`; 68 prior attributed requests were retired and the canceled request snapshot remained retained. Each lane validated 67 responses and its expected work side effects.
 
-The same producer passed the VJ-only 9-scenario source/program/AOT cancel, drain-abort, and drain-complete matrix: 42 validated responses, all three lanes had request-scoped promoted cancellation work, and AOT cancellation recorded 65,436 borrowed optimized instructions. Full replacement correctness remains false for that acquisition. The guarded `test-component-request-tier-ledger` and full `test-component-product` suite both exited 0; the latter emitted 76 pass markers (20,166 bytes captured). No runtime tier thresholds changed. This proves scoped optimized-tier reach and attribution retention, not latency or throughput improvement. Node comparison and performance CI remain unmeasured. Evidence, exact producer/workload/artifact hashes, commands, and suite exit status are in [the attribution retention acquisition](evidence/native-arm64-request-tier-attribution-retention-20261104-local/acquisition-plan.json). It adds no GA gate receipt: canonical overall GA progress remains **46.15% (12/26)**, and the follow-up acceptance contracts remain **0/7**.
+The same producer passed the VJ-only 9-scenario source/program/AOT cancel, drain-abort, and drain-complete matrix: 42 validated responses, all three lanes had request-scoped promoted cancellation work, and AOT cancellation recorded 65,436 borrowed optimized instructions. Full replacement correctness remains false for that acquisition. The guarded `test-component-request-tier-ledger` and full `test-component-product` suite both exited 0; the latter emitted 76 pass markers (20,166 bytes captured). No runtime tier thresholds changed. This proves scoped optimized-tier reach and attribution retention, not latency or throughput improvement. Node comparison and performance CI remain unmeasured. Evidence, exact producer/workload/artifact hashes, commands, and suite exit status are in [the attribution retention acquisition](evidence/native-arm64-request-tier-attribution-retention-20261104-local/acquisition-plan.json) (unavailable). It adds no GA gate receipt: canonical overall GA progress remains **46.15% (12/26)**, and the follow-up acceptance contracts remain **0/7**.
 
 #### Optimized HTTP generation invalidation, 2026-11-04
 
@@ -720,7 +720,7 @@ failed because the retained-generation handle kept the cost profile open; the
 test now releases that owner before reading the profile. The compiled test binary
 was removed by guarded cache cleanup after completion, so its binary hash is
 unknown; the exact working-tree source manifest and related runtime producer
-identity are recorded in the [acquisition](evidence/native-arm64-http-optimized-invalidation-20261104-local/acquisition-plan.json).
+identity are recorded in the [acquisition](evidence/native-arm64-http-optimized-invalidation-20261104-local/acquisition-plan.json) (unavailable).
 
 This is one checked-table HTTP product-session lifecycle proof. It does not prove
 production source/package loading, service side-effect parity across
@@ -731,7 +731,7 @@ qualification **11/26**, and follow-up acceptance **0/7**.
 
 ### Pure trace helper attribution
 
-Manifest-pinned source review confirms that current Blog API traces already include pure bounded request-ID validation, JSON field scans, and string slicing. In source/program, `safeRequestId` records 14,115 completed trace instructions per lane, `objectText` 9,364, `objectInteger` 5,880, and string `sliceScalars`/`substring` 3,068/3,064. The same exact producer reports only 18 Express, 30 migration, and 59 worker trace entries per lane, so these workload inputs generate little trace work outside Blog API. This is an attribution result, not a performance result; no eligibility or threshold changed. The checked trace builder remains responsible for type/effect/root proofs. See the [function and source hash record](evidence/native-arm64-ga-candidate-4b64-tier-diagnostic-20261103-local/pure-helper-trace-attribution.json). Priority 3 remains open pending longer representative pure-loop and worker/Express profiles, complete trace failure/queue/cancellation/invalidation evidence, and matched benefit measurements. Overall GA progress remains **46.15% (12/26)**.
+Manifest-pinned source review confirms that current Blog API traces already include pure bounded request-ID validation, JSON field scans, and string slicing. In source/program, `safeRequestId` records 14,115 completed trace instructions per lane, `objectText` 9,364, `objectInteger` 5,880, and string `sliceScalars`/`substring` 3,068/3,064. The same exact producer reports only 18 Express, 30 migration, and 59 worker trace entries per lane, so these workload inputs generate little trace work outside Blog API. This is an attribution result, not a performance result; no eligibility or threshold changed. The checked trace builder remains responsible for type/effect/root proofs. See the [function and source hash record](evidence/native-arm64-ga-candidate-4b64-tier-diagnostic-20261103-local/pure-helper-trace-attribution.json) (unavailable). Priority 3 remains open pending longer representative pure-loop and worker/Express profiles, complete trace failure/queue/cancellation/invalidation evidence, and matched benefit measurements. Overall GA progress remains **46.15% (12/26)**.
 
 
 ### Priority 4 current-candidate latency baseline
@@ -740,7 +740,7 @@ The native ARM64 VJ-only source-path acquisition completed 10 rounds × 4,096 in
 
 Client p95 is concentrated before response headers. In a separate instrumented two-round diagnostic, sampled server request-span p95 was 2.192/2.272 ms and handler-response p95 2.191/2.271 ms; admission and response-write p95 were at or below 0.001 ms. This points to VJ handler execution as the measured owner; scheduler, host/database work and response materialization are not yet separated. All 40,960 unprofiled and 2,048 profiled responses passed status/header/body checks; fixture DB hashes stayed unchanged and all 12 processes exited cleanly. No Node.js app or comparator ran.
 
-This is an exploratory baseline on a diagnostic RC1 producer, not GA1, not before/after, and carries no performance credit. Node ratio, improvement and regression are unknown. See [machine result](evidence/native-arm64-current-candidate-steady-p95-20261103-local/result.json) and [root-cause analysis](evidence/native-arm64-current-candidate-steady-p95-20261103-local/analysis.md). It adds no GA gate receipt: canonical progress stays **46.15% (12/26)**, latest macOS candidate **11/26**, follow-up contracts **0/7**, release not ready.
+This is an exploratory baseline on a diagnostic RC1 producer, not GA1, not before/after, and carries no performance credit. Node ratio, improvement and regression are unknown. See [machine result](evidence/native-arm64-current-candidate-steady-p95-20261103-local/result.json) (unavailable) and [root-cause analysis](evidence/native-arm64-current-candidate-steady-p95-20261103-local/analysis.md) (unavailable). It adds no GA gate receipt: canonical progress stays **46.15% (12/26)**, latest macOS candidate **11/26**, follow-up contracts **0/7**, release not ready.
 
 ### P3 — real worker trace execution and cancellation
 
@@ -760,9 +760,9 @@ controlled before/after rate. No deopt occurred; cancellation is verified, but
 side-effect parity and speedup are unknown. No runtime change or Node.js
 comparison was made. P3 remains 0/1 pending HTTP and pure-compute invalidation,
 checked fallback/deopt causes, and matched benefit measurement after the complete
-correctness gate. See [the verified acquisition result](evidence/native-arm64-worker-hot-trace-cancellation-20261104-final-local/result.json),
-[the earlier run](evidence/native-arm64-worker-hot-trace-cancellation-20261104-local/result.json),
-and [raw traces and cost profiles](evidence/native-arm64-worker-hot-trace-cancellation-20261104-final-local/run/).
+correctness gate. See [the verified acquisition result](evidence/native-arm64-worker-hot-trace-cancellation-20261104-final-local/result.json) (unavailable),
+[the earlier run](evidence/native-arm64-worker-hot-trace-cancellation-20261104-local/result.json) (unavailable),
+and [raw traces and cost profiles](evidence/native-arm64-worker-hot-trace-cancellation-20261104-final-local/run/) (unavailable).
 
 Canonical cumulative GA progress remains **46.15% (12/26)**; latest macOS ARM64
 candidate qualification remains **11/26**; follow-up acceptance remains **0/7**;
@@ -781,13 +781,13 @@ Priority 2 v26 evidence confirms feedback-driven optimized execution in source a
 checked-program lanes across Express, Blog API, migration, and worker; source,
 program, and AOT response/database results match, and dependency invalidation
 passed. The ReleaseFast product suite exited 0. Full replacement correctness and
-equivalent before/after performance acceptance remain open. See the [P2 summary](evidence/native-arm64-p2-v26-source-program-promotion-20261104-local/promotion-summary.json).
+equivalent before/after performance acceptance remain open. See the [P2 summary](evidence/native-arm64-p2-v26-source-program-promotion-20261104-local/promotion-summary.json) (unavailable).
 
 
 ## P3 same-producer trace cancellation — 2026-11-04
 
 On the same v26 native ARM64 ReleaseFast producer, source/program/AOT Blog worker
-runs all published and executed traces, the 1-second run reconciled 4 attempts and 4 exits with 2 committed trace instructions each; a 5-second extension reached 20 attempts, 20 exits, and 10 completed trace instructions in each lane. All exited cleanly after SIGTERM. The longer-window Blog DB projections matched across all 16 tables and had SQLite integrity `ok`. Trigger threshold, runtime trace failure/invalidation deopt to checked execution, and performance benefit remain unproven. The ARM64 trace-array ABI test separately passed cursor, helper handoff, and budget boundaries, but not full checked-owner resumption. P3 remains open. See the [P3 fallback ABI result](evidence/native-arm64-p3-v26-trace-array-fallback-test-20261104-local/result.json) and [P3 result](evidence/native-arm64-p3-v26-trace-cancel-20261104-local/result.json).
+runs all published and executed traces, the 1-second run reconciled 4 attempts and 4 exits with 2 committed trace instructions each; a 5-second extension reached 20 attempts, 20 exits, and 10 completed trace instructions in each lane. All exited cleanly after SIGTERM. The longer-window Blog DB projections matched across all 16 tables and had SQLite integrity `ok`. Trigger threshold, runtime trace failure/invalidation deopt to checked execution, and performance benefit remain unproven. The ARM64 trace-array ABI test separately passed cursor, helper handoff, and budget boundaries, but not full checked-owner resumption. P3 remains open. See the [P3 fallback ABI result](evidence/native-arm64-p3-v26-trace-array-fallback-test-20261104-local/result.json) (unavailable) and [P3 result](evidence/native-arm64-p3-v26-trace-cancel-20261104-local/result.json) (unavailable).
 
 The single overall GA progress remains **46.15% (12/26 cumulative verified gates)**;
 latest candidate qualification remains not ready with 15 unresolved gates. No second
@@ -797,12 +797,12 @@ overall percentage is displayed. Follow-up optimization closure remains 0/7.
 
 The real Blog API generation-retirement scenario passed in source, checked-program, and AOT on the same native macOS ARM64 ReleaseFast producer `6d7511ee3105b1babfc12daafd048891f41b9e0057e3f72fc2223a9f5fcd27f4`. The program and AOT artifacts were rebuilt by that producer from the same `vjblog/api.vj` source hash. In each lane, 80 health warmups validated; the authenticated POST admitted to the old generation completed with HTTP 201 and a complete validated body after optimized dispatch was disabled; and the replacement generation returned a matching health response. All three sanitized 16-table database projections passed SQLite integrity, each contained exactly one test post and revision, and their semantic-state hashes matched (`0d65db7d...`). Raw databases were removed after retaining sanitized counts and hashes.
 
-This closes the same-producer three-lane race check for this Blog workload. Broader failure/cancellation correlation and full P2 optimization acceptance remain open. No performance or Node.js comparison was run. Evidence: [ReleaseFast result](../evidence/native-arm64-p2-source-generation-invalidation-20261104-local/releasefast-result.json), [acquisition record](../evidence/native-arm64-p2-source-generation-invalidation-20261104-local/acquisition-plan.json), and [three-lane database effects](../evidence/native-arm64-p2-source-generation-invalidation-20261104-local/three-lane-database-effects.json). P2 remains **0/1 accepted**; no GA gate is credited. The single canonical overall GA progress remains **46.15% (12/26)**, follow-up optimization acceptance remains **0/7**, and release is not ready.
+This closes the same-producer three-lane race check for this Blog workload. Broader failure/cancellation correlation and full P2 optimization acceptance remain open. No performance or Node.js comparison was run. Evidence: [ReleaseFast result](../evidence/native-arm64-p2-source-generation-invalidation-20261104-local/releasefast-result.json) (unavailable), [acquisition record](../evidence/native-arm64-p2-source-generation-invalidation-20261104-local/acquisition-plan.json) (unavailable), and [three-lane database effects](../evidence/native-arm64-p2-source-generation-invalidation-20261104-local/three-lane-database-effects.json) (unavailable). P2 remains **0/1 accepted**; no GA gate is credited. The single canonical overall GA progress remains **46.15% (12/26)**, follow-up optimization acceptance remains **0/7**, and release is not ready.
 
 
 ### Latest P2 phase — current-producer Blog generation race (2026-11-04)
 
-The same scoped macOS ARM64 ReleaseFast producer (`585d8f542f6257f69151a67d3074967bbca65db11fa55638042d35dc5d002f93`) passed source, checked-program, and AOT Blog generation-retirement races. Each lane validated 80 warmups and the old-generation authenticated write after optimized dispatch retirement, then validated replacement health parity. Isolated database integrity passed in all lanes; each had one test post and revision, and the sanitized semantic-state hash matched across 16 tables. The harness explicitly enables promotion, so it does not itself establish the automatic feedback trigger. This remains scoped P2 evidence and adds no gate credit: P2 **0/1**, optimization contracts **0/7**, overall GA **50.00% (13/26)**, frozen candidate **15 unresolved gates**, release not ready. No performance or Node.js comparison ran. [Evidence](evidence/native-arm64-p2-current-producer-blog-source-generation-race-20261104-local/result.json).
+The same scoped macOS ARM64 ReleaseFast producer (`585d8f542f6257f69151a67d3074967bbca65db11fa55638042d35dc5d002f93`) passed source, checked-program, and AOT Blog generation-retirement races. Each lane validated 80 warmups and the old-generation authenticated write after optimized dispatch retirement, then validated replacement health parity. Isolated database integrity passed in all lanes; each had one test post and revision, and the sanitized semantic-state hash matched across 16 tables. The harness explicitly enables promotion, so it does not itself establish the automatic feedback trigger. This remains scoped P2 evidence and adds no gate credit: P2 **0/1**, optimization contracts **0/7**, overall GA **50.00% (13/26)**, frozen candidate **15 unresolved gates**, release not ready. No performance or Node.js comparison ran. [Evidence](evidence/native-arm64-p2-current-producer-blog-source-generation-race-20261104-local/result.json) (unavailable).
 
 
 ## Latest P4 request-correlated database queue profile and matched baseline v67/v68
@@ -814,14 +814,14 @@ Current ARM64 macOS ReleaseFast producer `6843545292e5c8d282950fc2aa182bc3eb813c
 
 P4 is now **1/1 accepted** for its scoped p95 target; follow-up optimization acceptance advances from **1/7 to 2/7**. The fixed worker/connection pool increased from 4/4 to 8/8. A counterbalanced 4-block ABBA experiment (10 paired rounds per lane and producer, 245,760 independently replayed responses each) measured source/program/AOT p95 reductions of 38.73% [95% CI 38.33-39.12%], 39.23% [37.49-40.97%], and 55.44% [53.77-57.10%]. The material tradeoff is p50 +29.94%, +30.78%, and +31.42%, respectively; source/program end RSS rose 0.82%/1.18%. Throughput and CPU per response did not regress. Debug DB and full component product suites passed.
 
-**Overall GA remains 50.00% (13/26 verified gates)**; frozen macOS candidate remains 11/26 with 15 unresolved, and release is not ready. This scoped producer does not add cumulative gate credit. Node.js performance ratio is unknown; no Node.js server comparison ran. See [P4 result](evidence/native-arm64-p4-db-workers-4-vs-8-abba-v69-20261105-local/result.json), [analysis](evidence/native-arm64-p4-db-workers-4-vs-8-abba-v69-20261105-local/analysis.json), and [post-change request correlation](evidence/native-arm64-p4-db-workers-8-postchange-request-correlation-v70-20261105-local/analysis.json).
+**Overall GA remains 50.00% (13/26 verified gates)**; frozen macOS candidate remains 11/26 with 15 unresolved, and release is not ready. This scoped producer does not add cumulative gate credit. Node.js performance ratio is unknown; no Node.js server comparison ran. See [P4 result](evidence/native-arm64-p4-db-workers-4-vs-8-abba-v69-20261105-local/result.json), [analysis](evidence/native-arm64-p4-db-workers-4-vs-8-abba-v69-20261105-local/analysis.json), and [post-change request correlation](evidence/native-arm64-p4-db-workers-8-postchange-request-correlation-v70-20261105-local/analysis.json) (unavailable).
 
 
 ## 2026-11-05 P1 current-producer eligibility refresh v71
 
 The exact ARM64 8-worker producer passed scoped tier/correctness diagnostics for Express-shaped HTTP, Blog API, migration and worker across source/program/AOT (12 observations, GC stress, 40 Express + 98 Blog responses per lane, 16 semantic DB tables matched). The profile recorded 36 typed-slot checked dispatches, all `CallHost` with `HostDeferred` scheduler handoff; typed-slot opcode attempts/completions remain unknown. Native direct-eligibility declines, fallback and deoptimization were zero. The 0.009151% typed-slot/native committed-opcode figure is a count proxy, not a performance share. No eligible operation is identified for safe native-baseline expansion, so P1 remains **0/1 open**.
 
-Overall progress remains **50.00% (13/26)**; follow-up acceptance **2/7**; frozen candidate **11/26 with 15 unresolved**; release is not ready. Performance and Node.js ratios are unknown; no Node.js performance comparison ran. See [v71 summary](evidence/native-arm64-p1-current-8worker-tier-profile-v71-20261105-local/summary.json), [comparison](evidence/native-arm64-p1-current-8worker-tier-profile-v71-20261105-local/comparison.json), [tier audit](evidence/native-arm64-p1-current-8worker-tier-profile-v71-20261105-local/service-run/tier-coverage.json), and [evidence manifest](evidence/native-arm64-p1-current-8worker-tier-profile-v71-20261105-local/evidence-files.sha256.json).
+Overall progress remains **50.00% (13/26)**; follow-up acceptance **2/7**; frozen candidate **11/26 with 15 unresolved**; release is not ready. Performance and Node.js ratios are unknown; no Node.js performance comparison ran. See [v71 summary](evidence/native-arm64-p1-current-8worker-tier-profile-v71-20261105-local/summary.json) (unavailable), [comparison](evidence/native-arm64-p1-current-8worker-tier-profile-v71-20261105-local/comparison.json) (unavailable), [tier audit](evidence/native-arm64-p1-current-8worker-tier-profile-v71-20261105-local/service-run/tier-coverage.json) (unavailable), and [evidence manifest](evidence/native-arm64-p1-current-8worker-tier-profile-v71-20261105-local/evidence-files.sha256.json) (unavailable).
 
 
 ## 2026-11-05 P2 current 8-worker threshold ABBA v72
@@ -830,67 +830,67 @@ A current-source ARM64 ReleaseFast comparison isolated `optimized_promotion_thre
 
 Instrumentation showed more optimized execution at threshold 48 in source (7,992→14,042 successful native opcode commits) and checked-program (7,833→14,042) across Express, Blog API, migration and worker. This is a count diagnostic, not elapsed-time share. The matched p95 result did not establish improvement: source initial-load ratio 1.013 [95% CI 0.975–1.053], source post-warmup 0.995 [0.910–1.088], program initial-load 1.002 [0.994–1.011], program post-warmup 1.050 [0.996–1.108], AOT initial-load 0.997 [0.989–1.006], and AOT post-warmup 1.000 [0.917–1.090]. CIs are threshold48/64 paired geometric ratios; every interval crosses 1.0. Program post-warmup still allows up to a 10.8% regression. **P2 remains 0/1 accepted**; no performance benefit is claimed.
 
-No persistent source edit was made in this phase. The temporary threshold-64 change was restored byte-for-byte; guarded ReleaseFast rebuild returned the default ARM64 producer to SHA256 `02fc1a9257fa790134e3ea7d3e10d0f1b27eebd7564e9c5fac6e31f768621d88`. No Node.js server comparison ran; its performance ratio remains unknown. Overall GA progress remains **50.00% (13/26)**; frozen macOS candidate **11/26 with 15 unresolved**; follow-up contracts **2/7**; release is not ready. Evidence: [result](evidence/native-arm64-p2-threshold-64-vs-48-current-8worker-abba-v72-20261105-local/result.json), [analysis](evidence/native-arm64-p2-threshold-64-vs-48-current-8worker-abba-v72-20261105-local/analysis.json), [acquisition plan](evidence/native-arm64-p2-threshold-64-vs-48-current-8worker-abba-v72-20261105-local/acquisition-plan.json), and [evidence manifest](evidence/native-arm64-p2-threshold-64-vs-48-current-8worker-abba-v72-20261105-local/evidence-files.sha256.json).
+No persistent source edit was made in this phase. The temporary threshold-64 change was restored byte-for-byte; guarded ReleaseFast rebuild returned the default ARM64 producer to SHA256 `02fc1a9257fa790134e3ea7d3e10d0f1b27eebd7564e9c5fac6e31f768621d88`. No Node.js server comparison ran; its performance ratio remains unknown. Overall GA progress remains **50.00% (13/26)**; frozen macOS candidate **11/26 with 15 unresolved**; follow-up contracts **2/7**; release is not ready. Evidence: [result](evidence/native-arm64-p2-threshold-64-vs-48-current-8worker-abba-v72-20261105-local/result.json) (unavailable), [analysis](evidence/native-arm64-p2-threshold-64-vs-48-current-8worker-abba-v72-20261105-local/analysis.json) (unavailable), [acquisition plan](evidence/native-arm64-p2-threshold-64-vs-48-current-8worker-abba-v72-20261105-local/acquisition-plan.json) (unavailable), and [evidence manifest](evidence/native-arm64-p2-threshold-64-vs-48-current-8worker-abba-v72-20261105-local/evidence-files.sha256.json) (unavailable).
 
 
 ## 2026-11-05 verified update: P4 worker-count tuning closed without adoption
 
-The native macOS ARM64 ReleaseFast 6/8/8/6 ABBA run completed 5 rounds per lane per block at 8,192 validated requests per round. All 491,520 responses replayed successfully; all measured VJ servers exited cleanly; service correctness passed for both worker configurations across source/program/AOT with GC stress. Source p95 was 1.456 ms at 6 workers and 1.375 ms at 8 (ratio 1.058, paired 95% CI 1.012–1.105); source p99 also worsened (ratio 1.030, CI 1.005–1.055). Program and AOT p95 intervals cross 1.0. The tested tuning change is rejected and the production build remains at 8 workers. Node.js comparison did not run. No GA gate credit is added: overall remains **50.00% (13/26)**, follow-up **2/7**, frozen macOS candidate **11/26 with 15 unresolved**, release not ready. See [v103 evidence](evidence/native-arm64-p4-db-workers-6-vs-8-abba-v103-20261105-local/result.json).
+The native macOS ARM64 ReleaseFast 6/8/8/6 ABBA run completed 5 rounds per lane per block at 8,192 validated requests per round. All 491,520 responses replayed successfully; all measured VJ servers exited cleanly; service correctness passed for both worker configurations across source/program/AOT with GC stress. Source p95 was 1.456 ms at 6 workers and 1.375 ms at 8 (ratio 1.058, paired 95% CI 1.012–1.105); source p99 also worsened (ratio 1.030, CI 1.005–1.055). Program and AOT p95 intervals cross 1.0. The tested tuning change is rejected and the production build remains at 8 workers. Node.js comparison did not run. No GA gate credit is added: overall remains **50.00% (13/26)**, follow-up **2/7**, frozen macOS candidate **11/26 with 15 unresolved**, release not ready. See [v103 evidence](evidence/native-arm64-p4-db-workers-6-vs-8-abba-v103-20261105-local/result.json) (unavailable).
 
 
 ## 2026-11-05 verified update: P1 profile refreshed on current producer
 
-Current 8-worker macOS ARM64 ReleaseFast profile v104 passed scoped source/program/AOT service correctness and GC stress across Express, Blog API, migration, and worker. The 36 typed-slot observations are all `CallHost` checked dispatches with `HostDeferred` scheduler handoff; migration/worker have no typed-slot observation. Typed-slot opcode attempts/completions remain unknown. No direct-native eligibility attempt, fallback, or deoptimization was observed, and there is no safe pure operation to widen from these records. P1 stays **0/1 accepted**; no code change or GA credit. Overall remains **50.00% (13/26)**, follow-up **2/7**, frozen macOS candidate **11/26 with 15 unresolved**, release not ready. Performance and Node.js ratios remain unknown; no Node.js server ran. Evidence: [v104 result](evidence/native-arm64-p1-current-8worker-tier-profile-v104-20261105-local/result.json).
+Current 8-worker macOS ARM64 ReleaseFast profile v104 passed scoped source/program/AOT service correctness and GC stress across Express, Blog API, migration, and worker. The 36 typed-slot observations are all `CallHost` checked dispatches with `HostDeferred` scheduler handoff; migration/worker have no typed-slot observation. Typed-slot opcode attempts/completions remain unknown. No direct-native eligibility attempt, fallback, or deoptimization was observed, and there is no safe pure operation to widen from these records. P1 stays **0/1 accepted**; no code change or GA credit. Overall remains **50.00% (13/26)**, follow-up **2/7**, frozen macOS candidate **11/26 with 15 unresolved**, release not ready. Performance and Node.js ratios remain unknown; no Node.js server ran. Evidence: [v104 result](evidence/native-arm64-p1-current-8worker-tier-profile-v104-20261105-local/result.json) (unavailable).
 
 ## 2026-11-05 P2 candidate Function snapshot accounting v105
 
-The optimized-to-baseline snapshot now charges its outer Function rows and deep-copied graphs to the destination candidate owner. A guarded ARM64 macOS Debug component-product run passed (exit 0); the snapshot fixture measured 4,001 B peak/retained and released to zero, and a zero-byte budget rejected transactionally. The separate candidate derivation remained 45,746 B peak / 42,798 B retained. This adds one measured owner slice but does not bound all temporary or platform allocations and is not a demonstrated memory or latency reduction. ReleaseFast and Node.js comparisons remain unknown. Overall GA remains **50.00% (13/26)**; optimization closure **2/7**; P2 **0/1**; macOS candidate **11/26 with 15 unresolved**; release not ready. Evidence: [v105 result](evidence/native-arm64-p2-function-snapshot-accounting-v105-20261105-local/result.json), [acquisition plan](evidence/native-arm64-p2-function-snapshot-accounting-v105-20261105-local/acquisition-plan.json), and [file manifest](evidence/native-arm64-p2-function-snapshot-accounting-v105-20261105-local/evidence-files.sha256.json).
+The optimized-to-baseline snapshot now charges its outer Function rows and deep-copied graphs to the destination candidate owner. A guarded ARM64 macOS Debug component-product run passed (exit 0); the snapshot fixture measured 4,001 B peak/retained and released to zero, and a zero-byte budget rejected transactionally. The separate candidate derivation remained 45,746 B peak / 42,798 B retained. This adds one measured owner slice but does not bound all temporary or platform allocations and is not a demonstrated memory or latency reduction. ReleaseFast and Node.js comparisons remain unknown. Overall GA remains **50.00% (13/26)**; optimization closure **2/7**; P2 **0/1**; macOS candidate **11/26 with 15 unresolved**; release not ready. Evidence: [v105 result](evidence/native-arm64-p2-function-snapshot-accounting-v105-20261105-local/result.json) (unavailable), [acquisition plan](evidence/native-arm64-p2-function-snapshot-accounting-v105-20261105-local/acquisition-plan.json) (unavailable), and [file manifest](evidence/native-arm64-p2-function-snapshot-accounting-v105-20261105-local/evidence-files.sha256.json) (unavailable).
 
 ## 2026-11-05 P2 checked-admission scratch accounting v106
 
-CFG topology, dominance, borrow, capture, program-body, and local-initialization scratch now uses the candidate owner. The full guarded ARM64 macOS Debug component-product suite passed (exit 0), including direct candidate admission peak-minus-one rejection with zero-byte unwind. The direct fixture measured **5,353 B peak / 4,001 B retained**; the separate snapshot fixture measured **4,001 B peak**; derivation remained **45,746 B peak / 42,798 B retained**. This closes specific default-allocation gaps without claiming a total peak or a performance improvement. Remaining compiler/platform owners, ReleaseFast comparison, Node.js ratio and 95% CI remain open. Overall GA remains **50.00% (13/26)**; optimization closure **2/7**; P2 **0/1**; candidate **11/26 with 15 unresolved**; release not ready. Evidence: [v106 result](evidence/native-arm64-p2-checked-admission-scratch-v106-20261105-local/result.json), [plan](evidence/native-arm64-p2-checked-admission-scratch-v106-20261105-local/acquisition-plan.json), and [manifest](evidence/native-arm64-p2-checked-admission-scratch-v106-20261105-local/evidence-files.sha256.json).
+CFG topology, dominance, borrow, capture, program-body, and local-initialization scratch now uses the candidate owner. The full guarded ARM64 macOS Debug component-product suite passed (exit 0), including direct candidate admission peak-minus-one rejection with zero-byte unwind. The direct fixture measured **5,353 B peak / 4,001 B retained**; the separate snapshot fixture measured **4,001 B peak**; derivation remained **45,746 B peak / 42,798 B retained**. This closes specific default-allocation gaps without claiming a total peak or a performance improvement. Remaining compiler/platform owners, ReleaseFast comparison, Node.js ratio and 95% CI remain open. Overall GA remains **50.00% (13/26)**; optimization closure **2/7**; P2 **0/1**; candidate **11/26 with 15 unresolved**; release not ready. Evidence: [v106 result](evidence/native-arm64-p2-checked-admission-scratch-v106-20261105-local/result.json) (unavailable), [plan](evidence/native-arm64-p2-checked-admission-scratch-v106-20261105-local/acquisition-plan.json) (unavailable), and [manifest](evidence/native-arm64-p2-checked-admission-scratch-v106-20261105-local/evidence-files.sha256.json) (unavailable).
 
 
 ## Latest verified update (2026-11-05 P2 metadata scratch v107)
 
-Candidate checked-program metadata validation now allocates both global-binding and initializer uniqueness sets through the checked-admission scratch resource. The full guarded ARM64 macOS Debug component-product suite passed (exit 0). A direct fixture with populated sets measured 168 B peak; a 167 B budget rejected and unwound to zero. The broader checked-admission probe remained 5,353 B peak / 4,001 B retained and candidate derivation remained 45,746 B peak / 42,798 B retained, so this proves quota coverage for the selected metadata scratch, not a reduction or total process bound. Debug test binary SHA256 is d38654d18ea1cdc83d370133d52673a609f6363ff84c3a2784523ac25553134f. ReleaseFast producer, Node.js ratio and 95% CI remain unknown. P2 stays 0/1; optimization acceptance 2/7; canonical GA 50.00% (13/26); macOS candidate 11/26 with 15 unresolved; release not ready. Evidence: [v107 result](evidence/native-arm64-p2-metadata-owner-v107-20261105-local/result.json), [acquisition plan](evidence/native-arm64-p2-metadata-owner-v107-20261105-local/acquisition-plan.json), and [SHA256 manifest](evidence/native-arm64-p2-metadata-owner-v107-20261105-local/evidence-files.sha256.json).
+Candidate checked-program metadata validation now allocates both global-binding and initializer uniqueness sets through the checked-admission scratch resource. The full guarded ARM64 macOS Debug component-product suite passed (exit 0). A direct fixture with populated sets measured 168 B peak; a 167 B budget rejected and unwound to zero. The broader checked-admission probe remained 5,353 B peak / 4,001 B retained and candidate derivation remained 45,746 B peak / 42,798 B retained, so this proves quota coverage for the selected metadata scratch, not a reduction or total process bound. Debug test binary SHA256 is d38654d18ea1cdc83d370133d52673a609f6363ff84c3a2784523ac25553134f. ReleaseFast producer, Node.js ratio and 95% CI remain unknown. P2 stays 0/1; optimization acceptance 2/7; canonical GA 50.00% (13/26); macOS candidate 11/26 with 15 unresolved; release not ready. Evidence: [v107 result](evidence/native-arm64-p2-metadata-owner-v107-20261105-local/result.json) (unavailable), [acquisition plan](evidence/native-arm64-p2-metadata-owner-v107-20261105-local/acquisition-plan.json) (unavailable), and [SHA256 manifest](evidence/native-arm64-p2-metadata-owner-v107-20261105-local/evidence-files.sha256.json) (unavailable).
 
 
 ## Latest verified update (2026-11-05 P2 type graph remap budget v113)
 
-Persistent type graph remap directories and rows now use the candidate allocator; published mappings retain their allocator owner, while nested-storage mappings are cloned into the new generation. Full guarded ARM64 Debug product regression passed. The two-input link/admission/canonicalization/remap fixture measured **7,392 B peak**; a **7,391 B** budget rejected and released all reservations. v111 measured 2,996 B for its narrower linker-owned scope, so the values are not an equivalent before/after comparison. Diagnostic strings and upstream allocator overhead remain outside accounting. ReleaseFast producer, performance ratio, Node.js ratio and 95% CI remain unknown. P2 **0/1**; optimization contracts **2/7**; overall GA **50.00% (13/26)**; macOS candidate **11/26 with 15 unresolved**; release not ready. [v113 result](evidence/native-arm64-p2-type-graph-link-remaps-budget-v113-20261105-local/result.json) · [SHA256 manifest](evidence/native-arm64-p2-type-graph-link-remaps-budget-v113-20261105-local/evidence-files.sha256.json).
+Persistent type graph remap directories and rows now use the candidate allocator; published mappings retain their allocator owner, while nested-storage mappings are cloned into the new generation. Full guarded ARM64 Debug product regression passed. The two-input link/admission/canonicalization/remap fixture measured **7,392 B peak**; a **7,391 B** budget rejected and released all reservations. v111 measured 2,996 B for its narrower linker-owned scope, so the values are not an equivalent before/after comparison. Diagnostic strings and upstream allocator overhead remain outside accounting. ReleaseFast producer, performance ratio, Node.js ratio and 95% CI remain unknown. P2 **0/1**; optimization contracts **2/7**; overall GA **50.00% (13/26)**; macOS candidate **11/26 with 15 unresolved**; release not ready. [v113 result](evidence/native-arm64-p2-type-graph-link-remaps-budget-v113-20261105-local/result.json) (unavailable) · [SHA256 manifest](evidence/native-arm64-p2-type-graph-link-remaps-budget-v113-20261105-local/evidence-files.sha256.json) (unavailable).
 
 ## Previous verified update (2026-11-05 P2 type graph admission scratch v112)
 
-Type graph admission and canonical partition-refinement containers now use the graph's candidate resource, including declaration/application indexes, validation sets, cycle traversal, labels, groups, predecessors, queues and split partitions. The full guarded ARM64 Debug component-product suite passed, including peak-minus-one link rejection and zero-reservation unwind. Its positive peak was printed but the exact byte line was truncated, so v112 records bytes as **unknown**. Returned remap vectors and diagnostic strings remain uncharged; a complete candidate peak bound is still open. ReleaseFast producer, before/after performance, Node.js ratio and 95% CI remain unknown. P2 **0/1**; optimization contracts **2/7**; overall GA **50.00% (13/26)**; macOS candidate **11/26 with 15 unresolved**; release not ready. [v112 result](evidence/native-arm64-p2-type-graph-admission-scratch-v112-20261105-local/result.json) · [SHA256 manifest](evidence/native-arm64-p2-type-graph-admission-scratch-v112-20261105-local/evidence-files.sha256.json).
+Type graph admission and canonical partition-refinement containers now use the graph's candidate resource, including declaration/application indexes, validation sets, cycle traversal, labels, groups, predecessors, queues and split partitions. The full guarded ARM64 Debug component-product suite passed, including peak-minus-one link rejection and zero-reservation unwind. Its positive peak was printed but the exact byte line was truncated, so v112 records bytes as **unknown**. Returned remap vectors and diagnostic strings remain uncharged; a complete candidate peak bound is still open. ReleaseFast producer, before/after performance, Node.js ratio and 95% CI remain unknown. P2 **0/1**; optimization contracts **2/7**; overall GA **50.00% (13/26)**; macOS candidate **11/26 with 15 unresolved**; release not ready. [v112 result](evidence/native-arm64-p2-type-graph-admission-scratch-v112-20261105-local/result.json) (unavailable) · [SHA256 manifest](evidence/native-arm64-p2-type-graph-admission-scratch-v112-20261105-local/evidence-files.sha256.json) (unavailable).
 
 ## Previous verified update (2026-11-05 P2 type graph linking budget v111)
 
-Candidate `CheckedProgramTablesLinker` now passes its shared budget owner through `CheckedTypeGraphLinker`; linked nodes, roots and stable nominal-key indexing are charged, then ownership transfers directly into `CheckedTypeGraph`. The guarded ARM64 Debug component-product suite passed. The two-input fixture measured **2,996 B peak**, and 2,995 B rejected with reservations unwound to zero. This covers linker-owned allocations in the fixture only: `finish_admission()` / `canonicalize()` scratch and returned remap vectors remain uncharged. ReleaseFast producer, before/after performance, Node.js ratio and 95% CI remain unknown. P2 **0/1**; optimization contracts **2/7**; overall GA **50.00% (13/26)**; macOS candidate **11/26 with 15 unresolved**; release not ready. [v111 result](evidence/native-arm64-p2-type-graph-link-candidate-budget-v111-20261105-local/result.json) · [SHA256 manifest](evidence/native-arm64-p2-type-graph-link-candidate-budget-v111-20261105-local/evidence-files.sha256.json).
+Candidate `CheckedProgramTablesLinker` now passes its shared budget owner through `CheckedTypeGraphLinker`; linked nodes, roots and stable nominal-key indexing are charged, then ownership transfers directly into `CheckedTypeGraph`. The guarded ARM64 Debug component-product suite passed. The two-input fixture measured **2,996 B peak**, and 2,995 B rejected with reservations unwound to zero. This covers linker-owned allocations in the fixture only: `finish_admission()` / `canonicalize()` scratch and returned remap vectors remain uncharged. ReleaseFast producer, before/after performance, Node.js ratio and 95% CI remain unknown. P2 **0/1**; optimization contracts **2/7**; overall GA **50.00% (13/26)**; macOS candidate **11/26 with 15 unresolved**; release not ready. [v111 result](evidence/native-arm64-p2-type-graph-link-candidate-budget-v111-20261105-local/result.json) (unavailable) · [SHA256 manifest](evidence/native-arm64-p2-type-graph-link-candidate-budget-v111-20261105-local/evidence-files.sha256.json) (unavailable).
 
 ## Previous verified update (2026-11-05 P2 canonical layout scratch v110)
 
-Canonical aggregate-layout partition-refinement scratch now uses the checked candidate PMR resource. The guarded ARM64 macOS Debug component-product suite passed (exit 0). An array-bearing type-graph fixture measured **4,648 B** for complete layout capture; peak-minus-one admission returned failure and unwound to zero. The integrated candidate admission report remained **5,353 B peak / 4,001 B retained**, with derivation at **45,746 B / 42,798 B**. Prior scratch bytes were untracked, so no memory reduction or complete total bound is claimed. Debug test binary SHA256: `ae88b2dc1e0a7a6521321b8351d5c6d37e912ceabcddecf0ad291e038b97fc5c`. ReleaseFast producer, Node.js ratio, and 95% CI remain unknown. P2 is **0/1**; follow-up optimization **2/7**; canonical GA **50.00% (13/26)**; macOS candidate **11/26 with 15 unresolved**; release not ready. Evidence: [v110 result](evidence/native-arm64-p2-canonical-layout-candidate-scratch-v110-20261105-local/result.json), [acquisition plan](evidence/native-arm64-p2-canonical-layout-candidate-scratch-v110-20261105-local/acquisition-plan.json), [source manifest](evidence/native-arm64-p2-canonical-layout-candidate-scratch-v110-20261105-local/source-input-manifest.json), and [SHA256 manifest](evidence/native-arm64-p2-canonical-layout-candidate-scratch-v110-20261105-local/evidence-files.sha256.json).
+Canonical aggregate-layout partition-refinement scratch now uses the checked candidate PMR resource. The guarded ARM64 macOS Debug component-product suite passed (exit 0). An array-bearing type-graph fixture measured **4,648 B** for complete layout capture; peak-minus-one admission returned failure and unwound to zero. The integrated candidate admission report remained **5,353 B peak / 4,001 B retained**, with derivation at **45,746 B / 42,798 B**. Prior scratch bytes were untracked, so no memory reduction or complete total bound is claimed. Debug test binary SHA256: `ae88b2dc1e0a7a6521321b8351d5c6d37e912ceabcddecf0ad291e038b97fc5c`. ReleaseFast producer, Node.js ratio, and 95% CI remain unknown. P2 is **0/1**; follow-up optimization **2/7**; canonical GA **50.00% (13/26)**; macOS candidate **11/26 with 15 unresolved**; release not ready. Evidence: [v110 result](evidence/native-arm64-p2-canonical-layout-candidate-scratch-v110-20261105-local/result.json) (unavailable), [acquisition plan](evidence/native-arm64-p2-canonical-layout-candidate-scratch-v110-20261105-local/acquisition-plan.json) (unavailable), [source manifest](evidence/native-arm64-p2-canonical-layout-candidate-scratch-v110-20261105-local/source-input-manifest.json) (unavailable), and [SHA256 manifest](evidence/native-arm64-p2-canonical-layout-candidate-scratch-v110-20261105-local/evidence-files.sha256.json) (unavailable).
 
 
 ### Latest P2 evidence — remap allocator-owner lifetime v114 (2026-11-05)
 
-The guarded ARM64 macOS Debug component-product suite passed (exit 0). A retained type graph remap preserved its candidate memory owner after linker destruction, accounted for **104 B**, and returned the reservation to zero when released. The combined link/admission/canonicalization/remap peak stayed **7,392 B**; the peak-minus-one rejection/unwind assertion passed. This closes a lifetime test for one allocation owner only; it does not prove complete process allocation coverage or a performance gain. The guarded build removed its test executable, so test binary SHA256 is unavailable. ReleaseFast producer, Node.js ratio and 95% CI remain unknown. Overall progress remains **50.00% (13/26)**, follow-up acceptance **2/7**, P2 **0/1**, frozen macOS candidate **11/26 with 15 unresolved**, release not ready. [v114 result](evidence/native-arm64-p2-remap-owner-lifetime-v114-20261105-local/result.json) and [evidence manifest](evidence/native-arm64-p2-remap-owner-lifetime-v114-20261105-local/evidence-files.sha256.json).
+The guarded ARM64 macOS Debug component-product suite passed (exit 0). A retained type graph remap preserved its candidate memory owner after linker destruction, accounted for **104 B**, and returned the reservation to zero when released. The combined link/admission/canonicalization/remap peak stayed **7,392 B**; the peak-minus-one rejection/unwind assertion passed. This closes a lifetime test for one allocation owner only; it does not prove complete process allocation coverage or a performance gain. The guarded build removed its test executable, so test binary SHA256 is unavailable. ReleaseFast producer, Node.js ratio and 95% CI remain unknown. Overall progress remains **50.00% (13/26)**, follow-up acceptance **2/7**, P2 **0/1**, frozen macOS candidate **11/26 with 15 unresolved**, release not ready. [v114 result](evidence/native-arm64-p2-remap-owner-lifetime-v114-20261105-local/result.json) (unavailable) and [evidence manifest](evidence/native-arm64-p2-remap-owner-lifetime-v114-20261105-local/evidence-files.sha256.json) (unavailable).
 
 
 ### Latest verified P2 candidate republish metadata owner stage — 2026-11-05 v115
 
-Optimized republish rebuilt linked metadata with the source generation's candidate owner. When that owner was null, PMR metadata allocations went to the default resource and escaped the current candidate quota. The rebuild now binds metadata to the current candidate memory; ordinary republish without candidate memory is unchanged. The guarded ARM64 macOS Debug component-product suite passed (exit 0). The candidate owner identity assertion passed, the whole republish fixture charged **8,924 B** peak (not metadata-only), and an **8,923 B** quota rejected with reservation rollback to zero. Releasing the candidate returned its reservation to zero. This closes one tracked allocation owner; other untracked allocators remain, and no memory reduction or performance benefit is claimed. Producer/test-binary SHA256, ReleaseFast measurements, Node.js ratio and 95% CI remain unknown. Overall GA remains **50.00% (13/26)**; optimization acceptance **2/7**; P2 **0/1**; macOS candidate **11/26 with 15 unresolved**; release not ready. [v115 result](../evidence/native-arm64-p2-republish-metadata-owner-v115-20261105-local/result.json) and [SHA256 manifest](../evidence/native-arm64-p2-republish-metadata-owner-v115-20261105-local/evidence-files.sha256.json).
+Optimized republish rebuilt linked metadata with the source generation's candidate owner. When that owner was null, PMR metadata allocations went to the default resource and escaped the current candidate quota. The rebuild now binds metadata to the current candidate memory; ordinary republish without candidate memory is unchanged. The guarded ARM64 macOS Debug component-product suite passed (exit 0). The candidate owner identity assertion passed, the whole republish fixture charged **8,924 B** peak (not metadata-only), and an **8,923 B** quota rejected with reservation rollback to zero. Releasing the candidate returned its reservation to zero. This closes one tracked allocation owner; other untracked allocators remain, and no memory reduction or performance benefit is claimed. Producer/test-binary SHA256, ReleaseFast measurements, Node.js ratio and 95% CI remain unknown. Overall GA remains **50.00% (13/26)**; optimization acceptance **2/7**; P2 **0/1**; macOS candidate **11/26 with 15 unresolved**; release not ready. [v115 result](../evidence/native-arm64-p2-republish-metadata-owner-v115-20261105-local/result.json) (unavailable) and [SHA256 manifest](../evidence/native-arm64-p2-republish-metadata-owner-v115-20261105-local/evidence-files.sha256.json) (unavailable).
 
 
 ### Latest verified P2 retained storage provenance owner stage — 2026-11-05 v116
 
-Optimized republish's retained `StorageSource` and relocation-base row arrays now use the current `ComponentCandidateMemory`; ordinary publication still uses the allocator's standard-heap fallback when no candidate owner is supplied. The guarded ARM64 macOS Debug component-product suite passed (exit 0) on a retained one-leaf module-initialization closure. The owner assertions passed, the complete candidate republish fixture measured **42,352 B** peak, and a **42,351 B** budget rejected with reservation rollback to zero. Candidate destruction also returned reservations to zero, and the linked product's existing result/module-initialization checks passed. This charges retained row arrays, not all staging: caller-side standard vectors and nested `global_map` payloads remain untracked, so no total peak or performance gain is claimed. Producer/test-binary SHA256, ReleaseFast result, Node.js ratio and 95% CI remain unknown. Overall GA remains **50.00% (13/26)**; follow-up optimization **2/7**; P2 **0/1**; macOS candidate **11/26 with 15 unresolved**; release not ready. [v116 result](../evidence/native-arm64-p2-republish-storage-provenance-v116-20261105-local/result.json) and [SHA256 manifest](../evidence/native-arm64-p2-republish-storage-provenance-v116-20261105-local/evidence-files.sha256.json).
+Optimized republish's retained `StorageSource` and relocation-base row arrays now use the current `ComponentCandidateMemory`; ordinary publication still uses the allocator's standard-heap fallback when no candidate owner is supplied. The guarded ARM64 macOS Debug component-product suite passed (exit 0) on a retained one-leaf module-initialization closure. The owner assertions passed, the complete candidate republish fixture measured **42,352 B** peak, and a **42,351 B** budget rejected with reservation rollback to zero. Candidate destruction also returned reservations to zero, and the linked product's existing result/module-initialization checks passed. This charges retained row arrays, not all staging: caller-side standard vectors and nested `global_map` payloads remain untracked, so no total peak or performance gain is claimed. Producer/test-binary SHA256, ReleaseFast result, Node.js ratio and 95% CI remain unknown. Overall GA remains **50.00% (13/26)**; follow-up optimization **2/7**; P2 **0/1**; macOS candidate **11/26 with 15 unresolved**; release not ready. [v116 result](../evidence/native-arm64-p2-republish-storage-provenance-v116-20261105-local/result.json) (unavailable) and [SHA256 manifest](../evidence/native-arm64-p2-republish-storage-provenance-v116-20261105-local/evidence-files.sha256.json) (unavailable).
 
 
 ### Latest verified P2 retained global-map owner stage — 2026-11-05 v117
 
-The retained relocation-base rows previously copied `global_map` shared pointers from the old generation. Candidate republish now deep-copies each map into the new generation's `ComponentCandidateMemory`; linker temporary/global map rows and shared payloads use allocator-aware types, with the normal allocator fallback retained when no candidate owner exists. The guarded ARM64 macOS Debug component-product suite passed (exit 0), including module-initialization result parity, candidate owner assertions, and peak-minus-one rejection/unwind. The equivalent v116 fixture measured **42,352 B**; v117 measured **42,448 B**, charging an additional **96 B** for the retained map copy. This is quota coverage, not a performance gain. Producer/test-binary SHA256, ReleaseFast, Node.js ratio and 95% CI remain unknown. Caller-side staging and other STL scratch owners remain untracked. Overall GA remains **50.00% (13/26)**; follow-up optimization **2/7**; P2 **0/1**; macOS candidate **11/26 with 15 unresolved**; release not ready. [v117 result](../evidence/native-arm64-p2-republish-global-map-owner-v117-20261105-local/result.json) and [SHA256 manifest](../evidence/native-arm64-p2-republish-global-map-owner-v117-20261105-local/evidence-files.sha256.json).
+The retained relocation-base rows previously copied `global_map` shared pointers from the old generation. Candidate republish now deep-copies each map into the new generation's `ComponentCandidateMemory`; linker temporary/global map rows and shared payloads use allocator-aware types, with the normal allocator fallback retained when no candidate owner exists. The guarded ARM64 macOS Debug component-product suite passed (exit 0), including module-initialization result parity, candidate owner assertions, and peak-minus-one rejection/unwind. The equivalent v116 fixture measured **42,352 B**; v117 measured **42,448 B**, charging an additional **96 B** for the retained map copy. This is quota coverage, not a performance gain. Producer/test-binary SHA256, ReleaseFast, Node.js ratio and 95% CI remain unknown. Caller-side staging and other STL scratch owners remain untracked. Overall GA remains **50.00% (13/26)**; follow-up optimization **2/7**; P2 **0/1**; macOS candidate **11/26 with 15 unresolved**; release not ready. [v117 result](../evidence/native-arm64-p2-republish-global-map-owner-v117-20261105-local/result.json) (unavailable) and [SHA256 manifest](../evidence/native-arm64-p2-republish-global-map-owner-v117-20261105-local/evidence-files.sha256.json) (unavailable).
 
 
 ### Latest verified P2 republish staging stage — 2026-11-05 v118
@@ -900,27 +900,27 @@ The optimized republish path now borrows its retained storage-source and relocat
 
 ### Latest verified P2 linked-storage staging owner stage — 2026-11-05 v119
 
-`publish_linked_storage` now allocates staged relocation-base rows and flattened nested-provenance source/base rows through `ComponentCandidateMemory`. The existing shared input owner remains alive for the synchronous call; spans are borrowed only until the internal publisher has copied rows into the new generation. The guarded ARM64 macOS Debug component-product suite passed (exit 0). The module-graph link fixture measured **28,712 B** candidate peak; a deterministic **1 B** candidate budget rejected and unwound to zero, and module-initialization/result checks passed. First attempt evidence is retained: its peak-minus-one rejection assertion was not deterministic across repeat calls; the final 1 B failure-injection check passed. The old standard-vector bytes were unmeasured, so this is quota coverage, not a memory reduction or speedup. Producer/test-binary SHA256, ReleaseFast result, Node.js ratio and 95% CI remain unknown. Other STL/hash/scratch owners remain. Overall GA remains **50.00% (13/26)**; follow-up optimization **2/7**; P2 **0/1**; macOS candidate **11/26 with 15 unresolved**; release not ready. [v119 result](../evidence/native-arm64-p2-linked-storage-provenance-owner-v119-20261105-local/result.json) and [SHA256 manifest](../evidence/native-arm64-p2-linked-storage-provenance-owner-v119-20261105-local/evidence-files.sha256.json).
+`publish_linked_storage` now allocates staged relocation-base rows and flattened nested-provenance source/base rows through `ComponentCandidateMemory`. The existing shared input owner remains alive for the synchronous call; spans are borrowed only until the internal publisher has copied rows into the new generation. The guarded ARM64 macOS Debug component-product suite passed (exit 0). The module-graph link fixture measured **28,712 B** candidate peak; a deterministic **1 B** candidate budget rejected and unwound to zero, and module-initialization/result checks passed. First attempt evidence is retained: its peak-minus-one rejection assertion was not deterministic across repeat calls; the final 1 B failure-injection check passed. The old standard-vector bytes were unmeasured, so this is quota coverage, not a memory reduction or speedup. Producer/test-binary SHA256, ReleaseFast result, Node.js ratio and 95% CI remain unknown. Other STL/hash/scratch owners remain. Overall GA remains **50.00% (13/26)**; follow-up optimization **2/7**; P2 **0/1**; macOS candidate **11/26 with 15 unresolved**; release not ready. [v119 result](../evidence/native-arm64-p2-linked-storage-provenance-owner-v119-20261105-local/result.json) (unavailable) and [SHA256 manifest](../evidence/native-arm64-p2-linked-storage-provenance-owner-v119-20261105-local/evidence-files.sha256.json) (unavailable).
 
 
 ### Latest verified P2 linked publication index-owner step — 2026-11-05 v123
 
-`publish_linked_storage` now routes its binding-order vector, initializer-availability set, and function-slot map through the candidate PMR resource. `CheckedLinkedProgramMetadata` and its shared control block are also allocated with `component_candidate_make_shared`, retaining the candidate owner for the PMR fields. The guarded native ARM64 macOS Debug component-product suite passed (exit 0), including module initialization, artifact, allocation recovery, and source/program synchronous and asynchronous optimized publication. Linked-storage candidate peak changed from **28,712 B** to **29,240 B** (**+528 B charged**); optimized republish remained **43,608 B**. This is quota accounting, not a measured memory or performance reduction. C++ review found no actionable issue. P2 remains **0/1**; other standard/platform owners and the full peak bound remain open. The ReleaseFast producer, Node.js ratio, performance confidence interval, and speedup are unknown; Node.js was not run. Overall GA remains **50.00% (13/26)**; optimization acceptance **2/7**; macOS candidate **11/26 with 15 unresolved**; release not ready. Source revision `544aa9a080e627c1afa60073fd5e70310614a2dd`; changed header SHA256 `251d592c3b740ed190203dbc56241ed2a9068c2029fc5c76c2420f50743d1ac3`. [v123 result](evidence/native-arm64-p2-link-publication-index-owners-v123-20261105-local/result.json), [acquisition plan](evidence/native-arm64-p2-link-publication-index-owners-v123-20261105-local/acquisition-plan.json), and [SHA256 manifest](evidence/native-arm64-p2-link-publication-index-owners-v123-20261105-local/evidence-files.sha256.json).
+`publish_linked_storage` now routes its binding-order vector, initializer-availability set, and function-slot map through the candidate PMR resource. `CheckedLinkedProgramMetadata` and its shared control block are also allocated with `component_candidate_make_shared`, retaining the candidate owner for the PMR fields. The guarded native ARM64 macOS Debug component-product suite passed (exit 0), including module initialization, artifact, allocation recovery, and source/program synchronous and asynchronous optimized publication. Linked-storage candidate peak changed from **28,712 B** to **29,240 B** (**+528 B charged**); optimized republish remained **43,608 B**. This is quota accounting, not a measured memory or performance reduction. C++ review found no actionable issue. P2 remains **0/1**; other standard/platform owners and the full peak bound remain open. The ReleaseFast producer, Node.js ratio, performance confidence interval, and speedup are unknown; Node.js was not run. Overall GA remains **50.00% (13/26)**; optimization acceptance **2/7**; macOS candidate **11/26 with 15 unresolved**; release not ready. Source revision `544aa9a080e627c1afa60073fd5e70310614a2dd`; changed header SHA256 `251d592c3b740ed190203dbc56241ed2a9068c2029fc5c76c2420f50743d1ac3`. [v123 result](evidence/native-arm64-p2-link-publication-index-owners-v123-20261105-local/result.json) (unavailable), [acquisition plan](evidence/native-arm64-p2-link-publication-index-owners-v123-20261105-local/acquisition-plan.json) (unavailable), and [SHA256 manifest](evidence/native-arm64-p2-link-publication-index-owners-v123-20261105-local/evidence-files.sha256.json) (unavailable).
 
 
 ### Latest verified P2 retained program owner step — 2026-11-05 v124
 
-`publish_tables_internal` now allocates the retained `CheckedSourceProgram` and deferred-body registry shared owners through `component_candidate_make_shared`. This covers those objects and shared control blocks only; the registry's internal maps/providers and other program-owned dynamic data still use standard owners. The guarded native ARM64 macOS Debug component-product suite passed (exit 0), including module initialization, artifact, allocation recovery, and source/program synchronous and asynchronous optimized publication. Linked-storage remained **29,240 B**; optimized republish rose from **43,608 B** to **46,384 B** (**+2,776 B charged**); the optimized-republish metadata fixture rose from **8,924 B** to **12,556 B** (**+3,632 B charged**). This is candidate accounting, not a memory or speedup claim. C++ review found no actionable issue. P2 remains **0/1**. ReleaseFast producer SHA, Node.js ratio, performance confidence interval, and speedup remain unknown; Node.js was not run. Overall GA remains **50.00% (13/26)**; optimization acceptance **2/7**; macOS candidate **11/26 with 15 unresolved**; release not ready. Source revision `544aa9a080e627c1afa60073fd5e70310614a2dd`; changed header SHA256 `7dde66fe9c80e7180dc41ccadd5e7c2e29a6f1fffb99bb0212374130bc417f79`. [v124 result](evidence/native-arm64-p2-retained-program-owner-v124-20261105-local/result.json), [acquisition plan](evidence/native-arm64-p2-retained-program-owner-v124-20261105-local/acquisition-plan.json), and [SHA256 manifest](evidence/native-arm64-p2-retained-program-owner-v124-20261105-local/evidence-files.sha256.json).
+`publish_tables_internal` now allocates the retained `CheckedSourceProgram` and deferred-body registry shared owners through `component_candidate_make_shared`. This covers those objects and shared control blocks only; the registry's internal maps/providers and other program-owned dynamic data still use standard owners. The guarded native ARM64 macOS Debug component-product suite passed (exit 0), including module initialization, artifact, allocation recovery, and source/program synchronous and asynchronous optimized publication. Linked-storage remained **29,240 B**; optimized republish rose from **43,608 B** to **46,384 B** (**+2,776 B charged**); the optimized-republish metadata fixture rose from **8,924 B** to **12,556 B** (**+3,632 B charged**). This is candidate accounting, not a memory or speedup claim. C++ review found no actionable issue. P2 remains **0/1**. ReleaseFast producer SHA, Node.js ratio, performance confidence interval, and speedup remain unknown; Node.js was not run. Overall GA remains **50.00% (13/26)**; optimization acceptance **2/7**; macOS candidate **11/26 with 15 unresolved**; release not ready. Source revision `544aa9a080e627c1afa60073fd5e70310614a2dd`; changed header SHA256 `7dde66fe9c80e7180dc41ccadd5e7c2e29a6f1fffb99bb0212374130bc417f79`. [v124 result](evidence/native-arm64-p2-retained-program-owner-v124-20261105-local/result.json) (unavailable), [acquisition plan](evidence/native-arm64-p2-retained-program-owner-v124-20261105-local/acquisition-plan.json) (unavailable), and [SHA256 manifest](evidence/native-arm64-p2-retained-program-owner-v124-20261105-local/evidence-files.sha256.json) (unavailable).
 
 
 ### Latest verified P2 deferred-body registry owner step — 2026-11-05 v125
 
-The deferred-body registry now keeps its generation, in-flight job, published-body, and lowerer indexes in PMR maps backed by the candidate resource. Lowerer targets and in-flight job shared owners also use candidate allocation; standalone callable construction retains the ordinary-allocator path when no candidate owner is supplied. Promise shared state and diagnostic strings remain standard allocations. The guarded native ARM64 macOS Debug component-product suite passed (exit 0). A focused registry fixture measured **656 B** peak requested bytes, returned its reservation to zero at registry destruction, and rejected registration under a zero-byte budget with no reservation left. Source/program optimized synchronous and asynchronous publication, module initialization, artifacts, and allocation recovery passed. Linked-storage remained **29,240 B**; optimized-republish rose from **46,384 B** to **46,664 B** (**+280 B charged**); the metadata fixture stayed **12,556 B**. This is candidate accounting coverage, not a memory or speedup claim. C++ review found no actionable issue. P2 remains **0/1** because other standard allocations and the total candidate peak remain open. ReleaseFast producer SHA, Node.js ratio and performance CI are unknown; Node.js was not run. Overall GA remains **50.00% (13/26)**; follow-up optimization **2/7**; macOS candidate **11/26 with 15 unresolved**; release not ready. Source revision `544aa9a080e627c1afa60073fd5e70310614a2dd`; registry header SHA256 `f15095a8f5a467b407b9ef6145d5e35622c00bf55a5af62bb3d84c295e8143de`. [v125 result](evidence/native-arm64-p2-deferred-body-registry-candidate-alloc-v125-20261105-local/result.json), [acquisition plan](evidence/native-arm64-p2-deferred-body-registry-candidate-alloc-v125-20261105-local/acquisition-plan.json), and [SHA256 manifest](evidence/native-arm64-p2-deferred-body-registry-candidate-alloc-v125-20261105-local/evidence-files.sha256.json).
+The deferred-body registry now keeps its generation, in-flight job, published-body, and lowerer indexes in PMR maps backed by the candidate resource. Lowerer targets and in-flight job shared owners also use candidate allocation; standalone callable construction retains the ordinary-allocator path when no candidate owner is supplied. Promise shared state and diagnostic strings remain standard allocations. The guarded native ARM64 macOS Debug component-product suite passed (exit 0). A focused registry fixture measured **656 B** peak requested bytes, returned its reservation to zero at registry destruction, and rejected registration under a zero-byte budget with no reservation left. Source/program optimized synchronous and asynchronous publication, module initialization, artifacts, and allocation recovery passed. Linked-storage remained **29,240 B**; optimized-republish rose from **46,384 B** to **46,664 B** (**+280 B charged**); the metadata fixture stayed **12,556 B**. This is candidate accounting coverage, not a memory or speedup claim. C++ review found no actionable issue. P2 remains **0/1** because other standard allocations and the total candidate peak remain open. ReleaseFast producer SHA, Node.js ratio and performance CI are unknown; Node.js was not run. Overall GA remains **50.00% (13/26)**; follow-up optimization **2/7**; macOS candidate **11/26 with 15 unresolved**; release not ready. Source revision `544aa9a080e627c1afa60073fd5e70310614a2dd`; registry header SHA256 `f15095a8f5a467b407b9ef6145d5e35622c00bf55a5af62bb3d84c295e8143de`. [v125 result](evidence/native-arm64-p2-deferred-body-registry-candidate-alloc-v125-20261105-local/result.json) (unavailable), [acquisition plan](evidence/native-arm64-p2-deferred-body-registry-candidate-alloc-v125-20261105-local/acquisition-plan.json) (unavailable), and [SHA256 manifest](evidence/native-arm64-p2-deferred-body-registry-candidate-alloc-v125-20261105-local/evidence-files.sha256.json) (unavailable).
 
 
 ### Latest verified P2 registry promise-state owner step — 2026-11-05 v126
 
-`std::promise<Result>` in the deferred-body registry now uses `ComponentCandidateAllocator<std::byte>` for its shared future state. A focused libc++ probe verified that the allocation is charged and returned on destruction. The guarded native ARM64 macOS Debug component-product suite passed (exit 0), including candidate registry ownership, source/program synchronous and asynchronous publication, invalidation, and allocation recovery. Registry fixture peak rose from **656 B** to **928 B** (**+272 B charged**), then returned to zero on destruction. Linked-storage stayed **29,240 B**, optimized-republish **46,664 B**, and the metadata fixture **12,556 B**. This is selected shared-state accounting only; diagnostic strings and other standard owners remain. C++ review found no actionable issue. P2 remains **0/1**. ReleaseFast producer SHA, Node.js ratio and performance CI are unknown; Node.js was not run. Overall GA remains **50.00% (13/26)**; follow-up optimization **2/7**; macOS candidate **11/26 with 15 unresolved**; release not ready. Source revision `544aa9a080e627c1afa60073fd5e70310614a2dd`; registry header SHA256 `b2ecd65cab4f9c7a7aaf8efa71a9cac687a476336abe249bb706dc032ff86aa1`. [v126 result](evidence/native-arm64-p2-registry-promise-state-owner-v126-20261105-local/result.json), [acquisition plan](evidence/native-arm64-p2-registry-promise-state-owner-v126-20261105-local/acquisition-plan.json), and [SHA256 manifest](evidence/native-arm64-p2-registry-promise-state-owner-v126-20261105-local/evidence-files.sha256.json).
+`std::promise<Result>` in the deferred-body registry now uses `ComponentCandidateAllocator<std::byte>` for its shared future state. A focused libc++ probe verified that the allocation is charged and returned on destruction. The guarded native ARM64 macOS Debug component-product suite passed (exit 0), including candidate registry ownership, source/program synchronous and asynchronous publication, invalidation, and allocation recovery. Registry fixture peak rose from **656 B** to **928 B** (**+272 B charged**), then returned to zero on destruction. Linked-storage stayed **29,240 B**, optimized-republish **46,664 B**, and the metadata fixture **12,556 B**. This is selected shared-state accounting only; diagnostic strings and other standard owners remain. C++ review found no actionable issue. P2 remains **0/1**. ReleaseFast producer SHA, Node.js ratio and performance CI are unknown; Node.js was not run. Overall GA remains **50.00% (13/26)**; follow-up optimization **2/7**; macOS candidate **11/26 with 15 unresolved**; release not ready. Source revision `544aa9a080e627c1afa60073fd5e70310614a2dd`; registry header SHA256 `b2ecd65cab4f9c7a7aaf8efa71a9cac687a476336abe249bb706dc032ff86aa1`. [v126 result](evidence/native-arm64-p2-registry-promise-state-owner-v126-20261105-local/result.json) (unavailable), [acquisition plan](evidence/native-arm64-p2-registry-promise-state-owner-v126-20261105-local/acquisition-plan.json) (unavailable), and [SHA256 manifest](evidence/native-arm64-p2-registry-promise-state-owner-v126-20261105-local/evidence-files.sha256.json) (unavailable).
 
 
 ### Latest verified P2 stage — 2026-11-05 v127
@@ -946,15 +946,15 @@ paired macOS ARM64 diagnostic observed a candidate/baseline p95 ratio of
 1.036 (95% CI 0.825–1.300) and throughput ratio of 1.042 (95% CI
 0.895–1.213), so it does not establish an improvement for this candidate. P1
 remains open; the earlier scoped P4 acceptance is unchanged. Overall GA
-remains 18/26. [Correctness](evidence/native-arm64-upload-auth-lanes-v2-20261108-local/service/acceptance.json),
-[paired diagnostic](evidence/native-arm64-upload-auth-abba-20261108-local/verification.json).
+remains 18/26. [Correctness](evidence/native-arm64-upload-auth-lanes-v2-20261108-local/service/acceptance.json) (unavailable),
+[paired diagnostic](evidence/native-arm64-upload-auth-abba-20261108-local/verification.json) (unavailable).
 
 Four instrumented candidate sessions validated 864 uploads. Summed
 process-wide attributed CPU in `authenticate`/`lookupAuthenticatedUser` was
 148.1 ms in the retained baseline, while `authorize`/`lookupAuthorizedUser`
 accounted for 93.7 ms in the candidate. These are separate instrumented
 acquisitions, not paired latency measurements; the ABBA interval above remains
-inconclusive. [CPU attribution](evidence/native-arm64-upload-auth-cpu-v2-20261108-local/verification.json).
+inconclusive. [CPU attribution](evidence/native-arm64-upload-auth-cpu-v2-20261108-local/verification.json) (unavailable).
 
 The current complete-correctness checker expects the expanded 102-response
 Blog cohort; earlier 98-response reports remain historical evidence and do not
@@ -978,9 +978,9 @@ are retained as historical evidence but do not measure `safeRequestId`. The
 corrected native x86 source-lane ABBA and its exact request-ID verification are
 recorded in the v261 entry below. It shows a candidate benefit for this source
 path but does not close the typed-slot-to-native-baseline P1 contract. Overall
-GA remains **69.23% (18/26)**. [ARM64 profile](evidence/native-arm64-p1-safe-request-id-causal-profile-v258-20261108-local/analysis.json) ·
-[corrected native-x86 ABBA](evidence/native-x86-p1-safe-request-id-input-abba-20261108-local/source-abba-analysis-corrected.json) ·
-[acquisition plan](evidence/native-x86-p1-safe-request-id-input-abba-20261108-local/acquisition-plan.json).
+GA remains **69.23% (18/26)**. [ARM64 profile](evidence/native-arm64-p1-safe-request-id-causal-profile-v258-20261108-local/analysis.json) (unavailable) ·
+[corrected native-x86 ABBA](evidence/native-x86-p1-safe-request-id-input-abba-20261108-local/source-abba-analysis-corrected.json) (unavailable) ·
+[acquisition plan](evidence/native-x86-p1-safe-request-id-input-abba-20261108-local/acquisition-plan.json) (unavailable).
 
 ## 2026-11-08 P2 authenticated admin-read JSON-parse diagnostic — v259
 
@@ -993,18 +993,18 @@ per response and throughput intervals also include parity. All 196,608
 responses replayed and paired response bodies/statuses matched. The product
 optimization is not retained; a malformed-header JWT rejection regression
 case remains. This does not identify the service p95 bottleneck or close P2.
-Overall GA remains **69.23% (18/26)**. [Analysis](evidence/native-arm64-p2-jwt-json-single-parse-20261108-local/payload/analysis.json) ·
-[Summary](evidence/native-arm64-p2-jwt-json-single-parse-20261108-local/summary.md) ·
-[SHA256 manifest](evidence/native-arm64-p2-jwt-json-single-parse-20261108-local/evidence-files.sha256.json).
+Overall GA remains **69.23% (18/26)**. [Analysis](evidence/native-arm64-p2-jwt-json-single-parse-20261108-local/payload/analysis.json) (unavailable) ·
+[Summary](evidence/native-arm64-p2-jwt-json-single-parse-20261108-local/summary.md) (unavailable) ·
+[SHA256 manifest](evidence/native-arm64-p2-jwt-json-single-parse-20261108-local/evidence-files.sha256.json) (unavailable).
 
 
 ### P2 readiness-poll synchronization comparison — 2026-11-08 v261
 
-A same-current-source native ARM64 ReleaseFast ABBA compared the existing mutex-protected readiness poll with atomic release/acquire status publication. All four blocks passed receipt and response replay validation (491,520 responses). Source/program/AOT p95 candidate/control ratios were 0.9842 (95% CI 0.9125–1.0559), 0.9869 (0.9798–0.9939), and 0.9541 (0.8837–1.0246); program throughput was 1.0160 (1.0106–1.0215). This establishes a small program-lane benefit for the identified readiness-poll cost, while source/AOT results include parity. It does not close the full P2 contract or qualify Linux x86_64 performance. P2 remains 0/1 and cumulative GA remains **69.23% (18/26)**. [Analysis](evidence/native-arm64-p2-readiness-atomic-abba-20261108-local/analysis.md) · [Comparison](evidence/native-arm64-p2-readiness-atomic-abba-20261108-local/comparison.json) · [Evidence manifest](evidence/native-arm64-p2-readiness-atomic-abba-20261108-local/evidence-files.sha256.json).
+A same-current-source native ARM64 ReleaseFast ABBA compared the existing mutex-protected readiness poll with atomic release/acquire status publication. All four blocks passed receipt and response replay validation (491,520 responses). Source/program/AOT p95 candidate/control ratios were 0.9842 (95% CI 0.9125–1.0559), 0.9869 (0.9798–0.9939), and 0.9541 (0.8837–1.0246); program throughput was 1.0160 (1.0106–1.0215). This establishes a small program-lane benefit for the identified readiness-poll cost, while source/AOT results include parity. It does not close the full P2 contract or qualify Linux x86_64 performance. P2 remains 0/1 and cumulative GA remains **69.23% (18/26)**. [Analysis](evidence/native-arm64-p2-readiness-atomic-abba-20261108-local/analysis.md) (unavailable) · [Comparison](evidence/native-arm64-p2-readiness-atomic-abba-20261108-local/comparison.json) (unavailable) · [Evidence manifest](evidence/native-arm64-p2-readiness-atomic-abba-20261108-local/evidence-files.sha256.json) (unavailable).
 
 ### P1 Linux x86 ReleaseFast target correctness — 2026-11-08
 
-The current worktree's Linux x86_64 ReleaseFast producer (`d854ac6a…04094f5e`) passed `test-component-product` on a repeated run in the existing amd64 container, with LLVM 18.1.3 and target `x86_64-linux.5.10...6.19-gnu.2.31`. The initial run had one asynchronous-tier counter assertion failure; the same binary passed the isolated test and the repeated full suite, while the initial failure profile was not retained. Its trigger remains unknown. This advances target correctness coverage only; Docker remains emulated on ARM64, so native x86 performance and GA1 P1 acceptance remain open. Overall GA remains **69.23% (18/26)**. [Analysis](evidence/x86-emulated-p2-readiness-releasefast-20261108-local/analysis.md) · [Verification](evidence/x86-emulated-p2-readiness-releasefast-20261108-local/verification.json) · [Evidence manifest](evidence/x86-emulated-p2-readiness-releasefast-20261108-local/evidence-files.sha256.json).
+The current worktree's Linux x86_64 ReleaseFast producer (`d854ac6a…04094f5e`) passed `test-component-product` on a repeated run in the existing amd64 container, with LLVM 18.1.3 and target `x86_64-linux.5.10...6.19-gnu.2.31`. The initial run had one asynchronous-tier counter assertion failure; the same binary passed the isolated test and the repeated full suite, while the initial failure profile was not retained. Its trigger remains unknown. This advances target correctness coverage only; Docker remains emulated on ARM64, so native x86 performance and GA1 P1 acceptance remain open. Overall GA remains **69.23% (18/26)**. [Analysis](evidence/x86-emulated-p2-readiness-releasefast-20261108-local/analysis.md) (unavailable) · [Verification](evidence/x86-emulated-p2-readiness-releasefast-20261108-local/verification.json) (unavailable) · [Evidence manifest](evidence/x86-emulated-p2-readiness-releasefast-20261108-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-09 P2 source/program optimized-tier service verification
 
@@ -1024,9 +1024,9 @@ cross-lane semantic parity for the retained diagnostic, not a performance
 improvement: the x86 target ran under emulation on an ARM64 host. It does not
 qualify the native x86 ReleaseFast baseline or close P2/P1 acceptance. P2
 remains **0/1**, follow-up optimization remains **2/7**, and cumulative GA
-remains **69.23% (18/26)**. [Verification](evidence/native-x86-direct-ga1-workload-tiers-20261107-local/service-equivalence-verification.json) ·
-[Acquisition](evidence/native-x86-direct-ga1-workload-tiers-20261107-local/acquisition-plan.json) ·
-[Tier counters](evidence/native-x86-direct-ga1-workload-tiers-20261107-local/tier-check-stdout.txt).
+remains **69.23% (18/26)**. [Verification](evidence/native-x86-direct-ga1-workload-tiers-20261107-local/service-equivalence-verification.json) (unavailable) ·
+[Acquisition](evidence/native-x86-direct-ga1-workload-tiers-20261107-local/acquisition-plan.json) (unavailable) ·
+[Tier counters](evidence/native-x86-direct-ga1-workload-tiers-20261107-local/tier-check-stdout.txt) (unavailable).
 
 ### 2026-11-09 P1 typed-slot handoff root-cause review
 
@@ -1040,7 +1040,7 @@ justified by these profiles. The missing GA1 standard-library source path has
 since been reconstructed from the release tag, but the retained GA1 profile
 uses a legacy schema that the current checker rejects. No native x86 performance
 comparison or accepted typed-slot profile was obtained; P1 stays **0/1** and
-overall GA stays **69.23% (18/26)**. [Current-producer profile](evidence/native-arm64-p1-current-8worker-tier-profile-v104-20261105-local/result.json) ·
+overall GA stays **69.23% (18/26)**. [Current-producer profile](evidence/native-arm64-p1-current-8worker-tier-profile-v104-20261105-local/result.json) (unavailable) ·
 [x86 checked-operation handoff](../../engine/cpp/src/component_baseline_x86.cpp#L800).
 
 
@@ -1056,7 +1056,7 @@ moved into native execution. This is diagnostic evidence for this ARM64
 producer, not the GA1 Linux x86_64 target or a P1 acceptance result. P1 remains
 **0/1** and overall GA remains **69.23% (18/26)**. [Aggregation and input
 manifest](evidence/native-arm64-p1-typed-slot-share-followup-v258-20261109-local/result.json) ·
-[Evidence hash](evidence/native-arm64-p1-typed-slot-share-followup-v258-20261109-local/evidence-files.sha256.json).
+[Evidence hash](evidence/native-arm64-p1-typed-slot-share-followup-v258-20261109-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-09 P1 GA1 semantic-pack source-root recovery
 
@@ -1068,9 +1068,9 @@ the release-tag sources at that path let the exact GA1 binary complete the
 Express source process (exit 0) in the emulated container. The retained tier
 profile is `vj-component-cost/v5`, which the current checker rejects as an
 unsupported schema, so this adds no accepted gate or performance result. P1
-remains **0/1** and overall GA remains **69.23% (18/26)**. [Scoped result](evidence/native-x86-p1-ga1-source-auth-reconstruction-20261109-local/result.json) ·
-[Acquisition plan](evidence/native-x86-p1-ga1-source-auth-reconstruction-20261109-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-x86-p1-ga1-source-auth-reconstruction-20261109-local/evidence-files.sha256.json).
+remains **0/1** and overall GA remains **69.23% (18/26)**. [Scoped result](evidence/native-x86-p1-ga1-source-auth-reconstruction-20261109-local/result.json) (unavailable) ·
+[Acquisition plan](evidence/native-x86-p1-ga1-source-auth-reconstruction-20261109-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-x86-p1-ga1-source-auth-reconstruction-20261109-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-09 P2 source/program promotion lifecycle regression suite
 
@@ -1084,7 +1084,7 @@ program re-entry path. This confirms the source/program lifecycle in the
 current Debug build; it does not supply ReleaseFast before/after performance,
 Node.js ratio, or GA1 Linux x86 evidence. P2 remains **0/1**, follow-up
 optimization remains **2/7**, and cumulative GA remains **69.23% (18/26)**.
-[Verification](evidence/native-arm64-p2-promotion-component-product-20261109-local/verification.json) ·
+[Verification](evidence/native-arm64-p2-promotion-component-product-20261109-local/verification.json) (unavailable) ·
 [Feedback threshold and optimized gate](../../engine/cpp/include/vj/component_execution_tiers.hpp#L1326) ·
 [Dispatch selection](../../engine/cpp/include/vj/component_job_frames.hpp#L4695).
 
@@ -1102,7 +1102,7 @@ preserving checked async-frame, scheduler, and host-effect ownership. The profil
 records only the broad `Handoff` exit code, so it cannot attribute individual
 handoff subtypes. This establishes the structural coverage limit, not a
 performance gain; P3 remains **0/1** and overall GA remains **69.23% (18/26)**.
-[Attribution](evidence/native-x86-direct-ga1-workload-tiers-20261107-local/trace-coverage-attribution-20261109.json) ·
+[Attribution](evidence/native-x86-direct-ga1-workload-tiers-20261107-local/trace-coverage-attribution-20261109.json) (unavailable) ·
 [Trace admission rules](../../engine/cpp/include/vj/component_trace_plan.hpp#L150).
 
 ### 2026-11-09 P6 trace-counter serialization regression
@@ -1121,28 +1121,28 @@ including deoptimization, fallback, opcode and trace-exit counters; P6 is
 P7 (**3/7**). [Reconciliation](evidence/native-x86-p6-counter-reconciliation-20261109-local/result.json) ·
 [Verification](evidence/native-arm64-p6-counter-serialization-test-20261109-local/verification.json) ·
 [Counter implementation](../../engine/cpp/include/vj/component_cost_profile.hpp#L1038) ·
-[Regression test](../../engine/cpp/tests/component_cost_profile_test.cpp#L196).
+[Regression test](../../engine/cpp/tests/component_cost_profile_test.cpp#L196) (unavailable).
 
 ## 2026-11-08 P1 safeRequestId request-input root cause and corrected native x86 diagnostic — v262
 
 The previous x86 ABBA sent no request ID, so `safeRequestId` rejected empty input before the changed scan. Those timing results are invalid for this candidate. The corrected harness sends a unique valid 36-byte ASCII `X-Request-ID`, requires exact response echo, and independently matched all **163,840/163,840** response fingerprints to the supplied inputs. Baseline and candidate snapshots differ only in `httpPolicies.vj`.
 
-The native x86_64 source-lane ABBA used the current ReleaseFast glibc 2.35 producer on a 2-vCPU Linux host. Candidate p50 fell **17.1%** at concurrency 1 (paired 95% CI −0.249 to −0.080 ms) and **18.0%** at concurrency 16 (−2.508 to −0.996 ms). At concurrency 16, p95 fell **38.3%**, throughput rose **23.1%**, and CPU per response fell **24.4%** with paired intervals excluding parity. Concurrency 1 p95, throughput and CPU intervals include parity. This confirms improvement for the exercised application path, not the formal P1 contract; the target is not the GA1 glibc 2.31 artifact, typed-slot native-baseline eligibility remains unproved, and no Node.js comparison ran. P1 remains 0/1; overall GA stays **69.23% (18/26)** and follow-up optimization remains **2/7**. Evidence: [corrected analysis](evidence/native-x86-p1-safe-request-id-input-abba-20261108-local/source-abba-analysis-corrected.json) · [acquisition plan](evidence/native-x86-p1-safe-request-id-input-abba-20261108-local/acquisition-plan.json) · [raw evidence SHA256](evidence/native-x86-p1-safe-request-id-input-abba-20261108-local/evidence-files.sha256.json).
+The native x86_64 source-lane ABBA used the current ReleaseFast glibc 2.35 producer on a 2-vCPU Linux host. Candidate p50 fell **17.1%** at concurrency 1 (paired 95% CI −0.249 to −0.080 ms) and **18.0%** at concurrency 16 (−2.508 to −0.996 ms). At concurrency 16, p95 fell **38.3%**, throughput rose **23.1%**, and CPU per response fell **24.4%** with paired intervals excluding parity. Concurrency 1 p95, throughput and CPU intervals include parity. This confirms improvement for the exercised application path, not the formal P1 contract; the target is not the GA1 glibc 2.31 artifact, typed-slot native-baseline eligibility remains unproved, and no Node.js comparison ran. P1 remains 0/1; overall GA stays **69.23% (18/26)** and follow-up optimization remains **2/7**. Evidence: [corrected analysis](evidence/native-x86-p1-safe-request-id-input-abba-20261108-local/source-abba-analysis-corrected.json) (unavailable) · [acquisition plan](evidence/native-x86-p1-safe-request-id-input-abba-20261108-local/acquisition-plan.json) (unavailable) · [raw evidence SHA256](evidence/native-x86-p1-safe-request-id-input-abba-20261108-local/evidence-files.sha256.json) (unavailable).
 
 
 ### 2026-11-09 P1 matched GNU 2.31 native x86 diagnostic
 
 The current-source ReleaseFast candidate was rebuilt in an isolated target-specific worktree for `x86_64-linux.5.10...6.19-gnu.2.31`; `readelf` reports no required GLIBC symbol newer than 2.30. On the native x86_64 Linux runner, the exact GA1 binary and candidate each served 180 Express-shaped requests, produced identical hashes for all three responses, and exited successfully. All 261 transferred source/package/binary inputs were hash-verified.
 
-The candidate profile contains 25,506 native instructions, 1,093 native runs, one checked `CALL_HOST` step, no direct native fallbacks, and complete request-event attribution with zero dropped entries. GA1 remains `vj-component-cost/v5` and the candidate is v34; their counter semantics are incompatible, so this does not provide a valid typed-slot/native comparison. This is not the full Blog/database/source-program-AOT correctness gate or an uninstrumented latency comparison. The matched build resolves the previous target ABI mismatch, but it does not qualify candidate source provenance or formal release status. P1 remains **0/1** and overall GA remains **69.23% (18/26)**. Evidence: [diagnostic result](evidence/native-x86-p1-ga1-matched-gnu231-20261109-local/native-host-replay/result.json) · [summary](evidence/native-x86-p1-ga1-matched-gnu231-20261109-local/native-host-replay/summary.md) · [acquisition plan](evidence/native-x86-p1-ga1-matched-gnu231-20261109-local/native-host-replay/acquisition-plan.json) · [raw evidence manifest](evidence/native-x86-p1-ga1-matched-gnu231-20261109-local/native-host-replay/evidence-manifest.json).
+The candidate profile contains 25,506 native instructions, 1,093 native runs, one checked `CALL_HOST` step, no direct native fallbacks, and complete request-event attribution with zero dropped entries. GA1 remains `vj-component-cost/v5` and the candidate is v34; their counter semantics are incompatible, so this does not provide a valid typed-slot/native comparison. This is not the full Blog/database/source-program-AOT correctness gate or an uninstrumented latency comparison. The matched build resolves the previous target ABI mismatch, but it does not qualify candidate source provenance or formal release status. P1 remains **0/1** and overall GA remains **69.23% (18/26)**. Evidence: [diagnostic result](evidence/native-x86-p1-ga1-matched-gnu231-20261109-local/native-host-replay/result.json) (unavailable) · [summary](evidence/native-x86-p1-ga1-matched-gnu231-20261109-local/native-host-replay/summary.md) (unavailable) · [acquisition plan](evidence/native-x86-p1-ga1-matched-gnu231-20261109-local/native-host-replay/acquisition-plan.json) (unavailable) · [raw evidence manifest](evidence/native-x86-p1-ga1-matched-gnu231-20261109-local/native-host-replay/evidence-manifest.json) (unavailable).
 
 ### 2026-11-09 P1 exact-target full-service diagnostic
 
-The native x86 ReleaseFast candidate for the GA1 GNU 2.31 triple passed all 12 scoped source/program/AOT profiles (40 Express and 104 Blog responses per lane); canonical responses and all 16 Blog table states matched. The current v34 producer showed only `CALL_HOST` in 15 sampled checked dispatches, so the real-service cohort still yields no safe pure typed-slot promotion candidate. No timing or Node.js comparison was acquired. This closes the target/workload diagnostic gap, not P1 acceptance: P1 remains **0/1**, follow-up optimization **2/7**, and cumulative GA remains **69.23% (18/26)**. See the [result](evidence/native-x86-p1-ga1-matched-gnu231-full-service-20261109-local/result.json), [summary](evidence/native-x86-p1-ga1-matched-gnu231-full-service-20261109-local/summary.md), and [evidence manifest](evidence/native-x86-p1-ga1-matched-gnu231-full-service-20261109-local/evidence-files.sha256.json).
+The native x86 ReleaseFast candidate for the GA1 GNU 2.31 triple passed all 12 scoped source/program/AOT profiles (40 Express and 104 Blog responses per lane); canonical responses and all 16 Blog table states matched. The current v34 producer showed only `CALL_HOST` in 15 sampled checked dispatches, so the real-service cohort still yields no safe pure typed-slot promotion candidate. No timing or Node.js comparison was acquired. This closes the target/workload diagnostic gap, not P1 acceptance: P1 remains **0/1**, follow-up optimization **2/7**, and cumulative GA remains **69.23% (18/26)**. See the [result](evidence/native-x86-p1-ga1-matched-gnu231-full-service-20261109-local/result.json) (unavailable), [summary](evidence/native-x86-p1-ga1-matched-gnu231-full-service-20261109-local/summary.md) (unavailable), and [evidence manifest](evidence/native-x86-p1-ga1-matched-gnu231-full-service-20261109-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-09 P2 exact-target optimized-tier execution
 
-The native x86 GNU 2.31 profiles recorded request-attributed optimized-feedback-threshold events of 69/69/45 in source/program/AOT; process totals were 83/83/51, including explicitly unattributed 14/14/6. Request-attributed native-promotion events were 212/203/136 and process totals 265/256/158. All 12 profiles reconciled with zero dropped or incomplete entries. Optimized-tier opcode completions were 75,666/76,989/155,248. This confirms exact-target feedback-threshold activity and execution, not a speedup. Candidate-owner memory-bound acceptance, matched uninstrumented performance and Node.js comparison remain open. P2 remains **0/1**; follow-up optimization **2/7**; cumulative GA **69.23% (18/26)**. See the [result](evidence/native-x86-p1-ga1-matched-gnu231-full-service-20261109-local/result.json) and [summary](evidence/native-x86-p1-ga1-matched-gnu231-full-service-20261109-local/summary.md).
+The native x86 GNU 2.31 profiles recorded request-attributed optimized-feedback-threshold events of 69/69/45 in source/program/AOT; process totals were 83/83/51, including explicitly unattributed 14/14/6. Request-attributed native-promotion events were 212/203/136 and process totals 265/256/158. All 12 profiles reconciled with zero dropped or incomplete entries. Optimized-tier opcode completions were 75,666/76,989/155,248. This confirms exact-target feedback-threshold activity and execution, not a speedup. Candidate-owner memory-bound acceptance, matched uninstrumented performance and Node.js comparison remain open. P2 remains **0/1**; follow-up optimization **2/7**; cumulative GA **69.23% (18/26)**. See the [result](evidence/native-x86-p1-ga1-matched-gnu231-full-service-20261109-local/result.json) (unavailable) and [summary](evidence/native-x86-p1-ga1-matched-gnu231-full-service-20261109-local/summary.md) (unavailable).
 
 The exact GA1 P1 producer probe recovered all 23 standard-library inputs
 matching the release build manifest and passed semantic-pack authentication.
@@ -1153,9 +1153,9 @@ counters and no native direct-eligibility/rejection opcode entries; Blog,
 program and AOT did not run. This confirms that this published producer cannot
 supply the per-opcode evidence needed for P1, and is not a correctness pass or
 performance result. P1 remains **0/1** and cumulative GA remains **69.23%
-(18/26)**. [Probe result](evidence/native-x86-p1-ga1-opcode-counter-probe-20261109-local/result.json) ·
-[Analysis](evidence/native-x86-p1-ga1-opcode-counter-probe-20261109-local/analysis.md) ·
-[Raw profile](evidence/native-x86-p1-ga1-opcode-counter-probe-20261109-local/run-retry-002/source/express/cost.json).
+(18/26)**. [Probe result](evidence/native-x86-p1-ga1-opcode-counter-probe-20261109-local/result.json) (unavailable) ·
+[Analysis](evidence/native-x86-p1-ga1-opcode-counter-probe-20261109-local/analysis.md) (unavailable) ·
+[Raw profile](evidence/native-x86-p1-ga1-opcode-counter-probe-20261109-local/run-retry-002/source/express/cost.json) (unavailable).
 
 The exact-target trace profiles record activity across Express, Blog API,
 migration and worker, with Blog API dominating. In source/program/AOT,
@@ -1165,7 +1165,7 @@ and has one async-resume threshold event. The worker loop is mostly database,
 serialization and sleep/await boundaries, so the evidence points to little
 pure work available inside the current checked trace regions. This does not
 support crossing host-effect or async boundaries, and is not a measured speedup.
-P3 remains **0/1** and GA remains **69.23% (18/26)**. [Worker profile](evidence/native-x86-p1-ga1-matched-gnu231-full-service-20261109-local/raw/service/source/blog/worker/cost.json) ·
+P3 remains **0/1** and GA remains **69.23% (18/26)**. [Worker profile](evidence/native-x86-p1-ga1-matched-gnu231-full-service-20261109-local/raw/service/source/blog/worker/cost.json) (unavailable) ·
 [Trace admission rules](../../engine/cpp/include/vj/component_trace_plan.hpp).
 
 The P2 candidate task's active compiler worker stack is now reserved against
@@ -1176,11 +1176,11 @@ ARM64 macOS Debug component-product suite passed, including source/program
 promotion and stack-reservation lifetime coverage. This does not account for
 allocator metadata or establish a complete total-process bound, performance
 gain, or Node.js comparison. P2 remains **0/1** and overall GA remains
-**69.23% (18/26)**. The guarded ARM64 macOS ReleaseFast component-product suite also passed, establishing configuration-specific regression coverage but no performance or total-memory acceptance. [Debug evidence](evidence/native-arm64-p2-candidate-worker-stack-budget-20261109-local/result.json) · [ReleaseFast verification](evidence/native-arm64-p2-candidate-worker-stack-budget-20261109-local/releasefast-verification.json).
+**69.23% (18/26)**. The guarded ARM64 macOS ReleaseFast component-product suite also passed, establishing configuration-specific regression coverage but no performance or total-memory acceptance. [Debug evidence](evidence/native-arm64-p2-candidate-worker-stack-budget-20261109-local/result.json) (unavailable) · [ReleaseFast verification](evidence/native-arm64-p2-candidate-worker-stack-budget-20261109-local/releasefast-verification.json) (unavailable).
 
 ### 2026-11-09 P1 typed-slot/native operation-count disposition
 
-Aggregation of the 12 native x86 GNU 2.31 v34 full-service profiles found five checked-dispatch steps in each source/program/AOT lane; all are opcode 13 (`CALL_HOST`). Native opcode completions were 194,639 / 192,272 / 186,335, giving same-producer checked-dispatch-to-native-completion count ratios of 0.002569% / 0.002600% / 0.002683%. Native direct fallbacks were zero. Handoffs were 847 `Terminator` and five `HostDeferred` per lane; the remaining checked work is at the host-effect boundary, not an identified pure opcode eligible for native expansion. No eligibility change is justified by this workload. These are operation-count ratios within v34, not comparable to GA1 v5 counters and not before/after performance results. P1 remains 0/1; cumulative GA remains 69.23% (18/26). [Analysis](evidence/native-x86-p1-v34-typed-slot-native-counts-20261109-local/analysis.json) · [Acquisition](evidence/native-x86-p1-v34-typed-slot-native-counts-20261109-local/acquisition-plan.json) · [Raw full-service evidence](evidence/native-x86-p1-ga1-matched-gnu231-full-service-20261109-local/evidence-files.sha256.json).
+Aggregation of the 12 native x86 GNU 2.31 v34 full-service profiles found five checked-dispatch steps in each source/program/AOT lane; all are opcode 13 (`CALL_HOST`). Native opcode completions were 194,639 / 192,272 / 186,335, giving same-producer checked-dispatch-to-native-completion count ratios of 0.002569% / 0.002600% / 0.002683%. Native direct fallbacks were zero. Handoffs were 847 `Terminator` and five `HostDeferred` per lane; the remaining checked work is at the host-effect boundary, not an identified pure opcode eligible for native expansion. No eligibility change is justified by this workload. These are operation-count ratios within v34, not comparable to GA1 v5 counters and not before/after performance results. P1 remains 0/1; cumulative GA remains 69.23% (18/26). [Analysis](evidence/native-x86-p1-v34-typed-slot-native-counts-20261109-local/analysis.json) (unavailable) · [Acquisition](evidence/native-x86-p1-v34-typed-slot-native-counts-20261109-local/acquisition-plan.json) (unavailable) · [Raw full-service evidence](evidence/native-x86-p1-ga1-matched-gnu231-full-service-20261109-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-09 P2 candidate cancellation ownership regression
 
@@ -1192,9 +1192,9 @@ ARM64 macOS ReleaseFast component-product suite passed on producer
 `db76d3ab…67867968` (test binary `a716e0c4…fb3d5227`). This is scoped
 correctness evidence only: the full candidate-memory bound and equivalent
 performance comparison remain open. P2 remains **0/1**, and cumulative GA
-remains **69.23% (18/26)**. [Result](evidence/native-arm64-p2-candidate-cancellation-releasefast-20261109-local/result.json) ·
-[Acquisition](evidence/native-arm64-p2-candidate-cancellation-releasefast-20261109-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-arm64-p2-candidate-cancellation-releasefast-20261109-local/evidence-files.sha256.json).
+remains **69.23% (18/26)**. [Result](evidence/native-arm64-p2-candidate-cancellation-releasefast-20261109-local/result.json) (unavailable) ·
+[Acquisition](evidence/native-arm64-p2-candidate-cancellation-releasefast-20261109-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-arm64-p2-candidate-cancellation-releasefast-20261109-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-09 P2 deferred-body trace allocation accounting
 
@@ -1207,9 +1207,9 @@ component-product suite passed on producer
 `85e5a7bd…8f4550e23` (test binary `7706a60f…3065086c`). This closes one
 identified temporary allocation path, not the complete candidate-memory
 bound or P2 performance acceptance. P2 remains **0/1**, and cumulative GA
-remains **69.23% (18/26)**. [Result](evidence/native-arm64-p2-deferred-trace-accounting-releasefast-20261109-local/result.json) ·
-[Acquisition](evidence/native-arm64-p2-deferred-trace-accounting-releasefast-20261109-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-arm64-p2-deferred-trace-accounting-releasefast-20261109-local/evidence-files.sha256.json).
+remains **69.23% (18/26)**. [Result](evidence/native-arm64-p2-deferred-trace-accounting-releasefast-20261109-local/result.json) (unavailable) ·
+[Acquisition](evidence/native-arm64-p2-deferred-trace-accounting-releasefast-20261109-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-arm64-p2-deferred-trace-accounting-releasefast-20261109-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-09 P2 static candidate profile labels
 
@@ -1221,9 +1221,9 @@ guarded ARM64 macOS ReleaseFast component-product suite passed on producer
 `55b4eda5…067fad27` (test binary `5e6a2cdc…c7cfece`). This closes one profiled
 candidate temporary allocation source only. It does not establish the full
 candidate-memory bound or performance acceptance. P2 remains **0/1**, and
-cumulative GA remains **69.23% (18/26)**. [Result](evidence/native-arm64-p2-static-profile-labels-releasefast-20261109-local/result.json) ·
-[Acquisition](evidence/native-arm64-p2-static-profile-labels-releasefast-20261109-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-arm64-p2-static-profile-labels-releasefast-20261109-local/evidence-files.sha256.json).
+cumulative GA remains **69.23% (18/26)**. [Result](evidence/native-arm64-p2-static-profile-labels-releasefast-20261109-local/result.json) (unavailable) ·
+[Acquisition](evidence/native-arm64-p2-static-profile-labels-releasefast-20261109-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-arm64-p2-static-profile-labels-releasefast-20261109-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-09 P2 candidate profile allocation closure
 
@@ -1237,9 +1237,9 @@ passed on producer `f3c94c96…7c2511e40` (test binary
 `065249ac…f9b1ab9`). This closes identified profiling and trace-label
 temporaries only. Full candidate-memory and performance acceptance remain
 open; P2 remains **0/1**, and cumulative GA remains **69.23% (18/26)**.
-[Result](evidence/native-arm64-p2-candidate-profile-labels-releasefast-20261109-local/result.json) ·
-[Acquisition](evidence/native-arm64-p2-candidate-profile-labels-releasefast-20261109-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-arm64-p2-candidate-profile-labels-releasefast-20261109-local/evidence-files.sha256.json).
+[Result](evidence/native-arm64-p2-candidate-profile-labels-releasefast-20261109-local/result.json) (unavailable) ·
+[Acquisition](evidence/native-arm64-p2-candidate-profile-labels-releasefast-20261109-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-arm64-p2-candidate-profile-labels-releasefast-20261109-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-09 P2 native x86 readiness atomic ABBA
 
@@ -1252,9 +1252,9 @@ for program, and 1.237 (0.773–1.701) for AOT. These intervals include parity;
 program and AOT are too wide to establish an effect. This closes the native-x86
 matched-response replay, not the P2 performance gate. Candidate memory bounds
 and the equivalent Node.js comparison remain open. P2 remains **0/1** and
-overall GA remains **69.23% (18/26)**. [Comparison](evidence/native-x86-p2-readiness-atomic-abba-20261109-local/comparison.json) ·
-[Acquisition](evidence/native-x86-p2-readiness-atomic-abba-20261109-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-x86-p2-readiness-atomic-abba-20261109-local/evidence-files.sha256.json).
+overall GA remains **69.23% (18/26)**. [Comparison](evidence/native-x86-p2-readiness-atomic-abba-20261109-local/comparison.json) (unavailable) ·
+[Acquisition](evidence/native-x86-p2-readiness-atomic-abba-20261109-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-x86-p2-readiness-atomic-abba-20261109-local/evidence-files.sha256.json) (unavailable).
 
 The raw post-warmup rounds contain six p95 samples at or above 20 ms among 60
 (source/program/AOT: 0/2/4), split across both baseline and candidate blocks.
@@ -1263,7 +1263,7 @@ Observed host busy stayed around 75–80%; process CPU deltas expose one externa
 in the other five at one-second accounting granularity. This does not identify
 the cause of the tail spikes, so no runtime change or sample exclusion is
 justified. The same acquisition explicitly contains no Node.js cohort. See the
-[tail-spike attribution](evidence/native-x86-p2-readiness-atomic-abba-20261109-local/tail-outlier-attribution.json).
+[tail-spike attribution](evidence/native-x86-p2-readiness-atomic-abba-20261109-local/tail-outlier-attribution.json) (unavailable).
 
 ### 2026-11-09 P5 catalogue-dedup startup replay
 
@@ -1277,9 +1277,9 @@ output and the project database-state summaries matched; all 22 databases
 passed integrity checks. Candidate/control process-startup ratio was 0.994
 (95% CI 0.985–1.003), so this cohort does not establish an improvement. OS file
 cache control and the Node.js comparison remain outstanding; P5 is not accepted
-and cumulative GA remains **69.23% (18/26)**. [Result](evidence/native-arm64-p5-catalogue-dedup-replay-20261109-local/replay-03/result.json) ·
-[Acquisition](evidence/native-arm64-p5-catalogue-dedup-replay-20261109-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-arm64-p5-catalogue-dedup-replay-20261109-local/evidence-files.sha256.json).
+and cumulative GA remains **69.23% (18/26)**. [Result](evidence/native-arm64-p5-catalogue-dedup-replay-20261109-local/replay-03/result.json) (unavailable) ·
+[Acquisition](evidence/native-arm64-p5-catalogue-dedup-replay-20261109-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-arm64-p5-catalogue-dedup-replay-20261109-local/evidence-files.sha256.json) (unavailable).
 
 
 ### 2026-11-09 P7 current ARM64 shared-environment contract
@@ -1292,10 +1292,10 @@ Node.js, C++ and VJ loading; Express-shaped HTTP; VJ Blog migration/API; worker
 source/program/AOT; precedence, malformed-input diagnostics and secret
 redaction. P7 is accepted for this scoped producer, raising follow-up contracts
 to **3/7**. This does not add an overall GA gate; cumulative coverage remains
-**69.23% (18/26)**, and other targets remain unqualified. [Result](evidence/native-arm64-shared-env-current-20261109-local/result.json) ·
-[Acquisition](evidence/native-arm64-shared-env-current-20261109-local/acquisition-plan.json) ·
-[Package rebuild](evidence/native-arm64-shared-env-current-20261109-local/package-rebuild-result.json) ·
-[Evidence manifest](evidence/native-arm64-shared-env-current-20261109-local/evidence-files.sha256.json).
+**69.23% (18/26)**, and other targets remain unqualified. [Result](evidence/native-arm64-shared-env-current-20261109-local/result.json) (unavailable) ·
+[Acquisition](evidence/native-arm64-shared-env-current-20261109-local/acquisition-plan.json) (unavailable) ·
+[Package rebuild](evidence/native-arm64-shared-env-current-20261109-local/package-rebuild-result.json) (unavailable) ·
+[Evidence manifest](evidence/native-arm64-shared-env-current-20261109-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-09 GA1 Blog author assertion contract mismatch
 
@@ -1309,8 +1309,8 @@ posts. The failure therefore identifies a mismatch between the current checker
 contract and the tagged application behavior, not a VJ runtime failure. No
 checker or product code was changed, no performance was measured, and no GA
 gate credit is added. Overall GA remains **69.23% (18/26)**; follow-up
-optimization contracts remain **3/7**. [Diagnosis](evidence/native-x86-ga1-current-workload-correctness-20261109-local/diagnosis.json) ·
-[Acquisition](evidence/native-x86-ga1-current-workload-correctness-20261109-local/acquisition-plan.json).
+optimization contracts remain **3/7**. [Diagnosis](evidence/native-x86-ga1-current-workload-correctness-20261109-local/diagnosis.json) (unavailable) ·
+[Acquisition](evidence/native-x86-ga1-current-workload-correctness-20261109-local/acquisition-plan.json) (unavailable).
 
 ### 2026-11-09 P1 cross-version typed-slot counter boundary
 
@@ -1323,8 +1323,8 @@ identities differ, so no typed-slot reduction ratio is valid. The v34 sample
 contains no pure checked hotspot that justifies widening native eligibility;
 P1 remains **0/1** and cumulative GA remains **69.23% (18/26)**. [Unit
 boundary analysis](evidence/native-x86-p1-v34-typed-slot-native-counts-20261109-local/typed-slot-unit-boundary.json) ·
-[GA1 v5 source](evidence/current-ga1-correctness-replay-20261103-local/ga-owner-corrected-v5-tiers-20261103/summary.json) ·
-[v34 profile analysis](evidence/native-x86-p1-v34-typed-slot-native-counts-20261109-local/analysis.json).
+[GA1 v5 source](evidence/current-ga1-correctness-replay-20261103-local/ga-owner-corrected-v5-tiers-20261103/summary.json) (unavailable) ·
+[v34 profile analysis](evidence/native-x86-p1-v34-typed-slot-native-counts-20261109-local/analysis.json) (unavailable).
 
 ### 2026-11-10 P1 GA1 source-bound full-service replay
 
@@ -1339,9 +1339,9 @@ unchanged. This removes the source/runtime mismatch from the correctness
 diagnostic, but supplies no timing, Node.js comparison, or performance claim.
 GA1 v5 and candidate v34 counter units remain incomparable. P1 remains
 **0/1**, follow-up optimization **3/7**, and cumulative GA **69.23% (18/26)**.
-[Result](evidence/native-x86-p1-ga1-source-bound-service-20261110-local/result.json) ·
-[Acquisition](evidence/native-x86-p1-ga1-source-bound-service-20261110-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-x86-p1-ga1-source-bound-service-20261110-local/evidence-files.sha256.json).
+[Result](evidence/native-x86-p1-ga1-source-bound-service-20261110-local/result.json) (unavailable) ·
+[Acquisition](evidence/native-x86-p1-ga1-source-bound-service-20261110-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-x86-p1-ga1-source-bound-service-20261110-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-10 P1 native x86 request-ID performance screen
 
@@ -1357,22 +1357,22 @@ This remains P1 screening rather than acceptance: the v34 package differs from
 the current checkout in 18 C++ files, and the Node.js lane was unavailable.
 P1 remains **0/1**, follow-up optimization **3/7**, and cumulative GA
 **69.23% (18/26)**. Next qualification requires a current-worktree producer
-and the remaining P1 comparison. [Summary](evidence/native-x86-p1-ga1-safe-request-id-abba-20261110-local/summary.md) ·
-[Analysis](evidence/native-x86-p1-ga1-safe-request-id-abba-20261110-local/analysis.json) ·
-[Acquisition](evidence/native-x86-p1-ga1-safe-request-id-abba-20261110-local/acquisition-plan.json) ·
-[Raw evidence manifest](evidence/native-x86-p1-ga1-safe-request-id-abba-20261110-local/evidence-files.sha256.json).
+and the remaining P1 comparison. [Summary](evidence/native-x86-p1-ga1-safe-request-id-abba-20261110-local/summary.md) (unavailable) ·
+[Analysis](evidence/native-x86-p1-ga1-safe-request-id-abba-20261110-local/analysis.json) (unavailable) ·
+[Acquisition](evidence/native-x86-p1-ga1-safe-request-id-abba-20261110-local/acquisition-plan.json) (unavailable) ·
+[Raw evidence manifest](evidence/native-x86-p1-ga1-safe-request-id-abba-20261110-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-10 P1 exact-current-producer Node.js cohort
 
-The exact current-worktree x86_64 GNU 2.31 ReleaseFast producer beat Node v24.14.1 in all source, checked-program and AOT public-read lanes. Across ten rounds per lane and 327,680 independently replay-validated responses, throughput ratios were **1.668x / 1.587x / 1.646x**; p95 latency ratios were **0.464x / 0.526x / 0.470x**; and conservative tick-adjusted CPU/response ratios were **0.558x / 0.590x / 0.571x**, with 95% intervals favoring VJ. This is a current-producer Node screen, not matched before/after tier evidence or total candidate memory acceptance. P1 remains **0/1**, follow-up optimization **3/7**, and cumulative GA remains **18/26 (69.23%)**. See the [cohort summary](evidence/native-x86-p1-current-candidate-node-equivalent-cohort-20261110-local/summary.md), [analysis](evidence/native-x86-p1-current-candidate-node-equivalent-cohort-20261110-local/analysis.json), [acquisition plan](evidence/native-x86-p1-current-candidate-node-equivalent-cohort-20261110-local/acquisition-plan.json), and [evidence manifest](evidence/native-x86-p1-current-candidate-node-equivalent-cohort-20261110-local/evidence-files.sha256.json).
+The exact current-worktree x86_64 GNU 2.31 ReleaseFast producer beat Node v24.14.1 in all source, checked-program and AOT public-read lanes. Across ten rounds per lane and 327,680 independently replay-validated responses, throughput ratios were **1.668x / 1.587x / 1.646x**; p95 latency ratios were **0.464x / 0.526x / 0.470x**; and conservative tick-adjusted CPU/response ratios were **0.558x / 0.590x / 0.571x**, with 95% intervals favoring VJ. This is a current-producer Node screen, not matched before/after tier evidence or total candidate memory acceptance. P1 remains **0/1**, follow-up optimization **3/7**, and cumulative GA remains **18/26 (69.23%)**. See the [cohort summary](evidence/native-x86-p1-current-candidate-node-equivalent-cohort-20261110-local/summary.md) (unavailable), [analysis](evidence/native-x86-p1-current-candidate-node-equivalent-cohort-20261110-local/analysis.json) (unavailable), [acquisition plan](evidence/native-x86-p1-current-candidate-node-equivalent-cohort-20261110-local/acquisition-plan.json) (unavailable), and [evidence manifest](evidence/native-x86-p1-current-candidate-node-equivalent-cohort-20261110-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-10 P1 native x86 JIT failure root cause
 
-The missing native baseline came from the producer build host. The failing no-LLVM x86_64 GNU 2.31 artifact (`7a51c91f…8e9676`) was cross-built on ARM64 macOS without an explicit target C++ compiler. `build/runtime.zig` selects the direct x86 emitter for no-LLVM builds on a Linux x86_64 build host or with `VJ_DIRECT_CXX_COMPILER`; otherwise, when LLVM is also unavailable, a Linux target links `component_baseline_unavailable.cpp`. The retained artifact contains that fallback's baseline and optimized-unavailable messages. Native Linux/amd64 producer `225abc6e…c0cf03b` selects the direct emitter and passed the same 180-request GA1 response replay, with 19 JIT publications and no failed-JIT phases. This fixes the producer-path root cause; it is not an optimization result. Counter units remain incomparable, so P1 stays **0/1** and GA stays **18/26 (69.23%)** with no gate credit. Follow-up optimization remains **3/7**. [Root-cause summary](evidence/native-x86-p1-jit-failure-root-cause-20261110-local/root-cause-summary.json) · [Source/build and replay evidence](evidence/native-x86-p1-jit-failure-root-cause-20261110-local/acquisition-plan.json) · [Replay output manifest](evidence/native-x86-p1-jit-failure-root-cause-20261110-local/raw/diagnostic-replay-20261110/root-cause-output-manifest.json).
+The missing native baseline came from the producer build host. The failing no-LLVM x86_64 GNU 2.31 artifact (`7a51c91f…8e9676`) was cross-built on ARM64 macOS without an explicit target C++ compiler. `build/runtime.zig` selects the direct x86 emitter for no-LLVM builds on a Linux x86_64 build host or with `VJ_DIRECT_CXX_COMPILER`; otherwise, when LLVM is also unavailable, a Linux target links `component_baseline_unavailable.cpp`. The retained artifact contains that fallback's baseline and optimized-unavailable messages. Native Linux/amd64 producer `225abc6e…c0cf03b` selects the direct emitter and passed the same 180-request GA1 response replay, with 19 JIT publications and no failed-JIT phases. This fixes the producer-path root cause; it is not an optimization result. Counter units remain incomparable, so P1 stays **0/1** and GA stays **18/26 (69.23%)** with no gate credit. Follow-up optimization remains **3/7**. [Root-cause summary](evidence/native-x86-p1-jit-failure-root-cause-20261110-local/root-cause-summary.json) (unavailable) · [Source/build and replay evidence](evidence/native-x86-p1-jit-failure-root-cause-20261110-local/acquisition-plan.json) (unavailable) · [Replay output manifest](evidence/native-x86-p1-jit-failure-root-cause-20261110-local/raw/diagnostic-replay-20261110/root-cause-output-manifest.json) (unavailable).
 
 ### 2026-11-10 P1 common-unit tier-work comparison
 
-The matched 180-request GA1 replay established a common execution-budget unit across the two profile schemas: GA1 `checkedInstructions` and candidate `checkedLoopSteps` both count one checked-loop quantum, including terminators; both `nativeInstructions` counters record consumed native execution budget. GA1 recorded **33,809 checked / 4,465 native** units (7.572:1). Exact producer `225abc6e…c0cf03b` recorded **183 checked / 25,546 native** units (0.00716:1), with identical route response hashes, no checked-native-call fallback and no deoptimization. The checked share declined from **88.33% to 0.71%**; combined budget units declined **32.78%**. This is tier-work evidence from a diagnostic replay, not an uninstrumented timing result. P1 remains **0/1** until exact-producer independent performance and remaining acceptance gates pass; cumulative GA remains **18/26 (69.23%)**. [Quantified comparison](evidence/native-x86-p1-jit-failure-root-cause-20261110-local/root-cause-summary.json) · [Profiles](evidence/native-x86-p1-jit-failure-root-cause-20261110-local/raw/diagnostic-replay-20261110/root-cause-output-manifest.json).
+The matched 180-request GA1 replay established a common execution-budget unit across the two profile schemas: GA1 `checkedInstructions` and candidate `checkedLoopSteps` both count one checked-loop quantum, including terminators; both `nativeInstructions` counters record consumed native execution budget. GA1 recorded **33,809 checked / 4,465 native** units (7.572:1). Exact producer `225abc6e…c0cf03b` recorded **183 checked / 25,546 native** units (0.00716:1), with identical route response hashes, no checked-native-call fallback and no deoptimization. The checked share declined from **88.33% to 0.71%**; combined budget units declined **32.78%**. This is tier-work evidence from a diagnostic replay, not an uninstrumented timing result. P1 remains **0/1** until exact-producer independent performance and remaining acceptance gates pass; cumulative GA remains **18/26 (69.23%)**. [Quantified comparison](evidence/native-x86-p1-jit-failure-root-cause-20261110-local/root-cause-summary.json) (unavailable) · [Profiles](evidence/native-x86-p1-jit-failure-root-cause-20261110-local/raw/diagnostic-replay-20261110/root-cause-output-manifest.json) (unavailable).
 
 ### 2026-11-10 P2 ARM64 ReleaseFast block-paired workload
 
@@ -1386,9 +1386,9 @@ p95 was 0.946x (0.847–1.044); source and AOT p95 intervals also cross 1.0.
 The block-9 control tail-latency spike is retained. This is a modest median
 improvement signal, not evidence of a stable tail-latency gain or P2
 performance acceptance. P2 remains **0/1**, follow-up optimization remains
-**3/7**, and cumulative GA remains **18/26 (69.23%)**. [Comparison](evidence/native-arm64-p2-currentproducer-releasefast-abba-20261110-local/comparison.json) ·
-[Acquisition](evidence/native-arm64-p2-currentproducer-releasefast-abba-20261110-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-arm64-p2-currentproducer-releasefast-abba-20261110-local/evidence-manifest.json).
+**3/7**, and cumulative GA remains **18/26 (69.23%)**. [Comparison](evidence/native-arm64-p2-currentproducer-releasefast-abba-20261110-local/comparison.json) (unavailable) ·
+[Acquisition](evidence/native-arm64-p2-currentproducer-releasefast-abba-20261110-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-arm64-p2-currentproducer-releasefast-abba-20261110-local/evidence-manifest.json) (unavailable).
 
 ### 2026-11-10 P2 ARM64 ReleaseFast extended block-paired workload
 
@@ -1402,9 +1402,9 @@ lower. Tail latency remains inconclusive: program p95 is **0.981x**
 intervals cross parity in the VJ lanes. This confirms a small median signal,
 not a stable tail-latency or throughput gain. P2 remains **0/1**, follow-up
 optimization remains **4/7**, and cumulative GA remains **18/26 (69.23%)**.
-No x86 performance comparison is used. [Combined comparison](evidence/native-arm64-p2-currentproducer-releasefast-abba-extended-20261110-local/comparison.json) ·
-[Acquisition](evidence/native-arm64-p2-currentproducer-releasefast-abba-extended-20261110-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-arm64-p2-currentproducer-releasefast-abba-extended-20261110-local/evidence-manifest.json).
+No x86 performance comparison is used. [Combined comparison](evidence/native-arm64-p2-currentproducer-releasefast-abba-extended-20261110-local/comparison.json) (unavailable) ·
+[Acquisition](evidence/native-arm64-p2-currentproducer-releasefast-abba-extended-20261110-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-arm64-p2-currentproducer-releasefast-abba-extended-20261110-local/evidence-manifest.json) (unavailable).
 
 
 ### 2026-11-10 ARM64 source/program optimized-tier attribution
@@ -1419,9 +1419,9 @@ and all eight final database archives were byte-identical with stable row counts
 This is instrumented tier/correctness evidence, not a timing comparison or promotion
 benefit result. P2 remains **0/1**, follow-up optimization remains **4/7**, and
 cumulative GA remains **18/26 (69.23%)** with no credit. x86 is correctness/resource
-evidence only. [Summary](evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/tier_profile_summary.json) ·
-[Acquisition plan](evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/evidence-manifest.json).
+evidence only. [Summary](evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/tier_profile_summary.json) (unavailable) ·
+[Acquisition plan](evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/evidence-manifest.json) (unavailable).
 
 
 ### 2026-11-10 P1 ARM64 typed-slot boundary attribution
@@ -1433,7 +1433,7 @@ lane recorded three checked dispatches. All three are `CALL_HOST` and exit with
 event ratios are **0.0014691%** source, **0.0014812%** program, and **0.0015058%**
 AOT; these are dynamic instruction-event ratios, not time shares. This workload
 has no safe pure-op baseline expansion target. P1 remains **0/1**; no GA credit.
-x86 remains correctness/resource-only. [Attribution](evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/tier_profile_summary.json).
+x86 remains correctness/resource-only. [Attribution](evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/tier_profile_summary.json) (unavailable).
 
 ### 2026-11-10 P1 ARM64 cross-workload checked-dispatch follow-up
 
@@ -1447,9 +1447,9 @@ counts were 13/5/5 by lane. Source Express contributed nine: five
 attempt; that callback also recorded 312 native opcode commits. Program and
 AOT checks were all `CALL_HOST`; migration and worker had none. This identifies
 a small checked callback-entry path, not a measured hot-path opportunity or
-performance gain. P1 remains **0/1** and no GA credit is added. [Attribution](evidence/native-arm64-p3-currentproducer-function-timing-20261110-local/trace-attribution-summary.json) ·
-[Acquisition and identities](evidence/native-arm64-p3-currentproducer-function-timing-20261110-local/acquisition-plan.json) ·
-[Verified profile manifest](evidence/native-arm64-p3-currentproducer-function-timing-20261110-local/evidence-manifest.json).
+performance gain. P1 remains **0/1** and no GA credit is added. [Attribution](evidence/native-arm64-p3-currentproducer-function-timing-20261110-local/trace-attribution-summary.json) (unavailable) ·
+[Acquisition and identities](evidence/native-arm64-p3-currentproducer-function-timing-20261110-local/acquisition-plan.json) (unavailable) ·
+[Verified profile manifest](evidence/native-arm64-p3-currentproducer-function-timing-20261110-local/evidence-manifest.json) (unavailable).
 
 ### 2026-11-10 ARM64 promotion invalidation correctness
 
@@ -1461,8 +1461,8 @@ This confirms scoped generation invalidation and artifact immutability for this
 workload. It is correctness and tier-lifecycle evidence only: no timing,
 typed-slot attribution, or P2 acceptance. P2 remains **0/1**, follow-up
 optimization remains **4/7**, and cumulative GA remains **18/26 (69.23%)**.
-[Acquisition plan](evidence/native-arm64-promotion-invalidation-currentproducer-20261110-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-arm64-promotion-invalidation-currentproducer-20261110-local/evidence-manifest.json).
+[Acquisition plan](evidence/native-arm64-promotion-invalidation-currentproducer-20261110-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-arm64-promotion-invalidation-currentproducer-20261110-local/evidence-manifest.json) (unavailable).
 
 ### 2026-11-10 P3 current ARM64 producer trace attribution
 
@@ -1473,9 +1473,9 @@ combines base64url decoding, JSON parsing, signature verification and claim
 checks. `httpPolicies::applyApiPolicies` has more exclusive CPU but crosses
 request policy, routing and rate-limit boundaries. No isolated safe trace
 candidate is established, so no runtime change was made. P3 remains **0/1**,
-follow-up optimization **4/7**, and cumulative GA **18/26 (69.23%)**. [Attribution](evidence/native-arm64-p3-currentproducer-function-timing-20261110-local/trace-attribution-summary.json) ·
-[Acquisition plan](evidence/native-arm64-p3-currentproducer-function-timing-20261110-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-arm64-p3-currentproducer-function-timing-20261110-local/evidence-manifest.json).
+follow-up optimization **4/7**, and cumulative GA **18/26 (69.23%)**. [Attribution](evidence/native-arm64-p3-currentproducer-function-timing-20261110-local/trace-attribution-summary.json) (unavailable) ·
+[Acquisition plan](evidence/native-arm64-p3-currentproducer-function-timing-20261110-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-arm64-p3-currentproducer-function-timing-20261110-local/evidence-manifest.json) (unavailable).
 
 ### 2026-11-10 ARM64 P2 p95 sensitivity
 
@@ -1486,7 +1486,7 @@ candidate pair; observed host busy time is 43.80% in the control block and
 39.68% in the candidate block. The shared pair makes host/order influence
 plausible but does not prove causation. No block was excluded and no stable
 p95 improvement is claimed. P2 remains 0/1.
-[Sensitivity](evidence/native-arm64-p2-currentproducer-releasefast-abba-extended-20261110-local/p95-jitter-sensitivity.json).
+[Sensitivity](evidence/native-arm64-p2-currentproducer-releasefast-abba-extended-20261110-local/p95-jitter-sensitivity.json) (unavailable).
 
 ### 2026-11-10 ARM64 current-source versus GA1 performance
 
@@ -1502,9 +1502,9 @@ The Node-equivalent control intervals cross parity. This is a scoped current-
 source versus GA1 timing comparison, not P1/P2 acceptance or a release gate;
 those remain open, and cumulative GA remains **18/26 (69.23%)**. A separate
 candidate with a frozen-capture type mismatch was excluded from performance
-acceptance. [Comparison](evidence/native-arm64-ga1-cd9-releasefast-abba-20261110-local/comparison.json) ·
-[Acquisition plan](evidence/native-arm64-ga1-cd9-releasefast-abba-20261110-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-arm64-ga1-cd9-releasefast-abba-20261110-local/evidence-files.sha256.json).
+acceptance. [Comparison](evidence/native-arm64-ga1-cd9-releasefast-abba-20261110-local/comparison.json) (unavailable) ·
+[Acquisition plan](evidence/native-arm64-ga1-cd9-releasefast-abba-20261110-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-arm64-ga1-cd9-releasefast-abba-20261110-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-11 ARM64 GA1 public-search route performance diagnostic
 
@@ -1526,9 +1526,9 @@ were **1.467** (95% CI 1.371–1.569), **1.481** (1.365–1.606), and **1.472**
 VJ beats Node on this route, although candidate source/AOT p99 regress against
 GA1. This route-specific timing does not establish the typed checked native-op attribution
 required for P1 and is not the x86 performance result; x86 remains correctness-only.
-P1 remains **0/1** and cumulative GA remains **18/26 (69.23%)**. [Comparison](evidence/native-arm64-p1-public-search-abba-20261111-local/comparison.json) ·
-[Acquisition plan](evidence/native-arm64-p1-public-search-abba-20261111-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-arm64-p1-public-search-abba-20261111-local/evidence-manifest.json).
+P1 remains **0/1** and cumulative GA remains **18/26 (69.23%)**. [Comparison](evidence/native-arm64-p1-public-search-abba-20261111-local/comparison.json) (unavailable) ·
+[Acquisition plan](evidence/native-arm64-p1-public-search-abba-20261111-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-arm64-p1-public-search-abba-20261111-local/evidence-manifest.json) (unavailable).
 
 ### 2026-11-11 ARM64 public-search p99 sensitivity
 
@@ -1539,21 +1539,21 @@ intervals cross parity. This observational sensitivity check shows the raw
 source/AOT p99 regressions are not robust to the producer-independent control,
 but does not prove host load caused them because Node and VJ may respond
 differently to contention. No runtime change is justified by this result. P1
-and P2 remain open; cumulative GA remains **18/26 (69.23%)**. [Analysis](evidence/native-arm64-p1-public-search-p99-node-sensitivity-20261111-local/analysis.json) ·
-[Plan and source identity](evidence/native-arm64-p1-public-search-p99-node-sensitivity-20261111-local/acquisition-plan.json) ·
-[Evidence manifest](evidence/native-arm64-p1-public-search-p99-node-sensitivity-20261111-local/evidence-manifest.json).
+and P2 remain open; cumulative GA remains **18/26 (69.23%)**. [Analysis](evidence/native-arm64-p1-public-search-p99-node-sensitivity-20261111-local/analysis.json) (unavailable) ·
+[Plan and source identity](evidence/native-arm64-p1-public-search-p99-node-sensitivity-20261111-local/acquisition-plan.json) (unavailable) ·
+[Evidence manifest](evidence/native-arm64-p1-public-search-p99-node-sensitivity-20261111-local/evidence-manifest.json) (unavailable).
 
 ### 2026-11-11 ARM64 exact-producer complete VJ correctness prerequisite
 
-The exact `aec27ac057902492edfe4d5004844c60b0ec13e8689fcc132dbffaab0ef4ace6` ARM64 ReleaseFast producer passed the complete VJ-only prerequisite on 2026-11-11. Source, program and AOT each validated 40 Express and 136 Blog responses; all 75 Blog cases across 42 routes matched; worker (18 cases), HTTP drain (9 cases), computation cancellation, cleanup, host-effect failure, package invalidation/cycle rejection and provider invalidation passed. Acquisition receipts revalidated against the frozen checker inputs, and the 370,335,574-byte generation remained below its 640-MiB cap. The formal report is [the complete-correctness gate](evidence/native-arm64-complete-prereq-aec27-final-20261111-local/complete-correctness-gate.json); this VJ prerequisite is separate from the three still-open cross-runtime scopes in the full replacement gate.
+The exact `aec27ac057902492edfe4d5004844c60b0ec13e8689fcc132dbffaab0ef4ace6` ARM64 ReleaseFast producer passed the complete VJ-only prerequisite on 2026-11-11. Source, program and AOT each validated 40 Express and 136 Blog responses; all 75 Blog cases across 42 routes matched; worker (18 cases), HTTP drain (9 cases), computation cancellation, cleanup, host-effect failure, package invalidation/cycle rejection and provider invalidation passed. Acquisition receipts revalidated against the frozen checker inputs, and the 370,335,574-byte generation remained below its 640-MiB cap. The formal report is [the complete-correctness gate](evidence/native-arm64-complete-prereq-aec27-final-20261111-local/complete-correctness-gate.json) (unavailable); this VJ prerequisite is separate from the three still-open cross-runtime scopes in the full replacement gate.
 
-This resolves the exact-candidate correctness prerequisite but does not close P1. The matched public-read ARM64 ABBA measured source/program p50 ratios of 0.852/0.843 and p95 ratios of 0.599/0.594, while AOT p50/p99 regressed to 1.023/1.159. The matched tier profile's five remaining checked dispatches are all `CALL_HOST`, so it does not identify a safe pure checked operation or attribute the end-to-end gains to the native-baseline change. P1 remains **0/1**, follow-up checkpoints **20/35 (57.14%)**, accepted optimization contracts **3/7**, and canonical GA **18/26 (69.23%)**. x86 performance remains excluded. Next measurable target remains P2's combined bounded-memory and equivalent ReleaseFast performance acceptance. [Gate report](evidence/native-arm64-complete-prereq-aec27-final-20261111-local/complete-correctness-gate.json) · [Matched counters](evidence/native-arm64-p1-aec27-service-function-profile-20261111-local/matched-counter-comparison.json) · [ABBA comparison](evidence/native-arm64-p1-aec-vs-ga1-abba-20261111-local/comparison.json).
+This resolves the exact-candidate correctness prerequisite but does not close P1. The matched public-read ARM64 ABBA measured source/program p50 ratios of 0.852/0.843 and p95 ratios of 0.599/0.594, while AOT p50/p99 regressed to 1.023/1.159. The matched tier profile's five remaining checked dispatches are all `CALL_HOST`, so it does not identify a safe pure checked operation or attribute the end-to-end gains to the native-baseline change. P1 remains **0/1**, follow-up checkpoints **20/35 (57.14%)**, accepted optimization contracts **3/7**, and canonical GA **18/26 (69.23%)**. x86 performance remains excluded. Next measurable target remains P2's combined bounded-memory and equivalent ReleaseFast performance acceptance. [Gate report](evidence/native-arm64-complete-prereq-aec27-final-20261111-local/complete-correctness-gate.json) (unavailable) · [Matched counters](evidence/native-arm64-p1-aec27-service-function-profile-20261111-local/matched-counter-comparison.json) (unavailable) · [ABBA comparison](evidence/native-arm64-p1-aec-vs-ga1-abba-20261111-local/comparison.json) (unavailable).
 
-The latest scoped optimization update (2026-11-11) verifies follow-up checkpoint **2.5**, moving the fixed follow-up inventory to **21/35 (60.00%)**. Exact v42 ARM64 ReleaseFast source/program/AOT results and database effects passed across Express, Blog API, migration and worker. A matched public-read ABBA passed response replay and parity for 2,621,440 responses; source/program p95 improved against GA1 with paired 95% intervals excluding parity, while AOT p50/p99 regressed. This is not a full P1/P2 or GA gate: accepted optimization contracts remain **3/7**, P1 **0/1**, P2 **0/1**, and cumulative GA remains **18/26 (69.23%)**. [Checkpoint ledger](vj-ga-followup-granular-checkpoints-2026-11-03.md) · [ABBA comparison](evidence/native-arm64-p1-aec-v42-stale-source-retry-abba-20261111-local/comparison.json).
+The latest scoped optimization update (2026-11-11) verifies follow-up checkpoint **2.5**, moving the fixed follow-up inventory to **21/35 (60.00%)**. Exact v42 ARM64 ReleaseFast source/program/AOT results and database effects passed across Express, Blog API, migration and worker. A matched public-read ABBA passed response replay and parity for 2,621,440 responses; source/program p95 improved against GA1 with paired 95% intervals excluding parity, while AOT p50/p99 regressed. This is not a full P1/P2 or GA gate: accepted optimization contracts remain **3/7**, P1 **0/1**, P2 **0/1**, and cumulative GA remains **18/26 (69.23%)**. [Checkpoint ledger](vj-ga-followup-granular-checkpoints-2026-11-03.md) · [ABBA comparison](evidence/native-arm64-p1-aec-v42-stale-source-retry-abba-20261111-local/comparison.json) (unavailable).
 
 ### 2026-11-12 ARM64 P2 cancellation and drain module
 
-The exact ARM64 ReleaseFast producer `ad174b6c51fcaf5e99cd00116450a1d4170a9b14de465c8d6045bd5352e15456` passed nine independently selectable cancellation/drain modules: source, checked-program and AOT each passed cancellation, aborted-drain and completed-drain. Each module has its own acquisition plan, source identities, process directory, result and receipt; the nine modules validated 42 responses and complete request-tier attribution. This detects continued work after cancellation, incorrect active shutdown draining, lane divergence and missing request attribution; it does not measure performance or run Node. The producer manifest is not formally release-accepted and lacks accepted source provenance, so P2 remains **0/1** and no canonical GA gate closes. Official counts remain accepted optimization contracts **3/7**, follow-up checkpoints **21/35 (60.00%)**, and cumulative GA **18/26 (69.23%)**; x86 remains correctness-only. [Module index](evidence/native-arm64-p2-cancel-modules-ad174-20261112-local.json) · [Prior full matrix](evidence/native-arm64-p2-http-cancel-ad174-20261112-local/acceptance.json).
+The exact ARM64 ReleaseFast producer `ad174b6c51fcaf5e99cd00116450a1d4170a9b14de465c8d6045bd5352e15456` passed nine independently selectable cancellation/drain modules: source, checked-program and AOT each passed cancellation, aborted-drain and completed-drain. Each module has its own acquisition plan, source identities, process directory, result and receipt; the nine modules validated 42 responses and complete request-tier attribution. This detects continued work after cancellation, incorrect active shutdown draining, lane divergence and missing request attribution; it does not measure performance or run Node. The producer manifest is not formally release-accepted and lacks accepted source provenance, so P2 remains **0/1** and no canonical GA gate closes. Official counts remain accepted optimization contracts **3/7**, follow-up checkpoints **21/35 (60.00%)**, and cumulative GA **18/26 (69.23%)**; x86 remains correctness-only. [Module index](evidence/native-arm64-p2-cancel-modules-ad174-20261112-local.json) · [Prior full matrix](evidence/native-arm64-p2-http-cancel-ad174-20261112-local/acceptance.json) (unavailable).
 
 ### 2026-11-12 VJBlog GA module port isolation
 
@@ -1577,14 +1577,14 @@ correctness-only. [Source module](evidence/native-arm64-p2-warmed-modules-ad174-
 [Source receipt](evidence/native-arm64-p2-warmed-modules-ad174-20261112-local/.receipts/computation-warmed-jit-source/receipt.json) ·
 [Program module](evidence/native-arm64-p2-warmed-modules-ad174-20261112-local/computation-warmed-jit-program/result.json) ·
 [Program receipt](evidence/native-arm64-p2-warmed-modules-ad174-20261112-local/.receipts/computation-warmed-jit-program/receipt.json) ·
-[Nine-scenario cancellation matrix](evidence/native-arm64-p2-http-cancel-ad174-20261112-local/acceptance.json).
+[Nine-scenario cancellation matrix](evidence/native-arm64-p2-http-cancel-ad174-20261112-local/acceptance.json) (unavailable).
 
 
 ### 2026-11-12 ARM64 ad174 versus exact-target GA1 service ABBA
 
 The current ARM64 ReleaseFast producer `ad174b6c51fcaf5e99cd00116450a1d4170a9b14de465c8d6045bd5352e15456` was compared with exact-target GA1 producer `cb35a6e7076372c74008e8e1f41355e23f27bb04587a6a8ba51908a97b091bd8` on the same frozen v246 public-read package, fixture, and aarch64-macos.27.2.1 ReleaseFast target. Sixteen isolated counterbalanced blocks passed response validation and independent replay, totaling 2,621,440 validated responses. Source and checked-program p95 ratios were 0.5649 and 0.5596; their p50/p99 and throughput intervals also favored the candidate. AOT p95 was 0.6552 and throughput 1.1894, while p50 was 1.0160 and p99 was 1.1159; these intervals exclude parity and are retained as regressions.
 
-Post-hoc route attribution localizes the AOT p99 tail to `/api/posts` (1.7599 ratio; 95% CI 1.7197–1.8011) and `/api/metadata` (1.7195; 1.6851–1.7546), despite faster route p95. Those handlers are unchanged in the shared v246 package: the posts route performs a paginated window-count query and serializes the page; metadata runs settings subqueries and serializes the result. The evidence identifies workload trigger paths, not the internal runtime function responsible; per-function elapsed-time attribution remains the next diagnostic. This broad producer comparison does not isolate the typed-slot change, so P1 remains 0/1. Canonical GA remains 18/26 (69.23%); no release gate was closed. x86 remains correctness-only. [Result](evidence/native-arm64-p1-ad174-ga1-same-target-abba-20261112-local/result.json) · [Comparison](evidence/native-arm64-p1-ad174-ga1-same-target-abba-20261112-local/comparison.json) · [AOT route analysis](evidence/native-arm64-p1-ad174-ga1-same-target-abba-20261112-local/aot-tail-by-path.json) · [Acquisition plan](evidence/native-arm64-p1-ad174-ga1-same-target-abba-20261112-local/acquisition-plan.json) · [Evidence manifest](evidence/native-arm64-p1-ad174-ga1-same-target-abba-20261112-local/evidence-files.sha256.json).
+Post-hoc route attribution localizes the AOT p99 tail to `/api/posts` (1.7599 ratio; 95% CI 1.7197–1.8011) and `/api/metadata` (1.7195; 1.6851–1.7546), despite faster route p95. Those handlers are unchanged in the shared v246 package: the posts route performs a paginated window-count query and serializes the page; metadata runs settings subqueries and serializes the result. The evidence identifies workload trigger paths, not the internal runtime function responsible; per-function elapsed-time attribution remains the next diagnostic. This broad producer comparison does not isolate the typed-slot change, so P1 remains 0/1. Canonical GA remains 18/26 (69.23%); no release gate was closed. x86 remains correctness-only. [Result](evidence/native-arm64-p1-ad174-ga1-same-target-abba-20261112-local/result.json) (unavailable) · [Comparison](evidence/native-arm64-p1-ad174-ga1-same-target-abba-20261112-local/comparison.json) (unavailable) · [AOT route analysis](evidence/native-arm64-p1-ad174-ga1-same-target-abba-20261112-local/aot-tail-by-path.json) (unavailable) · [Acquisition plan](evidence/native-arm64-p1-ad174-ga1-same-target-abba-20261112-local/acquisition-plan.json) (unavailable) · [Evidence manifest](evidence/native-arm64-p1-ad174-ga1-same-target-abba-20261112-local/evidence-files.sha256.json) (unavailable).
 
 ### 2026-11-12 GA module dependency receipt invalidation
 
@@ -1638,4 +1638,4 @@ The v43 candidate profile now reports the shared generation-budget peak separate
 
 ### 2026-11-12 P2 candidate owner-loop wake root-cause rerun
 
-The exact native ARM64 ReleaseFast producer `4c0ba94a0cb837d92deea3d0f17c4cea392564b01aef2ba29b4bc39675a7d729` passed all 12 source/program/AOT × Express/Blog correctness cells against the same retained v246 package snapshot as the pre-fix run. Candidate outcomes reconciled at 9 submitted, 7 published and 2 failed or cancelled in both runs. The maximum instrumented `ownerObservation` phase fell from 917.403 ms to 4.147 ms; maximum candidate end-to-end time fell from 1002.805 ms to 86.311 ms. Candidate derivation maximum remained 74.498 ms before and 74.813 ms after, isolating the gain to owner-loop observation rather than compilation. This supports the condition-variable-without-owner-loop-wakeup root cause. The source Blog API cohort has two samples, and these instrumented timings are not request p95 or an uninstrumented performance score. The existing owner-wakeup lifecycle module remains the single +1; this rerun adds no duplicate point. The shared catalog remains 117 accepted of 143 (81.82%), and the parent P2 optimization contract remains open. [Comparison](evidence/native-arm64-p2-owner-wakeup-profile-20261112-r1-local/analysis.json) · [Acquisition plan](evidence/native-arm64-p2-owner-wakeup-profile-20261112-r1-local/acquisition-plan.json) · [Module receipt](evidence/ga-modules/p2-candidate-completion-owner-wakeup/module-receipt.json).
+The exact native ARM64 ReleaseFast producer `4c0ba94a0cb837d92deea3d0f17c4cea392564b01aef2ba29b4bc39675a7d729` passed all 12 source/program/AOT × Express/Blog correctness cells against the same retained v246 package snapshot as the pre-fix run. Candidate outcomes reconciled at 9 submitted, 7 published and 2 failed or cancelled in both runs. The maximum instrumented `ownerObservation` phase fell from 917.403 ms to 4.147 ms; maximum candidate end-to-end time fell from 1002.805 ms to 86.311 ms. Candidate derivation maximum remained 74.498 ms before and 74.813 ms after, isolating the gain to owner-loop observation rather than compilation. This supports the condition-variable-without-owner-loop-wakeup root cause. The source Blog API cohort has two samples, and these instrumented timings are not request p95 or an uninstrumented performance score. The existing owner-wakeup lifecycle module remains the single +1; this rerun adds no duplicate point. The shared catalog remains 117 accepted of 143 (81.82%), and the parent P2 optimization contract remains open. [Comparison](evidence/native-arm64-p2-owner-wakeup-profile-20261112-r1-local/analysis.json) (unavailable) · [Acquisition plan](evidence/native-arm64-p2-owner-wakeup-profile-20261112-r1-local/acquisition-plan.json) (unavailable) · [Module receipt](evidence/ga-modules/p2-candidate-completion-owner-wakeup/module-receipt.json).

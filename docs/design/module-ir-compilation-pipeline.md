@@ -1,20 +1,26 @@
 # Module IR Compilation Pipeline
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 ## Purpose
 
-This document records the **current actual** module and IR compilation flow in VJ.
-
-It is not the target architecture. It is the source-of-truth snapshot we need before
-finishing Workstream 2 in `stage9-ga-launch-gate.md`.
+This document records the Stage 9 Workstream 2 module and IR pipeline.
 
 For the contributor-facing ordering contract that new changes should preserve, see
 [module-ir-phase-contract.md](module-ir-phase-contract.md).
 
-## Current Pipeline
+## Retained builder entry points
+
+The retained IR builder selects eager, metadata-only, or deferred import
+handling from its build options. Only the eager branch drains the full module
+support worklist. Split modules emit an owner-qualified `__vj_module_init`.
+The ordinary initialization emitter creates `__vj_prepare` or
+`__vj_generated_prepare` for pending global initialization. The current C++
+launcher has its separate checked-component entry path.
+[IR builder](../../src/ir/ir_builder.cpp) · [C++ launcher](../../src/main.cpp)
+
+## Historical pipeline
 
 ### 1. Parse CLI entry files
 
@@ -146,7 +152,7 @@ Current improvement:
 - later callback/function-ref/member-call lowering now consumes the same scheduled
   imported owner path instead of extending the schedule opportunistically
 
-### 9. Runtime init now uses a dedicated module entry
+### 9. Dedicated runtime initialization entry
 
 When runtime initialization is needed, IR build now emits `__vj_init` instead of
 creating a second synthetic `main`.
@@ -184,7 +190,7 @@ Recent implementation cleanup:
   - current-program global initialization
   - runtime init emission
 
-## Current Risks Still Present
+## Risks recorded at the checkpoint
 
 - CLI entry files and imported modules still do not share one explicit module-state object
 - module support, imported functions, and local/export declarations are still split across helper paths rather than one canonical per-module state machine
@@ -216,18 +222,3 @@ while keeping:
 
 - `zig build test-w15-backend` green at `70/70`
 - `zig build test-module` green
-
-## Next Architecture Step
-
-The next Workstream 2 step should be to finish collapsing the remaining helper
-paths into one explicit per-module compile lifecycle:
-
-1. parse
-2. semantic bind
-3. register globals
-4. compile local helpers
-5. compile exported functions
-6. compile imported entry points
-7. finalize module IR
-
-That change should happen after this document is used to align the actual current flow.

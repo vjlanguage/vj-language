@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: implemented with a measured compilation/runtime tradeoff. Full goal
 incomplete. C++ only; all five flags remain separate products.
@@ -23,7 +22,7 @@ VJ still uses LLVM IR and portable LLVM code generation; this is not an
 implementation of Sparkplug's direct machine emitter.
 
 [Architecture and ownership decision](vj-cpp-native-baseline-codegen-tier-decision-2026-10-01.md).
-[Sampling attribution and qualification](../plan/evidence/cpp-runtime-cpu-attribution-2026-10-01.json).
+[Sampling attribution and qualification](../plan/evidence/cpp-runtime-cpu-attribution-2026-10-01.json) (unavailable).
 Sampling is diagnostic only and is not used to claim the performance gain.
 
 ## Controlled ordinary before/after comparisons
@@ -59,8 +58,8 @@ The existing tiered implementation has not gained these baseline savings;
 its compilation policy remains a next investigation rather than an implied fix.
 This result does not establish an optimal final execution architecture.
 
-[Short observations, absolute values, and variation](../plan/evidence/cpp-native-codegen-tier-short-ab-2026-10-01.json).
-[Long observations, absolute values, and variation](../plan/evidence/cpp-native-codegen-tier-long-ab-2026-10-01.json).
+[Short observations, absolute values, and variation](../plan/evidence/cpp-native-codegen-tier-short-ab-2026-10-01.json) (unavailable).
+[Long observations, absolute values, and variation](../plan/evidence/cpp-native-codegen-tier-long-ab-2026-10-01.json) (unavailable).
 The comparisons validate 200,000 and 2,000,000 responses respectively. No Node
 comparison at 100,000 responses was run in this stage; its Node-relative long
 load gates remain unknown. Short-load Node scores cannot substitute for them.
@@ -74,8 +73,8 @@ The managed-root indirect-call test runs through both standalone default
 compilation and the fast JIT session. It checks publication and tagged return
 ABI; it does not perform heap collection within that specific test.
 
-[Assertion test log](../plan/evidence/cpp-native-codegen-tier-assertion-acceptance-2026-10-01.json).
-[Ordinary five-product fixtures](../plan/evidence/cpp-native-codegen-tier-five-correctness-2026-10-01.json).
+[Assertion test log](../plan/evidence/cpp-native-codegen-tier-assertion-acceptance-2026-10-01.json) (unavailable).
+[Ordinary five-product fixtures](../plan/evidence/cpp-native-codegen-tier-five-correctness-2026-10-01.json) (unavailable).
 CMake uses matched Apple clang and LLVM 18 libraries, with Unix Makefiles because
 Ninja is unavailable. No third-party source patch is used.
 

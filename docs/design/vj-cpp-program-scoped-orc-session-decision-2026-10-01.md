@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 **Status: implemented; startup improved, target still missed.** This tests
 program-scoped ORC ownership and de-duplicated function bodies in the C++
@@ -73,9 +72,9 @@ per-subset baseline diagnostic had 730.46 ms aggregate compile duration and
 549.34 ms before readiness. The backend-compile event count remains 24; the
 improvement comes from avoiding duplicated function-body work, not from
 reducing event count. Startup remains 10.98x Node and fails the 2x gate. See
-the [session-only paired data](../plan/evidence/cpp-native-shared-orc-session-uninstrumented-releasefast-node-paired-2026-10-01.json),
-[deduplicated paired data](../plan/evidence/cpp-native-deduplicated-functions-uninstrumented-releasefast-node-paired-2026-10-01.json),
-and [deduplicated startup diagnostic](../plan/evidence/cpp-native-deduplicated-functions-startup-diagnostic-2026-10-01.json).
+the [session-only paired data](../plan/evidence/cpp-native-shared-orc-session-uninstrumented-releasefast-node-paired-2026-10-01.json) (unavailable),
+[deduplicated paired data](../plan/evidence/cpp-native-deduplicated-functions-uninstrumented-releasefast-node-paired-2026-10-01.json) (unavailable),
+and [deduplicated startup diagnostic](../plan/evidence/cpp-native-deduplicated-functions-startup-diagnostic-2026-10-01.json) (unavailable).
 
 After the deduplication change, all five `-Dcpp-solution` ReleaseFast product
 builds succeeded: `cpp-native-baseline`, `cpp-typed-slot-interpreter`,

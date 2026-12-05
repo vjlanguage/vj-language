@@ -1,7 +1,7 @@
 # Final-goal audit: common callable declaration input
 
 RED; goal active. [Board](metrics/CURRENT.md).
-[Authenticated evidence](evidence/callable-declaration-input-20261018T101106Z/acceptance-scoped.json).
+[Authenticated evidence](evidence/callable-declaration-input-20261018T101106Z/acceptance-scoped.json) (unavailable).
 
 G0/8, portable consumers0/6, two known blocker families open, P0 accepted/6 unknown.
 No Node comparison ran. The ordinary collector uses one admitted declaration

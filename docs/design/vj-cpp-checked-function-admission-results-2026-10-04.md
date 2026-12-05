@@ -44,7 +44,7 @@ prepared old activation surviving 512 additions. It also checks explicit rejecti
 with a configured external strategy executor. This is not a suspended scheduler
 task or a public REPL acceptance test.
 
-[Commands, outputs and diagnostic input identities](../plan/evidence/cpp-checked-function-admission-2026-10-04/component-diagnostics.json)
+[Commands, outputs and diagnostic input identities](../plan/evidence/cpp-checked-function-admission-2026-10-04/component-diagnostics.json) (unavailable)
 are retained. This acquisition is unsealed and does not capture the complete
 header dependency closure. It supports scoped diagnostics only. The original
 fixture compilation failure is retained separately. All 3,399 pinned Rust/Cargo
@@ -54,7 +54,7 @@ The subsequent C++ review found a diagnostic ordering issue: owner-vector
 allocation followed AOT source-binding records. Allocation now precedes those
 records. A new host callback attempts admission during execution; it is rejected
 and the unpublished index remains absent. The revised fixture passes ASan/UBSan.
-[Post-review diagnostic](../plan/evidence/cpp-checked-function-admission-2026-10-04/post-review-reentrant-diagnostic.json)
+[Post-review diagnostic](../plan/evidence/cpp-checked-function-admission-2026-10-04/post-review-reentrant-diagnostic.json) (unavailable)
 has separate source identities; the earlier six-command capture predates this
 revision and is not attributed to it.
 

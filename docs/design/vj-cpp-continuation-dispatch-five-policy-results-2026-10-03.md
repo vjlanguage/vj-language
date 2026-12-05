@@ -173,4 +173,4 @@ The emitted-instruction count excludes immutable jump-table data; 45,956 table b
 
 Next decisions must use the remaining measured costs and root/position/recovery contracts. Cursor publication remains a large generated category; its static count is not proof of request CPU dominance. Separately attribute parser, semantic body/signature work and executable lowering before another architectural change. Preserve the existing score generation until any further source change completes the same gates.
 
-[Raw records, exact commands and qualified archived products](../plan/evidence/cpp-continuation-dispatch-2026-10-03/README.md).
+[Raw records, exact commands and qualified archived products](../plan/evidence/cpp-continuation-dispatch-2026-10-03/README.md) (unavailable).

@@ -50,4 +50,4 @@ The repeated stable-pointer reload is a confirmed source of native expansion. [F
 
 Cursor publication and resume dispatch are also substantial generated categories, but changing them requires a separate position/root/recovery contract. Their static size does not prove they dominate runtime CPU.
 
-[Raw evidence, reproduction and archived observer product](../plan/evidence/cpp-native-expansion-census-2026-10-03/README.md). [Last scored five-policy generation](vj-cpp-emitter-binding-five-policy-results-2026-10-03.md).
+[Raw evidence, reproduction and archived observer product](../plan/evidence/cpp-native-expansion-census-2026-10-03/README.md) (unavailable). [Last scored five-policy generation](vj-cpp-emitter-binding-five-policy-results-2026-10-03.md).

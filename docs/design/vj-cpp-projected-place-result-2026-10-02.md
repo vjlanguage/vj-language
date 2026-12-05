@@ -131,7 +131,7 @@ Application commands and complete raw results are recorded in the archive.
 Retain both original binary/resource bundles for the controlled comparison; a
 new arbitrary rebuild is not the measured baseline.
 
-[Raw evidence, snapshots, scripts, review and SHA-256 manifest](../plan/evidence/cpp-projected-places-2026-10-02/SHA256SUMS.json).
+[Raw evidence, snapshots, scripts, review and SHA-256 manifest](../plan/evidence/cpp-projected-places-2026-10-02/SHA256SUMS.json) (unavailable).
 
 ## Remaining work
 

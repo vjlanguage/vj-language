@@ -133,7 +133,7 @@ The first acquisition preflight failed before application launch because an extr
 
 ## Evidence and reproduction
 
-[Current immutable evidence](../plan/evidence/cpp-current-startup-pinned-2026-10-03/README.md) contains raw reports, full driver logs, commands with actual environments, source/product inventories, prior source gates, independent statistics, accepted and rejected diagnostic generations, and review resolutions. [Rejected preflight](../plan/evidence/cpp-current-startup-refresh-2026-10-03/acquisition-command.json) launched no application.
+[Current immutable evidence](../plan/evidence/cpp-current-startup-pinned-2026-10-03/README.md) (unavailable) contains raw reports, full driver logs, commands with actual environments, source/product inventories, prior source gates, independent statistics, accepted and rejected diagnostic generations, and review resolutions. [Rejected preflight](../plan/evidence/cpp-current-startup-refresh-2026-10-03/acquisition-command.json) (unavailable) launched no application.
 
 Use a fresh directory and preserve the selected retained products. The drivers reject reused outputs. Reproduce serially with the stage runner, then seal only after every process group has exited:
 

@@ -7,8 +7,9 @@
 .PHONY: bench-vj-native-tier bench-vj-baseline-tier
 .PHONY: check-vjblog-jwt-http check-vjblog-graceful-shutdown check-vjblog-schema-lifecycle check-vjblog-publish-worker check-vjblog-publish-worker-loop check-vjblog-host-effects check-server-core-dependency-boundary
 .PHONY: check-vjblog-ga check-vjblog-ga-module check-vjblog-ga-list check-vjblog-ga-status
+.PHONY: check-doc-local-links
 
-.PHONY: all build clean test aux-tools run help install format format-cpp format-cpp-check generate-compile-commands tidy-cpp tidy-cpp-fix-safe tidy-cpp-remove-unused-includes docs debug release examples coverage coverage-html coverage-clean wasm-check wasm-run wasm-clone check-links check-namespaces check-script-namespaces check-workflow-test-namespaces check-vj-language-complexity-budget check-vj-language-foundation-contract check-vj-build-entrypoints check-vj-live-build-ownership check-vj-component-product-owner vj-dev-resource-report vj-dev-resource-check vj-dev-resource-prune vj-dev-resource-throttle vj-dev-resource-maintain vj-dev-resource-docker-prune vj-dev-resource-schedule-install vj-dev-resource-schedule-uninstall vj-dev-resource-schedule-status loop-auto stage9-loop-auto stage9-loop-logs stage9-loop-events stage9-loop-status stage10-loop-auto stage10-loop-logs stage10-loop-events stage10-loop-status stage11-loop-auto stage11-loop-logs stage11-loop-events stage11-loop-status stage12_1-loop-auto stage12_1-loop-logs stage12_1-loop-events stage12_1-loop-status stage12_1-html-guardrail stage12_2-loop-auto stage12_2-loop-logs stage12_2-loop-events stage12_2-loop-status release-candidate-matrix check-release-candidate-build-matrix check-release-candidate-matrix-binaries check-release-package-channel-contract check-workflow-connector-effect-bridge check-workflow-connector-public-sdk check-vjblog-jwt-local check-vjblog-ga-local clean-vjblog-local check-docs-english
+.PHONY: all build clean test aux-tools run help install format format-cpp format-cpp-check generate-compile-commands tidy-cpp tidy-cpp-fix-safe tidy-cpp-remove-unused-includes docs debug release examples coverage coverage-html coverage-clean wasm-check wasm-run wasm-clone check-links check-namespaces check-script-namespaces check-workflow-test-namespaces check-vj-language-complexity-budget check-vj-language-foundation-contract check-vj-build-entrypoints check-vj-live-build-ownership check-vj-component-product-owner vj-dev-resource-report vj-dev-resource-check vj-dev-resource-prune vj-dev-resource-throttle vj-dev-resource-maintain vj-dev-resource-docker-prune vj-dev-resource-schedule-install vj-dev-resource-schedule-uninstall vj-dev-resource-schedule-status loop-auto stage9-loop-auto stage9-loop-logs stage9-loop-events stage9-loop-status stage10-loop-auto stage10-loop-logs stage10-loop-events stage10-loop-status stage11-loop-auto stage11-loop-logs stage11-loop-events stage11-loop-status stage12_1-loop-auto stage12_1-loop-logs stage12_1-loop-events stage12_1-loop-status stage12_1-html-guardrail stage12_2-loop-auto stage12_2-loop-logs stage12_2-loop-events stage12_2-loop-status release-candidate-matrix check-release-candidate-build-matrix check-release-candidate-matrix-binaries check-release-package-channel-contract check-workflow-connector-effect-bridge check-workflow-connector-public-sdk check-vjblog-jwt-local check-vjblog-ga-local clean-vjblog-local check-docs-english check-docs-historical-scope
 
 # Loop settings belong in `.env`. Command-line make vars still win:
 #   make LOOP_MODEL=gpt-5.4 loop-auto
@@ -389,9 +390,19 @@ docs-check:
 	@chmod +x tools/generate_docs.sh
 	@./tools/generate_docs.sh --check
 	@python3 scripts/checks/general/check_english_documentation.py
+	@python3 scripts/checks/general/check_historical_doc_scope.py
+	@python3 scripts/checks/general/check_missing_local_links.py
 
 check-docs-english:
+	@python3 scripts/checks/general/test_english_documentation.py
 	@python3 scripts/checks/general/check_english_documentation.py
+
+check-docs-historical-scope:
+	@python3 scripts/checks/general/check_historical_doc_scope.py
+	@python3 scripts/checks/general/check_missing_local_links.py
+
+check-doc-local-links:
+	@python3 scripts/checks/general/check_missing_local_links.py
 
 check-generated-surfaces:
 	@python3 scripts/checks/general/check_generated_surface_policy.py

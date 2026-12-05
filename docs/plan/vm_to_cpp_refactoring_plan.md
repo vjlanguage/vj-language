@@ -1,8 +1,7 @@
 # VJ VM Architecture Analysis
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 > **Historical supporting planning record.** This document preserves pre-C++20-convergence context and is not a current task-status, implementation-ownership, grammar-contract, product-priority, or release-scope authority. Use the current authoritative plans instead.
 
@@ -248,8 +247,8 @@ private:
 public:
     VjBytecodeInterpreter() {
         // Register each opcode
-        register_handler<BC_NOP>([](VjVM&, VjValue&) {
-            [](auto& vm, auto& value) { return vj_value_null(); }
+        register_handler<BC_NOP>([](VjVM&, VjValue&) (unavailable) {
+            [](auto& vm, auto& value) (unavailable) { return vj_value_null(); }
         });
         // ... more opcodes
     }
@@ -257,7 +256,7 @@ public:
     VjResult interpret(VjVM& vm) {
         // Read opcode, get operands, dispatch
         uint8_t opcode = READ_BYTE();
-        return handlers_[opcode](vm, /*operands...*/);
+        return handlers_[opcode](vm, /*operands...*/) (unavailable);
     }
 };
 ```

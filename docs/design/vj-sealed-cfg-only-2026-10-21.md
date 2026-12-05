@@ -1,25 +1,7 @@
-# Sealed CFG Only
+# Sealed typed-body CFG lowering
 
-`CheckedExpressionCfg` now accepts only `CheckedTypedBody` lowering. The
-former AST-expression `lower` entry and its pointer-set cycle detector were
-removed. The pointer set allowed unsealed legacy callers to lower syntax
-without stable expression identities, which could not satisfy the checked
-program ownership or source-free artifact contract.
+`CheckedExpressionCfgImpl::lower_function` accepts a `CheckedTypedBody` whose callable entry is published and owned by that body. Its private lowering path rejects missing or invalid sealed identities. The class exposes no direct AST-expression lowering entry.
 
-Every ordinary lowering call now enters through `lower_function` and carries a
-sealed body with indexed expression identities. Cycle detection uses those
-stable indices, so it shares the checked body topology and cannot fall back to
-AST pointer identity. Historical direct-AST test coverage was retired with the
-entry point; sealed-body CFG, source-independence, topology, and artifact tests
-remain assertion-active.
+Owner: `engine/cpp/include/vj/checked_expression_cfg.hpp`.
 
-Invariants:
-
-* no CFG instruction is produced from an unsealed AST expression;
-* each active expression has one checked-body identity and one lifetime;
-* malformed or missing sealed identities fail before lowering;
-* source destruction cannot affect the lowering input.
-
-Acceptance: the ReleaseSafe component-product suite passed after the API and
-test migration. No compatibility selector, source hydration fallback, or
-second runtime was added.
+Related coverage: `tests/doctest/engine/component_product_session_test.cpp` exercises checked-body admission and source-free body images. These fixtures do not establish complete language coverage.

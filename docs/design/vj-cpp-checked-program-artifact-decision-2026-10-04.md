@@ -1,36 +1,34 @@
 # C++ Checked Program Ownership and Ordinary Run Artifacts
 
-Status: selected implementation direction; no artifact codec, ordinary loader,
-or warm-start performance result is implemented by this document.
+Status: historical design direction. Checked table serialization and explicit
+artifact encode/decode now exist. This record's remaining proposal concerns
+complete portable program ownership, identity inputs, and ordinary-path
+integration; it does not claim those goals are implemented or measured.
 
 ## Problem and evidence boundary
 
-The completed five-policy/two-profile application comparison passes the initial
-performance floor for cold source execution, sustained reads, and persisted
-writes. Cold first-health median paired ratios are 0.718032–0.840011. This does
-not qualify valid-artifact startup. The C++ runner still requires a fully checked
-`SemanticAnalyzer` and constructs a `CheckedSourceProgram` on every invocation.
-The repository default build still selects `legacy`; neither a cache nor this
-design changes that integration boundary.
+The dated five-policy/two-profile comparison reports passing initial floors for
+cold-source execution, sustained reads, and persisted writes. It is not a current
+measurement and does not qualify valid-artifact startup. Explicit artifact
+encode/decode exists; default product selection and current-input identity
+validation for ordinary reuse remain separate integration questions.
 
-The missing artifact capability is a product lifecycle gap. It is not evidence
-that it explains the remaining request CPU difference, and it cannot improve an
-empty-cache measurement by relabeling a warm run. See the [accepted comparison](vj-cpp-storage-profile-comparison-results-2026-10-04.md)
-and [source-path audit](vj-cpp-startup-next-owner-investigation-2026-10-04.md).
+The remaining cache lifecycle work is not evidence that it explains request CPU
+difference, and it cannot improve an empty-cache measurement by relabeling a
+warm run. The linked comparison and source-path audit are dated records.
 
 ## Current owner findings
 
-The current on-disk owners were captured with hashes in
-`../plan/evidence/cpp-checked-artifact-design-2026-10-04/vj-source-identities.json`.
-CodeGraph returned archived copies of some owners rather than the requested
-production source; these observations use the named production files directly.
+The current owners are the named production files below. The dated identity
+manifest is not present in this checkout, so this record makes no claim that
+its earlier source snapshot is independently reproducible.
 
 | Owner | Current behavior | Required change |
 |---|---|---|
-| `CheckedCompilationGraph` | Borrows checked semantic sessions and import declarations; validates all imported bodies before lowering | Capture a separate input/dependency identity manifest while the compilation session is live |
-| `CheckedSourceProgram` | Owns function tables, type graph, roots, layout bindings, and a process-local `ValueStore` | Separate immutable checked program data from process-local execution resources |
-| `CheckedExpressionCfg` string lowering | Allocates a string in `ValueStore` and stores its handle payload in the instruction immediate | Produce a literal-table identity, then bind it to a fresh store at runtime admission |
-| `CheckedAggregateLayouts` | Assigns layout identities to one store and checks its arena identity | Reconstruct bindings from checked types in each fresh execution owner |
+| `CheckedCompilationGraph` | Borrows checked semantic sessions and import declarations; validates imported bodies before lowering | Capture input/dependency identity while the compilation session is live |
+| `CheckedSourceProgram` | Owns checked tables and compilation-owned literal bytes; execution binding creates fresh strings and roots in a `ValueStore` | Separate remaining process-local execution identities from immutable checked data |
+| `CheckedExpressionCfg` string lowering | Emits a program-local literal identity; runtime binding validates it and derives handle-bearing execution instructions | Covered by current source lowering and artifact table codec |
+| `CheckedAggregateLayouts` | Binds layout identities to one `ValueStore` and rejects lookups through another arena | Represent these identities as portable program-local references before runtime binding |
 | `CheckedTypeGraph` | Owns cyclic type nodes and derived canonical representatives | Validate decoded nodes and recompute representatives through the same owner used by source capture |
 | `CheckedFunctionTables` and CFG views | Own numeric vectors but expose borrowed pointer-bearing ABI views | Preserve numeric data; construct views only after final storage placement |
 | `cpp_product_runner.cpp` | Lowers source and then binds hosts, execution policy, scheduler, and resources | Accept one admitted immutable program regardless of its source producer |
@@ -42,8 +40,7 @@ must not become the next process's initial state.
 
 ## Mature mechanisms and selection
 
-The research sources are pinned by commit and SHA-256 in
-`../plan/evidence/cpp-checked-artifact-design-2026-10-04/official-source-identities.json`.
+The original research source identity manifest is absent from this checkout.
 
 | Mechanism | Problem solved and cost | VJ decision |
 |---|---|---|
@@ -52,152 +49,64 @@ The research sources are pinned by commit and SHA-256 in
 | [V8 serialized code validation](https://github.com/v8/v8/blob/25f453581b58b3fe13111b2ac148b66ef360b27c/src/snapshot/code-serializer.cc) | Checks version, flags, source identity, snapshot compatibility, payload length, and configured checksum before deserialization | Validate the header and compatibility before decoding; require payload digest checking unconditionally |
 | [Node module compile cache](https://nodejs.org/api/module.html#module-compile-cache) | Reuses compilation between processes; creation can slow the first load and reuse is version constrained | Measure empty-cache publication overhead and valid-artifact admission separately; disclose the pinned Node version and enabled mechanism |
 
-Select a checked-program artifact with a shared execution admission owner.
-Do not serialize AST/semantic pointer graphs or machine code in the first format.
-AST serialization retains frontend coupling; machine-code serialization adds
-target features, relocations, code-memory ownership, and per-policy differences.
-Neither is required to establish correct ordinary checked-program reuse. The
-selected format still pays runtime binding and policy-specific compilation on
-every process. Revisit that cost only after measuring it.
+The explicit `CheckedProgramArtifact` codec and loader now serialize checked
+program tables, including literal bytes. This does not establish a complete
+portable immutable owner, current-input identity validation for ordinary cache
+reuse, or default ordinary-run artifact selection. Preserve a shared execution
+admission boundary for those remaining goals.
+The design rationale still excludes AST/semantic pointer graphs and machine code
+from the initial portable representation: AST serialization retains frontend
+coupling, while machine-code serialization adds target features, relocations,
+code-memory ownership, and per-policy differences. The explicit artifact API
+still requires runtime binding and policy-specific compilation. Measure those
+costs before claiming a startup benefit.
 
 ## Ownership and data flow
 
-The intended source path is:
+Portable checked program data is intended to feed one execution admission owner.
+It would contain checked tables, type and host identities, and literal bytes;
+the execution owner would provide a fresh value store, roots, process-bound
+layouts, and ABI views. Literal identities already cross source lowering and
+table serialization. Aggregate primitive operations use plan indices validated
+against the checked type graph; runtime host completion can still carry bound
+layout identities. Runtime state and mutable globals stay outside persistent data.
 
-`source snapshot -> complete static checks -> immutable CheckedProgramData -> execution admission -> selected C++ policy`.
+## Remaining identity boundary
 
-The intended artifact path is:
+The explicit checked artifact carries a producer build identity, source path,
+integrity digest, checked-table sections, and complete construction catalog.
+Dependency providers are admitted through semantic owner fingerprints and
+artifact content checks. This is not a current-input cache key for an ordinary
+source run: import resolution, source contents, entry selection, manifests, and
+compiler/host contracts still need one shared identity contract before automatic
+reuse can be claimed.
 
-`current input snapshot + artifact -> identity/format/program validation -> immutable CheckedProgramData -> the same execution admission -> selected C++ policy`.
+The design choice remains a local compiler-managed cache rather than a general
+source-free executable distribution interface. Integrity detects payload
+corruption; it does not prove an untrusted artifact was produced by the checker.
+Revalidate current resolver inputs, including candidate precedence and
+shadowing, against the bytes used by compilation. Reject stale or malformed
+programs before host effects; do not use a `checked` marker as semantic proof.
 
-`CheckedProgramData` owns numeric function tables, initialization ordering,
-global storage declarations, closure capture tables, function names and
-signatures, type nodes and roots, host identity mappings, and literal bytes.
-Its IDs are internal to one program and are not addresses or process handles.
-Both producers finish validation before publishing this immutable object.
+## Format and publication choices
 
-`ExecutionProgram` owns a fresh value store, rooted literals, type/layout
-bindings, execution-facing tables, and their borrowed ABI views. Runtime binding
-translates literal IDs into fresh handles once, preserving current hot instruction
-semantics without a new constant-table lookup per execution. The source producer
-must emit literal IDs too; retaining handle-bearing source tables as a second
-permanent representation would defeat the ownership replacement.
+Keep explicit fixed-width wire fields and bounded decoding; reject malformed
+sections and references before host effects. Reconstruct derived layout,
+liveness, and root metadata through their owning algorithms. Publish complete
+immutable payloads atomically; concurrent producers may duplicate compilation
+but cannot expose partial artifacts. Ordinary cache failure should fall back to
+source only when the source path itself succeeds.
 
-The runtime, scheduler, host services, and compiled code borrow from this stable
-execution owner. They are destroyed before it. Its storage does not move after
-views or callbacks are published. No task, listener, connection, native resource,
-process environment value, mutable global value, or GC state is persisted.
-Initializers execute exactly once per new program invocation in the admitted
-dependency order, before the entry point.
+## Remaining integration questions
 
-## Complete checking and input identity
-
-An artifact is eligible only when its producer completed static checking of the
-entire transitive static-import graph, including functions excluded from the
-executable closure. The manifest includes every checked module, not only emitted
-functions. Reuse preserves that result for identical inputs; it does not defer
-errors until an uncalled body executes.
-
-The first implementation is a local compiler-managed cache, not an arbitrary
-source-free executable distribution interface. Checksums detect corruption; they
-are not cryptographic proof that an arbitrary file was produced by the checker.
-Use the ordinary local compiler trust boundary, validate decoded program data,
-and never describe a boolean `checked` marker as independent semantic proof.
-
-The input digest covers exact module contents, canonical identities, resolved
-static edges, entry selection, package/dependency/export manifests, resolver
-roots and configuration, language/checker flags, compiler identity, checked-CFG
-schema, and host/type contract identity. Current absolute source roots are part
-of identity; portable relocation is not selected. The initial producer identity
-may conservatively include the entire executable digest, which prevents sharing
-between different builds even if their program schemas match. Shared ownership
-does not require cross-build cache compatibility.
-
-Import resolution must be replayed against current resolver inputs, including
-candidate precedence and shadowing. Hashing just the previously resolved file
-list is insufficient: a newly created higher-priority candidate can change an
-unchanged importing module's meaning. Missing files, changed manifests, changed
-resolution, and changed unchecked bodies invalidate reuse. Exact source hashes
-must be taken from the bytes used by compilation, not a second later read.
-
-Before admission, verify that all recorded inputs still match the compilation
-snapshot; if they changed during acquisition, discard that attempt and retry
-through the same source owner with a bounded retry limit. Exhaustion reports an
-unstable-input error before user effects. This defines a snapshot boundary; it
-does not promise atomic snapshots across concurrently modified arbitrary files.
-
-## Format and admission invariants
-
-Use explicit fixed-width integers and byte lengths with a defined byte order,
-not `sizeof`/`memcpy` dumps of C++ structs. A versioned header identifies schema,
-producer/semantic/runtime contract, input digest, payload size, and payload digest.
-Sections encode module identity metadata, literal bytes, type nodes/roots,
-functions and signatures, globals, initializers, captures, and host mappings.
-Reserved fields have defined zero values. Unknown versions or opcodes are rejected.
-
-Validate before allocating according to decoded counts: checked arithmetic,
-section bounds, nonoverlap, representable counts, total allocation budget, and
-all cross-section indices. Derive explicit limits from the production admission
-owner and include them in compatibility identity. Do not invent a permissive
-artifact-only limit or use native recursive decoding for cyclic types.
-
-The common program verifier checks CFG structure, block and SSA identities,
-operand/result/storage types, phi predecessor coverage, dominance, function and
-host call signatures, capture ranges/modes, globals and initializer references,
-literal references, type graph shape, and nominal identity consistency. It must
-validate source-produced data too. Reconstruct canonical type equivalence,
-layout mappings, liveness including edge-specific phi uses and suspension spills,
-and safepoint/root metadata through their existing owning algorithms. Persisting
-derived liveness as an unchecked assertion is not selected.
-
-Decode into unpublished owners. On any rejection, destroy them before starting
-hosts or application initializers. A missing, stale, incompatible, malformed,
-or unreadable optional cache entry returns to normal source compilation. An
-actual source/checking/runtime failure remains an error and is not hidden by a
-cache retry. Publication failure leaves the correctly compiled application usable
-and reports an optional-cache failure through the defined diagnostic owner.
-
-## Publication and concurrency
-
-Publish only after complete checking, lowering, common verification, and input
-identity validation. Write a unique temporary payload in the destination
-directory, close it, then atomically publish the immutable content-addressed
-payload before its input-to-output entry. Readers verify bytes rather than trust
-file size or status markers. Interrupted publication is a cache miss, never a
-partially admitted program.
-
-Concurrent producers may duplicate compilation; they may not mutate a published
-payload or replace another process's open owner. Cleanup cannot remove a reader's
-live in-memory data. Start with local-filesystem support and explicit rejection
-or disabled caching where publication guarantees cannot be established. Do not
-add detached publication workers or reuse the legacy prepared-image machinery.
-
-## Replacement order and required gates
-
-1. Introduce immutable checked program data and one common validator. Replace
-   source string-handle lowering with literal IDs and runtime binding. Preserve
-   the ordinary source behavior and all five strategy flags. This stage owns no
-   file cache and cannot claim warm performance.
-2. Split the runner into source production and shared execution admission. Source
-   and future decoding use the same types, layouts, globals, initializer order,
-   host binding, liveness, and resource teardown. Delete replaced private owner
-   fields and constructors after their callers migrate.
-3. Implement strict encode/decode and complete input identity with no application
-   effects. Verify exact round trips, recursive types, aliases, closures, strings
-   with embedded NUL/non-ASCII bytes, initializers, host identities, and errors.
-   Cover corruption, oversized/overlapping sections, integer overflow, invalid
-   references, incomplete type graphs, and invalid CFGs.
-4. Integrate selection and atomic publication into ordinary `vj run app.vj` for
-   every C++ build strategy. `--no-cache` bypasses both read and publication;
-   read-only mode does not create files. Gate changed uncalled bodies, transitive
-   imports, shadowing, manifests, compiler/host identity, deleted inputs,
-   interrupted writes, concurrent producers/readers, and unstable source capture.
-5. Rebuild all five products and run ordinary semantic/lifecycle/application
-   gates. Compare cold source, empty-cache publication, and valid-artifact startup
-   separately against the pinned Node version's normal supported modes. Retain
-   first valid response, complete readiness, CPU, RSS, throughput, p95, all rounds,
-   and exact artifact/input identities. Include production-path diagnostic proof
-   of reuse separately from uninstrumented scored runs.
+- Can current source and explicit artifact admission share portable aggregate and
+  host-completion identities while preserving all five C++ execution policies?
+- What complete input identity should govern automatic reuse across source bytes,
+  transitive imports, resolver precedence, manifests, and compiler/host contracts?
+- Which ordinary-run owner should select and publish artifacts, including
+  `--no-cache` and read-only behavior?
+- Does artifact reuse improve cold startup after validation, binding, and policy
+  compilation costs are measured separately from request performance?
 
 The desired benefit is avoiding repeated frontend checking/lowering for identical
 inputs. Source validation, decoding, canonicalization, binding, policy compilation,
@@ -208,56 +117,18 @@ build/installation and broader workload qualification remain separate gates.
 
 Rust sources, Cargo manifests, and Rust FFI are outside this implementation.
 
-## Post-literal source audit: aggregate identity remains process-bound
+## Remaining process-bound aggregate identities
 
-Status: source inspection of the current literal-owner generation during its
-fixed three-profile comparison. The following replacement boundary is not yet
+Current source ownership is mapped below. The portable identity proposal is not
 implemented and has no warm-start score.
 
-`CheckedSourceProgram::lower_impl` still constructs a program with a fresh ValueStore,
-binds `CheckedAggregateLayouts`, and feeds the resulting numeric layout IDs into
-`CheckedExpressionCfg` before lowering functions. `CheckedAggregateLayouts::bind`
-assigns IDs starting at `values.aggregate_layout_count()` and stores the arena
-identity; its lookup rejects another arena. A deterministic fresh empty store
-may happen to reproduce the same numbers, but that is not an explicit portable
-program identity contract.
-
-The IDs reach more than one execution-facing field:
-
-- Record and array primitive instructions carry a bound layout in `local_slot`.
-- Variant and other aggregate host operations carry their completion identity in
-  `host_result_type_index`, whose meaning depends on the host operation.
-- Optional-array identities are currently encoded as the bound layout plus six;
-  primitive optional identities use their separate reserved numeric values.
-- Host completion for array, nominal and enum contracts also uses bound layouts.
-
-A blanket integer rewrite would corrupt ordinary local slots, host result types,
-or primitive optional identities. Literal ownership replacement alone therefore
-does not make the current function tables directly serializable. The current
-public views still borrow table and instruction pointers; they are execution
-views, not artifact payloads.
-
-The common immutable program owner must express these references in program-local
-namespaces and validate their opcode/host-contract roles. Aggregate references
-must resolve through checked graph nodes or a validated program layout table;
-primitive optional identities must remain distinguishable from aggregate
-references. Source lowering and artifact decoding must publish the same admitted
-representation. Do not introduce a second persistent handle-bearing source lane.
-
-The fresh execution owner binds checked types and aggregate descriptors to its
-ValueStore, then constructs execution instructions with translated layout and
-literal references before publishing ABI views. Combine this binding with the
-existing literal admission boundary rather than adding per-request layout
-lookups or scattered backend-specific relocation switches. Runtime binding must
-cover record/array primitives, variants, optional arrays, and aggregate host
-completion; unknown reference roles reject before hosts or initializers start.
-Views borrow only stable final storage and die before that storage and ValueStore.
-
-Required checks include fresh stores with different arena IDs and preexisting
-layout counts, recursive arrays/records and canonical array equivalence, nullable
-arrays and variant payloads, aggregate host completions, malformed reference IDs,
-and byte-identical immutable data across source and decoded admission. These are
-future replacement acceptance conditions, not tests executed by this audit.
-The expected capability is correct ordinary checked-program reuse; its startup
-benefit remains unknown until empty-cache and valid-artifact paths are measured
-separately on all five C++ policies. Rust remains outside this work.
+`CheckedSourceProgram::lower_impl` captures a `CheckedAggregateLayoutPlan` from
+its checked type graph. Aggregate primitive CFG fields use plan indices, and CFG
+admission validates those indices against descriptors reconstructed from the graph.
+Runtime host completion binding can use `CheckedAggregateLayouts`, whose IDs are
+scoped to a `ValueStore` arena. The artifact stores the checked graph and tables,
+then reconstructs plan descriptors during admission. The unresolved identity work
+is limited to runtime-bound host/layout values that cross the program/artifact
+boundary; aggregate primitive plan indices already have a checked reconstruction
+path. Ordinary source reuse remains unqualified. Rust is a
+separate implementation scope.

@@ -41,7 +41,7 @@ check does not claim the database application's direct baseline loaded LLVM.
 
 The final bounded acquisition stores command identities, PIDs, raw outputs,
 terminal status and process-group retirement checks in
-[its evidence directory](../plan/evidence/cpp-runtime-relocation-bounded-2026-10-04/).
+[its evidence directory](../plan/evidence/cpp-runtime-relocation-bounded-2026-10-04/) (unavailable).
 Both its installed prefix and application working directory are outside the
 checkout. The environment excludes repository, standard-library and dynamic
 library overrides. External uncatchable termination of the acquisition driver

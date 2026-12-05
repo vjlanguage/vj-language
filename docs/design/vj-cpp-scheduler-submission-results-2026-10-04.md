@@ -51,7 +51,7 @@ The earlier diagnostic acquisition is retained and is not current acceptance.
 The initial fixture's invalid integer-returning initializer was also retained;
 the fixture now uses the existing parameterless void contract.
 
-[Reviewed commands, outputs and explicit source identities](../plan/evidence/cpp-scheduler-submission-2026-10-04/reviewed-diagnostics.json)
+[Reviewed commands, outputs and explicit source identities](../plan/evidence/cpp-scheduler-submission-2026-10-04/reviewed-diagnostics.json) (unavailable)
 are component diagnostics only. This acquisition is unsealed and does not cover
 the complete header dependency closure. Both code reviews approve the scoped
 owner after correction. All 3,399 pinned Rust/Cargo inputs match the baseline.

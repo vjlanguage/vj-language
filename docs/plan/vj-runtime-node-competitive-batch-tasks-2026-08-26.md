@@ -1,8 +1,7 @@
 # VJ Runtime and Express Competitiveness Batch Tasks
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 **Status:** Active at P4-03 optimizing managed-value regions
 
@@ -8169,7 +8168,7 @@ not be confused with the slower source/VM lane. Re-reading all four raw reports
 under `.benchmark-native/blog-native-comparison-bzwyDy/` confirms 32 rows,
 20000 HTTP 200 responses per row, exit 0 and no forced shutdown. SHA-256 of
 the native API executable and all four reports matches the recorded identity
-in [native/Node evidence](evidence/vj-blog-native-node-comparison-2026-09-07.md).
+in [native/Node evidence](evidence/vj-blog-native-node-comparison-2026-09-07.md) (unavailable).
 That revision (`23ef3e76c`) measured native at 29330-32205 requests/s for
 c4/16/64, not tens of thousands of simultaneous connections. This is a
 revalidation of retained evidence, not a fresh run of the dirty working tree,
@@ -8232,7 +8231,7 @@ fail; restoration returns both full architecture suites to 251/251. Reentrant
 trace ordering and remaining helper diagnostics are not covered by this gate.
 P4-03, general CFG/capture/exception continuity and paired Blog/Node performance
 remain open. See the working checkpoint in
-[region evidence](evidence/vj-post-exception-blog-validation-2026-09-07.md).
+[region evidence](evidence/vj-post-exception-blog-validation-2026-09-07.md) (unavailable).
 
 **Inline continuation recovery consumer:** The real VM optimizing-deopt path
 now uses a bounded frame-chain restorer. It reconstructs each module/function,
@@ -8247,7 +8246,7 @@ inlining. Captured inline environments, inline-owned exception handlers,
 multi-frame machine materialization/root publication and expanded cached-plan
 capacity remain open. Next connect the callee graph producer to this consumer;
 do not replace the generated-region test with the synthetic recovery fixture.
-See [recovery evidence](evidence/vj-post-exception-blog-validation-2026-09-07.md).
+See [recovery evidence](evidence/vj-post-exception-blog-validation-2026-09-07.md) (unavailable).
 
 **Code-owned optimizing exit descriptors:** Compiled code now owns recovery
 snapshots after the temporary graph is destroyed. Both host emitters publish
@@ -8260,7 +8259,7 @@ all 239 existing VM cases pass in isolated processes and native runtime passes
 child-entry assertion; there is no full-suite, x86 execution, product throughput
 or P4-03 closure claim. Next connect graph cloning, parent continuation state,
 complete-chain roots and multi-frame reconstruction. See the latest checkpoint
-in [product and region evidence](evidence/vj-post-exception-blog-validation-2026-09-07.md).
+in [product and region evidence](evidence/vj-post-exception-blog-validation-2026-09-07.md) (unavailable).
 
 **Earlier inline implementation prerequisite (red):** A newly registered
 generated managed-region test passes GC, exact effects, bounds-error recovery
@@ -8271,7 +8270,7 @@ checkpoint; the new test is intentionally incomplete and the expanded VM
 suite is not green. Next implement graph cloning with complete inline-frame
 root publication and deopt recovery, not counter suppression or replay. Keep
 the broader branch/rebinding/exception/relocation requirements open. See the
-red-test checkpoint in [product and region evidence](evidence/vj-post-exception-blog-validation-2026-09-07.md).
+red-test checkpoint in [product and region evidence](evidence/vj-post-exception-blog-validation-2026-09-07.md) (unavailable).
 
 **Current post-repair product check:** The unchanged populated source Blog
 passes two 1/4/16/64 rounds: 160000 validated HTTP 200 bodies and eight graceful
@@ -8282,7 +8281,7 @@ and narrow leaf pattern inlining remain the current boundary. Next implement
 the coherent inline graph/frame-chain recovery contract, including managed
 roots and exact effects, then verify actual child-activation reduction before
 paired product timing. P4-03 remains open. See
-[product evidence and implementation boundary](evidence/vj-post-exception-blog-validation-2026-09-07.md).
+[product evidence and implementation boundary](evidence/vj-post-exception-blog-validation-2026-09-07.md) (unavailable).
 
 **Accepted bounded exception-recovery repair:** Nested interpreter invocations
 now propagate ancestor exception transfers without overwriting handler state;
@@ -8294,7 +8293,7 @@ recovery contract, not arbitrary inlined-frame reconstruction or P4-03 closure.
 Next resume guarded managed-region design against these effect/exception/GC
 gates, followed by real Blog measurement. Broader inlined-frame chain recovery,
 Linux and competitive throughput acceptance remain open. See
-[boundary evidence](evidence/vj-managed-array-exception-boundary-2026-09-07.md).
+[boundary evidence](evidence/vj-managed-array-exception-boundary-2026-09-07.md) (unavailable).
 
 **Historical native recovery checkpoint:** O0 preserved the nested finally counter,
 but O2 promoted away its update and folded the catch assertion to false.
@@ -8303,7 +8302,7 @@ stack-local accesses in exception-owning functions across non-local returns.
 The repaired O2 executable and expanded source/native matrix pass **108/108**.
 Full-suite/focused native-finally and startup refresh remain pending; no repair
 acceptance, performance claim or P4-03 closure is recorded yet. See the native
-diagnosis in [boundary evidence](evidence/vj-managed-array-exception-boundary-2026-09-07.md).
+diagnosis in [boundary evidence](evidence/vj-managed-array-exception-boundary-2026-09-07.md) (unavailable).
 The checkpoints below retain their earlier verification scope.
 
 **Historical recovery implementation checkpoint (not yet accepted then):** The working
@@ -8334,7 +8333,7 @@ ancestor handler instead of propagating the non-local transfer through its
 native callers. No repair or new inlining is accepted. Next fix the owning
 exception-transfer protocol, pass all 108 rows and focused recovery/GC tests,
 then resume graph-region inlining. Do not disable tiers or exempt the failing
-rows. See [reproduction and boundary evidence](evidence/vj-managed-array-exception-boundary-2026-09-07.md).
+rows. See [reproduction and boundary evidence](evidence/vj-managed-array-exception-boundary-2026-09-07.md) (unavailable).
 
 **Current optimized values-call forwarding:** The real Blog trace showed
 promoted native wrappers still entering millions of child activations because
@@ -8350,7 +8349,7 @@ at c4/16/64 around 9.56-9.65k RPS. This is not isolated-host speedup acceptance.
 P4-03 remains open. Next investigate guarded graph-region inlining for the
 remaining measured managed calls, preserving effects, exceptions and deopt;
 account for dispatch/middleware code-budget rejections rather than raising
-limits. See [mechanism, tests and product evidence](evidence/vj-mid-tier-values-native-forwarding-2026-09-07.md).
+limits. See [mechanism, tests and product evidence](evidence/vj-mid-tier-values-native-forwarding-2026-09-07.md) (unavailable).
 
 **Current borrowed parameter implementation:** Mid-tier parameter SSA reads
 now consume a read-only entry view independently of writable VM locals. The
@@ -8368,7 +8367,7 @@ bodies and eight graceful exits at 8.2-9.1k RPS; cold/warm readiness remains
 No stable whole-product speedup is established. Accept this bounded input
 protocol; P4-03 remains open. Next address continuous managed-call execution
 and its deopt/ownership contract, not more parameter-copy/getter tuning. See
-[implementation, measurements and limits](evidence/vj-borrowed-mid-tier-parameters-2026-09-07.md).
+[implementation, measurements and limits](evidence/vj-borrowed-mid-tier-parameters-2026-09-07.md) (unavailable).
 
 **Current managed-call boundary regression:** An actual mid-tier caller now
 passes array/string values to non-inlined baseline and mid-tier children in
@@ -8381,7 +8380,7 @@ Three independent optional 100000-call probes per child tier pass, but are
 current-artifact observations, not speedup evidence. Next implement and compare
 the coherent managed argument/frame protocol against this fixture and existing
 relocation/capture/exception gates, then measure real Blog performance. P4-03
-remains open. See [managed-chain evidence](evidence/vj-generated-managed-call-boundary-2026-09-07.md).
+remains open. See [managed-chain evidence](evidence/vj-generated-managed-call-boundary-2026-09-07.md) (unavailable).
 
 **Current post-header CPU attribution:** Two c16 source Blog profiles pass
 40000 validated bodies and graceful exits. Both main-thread sample trees
@@ -8394,7 +8393,7 @@ generated-call boundary and establish a safe prepared-frame/continuous-region
 design, including GC, deopt, relocation and recovery proof; do not repeat the
 inconclusive scalar leaf micro-optimization. No runtime change, redundant-check
 claim or speedup is established. P4-03 remains open. See
-[call-boundary evidence](evidence/vj-post-header-call-boundary-profile-2026-09-07.md).
+[call-boundary evidence](evidence/vj-post-header-call-boundary-profile-2026-09-07.md) (unavailable).
 
 **Current header-dominance product acceptance:** The real early-return header
 builder now lowers without a framework rewrite. Fresh 300/600-request endpoint
@@ -8408,7 +8407,7 @@ significant source throughput gain or full Express parity. Fresh IR 35/35,
 VM 232/232, native runtime 374/374, dynamic matrix 96/96, concat and startup
 gates pass. Accept this bounded lowering increment; P4-03 remains open. The
 subsequent CPU ownership refresh is recorded above. See
-[product evidence and limits](evidence/vj-blog-header-dominance-acceptance-2026-09-07.md).
+[product evidence and limits](evidence/vj-blog-header-dominance-acceptance-2026-09-07.md) (unavailable).
 
 **Current header-dominance dependency checkpoint:** Native integer packing now
 uses IR provenance and exact runtime-owned wide integer boxes. Small-arity
@@ -8419,7 +8418,7 @@ including signed limits, tag-shaped integers, Promise rejection/recovery and
 constructor/finally flows. Semantic tests pass 44/44, IR 35/35, VM 232/232 and
 native runtime 374/374; startup and native cache-format checks pass. The header
 dominance product follow-up is recorded above; these dependencies alone do not
-claim speedup or P4-03 closure. See [dependency repairs and IR proof](evidence/vj-header-initialization-dominance-2026-09-07.md).
+claim speedup or P4-03 closure. See [dependency repairs and IR proof](evidence/vj-header-initialization-dominance-2026-09-07.md) (unavailable).
 
 **Current source endpoint attribution:** Separate c16 health/posts/metadata
 runs pass 120000 bodies with graceful exits at about 8.6-9.0k requests/s.
@@ -8434,7 +8433,7 @@ attributed to actual JSON key enumeration, typed value extraction/coercion,
 header metadata mutation, transport serialization, or managed-call boundaries.
 No runtime speedup or P4-03 closure is claimed. See [endpoint, allocation and
 tier evidence](evidence/vj-blog-endpoint-allocation-profile-2026-09-07.md) and
-[response-header accumulation closure](evidence/vj-response-header-accumulation-closure-2026-09-08.md).
+[response-header accumulation closure](evidence/vj-response-header-accumulation-closure-2026-09-08.md) (unavailable).
 
 **Current native/Node product control:** A fresh O2 native Blog artifact and
 the existing `node:http`/`node:sqlite` equivalent service each passed two full
@@ -8446,7 +8445,7 @@ The source/VM lane remains much slower in preceding measurements. Next split
 source request CPU/allocation by endpoint and prove actual tier/managed-region
 execution before selecting the next root-cause optimization. Startup polling
 limits, the first-native-launch outlier, Linux and full P4-03 acceptance remain
-open. See [native/Node measurement and scope](evidence/vj-blog-native-node-comparison-2026-09-07.md).
+open. See [native/Node measurement and scope](evidence/vj-blog-native-node-comparison-2026-09-07.md) (unavailable).
 
 **Current c4 crash repair:** Compiled entry now publishes the live local extent,
 not reserved operand capacity, and initializes the stack-external callee slot
@@ -8459,7 +8458,7 @@ diagnostics. Observed throughput is 7970-8807 requests/s, cold-cache readiness
 16.25-16.88 s and warm-cache readiness 714.9-719.1 ms. Both startup checks pass.
 Longer stress, broader native/Node comparison, allocation attribution and Linux acceptance remain
 required; P4-03 remains open. See
-[crash and root-owner evidence](evidence/vj-blog-mid-tier-gc-root-diagnosis-2026-09-07.md).
+[crash and root-owner evidence](evidence/vj-blog-mid-tier-gc-root-diagnosis-2026-09-07.md) (unavailable).
 
 **Earlier real Blog prerequisite:** The source Blog load failed at the runtime's
 4096-type fixed registry limit, confirmed at failure with LLDB. Demand-allocated
@@ -8470,7 +8469,7 @@ readiness. P4-03 and the concurrency/native performance gates remain open.
 That c4 failure was subsequently localized and repaired as recorded above;
 the partial registry run alone was not a completed sweep. The full type target
 has unresolved initializer compilation errors. See
-[registry growth evidence](evidence/vj-type-registry-growth-2026-09-07.md).
+[registry growth evidence](evidence/vj-type-registry-growth-2026-09-07.md) (unavailable).
 
 **Current guarded accumulation implementation:** Deferred accumulation now uses
 immutable array construction/append and string-parts instructions on VM and
@@ -8484,7 +8483,7 @@ VM 231/231, bytecode 52/52, IR 33/33, native runtime 373/373, source/native matr
 This closes the local concat growth reproduction, not P4-03 or native/Blog
 throughput acceptance. Next measure real handler/Blog allocation and throughput
 under the existing concurrency matrix; retain Linux and clean-machine closure
-requirements. See [guarded accumulation evidence](evidence/vj-accumulation-helper-rebinding-2026-09-07.md).
+requirements. See [guarded accumulation evidence](evidence/vj-accumulation-helper-rebinding-2026-09-07.md) (unavailable).
 
 **Previously accepted accumulation callee identity:** The compiler now attaches concat
 operation identity from builtin symbols or the canonical loaded std.string
@@ -8497,7 +8496,7 @@ IR tests pass 33/33, VM 227/227, native 373/373, the fresh source/native matrix
 per chain; 95 optimizing executions do not pass the unchanged growth gate.
 Next implement representation-preserving guards and owned accumulation lowering
 on this recognized source shape. No rewrite is enabled and P4-03 remains open.
-See [callee identity and source IR evidence](evidence/vj-accumulation-callee-identity-2026-09-07.md).
+See [callee identity and source IR evidence](evidence/vj-accumulation-callee-identity-2026-09-07.md) (unavailable).
 
 **Current status-dispatch scalar prerequisite:** Boolean-returning native
 dispatch now checks source scalar contracts before ABI conversion in fixed
@@ -8508,7 +8507,7 @@ The new ABI test was red and now passes; isolated dispatch tests pass 6/6 in
 matrix and both startup checks passing. An unrooted boxed value in an earlier
 C++ rejection/recovery fixture caused its intermittent BUS; explicit fixture
 ownership fixes that test lifetime. Accumulation lowering and P4-03 remain open.
-See [status dispatch and fixture lifetime evidence](evidence/vj-status-dispatch-scalar-entry-2026-09-07.md).
+See [status dispatch and fixture lifetime evidence](evidence/vj-status-dispatch-scalar-entry-2026-09-07.md) (unavailable).
 
 **Current callback representation prerequisite:** Native untyped closure
 values and fixed-six-slot closure entries now enforce the same scalar
@@ -8521,7 +8520,7 @@ native runtime 372/372, with product/startup and existing Promise checks passing
 This does not enable accumulation lowering, prove every callback contract or
 uniform rejection payloads, or complete P4-03. Next return to representation-
 preserving guards and owned accumulation rewriting. See
-[Promise and closure entry evidence](evidence/vj-promise-closure-scalar-entry-2026-09-07.md).
+[Promise and closure entry evidence](evidence/vj-promise-closure-scalar-entry-2026-09-07.md) (unavailable).
 
 **Current accumulation analysis prerequisite:** A read-only internal analyzer
 records append/return sites and unproven fragment operands, rejects retained
@@ -8532,7 +8531,7 @@ the snapshot test. The source/native boundary matrix now passes 60/60 rows,
 including snapshot/early-return semantics. Next connect proven callee identity,
 runtime representation guards and owned IR rewriting, then rerun the unchanged
 growth and business gates. P4-03 remains open. See
-[accumulation structure and snapshot evidence](evidence/vj-accumulation-structure-analysis-2026-09-07.md).
+[accumulation structure and snapshot evidence](evidence/vj-accumulation-structure-analysis-2026-09-07.md) (unavailable).
 
 **Current original concat regression:** The original dynamic-input fixture now
 asserts rejection before the accumulation body, catchability and valid recovery.
@@ -8543,7 +8542,7 @@ executions, but the linear-growth gate still fails. Next resume guarded
 accumulation lowering with eligibility, alias, ownership and recovery proof;
 do not treat parameter annotations or this single boundary as universal runtime
 type evidence. P4-03 and native/Blog throughput acceptance remain open. See
-[original concat regression acceptance](evidence/vj-concat-original-entry-regression-2026-09-07.md).
+[original concat regression acceptance](evidence/vj-concat-original-entry-regression-2026-09-07.md) (unavailable).
 
 **Current native scalar entry:** Canonical execution graphs and parameter
 vectors are embedded in v2 address-keyed loader records. Generic any-return and
@@ -8554,7 +8553,7 @@ including nine native executions that previously failed. Fresh VM 227/227,
 native runtime 372/372, product and two startup checks pass. This supersedes the
 earlier red native reports below, but does not close graph matching, all callback
 adapters, Linux, lookup/storage cost, original concat acceptance or P4-03. See
-[native contract binding and scalar entry](evidence/vj-native-call-contract-entry-2026-09-07.md).
+[native contract binding and scalar entry](evidence/vj-native-call-contract-entry-2026-09-07.md) (unavailable).
 
 **Earlier native contract emission dependency:** A shared compiler-only entry
 now emits canonical parameter vectors and execution type graphs without function
@@ -8565,7 +8564,7 @@ exact-target loader registry with an explicit artifact ABI contract. A proposed
 replacement of full reflection emission was withdrawn after a debug-table
 equivalence failure; existing full reflection behavior is unchanged. This is
 an implementation prerequisite, not native validation or a performance claim.
-See [contract-only compiler emission](evidence/vj-dynamic-typed-parameter-boundary-2026-09-07.md#shared-contract-only-compiler-emission).
+See [contract-only compiler emission](evidence/vj-dynamic-typed-parameter-boundary-2026-09-07.md#shared-contract-only-compiler-emission) (unavailable).
 
 **Earlier native boundary reproduction:** The gate now independently covers
 captured, named and zero-local-capture callable source shapes. Eighteen source
@@ -8574,7 +8573,7 @@ the pre-body assertion, so the gate remains red. Native constraints must reach
 both lambda-pack and direct LLVM closure producers. Rejection must return through
 argument ownership cleanup before the native longjmp exception transfer. This
 is a test-first checkpoint, not an implemented native boundary. See
-[expanded native matrix and ownership findings](evidence/vj-dynamic-typed-parameter-boundary-2026-09-07.md#native-integration-prerequisites-and-expanded-red-matrix).
+[expanded native matrix and ownership findings](evidence/vj-dynamic-typed-parameter-boundary-2026-09-07.md#native-integration-prerequisites-and-expanded-red-matrix) (unavailable).
 
 **Earlier P4-03 VM entry work:** Initial scalar rejection is connected to the VM
 host API before tier admission and to interpreter dynamic dispatch. The unused
@@ -8595,7 +8594,7 @@ Six source boundary lanes pass; three native executions remain red. Full
 inline/tail coverage, active-handler transfer, native registration and
 graph-backed aggregate/nominal matching remain open. Earlier exception tests
 22/22 and combined runtime regression belong to the initial entry repair. See
-[VM scalar entry progress](evidence/vj-vm-dynamic-scalar-entry-2026-09-07.md).
+[VM scalar entry progress](evidence/vj-vm-dynamic-scalar-entry-2026-09-07.md) (unavailable).
 
 **Current P4-03 graph storage dependency:** Independent execution type graphs
 are implemented through emission, serialization and linker copying in bytecode
@@ -8609,7 +8608,7 @@ agreement, callable identity integrity, broader type coverage, runtime
 visibility and graph cost acceptance remain open. Next bind checked dynamic
 entries; this storage checkpoint alone did not install a dynamic consumer.
 Current partial VM integration is recorded above; P4-03 remains incomplete. See
-[mandatory graph implementation](evidence/vj-call-type-graph-implementation-2026-09-07.md).
+[mandatory graph implementation](evidence/vj-call-type-graph-implementation-2026-09-07.md) (unavailable).
 
 **Current P4-03 storage dependency:** Callable parameter vectors, artifact owner
 identity, profile-independent bytecode emission and 1.1.0 serialization are
@@ -8619,7 +8618,7 @@ runtime tests, full VM 224/224, final product build, relocated startup restore
 and lazy dependency checks pass. Next persist complete stripped type graphs
 and bind checked dynamic entries. No dynamic
 validation consumer is installed. See
-[artifact implementation and remaining checks](evidence/vj-call-constraint-artifact-implementation-2026-09-07.md).
+[artifact implementation and remaining checks](evidence/vj-call-constraint-artifact-implementation-2026-09-07.md) (unavailable).
 
 **Current P4-03 next dependency:** A new dynamic typed-parameter test proves
 that both VM and native enter a string-annotated callee with an integer and
@@ -8634,7 +8633,7 @@ reflection metadata is stripped in minimal artifacts, so invocation constraints
 must be mandatory and artifact-owned, with serialization/linking proof before
 dispatch integration. Run `scripts/benchmarks/probe_dynamic_typed_parameter_boundary.mjs`.
 See
-[entry-boundary reproduction and implementation requirements](evidence/vj-dynamic-typed-parameter-boundary-2026-09-07.md).
+[entry-boundary reproduction and implementation requirements](evidence/vj-dynamic-typed-parameter-boundary-2026-09-07.md) (unavailable).
 
 **Latest P4-03 dynamic-call validation:** A shared-IR repair preserves Any
 results instead of refining uninferred dynamic calls to I64. The new source
@@ -8646,8 +8645,8 @@ The independent CFG repair passes 14/14 and SSA suites 15/15, 21/21, 9/9;
 all six fresh native callback builds and executions now pass. Next resume
 invalid-argument guards and accumulation. No Blog throughput, Linux acceptance
 or P4-03 completion is claimed. See
-[dynamic return repair](evidence/vj-dynamic-call-result-type-repair-2026-09-07.md)
-and [CFG stall repair](evidence/vj-cfg-unreachable-predecessor-repair-2026-09-07.md).
+[dynamic return repair](evidence/vj-dynamic-call-result-type-repair-2026-09-07.md) (unavailable)
+and [CFG stall repair](evidence/vj-cfg-unreachable-predecessor-repair-2026-09-07.md) (unavailable).
 
 **Latest P4-03 lowering counterexample:** An unaccepted shared-IR prototype
 passes the real linear-growth gate at 389/1337/5129 bytes for 4/16/64 headers,
@@ -8659,7 +8658,7 @@ LLDB. The prototype is not installed; tracked compiler/runtime code is restored.
 Next repair/prove dynamic-call representation and invalid-operand semantics
 before re-enabling guarded accumulation lowering. Do not claim the passing
 cost gate as accepted optimization or P4-03 completion. See
-[counterexample, native fault and required next work](evidence/vj-concat-lowering-dynamic-input-reproduction-2026-09-07.md).
+[counterexample, native fault and required next work](evidence/vj-concat-lowering-dynamic-input-reproduction-2026-09-07.md) (unavailable).
 
 **Latest P4-03 native concat materializer boundary:** Native dynamic and boxed
 arrays now share a strict, single-allocation flat result operation. Request-scope
@@ -8671,7 +8670,7 @@ operation. The original source growth gate still fails with 96 optimizing
 executions. Next implement eligibility-proven accumulation lowering after
 semantic analysis on both real emission paths. No public wrapper, performance
 closure or P4-03 completion is claimed. See
-[native ABI evidence and next connected task](evidence/vj-concat-parts-native-abi-2026-09-07.md).
+[native ABI evidence and next connected task](evidence/vj-concat-parts-native-abi-2026-09-07.md) (unavailable).
 
 **Latest P4-03 concat materializer dependency:** The VM now has an internal
 strict fragment-array materializer that validates length before allocating one
@@ -8684,7 +8683,7 @@ the real source probe still fails linear growth at 7.673x/11.660x while recordin
 proven accumulation lowering to the actual source/native paths; the source
 module path bypasses the existing module optimizer. No business speedup or
 P4-03 closure is claimed. See
-[materializer dependency and integration requirements](evidence/vj-concat-parts-materializer-2026-09-07.md).
+[materializer dependency and integration requirements](evidence/vj-concat-parts-materializer-2026-09-07.md) (unavailable).
 
 **Latest P4-03 post-OSR admission repair:** Installed compiled entries now sample
 feedback sparsely and can schedule optimizing work after early OSR, without
@@ -8698,7 +8697,7 @@ while concat allocation growth still fails. Blog validates 9900 bodies with
 five clean exits, unchanged 264.67 allocations/request and short 8384-8464 RPS
 smoke, not a stable throughput claim. Next resume general concat-chain copy
 elision against the existing growth gate. P4-03 remains open. See
-[post-OSR repair evidence](evidence/vj-post-osr-tier-admission-repair-2026-09-07.md).
+[post-OSR repair evidence](evidence/vj-post-osr-tier-admission-repair-2026-09-07.md) (unavailable).
 
 **Latest P4-03 concat/tier reproduction:** A real VJ four-append loop allocates
 1568/12032/140288 bytes for 4/16/64 headers (60/240/960 output bytes). The new
@@ -8711,7 +8710,7 @@ the tier controller while preserving the installed-plan fast path, then resume
 concat-chain copy elision. Both source fixtures and fresh native executables
 pass semantics; full ReleaseFast VM tests pass 220/220. This is reproduction,
 not a runtime fix or P4-03 closure. See
-[concat cost and tier evidence](evidence/vj-concat-chain-cost-and-tier-reproduction-2026-09-07.md).
+[concat cost and tier evidence](evidence/vj-concat-chain-cost-and-tier-reproduction-2026-09-07.md) (unavailable).
 
 **Latest P4-03 key text reuse:** Repeated key enumeration now shares bounded,
 VM-owned immutable text while returning independent arrays from the current
@@ -8724,7 +8723,7 @@ delta falls from 306.67 to 264.67 tracked allocations/request (13.7% fewer), wit
 stable throughput gain/non-regression is not established. Next reproduce header
 concatenation copying cost at the string/compiler owner with alias/byte-semantics
 proof. P4-03 remains open. See
-[key text reuse evidence](evidence/vj-json-key-text-reuse-2026-09-07.md).
+[key text reuse evidence](evidence/vj-json-key-text-reuse-2026-09-07.md) (unavailable).
 
 **Latest P4-03 short-substring reuse:** A bounded VM-owned table reuses byte and
 empty substring values, with collector roots and VM-lifetime ownership. The
@@ -8736,7 +8735,7 @@ mixed request (about 17.8% fewer). Untraced smoke validates 9000 bodies at
 8191-8359 RPS, not a stable speedup claim. Next inspect repeated object key
 enumeration and header serialization with snapshot/order/mutation semantics
 preserved. P4-03 remains open. See
-[short-result reuse evidence](evidence/vj-short-substring-reuse-2026-09-07.md).
+[short-result reuse evidence](evidence/vj-short-substring-reuse-2026-09-07.md) (unavailable).
 
 **Latest P4-03 short-substring reproduction:** The real substring native makes
 6000 allocations for 6000 warmed one-byte slices, including NUL and non-UTF-8
@@ -8746,7 +8745,7 @@ passes baseline/mid-tier CLI modes and a fresh O2 native build/run. Next impleme
 primitive-level allocation elision with bounded ownership, GC/reset/destruction
 and cross-VM proof; retain binary/Unicode slice semantics. No runtime fix or
 speedup is yet claimed. P4-03 remains open. See
-[substring reproduction](evidence/vj-short-substring-allocation-reproduction-2026-09-07.md).
+[substring reproduction](evidence/vj-short-substring-allocation-reproduction-2026-09-07.md) (unavailable).
 
 **Latest P4-03 allocation-owner repair:** Compiled frames record their interpreter
 depth so allocation attribution distinguishes compiled children from reentrant
@@ -8758,7 +8757,7 @@ construction and normalization. Product/source/native checks pass. Untraced
 Blog smoke is 7968-8222 RPS; stable non-regression is not claimed. Next reproduce
 short-substring allocation cost at the owning primitive, preserving binary,
 Unicode and lifetime semantics. P4-03 remains open. See
-[owner repair and evidence limits](evidence/vj-compiled-allocation-owner-repair-2026-09-07.md).
+[owner repair and evidence limits](evidence/vj-compiled-allocation-owner-repair-2026-09-07.md) (unavailable).
 
 **Latest P4-03 allocation attribution finding:** Fresh CPU sampling and separate
 300/600-request allocation runs validate 20900 bodies with clean exits. Complete
@@ -8768,7 +8767,7 @@ frames only and misses lightweight compiled children. Next fix this profiler
 owner with compiled-child and reentrant-interpreter tests, then repeat the delta
 before choosing a string/container optimization. Do not treat the outer label
 as an exclusive source-function cost. P4-03 remains open. See
-[fresh attribution and limitation](evidence/vj-post-entry-mode-allocation-attribution-2026-09-07.md).
+[fresh attribution and limitation](evidence/vj-post-entry-mode-allocation-attribution-2026-09-07.md) (unavailable).
 
 **Latest P4-03 generated-chain comparison:** Identical fixtures across original
 and specialized entry artifacts pass two eleven-pair comparisons, with median
@@ -8778,7 +8777,7 @@ The reusable attribution script rejects missing output. Runtime source is fully
 restored and its focused test passes. Next refresh real request CPU/allocation
 attribution and select the remaining managed-value owner; do not keep tuning
 this noisy scalar-call probe. P4-03 remains open. See
-[same-fixture comparison](evidence/vj-compiled-entry-mode-specialization-2026-09-07.md).
+[same-fixture comparison](evidence/vj-compiled-entry-mode-specialization-2026-09-07.md) (unavailable).
 
 **Latest P4-03 generated caller proof:** The guarded dynamic-call test now also
 uses a non-inlined child with a global write, checks exact parent/child compiled
@@ -8789,7 +8788,7 @@ is restored. A 100000-call diagnostic and final full ReleaseFast VM suite pass
 (215/215), with fixture teardown byte balance checked. Next compare this same
 generated-caller fixture across old/new entry implementations; no generated-chain
 speedup is yet claimed. P4-03 remains open. See
-[generated caller evidence](evidence/vj-compiled-entry-mode-specialization-2026-09-07.md).
+[generated caller evidence](evidence/vj-compiled-entry-mode-specialization-2026-09-07.md) (unavailable).
 
 **Latest P4-03 compiled-entry mode specialization:** The fixed values-child
 argument ABI is now a compile-time parameter of the same activation body, not
@@ -8800,7 +8799,7 @@ Full ReleaseFast VM verification passes 215/215; fresh product build, four sourc
 fixture runs, native fixture build/run and 9000 Blog bodies pass. Short Blog
 throughput is 8593-8677 RPS, not a stable gain claim. Next verify an actually
 active generated caller's cost/state boundary. P4-03 remains open. See
-[entry specialization evidence](evidence/vj-compiled-entry-mode-specialization-2026-09-07.md).
+[entry specialization evidence](evidence/vj-compiled-entry-mode-specialization-2026-09-07.md) (unavailable).
 
 **Latest P4-03 rejected entry micro-optimization:** Deferring machine-code size
 lookup until an execution trace event is due was tested in six alternating
@@ -8810,7 +8809,7 @@ does not explain the fixed activation gap or establish product improvement.
 The candidate is reverted; the restored focused test passes and no runtime
 change is retained. Next investigate repeated responsibilities in the stable
 values-child activation protocol, not another metadata-getter adjustment.
-P4-03 remains open. See [experiment and limits](evidence/vj-entry-trace-metadata-experiment-2026-09-07.md).
+P4-03 remains open. See [experiment and limits](evidence/vj-entry-trace-metadata-experiment-2026-09-07.md) (unavailable).
 
 **Latest P4-03 fixed-entry probe:** An opt-in identical-leaf comparison separates
 raw generated execution from full values-child activation at arities 0/1/7/64.
@@ -8820,7 +8819,7 @@ diagnostic, not a product bypass or timing acceptance gate. Both focused runs
 pass and the full ReleaseFast VM suite passes 215/215. Next isolate fixed work
 in stable compiled values entry with an unchanged-entry before/after gate;
 retain ownership, tier polling, root and unwind semantics. P4-03 remains open.
-See [fixed-entry probe](evidence/vj-values-entry-fixed-cost-probe-2026-09-07.md).
+See [fixed-entry probe](evidence/vj-values-entry-fixed-cost-probe-2026-09-07.md) (unavailable).
 
 **Latest P4-03 handler attribution:** Two fresh sampled source Blog runs validate
 40,000 bodies and exit cleanly, at 8112/8163 RPS. Balanced main-thread trees
@@ -8829,7 +8828,7 @@ the values-child boundary. This does not establish a stable throughput gain.
 Next isolate activation setup, argument transfer and return cleanup with a
 controlled cost reproduction; preserve capture, exception and tier-installation
 semantics. Global loads already have a binding-cell fast path. P4-03 remains
-open. See [post-materialization attribution](evidence/vj-post-direct-materialization-profile-2026-09-07.md).
+open. See [post-materialization attribution](evidence/vj-post-direct-materialization-profile-2026-09-07.md) (unavailable).
 
 **Latest P4-03 direct-call capture proof:** The open-local mutation fixture now
 also routes through a real direct-call bridge. It checks 80 bridge executions,
@@ -8839,7 +8838,7 @@ result assertion; the mutation is restored. Full ReleaseFast VM verification
 passes 215/215. This is test-only evidence, not new throughput acceptance. Next
 refresh real handler attribution after selective materialization and select the
 remaining owning cost. P4-03 remains open. See
-[capture-boundary evidence](evidence/vj-direct-call-selective-materialization-2026-09-06.md).
+[capture-boundary evidence](evidence/vj-direct-call-selective-materialization-2026-09-06.md) (unavailable).
 
 **Latest P4-03 forwarding error proof:** The warmed native-forwarded direct-call
 fixture now performs a counted effect and then fails. Generated execution returns
@@ -8848,7 +8847,7 @@ and cleared root state. Removing the AArch64 terminal-error branch fails this
 test; the mutation is reverted. Fresh full ReleaseFast VM verification passes
 215/215 with byte balance restored. This is test-only acceptance, not a runtime
 or throughput change. Next cover captured-local mutation across direct calls;
-P4-03 remains open. See [error-boundary evidence](evidence/vj-direct-call-selective-materialization-2026-09-06.md).
+P4-03 remains open. See [error-boundary evidence](evidence/vj-direct-call-selective-materialization-2026-09-06.md) (unavailable).
 
 **Latest P4-03 direct-call GC boundary proof:** A generated-code test reclaims
 an object still present in dead physical local slots while preserving and returning
@@ -8859,7 +8858,7 @@ the mutation is restored. Final focused and full ReleaseFast VM verification pas
 215/215 with fixture byte balance restored. This is test-only evidence, not new
 throughput acceptance. Next cover direct-call capture mutation and forwarding
 error/recovery combinations. P4-03 remains open. See
-[follow-up evidence](evidence/vj-direct-call-selective-materialization-2026-09-06.md).
+[follow-up evidence](evidence/vj-direct-call-selective-materialization-2026-09-06.md) (unavailable).
 
 **Latest P4-03 selective direct-call materialization:** Both emitters publish
 precise roots and materialize operands without clearing non-captured locals;
@@ -8871,7 +8870,7 @@ ReleaseFast VM verification passes 214/214, plus product build, four source runs
 and fresh native parity. Blog validates 9000 bodies with clean exits at 8165-8571
 req/s, without stable product speedup. Next strengthen direct-call dead-slot,
 capture and forwarding coverage. x86-64 execution and P4-03 remain open. See
-[mechanism, evidence and limits](evidence/vj-direct-call-selective-materialization-2026-09-06.md).
+[mechanism, evidence and limits](evidence/vj-direct-call-selective-materialization-2026-09-06.md) (unavailable).
 
 **Latest P4-03 direct-call capacity reproduction:** Identical mid-tier parents
 with 4/4000 local slots call one observable baseline child. Exact executions,
@@ -8882,7 +8881,7 @@ passes at 0.556. Source ownership points to per-call physical local clearing in
 214/214; the cost gate remains failing. Next implement selective direct-call
 materialization with precise roots, required operands and open-capture/recovery
 proof. No runtime optimization or product speedup is claimed; P4-03 remains open.
-See [reproduction and safety requirements](evidence/vj-direct-call-frame-capacity-gate-2026-09-06.md).
+See [reproduction and safety requirements](evidence/vj-direct-call-frame-capacity-gate-2026-09-06.md) (unavailable).
 
 **Latest P4-03 values-child owner plans:** Installed values-based children now
 reuse existing owner metadata; cold admission and promotion polling remain.
@@ -8893,7 +8892,7 @@ Full ReleaseFast VM verification passes 213/213, plus product build, four source
 runs and fresh native parity. Blog validates 9000 bodies with clean exits at
 8451-8603 req/s; no stable product speedup is claimed. Next establish a direct-call
 local-capacity cost reproduction before selective materialization. P4-03 remains
-open. See [implementation and acceptance limits](evidence/vj-values-child-owner-plans-2026-09-06.md).
+open. See [implementation and acceptance limits](evidence/vj-values-child-owner-plans-2026-09-06.md) (unavailable).
 
 **Latest P4-03 values-entry attribution:** Two fresh sampled source Blog runs
 validate 40000 bodies with clean exits. Main-thread self accounting balances at
@@ -8904,7 +8903,7 @@ distinguishes precise root publication from direct-call physical materialization
 Next establish an installed values-child elapsed gate and preserve cold admission,
 promotion polling, cache switches, owner lifetime and relocation before extending
 metadata reuse. No runtime change or speedup is claimed; P4-03 remains open. See
-[fresh attribution and implementation gate](evidence/vj-post-owner-metadata-profile-2026-09-06.md).
+[fresh attribution and implementation gate](evidence/vj-post-owner-metadata-profile-2026-09-06.md) (unavailable).
 
 **Latest P4-03 direct-child cost gate:** Installed direct-child invocation now
 consumes valid owner metadata without constructing a temporary plan on stable
@@ -8916,7 +8915,7 @@ product build, four source runs and fresh native parity pass. Blog validates 900
 bodies with clean exits at 8233-8420 req/s, overlapping prior results rather than
 proving a product speedup. P4-03 remains open; next inspect remaining values-based
 and materialization boundaries against real handler attribution. See
-[cost gate, switch semantics and acceptance limits](evidence/vj-direct-child-owner-metadata-cost-2026-09-06.md).
+[cost gate, switch semantics and acceptance limits](evidence/vj-direct-child-owner-metadata-cost-2026-09-06.md) (unavailable).
 
 **Latest P4-03 direct-child plan reuse:** Mid-tier direct calls now reuse the
 current VM-owned function's existing activation metadata, without retaining VM
@@ -8927,7 +8926,7 @@ execution pass, with tracked byte balance restored after fixture corrections.
 ReleaseFast VM verification passes 213/213; product build, four source runs and
 fresh native parity pass. Blog validates 9000 bodies with clean exits, but shows
 no stable speedup. Next audit the values-based child boundary and remaining
-frame-preparation cost; P4-03 remains open. See [mechanism and evidence limits](evidence/vj-mid-tier-direct-child-plans-2026-09-06.md).
+frame-preparation cost; P4-03 remains open. See [mechanism and evidence limits](evidence/vj-mid-tier-direct-child-plans-2026-09-06.md) (unavailable).
 
 **Latest P4-03 post-entry CPU attribution:** Two sampled c16/20000 source runs
 validate 40000 bodies with clean exits. Main-thread self accounting balances at
@@ -8937,7 +8936,7 @@ mid-tier direct-child calls still supply a null plan and repeat feedback/metadat
 preparation. Next establish a repeated direct-child-call cost reproduction and
 extend validated plan reuse only with identity, replacement, cross-VM, relocation
 and error/deopt evidence. Preserve promotion polling. No new runtime change or
-stable speedup claim; P4-03 remains open. See [fresh attribution and next owner](evidence/vj-post-entry-handler-profile-2026-09-06.md).
+stable speedup claim; P4-03 remains open. See [fresh attribution and next owner](evidence/vj-post-entry-handler-profile-2026-09-06.md) (unavailable).
 
 **Latest P4-03 mid-tier entry-clear elision:** Installed mid-tier entries now
 use SSA null locals without redundant physical entry clearing; baseline clearing,
@@ -8949,7 +8948,7 @@ runs and two fresh native fixtures pass. Blog validates 9000 bodies with clean
 exits, observing 8216-8428 req/s; no stable speedup percentage is claimed. Next
 refresh real handler CPU attribution to identify remaining baseline-entry or
 call-materialization costs. P4-03 and startup acceptance remain open. See
-[mechanism, gate and product evidence](evidence/vj-mid-tier-entry-clear-elision-2026-09-06.md).
+[mechanism, gate and product evidence](evidence/vj-mid-tier-entry-clear-elision-2026-09-06.md) (unavailable).
 
 **Latest P4-03 entry-cost gate and collecting-edge repair:** The new identical
 leaf 4/4000-local capacity gate fails in Debug and ReleaseFast (optimized median
@@ -8960,7 +8959,7 @@ repair in both emitters. Full VM suites pass 211/211; ReleaseFast builds and
 Blog validates 9000 bodies with three clean exits. Semantic test success does not
 close the opt-in cost gate. Next finish collecting/recovery and growth/rebasing
 proof, then implement selective entry-clear elision against this gate. P4-03
-remains open. See [reproduction, repair and limits](evidence/vj-frame-cost-and-lazy-field-roots-2026-09-06.md).
+remains open. See [reproduction, repair and limits](evidence/vj-frame-cost-and-lazy-field-roots-2026-09-06.md) (unavailable).
 
 **Latest P4-03 precise-root verification:** Adjacent precise windows preserve an
 overlapping interpreter activation. Actual generated AArch64 allocation/GC
@@ -8969,7 +8968,7 @@ mutation fails the new test and is reverted. Restored full VM verification passe
 209/209. This follow-up changes tests only; no fresh product speedup is claimed.
 Next audit collecting/recovery edges and growth/rebasing, establish a failing
 frame-size cost gate, and selectively elide initialization only where proven
-safe. P4-03 remains open. See [follow-up evidence](evidence/vj-explicit-jit-local-roots-2026-09-06.md).
+safe. P4-03 remains open. See [follow-up evidence](evidence/vj-explicit-jit-local-roots-2026-09-06.md) (unavailable).
 
 **Latest P4-03 explicit local-root publication:** Frames now distinguish physical
 roots from an explicitly published precise set, including an empty set. Both
@@ -8979,7 +8978,7 @@ callback tests fail before their respective changes; full VM verification passes
 207/207, plus ReleaseFast, six source runs and two fresh native fixtures. Blog
 validates 9000 bodies with clean exits but demonstrates no speedup. Entry clears
 remain. Next extend nested/interpreter-window and generated empty-set coverage
-before initialization elision. P4-03 remains open. See [mechanism and limits](evidence/vj-explicit-jit-local-roots-2026-09-06.md).
+before initialization elision. P4-03 remains open. See [mechanism and limits](evidence/vj-explicit-jit-local-roots-2026-09-06.md) (unavailable).
 
 **Latest P4-03 GC root characterization:** A real collector test proves that
 JIT spills currently supplement physical roots: nonzero and zero spill counts
@@ -8988,7 +8987,7 @@ temporary pointer-based stack-skip mutation fails the survival assertion and is
 reverted. Full VM verification passes 205/205. Next add explicit precise-mode
 publication and exact slot-window ownership with positive tests; preserve the
 default physical-root safety contract. No runtime or performance change is
-claimed, and P4-03 remains open. See [characterization and next contract](evidence/vj-compiled-frame-initialization-investigation-2026-09-06.md).
+claimed, and P4-03 remains open. See [characterization and next contract](evidence/vj-compiled-frame-initialization-investigation-2026-09-06.md) (unavailable).
 
 **Latest P4-03 frame initialization investigation:** Reanalysis of the accepted
 samples attributes 34/26 self observations to memset under compiled invocation.
@@ -8997,7 +8996,7 @@ than replace the collector's physical-stack scan. Blind clear removal is unsafe;
 zero root count does not distinguish an empty precise set from unpublished state.
 Next establish a GC reproduction and explicit compiled root-authority contract
 before selective initialization elision. No runtime change, new test pass or
-speedup is claimed. P4-03 remains open. See [ownership analysis and acceptance](evidence/vj-compiled-frame-initialization-investigation-2026-09-06.md).
+speedup is claimed. P4-03 remains open. See [ownership analysis and acceptance](evidence/vj-compiled-frame-initialization-investigation-2026-09-06.md) (unavailable).
 
 **Latest P4-03 ASCII lowercase repair:** Complete ASCII input now bypasses
 Unicode mapping and its temporary buffer; changed results retain independent
@@ -9007,7 +9006,7 @@ the existing reuse gate and fresh native semantic parity pass. Blog validates
 49000 bodies with five clean exits. utf8proc disappears from both fresh samples;
 this is sampled hotspot evidence, not zero-call or stable-speedup proof. Next
 inspect baseline invocation/frame preparation and allocation descendants in the
-fresh profiles. P4-03 remains open. See [repair and verification limits](evidence/vj-ascii-lowercase-direct-result-2026-09-06.md).
+fresh profiles. P4-03 remains open. See [repair and verification limits](evidence/vj-ascii-lowercase-direct-result-2026-09-06.md) (unavailable).
 
 **Latest P4-03 post-header CPU attribution:** Two sampled c16/20000 source runs
 validate 40000 bodies with clean exits. Main-thread self accounting balances at
@@ -9017,7 +9016,7 @@ Source inspection shows changed ASCII lowercase still enters Unicode mapping.
 Next establish a focused changed-ASCII cost regression and implement only with
 complete-length, Unicode/error, immutability and VM/native evidence. Input bytes
 are not captured by sampling; no full bottleneck or speedup claim is made.
-P4-03 remains open. See [fresh sampling and next contract](evidence/vj-post-header-request-profile-2026-09-06.md).
+P4-03 remains open. See [fresh sampling and next contract](evidence/vj-post-header-request-profile-2026-09-06.md) (unavailable).
 
 **Latest P4-03 selective request header projection:** Lookup snapshots names and
 converts only the selected value, preserving the preceding correctness repair.
@@ -9027,7 +9026,7 @@ validates 9306 bodies with five clean exits and removes 98 tracked allocations
 per request. Short rounds observe 7668-7680 req/s with 360 ms process CPU per
 3000 requests, not stable speedup or Node-parity evidence. Next refresh CPU
 attribution and correlate remaining substring/key-snapshot costs with real
-call paths. P4-03 remains open. See [mechanism and product evidence](evidence/vj-request-header-selective-projection-2026-09-06.md).
+call paths. P4-03 remains open. See [mechanism and product evidence](evidence/vj-request-header-selective-projection-2026-09-06.md) (unavailable).
 
 **Latest P4-03 request header semantic repair:** Mixed-case headers now derive
 hostname, cookies, protocol and IP through the public lookup contract. Native
@@ -9037,7 +9036,7 @@ native ABI 368/368 and JSON 29/29 pass. Blog validates 9306 bodies with five cle
 exits. Correct derivation adds 40 tracked allocations per request through existing
 fallback projection; next remove that request-side projection cost without
 weakening semantics. Short samples observe 6910-6981 req/s, not a stable speedup.
-P4-03 remains open. See [repair, cost and next acceptance](evidence/vj-request-header-semantic-parity-2026-09-06.md).
+P4-03 remains open. See [repair, cost and next acceptance](evidence/vj-request-header-semantic-parity-2026-09-06.md) (unavailable).
 
 **Latest P4-03 selective response header projection:** Deletion now snapshots
 keys only; lookup converts only the last matching value. The focused allocation
@@ -9048,7 +9047,7 @@ allocations fall by 72 per additional request. Short untraced runs observe
 6672-6830 req/s, not a stable speedup claim. Expanded verification exposes a
 separate mixed-case Host-derived hostname failure in unchanged `createRequest`.
 Next fix that request-owner gap before further header optimization. P4-03 remains
-open. See [repair, product evidence and remaining failure](evidence/vj-response-header-selective-projection-2026-09-06.md).
+open. See [repair, product evidence and remaining failure](evidence/vj-response-header-selective-projection-2026-09-06.md) (unavailable).
 
 **Current P4-03 header projection owner:** Fresh interpreter allocation diagnostics
 validate 306 Blog bodies with clean exits. The 300-request delta remains 150900
@@ -9058,7 +9057,7 @@ one. Next add a focused allocation regression and remove unnecessary projection
 at `responseModelCore`, preserving case-insensitive duplicate handling, last-match
 selection, text coercion and immutable responses. This is a new P4-03 reproduction,
 not reopening Stage9. No implementation or speedup is claimed yet. See
-[fresh attribution and next acceptance contract](evidence/vj-header-projection-attribution-2026-09-06.md).
+[fresh attribution and next acceptance contract](evidence/vj-header-projection-attribution-2026-09-06.md) (unavailable).
 
 **Latest P4-03 single-pass key snapshots:** VM/native snapshots now enumerate the
 source once instead of restarting indexed traversal for every key. The old
@@ -9068,7 +9067,7 @@ native snapshot fixtures pass. Blog validates 9000 bodies with clean exits but
 shows no demonstrated throughput improvement (6010-6389 req/s). Next investigate
 actual field projection/lookup and managed allocation costs; the large-object
 microbenchmark does not close P4-03. See
-[mechanism, regression and product limits](evidence/vj-linear-json-key-snapshots-2026-09-06.md).
+[mechanism, regression and product limits](evidence/vj-linear-json-key-snapshots-2026-09-06.md) (unavailable).
 
 **Latest P4-03 native ABI prerequisite closure:** Test libsodium inputs now use
 the same dependency namespace as the producer. Native fixtures construct small
@@ -9077,7 +9076,7 @@ Debug and ReleaseFast each pass the full 368-test native ABI suite plus the
 process-channel test. The preceding local build prerequisite is closed; P4-03,
 Linux and clean-machine acceptance remain open. Next return to indexed key
 snapshot traversal and JSON field projection. See
-[root causes and direct verification](evidence/vj-native-abi-build-prerequisites-2026-09-06.md).
+[root causes and direct verification](evidence/vj-native-abi-build-prerequisites-2026-09-06.md) (unavailable).
 
 **Latest P4-03 JSON key repair:** VM/native snapshots copy length-delimited key
 views without temporary JSON documents. Native decoding also preserves original
@@ -9088,7 +9087,7 @@ speedup is claimed. Next resolve the native ABI suite dependency-path prerequisi
 then revisit indexed snapshots and JSON field projection. General binary-key
 lookup/mutation, full native ABI suite and platform acceptance are not closed.
 No completion checkbox changes; P4-03 remains open. See
-[reproduction, verified limits and next action](evidence/vj-json-binary-key-investigation-2026-09-06.md).
+[reproduction, verified limits and next action](evidence/vj-json-binary-key-investigation-2026-09-06.md) (unavailable).
 
 **Latest P4-03 compiled argument transfer:** The tier entry now records VM-stack
 argument offsets before reservation, rebases them afterward, and uses one
@@ -9101,7 +9100,7 @@ Three untraced Blog rounds validate 9000 bodies with clean exits: 6110-6394 req/
 and 440-460 ms CPU per 3000 requests. Sequential short runs do not establish a
 stable speedup. Next inspect the previously profiled JSON field projection/lookup
 region and its repeated materialization, preserving snapshot/coercion semantics.
-P4-03 remains open. See [repair and verification](evidence/vj-compiled-argument-transfer-2026-09-06.md).
+P4-03 remains open. See [repair and verification](evidence/vj-compiled-argument-transfer-2026-09-06.md) (unavailable).
 
 **Latest P4-03 post-trim request profile:** Two c16/20000 sampled runs validate
 40000 bodies with clean exits; separate interpreter allocation diagnostics
@@ -9113,7 +9112,7 @@ relocation, aliasing, GC, wide arity, deoptimization and errors. Track ordinary
 C++ allocation, which the managed allocation profiler does not fully count.
 A 30000-request attempt hit 429 because the harness reuses 254 client addresses;
 it is rejected evidence, not throughput acceptance. P4-03 remains open.
-See [fresh profiles, allocation attribution and next contract](evidence/vj-post-trim-request-profile-2026-09-06.md).
+See [fresh profiles, allocation attribution and next contract](evidence/vj-post-trim-request-profile-2026-09-06.md) (unavailable).
 
 **Latest P4-03 unchanged trim repair:** The VM trim builtin now reuses its
 immutable argument when neither byte boundary changes. Both VM and release
@@ -9125,7 +9124,7 @@ clean exits. The allocation diagnostic observes another 37000 fewer allocations 
 5704-5756 req/s; no stable speedup is established. Next refresh request CPU and
 allocation attribution and select the dominant managed region or compiled-call
 boundary, rather than inferring overall progress from allocation counts alone.
-P4-03 remains open. See [repair and evidence](evidence/vj-string-trim-reuse-2026-09-06.md).
+P4-03 remains open. See [repair and evidence](evidence/vj-string-trim-reuse-2026-09-06.md) (unavailable).
 
 **Latest P4-03 unchanged ASCII lower repair:** The VM lower-case builtin now
 reuses unchanged immutable ASCII values without a conversion buffer or result
@@ -9137,7 +9136,7 @@ tested separately. Blog validates 12006 bodies with five clean exits. The
 bytes than the preceding key-copy diagnostic; short untraced rounds do not prove
 a stable speedup. Next inspect unchanged trim and remaining request-path
 materialization with fresh allocation and lifetime evidence. P4-03 remains open.
-See [repair, verification and limits](evidence/vj-string-lower-reuse-2026-09-06.md).
+See [repair, verification and limits](evidence/vj-string-lower-reuse-2026-09-06.md) (unavailable).
 
 **Latest P4-03 JSON key-copy removal:** objectKeys now directly returns its already
 typed, independently owned producer result. The fresh allocation gate changes
@@ -9147,7 +9146,7 @@ Blog validates 12006 bodies with five clean exits; the product allocation
 differential removes another 72000 allocations / 4896000 tracked bytes per 3000
 extra requests. No stable throughput speedup is claimed. Next inspect unchanged
 string.toLower results with Unicode and lifetime tests; P4-03 remains open.
-See [key snapshot acceptance and limits](evidence/vj-json-keys-direct-return-2026-09-06.md).
+See [key snapshot acceptance and limits](evidence/vj-json-keys-direct-return-2026-09-06.md) (unavailable).
 
 **Latest P4-03 compiled-entry repair:** The first baseline reservation could move
 the interpreter value stack before incoming arguments were classified, leaving
@@ -9157,7 +9156,7 @@ repro fails before the fix; both it and the original JSON fixture pass 80 fresh
 baseline/mid-tier runs after it. VM 197/197, ReleaseFast, two native fixtures and
 9000 Blog responses pass. Next reapply direct objectKeys return and verify its
 still-pending allocation gate; no array-copy optimization is included here.
-P4-03 remains open. See [root cause and acceptance](evidence/vj-first-baseline-stack-relocation-2026-09-06.md).
+P4-03 remains open. See [root cause and acceptance](evidence/vj-first-baseline-stack-relocation-2026-09-06.md) (unavailable).
 
 **Latest P4-03 blocking correctness reproduction:** `objectKeys` creates two
 arrays per call despite a typed native producer. A direct-return experiment
@@ -9168,7 +9167,7 @@ baseline trace records getAt compilation, cmp_lt guard deopt and one GC; causali
 is not yet established. Production code is restored. Next fix this source-level
 compiled argument/deopt/root failure before accepting direct return; do not rely
 on the still-green 197-test VM suite. The new allocation gate intentionally
-remains red. See [reproduction and pending acceptance](evidence/vj-json-key-snapshot-compiled-failure-2026-09-06.md).
+remains red. See [reproduction and pending acceptance](evidence/vj-json-key-snapshot-compiled-failure-2026-09-06.md) (unavailable).
 
 **Latest P4-03 JSON node-name repair:** Repeated JSON type names are now lazy
 VM-owned GC roots, preserved across reset and released on owner destruction.
@@ -9178,7 +9177,7 @@ Blog checks validate 12006 bodies with five clean exits. The 3000-request
 allocation differential removes 292000 allocations and 20718000 tracked bytes;
 this is not a throughput-speedup claim. Next investigate remaining JSON field/key
 conversion and unchanged string transformations with ownership/lifetime tests.
-P4-03 remains open. See [repair and evidence](evidence/vj-json-node-name-roots-2026-09-06.md).
+P4-03 remains open. See [repair and evidence](evidence/vj-json-node-name-roots-2026-09-06.md) (unavailable).
 
 **Latest P4-03 allocation attribution:** Enabled-tier 3/3003 and interpreter-only
 3/303 request diagnostics validate 3312 bodies and four clean exits. Both deltas
@@ -9188,7 +9187,7 @@ request; source confirms a fresh type-name allocation on each call. Next fix
 type-name materialization in the owning runtime with GC/reset/cross-VM lifetime
 tests, preserving JSON classification and the public API. Optimized frame labels
 are not exact callee attribution; diagnostic throughput is not a baseline.
-P4-03 remains open. See [allocation evidence and next contract](evidence/vj-source-allocation-attribution-2026-09-06.md).
+P4-03 remains open. See [allocation evidence and next contract](evidence/vj-source-allocation-attribution-2026-09-06.md) (unavailable).
 
 **Latest P4-03 matched current paths:** A fresh no-cache native Blog build and
 source/Node-equivalent lanes use the same populated mixed-route contract at
@@ -9198,7 +9197,7 @@ req/s. Native still reaches tens of thousands; source throughput is not evidence
 of historical native regression. Next investigate source managed materialization
 and compiled-call boundaries against this native product reference; do not ship
 unproven lock changes or claim full Express parity. P4-03 remains open. See
-[current-path matrix and limits](evidence/vj-current-native-source-matrix-2026-09-06.md).
+[current-path matrix and limits](evidence/vj-current-native-source-matrix-2026-09-06.md) (unavailable).
 
 **Latest P4-03 retirement experiment:** Registry-retirement batching did not
 establish product benefit (three c16 source rounds averaged 5,371 req/s; 9,000
@@ -9208,7 +9207,7 @@ changes. Retain the 129-object destructor-order/cross-thread-query characterizat
 the restored runtime passes the official 195/195 VM suite. Next obtain a fresh
 native run with the same populated mixed-route contract as source; historical
 18k/21k native single-route results are not a matched regression baseline.
-P4-03 remains open. See [experiment and next comparison](evidence/vj-gc-retirement-experiment-2026-09-06.md).
+P4-03 remains open. See [experiment and next comparison](evidence/vj-gc-retirement-experiment-2026-09-06.md) (unavailable).
 
 **Latest P4-03 owner-sweep repair:** The sweep retains exact per-object ownership
 validation while batching registry lookup locking and deferring destruction
@@ -9220,7 +9219,7 @@ validates 18,000 responses (mean 5,269 before / 5,492 after), and a separate
 20,000-response profile confirms reduced standalone owner-lock attribution.
 The short-run +4.2% observation is not a stable speedup claim. Next attribute
 destruction/registry retirement and compiled-call costs; P4-03 remains open.
-See [contract, tradeoffs and verification](evidence/vj-owner-sweep-registry-batch-2026-09-06.md).
+See [contract, tradeoffs and verification](evidence/vj-owner-sweep-registry-batch-2026-09-06.md) (unavailable).
 
 **Latest P4-03 request profile:** Two c16/20,000 source runs validate 40,000
 responses and exit cleanly. Parent-verified, post-readiness stack samples show
@@ -9231,7 +9230,7 @@ are not CPU percentages. Next establish and test an owner-scoped sweep contract
 before eliminating repeated registry queries, including external/unowned/mixed
 owners and missing-heap behavior. Do not simply delete safety checks. The full
 product gap is not attributed to this one cost. See
-[profile and next contract](evidence/vj-post-gc-request-profile-2026-09-06.md).
+[profile and next contract](evidence/vj-post-gc-request-profile-2026-09-06.md) (unavailable).
 
 **Latest P4-03 product comparison:** The post-GC source/Node-equivalent
 c1/4/16/64 three-round matrix validates 72,000 responses and 24 clean exits.
@@ -9242,7 +9241,7 @@ feedback-unstable rejections; sampled mid-tier deopts remain zero. Next collect
 request-interval CPU attribution for call transitions, object management, JSON
 and database work before selecting the owning optimization. Do not weaken
 feedback guards or claim the full gap is missing JIT. P4-03 remains open. See
-[comparison contract and evidence](evidence/vj-post-gc-blog-node-matrix-2026-09-06.md).
+[comparison contract and evidence](evidence/vj-post-gc-blog-node-matrix-2026-09-06.md) (unavailable).
 
 **Latest P4-03 baseline GC repair:** Baseline object/array allocation omitted
 the GC checks present in mid-tier allocation. Two baseline-only regressions
@@ -9254,7 +9253,7 @@ clean application exit. The one c16 Blog run records 5,168 req/s and 15.75 s
 empty-cache readiness, not a speedup claim. The earlier unfiltered GC failure
 is resolved within this verification scope. Resume real managed-product
 profiling and controlled comparisons next; P4-03 remains open. See
-[root cause and fresh evidence](evidence/vj-baseline-allocation-gc-safepoints-2026-09-06.md).
+[root cause and fresh evidence](evidence/vj-baseline-allocation-gc-safepoints-2026-09-06.md) (unavailable).
 
 **Latest P4-03 acceptance boundary:** Runtime-type and cold-throw fixtures now
 await real optimized execution and preserve exact match/mismatch, exception and
@@ -9266,7 +9265,7 @@ retained control and current binary; the remaining current run passes. Trace
 that callee tier/safepoint boundary next without weakening the GC assertion,
 then return to product profiling. Earlier isolated totals are not unfiltered
 suite acceptance. P4-03 remains open. See
-[fresh results and unresolved boundary](evidence/vj-type-cold-throw-acceptance-2026-09-06.md).
+[fresh results and unresolved boundary](evidence/vj-type-cold-throw-acceptance-2026-09-06.md) (unavailable).
 
 **Latest P4-03 string comparison acceptance:** Equality and ordering now await
 real optimized execution and compare distinct VM-owned parameter strings.
@@ -9276,7 +9275,7 @@ Both pass 50 independent processes. Full VM acceptance is 191/193; the remaining
 runtime-type and cold-throw failures also reproduce in the control binary.
 Inspect those two next, then return to product profiling. This test-only change
 does not establish throughput improvement or P4-03 closure. See
-[verification and scope](evidence/vj-string-comparison-async-acceptance-2026-09-06.md).
+[verification and scope](evidence/vj-string-comparison-async-acceptance-2026-09-06.md) (unavailable).
 
 **Latest P4-03 tagged-add GC acceptance:** Both concatenation fixtures await
 actual optimized execution. The live-local holder's missing VM ownership is
@@ -9287,7 +9286,7 @@ acceptance is 189/193, with all four residuals reproduced in the control binary.
 Next inspect string equality/ordering, runtime-type identity and the cold throw
 edge before returning to product profiling. This test-only increment carries
 no throughput or P4-03 completion claim. See
-[verification and limits](evidence/vj-tagged-add-gc-acceptance-2026-09-06.md).
+[verification and limits](evidence/vj-tagged-add-gc-acceptance-2026-09-06.md) (unavailable).
 
 **Latest P4-03 array-index acceptance:** Read/write fixtures now use VM-owned
 arrays and await actual optimized execution. Positive/negative indices, tagged
@@ -9296,7 +9295,7 @@ pass. Upper-bound reads and below-lower-bound writes return the exact index
 error; rejected writes leave elements unchanged. Each test passes 50 processes.
 Full VM acceptance is 187/193; all six remaining failures reproduce in the prior
 binary. Next inspect string comparison/addition and tagged-add GC ownership.
-See [results and limits](evidence/vj-array-index-async-acceptance-2026-09-06.md).
+See [results and limits](evidence/vj-array-index-async-acceptance-2026-09-06.md) (unavailable).
 
 **Latest P4-03 compiled allocation ownership repair:** Host entry into baseline/
 mid-tier could allocate outside the target VM context. A new ownership check
@@ -9306,7 +9305,7 @@ during optimized allocation, returned-root survival and release reclamation;
 a cross-VM call verifies restoration. Both pass 50 processes, ReleaseFast and
 six VM/native executions pass. Full VM acceptance is 185/193, with eight
 control-reproduced failures. Next inspect array indexing and string operations.
-See [root cause and verification](evidence/vj-compiled-allocation-owner-2026-09-06.md).
+See [root cause and verification](evidence/vj-compiled-allocation-owner-2026-09-06.md) (unavailable).
 
 **Latest P4-03 scalar semantics acceptance:** Four fixtures now require actual
 optimized execution and additional checked calls for comparison boundaries,
@@ -9315,7 +9314,7 @@ Exact execution increments and zero deopts pass in 50 processes per fixture.
 Full VM acceptance is 183/193; all 10 remaining failures reproduce in the prior
 binary. No runtime change is claimed. Next inspect object/array allocation and
 index semantics with actual collection and ownership evidence. See
-[verification and limits](evidence/vj-scalar-semantics-async-acceptance-2026-09-06.md).
+[verification and limits](evidence/vj-scalar-semantics-async-acceptance-2026-09-06.md) (unavailable).
 
 **Latest P4-03 boolean/merge acceptance:** Three fixtures now wait for actual
 optimized execution. Both branch outcomes are then checked with exact execution
@@ -9324,7 +9323,7 @@ the boolean literal also executes again after installation. All retain zero
 deopts and pass 50 processes each. Full VM acceptance is 179/193; all 14
 remaining failures reproduce in the prior binary. No runtime change is claimed.
 Next validate integer comparison/arithmetic, truthiness and void-return cases.
-See [verification](evidence/vj-boolean-merge-async-acceptance-2026-09-06.md).
+See [verification](evidence/vj-boolean-merge-async-acceptance-2026-09-06.md) (unavailable).
 
 **Latest P4-03 zero-argument/string acceptance:** Both fixtures now require
 actual optimized execution through bounded ordinary calls. String acceptance
@@ -9333,7 +9332,7 @@ are released, identical content/pointer on the next optimized call, and final
 reclamation at VM destruction. Each passes 50 processes; full VM acceptance
 is 176/193, with all 17 remaining failures reproduced in the prior binary.
 No runtime change is claimed. Next verify boolean/representation-merge cases.
-See [scope and results](evidence/vj-zero-argument-string-root-acceptance-2026-09-06.md).
+See [scope and results](evidence/vj-zero-argument-string-root-acceptance-2026-09-06.md) (unavailable).
 
 **Latest P4-03 live-local GC acceptance:** The direct-call GC fixture's holder
 was allocated outside the VM owner scope, so survival did not prove rooting.
@@ -9343,7 +9342,7 @@ optimized call, and proves the holder is reclaimed after releasing roots.
 It passes 100 processes; full VM acceptance is 174/193, with all 19 remaining
 failures reproduced in the prior binary. No runtime change is claimed. Next
 validate zero-argument calls and rooted string constants. See
-[red evidence and coverage](evidence/vj-live-local-gc-owner-acceptance-2026-09-06.md).
+[red evidence and coverage](evidence/vj-live-local-gc-owner-acceptance-2026-09-06.md) (unavailable).
 
 **Latest P4-03 direct integer-call acceptance:** Three fixtures replace fixed
 task-pump/yield counts with bounded real calls until optimized execution.
@@ -9352,7 +9351,7 @@ post-installation negation/add/subtract/multiply cases require exact optimized
 execution increments and zero deopts. All three pass 50 processes each. Full
 VM acceptance is 173/193; all 20 remaining failures reproduce in the prior
 binary. Next validate live-local GC and zero-argument call acceptance with real
-optimized execution. See [scope and results](evidence/vj-direct-integer-call-acceptance-2026-09-06.md).
+optimized execution. See [scope and results](evidence/vj-direct-integer-call-acceptance-2026-09-06.md) (unavailable).
 
 **Latest P4-03 dynamic-call acceptance:** The dynamic target fixture now has
 two local slots for its two parameters, verifies direct baseline compilation,
@@ -9362,7 +9361,7 @@ and restored optimized addition after rebinding. It passes 50 processes;
 full VM acceptance is 170/193, with all 23 remaining failures reproduced in
 the prior binary. Runtime guards are unchanged. Next audit direct-call and
 integer-leaf readiness without weakening inline/GC assertions. See
-[red evidence and scope](evidence/vj-dynamic-call-frame-acceptance-2026-09-06.md).
+[red evidence and scope](evidence/vj-dynamic-call-frame-acceptance-2026-09-06.md) (unavailable).
 
 **Latest P4-03 global visibility acceptance:** Global load/store fixtures now
 wait for real optimized execution through bounded public calls. Added checks
@@ -9372,7 +9371,7 @@ Both pass 50 processes; full VM acceptance is 169/193, with all 24 remaining
 failures reproduced in the prior binary. No runtime or performance change is
 claimed. Next validate the guarded-dynamic-call fixture's frame metadata before
 attributing its failure to async readiness. See
-[verification and limits](evidence/vj-global-visibility-async-acceptance-2026-09-06.md).
+[verification and limits](evidence/vj-global-visibility-async-acceptance-2026-09-06.md) (unavailable).
 
 **Latest P4-03 field-feedback acceptance:** The field fixture now waits for
 actual optimized execution through bounded ordinary calls, preserving every
@@ -9382,7 +9381,7 @@ deopt, field-value and result checks. It passes 50 processes; full VM acceptance
 is 167/193, with 26 failures also reproduced in the prior binary. No runtime
 change or throughput gain is claimed. Next audit global load/store readiness
 and mutations before advancing to the remaining call/GC acceptance cases.
-See [scope and results](evidence/vj-field-feedback-async-acceptance-2026-09-06.md).
+See [scope and results](evidence/vj-field-feedback-async-acceptance-2026-09-06.md) (unavailable).
 
 **Latest P4-03 promotion progress repair:** Ordinary baseline calls now poll
 completed background mid-tier promotions, including cached-plan entries. An
@@ -9393,7 +9392,7 @@ exact deoptimization checks. It and reset lifetime pass 100 processes total;
 ReleaseFast and six VM/native runs pass. Full VM acceptance is 166/193, with
 27 failures also reproduced in the prior binary. Next validate field-feedback
 readiness using actual ordinary-call progress, then audit the remaining async
-test assumptions. See [mechanism and verification](evidence/vj-mid-tier-ordinary-call-progress-2026-09-06.md).
+test assumptions. See [mechanism and verification](evidence/vj-mid-tier-ordinary-call-progress-2026-09-06.md) (unavailable).
 
 **Latest P4-03 interpreter feedback repair:** Disabling baseline execution no
 longer skips invocation admission and lazy interpreter feedback. Profile
@@ -9403,7 +9402,7 @@ ReleaseFast builds, and six VM/native source-contract executions pass. The full
 VM sweep is 164/193: 28 existing failures plus one intermittent field-inline
 readiness failure also reproduced in the prior binary. Next trace background
 promotion completion and installation on ordinary calls before changing async
-readiness assertions. See [repair and limits](evidence/vj-interpreter-feedback-admission-2026-09-06.md).
+readiness assertions. See [repair and limits](evidence/vj-interpreter-feedback-admission-2026-09-06.md) (unavailable).
 
 **Latest P4-03 loop-fixture correction:** The control-flow fixture now accounts
 for its required backedge GC/debug safepoint and supplies a real VM. It also
@@ -9412,7 +9411,7 @@ locals. The corrected test passes 50 processes; full VM acceptance is 163/193.
 The remaining 30 failures reproduce in the prior binary. No runtime helper was
 removed and no performance improvement is claimed. Next diagnose the missing
 interpreter branch/allocation feedback before changing tier readiness tests.
-See [cause and verification](evidence/vj-baseline-loop-safepoint-fixture-2026-09-06.md).
+See [cause and verification](evidence/vj-baseline-loop-safepoint-fixture-2026-09-06.md) (unavailable).
 
 **Latest P4-03 call-fixture correction:** Two baseline/interpreter fixtures
 omitted the four-byte type ID required by `BC_VARIANT_NEW`. Both now emit the
@@ -9422,7 +9421,7 @@ Each fixture passes 50 processes. Full VM acceptance is now 162/193, with all
 31 remaining failures also reproduced in the prior control. No runtime call
 change or performance gain is claimed. Next identify the shared helper behind
 the control-flow-loop test's zero-count assertion before changing its contract.
-See [red evidence, scope and results](evidence/vj-baseline-variant-call-fixtures-2026-09-06.md).
+See [red evidence, scope and results](evidence/vj-baseline-variant-call-fixtures-2026-09-06.md) (unavailable).
 
 **Latest P4-03 reset lifetime repair:** Reset now cancels queued mid-tier jobs,
 waits for in-flight compilation, and discards old-generation results before
@@ -9433,7 +9432,7 @@ ReleaseFast, nine source/native fixture runs and 3,000 real Blog responses pass.
 Next validate the failing `callObjectMaker` fixture's `BC_VARIANT_NEW` operand
 encoding before changing call handling, then classify the remaining feedback
 and async-readiness failures. See
-[root cause, verification and boundaries](evidence/vj-mid-tier-reset-lifetime-2026-09-06.md).
+[root cause, verification and boundaries](evidence/vj-mid-tier-reset-lifetime-2026-09-06.md) (unavailable).
 
 **Latest P4-03 fast unlink:** The observation chain now maintains predecessor
 links under its existing mutex, eliminating repeated head-to-object search.
@@ -9446,7 +9445,7 @@ application speedup or cold-start closure is claimed. The subsequent full VM
 sweep is 160/193: all 33 failures also reproduce before this change, including
 a background-compiler null-pointer crash after reset/module replacement. Next
 repair that owning lifecycle before returning to performance attribution. See
-[repair, complete measurements and limits](evidence/vj-gc-fast-observation-unlink-2026-09-06.md).
+[repair, complete measurements and limits](evidence/vj-gc-fast-observation-unlink-2026-09-06.md) (unavailable).
 
 **Latest P4-03 mutable-head repair:** A red/green cross-owner reproduction
 confirms that the no-active-VM mutable accessor exposed the global observation
@@ -9455,7 +9454,7 @@ owning allocation chain. All 40 GC/mid-tier tests and six source/native closure
 runs pass; ReleaseFast builds. No object-layout change. The 18-case unlink
 probe still reproduces the placement cost, so fast deletion and its native
 ABI/lifecycle acceptance remain the next work, not a completed optimization.
-See [root cause and verified boundary](evidence/vj-gc-mutable-owner-head-2026-09-06.md).
+See [root cause and verified boundary](evidence/vj-gc-mutable-owner-head-2026-09-06.md) (unavailable).
 
 **Latest P4-03 unlink reproduction:** A standalone two-VM benchmark holds
 victim collection at 2,048 strings and varies unrelated observation-chain
@@ -9465,7 +9464,7 @@ and final accounting. This confirms a repeatable placement-sensitive cost,
 not a Blog speedup or a runtime repair; suffix cost also grows with population.
 Next remove repeated global observation-chain search while preserving the
 mutable-head contract and mirrored native object ABI. See
-[full results, reproduction and boundaries](evidence/vj-gc-observation-unlink-2026-09-06.md).
+[full results, reproduction and boundaries](evidence/vj-gc-observation-unlink-2026-09-06.md) (unavailable).
 
 **Latest P4-03 registry repair:** Object retirement now captures owner/page
 metadata and removes registration in one locked lookup; page lookup no longer
@@ -9475,7 +9474,7 @@ Blog sampling and paired runs validate 56,000 bodies with clean exits. Combined
 owner/free mutex sample share falls from 18.36% to 6.43%, but short timing remains
 noisy and does not prove a stable throughput win. Next attribute destructor
 instructions and the unchanged linear unlink. Preserve ownership/feedback guards.
-See [repair, verification and limits](evidence/vj-gc-registry-retirement-2026-09-06.md).
+See [repair, verification and limits](evidence/vj-gc-registry-retirement-2026-09-06.md) (unavailable).
 
 **Latest P4-03 measured cost checkpoint:** Six counterbalanced short Blog
 mid-tier off/on pairs validate 36,000 responses with 12 clean exits. On-mode
@@ -9486,7 +9485,7 @@ ownership/destruction mutex paths. Source shows repeated registry lookup/locking
 per free. Next investigate safe metadata lookup/removal consolidation and unlink
 cost with ownership/lifetime/accounting tests before changes. Do not remove locks
 or weaken the five remaining feedback guards. See
-[measurement, source connection and limits](evidence/vjblog-mid-tier-cost-attribution-2026-09-06.md).
+[measurement, source connection and limits](evidence/vjblog-mid-tier-cost-attribution-2026-09-06.md) (unavailable).
 
 **Latest P4-03 division verification:** Checked integer division passes red/green,
 signed/boxing boundaries, exact recovery, floating-zero errors, and non-replay.
@@ -9495,7 +9494,7 @@ c16/300 validates all bodies and exits cleanly; `pageCount` and `intDiv` each
 reach 63 sampled optimized executions with zero sampled deopts. Five feedback
 rejections remain. Next attribute managed-path CPU costs and those rejection
 roles without weakening guards. No throughput or full P4-03 closure is claimed.
-See [implementation, evidence and limits](evidence/vj-mid-tier-division-2026-09-06.md).
+See [implementation, evidence and limits](evidence/vj-mid-tier-division-2026-09-06.md) (unavailable).
 
 **Latest P4-03 arithmetic repair:** Checked integer remainder passes direct
 red/green, signed and boxed-boundary parity, exact zero recovery, and error
@@ -9504,7 +9503,7 @@ standalone native. Fresh VJBlog c16/300 validates every response and exits clean
 `pageCount` reaches 63 sampled optimized executions with zero sampled deopts;
 `intDiv` now fails `graph_unsupported_i_div`. Next implement checked division,
 keeping ordinary VM semantics and guards. x86-64 execution and wider acceptance
-remain open. See [repair and verification](evidence/vj-mid-tier-remainder-2026-09-06.md).
+remain open. See [repair and verification](evidence/vj-mid-tier-remainder-2026-09-06.md) (unavailable).
 
 **Latest P4-03 real VJBlog checkpoint:** Three new source processes validate
 900 populated-fixture responses and exit cleanly. Empty-cache readiness is
@@ -9514,7 +9513,7 @@ zero sampled mid-tier deopts in each process. Real paging functions consistently
 fail `graph_unsupported_i_mod`. Next reproduce and implement checked remainder
 in the owning mid-tier path; do not rewrite application paging. Cold compilation,
 other feedback rejections and broader acceptance remain open. See
-[scope, attribution and next boundary](evidence/vjblog-cache-and-managed-tier-2026-09-06.md).
+[scope, attribution and next boundary](evidence/vjblog-cache-and-managed-tier-2026-09-06.md) (unavailable).
 
 **Latest P4-03 source/product verification:** Four existing closure contracts
 pass VM mid-tier off/on and standalone native execution (12/12). The untraced
@@ -9532,7 +9531,7 @@ the two immediate-install assertions also fail in an older self-contained
 test executable and remain unresolved, not waived. This bounded implementation
 increment is ready to record independently, while full-suite, Linux/x86-64,
 wider source/native product and controlled performance acceptance stay open.
-See [verification scope and older-binary comparison](evidence/vj-mid-tier-open-capture-red-2026-09-06.md).
+See [verification scope and older-binary comparison](evidence/vj-mid-tier-open-capture-red-2026-09-06.md) (unavailable).
 
 **Latest P4-03 cold-child repair:** A VM-owned synchronous interpreter child
 entry now lets a targeted cold callee execute without abandoning its optimized
@@ -9542,7 +9541,7 @@ restoration. Fresh ReleaseFast c16/300 completes 1,500 requests and five clean
 exits; the three framework callers reach 254/255/255 sampled optimized
 executions with zero sampled mid-tier deopts. Next close GC/reentrancy and
 broader source/product verification before committing the bounded increment;
-no throughput or P4-03 completion credit is assigned. See [product evidence](evidence/vj-mid-tier-cold-child-product-2026-09-06.json).
+no throughput or P4-03 completion credit is assigned. See [product evidence](evidence/vj-mid-tier-cold-child-product-2026-09-06.json) (unavailable).
 
 **Latest P4-03 call-transition cause:** Exact recovery PCs and targeted-helper
 diagnostics identify cold callees, not target instability. Middleware-chain
@@ -9550,7 +9549,7 @@ PCs 118/615/813 abandon optimized execution while their callees have no
 compiled entry and invocation counts below 32. The fresh c16/300 run records
 17 paired failures, 1,500 completed requests and five clean exits. Next repair
 hot-caller/cold-callee execution ownership with side-effect/error tests; retain
-identity guards and global thresholds. See [paired evidence](evidence/vj-mid-tier-cold-callee-attribution-2026-09-06.json).
+identity guards and global thresholds. See [paired evidence](evidence/vj-mid-tier-cold-callee-attribution-2026-09-06.json) (unavailable).
 
 **Latest P4-03 optimized product entry:** After compact null-slot emission,
 all three framework functions compile below the unchanged budget and reach
@@ -9558,7 +9557,7 @@ all three framework functions compile below the unchanged budget and reach
 1,500 requests and five clean exits. `runMiddlewareChain` records 16 mid-tier
 deoptimizations; both dispatch cores record zero. Next attribute those guards
 and extend source/product/architecture acceptance. This is real optimized-entry
-evidence, not a throughput or full P4-03 completion claim. See [product extract](evidence/vj-mid-tier-compact-frame-product-2026-09-06.json).
+evidence, not a throughput or full P4-03 completion claim. See [product extract](evidence/vj-mid-tier-compact-frame-product-2026-09-06.json) (unavailable).
 
 **Current P4-03 compact emission:** A 400-local/40-callback mutation fixture
 reproduces code-budget rejection. Bounded contiguous null fills now replace
@@ -9566,7 +9565,7 @@ expanded dead-slot writes in call frames and explicit-null recovery slots,
 preserving all live/captured values. The fixture passes at 22,856 bytes with
 80 optimized inner calls; GC, branch, error and poisoned-slot exact recovery
 checks pass. Fresh ReleaseFast/product and cross-architecture acceptance
-remain open. See [compact emission evidence](evidence/vj-mid-tier-open-capture-red-2026-09-06.md).
+remain open. See [compact emission evidence](evidence/vj-mid-tier-open-capture-red-2026-09-06.md) (unavailable).
 
 **Latest P4-03 measured cause:** Opt-in size tracing shows full call-frame
 materialization consumes roughly 90-95% of the three framework bodies.
@@ -9574,8 +9573,8 @@ Both dispatch bodies reach the 262,144-byte cap before emitting recovery
 exits; `runMiddlewareChain` has a 254,528-byte body. Fresh c16/300 validates
 1,500 requests and five clean exits. Next compact repeated local-window
 writes while preserving captured slots and GC/deoptimization semantics;
-budgets remain fixed. See [size attribution](evidence/vj-mid-tier-open-capture-red-2026-09-06.md)
-and [retained measurements](evidence/vj-mid-tier-frame-size-attribution-2026-09-06.json).
+budgets remain fixed. See [size attribution](evidence/vj-mid-tier-open-capture-red-2026-09-06.md) (unavailable)
+and [retained measurements](evidence/vj-mid-tier-frame-size-attribution-2026-09-06.json) (unavailable).
 
 **Current P4-03 code-growth repair:** A 128-local/52-subtraction fixture
 reproduces machine-code budget rejection. Both emitters now share recovery
@@ -9585,8 +9584,8 @@ passes and emits 145,484 bytes. Exact-PC, integer, nullable-field and arithmetic
 guard regressions pass. Fresh ReleaseFast c16/300 validates all 1,500 requests
 and five clean exits, but all three framework callers still exceed the code
 budget. Next quantify remaining materialization growth; no performance credit
-is assigned. See [guard exit evidence](evidence/vj-mid-tier-open-capture-red-2026-09-06.md)
-and [product extract with dynamic-library hashes](evidence/vj-mid-tier-shared-exits-product-2026-09-06.json).
+is assigned. See [guard exit evidence](evidence/vj-mid-tier-open-capture-red-2026-09-06.md) (unavailable)
+and [product extract with dynamic-library hashes](evidence/vj-mid-tier-shared-exits-product-2026-09-06.json) (unavailable).
 
 **Latest P4-03 product boundary:** ReleaseFast after the arithmetic and capture
 bound corrections completes the c16/300 middleware diagnostic: 1,500 requests,
@@ -9594,7 +9593,7 @@ five clean exits, no forced shutdown. The capture lambda reaches 255 sampled
 optimized executions; all three framework callers now fail the machine-code
 budget and remain unoptimized. Next investigate frame materialization/code
 growth, keeping budgets unchanged. This is diagnostic evidence, not throughput
-or P4-03 completion credit. See [retained product extract](evidence/vj-mid-tier-capture-error-product-2026-09-06.json).
+or P4-03 completion credit. See [retained product extract](evidence/vj-mid-tier-capture-error-product-2026-09-06.json) (unavailable).
 
 **Latest P4-03 error boundary:** A partial-capture fixture reproduced ordinary
 VM acceptance of operand-stack indices as local captures. The interpreter now
@@ -9603,7 +9602,7 @@ All six VM/optimized invalid-index variants pass: one pre-error side effect,
 expected runtime error, no remaining open cells and no guard deoptimization.
 An active-frame callback verifies optimized entry because success counters
 exclude failed returns. Broader regression and final product acceptance remain
-open. See [error boundary evidence](evidence/vj-mid-tier-open-capture-red-2026-09-06.md).
+open. See [error boundary evidence](evidence/vj-mid-tier-open-capture-red-2026-09-06.md) (unavailable).
 
 **Latest P4-03 lifecycle check:** The heap-capture stack/GC fixture passes
 1/1: ordinary VM relocation (256 to 512 slots) preserves the capture, and
@@ -9611,7 +9610,7 @@ the optimized callback forces collection within the pre-reserved 65,536-slot
 stack. Both optimized functions execute once without deoptimization. This
 does not prove allocation-internal GC or compiled-frame relocation. Error
 non-replay, broader regression, architecture and final product acceptance
-remain open. See [lifecycle evidence](evidence/vj-mid-tier-open-capture-red-2026-09-06.md).
+remain open. See [lifecycle evidence](evidence/vj-mid-tier-open-capture-red-2026-09-06.md) (unavailable).
 
 **Latest P4-03 evidence:** Fresh middleware keeps all 1,500 responses correct
 and all five exits clean. The capture-writing lambda now reaches 255 sampled
@@ -9620,7 +9619,7 @@ budget or scheduling. A loop-lifecycle test exposed cold subtraction and
 multiplication incorrectly lowered as addition; its finite regression passes
 after the owning arithmetic correction. Loop/closed-write and floating-point/
 type-error guard tests now pass; remaining allocation, relocation, broader
-regression and final product acceptance stay open. See [current evidence and loop diagnosis](evidence/vj-mid-tier-open-capture-red-2026-09-06.md).
+regression and final product acceptance stay open. See [current evidence and loop diagnosis](evidence/vj-mid-tier-open-capture-red-2026-09-06.md) (unavailable).
 
 **Current P4-03 alias narrowing:** A 64-local/20-callback fixture reproduces
 `unsupported_graph_size` from all-local synchronization. Same-block constant
@@ -9628,14 +9627,14 @@ capture-index proofs now narrow implicit uses, roots and reloads; unknown
 indices retain all-local aliasing. The expanded executable test, both static
 and dynamic branch captures, inherited GC, and malformed access checks pass.
 Graph/code limits are unchanged. Fresh ReleaseFast product evidence remains
-required before crediting the framework boundary. See [alias analysis checkpoint](evidence/vj-mid-tier-open-capture-red-2026-09-06.md).
+required before crediting the framework boundary. See [alias analysis checkpoint](evidence/vj-mid-tier-open-capture-red-2026-09-06.md) (unavailable).
 
 **Current P4-03 capture access:** Tagged `LOAD_CAPTURE`/`STORE_CAPTURE` nodes
 now pass red/green through optimized outer and inner mutation functions.
 The inherited-environment GC test also executes its reader in mid-tier code.
 These working-tree tests do not supersede the product limits below; a fresh
 product trace, bounded alias analysis and remaining lifecycle/error tests are
-still required. See [capture access checkpoint](evidence/vj-mid-tier-open-capture-red-2026-09-06.md).
+still required. See [capture access checkpoint](evidence/vj-mid-tier-open-capture-red-2026-09-06.md) (unavailable).
 
 **Latest P4-03 product diagnostic:** Fresh ReleaseFast middleware validates
 1,500 requests and five clean exits. Closure construction is no longer the
@@ -9644,7 +9643,7 @@ exceed code budget, and a lambda reaches unsupported `STORE_CAPTURE`. All
 three framework functions still show zero sampled mid-tier executions.
 Narrow proven capture aliases/materialization and implement capture access;
 do not raise budgets. The closure work remains uncommitted pending broader
-correctness and product acceptance. See [retained diagnostic](evidence/vj-mid-tier-closure-product-2026-09-06.json).
+correctness and product acceptance. See [retained diagnostic](evidence/vj-mid-tier-closure-product-2026-09-06.json) (unavailable).
 
 **Current P4-03 working-tree implementation:** The open-capture fixture now
 passes 1/1 after its recorded `graph_unsupported_closure_new` failure.
@@ -9658,7 +9657,7 @@ reloads with explicit frame-local loads. Loop captures, allocation-time GC,
 relocation/error paths, architecture parity, and real middleware remain
 required before acceptance. No completion credit is
 assigned. See
-[reproduction and implementation constraints](evidence/vj-mid-tier-open-capture-red-2026-09-06.md).
+[reproduction and implementation constraints](evidence/vj-mid-tier-open-capture-red-2026-09-06.md) (unavailable).
 
 **Latest P4-03 implementation:** Tagged field-load results and field-store
 payloads now admit bounded type variation while retaining all shape guards,
@@ -9669,7 +9668,7 @@ exits. Feedback rejections fall from five to two; all three framework callers
 are scheduled, but two fail `graph_unsupported_closure_new` and one exceeds
 the code budget. Next implement owning mid-tier closure construction, with
 capture/environment/GC tests. No optimized framework execution or performance
-credit is claimed. See [repair and next boundary](evidence/vj-tagged-field-admission-2026-09-06.md).
+credit is claimed. See [repair and next boundary](evidence/vj-tagged-field-admission-2026-09-06.md) (unavailable).
 
 **Pre-repair P4-03 root cause:** Debugger reads at the failed admission branch
 reproduce all five rejections. Three framework callers fail the global 80%
@@ -9679,7 +9678,7 @@ instances of the same code. Next prove safe nullable-field mid-tier execution
 and align admission with supported representations, preserving guards and
 true megamorphic limits. Do not merely lower the threshold. The c16 mixed
 debugger run validates 300 bodies and exits zero, without performance credit.
-See [exact roles and next contract](evidence/vj-shared-feedback-rejection-fields-2026-09-06.md).
+See [exact roles and next contract](evidence/vj-shared-feedback-rejection-fields-2026-09-06.md) (unavailable).
 
 **Next P4-03 implementation:** Bounded wide-call sampling now retains actual
 prefix evidence instead of synthetic megamorphism; full arity and tagged
@@ -9690,8 +9689,8 @@ feedback-stability rejections remain. Next expose the exact rejecting shared
 operation/role and repair its owner; do not guess from baseline call-cache
 telemetry. The pre-existing full-VM baseline-loop assertion remains open.
 No throughput or P4-03 completion credit is assigned. See
-[repair and product evidence](evidence/vj-wide-call-feedback-repair-2026-09-06.md)
-and [the original admission audit](evidence/vj-source-mid-tier-admission-2026-09-06.md).
+[repair and product evidence](evidence/vj-wide-call-feedback-repair-2026-09-06.md) (unavailable)
+and [the original admission audit](evidence/vj-source-mid-tier-admission-2026-09-06.md) (unavailable).
 
 **Current P4-03 attribution:** The 25,706 req/s ordinary-native result below
 is the forced `route-plan=0` diagnostic, not the integrated runtime default.
@@ -9700,7 +9699,7 @@ shape plan 1 and the planned passthrough middleware each record 301 borrowed
 frame entries and zero managed materializations/handler calls. Keep the lanes
 separate. Next target the source/VM graph or a reproduced default-planning
 product boundary rather than redoing these covered native sidecars. See
-[attribution and retained profiles](evidence/vj-handler-lane-attribution-2026-09-06.md).
+[attribution and retained profiles](evidence/vj-handler-lane-attribution-2026-09-06.md) (unavailable).
 
 **Current P4-03 checkpoint:** The raw native HTTP 500 reproduction is repaired
 by compiler-owned exact callable/signature tables, loader lifetime registration,
@@ -9711,8 +9710,8 @@ pass. The final c16/3000 three-round shape run validates 45,000 responses with
 15 clean exits: raw native averages 59,606 req/s, ordinary native Express
 25,706 versus Node Express 35,899. This is correctness and bounded comparison
 evidence, not an old/new speedup or P4-03 closure. Continue the managed
-dispatch/handler-region owner. See [implementation and measurements](evidence/vj-exact-callable-signatures-2026-09-06.md)
-and [the original failure](evidence/vj-raw-frame-rebaseline-failure-2026-09-06.md).
+dispatch/handler-region owner. See [implementation and measurements](evidence/vj-exact-callable-signatures-2026-09-06.md) (unavailable)
+and [the original failure](evidence/vj-raw-frame-rebaseline-failure-2026-09-06.md) (unavailable).
 
 **Latest P4-03 increment:** Post-send array consumers no longer prevent fixed
 response-field expansion. Unproven consuming arrays retain ordinary kind 3
@@ -9721,7 +9720,7 @@ list. The previously prepared fixture is now integrated and passes VM and
 fresh O2 execution. The lowering gate passed red/green, the selected native
 pipeline passed 5/5, runtime suites passed, and a fresh native VJBlog validated
 200/200 populated detail responses with a clean exit. See
-[the contract and evidence](evidence/vj-borrowed-response-array-lowering-2026-09-06.md).
+[the contract and evidence](evidence/vj-borrowed-response-array-lowering-2026-09-06.md) (unavailable).
 This closes the bounded wrapper-elision increment only. P4-03, continuous
 managed regions, and controlled ordinary-handler performance remain open.
 
@@ -14206,7 +14205,7 @@ posts and 21,058/20,730 req/s for metadata; Node measured 16,208/15,899 and
 randomized release-performance acceptance or proof of populated database
 coverage. The harness checks status, not complete response-body equivalence.
 The reproducible settings, artifact hash, and full compact result table are in
-[`evidence/vj-native-buffered-readiness-2026-09-05.md`](evidence/vj-native-buffered-readiness-2026-09-05.md).
+[`evidence/vj-native-buffered-readiness-2026-09-05.md`](evidence/vj-native-buffered-readiness-2026-09-05.md) (unavailable).
 P4-03 remains open for continuous managed regions, mixed middleware/error
 paths, and broader product evidence.
 
@@ -14689,7 +14688,7 @@ distinct synthetic clients, disabled tier tracing, and required graceful
 shutdown. All 2,240 bodies validate, with 100 expected 200s and 40 expected
 404s per process; all 16 processes exit zero without forced shutdown.
 The durable compact results and CLI/backend/native/raw-report hashes are in
-[`evidence/vj-closure-descriptor-2026-09-05.json`](evidence/vj-closure-descriptor-2026-09-05.json).
+[`evidence/vj-closure-descriptor-2026-09-05.json`](evidence/vj-closure-descriptor-2026-09-05.json) (unavailable).
 
 Remaining evidence is explicit: the real-handler signature-lookup count has
 not been remeasured, direct `IR_CLOSURE` lowering needs isolated coverage, and
@@ -14877,7 +14876,7 @@ artifact and the source lane each completed the populated seven-route matrix at
 rows validated 140 bodies with 100 HTTP 200 and 40 expected HTTP 404 responses,
 and every child exited zero without forced shutdown. Artifact and raw-report
 hashes are retained in
-[`evidence/vj-public-type-authorization-2026-09-05.json`](evidence/vj-public-type-authorization-2026-09-05.json).
+[`evidence/vj-public-type-authorization-2026-09-05.json`](evidence/vj-public-type-authorization-2026-09-05.json) (unavailable).
 This accepts only the redundant authorization-scan removal; it makes no
 throughput, Linux, JIT-continuity, or P4-03-completion claim. The next owner is
 the separately observed rate-limit dynamic boundary and then continuous typed
@@ -14900,7 +14899,7 @@ matrix at `c1/c4/c16/c64`, two rounds and 140 requests per row. All eight rows
 validated their 140 bodies, produced 100 HTTP 200 and 40 expected HTTP 404
 responses, and exited zero without forced shutdown. Artifact and raw-report
 hashes are retained in
-[`evidence/vj-native-rate-limit-index-2026-09-05.json`](evidence/vj-native-rate-limit-index-2026-09-05.json).
+[`evidence/vj-native-rate-limit-index-2026-09-05.json`](evidence/vj-native-rate-limit-index-2026-09-05.json) (unavailable).
 This accepts the bounded native rate-limit owner correction only; it makes no
 isolated throughput, Linux, JIT-continuity, or P4-03-completion claim. The
 next P4-03 owner remains continuous typed managed-region lowering.
@@ -14920,7 +14919,7 @@ VJBlog artifact then passed the populated seven-route response matrix at
 concurrency 1/4/16/64 over two rounds: every one of eight rows validated 140
 bodies with 100 HTTP 200 and 40 expected HTTP 404 responses, and every child
 exited zero without forced shutdown. Artifact and raw-report hashes are in
-[`evidence/vj-native-db-string-view-2026-09-05.json`](evidence/vj-native-db-string-view-2026-09-05.json).
+[`evidence/vj-native-db-string-view-2026-09-05.json`](evidence/vj-native-db-string-view-2026-09-05.json) (unavailable).
 This accepts one direct database ownership-boundary correction only; it makes
 no isolated Node-throughput, Linux, optimizing-JIT-continuity, or P4-03
 completion claim. The next P4-03 owner remains continuous typed/managed-region
@@ -14940,7 +14939,7 @@ Native and source/VM seven-route matrices then passed at concurrency 1/4/16/64
 over two rounds, with eight rows each validating 140 bodies (100 HTTP 200 and
 40 expected HTTP 404) and no forced shutdown. Raw report and artifact hashes
 are in
-[`evidence/vjblog-detail-connection-owner-2026-09-05.json`](evidence/vjblog-detail-connection-owner-2026-09-05.json).
+[`evidence/vjblog-detail-connection-owner-2026-09-05.json`](evidence/vjblog-detail-connection-owner-2026-09-05.json) (unavailable).
 This accepts the handler-owned connection-lifetime correction only; it makes
 no isolated Node-throughput, Linux, optimizing-JIT-continuity, or P4-03
 completion claim. The next P4-03 owner remains continuous typed/managed-region
@@ -15039,7 +15038,7 @@ terminal value-construction increment only; it is not a throughput credit,
 Node comparison, Linux result, or P4-03 completion. Continuous lowering across
 the remaining middleware, error, and database shapes remains open. Raw
 artifact and report hashes are recorded in
-[`evidence/vj-native-json-direct-value-build-2026-09-05.json`](evidence/vj-native-json-direct-value-build-2026-09-05.json).
+[`evidence/vj-native-json-direct-value-build-2026-09-05.json`](evidence/vj-native-json-direct-value-build-2026-09-05.json) (unavailable).
 
 Nested deferred-object lowering on 2026-09-05: the same terminal serializer
 now creates a child object in the target document and recursively lowers
@@ -15056,7 +15055,7 @@ matrix at `c1/c4/c16/c64` over two rounds also validated all 1,120 bodies with
 no forced shutdown. This accepts the measured nested terminal-lowering
 increment only; it is not a throughput credit, Node comparison, Linux result,
 or P4-03 completion. Evidence and raw-report hashes are recorded in
-[`evidence/vj-native-json-nested-deferred-object-2026-09-05.json`](evidence/vj-native-json-nested-deferred-object-2026-09-05.json).
+[`evidence/vj-native-json-nested-deferred-object-2026-09-05.json`](evidence/vj-native-json-nested-deferred-object-2026-09-05.json) (unavailable).
 
 Boxed-object-array terminal lowering on 2026-09-05: the native serializer now
 handles ordinary boxed VJ objects inside boxed `[object]` arrays and
@@ -15072,7 +15071,7 @@ shutdown. The populated detail workload validated 12,000/12,000 bodies with
 no forced shutdown. This is bounded M15/P4-03 evidence only; it does not grant
 a Node comparison, startup-image result, Linux result, throughput credit, or
 P4-03 completion. Raw artifact and report hashes are recorded in
-[`evidence/vj-native-json-boxed-object-array-2026-09-05.json`](evidence/vj-native-json-boxed-object-array-2026-09-05.json).
+[`evidence/vj-native-json-boxed-object-array-2026-09-05.json`](evidence/vj-native-json-boxed-object-array-2026-09-05.json) (unavailable).
 
 Deferred JSON entry-view lowering on 2026-09-05: the native deferred-wrapper
 terminal no longer enumerates base fields through public `object_key_at` and
@@ -15091,7 +15090,7 @@ deferred-entry allocation reduction only; it is not a Node comparison,
 startup-image result, Linux result, throughput credit, or P4-03 completion.
 The native runtime string suite remains unverified in this turn because the
 local target-matched libsodium archive is absent. Evidence is recorded in
-[`evidence/vj-native-json-deferred-entry-view-2026-09-05.json`](evidence/vj-native-json-deferred-entry-view-2026-09-05.json).
+[`evidence/vj-native-json-deferred-entry-view-2026-09-05.json`](evidence/vj-native-json-deferred-entry-view-2026-09-05.json) (unavailable).
 
 Direct deferred JSON streaming on 2026-09-05: the native terminal boundary now
 writes supported deferred wrappers directly into one final runtime-owned text
@@ -15115,7 +15114,7 @@ P4-03 completion. Static nested base values still have a per-value yyjson
 writer allocation, and the complete native runtime string executable remains
 blocked by its existing `vj_value_int64_boxed` link gap. Evidence and raw-log
 hashes are recorded in
-[`evidence/vj-native-json-deferred-streaming-2026-09-05.json`](evidence/vj-native-json-deferred-streaming-2026-09-05.json).
+[`evidence/vj-native-json-deferred-streaming-2026-09-05.json`](evidence/vj-native-json-deferred-streaming-2026-09-05.json) (unavailable).
 
 Static JSON entry callback writer on 2026-09-05: the direct deferred JSON
 stream no longer calls `yyjson_mut_val_write` for each static base entry. That
@@ -15135,7 +15134,7 @@ measurements, so no cross-version performance delta is claimed. This accepts
 the static-entry allocation reduction only; Node comparison, startup-image
 proof, Linux evidence, and full P4-03 completion remain open. Evidence is
 recorded in
-[`evidence/vj-native-json-static-entry-writer-2026-09-05.json`](evidence/vj-native-json-static-entry-writer-2026-09-05.json).
+[`evidence/vj-native-json-static-entry-writer-2026-09-05.json`](evidence/vj-native-json-static-entry-writer-2026-09-05.json) (unavailable).
 
 Static nested JSON value callback writer on 2026-09-05: a deferred wrapper can
 contain a nested static JSON wrapper, and that branch previously called
@@ -15158,7 +15157,7 @@ single-round profile recorded `stringify_avg_ms=0.002725`,
 bounded nested-static serialization allocation reduction only; Node
 comparison, startup-image proof, Linux evidence, and full P4-03 completion
 remain open. Evidence is recorded in
-[`evidence/vj-native-json-static-value-writer-2026-09-05.json`](evidence/vj-native-json-static-value-writer-2026-09-05.json).
+[`evidence/vj-native-json-static-value-writer-2026-09-05.json`](evidence/vj-native-json-static-value-writer-2026-09-05.json) (unavailable).
 
 Native middleware error writer and frame-context lifetime correction on
 2026-09-05: the native error middleware path no longer builds a yyjson mutable
@@ -15180,7 +15179,7 @@ bounded error-path allocation and lifetime correction only; it is not a
 throughput credit, Node comparison, startup-image proof, Linux result, or
 P4-03 completion. Continuous lowering across the real middleware, database,
 and dynamic JSON handler region remains open. Evidence is recorded in
-[`evidence/vj-native-http-middleware-error-writer-2026-09-05.json`](evidence/vj-native-http-middleware-error-writer-2026-09-05.json).
+[`evidence/vj-native-http-middleware-error-writer-2026-09-05.json`](evidence/vj-native-http-middleware-error-writer-2026-09-05.json) (unavailable).
 
 Typed string-slot lowering increment on 2026-09-05: object-literal lowering now
 selects a generic string-valued JSON setter whenever the field's semantic or IR
@@ -15194,7 +15193,7 @@ VJBlog lowering gate passed, and the full native HTTP middleware gate passed.
 This is one bounded P4-03 lowering increment only: aggregate `items`, the full
 database/handler continuous region, Node comparison, startup-image proof, Linux
 evidence, and P4-03 completion remain open. Evidence is recorded in
-[`evidence/vj-native-json-static-string-slot-2026-09-05.json`](evidence/vj-native-json-static-string-slot-2026-09-05.json).
+[`evidence/vj-native-json-static-string-slot-2026-09-05.json`](evidence/vj-native-json-static-string-slot-2026-09-05.json) (unavailable).
 
 Typed array-slot lowering increment on 2026-09-05: object-literal lowering now
 selects a contract-declared native-handle JSON setter for array-valued fields.
@@ -15209,7 +15208,7 @@ VJBlog lowering gate, and full native HTTP middleware gate passed. This is one
 bounded P4-03 lowering increment only: the complete database/handler continuous
 region, dynamic-boundary guards and invalidation, Node comparison, startup-image
 proof, Linux evidence, and P4-03 completion remain open. Evidence is recorded in
-[`evidence/vj-native-json-static-array-slot-2026-09-05.json`](evidence/vj-native-json-static-array-slot-2026-09-05.json).
+[`evidence/vj-native-json-static-array-slot-2026-09-05.json`](evidence/vj-native-json-static-array-slot-2026-09-05.json) (unavailable).
 
 Typed count-fallback lowering increment on 2026-09-05: the real out-of-range
 `/api/posts` pagination branch now returns a typed `PublicCountResult` and reads
@@ -15228,7 +15227,7 @@ VM/debugger, language-contract, parity, and W15 integration failures. This is
 one bounded P4-03 database fallback lowering increment only; the full
 continuous region, dynamic invalidation, Node comparison, startup-image proof,
 Linux evidence, and P4-03 completion remain open. Evidence is recorded in
-[`evidence/vj-native-vjblog-typed-count-result-2026-09-05.json`](evidence/vj-native-vjblog-typed-count-result-2026-09-05.json).
+[`evidence/vj-native-vjblog-typed-count-result-2026-09-05.json`](evidence/vj-native-vjblog-typed-count-result-2026-09-05.json) (unavailable).
 
 Typed-row identity and JSON shape-cache correction on 2026-09-05: native LLVM
 code generation emits stable hash IDs for user-defined types, while the native
@@ -15254,7 +15253,7 @@ boundary entries. This accepts the bounded typed-row identity and shape-plan
 increment only; the full continuous region, guard invalidation, Node
 comparison, startup-image proof, Linux evidence, throughput credit, and P4-03
 completion remain open. Evidence is recorded in
-[`evidence/vj-native-json-typed-shape-resolution-2026-09-05.json`](evidence/vj-native-json-typed-shape-resolution-2026-09-05.json).
+[`evidence/vj-native-json-typed-shape-resolution-2026-09-05.json`](evidence/vj-native-json-typed-shape-resolution-2026-09-05.json) (unavailable).
 
 Constant SQL expression folding increment on 2026-09-05: the IR builder now
 folds adjacent known string constants during IR construction and interns the
@@ -15279,7 +15278,7 @@ the bounded language-level constant-folding increment only; typed database
 parameter lowering, the complete continuous region, guard invalidation, Node
 comparison, startup-image proof, Linux evidence, and P4-03 completion remain
 open. Evidence is recorded in
-[`evidence/vj-native-sql-constant-folding-2026-09-05.json`](evidence/vj-native-sql-constant-folding-2026-09-05.json).
+[`evidence/vj-native-sql-constant-folding-2026-09-05.json`](evidence/vj-native-sql-constant-folding-2026-09-05.json) (unavailable).
 
 Typed two-integer database parameter lowering increment on 2026-09-05: the
 LLVM backend now recognizes a non-escaping two-slot integer array whose sole
@@ -15310,7 +15309,7 @@ the bounded typed database parameter ABI increment only; the complete
 continuous region, guards and invalidation, Node comparison, startup-image
 proof, Linux evidence, and P4-03 completion remain open. Evidence is recorded
 in
-[`evidence/vj-native-db-params-i64-pair-2026-09-05.json`](evidence/vj-native-db-params-i64-pair-2026-09-05.json).
+[`evidence/vj-native-db-params-i64-pair-2026-09-05.json`](evidence/vj-native-db-params-i64-pair-2026-09-05.json) (unavailable).
 
 Static native string literal lowering increment on 2026-09-05: LLVM lowering
 now emits each compile-time VJ string as a private read-only native object with
@@ -15337,7 +15336,7 @@ This accepts the bounded immutable-literal lowering increment only. The full
 database-to-handler-to-JSON continuous region, guards and invalidation, Node
 comparison, startup-image proof, Linux evidence, and P4-03 completion remain
 open. Evidence is recorded in
-[`evidence/vj-native-static-string-literals-2026-09-05.json`](evidence/vj-native-static-string-literals-2026-09-05.json).
+[`evidence/vj-native-static-string-literals-2026-09-05.json`](evidence/vj-native-static-string-literals-2026-09-05.json) (unavailable).
 
 Database typed-row lowering increment on 2026-09-05: the native compiler now
 proves the fixed `rowToPostSummary` producer used by
@@ -15370,7 +15369,7 @@ result. General shape and call-target guards, field-offset metadata,
 invalidation, the complete database-to-handler-to-JSON continuous region, Node
 comparison, Linux evidence, startup-image proof, throughput credit, and P4-03
 completion remain open. Evidence is recorded in
-[`evidence/vj-native-db-typed-row-lowering-2026-09-05.json`](evidence/vj-native-db-typed-row-lowering-2026-09-05.json).
+[`evidence/vj-native-db-typed-row-lowering-2026-09-05.json`](evidence/vj-native-db-typed-row-lowering-2026-09-05.json) (unavailable).
 
 Native integer-to-string JSON lowering increment on 2026-09-06: the compiler
 now proves the generic static JSON setter contract and a single-use integer
@@ -15393,7 +15392,7 @@ the process exited zero without forced shutdown. Its profile recorded
 `conversion_calls=0`, `get_str=0`, `query_params_i64_pair=200`,
 `route_plan_hits=201`, and zero managed HTTP materializations or dynamic
 boundary entries. The raw artifact and report hashes are retained in
-[`evidence/vj-native-json-int-string-lowering-2026-09-06.json`](evidence/vj-native-json-int-string-lowering-2026-09-06.json).
+[`evidence/vj-native-json-int-string-lowering-2026-09-06.json`](evidence/vj-native-json-int-string-lowering-2026-09-06.json) (unavailable).
 
 This accepts only the bounded native JSON integer-string lowering increment.
 The wrapper/deferred JSON object, the complete continuous database-to-handler
@@ -15433,7 +15432,7 @@ invalidation, Node comparison, Linux evidence, startup-image or snapshot proof,
 throughput credit, and P4-03 completion remain open. The next mainline owner
 remains the earliest unresolved managed-value boundary; do not advance to P4-04
 OSR work yet. Evidence is recorded in
-[`evidence/vj-native-json-response-fields-lowering-2026-09-06.json`](evidence/vj-native-json-response-fields-lowering-2026-09-06.json).
+[`evidence/vj-native-json-response-fields-lowering-2026-09-06.json`](evidence/vj-native-json-response-fields-lowering-2026-09-06.json) (unavailable).
 
 Native positive query integer lowering increment on 2026-09-06: the VJBlog
 pagination helpers now use `getQueryPositiveInt` instead of materializing a
@@ -15457,7 +15456,7 @@ responses; the query-specific `/api/posts?limit=1&page=2` workload also
 returned and validated `200/200` responses. Both runs used borrowed-frame
 entry with zero managed HTTP materializations and exited cleanly. Artifact and
 profile hashes are recorded in
-[`evidence/vj-native-query-positive-int-lowering-2026-09-06.json`](evidence/vj-native-query-positive-int-lowering-2026-09-06.json).
+[`evidence/vj-native-query-positive-int-lowering-2026-09-06.json`](evidence/vj-native-query-positive-int-lowering-2026-09-06.json) (unavailable).
 
 This accepts only the bounded typed query accessor increment. It does not claim
 a general unboxed Request region, a throughput credit, a Node comparison,
@@ -15486,7 +15485,7 @@ resolves one shape per response rather than performing one lookup per row.
 The route retained `borrowed_frame_entries=201`, zero managed HTTP
 materializations, zero dynamic boundaries, zero deopt reconstructions, and
 `query_params_i64_pair=200`. Artifact and report hashes are recorded in
-[`evidence/vj-native-typed-array-shape-reuse-2026-09-06.json`](evidence/vj-native-typed-array-shape-reuse-2026-09-06.json).
+[`evidence/vj-native-typed-array-shape-reuse-2026-09-06.json`](evidence/vj-native-typed-array-shape-reuse-2026-09-06.json) (unavailable).
 
 This accepts only the bounded typed-row JSON shape-reuse increment. The result
 array and typed-row sidecar remain request-owned managed handles; the complete
@@ -15515,7 +15514,7 @@ cleanly. The route profile recorded zero managed HTTP materializations, zero
 dynamic boundary entries, zero managed handler or middleware calls, 200 typed
 database parameter calls, 199 typed-shape cache hits with one miss, and zero
 forced shutdown. Evidence is recorded in
-[`evidence/vj-native-json-response-scope-elision-2026-09-06.json`](evidence/vj-native-json-response-scope-elision-2026-09-06.json).
+[`evidence/vj-native-json-response-scope-elision-2026-09-06.json`](evidence/vj-native-json-response-scope-elision-2026-09-06.json) (unavailable).
 
 This accepts only the bounded direct-response argument-scope elision increment.
 The general continuous database-to-handler-to-JSON region, shape and
@@ -15546,7 +15545,7 @@ zero-status shutdown. The route retained 201 borrowed-frame entries, zero
 managed HTTP materializations, zero dynamic boundary entries, 199 typed JSON
 shape cache hits, one typed JSON shape miss, 200 typed query-parameter calls,
 and zero string-column database calls. Evidence is recorded in
-[`evidence/vj-native-db-typed-row-plan-reuse-2026-09-06.json`](evidence/vj-native-db-typed-row-plan-reuse-2026-09-06.json).
+[`evidence/vj-native-db-typed-row-plan-reuse-2026-09-06.json`](evidence/vj-native-db-typed-row-plan-reuse-2026-09-06.json) (unavailable).
 
 This accepts only the bounded database cursor-to-typed-storage plan-reuse
 increment. The complete continuous database-to-handler-to-JSON region,
@@ -15578,7 +15577,7 @@ and graceful zero-status shutdown. The route retained 201 borrowed-frame
 entries, zero managed HTTP materializations, zero dynamic boundary entries,
 199 typed JSON shape cache hits with one miss, 200 typed query-parameter calls,
 and zero string-column database calls. Evidence is recorded in
-[`evidence/vj-native-db-row-sidecar-ownership-2026-09-06.json`](evidence/vj-native-db-row-sidecar-ownership-2026-09-06.json).
+[`evidence/vj-native-db-row-sidecar-ownership-2026-09-06.json`](evidence/vj-native-db-row-sidecar-ownership-2026-09-06.json) (unavailable).
 
 This accepts only the bounded raw-sidecar ownership increment. The complete
 database-to-handler-to-JSON continuous region, dedicated ownership counters,
@@ -15607,7 +15606,7 @@ concurrency 16, reached readiness in `106.948583 ms`, observed
 `14956.9983 req/s`, and exited gracefully. The direct callback path currently
 does not register the JSON profile reporter, so this run makes no product-level
 zero-conversion claim. Evidence is recorded in
-[`evidence/vj-native-health-object-response-field-2026-09-06.json`](evidence/vj-native-health-object-response-field-2026-09-06.json).
+[`evidence/vj-native-health-object-response-field-2026-09-06.json`](evidence/vj-native-health-object-response-field-2026-09-06.json) (unavailable).
 
 This accepts only the bounded enclosing-object elision. The nested app and
 database wrappers, request-owned fields, final writer buffer, transport copy,
@@ -15640,7 +15639,7 @@ current compiler. A real populated `/api/posts` run at concurrency 16 with
 200 distinct synthetic clients returned and validated 200/200 HTTP 200
 responses and exited without forced shutdown. Artifact and report hashes are
 recorded in
-[`evidence/vj-native-pure-bulk-struct-scope-elision-2026-09-06.json`](evidence/vj-native-pure-bulk-struct-scope-elision-2026-09-06.json).
+[`evidence/vj-native-pure-bulk-struct-scope-elision-2026-09-06.json`](evidence/vj-native-pure-bulk-struct-scope-elision-2026-09-06.json) (unavailable).
 
 This accepts only the bounded pure-constructor argument-scope increment. The
 complete database-to-handler-to-JSON continuous region, dedicated ownership
@@ -15663,7 +15662,7 @@ ten-level nested response-field fixture that exercises the overflow path. The
 C++20 runtime suite passed 10066/10066, the JSON suite passed 28/28, the
 ReleaseFast build passed, quick lint passed, and `git diff --check` passed.
 Evidence is recorded in
-[`evidence/vj-native-json-cycle-path-inline-storage-2026-09-06.json`](evidence/vj-native-json-cycle-path-inline-storage-2026-09-06.json).
+[`evidence/vj-native-json-cycle-path-inline-storage-2026-09-06.json`](evidence/vj-native-json-cycle-path-inline-storage-2026-09-06.json) (unavailable).
 
 This accepts only the bounded native JSON cycle-path storage increment. The
 complete database-to-handler-to-JSON continuous region, dedicated ownership
@@ -15691,7 +15690,7 @@ recorded `typed_row_layout_fast_paths=30`, `typed_shape_cache_hits=29`,
 `typed_shape_cache_misses=1`, `managed_materializations=0`, and
 `dynamic_boundary_entries=0`; the child exited with status zero. Evidence is
 recorded in
-[`evidence/vj-native-typed-row-field-offset-layout-2026-09-06.json`](evidence/vj-native-typed-row-field-offset-layout-2026-09-06.json).
+[`evidence/vj-native-typed-row-field-offset-layout-2026-09-06.json`](evidence/vj-native-typed-row-field-offset-layout-2026-09-06.json) (unavailable).
 
 This accepts only the bounded typed-row field-offset metadata increment. The
 complete database-to-handler-to-JSON continuous region, general call-target
@@ -15722,7 +15721,7 @@ The profile recorded `borrowed_frame_entries=201`,
 `managed_materializations=0`, `dynamic_boundary_entries=0`,
 `typed_row_layout_fast_paths=200`, `typed_shape_cache_hits=199`, and one
 typed-shape cache miss. Evidence is recorded in
-[`evidence/vj-native-api-header-response-commit-fusion-2026-09-06.json`](evidence/vj-native-api-header-response-commit-fusion-2026-09-06.json).
+[`evidence/vj-native-api-header-response-commit-fusion-2026-09-06.json`](evidence/vj-native-api-header-response-commit-fusion-2026-09-06.json) (unavailable).
 
 This accepts only the bounded API-header response-terminal fusion increment.
 The complete database-to-handler-to-JSON continuous region, dedicated
@@ -15754,7 +15753,7 @@ A fresh native VJBlog artifact served and validated 200/200 populated
 forced shutdown. This bounded sample is correctness and artifact evidence
 only: it is not a before-and-after comparison and receives no throughput
 credit. Evidence is recorded in
-[`evidence/vj-native-typed-result-status-slot-2026-09-06.json`](evidence/vj-native-typed-result-status-slot-2026-09-06.json).
+[`evidence/vj-native-typed-result-status-slot-2026-09-06.json`](evidence/vj-native-typed-result-status-slot-2026-09-06.json) (unavailable).
 
 This accepts only the bounded scalar typed-result control increment. The
 complete database-to-handler-to-JSON continuous region, general shape and
@@ -15786,7 +15785,7 @@ A fresh native VJBlog artifact served and validated 200/200 populated
 forced shutdown. This bounded sample is correctness and artifact evidence
 only: it is not a before-and-after comparison and receives no throughput
 credit. Evidence is recorded in
-[`evidence/vj-native-typed-result-row-count-2026-09-06.json`](evidence/vj-native-typed-result-row-count-2026-09-06.json).
+[`evidence/vj-native-typed-result-row-count-2026-09-06.json`](evidence/vj-native-typed-result-row-count-2026-09-06.json) (unavailable).
 
 This accepts only the bounded scalar row-count control increment. The result
 still carries a request-owned typed posts array for JSON serialization, so the
@@ -15816,7 +15815,7 @@ integration, and real public API HTTP integration passed. A fresh native
 VJBlog artifact served and validated 200/200 populated `/api/posts` responses
 at concurrency 16 with Keep-Alive and exited without forced shutdown. The
 bounded report and artifact hashes are recorded in
-[`evidence/vj-native-array-capacity-fusion-2026-09-06.json`](evidence/vj-native-array-capacity-fusion-2026-09-06.json).
+[`evidence/vj-native-array-capacity-fusion-2026-09-06.json`](evidence/vj-native-array-capacity-fusion-2026-09-06.json) (unavailable).
 
 This accepts only the bounded empty-allocation-plus-first-reserve increment.
 The request-owned typed posts array and final JSON response buffer remain
@@ -15843,7 +15842,7 @@ ReleaseFast build passed; native runtime strings passed 355/355; the C++20
 runtime suite passed 10129/10129; the JSON suite passed 28/28; both VJBlog
 lowering gates passed; real public API HTTP integration passed; and quick lint
 passed. The bounded evidence and IR hash are recorded in
-[`evidence/vj-native-response-status-fusion-2026-09-06.json`](evidence/vj-native-response-status-fusion-2026-09-06.json).
+[`evidence/vj-native-response-status-fusion-2026-09-06.json`](evidence/vj-native-response-status-fusion-2026-09-06.json) (unavailable).
 
 This accepts only the bounded response status and transport-policy fusion
 increment. It does not claim a database-failure HTTP sample or throughput
@@ -15880,7 +15879,7 @@ layout fast paths, 29 shape-cache hits with one miss, zero managed HTTP
 materializations, zero dynamic boundary entries, and exited cleanly. The
 compiler-free startup and route-boundary
 gates also passed. Evidence is recorded in
-[`evidence/vj-native-db-typed-row-sidecar-capacity-2026-09-06.json`](evidence/vj-native-db-typed-row-sidecar-capacity-2026-09-06.json).
+[`evidence/vj-native-db-typed-row-sidecar-capacity-2026-09-06.json`](evidence/vj-native-db-typed-row-sidecar-capacity-2026-09-06.json) (unavailable).
 
 This accepts only the bounded typed database-row sidecar capacity increment.
 The request-owned typed array and final response buffer remain managed
@@ -15916,7 +15915,7 @@ concurrency 16, exited with code 0 without forced shutdown, recorded 31
 borrowed-frame entries, zero managed HTTP materializations, one typed-row
 sidecar reservation, and zero typed-row sidecar growths. The report and
 artifact hashes are recorded in
-[`evidence/vj-native-direct-json-body-stream-2026-09-06.json`](evidence/vj-native-direct-json-body-stream-2026-09-06.json).
+[`evidence/vj-native-direct-json-body-stream-2026-09-06.json`](evidence/vj-native-direct-json-body-stream-2026-09-06.json) (unavailable).
 
 This accepts only the bounded direct and managed-frame JSON body streaming
 increment. `NativeJsonTextWriter` still owns a temporary `std::string`, the
@@ -15950,7 +15949,7 @@ populated detail responses at concurrency 16 and shut down cleanly. Its JSON
 profile recorded zero conversions, zero registry-based response-array fast
 paths, 400 direct response-array fast paths, 400 typed database direct handles,
 and 200 exact writer reservations. Evidence is recorded in
-[`evidence/vj-native-direct-response-array-2026-09-06.json`](evidence/vj-native-direct-response-array-2026-09-06.json).
+[`evidence/vj-native-direct-response-array-2026-09-06.json`](evidence/vj-native-direct-response-array-2026-09-06.json) (unavailable).
 
 This accepts only the bounded direct request-local response-array increment.
 Remaining Request/Response/JSON managed-value slots, request-owned typed-array
@@ -15987,7 +15986,7 @@ handle fast paths, 200 typed-row layout fast paths, one shape miss, 199 shape
 hits, one typed-row sidecar reservation, zero sidecar growths, zero managed
 HTTP materializations, zero managed handler or middleware calls, and exited
 cleanly. Evidence is recorded in
-[`evidence/vj-native-response-array-handle-fast-path-2026-09-06.json`](evidence/vj-native-response-array-handle-fast-path-2026-09-06.json).
+[`evidence/vj-native-response-array-handle-fast-path-2026-09-06.json`](evidence/vj-native-response-array-handle-fast-path-2026-09-06.json) (unavailable).
 
 This accepts only the bounded response-terminal raw-handle increment. The
 temporary JSON writer string, request-owned typed array, and transport copy
@@ -16025,7 +16024,7 @@ concurrency 16, recorded 200 compact typed-array allocations, zero compact
 promotions, 200 typed-row layout fast paths, 200 raw response-array handle
 fast paths, zero JSON conversions, zero managed HTTP materializations, and
 exited cleanly. Evidence is recorded in
-[`evidence/vj-native-compact-typed-db-array-2026-09-06.json`](evidence/vj-native-compact-typed-db-array-2026-09-06.json).
+[`evidence/vj-native-compact-typed-db-array-2026-09-06.json`](evidence/vj-native-compact-typed-db-array-2026-09-06.json) (unavailable).
 
 This accepts only the bounded compact typed database-row allocation and
 proven-lowering increment. The request-owned typed array and its sidecars,
@@ -16065,7 +16064,7 @@ allocations, zero compact promotions, 200 typed-row layout fast paths, 200 raw
 response-array handle fast paths, 200 response-writer reservations, zero
 post-reservation capacity growths, zero JSON conversion calls, zero managed HTTP
 materializations, and graceful shutdown. The raw report is recorded in
-[`evidence/vj-native-json-writer-reservation-2026-09-06.json`](evidence/vj-native-json-writer-reservation-2026-09-06.json).
+[`evidence/vj-native-json-writer-reservation-2026-09-06.json`](evidence/vj-native-json-writer-reservation-2026-09-06.json) (unavailable).
 
 This accepts only the bounded exact-reservation writer increment. The
 temporary JSON writer string, request-owned typed array and sidecars, and
@@ -16096,7 +16095,7 @@ populated `/api/posts` responses at concurrency 16. The profile recorded 400
 raw database-row ownership elisions, zero compact promotions, zero sidecar
 growths, zero response-writer growths, zero JSON conversion calls, zero
 managed HTTP materializations, and graceful shutdown. Evidence is recorded in
-[`evidence/vj-native-db-row-ownership-elision-2026-09-06.json`](evidence/vj-native-db-row-ownership-elision-2026-09-06.json).
+[`evidence/vj-native-db-row-ownership-elision-2026-09-06.json`](evidence/vj-native-db-row-ownership-elision-2026-09-06.json) (unavailable).
 
 This accepts only the bounded database-row ownership-sidecar elision. The
 request-owned typed array, typed field placeholders, raw string views and byte
@@ -16126,7 +16125,7 @@ and validated `200/200` populated `/api/posts` responses at concurrency 16.
 The profile recorded 400 field-slot elisions, 400 ownership elisions, zero
 compact promotions, zero sidecar growths, zero JSON conversion calls, zero
 managed HTTP materializations, and graceful shutdown. Evidence is recorded in
-[`evidence/vj-native-db-row-field-slot-elision-2026-09-06.json`](evidence/vj-native-db-row-field-slot-elision-2026-09-06.json).
+[`evidence/vj-native-db-row-field-slot-elision-2026-09-06.json`](evidence/vj-native-db-row-field-slot-elision-2026-09-06.json) (unavailable).
 
 This accepts only the bounded compact database-row field-slot increment. The
 request-owned typed array, row descriptors, raw string views and byte sidecar,
@@ -16154,7 +16153,7 @@ elisions, zero compact promotions, zero JSON conversions, zero managed HTTP
 materializations, zero response-writer growths, and graceful shutdown. The
 validation also fixed asynchronous native-tier IR lifetime by holding module
 references until the worker joined. Evidence is recorded in
-[`evidence/vj-native-db-row-descriptor-elision-2026-09-06.json`](evidence/vj-native-db-row-descriptor-elision-2026-09-06.json).
+[`evidence/vj-native-db-row-descriptor-elision-2026-09-06.json`](evidence/vj-native-db-row-descriptor-elision-2026-09-06.json) (unavailable).
 
 This accepts only the bounded compact database-row descriptor increment. The
 request-owned typed array, layout metadata, raw string views and byte sidecar,
@@ -16183,7 +16182,7 @@ and validated `200/200` populated `/api/posts` responses at concurrency 16
 with zero compact-row promotions, zero JSON conversions, zero managed HTTP
 materializations, and graceful shutdown. The optimized handler IR contained
 zero response scope pairs and two query scope pairs. Evidence is recorded in
-[`evidence/vj-native-json-response-all-scope-elision-2026-09-06.json`](evidence/vj-native-json-response-all-scope-elision-2026-09-06.json).
+[`evidence/vj-native-json-response-all-scope-elision-2026-09-06.json`](evidence/vj-native-json-response-all-scope-elision-2026-09-06.json) (unavailable).
 
 This accepts only the bounded all-terminal response-scope cleanup. Dynamic,
 managed, asynchronous, and non-empty aggregate scopes remain on their
@@ -16218,7 +16217,7 @@ materializations, and graceful zero-status shutdown. Observed throughput was
 `14098.1167` requests per second with p50 `0.721292 ms` and p95 `3.984583 ms`;
 this is artifact and correctness evidence only, not a performance credit or a
 Node comparison. Evidence is recorded in
-[`evidence/vj-native-db-typed-row-direct-handle-2026-09-06.json`](evidence/vj-native-db-typed-row-direct-handle-2026-09-06.json).
+[`evidence/vj-native-db-typed-row-direct-handle-2026-09-06.json`](evidence/vj-native-db-typed-row-direct-handle-2026-09-06.json) (unavailable).
 
 This accepts only the bounded direct typed-row handle increment. The
 request-owned typed array and sidecars, temporary JSON writer string, possible
@@ -16257,7 +16256,7 @@ conversion calls, zero response-writer growths, and graceful shutdown. Observed
 throughput was `13467.6353` requests per second with p50 `0.873541 ms` and p95
 `3.154083 ms`; this is artifact and correctness evidence only, not a
 performance credit or a Node comparison. Evidence is recorded in
-[`evidence/vj-native-json-response-direct-handle-2026-09-06.json`](evidence/vj-native-json-response-direct-handle-2026-09-06.json).
+[`evidence/vj-native-json-response-direct-handle-2026-09-06.json`](evidence/vj-native-json-response-direct-handle-2026-09-06.json) (unavailable).
 
 This accepts only the bounded direct typed-array response-consumer increment.
 The request-owned typed array and raw sidecars, remaining managed value slots,
@@ -16290,7 +16289,7 @@ observed `18359.9936` requests per second, p50 `0.642292 ms`, p95
 `2.753792 ms`, and zero JSON conversion calls. This is correctness and
 artifact evidence only, not a throughput credit or a Node comparison. The
 complete evidence is recorded in
-[`evidence/vj-native-health-typed-status-2026-09-06.json`](evidence/vj-native-health-typed-status-2026-09-06.json).
+[`evidence/vj-native-health-typed-status-2026-09-06.json`](evidence/vj-native-health-typed-status-2026-09-06.json) (unavailable).
 
 This accepts only the bounded typed health-status read increment. App and
 config field reads, dynamic JSON publication, deferred JSON streaming, writer
@@ -16326,7 +16325,7 @@ round measured `17104.4932` requests per second, p50 `0.663792 ms`, p95
 `2.90125 ms`, and zero JSON conversion calls. This is correctness and
 artifact evidence only, not a throughput credit or a Node comparison. Full
 evidence is recorded in
-[`evidence/vj-native-health-config-fixed-abi-2026-09-06.json`](evidence/vj-native-health-config-fixed-abi-2026-09-06.json).
+[`evidence/vj-native-health-config-fixed-abi-2026-09-06.json`](evidence/vj-native-health-config-fixed-abi-2026-09-06.json) (unavailable).
 
 This accepts only the bounded fixed health-configuration ABI increment. The
 complete `BlogConfig` cache remains managed internally for other handlers;
@@ -16353,7 +16352,7 @@ control. The ReleaseFast native runtime suite passed `357/357`, the C++20
 runtime suite passed `10064/10064`, the JSON suite passed `28/28`, and the real
 VJBlog route-boundary and HTTP API gates passed. Quick lint and diff checks
 passed. Evidence is recorded in
-[`evidence/vj-native-route-frame-promotion-2026-09-06.json`](evidence/vj-native-route-frame-promotion-2026-09-06.json).
+[`evidence/vj-native-route-frame-promotion-2026-09-06.json`](evidence/vj-native-route-frame-promotion-2026-09-06.json) (unavailable).
 
 This accepts only the bounded route-state preservation increment. Universal
 frame-sidecar entry, remaining managed Request/Response/JSON values, complete
@@ -16382,7 +16381,7 @@ then validated `200/200` `/health` and `/api/posts` bodies at concurrency 16,
 with `201` borrowed-frame entries, zero managed materializations, zero managed
 handler calls, zero deoptimizations, and graceful shutdown. Evidence is
 recorded in
-[`evidence/vj-native-call-target-identity-2026-09-06.json`](evidence/vj-native-call-target-identity-2026-09-06.json).
+[`evidence/vj-native-call-target-identity-2026-09-06.json`](evidence/vj-native-call-target-identity-2026-09-06.json) (unavailable).
 
 This accepts only the bounded compiler-registered call-target guard
 increment. Mutable route replacement invalidation, remaining managed
@@ -16411,7 +16410,7 @@ artifact validated `200/200` `/health` and `/api/posts` bodies at concurrency
 zero managed handler calls, zero deoptimizations, and graceful shutdown. Its
 JSON profile now reports `100` response-writer reservations, zero capacity
 growths, and zero conversion calls; the report is hashed in
-[`evidence/vj-native-direct-json-profile-registration-2026-09-06.json`](evidence/vj-native-direct-json-profile-registration-2026-09-06.json).
+[`evidence/vj-native-direct-json-profile-registration-2026-09-06.json`](evidence/vj-native-direct-json-profile-registration-2026-09-06.json) (unavailable).
 
 This accepts only the direct-writer observability correction. The
 `NativeJsonTextWriter` temporary string, possible transport copy, remaining
@@ -16442,7 +16441,7 @@ materializations, zero managed handler calls, zero deoptimizations, and `201`
 owned body writes. The JSON profile recorded `100` exact writer reservations,
 zero capacity growths, and zero conversion calls. The benchmark report and
 artifact hashes are recorded in
-[`evidence/vj-native-direct-json-owned-response-2026-09-06.json`](evidence/vj-native-direct-json-owned-response-2026-09-06.json).
+[`evidence/vj-native-direct-json-owned-response-2026-09-06.json`](evidence/vj-native-direct-json-owned-response-2026-09-06.json) (unavailable).
 
 This accepts only the bounded response-body transport ownership increment. The
 `NativeJsonTextWriter` temporary string remains, as do header construction,
@@ -16471,7 +16470,7 @@ artifact served and validated `200/200` responses at concurrency 16 with
 `typed_array_exact_size_fast_paths=100`, zero writer capacity growths, zero
 JSON conversions, zero HTTP managed materializations, zero managed handler
 calls, zero deoptimizations, and graceful shutdown. Evidence is recorded in
-[`evidence/vj-native-typed-array-json-size-cache-2026-09-06.json`](evidence/vj-native-typed-array-json-size-cache-2026-09-06.json).
+[`evidence/vj-native-typed-array-json-size-cache-2026-09-06.json`](evidence/vj-native-typed-array-json-size-cache-2026-09-06.json) (unavailable).
 
 This accepts only the bounded producer-maintained JSON reservation increment.
 The response writer allocation, header construction, remaining managed value
@@ -16503,7 +16502,7 @@ recorded `owned_body_writes=201` and `owned_raw_header_writes=201`, with zero
 HTTP managed materializations, zero managed handler calls, and zero
 deoptimizations. Its JSON profile retained zero conversions and zero writer
 capacity growths. Evidence and artifact hashes are recorded in
-[`evidence/vj-native-owned-raw-response-headers-2026-09-06.json`](evidence/vj-native-owned-raw-response-headers-2026-09-06.json).
+[`evidence/vj-native-owned-raw-response-headers-2026-09-06.json`](evidence/vj-native-owned-raw-response-headers-2026-09-06.json) (unavailable).
 
 This accepts only the bounded raw-header handoff increment. The native
 response writer allocation, request-local header construction, remaining
@@ -16542,7 +16541,7 @@ zero managed handler calls, and `398` shape-cache hits after two initial shape
 misses. The observed round measured `15694.7891` requests per second with p50
 `0.627375 ms` and p95 `3.249042 ms`; this is artifact and correctness evidence
 only, not a throughput credit or a Node comparison. Evidence is recorded in
-[`evidence/vjblog-native-taxonomy-typed-row-2026-09-06.json`](evidence/vjblog-native-taxonomy-typed-row-2026-09-06.json).
+[`evidence/vjblog-native-taxonomy-typed-row-2026-09-06.json`](evidence/vjblog-native-taxonomy-typed-row-2026-09-06.json) (unavailable).
 
 This accepts only the bounded real detail database-to-typed-array-to-JSON
 representation increment. The request-owned typed arrays and their sidecars,
@@ -16577,7 +16576,7 @@ at concurrency 16 and shut down cleanly. Its profiles recorded 400 direct
 single-integer query calls, zero pair calls, zero managed HTTP materializations,
 zero managed handler calls, zero deoptimizations, and the existing 400 compact
 typed-row appends without promotion. Evidence is recorded in
-[`evidence/vj-native-db-i64-single-query-2026-09-06.json`](evidence/vj-native-db-i64-single-query-2026-09-06.json).
+[`evidence/vj-native-db-i64-single-query-2026-09-06.json`](evidence/vj-native-db-i64-single-query-2026-09-06.json) (unavailable).
 
 This accepts only the bounded single-integer database parameter lowering
 increment. Dynamic and multi-parameter database arrays, request-owned typed
@@ -16609,7 +16608,7 @@ zero `vj_native_track_returned_value` calls. The native runtime string suite
 passed 363/363, the C++20 runtime suite passed 10083/10083, the JSON suite
 passed 28/28, and the response contract passed 9/9. The ReleaseFast build,
 quick lint, and diff checks passed. Evidence is recorded in
-[`evidence/vj-native-direct-response-array-tracker-2026-09-06.json`](evidence/vj-native-direct-response-array-tracker-2026-09-06.json).
+[`evidence/vj-native-direct-response-array-tracker-2026-09-06.json`](evidence/vj-native-direct-response-array-tracker-2026-09-06.json) (unavailable).
 
 A fresh cold-cache native VJBlog artifact served and validated 200/200
 populated `GET /api/posts/fixture-one` responses at concurrency 16 and shut
@@ -16651,7 +16650,7 @@ string suite passed `360/360`, the C++20 runtime suite passed `10874/10874`,
 the JSON suite passed `28/28`, and the response contract unit passed `9/9`.
 The clean ReleaseFast rebuild, lowering gate, quick lint, and diff check
 passed. Evidence and fresh artifact hashes are recorded in
-[`evidence/vj-native-db-string-single-query-2026-09-06.json`](evidence/vj-native-db-string-single-query-2026-09-06.json).
+[`evidence/vj-native-db-string-single-query-2026-09-06.json`](evidence/vj-native-db-string-single-query-2026-09-06.json) (unavailable).
 
 A fresh cold-cache O2 native VJBlog artifact served and validated `200/200`
 populated detail responses at concurrency 16 and shut down cleanly. Its
@@ -16696,7 +16695,7 @@ runtime string suite passed `360/360`, the C++20 runtime suite passed
 `10142/10142`, the JSON suite passed `28/28`, and the response contract passed
 `9/9`. The fresh ReleaseFast build, direct O3 nativeLinkEntry build, product
 lowering gate, quick lint, and diff check passed. Evidence is recorded in
-[`evidence/vj-native-fixed-struct-argument-scope-2026-09-06.json`](evidence/vj-native-fixed-struct-argument-scope-2026-09-06.json).
+[`evidence/vj-native-fixed-struct-argument-scope-2026-09-06.json`](evidence/vj-native-fixed-struct-argument-scope-2026-09-06.json) (unavailable).
 
 A fresh O2 native VJBlog artifact served and validated `200/200` populated
 detail responses at concurrency 16 and shut down cleanly. Its HTTP profile
@@ -16757,7 +16756,7 @@ writer reservations, and zero response-writer capacity growths. The observed
 round measured `16571.7245` requests per second with p50 `0.6415 ms` and p95
 `3.052375 ms`; this is artifact and correctness evidence only, not a
 throughput credit or a Node comparison. Evidence is recorded in
-[`evidence/vj-native-nested-json-response-descriptor-2026-09-06.json`](evidence/vj-native-nested-json-response-descriptor-2026-09-06.json).
+[`evidence/vj-native-nested-json-response-descriptor-2026-09-06.json`](evidence/vj-native-nested-json-response-descriptor-2026-09-06.json) (unavailable).
 
 This accepts only the bounded nested JSON response descriptor increment. The
 remaining Request/Response/JSON managed-value slots, request-owned typed
@@ -16800,7 +16799,7 @@ The observed round measured `12616.0742` requests per second with p50
 `0.894042 ms` and p95 `3.666542 ms`; this is artifact and correctness
 evidence only, not a throughput credit or a Node comparison. Evidence is
 recorded in
-[`evidence/vj-native-direct-response-array-consume-2026-09-06.json`](evidence/vj-native-direct-response-array-consume-2026-09-06.json).
+[`evidence/vj-native-direct-response-array-consume-2026-09-06.json`](evidence/vj-native-direct-response-array-consume-2026-09-06.json) (unavailable).
 
 This accepts only the bounded successful direct-response request-pool handoff.
 Typed-array allocation, raw typed sidecars, sidecar reset cost, deferred
@@ -16836,7 +16835,7 @@ zero conversions. The observed round measured `12074.2265` requests per
 second with p50 `1.01575 ms` and p95 `3.42675 ms`; this is artifact and
 correctness evidence only, not a throughput credit or a Node comparison.
 Evidence is recorded in
-[`evidence/vj-native-compact-sidecar-reset-2026-09-06.json`](evidence/vj-native-compact-sidecar-reset-2026-09-06.json).
+[`evidence/vj-native-compact-sidecar-reset-2026-09-06.json`](evidence/vj-native-compact-sidecar-reset-2026-09-06.json) (unavailable).
 
 This accepts only the bounded compact typed-row sidecar reset increment.
 Typed-array allocation, raw sidecar allocation, deferred response fields,
@@ -16866,7 +16865,7 @@ A freshly rebuilt native VJBlog API validated 200/200 populated detail bodies
 at c16 and exited zero without forced shutdown. This is product regression
 evidence; exact nested lifetime behavior is proved by the runtime regression.
 The retained result and artifact hashes are in
-[`evidence/vj-native-direct-array-nested-scope-2026-09-06.json`](evidence/vj-native-direct-array-nested-scope-2026-09-06.json).
+[`evidence/vj-native-direct-array-nested-scope-2026-09-06.json`](evidence/vj-native-direct-array-nested-scope-2026-09-06.json) (unavailable).
 This closes the nested-scope correctness defect in the consume increment only.
 P4-03, allocation boundaries, continuous-region proof, general invalidation,
 Node comparison, and Linux acceptance remain open.
@@ -17350,7 +17349,7 @@ Origin only on the non-empty branch, once for the later origin comparison.
 The source-level VM behavior remains the same, including whitespace-only
 Origin handling and configured/local development origin rules.
 
-Evidence: [trimmed request-header presence](evidence/vj-trimmed-header-presence-2026-09-08.md).
+Evidence: [trimmed request-header presence](evidence/vj-trimmed-header-presence-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -17390,7 +17389,7 @@ both `X-Request-ID` and `Retry-After`. Direct sinks and managed frame tokens
 apply the descriptors to owner-local state; unbridged aggregate callers retain
 the existing clone fallback. Unrelated response uses still reject fusion.
 
-Evidence: [direct custom response-header JSON terminal](evidence/vj-custom-response-header-json-terminal-2026-09-08.md).
+Evidence: [direct custom response-header JSON terminal](evidence/vj-custom-response-header-json-terminal-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -17425,7 +17424,7 @@ parameters. The handler passes the lookup fields directly and the intermediate
 the response contract remain unchanged. The remaining request fallback scope
 is preserved for non-sidecar execution.
 
-Evidence: [detail-handler aggregate copy elision](evidence/vj-detail-handler-aggregate-copy-elision-2026-09-08.md).
+Evidence: [detail-handler aggregate copy elision](evidence/vj-detail-handler-aggregate-copy-elision-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -17462,7 +17461,7 @@ the historical category-table and empty-description behavior. The generic
 repository API, typed database rows, single-integer query ABI, and response
 shape remain unchanged.
 
-Evidence: [static taxonomy SQL lowering](evidence/vj-detail-taxonomy-static-sql-2026-09-08.md).
+Evidence: [static taxonomy SQL lowering](evidence/vj-detail-taxonomy-static-sql-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -17496,7 +17495,7 @@ public `id: string`. The row decoder reads the integer once, and
 `postPayloadOnConnection` receives that integer directly. The public response
 shape is unchanged.
 
-Evidence: [detail numeric ID preservation](evidence/vj-detail-numeric-id-preservation-2026-09-08.md).
+Evidence: [detail numeric ID preservation](evidence/vj-detail-numeric-id-preservation-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -17538,7 +17537,7 @@ Verification:
 - Native populated detail workload passed `120/120`; VM/source passed `40/40`,
   both at concurrency `1/4/16/64` with clean exits and no forced shutdowns.
 - Evidence and raw-report hashes are recorded in
-  [detail taxonomy dispatch specialization](evidence/vj-detail-taxonomy-dispatch-specialization-2026-09-08.md).
+  [detail taxonomy dispatch specialization](evidence/vj-detail-taxonomy-dispatch-specialization-2026-09-08.md) (unavailable).
 
 This closes one dispatch boundary only. Remaining managed values, final response
 serialization, asynchronous recovery, startup image or snapshot production,
@@ -17565,7 +17564,7 @@ Verification:
 - Native populated detail workload passed `120/120`; VM/source passed `40/40`,
   both at concurrency `1/4/16/64` with clean exits and no forced shutdowns.
 - Evidence and raw-report hashes are recorded in
-  [detail lookup status-code dispatch](evidence/vj-detail-status-code-dispatch-2026-09-08.md).
+  [detail lookup status-code dispatch](evidence/vj-detail-status-code-dispatch-2026-09-08.md) (unavailable).
 
 This closes one branch-dispatch boundary only. Remaining managed values, final
 response serialization, asynchronous recovery, startup image or snapshot
@@ -17588,7 +17587,7 @@ slots and marks the complete return chain as fixed native storage. Ordinary
 managed `i64` struct representation remains unchanged for unrelated aggregate
 locals and functions.
 
-Evidence: [detail aggregate return-slot ABI](evidence/vj-detail-aggregate-return-slot-abi-2026-09-08.md).
+Evidence: [detail aggregate return-slot ABI](evidence/vj-detail-aggregate-return-slot-abi-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -17633,7 +17632,7 @@ categories and tags entries therefore publish one compact typed-array identity
 for failure, empty, and successful results. The generic
 `taxoListForPostIdOnConnection` entry keeps its dynamic contract unchanged.
 
-Evidence: [detail typed taxonomy array identity](evidence/vj-detail-typed-taxonomy-array-identity-2026-09-08.md).
+Evidence: [detail typed taxonomy array identity](evidence/vj-detail-typed-taxonomy-array-identity-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -17676,7 +17675,7 @@ The private scalar payload adapter performs the conversion only at the final
 response object literal. The legacy dynamic object adapter still converts the
 values to strings, and the public `PublicPostDetail` shape remains unchanged.
 
-Evidence: [detail numeric JSON boundary](evidence/vj-detail-numeric-json-boundary-2026-09-08.md).
+Evidence: [detail numeric JSON boundary](evidence/vj-detail-numeric-json-boundary-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -17714,7 +17713,7 @@ matching `vj_native_argument_scope_begin` through the supported pointer-use
 chain. Ordinary stores remain ownership escapes.
 
 ReleaseFast O2 evidence is recorded in
-[list typed-array identity](evidence/vj-list-typed-array-identity-2026-09-08.md).
+[list typed-array identity](evidence/vj-list-typed-array-identity-2026-09-08.md) (unavailable).
 The fresh IR contains one `direct_typed_array` kind, zero generic empty-array
 allocations, zero separate reserve calls, two typed database-row allocations,
 four fused JSON response terminals, and only the two query argument scopes.
@@ -17752,7 +17751,7 @@ recycled. The native HTTP profile reports transport boxed-cache hits and
 misses when `VJ_HTTP_PROFILE=1`; no public request field type or normalization
 rule changed.
 
-Evidence: [request transport boxed cache](evidence/vj-request-transport-boxed-cache-2026-09-08.md).
+Evidence: [request transport boxed cache](evidence/vj-request-transport-boxed-cache-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -17788,7 +17787,7 @@ resets it when the context is recycled. The native HTTP profile reports path
 boxed-cache hits and misses when `VJ_HTTP_PROFILE=1`; query removal, trimming,
 leading-slash normalization, and request-scope ownership are unchanged.
 
-Evidence: [request path boxed cache](evidence/vj-request-path-boxed-cache-2026-09-08.md).
+Evidence: [request path boxed cache](evidence/vj-request-path-boxed-cache-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -17823,7 +17822,7 @@ resets it when the context is recycled. The native HTTP profile reports query
 boxed-cache hits and misses when `VJ_HTTP_PROFILE=1`; query extraction and all
 request normalization rules are unchanged.
 
-Evidence: [request query boxed cache](evidence/vj-request-query-boxed-cache-2026-09-08.md).
+Evidence: [request query boxed cache](evidence/vj-request-query-boxed-cache-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -17860,7 +17859,7 @@ resets it when the context is recycled. The native HTTP profile reports method
 boxed-cache hits and misses when `VJ_HTTP_PROFILE=1`; method extraction and the
 public request contract are unchanged.
 
-Evidence: [request method boxed cache](evidence/vj-request-method-boxed-cache-2026-09-08.md).
+Evidence: [request method boxed cache](evidence/vj-request-method-boxed-cache-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -17896,7 +17895,7 @@ and resets it when the context is recycled. The native HTTP profile reports
 route-path boxed-cache hits and misses when `VJ_HTTP_PROFILE=1`; route selection
 and the public request contract are unchanged.
 
-Evidence: [request route-path boxed cache](evidence/vj-request-route-path-boxed-cache-2026-09-08.md).
+Evidence: [request route-path boxed cache](evidence/vj-request-route-path-boxed-cache-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -17935,7 +17934,7 @@ HTTP profile reports original-URL boxed-cache hits and misses when
 `VJ_HTTP_PROFILE=1`; URL normalization and the public request contract are
 unchanged.
 
-Evidence: [request original-URL boxed cache](evidence/vj-request-original-url-boxed-cache-2026-09-08.md).
+Evidence: [request original-URL boxed cache](evidence/vj-request-original-url-boxed-cache-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -17971,7 +17970,7 @@ resets it when the context is recycled. The native HTTP profile reports
 base-URL boxed-cache hits and misses when `VJ_HTTP_PROFILE=1`; the existing
 empty-string contract is unchanged.
 
-Evidence: [request base-URL boxed cache](evidence/vj-request-base-url-boxed-cache-2026-09-08.md).
+Evidence: [request base-URL boxed cache](evidence/vj-request-base-url-boxed-cache-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -18004,7 +18003,7 @@ The handler now names the unused parameter `_req` and removes the discarded
 read. Its typed health-state, schema-health, routing, and JSON response
 behavior are unchanged. No compiler or runtime compatibility path was added.
 
-Evidence: [VJBlog health dead request read](evidence/vjblog-health-dead-request-read-2026-09-08.md).
+Evidence: [VJBlog health dead request read](evidence/vjblog-health-dead-request-read-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -18045,7 +18044,7 @@ header names in one specialized case-insensitive pass, writes both standard
 values, and constructs one replacement `Response`. The general `setHeader`
 contract and response immutability are unchanged.
 
-Evidence: [VJ response transport headers single-clone evidence](evidence/vj-response-transport-single-clone-2026-09-08.md).
+Evidence: [VJ response transport headers single-clone evidence](evidence/vj-response-transport-single-clone-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -18084,7 +18083,7 @@ and malformed lines remain no-ops. The general `setHeader` contract,
 case-insensitive replacement behavior, response immutability, and native route
 behavior are unchanged.
 
-Evidence: [VJ default response headers single-clone evidence](evidence/vj-response-header-lines-single-clone-2026-09-08.md).
+Evidence: [VJ default response headers single-clone evidence](evidence/vj-response-header-lines-single-clone-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -18126,7 +18125,7 @@ behavior, missing values, and non-string text coercion are unchanged. The
 diagnostic fixture also now has an explicit `main` entrypoint so fresh module
 cache relinking exercises the formal linker contract.
 
-Evidence: [request header fallback lookup deduplication](evidence/vj-request-header-fallback-dedup-2026-09-08.md).
+Evidence: [request header fallback lookup deduplication](evidence/vj-request-header-fallback-dedup-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -18166,7 +18165,7 @@ profile is retained as a diagnostic boundary: VJ allocation counters do not
 include the removed driver-owned temporary buffers, so no GC allocation or
 throughput credit is assigned.
 
-Evidence: [VM database string-view boundary](evidence/vj-vm-db-string-view-2026-09-08.md).
+Evidence: [VM database string-view boundary](evidence/vj-vm-db-string-view-2026-09-08.md) (unavailable).
 
 This closes one VM database interop copy boundary only. Direct string
 materialization, the managed database-to-handler-to-JSON region, startup image
@@ -18189,7 +18188,7 @@ descriptor ABI; a generic replacement there exposed an existing non-string
 descriptor gap in a fresh native fixture. Keeping that path unchanged avoids a
 cross-backend semantic regression and keeps this task at its owning boundary.
 
-Evidence: [VJ header hit lookup deduplication](evidence/vj-header-hit-lookup-dedup-2026-09-08.md).
+Evidence: [VJ header hit lookup deduplication](evidence/vj-header-hit-lookup-dedup-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -18226,7 +18225,7 @@ use the later bounded adaptive cache described in the next execution entry;
 non-integer values retain the existing formatting path. No process-global
 string ownership is introduced.
 
-Evidence: [VM bounded integer string cache](evidence/vj-vm-integer-string-cache-2026-09-08.md).
+Evidence: [VM bounded integer string cache](evidence/vj-vm-integer-string-cache-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -18264,7 +18263,7 @@ after the existing type check, reusing the value already obtained by the first
 lookup. Missing fields, non-string values, and empty strings retain their
 existing fallback behavior.
 
-Evidence: [JSON string-default lookup deduplication](evidence/vj-json-string-default-lookup-dedup-2026-09-08.md).
+Evidence: [JSON string-default lookup deduplication](evidence/vj-json-string-default-lookup-dedup-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -18297,7 +18296,7 @@ non-string values. Present strings are copied once into the required owned
 result. Ordinary VJ objects and native JSON dynamic fields retain their
 existing behavior.
 
-Evidence: [direct JSON string-default builtin](evidence/vj-json-string-default-direct-builtin-2026-09-08.md).
+Evidence: [direct JSON string-default builtin](evidence/vj-json-string-default-direct-builtin-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -18330,7 +18329,7 @@ admission uses the same 20 percent stable-target miss policy as runtime
 feedback snapshots. This is a runtime dependency repair, not a framework
 special case.
 
-Evidence: [static direct-call feedback requeue](evidence/vj-static-direct-call-feedback-requeue-2026-09-08.md).
+Evidence: [static direct-call feedback requeue](evidence/vj-static-direct-call-feedback-requeue-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -18359,7 +18358,7 @@ values, and aggregate operations. The profile is derived from the graph that
 actually executes, so removed inline call nodes do not appear as residual
 boundaries.
 
-Evidence: [mid-tier graph-level acceptance profile](evidence/vj-mid-tier-graph-profile-2026-09-08.md).
+Evidence: [mid-tier graph-level acceptance profile](evidence/vj-mid-tier-graph-profile-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -18387,7 +18386,7 @@ member access in `vj_runtime_feedback_calls_function`. The worker now leaves
 the snapshot owned by the pending promotion until the owner completes
 publication, requeue, tracing, and cleanup.
 
-Evidence: [mid-tier feedback snapshot lifetime](evidence/vj-mid-tier-feedback-snapshot-lifetime-2026-09-08.md).
+Evidence: [mid-tier feedback snapshot lifetime](evidence/vj-mid-tier-feedback-snapshot-lifetime-2026-09-08.md) (unavailable).
 
 Verification:
 
@@ -18416,7 +18415,7 @@ objects and resume through the generic materializing owner path, preserving the
 direct fast path for eager shaped objects. This fixed the tier-up regression in
 which `Request.headers` was read from an unmaterialized inline null slot.
 
-Evidence: [typed lazy Request owner loop](evidence/vj-vm-request-frame-owner-loop-2026-09-09.md).
+Evidence: [typed lazy Request owner loop](evidence/vj-vm-request-frame-owner-loop-2026-09-09.md) (unavailable).
 
 Verification:
 
@@ -18446,7 +18445,7 @@ loaded so the request remains rooted without a duplicate context reference.
 The VM binding now follows the six-slot response-frame contract already used by
 the AOT/native owner.
 
-Evidence: [VM lazy Response frame owner loop](evidence/vj-vm-lazy-response-frame-2026-09-09.md).
+Evidence: [VM lazy Response frame owner loop](evidence/vj-vm-lazy-response-frame-2026-09-09.md) (unavailable).
 
 Verification:
 
@@ -18483,7 +18482,7 @@ owned failure so the caller cannot attempt a second response commit. The
 supported path therefore removes VJ-side `buildCustomHeaders` construction
 without adding a compatibility shim.
 
-Evidence: [VM direct Response JSON terminal](evidence/vj-vm-direct-response-json-terminal-2026-09-09.md).
+Evidence: [VM direct Response JSON terminal](evidence/vj-vm-direct-response-json-terminal-2026-09-09.md) (unavailable).
 
 Verification:
 
@@ -18520,7 +18519,7 @@ values when accessed. Explicit header mutation retains the existing immutable
 semantics. The native/AOT constructor and lazy field loader use the same
 deferred-header contract.
 
-Evidence: [VM default response header sidecar](evidence/vj-vm-default-response-header-sidecar-2026-09-09.md).
+Evidence: [VM default response header sidecar](evidence/vj-vm-default-response-header-sidecar-2026-09-09.md) (unavailable).
 
 Verification:
 
@@ -18563,8 +18562,8 @@ unsupported shapes, and direct or managed native capabilities retain explicit
 semantic fallback behavior. Native integrated lazy Responses preserve their
 sidecar through the matching native/AOT ABI.
 
-Evidence: [VM API transport header sidecar](evidence/vj-vm-api-transport-header-sidecar-2026-09-09.md),
-[VM request-context Response sidecar](evidence/vj-vm-request-context-response-sidecar-2026-09-09.md).
+Evidence: [VM API transport header sidecar](evidence/vj-vm-api-transport-header-sidecar-2026-09-09.md) (unavailable),
+[VM request-context Response sidecar](evidence/vj-vm-request-context-response-sidecar-2026-09-09.md) (unavailable).
 
 Verification:
 
@@ -18609,7 +18608,7 @@ is available to the standalone native stdlib object even when exhaustive
 runtime ABI metadata is disabled, because that object links the runtime in a
 later step.
 
-Evidence: [VM middleware Request frame](evidence/vj-vm-middleware-request-frame-2026-09-09.md).
+Evidence: [VM middleware Request frame](evidence/vj-vm-middleware-request-frame-2026-09-09.md) (unavailable).
 
 Verification:
 
@@ -18648,7 +18647,7 @@ representations retain the explicit full aggregate fallback. A focused
 contract test verifies the empty pre-routing metadata seen by global
 middleware.
 
-Evidence: [VM empty global middleware Request reuse](evidence/vj-vm-empty-global-middleware-reuse-2026-09-09.md).
+Evidence: [VM empty global middleware Request reuse](evidence/vj-vm-empty-global-middleware-reuse-2026-09-09.md) (unavailable).
 
 Verification:
 
@@ -18691,7 +18690,7 @@ isolated. The LLVM backend also now lowers integer-width casts with extension
 or truncation, fixing the invalid-width cast exposed by the removed closure
 capture.
 
-Evidence: [VM normal middleware continuation owner](evidence/vj-vm-middleware-continuation-owner-2026-09-09.md).
+Evidence: [VM normal middleware continuation owner](evidence/vj-vm-middleware-continuation-owner-2026-09-09.md) (unavailable).
 
 Verification:
 
@@ -18733,7 +18732,7 @@ LLVM backend declares the registered contract calls on demand for standalone
 native objects as well as minimal JIT modules, so the new owner contract is
 available without emitting an exhaustive runtime ABI.
 
-Evidence: [VM error-next middleware continuation owner](evidence/vj-vm-error-next-continuation-owner-2026-09-09.md).
+Evidence: [VM error-next middleware continuation owner](evidence/vj-vm-error-next-continuation-owner-2026-09-09.md) (unavailable).
 
 Verification:
 
@@ -18780,7 +18779,7 @@ The native runtime also exports the existing
 `vj_net_response_frame_with_request_context` ABI entry, completing the native
 link surface required by the Response context operation.
 
-Evidence: [VM API JSON terminal after empty route-middleware reuse](evidence/vj-vm-api-json-terminal-route-reuse-2026-09-09.md).
+Evidence: [VM API JSON terminal after empty route-middleware reuse](evidence/vj-vm-api-json-terminal-route-reuse-2026-09-09.md) (unavailable).
 
 Verification:
 
@@ -18828,7 +18827,7 @@ writer or compatibility path. Opt-in `VJ_VM_JSON_PROFILE=1` counters expose
 wrapper creation, deferred field volume, deferred serializer entry, and
 materialization.
 
-Evidence: [VM deferred static JSON payload slots](evidence/vj-vm-deferred-static-json-fields-2026-09-09.md).
+Evidence: [VM deferred static JSON payload slots](evidence/vj-vm-deferred-static-json-fields-2026-09-09.md) (unavailable).
 
 Verification:
 
@@ -18878,7 +18877,7 @@ VM JSON profile distinguishes direct streams and stream fallbacks. Double
 scalar formatting still reuses the existing JSON number encoder; this is not a
 universal zero-allocation claim.
 
-Evidence: [VM deferred static JSON direct stream](evidence/vj-vm-deferred-static-json-direct-stream-2026-09-09.md).
+Evidence: [VM deferred static JSON direct stream](evidence/vj-vm-deferred-static-json-direct-stream-2026-09-09.md) (unavailable).
 
 Verification:
 
@@ -18915,7 +18914,7 @@ owner-snapshot target only when the callsite has no execution observation and
 still emits a call-target guard, so observed misses, polymorphism, and global
 rebinding retain their existing dynamic semantics.
 
-Evidence: [static callable-global target snapshot](evidence/vj-vm-static-global-call-target-snapshot-2026-09-09.md).
+Evidence: [static callable-global target snapshot](evidence/vj-vm-static-global-call-target-snapshot-2026-09-09.md) (unavailable).
 
 Verification:
 
@@ -18951,7 +18950,7 @@ objects and dynamic fallbacks retain the established request-header behavior.
 VJBlog `apiRequestGuard` uses the semantic operation for its first Origin test
 and materializes the trimmed value only on the non-empty comparison branch.
 
-Evidence: [VM trimmed request-header presence](evidence/vj-vm-trimmed-header-presence-2026-09-10.md).
+Evidence: [VM trimmed request-header presence](evidence/vj-vm-trimmed-header-presence-2026-09-10.md) (unavailable).
 
 Verification:
 
@@ -18993,7 +18992,7 @@ owner-level byte submission core. The generic VJ reply ABI still validates
 and delegates to the same core, while Response-frame JSON no longer creates
 the temporary header string or intermediate reply aggregate.
 
-Evidence: [VM Response header owner submission](evidence/vj-vm-response-header-owner-2026-09-10.md).
+Evidence: [VM Response header owner submission](evidence/vj-vm-response-header-owner-2026-09-10.md) (unavailable).
 
 Verification:
 
@@ -19022,7 +19021,7 @@ admin-path exception. The callback now uses a callback-lifetime
 route selection. The view never crosses request release, await, transport
 commit, or an asynchronous continuation.
 
-Evidence: [Native borrowed request URI](evidence/vj-native-borrowed-request-uri-2026-09-10.md).
+Evidence: [Native borrowed request URI](evidence/vj-native-borrowed-request-uri-2026-09-10.md) (unavailable).
 
 Verification:
 
@@ -19055,7 +19054,7 @@ validation path. A real linked VJBlog run validated 500/500 populated
 responses at concurrency 16 and exited gracefully; the single diagnostic
 sample is not assigned throughput credit.
 
-Evidence: [VM Response owner metadata submission](evidence/vj-vm-response-owner-metadata-2026-09-11.md).
+Evidence: [VM Response owner metadata submission](evidence/vj-vm-response-owner-metadata-2026-09-11.md) (unavailable).
 
 This closes one lazy Response projection boundary only. The continuous
 Request/Response/JSON/database region, remaining managed activations and
@@ -19074,7 +19073,7 @@ semantics remain unchanged. Focused and full VM tests pass; a real linked
 VJBlog route sample validates all 500 responses and graceful shutdown, but the
 single sample receives no throughput credit.
 
-Evidence: [VM owner-stack handler entry](evidence/vj-vm-owner-stack-handler-entry-2026-09-11.md).
+Evidence: [VM owner-stack handler entry](evidence/vj-vm-owner-stack-handler-entry-2026-09-11.md) (unavailable).
 
 This closes one planned handler activation-window boundary only. The complete
 Request/Response/JSON/database region, remaining managed activations and
@@ -19093,7 +19092,7 @@ and cached baseline child activation. The machine emitter omits the redundant
 while removing one temporary value-stack round trip and prevents an inline
 candidate from bypassing the explicit discard contract.
 
-Evidence: [VM baseline discarded call result](evidence/vj-vm-baseline-discarded-call-result-2026-09-11.md).
+Evidence: [VM baseline discarded call result](evidence/vj-vm-baseline-discarded-call-result-2026-09-11.md) (unavailable).
 
 Verification:
 
@@ -19118,7 +19117,7 @@ normalization. They now operate on owned header views and materialize only the
 final language-visible value. Forwarded-for precedence, IPv6 handling, port
 removal, and HTTPS semantics remain unchanged.
 
-Evidence: [VM lazy Request network accessors](evidence/vj-vm-lazy-request-network-accessors-2026-09-11.md).
+Evidence: [VM lazy Request network accessors](evidence/vj-vm-lazy-request-network-accessors-2026-09-11.md) (unavailable).
 
 Verification:
 
@@ -19142,7 +19141,7 @@ canonicalization. It now borrows the value from the live Request owner and
 creates fallback storage only when both headers are absent. The view is
 consumed synchronously at the serialization boundary.
 
-Evidence: [VM Response request-ID view](evidence/vj-vm-response-request-id-view-2026-09-11.md).
+Evidence: [VM Response request-ID view](evidence/vj-vm-response-request-id-view-2026-09-11.md) (unavailable).
 
 Verification:
 
@@ -19167,7 +19166,7 @@ selected the matching image for each configuration and completed without
 Debug measured 21.185 ms for artifact load, 5.965 ms for VM image load, and
 0.54 s end to end; ReleaseFast measured 0.05 s end to end.
 
-Evidence: [VJ run auto-linked image warm start](evidence/vj-run-auto-linked-image-warm-start-2026-09-11.md).
+Evidence: [VJ run auto-linked image warm start](evidence/vj-run-auto-linked-image-warm-start-2026-09-11.md) (unavailable).
 
 This closes the build-identity-specific warm source-command selection proof.
 Cold source startup, process and CLI initialization, dynamic-library loading,
@@ -19183,7 +19182,7 @@ separate runtime dependency and returns after source execution. An isolated
 entry cache, and writes the adjacent compiler-fingerprint-authenticated linked
 startup image for the next invocation.
 
-Evidence: [VJ direct-run cache detachment](evidence/vj-direct-run-cache-detach-2026-09-15.md).
+Evidence: [VJ direct-run cache detachment](evidence/vj-direct-run-cache-detach-2026-09-15.md) (unavailable).
 
 The clean-cache fixture completed in `176.02 ms` internal runtime and recorded
 `module.aggregate.separate-admit`; the previous foreground aggregate-link
@@ -19217,7 +19216,7 @@ traffic. This is an admission-path optimization inspired by V8's authenticated
 snapshot/code-cache boundary; it is not a claim that VJ now has V8's complete
 snapshot object model.
 
-Evidence: [VJ startup image single-pass authentication](evidence/vj-startup-image-single-pass-auth-2026-09-15.md).
+Evidence: [VJ startup image single-pass authentication](evidence/vj-startup-image-single-pass-auth-2026-09-15.md) (unavailable).
 
 The clean-process startup-image gate and image contract pass after the change.
 The remaining warm-start owner is still bytecode table reconstruction and
@@ -19234,7 +19233,7 @@ FULL metadata artifacts retain the existing reflection/debugging contract.
 This removes non-execution data from the production artifact boundary and
 prevents its table allocation during deployment restore.
 
-Evidence: [VJ deployment debug-data separation](evidence/vj-deployment-debug-data-separation-2026-09-15.md).
+Evidence: [VJ deployment debug-data separation](evidence/vj-deployment-debug-data-separation-2026-09-15.md) (unavailable).
 
 The remaining artifact owner is still lazy recovery of function metadata and
 non-entry records. The next format change must provide explicit section
@@ -19249,7 +19248,7 @@ passed its image authentication. The restore path still performs complete
 structural metadata validation; standalone and non-authenticated bytecode
 loads retain identity validation.
 
-Evidence: [VJ authenticated graph validation](evidence/vj-authenticated-graph-validation-2026-09-15.md).
+Evidence: [VJ authenticated graph validation](evidence/vj-authenticated-graph-validation-2026-09-15.md) (unavailable).
 
 The current VJBlog image sample measured `artifact.load=39.672 ms` and
 `vm.load.metadata=11.889 ms`, while the clean-process restore gate remained
@@ -19265,7 +19264,7 @@ separate module-cache generations instead of sharing artifacts and rejecting
 them through manifest checks. ReleaseFast's second run hit its own cached graph
 and completed in 0.10 s with no source parsing or semantic analysis.
 
-Evidence: [VJ module cache build identity](evidence/vj-module-cache-build-identity-2026-09-11.md).
+Evidence: [VJ module cache build identity](evidence/vj-module-cache-build-identity-2026-09-11.md) (unavailable).
 
 This closes cross-build module-cache invalidation. Clean-cache first-use
 compilation, background prewarming, cold process startup, the Node comparison
@@ -19281,7 +19280,7 @@ normalization requires a different representation. Query and cookie parsing
 also use length-aware views. The views remain inside the request lifetime and
 never cross an asynchronous continuation.
 
-Evidence: [VM lazy Request source views](evidence/vj-vm-lazy-request-source-views-2026-09-11.md).
+Evidence: [VM lazy Request source views](evidence/vj-vm-lazy-request-source-views-2026-09-11.md) (unavailable).
 
 Verification:
 
@@ -19308,7 +19307,7 @@ now compares a length-aware caller view directly and creates only the final
 language string at the observable API boundary. Existing case-insensitive,
 missing-header, specialization, and lifetime semantics remain unchanged.
 
-Evidence: [VM lazy Request header view](evidence/vj-vm-lazy-request-header-view-2026-09-11.md).
+Evidence: [VM lazy Request header view](evidence/vj-vm-lazy-request-header-view-2026-09-11.md) (unavailable).
 
 Verification:
 
@@ -19330,7 +19329,7 @@ ASCII case-insensitive prefix and substring checks directly on the stable
 request-header view. JSON, URL-encoded, text, binary, multipart, and
 JSON-looking fallback behavior remains covered.
 
-Evidence: [VM lazy Request body Content-Type view](evidence/vj-vm-lazy-request-body-content-type-view-2026-09-11.md).
+Evidence: [VM lazy Request body Content-Type view](evidence/vj-vm-lazy-request-body-content-type-view-2026-09-11.md) (unavailable).
 
 Verification:
 
@@ -19354,7 +19353,7 @@ body detection also uses a trimmed view over the owned bytes. The parser still
 receives the original pointer and explicit length, preserving binary safety and
 all body-value branches.
 
-Evidence: [VM lazy Request body view](evidence/vj-vm-lazy-request-body-view-2026-09-11.md).
+Evidence: [VM lazy Request body view](evidence/vj-vm-lazy-request-body-view-2026-09-11.md) (unavailable).
 
 Verification:
 
@@ -19383,7 +19382,7 @@ measured `artifact.load` phase fell from `168.402 ms` to `117.071 ms` on the
 same host and image, a 30.3-percent reduction in this phase. The VM suite
 passed `389/389`, the ReleaseFast build passed, and `git diff --check` passed.
 
-Evidence: [prepared image CRC32 validation cost](evidence/vj-prepared-image-crc32-table-2026-09-11.md).
+Evidence: [prepared image CRC32 validation cost](evidence/vj-prepared-image-crc32-table-2026-09-11.md) (unavailable).
 
 This closes only the prepared-image checksum hot path. Full cold-process
 startup, clean-machine validation, snapshot portability, asynchronous I/O
@@ -19410,7 +19409,7 @@ passed `389/389`, the ReleaseFast build passed, the clean-process startup-image
 gate passed, and a real `/health` response confirmed restored database/schema
 readiness.
 
-Evidence: [prepared image verified bytecode deserialization](evidence/vj-prepared-image-verified-deserialize-2026-09-11.md).
+Evidence: [prepared image verified bytecode deserialization](evidence/vj-prepared-image-verified-deserialize-2026-09-11.md) (unavailable).
 
 This closes only duplicate bytecode checksum work inside prepared-image
 loading. Process startup, dynamic-library loading, VM metadata initialization,
@@ -19429,7 +19428,7 @@ responses with database/schema readiness. Their checksum phases measured
 and `85.196 ms` artifact load. The VM suite passed `389/389`, the ReleaseFast
 build passed, and the clean-process startup-image gate passed.
 
-Evidence: [prepared image CRC32 slicing](evidence/vj-prepared-image-crc32-slicing-2026-09-11.md).
+Evidence: [prepared image CRC32 slicing](evidence/vj-prepared-image-crc32-slicing-2026-09-11.md) (unavailable).
 
 This closes only the portable CRC32 throughput improvement. Hardware CRC
 dispatch, process startup, dynamic-library loading, VM metadata initialization,
@@ -19448,7 +19447,7 @@ The ReleaseFast VJBlog prepared-image trace measured `27.948 ms` for checksum,
 `389/389`, the ReleaseFast build passed, and the clean-process startup-image
 gate passed.
 
-Evidence: [prepared image hardware CRC32](evidence/vj-prepared-image-hardware-crc32-2026-09-11.md).
+Evidence: [prepared image hardware CRC32](evidence/vj-prepared-image-hardware-crc32-2026-09-11.md) (unavailable).
 
 This closes only the Apple arm64 hardware CRC32 path. Runtime CPU-feature
 dispatch on other AArch64 systems, process startup, dynamic-library loading,
@@ -19471,7 +19470,7 @@ compile time fell from approximately `552 ms` to `192 ms`. The run validated
 all response bodies and exited gracefully. These are scheduler evidence, not a
 throughput credit; the Node matrix and full P4-03 remain open.
 
-Evidence: [mid-tier promotion coalescing](evidence/vj-vm-mid-tier-promotion-coalescing-2026-09-11.md).
+Evidence: [mid-tier promotion coalescing](evidence/vj-vm-mid-tier-promotion-coalescing-2026-09-11.md) (unavailable).
 
 ## Prepared image metadata validation
 
@@ -19482,7 +19481,7 @@ validation succeeds, the deserializer now reads the authenticated profile and
 identity fields directly from the metadata header. Public query semantics and
 the serialized format remain unchanged.
 
-Evidence: [prepared image metadata validation](evidence/vj-prepared-image-metadata-validation-2026-09-11.md).
+Evidence: [prepared image metadata validation](evidence/vj-prepared-image-metadata-validation-2026-09-11.md) (unavailable).
 
 The fresh ReleaseFast real VJBlog image trace recorded
 `startup.image.prepared.deserialize=19.265 ms`,
@@ -19507,7 +19506,7 @@ materialization. The new proof rejects only another public Request/Response
 aggregate or a missing argument; the authenticated first-two-parameter and
 unsupported-Response-access checks remain intact.
 
-Evidence: [direct ordinary-handler frame eligibility](evidence/vj-vm-direct-handler-frame-eligibility-2026-09-11.md).
+Evidence: [direct ordinary-handler frame eligibility](evidence/vj-vm-direct-handler-frame-eligibility-2026-09-11.md) (unavailable).
 
 The real VJBlog O2 LLVM-IR gate now shows direct frame sidecars for `health`,
 `postsList`, and other verified ordinary handlers. The focused frame-header

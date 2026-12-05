@@ -29,8 +29,8 @@ The counts include startup and qualification; normalization is approximate, not 
 timed-only census. Inclusive phases overlap. Profiling perturbs CPU by 8.28–10.70%;
 all diagnostic scores are excluded. Clock subtraction is a sensitivity, not an
 unbiased correction. No exclusive CPU share or complete root cause is proven.
-See the [paired intervention](../plan/evidence/component-baseline-product-performance-stage-1791588246788647000/derived-comparison.json)
-and [post-integration diagnosis](../plan/evidence/component-baseline-phase-diagnostic-1791588567291502000/attribution-comparison.json).
+See the [paired intervention](../plan/evidence/component-baseline-product-performance-stage-1791588246788647000/derived-comparison.json) (unavailable)
+and [post-integration diagnosis](../plan/evidence/component-baseline-phase-diagnostic-1791588567291502000/attribution-comparison.json) (unavailable).
 
 Current source confirms the structural path:
 
@@ -222,5 +222,5 @@ calls/returns and allocating boundaries require fresh attribution; typed effect
 exits and allocating-helper collection protocols remain open.
 
 See the [current scoreboard](../plan/vj-mainstream-performance-scoreboard-2026-09-26.md),
-[paired performance](../plan/evidence/component-synchronous-owner-performance-stage-1791590233868957000/derived-comparison.json)
-and [paired diagnosis](../plan/evidence/component-synchronous-owner-phase-diagnostic-1791590416177123000/attribution-comparison.json).
+[paired performance](../plan/evidence/component-synchronous-owner-performance-stage-1791590233868957000/derived-comparison.json) (unavailable)
+and [paired diagnosis](../plan/evidence/component-synchronous-owner-phase-diagnostic-1791590416177123000/attribution-comparison.json) (unavailable).

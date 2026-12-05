@@ -160,5 +160,5 @@ Five-policy lightweight tracing places dependency preparation at 16.946–17.203
 
 Next startup work targets canonical compilation-session ownership of modules, semantic types and checked body facts. Repeated representation transfer is source-confirmed; redundant checking under identical context is not yet established. Preserve complete uncalled-body checking before effects. Full AOT object coverage is a separate correctness/coverage requirement and must not replace investigation of the largest measured source phase.
 
-[Raw reports, commands, verifier and hashes](../plan/evidence/cpp-invocation-action-owner-2026-10-03/README.md).
+[Raw reports, commands, verifier and hashes](../plan/evidence/cpp-invocation-action-owner-2026-10-03/README.md) (unavailable).
 [Ownership design](vj-cpp-invocation-action-owner-2026-10-03.md).

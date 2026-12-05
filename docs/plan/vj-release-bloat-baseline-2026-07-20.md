@@ -1,8 +1,7 @@
 # VJ Release Bloat Baseline
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 Date: 2026-07-20  
 Task: `MOD-001`  
@@ -20,9 +19,9 @@ trace results.
 
 The checked-in raw reports are:
 
-- [macos-aarch64.json](evidence/vj-release-bloat-baseline-2026-07-20/macos-aarch64.json)
-- [linux-aarch64.json](evidence/vj-release-bloat-baseline-2026-07-20/linux-aarch64.json)
-- [linux-x86_64.json](evidence/vj-release-bloat-baseline-2026-07-20/linux-x86_64.json)
+- [macos-aarch64.json](evidence/vj-release-bloat-baseline-2026-07-20/macos-aarch64.json) (unavailable)
+- [linux-aarch64.json](evidence/vj-release-bloat-baseline-2026-07-20/linux-aarch64.json) (unavailable)
+- [linux-x86_64.json](evidence/vj-release-bloat-baseline-2026-07-20/linux-x86_64.json) (unavailable)
 
 For macOS, extract the archive and run:
 

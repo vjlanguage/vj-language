@@ -21,8 +21,8 @@ verification; it adds no API or platform feature.
 
 ## Evidence and movement
 
-[Raw cohort](../plan/evidence/nominal-binding-attribution-20261019T030954Z/verification-scoped.json) ·
-[Byte seal](../plan/evidence/nominal-binding-attribution-20261019T030954Z/seal-scoped.json) ·
+[Raw cohort](../plan/evidence/nominal-binding-attribution-20261019T030954Z/verification-scoped.json) (unavailable) ·
+[Byte seal](../plan/evidence/nominal-binding-attribution-20261019T030954Z/seal-scoped.json) (unavailable) ·
 [Quantitative board](../plan/metrics/CURRENT.md).
 
 - Twelve baseline commands preserve six required failures on authenticated old

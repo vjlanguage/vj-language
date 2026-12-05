@@ -66,6 +66,6 @@ defect. It does not explain the complete remaining execution gap. Source startup
 median did not improve; filesystem coldness and independent listen readiness
 remain unknown. Node throughput remains a client-bound observed lower bound.
 
-See the [quantified comparison](../plan/evidence/component-execution-borrow-performance-stage-1791583750075224000/derived-comparison.json)
+See the [quantified comparison](../plan/evidence/component-execution-borrow-performance-stage-1791583750075224000/derived-comparison.json) (unavailable)
 and [scoreboard](../plan/vj-mainstream-performance-scoreboard-2026-09-26.md)
 for absolute values, ranges, gate disposition and next architecture investigation.

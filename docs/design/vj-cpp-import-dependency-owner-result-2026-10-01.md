@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: implemented and scoped acceptance passed. No statistically established
 end-to-end startup improvement; the full goal remains incomplete. C++ only.
@@ -30,7 +29,7 @@ one. No startup gain is claimed. Throughput paired ratio is 1.00178; CPU per
 response is 1.000; RSS is 0.99843. This stage corrects redundant graph work but
 does not solve the remaining runtime or startup architecture costs.
 
-[Controlled observations and intervals](../plan/evidence/cpp-import-dependency-owner-ordinary-ab-2026-10-01.json).
+[Controlled observations and intervals](../plan/evidence/cpp-import-dependency-owner-ordinary-ab-2026-10-01.json) (unavailable).
 
 ## Final five flags
 
@@ -56,7 +55,7 @@ Paired VJ/Node median ratios:
 | cpp-trace-jit | 1.561 | 1.542 | 0.382 | 2.999 | 2.730 | 1.092 |
 | cpp-whole-program-aot | 1.546 | 1.492 | 0.592 | 1.918 | 3.349 | 1.527 |
 
-The [stage manifest](../plan/evidence/cpp-import-dependency-owner-five-stage-2026-10-01.json)
+The [stage manifest](../plan/evidence/cpp-import-dependency-owner-five-stage-2026-10-01.json) (unavailable)
 contains both runtimes' absolute values, ranges, confidence intervals, flags,
 source and binary identities, and raw evidence links. Retained products and
 raw logs are under `zig-out/performance/ir-graph-assembly-2026-10-01/`.

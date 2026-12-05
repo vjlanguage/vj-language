@@ -105,13 +105,13 @@ performance qualification of that provider remain next work.
 
 ## Reproduction and archives
 
-[Extended evidence](../plan/evidence/cpp-trace-codegen-extended-2026-10-03/SHA256SUMS.json)
+[Extended evidence](../plan/evidence/cpp-trace-codegen-extended-2026-10-03/SHA256SUMS.json) (unavailable)
 retains each round, commands, helpers, frozen identities, environment, source
 ownership audit and design review. Local frozen executables remain under
 `zig-out/performance/cpp-trace-codegen-owner-2026-10-03`; do not overwrite them
 with admission-refactor products and reuse the old scores.
 
-[Admission evidence](../plan/evidence/cpp-native-codegen-admission-2026-10-03/SHA256SUMS.json)
+[Admission evidence](../plan/evidence/cpp-native-codegen-admission-2026-10-03/SHA256SUMS.json) (unavailable)
 retains before/after source snapshots, exact component/syntax/sanitizer commands,
 failures and successful qualifications. No binaries or runtime databases are
 archived. Both archives have verified SHA-256 manifests.

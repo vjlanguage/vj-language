@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 ## Scope and status
 
@@ -104,8 +103,8 @@ evidence directory. Reproduce serially with build_five.py, qualify_five.py,
 uncalled_import.py, compare_five.py and controlled_typed.py, preserving recorded
 source and binary identities. Never run builds alongside performance comparisons.
 
-- [All five metrics and intervals](../plan/evidence/cpp-package-root-owner-2026-10-02/summary.json)
-- [Controlled comparison](../plan/evidence/cpp-package-root-owner-2026-10-02/controlled-summary.json)
-- [Package fixtures](../plan/evidence/cpp-package-root-owner-2026-10-02/package-fixtures.json)
-- [Build identities](../plan/evidence/cpp-package-root-owner-2026-10-02/builds.json)
+- [All five metrics and intervals](../plan/evidence/cpp-package-root-owner-2026-10-02/summary.json) (unavailable)
+- [Controlled comparison](../plan/evidence/cpp-package-root-owner-2026-10-02/controlled-summary.json) (unavailable)
+- [Package fixtures](../plan/evidence/cpp-package-root-owner-2026-10-02/package-fixtures.json) (unavailable)
+- [Build identities](../plan/evidence/cpp-package-root-owner-2026-10-02/builds.json) (unavailable)
 - [Owner contract](vj-cpp-package-root-admission-2026-10-02.md)

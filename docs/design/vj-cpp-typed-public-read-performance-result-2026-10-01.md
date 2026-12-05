@@ -2,13 +2,12 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 ## Contract and limits
 
 The workload extends the original three routes to 19 fixed requests: pagination and out-of-range page normalization, published/hidden/absent posts, published/absent pages, year/month archives with expected 404 errors, feed, search, categories, and tags. Both C++ VJ and Node Express were validated against the independent literal populated-response oracle. These are specific request cases, not every parameter or all API semantics. Authentication, mutation, media, HTML, and complete lifecycle equivalence remain outside this result.
 
-One correctness sweep completed 190 responses per runtime. The uninstrumented load sweep used ten alternating pairs, concurrency 16, 10,000 requests per runtime per pair. All 200,000 measured responses validated status, body, and relevant headers. Both applications used the fixed populated-response-contract-v2 dataset. The ordinary C++ command was `vj run vjblog/api.vj`; this measurement disabled artifacts/caches to isolate cold-source compilation. Build identity is the namespace-owner candidate recorded in the [identity evidence](../plan/evidence/cpp-bound-namespace-owner-build-identities-2026-10-01.json).
+One correctness sweep completed 190 responses per runtime. The uninstrumented load sweep used ten alternating pairs, concurrency 16, 10,000 requests per runtime per pair. All 200,000 measured responses validated status, body, and relevant headers. Both applications used the fixed populated-response-contract-v2 dataset. The ordinary C++ command was `vj run vjblog/api.vj`; this measurement disabled artifacts/caches to isolate cold-source compilation. Build identity is the namespace-owner candidate recorded in the [identity evidence](../plan/evidence/cpp-bound-namespace-owner-build-identities-2026-10-01.json) (unavailable).
 
 ## Measured results
 
@@ -29,8 +28,8 @@ Current C++ CLI source (`src/main.cpp`) forces legacy execution caches off for C
 
 ## Evidence and reproduction
 
-- [Correctness sweep](../plan/evidence/cpp-bound-namespace-owner-typed-public-read-correctness-2026-10-01.json)
-- [Ten-round expanded workload](../plan/evidence/cpp-bound-namespace-owner-typed-public-read-c16-10000-2026-10-01.json)
+- [Correctness sweep](../plan/evidence/cpp-bound-namespace-owner-typed-public-read-correctness-2026-10-01.json) (unavailable)
+- [Ten-round expanded workload](../plan/evidence/cpp-bound-namespace-owner-typed-public-read-c16-10000-2026-10-01.json) (unavailable)
 
 Use the ordinary benchmark script with `BENCHMARK_VJBLOG_LANE=source`, `BENCHMARK_COMPARE_NODE=1`, `BENCHMARK_ROUNDS=10`, `BENCHMARK_CONCURRENCIES=16`, `BENCHMARK_REQUESTS=10000`, and the 19 paths recorded in `workload.paths` as comma-separated `BENCHMARK_WORKLOAD_PATHS`. Set the matching candidate `VJ_ARTIFACT_ROOT` and a fresh `BENCHMARK_OUTPUT`.
 
@@ -49,7 +48,7 @@ A fresh default-lane run used `vj run vjblog/api.vj` without source-lane cache o
 | cpuMsPerValidatedResponse | 0.128000 | 0.076500 | 1.671 | 1.662–1.684 | Pass |
 | rssBytesAtEnd | 89530368.000000 | 97255424.000000 | 0.919 | 0.917–0.956 | Pass |
 
-- [Default command: admitted measurement](../plan/evidence/cpp-ordinary-default-typed-public-read-c16-10000-2026-10-01.json)
-- [Earlier default sweep: unverified path, rejected](../plan/evidence/cpp-bound-namespace-owner-typed-default-public-read-c16-10000-2026-10-01.json)
-- [Default build identity](../plan/evidence/cpp-ordinary-default-typed-build-identity-2026-10-01.json)
-- [Progress publication delta](../plan/evidence/cpp-source-progress-publication-change-2026-10-01.patch)
+- [Default command: admitted measurement](../plan/evidence/cpp-ordinary-default-typed-public-read-c16-10000-2026-10-01.json) (unavailable)
+- [Earlier default sweep: unverified path, rejected](../plan/evidence/cpp-bound-namespace-owner-typed-default-public-read-c16-10000-2026-10-01.json) (unavailable)
+- [Default build identity](../plan/evidence/cpp-ordinary-default-typed-build-identity-2026-10-01.json) (unavailable)
+- [Progress publication delta](../plan/evidence/cpp-source-progress-publication-change-2026-10-01.patch) (unavailable)

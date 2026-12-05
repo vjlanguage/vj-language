@@ -1,23 +1,17 @@
 # VJ Language Reference
 
-<!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
-
-> Complete reference guide for the VJ programming language
+<!-- VJ-DOC-SCOPE: partial; reviewed 2026-12-05 -->
+> **Applicability:** Source-linked syntax reference. The grammar, feature
+> contracts, and executable tests remain the authorities for individual syntax
+> and runtime claims; this document is not a selected-product acceptance list.
 
 > This is user-facing reference documentation. The executable syntax source of
 > truth is the grammar builder and default LL(*) parser identified in
 > `docs/design/grammar.md`; examples here are checked independently and are not
 > a second grammar implementation.
-
-> **Honesty (VLDD-010):** Closing `VJLANG-GRAMMAR-*` does **not** mean the
-> language is design-defect free or commercially complete. Active design-defect
-> closure is owned by
-> [`docs/plan/vj-language-design-defect-closure-plan-2026-07-27.md`](../plan/vj-language-design-defect-closure-plan-2026-07-27.md)
-> (hard-any, runtime-checked `as T`, diagnostics path/span, native dynamic ABI,
-> reserved operators, empty-array refinement, interface boundary, typed-error
-> parity). Do not equate grammar-contract checkboxes with product readiness.
+>
+> Blocks marked `pseudocode` illustrate syntax or a backend-specific surface;
+> they are not standalone acceptance evidence for the selected product.
 
 ## Table of Contents
 
@@ -30,7 +24,7 @@
 7. [Functions](#functions)
 8. [Structs](#structs)
 9. [Pattern Matching](#pattern-matching)
-10. [Generics](language-reference.md) (retained section unavailable: `generics`)
+10. [Generic Functions](#generic-functions)
 11. [Error Handling](#error-handling)
 12. [Modules and Imports](#modules-and-imports)
 13. [Concurrency](#concurrency)
@@ -49,19 +43,11 @@ VJ combines the simplicity of modern scripting languages with the performance of
 
 ### Hello World
 
-```vj
+```vj,pseudocode
 func main() {
     println("Hello, VJ!")
 }
 ```
-
-### Design Philosophy
-
-- **Simple syntax**: Easy to read and write
-- **High performance**: Compiled with aggressive optimizations
-- **Strong typing**: Catch errors at compile time
-- **Memory safe**: Garbage collection with optional manual control
-- **Cross-platform**: Runs on Linux, macOS, and Windows
 
 ---
 
@@ -69,7 +55,7 @@ func main() {
 
 ### Comments
 
-```vj
+```vj,pseudocode
 // Single-line comment
 
 /*
@@ -92,23 +78,24 @@ func main() {
 
 Identifiers start with a letter or underscore, followed by letters, digits, or underscores:
 
-```vj
+```vj,pseudocode
 func main() {
     let variableName = 10
     let camelCase = 20
-    let unicodeName = "Unicode identifiers are supported by the lexer"
+    let 变量 = "UTF-8 identifiers are accepted by the lexer"
     println(variableName + camelCase)
-    println(unicodeName)
+    println(变量)
 }
 ```
 
 ### Keywords
 
-```
-as          break       catch       comptime    const       continue
-defer       delete      elif        else        enum        export
-false       finally     fn          for         from        func
-get         if          impl        import      in          instanceof
+```text
+activity    as          async       await       break       catch
+comptime    const       continue    defer       delete      elif
+else        effect      enum        export      false       finally
+fn          for         from        func        get         if
+impl        import      in          instanceof
 interface   let         macro       match       mod         mut
 new         null        operator    pub         readonly    return
 set         static      struct      super       this        throw
@@ -124,14 +111,16 @@ bindings and `export ... from` for re-exports.
 | Status | Keywords | Current language contract |
 |--------|-----------|---------------------------|
 | Implemented | `macro`, `operator` | Active syntax with parser and downstream regression ownership. |
+| Async syntax | `async`, `await` | Node-aligned async functions and sequential await; see the async/await contract below. |
+| Workflow syntax | `activity`, `effect` | Workflow declarations and effect clauses; see the workflow grammar specification. |
 | Reserved/rejected | `use` | `use ...` and `pub use ...` are rejected; use canonical imports and re-exports. |
-| Planned | None of the above | Future syntax requires a complete end-to-end contract before documentation changes. |
+| Other reserved keywords | All remaining listed keywords | Lexed as keywords; support depends on the documented grammar and backend surface. |
 
 ### Literals
 
 #### Integer Literals
 
-```vj
+```vj,pseudocode
 func main() {
     let decimal = 42
     let hex = 0xFF          // Hexadecimal
@@ -144,7 +133,7 @@ func main() {
 
 #### Floating-Point Literals
 
-```vj
+```vj,pseudocode
 func main() {
     let pi = 3.14159
     let scientific = 2.5e10
@@ -155,7 +144,7 @@ func main() {
 
 #### String Literals
 
-```vj
+```vj,pseudocode
 func main() {
     let simple = "Hello, World!"
     let single = 'Also valid'
@@ -180,7 +169,7 @@ func main() {
 
 #### Boolean and Null Literals
 
-```vj
+```vj,pseudocode
 func main() {
     let yes = true
     let no = false
@@ -206,17 +195,17 @@ func main() {
 | `bool` | Boolean value | `true`, `false` |
 | `string` | UTF-8 string | `"hello"` |
 | `void` | No value | Used for functions |
+| `null` | Null value | `null` |
 
 `int` and `float` are the only public numeric types. `int` uses a signed 64-bit
 representation with two's-complement wrapping arithmetic; integer division truncates
 toward zero and the remainder keeps the dividend's sign. `float` uses IEEE-754 binary64.
 Mixed `int`/`float` arithmetic and comparisons promote the integer operand to `float`.
 Names such as `i32`, `u64`, `f32`, and `f64` are backend IR terms, not VJ source types.
-| `null` | Null value | `null` |
 
 ### Type Annotations
 
-```vj
+```vj,pseudocode
 func main() {
     let x: int = 42
     let name: string = "Alice"
@@ -231,7 +220,7 @@ func main() {
 
 ### Arrays
 
-```vj
+```vj,pseudocode
 func main() {
     let numbers: [int] = [1, 2, 3, 4, 5]
     let names: [string] = ["Alice", "Bob", "Charlie"]
@@ -269,7 +258,7 @@ arrays, in VM and native execution.
 
 ### Tuple, Object, and Struct Literals
 
-```vj
+```vj,pseudocode
 struct Point {
     x: int
     y: int
@@ -315,7 +304,7 @@ implicit assignment into concrete scalars is forbidden; narrow with
 
 Grouping and tuple forms are intentionally distinct:
 
-```vj
+```vj,pseudocode
 func main() {
     let value = 1
     let left = 2
@@ -345,7 +334,7 @@ objects and arrays. Wrapping that value in `any` or sending it through
 
 ### Generic, Pointer, and Reference Types
 
-```vj
+```vj,pseudocode
 type Names = [string];
 type IntPointer = *int;
 type IntReference = &int;
@@ -364,7 +353,7 @@ nullable function types.
 
 ### Nullable Types
 
-```vj
+```vj,pseudocode
 func main() {
     let maybe: int? = null      // Can be int or null
     let value: int? = 42
@@ -381,7 +370,7 @@ func main() {
 
 ### Union Types
 
-```vj
+```vj,pseudocode
 func main() {
     mut result: int | string = "error"
     result = 42  // Also valid
@@ -405,7 +394,7 @@ descent. Unsupported compile-time inputs are rejected before code generation.
 
 ### Function Types
 
-```vj
+```vj,pseudocode
 func main() {
     let add: fn(int, int) -> int = (a: int, b: int) => a + b
     let greet: func(string) -> void = (name: string) => {
@@ -429,7 +418,7 @@ they do not define a function type.
 
 ### Variable Declaration
 
-```vj
+```vj,pseudocode
 func main() {
     // Immutable (default)
     let x = 42
@@ -452,7 +441,7 @@ func main() {
 
 ### Constants
 
-```vj
+```vj,pseudocode
 func main() {
     const PI = 3.14159
     const MAX_SIZE = 1024
@@ -465,7 +454,7 @@ func main() {
 
 ### Destructuring
 
-```vj
+```vj,pseudocode
 struct Point {
     x: int
     y: int
@@ -541,7 +530,7 @@ to `match` because those contexts define no failure branch.
 
 ### Assignment Operators
 
-```vj
+```vj,pseudocode
 func main() {
     mut x = 10      // Assignment
     x += 5          // Add and assign
@@ -584,7 +573,7 @@ spellings; the parser rejects executable expressions that rely on them.
 
 ### If Statement
 
-```vj
+```vj,pseudocode
 func main() {
     let x = 1
     mut grade = "F"
@@ -610,7 +599,7 @@ func main() {
 
 ### While Loop
 
-```vj
+```vj,pseudocode
 func main() {
     mut i = 0
     while i < 3 {
@@ -622,7 +611,7 @@ func main() {
 
 ### For Loop
 
-```vj
+```vj,pseudocode
 func main() {
     // C-style for loop
     for (mut i = 0; i < 3; i++) {
@@ -652,7 +641,7 @@ func main() {
 
 ### Break and Continue
 
-```vj
+```vj,pseudocode
 func main() {
     for (mut i = 0; i < 10; i++) {
         if i == 5 {
@@ -672,7 +661,7 @@ func main() {
 
 ### Function Declaration
 
-```vj
+```vj,pseudocode
 func add(a: int, b: int) -> int {
     return a + b
 }
@@ -695,7 +684,7 @@ func main() {
 
 ### Default Parameters
 
-```vj
+```vj,pseudocode
 func greet(name: string, greeting: string = "Hello") {
     println("${greeting}, ${name}!")
 }
@@ -708,7 +697,7 @@ func main() {
 
 ### Variadic Functions
 
-```vj
+```vj,pseudocode
 func printAll(numbers: any...) -> void {
     println(numbers)
 }
@@ -720,7 +709,7 @@ func main() {
 
 ### Lambda Expressions
 
-```vj
+```vj,pseudocode
 func apply(value: int, callback: func(int) -> int) -> int {
     return callback(value)
 }
@@ -745,7 +734,7 @@ func main() {
 
 ### Closures
 
-```vj
+```vj,pseudocode
 func counter() -> func() -> int {
     mut count = 0
     return () => {
@@ -764,7 +753,7 @@ func main() {
 
 ### Generic Functions
 
-```vj
+```vj,pseudocode
 func identity<T>(value: T) -> T {
     return value
 }
@@ -787,7 +776,7 @@ active example.
 
 ### Struct Declaration
 
-```vj
+```vj,pseudocode
 struct Point {
     x: float
     y: float
@@ -803,14 +792,14 @@ struct Rectangle {
 
 ### Creating Instances
 
-```vj
+```vj,pseudocode
 let origin = Point { x: 0, y: 0 }
 let rect = Rectangle { x: 10, y: 20, width: 100, height: 50 }
 ```
 
 ### Methods
 
-```vj
+```vj,pseudocode
 struct Point {
     x: float
     y: float
@@ -833,7 +822,7 @@ let dist = p1.distance(p2)  // 5.0
 
 ### Operator Overloading
 
-```vj
+```vj,pseudocode
 struct Vector2 {
     x: float
     y: float
@@ -859,7 +848,7 @@ spellings:
 - Unary: `-`, `!`, `~`.
 - Binary: `+`, `-`, `*`, `/`, `%`, `**`, `==`, `!=`, `<`, `>`, `<=`, `>=`,
   `&`, `|`, `^`, `<<`, and `>>`.
-- Index read: `operator[](self: Owner, index: IndexType) -> ValueType`.
+- Index read: `operator[](self: Owner, index: IndexType) (unavailable) -> ValueType`.
 
 Unary operators take exactly `self`; binary and index operators take `self`
 plus one operand. Operator parameters cannot be defaulted or variadic, and an
@@ -893,7 +882,7 @@ rejected before code generation. They have no active semantic or runtime owner.
 
 ### Generic Structs
 
-```vj
+```vj,pseudocode
 struct Box<T> {
     value: T
 }
@@ -913,7 +902,7 @@ let pair = Pair<string, int> { key: "age", value: 25 }
 
 ### Match Expression
 
-```vj
+```vj,pseudocode
 match value {
     0 => println("Zero"),
     1 => println("One"),
@@ -933,7 +922,7 @@ let description = match status {
 
 ### Tuple, Array, and OR Patterns
 
-```vj
+```vj,pseudocode
 match value {
     (left, right) => left + right,
     [head, ...rest] => head,
@@ -949,7 +938,7 @@ includes it.
 
 ### Struct Patterns
 
-```vj
+```vj,pseudocode
 match point {
     Point { x: 0, y: 0 } => println("Origin"),
     Point { x: 0, y } => println("On Y axis at ${y}"),
@@ -960,7 +949,7 @@ match point {
 
 ### Enum Payload Patterns
 
-```vj
+```vj,pseudocode
 enum Message {
     Empty,
     Text(string),
@@ -984,7 +973,7 @@ the complete `Message::Pair` variant.
 
 ### Guard Clauses
 
-```vj
+```vj,pseudocode
 match number {
     n if n < 0 => println("Negative"),
     n if n == 0 => println("Zero"),
@@ -996,6 +985,12 @@ match number {
 ---
 
 ## Error Handling
+
+The parser and legacy IR/bytecode emitters retain `try`/`catch`/`finally`
+handling. The selected `component-runtime` checked CFG currently rejects
+`STMT_TRY`, so this legacy syntax example does not establish support in ordinary
+source or checked-artifact execution. See the
+[component exception boundary](../design/vj-component-exception-control-flow.md).
 
 ### Try-Catch
 
@@ -1011,7 +1006,7 @@ not valid catch parameters. Catch dispatch is selected by the optional exception
 type annotation; destructuring the caught value must be done explicitly inside
 the catch block.
 
-```vj
+```vj,pseudocode
 try {
     let result = risky_operation()
     println(result)
@@ -1024,7 +1019,7 @@ try {
 
 ### Throwing Errors
 
-```vj
+```vj,pseudocode
 func divide(a: int, b: int) -> int {
     if b == 0 {
         throw Error("Division by zero")
@@ -1035,7 +1030,7 @@ func divide(a: int, b: int) -> int {
 
 ### Error Types
 
-```vj
+```vj,pseudocode
 struct FileError {
     message: string
     path: string
@@ -1058,7 +1053,7 @@ func readFile(path: string) -> string | FileError {
 
 ### Module Declaration
 
-```vj
+```vj,pseudocode
 // math.vj
 export func add(a: int, b: int) -> int {
     return a + b
@@ -1074,7 +1069,7 @@ func internalHelper() {
 `mod` is an inline namespace declaration, not a file import. Module bodies may
 contain declarations and nested modules; access their members with `::`:
 
-```vj
+```vj,pseudocode
 mod math {
     func add(left: int, right: int) -> int { return left + right }
     mod nested {
@@ -1088,7 +1083,7 @@ let fixed = math::nested::twice()
 
 ### Importing
 
-```vj
+```vj,pseudocode
 // Named imports
 import { PI, sqrt } from "std.math"
 
@@ -1122,7 +1117,7 @@ and `pub use ...` declarations are currently rejected. Re-export imported symbol
 
 VJ has five canonical export forms:
 
-```vj
+```vj,pseudocode
 export fn identity<T>(value: T) -> T { return value }
 export { localName, otherName as publicName }
 export { sourceName as publicName } from "./source"
@@ -1186,7 +1181,7 @@ Calling an `async` function returns a Promise immediately. Inside an
 settles (libuv macrotasks drive timers/IO). Prefer Node-like `async main`
 rather than sync `task.waitFor` ceremony around the pipeline.
 
-```vj
+```vj,pseudocode
 import task from "std.task"
 
 async func delayedOne() -> int {
@@ -1214,7 +1209,7 @@ Channels and actor syntax remain outside this contract. Mechanism gate:
 
 ### Compile-Time Evaluation
 
-```vj
+```vj,pseudocode
 const COMPILED_LIMIT: int = comptime (6 * 7)
 let values = comptime [1 + 2, comptime (4 * 5), 7]
 let pair = comptime ((6, "tuple"))
@@ -1242,7 +1237,7 @@ reuse a value from a stale source graph.
 
 ### Macros
 
-```vj
+```vj,pseudocode
 macro twice(value) { value + value }
 macro bundle(left, right) {
     ({ total: @twice(left), values: [left, right] })
@@ -1316,7 +1311,7 @@ continues to use tags inside `///` comments; those tags are not language syntax.
 
 ### Built-in Functions
 
-```vj
+```vj,pseudocode
 println(value)              // Print with newline
 print(value)                // Print without newline
 assert(condition)           // Runtime assertion
@@ -1336,9 +1331,9 @@ The following words are not currently reserved and remain legal identifiers.
 They are listed only as possible future language-design candidates; adding a
 feature requires an explicit lexer/parser/semantic contract and migration plan.
 ```
-abstract    await       class       extends     final
-implements  native      package     private     protected
-public      static      synchronized virtual    volatile
+abstract    class       extends     final        implements
+native      package     private     protected    public
+synchronized virtual    volatile
 with        yield
 ```
 

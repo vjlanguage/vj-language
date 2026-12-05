@@ -1,13 +1,11 @@
 # VJ and Node.js/V8 Architecture and Performance Gap Audit
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 **Date:** 2026-09-11
 **Reference runtime:** Node.js v26.8.2 with V8 14.6.202.34
-**Status:** Active engineering baseline; this document does not mark any VJ
-runtime milestone complete.
+**Status:** Historical VM-era research and evidence; not a current implementation baseline.
 
 ## Primary upstream source map
 
@@ -569,121 +567,36 @@ Primary references:
 - `https://github.com/nodejs/node/tree/v26.8.2/deps/v8/src`
 - `https://github.com/v8/v8/tree/14.6.202`
 
-## 1.1 V8 source-to-VJ implementation contract
+## Current scope and authority
 
-The following source-level mapping is the implementation contract for this
-audit. The Node.js tag is the exact shipped reference; the upstream V8 files
-are used to study current implementation structure and must not be treated as
-a reason to copy V8's JavaScript-specific object model or embedder APIs.
+This is a historical VM/V8 research and measurement record, not an active
+implementation baseline. Its VJ owner paths, acceptance rows, and implementation
+order describe the VM-era architecture and are not current work instructions.
 
-| V8 source mechanism | Relevant V8 source | VJ owner | Required VJ outcome |
-| --- | --- | --- | --- |
-| Bytecode dispatch and interpreter entry | `src/interpreter/interpreter.cc` | `src/vm/`, `src/bytecode/` | Start execution from validated bytecode without rebuilding source state |
-| Fast baseline compilation and batch admission | `src/baseline/baseline-batch-compiler.cc` | `src/vm/`, baseline code generator | Make baseline machine code cheap enough to enter before expensive mid-tier compilation |
-| Asynchronous optimizing compilation | `src/compiler-dispatcher/optimizing-compile-dispatcher.cc` | `src/vm/vm.cpp`, `src/vm/mid_tier_compiler.cpp` | Snapshot feedback immutably, compile off the listener loop, and publish only matching code |
-| Runtime feedback and speculative guards | V8 feedback-vector and inline-cache paths under `src/objects/` and `src/ic/` | `src/vm/runtime_feedback.cpp` | Track target, shape, representation, miss, escape, and dependency generations at each owner call site |
-| OSR and deoptimization | `src/codegen/`, `src/deoptimizer/`, tiering paths | `src/vm/`, `src/vm/mid_tier_compiler.cpp` | Translate live VJ slots precisely and resume the baseline/interpreter path after invalidation |
-| CFG-based mid-tier lowering | V8 Maglev sources under `src/maglev/` | `src/vm/mid_tier_compiler.cpp` | Admit stable multi-block managed regions instead of stopping at generic-call boundaries |
-| Startup snapshot and deserialization | `src/snapshot/snapshot.cc` | `src/startup/`, launcher and artifact code | Restore validated executable state without source-main semantic or code-generation work |
-| Code-cache identity and embedder integration | Node `src/compile_cache.cc`, V8 snapshot/cache contracts | launcher, artifact manifest, compiler identity code | Reject stale artifacts by source graph, runtime ABI, compiler identity, flags, and CPU target |
+The selected C++ checked-component product is described by the
+[current architecture map](../design/vj-current-architecture-2026-11-09.md).
+Its optimization boundary and current performance disposition are recorded in
+[feedback-driven optimized generations](../design/vj-feedback-optimized-generation-2026-11-02.md)
+and the [mainstream performance scoreboard](vj-mainstream-performance-scoreboard-2026-09-26.md).
+Release acceptance status is recorded by the
+[2026-11-03 GA inventory](vj-ga-release-readiness-inventory-2026-11-03.md).
+These records do not establish C++/Node parity: the GA inventory leaves the
+applicable cross-runtime and performance gates unknown, and it records the
+language/API support scope as unresolved.
 
-This table is deliberately stronger than a feature checklist: every row needs
-an owning implementation, a positive and negative test, VM/native evidence,
-and a product measurement. A source name, a registered opcode, or a passing
-unit test alone does not close the row.
+The dated checkpoints below remain evidence for their recorded VM generation
+and workload only. They do not transfer to the checked-component runtime.
+The Node.js/V8 references remain mechanism-research sources, not VJ contracts.
 
-The immediate implementation owner is the third and fourth rows as applied to
-the real VJBlog handler graph. `handlePostsList` now reaches asynchronous
-mid-tier compilation, but its measured graph still contains generic calls and
-dynamic managed boundaries. The next change must lower one complete stable
-Request/Response/JSON/database region with precise recovery, then prove that
-the same request path remains correct after a target miss, allocation failure,
-and deoptimization.
+---
 
-## 2. Architectural comparison
+## Superseded VM-era comparison and implementation order
 
-| Concern | Node.js/V8 design | Current VJ risk | Required VJ direction |
-| --- | --- | --- | --- |
-| Process startup | Native executable starts the runtime; startup state is restored from prebuilt runtime data where applicable. | `vj run file.vj` still pays source loading, lexing, parsing, semantic analysis, IR construction, and compilation on the critical path. | Make `run` select a validated prepared artifact first. Source compilation is a build operation, not the normal startup path. |
-| Initial execution | V8 executes bytecode through the interpreter and uses a baseline tier before expensive optimization. | VJ has executable tiers, but the source-to-first-request path and tier lifecycle are still coupled. | Separate load, baseline execution, feedback collection, background compilation, and code publication. |
-| Feedback | Feedback is collected during ordinary execution and consumed by compiler jobs. | VJ feedback and worker snapshots have required repeated lifetime and dependency repairs. | Use immutable, versioned feedback snapshots with explicit owner/dependency identity and bounded job admission. |
-| Optimization | Optimized code is installed with assumptions and deoptimization metadata. | VJ has mid-tier and deoptimization machinery, but large managed-value regions still fail admission. | Lower stable typed values into owner-preserved slots before region admission; retain precise recovery metadata only for observable boundaries. |
-| Dynamic calls | V8 specializes call sites while retaining a generic correctness path. | Request/Response, middleware, JSON, and database boundaries still create too many managed call and materialization edges. | Use fixed internal entry frames for proven signatures; materialize public objects only at actual escape/effect boundaries. |
-| Blocking I/O | Node keeps the event loop responsive and completes blocking work outside the listener path. | The async recovery and listener-loop separation gate remains open. | Make every blocking database/file operation produce a resumable continuation and resume on the event loop. |
-| Cache validity | Cached code/data is accepted only under matching source, runtime, compilation, and platform assumptions. | Prepared-image and linked-artifact identity has been repaired in pieces but is not yet a complete startup contract. | Define one cache key containing source/module graph, compiler identity, runtime ABI, feature flags, and CPU target. |
-| Memory ownership | V8 uses precise heap metadata and controlled object materialization. | Large typed aggregates and recovery roots inflate graph size and runtime work. | Measure live executable nodes, recovery recipes, root publication, allocations, and escapes separately; optimize the owning representation. |
-
-## 3. Root cause of the current `vj run` latency
-
-The dominant difference is not that VJ lacks a JIT switch. The normal VJ
-command currently behaves like a compiler driver plus runtime in one process.
-Node starts a prebuilt native runtime and asks V8 to execute or restore already
-prepared runtime representations. VJ therefore pays a fixed compilation tax
-before it can expose a listener, while Node pays mostly process and module-load
-cost for a small application.
-
-Adding a JIT alone cannot remove this tax. A JIT improves hot execution after
-the program has started; it does not make lexing, semantic analysis, IR
-construction, and first compilation free. VJ needs both a fast prepared-artifact
-startup path and a tiered runtime compiler.
-
-## 4. GA gates derived from the reference architecture
-
-The following gates are required before claiming Node-like runtime readiness:
-
-1. `vj run app.vj` uses a validated prepared artifact when one exists and
-   reports whether it restored or compiled.
-2. A clean cold start does not execute source-main semantic or code-generation
-   phases after artifact validation.
-3. Baseline execution can collect feedback without blocking the listener loop.
-4. Background compilation can publish code only when the module/runtime
-   identity and dependency generation still match.
-5. A real handler crosses Request, Response, JSON, and database operations
-   without repeated public-object materialization on the hot path.
-6. Blocking I/O suspends and resumes through an event-loop-owned continuation.
-7. VM and native behavior match for positive, negative, allocation, failure,
-   and cancellation cases.
-8. VJ and Node are measured with the same application semantics at concurrency
-   1, 4, 16, and 64, including cold start, warm startup, static response, and
-   database response.
-
-The compiler-side frame admission work now covers ordinary forwarding handlers
-with non-frame configuration arguments. This is an implementation step toward
-gate 5, not evidence that the full route has reached a continuous
-Request/Response/JSON/database region.
-
-The native-link boundary was repaired on 2026-09-11: standalone native
-executables now receive an explicit weak `NotHandled` provider for VM-only
-handler-entry symbols, while VM executables retain the strong handler-entry
-implementation. A real VJBlog native build and route-boundary check passed.
-This is link and entry-boundary evidence, not evidence that the full managed
-value region or startup gates are complete. See
-`docs/plan/evidence/vj-native-runtime-optional-vm-entry-link-2026-09-11.md`.
-
-The route-helper owner-frame boundary was reduced on 2026-09-11: typed and
-generic route transitions now reuse request-owned state instead of passing a
-duplicated wide argument window. This is aligned with V8's separation of live
-frame state from reconstructed call arguments, but the single VJ diagnostic
-matrix is not a throughput claim. Evidence:
-`docs/plan/evidence/vj-vm-route-helper-owner-frame-2026-09-11.md`.
-
-## 5. Immediate implementation order
-
-The typed database-result lowering owner has been advanced through the
-owner-preserved value-slot and typed-row boundaries. It is no longer the next
-implementation owner. The remaining product work must continue in this order:
-
-1. Close the continuous Request/Response/JSON/database native region.
-2. Close resumable blocking-I/O recovery outside the listener loop.
-3. Close prepared startup restore with a clean-process no-source-compile proof,
-   while separately reducing the unavoidable first source-entry compilation
-   cost through a baseline-oriented cold compiler path.
-4. Run the Node comparison matrix and publish only reproducible results.
-5. Select later optimization-tier work only after the preceding gates have
-   evidence.
-
-This order follows the V8 architecture boundary: remove startup work first,
-then make initial execution cheap, then optimize stable hot regions.
+The architecture comparison, `vj run` latency diagnosis, GA gate list, and
+implementation order in the September 2026 draft were superseded by later VM
+checkpoints and the checked-component product cutover. Their dated observations
+remain in the checkpoints below; use the current authority links above for
+product routing and acceptance.
 
 ## 7. 2026-09-16 mixed JSON initializer boundary
 

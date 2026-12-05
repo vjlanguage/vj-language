@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 **Status: no demonstrated performance gain by itself; superseded by the
 program-scoped ORC-session experiment.** Shared ownership reduces duplicate
@@ -38,7 +37,7 @@ validates three selected routes only; full application equivalence has not
 been established. All ten pairs passed the sampled route response contract.
 The earlier run that enabled startup tracing is attribution evidence, not a
 performance score. Uninstrumented raw data is in
-[`cpp-native-shared-closures-uninstrumented-releasefast-node-paired-2026-10-01.json`](../plan/evidence/cpp-native-shared-closures-uninstrumented-releasefast-node-paired-2026-10-01.json).
+[`cpp-native-shared-closures-uninstrumented-releasefast-node-paired-2026-10-01.json`](../plan/evidence/cpp-native-shared-closures-uninstrumented-releasefast-node-paired-2026-10-01.json) (unavailable).
 
 An instrumented diagnostic run after the change observed 24 backend compile events,
 736.31 ms aggregate backend compile duration, and 556.17 ms across 21 compile
@@ -46,8 +45,8 @@ events completed before first readiness. The pre-change diagnostic had 33
 events and 730.46 ms aggregate duration, with 549.34 ms before readiness. Event
 count fell, but aggregate compile cost and end-to-end readiness did not. This
 fails the design's performance acceptance gate. Raw evidence is in
-[`cpp-native-shared-closures-releasefast-node-paired-2026-10-01.json`](../plan/evidence/cpp-native-shared-closures-releasefast-node-paired-2026-10-01.json)
-and [`cpp-vjblog-native-current-startup-trace-2026-10-01.json`](../plan/evidence/cpp-vjblog-native-current-startup-trace-2026-10-01.json).
+[`cpp-native-shared-closures-releasefast-node-paired-2026-10-01.json`](../plan/evidence/cpp-native-shared-closures-releasefast-node-paired-2026-10-01.json) (unavailable)
+and [`cpp-vjblog-native-current-startup-trace-2026-10-01.json`](../plan/evidence/cpp-vjblog-native-current-startup-trace-2026-10-01.json) (unavailable).
 
 The more likely owning cause is repeated JIT-owner construction: each
 `CompiledProgram::compile` creates a new `orc::LLJIT`, and every independently
@@ -61,9 +60,9 @@ ownership, not yet a measured finding.
 
 Ten ordinary uninstrumented pairs established the startup and request baseline
 separately. Earlier raw data is in
-[`cpp-vjblog-native-current-startup-trace-2026-10-01.json`](../plan/evidence/cpp-vjblog-native-current-startup-trace-2026-10-01.json),
-[`cpp-vjblog-native-interface-workers1-releasefast-node-paired-2026-10-01.json`](../plan/evidence/cpp-vjblog-native-interface-workers1-releasefast-node-paired-2026-10-01.json),
-and [`cpp-vjblog-native-interface-workers4-releasefast-node-paired-2026-10-01.json`](../plan/evidence/cpp-vjblog-native-interface-workers4-releasefast-node-paired-2026-10-01.json).
+[`cpp-vjblog-native-current-startup-trace-2026-10-01.json`](../plan/evidence/cpp-vjblog-native-current-startup-trace-2026-10-01.json) (unavailable),
+[`cpp-vjblog-native-interface-workers1-releasefast-node-paired-2026-10-01.json`](../plan/evidence/cpp-vjblog-native-interface-workers1-releasefast-node-paired-2026-10-01.json) (unavailable),
+and [`cpp-vjblog-native-interface-workers4-releasefast-node-paired-2026-10-01.json`](../plan/evidence/cpp-vjblog-native-interface-workers4-releasefast-node-paired-2026-10-01.json) (unavailable).
 
 ## Ownership and invariants
 

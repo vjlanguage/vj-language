@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 All five frozen ReleaseFast builds completed ten alternating ordinary cold-source VJ/Node pairs over 19 public-read paths, concurrency 16. All 1,000,000 measured bodies and headers validated; all 100 processes exited normally. Source and retained binary identities passed checks. Rust was not changed.
 
@@ -14,7 +13,7 @@ All five frozen ReleaseFast builds completed ten alternating ordinary cold-sourc
 | cpp-trace-jit | 1.0567 | 0.5522 | 2.1023 | 1.9865 | 0.7234 |
 | cpp-whole-program-aot | 1.0538 | 0.6327 | 1.7808 | 2.0333 | 0.9907 |
 
-Ratios are paired VJ/Node medians. Absolute values, raw ratios and bootstrap 95% intervals are in the [summary](../plan/evidence/cpp-phi-exit-five-2026-10-02-summary.json). End RSS is not peak memory. Separate stage sweeps do not establish causal improvement. Controlled retained native before/after measurement completed; details follow. Hot artifact startup, broader workloads and complete lifecycle acceptance remain unproven.
+Ratios are paired VJ/Node medians. Absolute values, raw ratios and bootstrap 95% intervals are in the [summary](../plan/evidence/cpp-phi-exit-five-2026-10-02-summary.json) (unavailable). End RSS is not peak memory. Separate stage sweeps do not establish causal improvement. Controlled retained native before/after measurement completed; details follow. Hot artifact startup, broader workloads and complete lifecycle acceptance remain unproven.
 
 ## Controlled retained native comparison
 
@@ -30,6 +29,6 @@ Ten alternating before/after pairs validated 200,000 additional responses throug
 
 This controlled workload supports a 9.11% throughput increase, 8.11% p95 reduction and 6.57% CPU/response reduction. End RSS increased by 1.68%; startup improvement is not established because its interval includes 1. The intervention restores native compilation for previously rejected real route/policy functions. It does not explain the entire Node gap or complete the language goal.
 
-[Controlled result and identities](../plan/evidence/cpp-phi-exit-five-2026-10-02-native-ab-result.json). [Reproduction](../plan/evidence/cpp-phi-exit-five-2026-10-02-compare_retained_native.py).
+[Controlled result and identities](../plan/evidence/cpp-phi-exit-five-2026-10-02-native-ab-result.json) (unavailable). [Reproduction](../plan/evidence/cpp-phi-exit-five-2026-10-02-compare_retained_native.py) (unavailable).
 
 Review identified missing reproduction source-path gates in the sweep script. Cache sanitization and positive source/cache/artifact assertions were added. The same assertions independently passed every already measured VJ row in all five strategies; no benchmark was rerun for this gate-only correction.

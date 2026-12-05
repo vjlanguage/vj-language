@@ -19,7 +19,7 @@ Future package work must pass the [three-question review](../design/vj-agent-fir
 It needs reproducible identities, compatibility requirements, version-aligned API
 documentation, and explicit boundaries for dependency code execution. These are
 requirements to design and validate, not implemented capabilities claimed by this page.
-See [current source state](../design/vj-current-state-2026-10-02.md).
+See [current architecture](../design/vj-current-architecture-2026-11-09.md).
 
 Final Stage 9 GA decision: public onboarding stays on the release bundle path, and the first
 shipped public package-distribution lane may be an explicit npm-style transition path. A VJ-owned

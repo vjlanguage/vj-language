@@ -1,38 +1,40 @@
 # VJLang current architecture
 
-This diagram describes the ordinary product path in the repository as inspected
-on 2026-11-09. It follows the selected Zig-built C++ `component-runtime` path.
-The separate Rust/Cargo package is shown as an independent implementation scope,
-not as a stage in the ordinary product pipeline.
+This diagram follows the selected Zig-built C++ `component-runtime` product
+path. The separate Rust/Cargo package is an independent implementation scope,
+not a stage in the ordinary product pipeline.
 
 ## Product architecture
 
 ```mermaid
 flowchart TB
     Source["VJ source files"] --> CLI["vj CLI / launcher<br/>src/main.cpp"]
-    CLI --> Prep["Preprocess + parse<br/>preprocessor · ParserSession"]
+    CLI --> Prep["Preprocess + parse"]
     Prep --> AST["AST"]
-    AST --> Modules["Module loader + package compilation session<br/>imports · package closure · source lifetime"]
-    Modules --> Sem["Semantic analysis<br/>builtins · types · complete transitive static-import graph"]
-    Pack["Authenticated semantic interface packs"] -. "optional input; validated against source identity" .-> Modules
+    AST --> Modules["Module loading and package compilation"]
+    Modules --> Sem["Semantic analysis"]
+    Pack["Optional authenticated semantic interface packs"] -.-> Modules
     Sem --> Checked["Checked source program"]
-    Checked --> Publish["In-memory checked source publication"]
-    Artifact["Authenticated checked artifact"] --> Hydrate["Artifact validation + hydration"]
-    Hydrate --> Component
-    Publish --> Component["CheckedComponentProgram<br/>typed CFG · layouts · call/host plans"]
+    Checked --> Prepare["Prepare checked component"]
+    Prepare --> SourceRun["Source run<br/>in-memory component"]
+    SourceRun --> Component
+    Adjacent["Optional adjacent .vjp"] -.-> ArtifactPath
+    Artifact["Explicit checked artifact"] --> ArtifactPath["Validate + hydrate artifact"]
+    ArtifactPath --> Component["Executable checked component"]
+    Checked --> Build["build writes checked artifact"]
 
     Component --> Session["ComponentProductSession"]
     Session --> Scheduler["Component scheduler / job runtime"]
     Scheduler --> Exec["Component execution<br/>native image when admitted · typed-slot fallback"]
-    Exec --> Values["Component values, heap, frames, task and environment stores"]
+    Exec --> Values["Component execution state"]
     Exec <--> Host["Host capabilities and services"]
-    Host --> IO["stdout/stderr · filesystem · environment · clock"]
-    Host --> Net["HTTP server/client and networking"]
-    Host --> Data["SQLite / database services"]
+    Host --> IO["I/O services"]
+    Host --> Net["Network services"]
+    Host --> Data["Database services"]
     Exec --> Result["Product result / process exit status"]
 
-    Build["Zig build + guarded wrapper<br/>build.zig · scripts/maintenance/vj_build.sh"] -. "builds and selects product" .-> CLI
-    Tools["Adjacent tools and surfaces<br/>formatter · LSP · docgen · package CLI · VS Code extension"] -. "separate entry points; not all share execution path" .-> Source
+    BuildSystem["Zig build and guarded wrapper"] -. "builds selected product" .-> CLI
+    Tools["Formatter · LSP · docgen · package CLI · VS Code extension"] -. "separate entry points" .-> Source
 ```
 
 ## Separate implementation scope
@@ -46,26 +48,20 @@ flowchart LR
 ```
 
 The Rust graph is independent of the root Makefile's ordinary Zig/C++ product.
-Do not read Rust feature presence as ordinary product selection or as proof of
-parity with the C++ path.
+Rust features do not select the ordinary product or establish parity with C++.
 
 ## Reading the boundaries
 
-- Static semantic admission covers the entry module's transitive static-import
-  graph, including bodies that are not reached during execution. Component
-  lowering then creates executable plans for the admitted entry and its
-  reachable execution references.
-- Source `run` publishes a checked program in memory. `build` writes an artifact.
-  Artifact `run` admits the stored image. Both run paths enter
-  `vj_cpp_product_run_process`.
-- This is a source-routing architecture view, not a claim of complete language,
-  standard-library, platform, or performance acceptance. See the
-  [current source-state record](vj-current-state-2026-10-02.md) for evidence
-  limits and implementation details.
+- Current routing is defined by [`src/main.cpp`](../../src/main.cpp),
+  [`build/runtime.zig`](../../build/runtime.zig), and the [product runner](../../engine/cpp/src/cpp_product_runner.cpp).
+- This map records product selection and implementation scope. It does not
+  certify language, standard-library, platform, or performance acceptance.
+  Dated checkpoints are historical evidence; verify claims against current
+  owners before applying them.
 
 ## Source anchors
 
 - [C++ launcher](../../src/main.cpp) and [product runner](../../engine/cpp/src/cpp_product_runner.cpp)
-- [Artifact reader](../../engine/cpp/src/cpp_product_artifact_reader.cpp) and [execution tiers](../../engine/cpp/include/vj/component_job_runtime.hpp)
+- [Artifact reader](../../engine/cpp/src/cpp_product_artifact_reader.cpp), [execution tiers](../../engine/cpp/include/vj/component_job_runtime.hpp), and [runtime build](../../build/runtime.zig)
 - [Product build](../../build/runtime.zig), [tool build](../../build/tools.zig), and [build guard](../../scripts/maintenance/vj_build.sh)
 - [Rust package](../../engine/Cargo.toml) and [Rust launcher](../../engine/src/main.rs)

@@ -58,6 +58,6 @@ finite SQL barrier is correctness evidence and is excluded from performance.
 The full goal remains active and incomplete, with no newly closed final-goal
 condition inferred from these fixed-population counts.
 
-[Verification](../plan/evidence/http-drain-20261019T081859Z/verification.json)
-· [Seal](../plan/evidence/http-drain-20261019T081859Z/seal.json)
+[Verification](../plan/evidence/http-drain-20261019T081859Z/verification.json) (unavailable)
+· [Seal](../plan/evidence/http-drain-20261019T081859Z/seal.json) (unavailable)
 · [Progress board](../plan/metrics/CURRENT.md)

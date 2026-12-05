@@ -78,7 +78,7 @@ resolution, complete checking and executable materialization as separate proof
 obligations. No validation rule deletion or executable-demand shortcut is
 selected from these counts.
 
-[Raw evidence and frozen identities](../plan/evidence/cpp-validation-cost-owner-2026-10-03/README.md).
+[Raw evidence and frozen identities](../plan/evidence/cpp-validation-cost-owner-2026-10-03/README.md) (unavailable).
 The disabled-observer native control and fresh five-policy Node qualification
 are complete. The exact [five-policy results](vj-cpp-validation-five-policy-results-2026-10-03.md)
 validate 13 million responses and pass all 600 individual and 60 interval gates. The previous graph/export generation's

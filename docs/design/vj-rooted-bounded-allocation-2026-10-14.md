@@ -91,7 +91,7 @@ handoffs are zero; direct completions remain 1,281. Direct fallbacks are 47 and
 managed activations 3,676; shifted progress/promotion changes those counts and
 no unexplained one-count delta is described as a performance improvement.
 
-[Gate and acquisition evidence](../plan/evidence/rooted-bounded-allocation-20261014T115324Z/)
+[Gate and acquisition evidence](../plan/evidence/rooted-bounded-allocation-20261014T115324Z/) (unavailable)
 retains failed fixtures, the unresolved root-retention reproduction, identities,
 commands, review and five round links. Array attempt counts remain 637/889.
 Literal counts become 5,169 and String counts 1,042 because native scopes now
@@ -102,6 +102,6 @@ is 24.189664 ms with overlapping variation. No uninstrumented CPU/throughput
 benefit is established. All full independent performance metrics and Node
 ratios remain unknown.
 
-[Separate current startup](../plan/evidence/rooted-bounded-startup-20261014T120650Z/)
+[Separate current startup](../plan/evidence/rooted-bounded-startup-20261014T120650Z/) (unavailable)
 has five source and five fresh-artifact rounds. Internal listener medians are
 44.518 and 10.920 ms respectively, not full ready or first-response acceptance.

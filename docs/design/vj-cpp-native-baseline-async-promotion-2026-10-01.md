@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-01
 
@@ -101,8 +100,8 @@ counts, and fallback counts during the same ordinary route workload before
 choosing whether the owner needs a bounded compile queue or whether the
 representative functions are not eligible for native execution.
 
-See the [raw asynchronous comparison](../plan/evidence/cpp-native-current-1000-releasefast-node-2026-10-01.json)
-and the [synchronous baseline](../plan/evidence/cpp-native-sync-current-1000-releasefast-node-2026-10-01.json).
+See the [raw asynchronous comparison](../plan/evidence/cpp-native-current-1000-releasefast-node-2026-10-01.json) (unavailable)
+and the [synchronous baseline](../plan/evidence/cpp-native-sync-current-1000-releasefast-node-2026-10-01.json) (unavailable).
 
 ## Dispatch attribution after async tier-up
 
@@ -137,7 +136,7 @@ native eligibility by treating complex or async operations as scalar; each
 newly admitted CFG class needs semantic and side-effect tests.
 
 The exact Debug event counts and top per-function groups are recorded in the
-[dispatch trace summary](../plan/evidence/cpp-native-async-dispatch-trace-debug-summary-2026-10-01.json).
+[dispatch trace summary](../plan/evidence/cpp-native-async-dispatch-trace-debug-summary-2026-10-01.json) (unavailable).
 
 ## Longer sustained-load recheck
 
@@ -156,5 +155,5 @@ debug attribution points to substantial checked-interpreter execution for
 non-scalar database and request-routing operations, in addition to background
 compiler CPU.
 
-See the [10,000-request paired evidence](../plan/evidence/cpp-native-async-10000-releasefast-node-2026-10-01.json)
+See the [10,000-request paired evidence](../plan/evidence/cpp-native-async-10000-releasefast-node-2026-10-01.json) (unavailable)
 for absolute distributions and confidence intervals.

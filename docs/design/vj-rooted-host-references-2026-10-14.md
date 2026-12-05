@@ -69,7 +69,7 @@ complete replacement correctness passes.
 The rooted host callback now delegates nonallocating operations to its existing
 synchronous helper. Borrowed permission and emitter ABI are unchanged. Fast and
 Safe product, Safe scheduler/GC, product/compiler owner, middleware and complete
-Blog GA checks pass in [gate evidence](../plan/evidence/rooted-host-references-20261014T112050Z/).
+Blog GA checks pass in [gate evidence](../plan/evidence/rooted-host-references-20261014T112050Z/) (unavailable).
 The isolated fixture records three direct host completions with zero handoffs;
 the generated-string fixture records 27 variant completions and nine allocating
 String handoffs. The copied payload remains live across collection after its
@@ -77,7 +77,7 @@ original source is dead; unrelated garbage dies and retained results survive
 close and collection. C++ review reports no findings. Failed fixture acquisitions
 and their corrections are retained, including the missing collection lease.
 
-[Ordinary Blog evidence](../plan/evidence/rooted-host-reference-blog-20261014T114444Z/)
+[Ordinary Blog evidence](../plan/evidence/rooted-host-reference-blog-20261014T114444Z/) (unavailable)
 validates 65 responses, unchanged logical SQLite content and exit zero. Variant
 host declines are zero; historical Construct/Copy counts were 477/1,234. Total
 native handoffs change from 3,592 to 1,902. CALL_HOST handoffs change from 2,630
@@ -87,7 +87,7 @@ must not be equated to a fixed per-operation saving. Direct completions remain
 1,281 and direct fallbacks remain 46. Managed activations are 3,677. This is
 instrumented correctness/attribution evidence, not a throughput or CPU result.
 
-[Separate startup evidence](../plan/evidence/rooted-host-reference-startup-20261014T114445Z/)
+[Separate startup evidence](../plan/evidence/rooted-host-reference-startup-20261014T114445Z/) (unavailable)
 retains five source and five fresh-artifact rounds. Internal listener medians
 are 44.376 and 10.425 ms respectively. Full application-ready, first-response,
 throughput, p95, CPU, memory, AOT and all Node ratios remain unknown. No new

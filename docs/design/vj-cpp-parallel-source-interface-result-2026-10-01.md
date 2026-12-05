@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 **Status: rejected as a product optimization.** The experiment preserved full
 semantic analysis and ordinary `vj run`, but four workers did not produce a
@@ -49,8 +48,8 @@ content type, `nosniff` header, and body hashes for `/health`, `/api/posts`,
 and `/api/metadata`. Per-response CPU sampling rounded to zero or one third of
 a millisecond and cannot resolve this small difference.
 
-Raw measurements: [one worker](../plan/evidence/cpp-vjblog-native-interface-workers1-releasefast-node-paired-2026-10-01.json)
-and [four workers](../plan/evidence/cpp-vjblog-native-interface-workers4-releasefast-node-paired-2026-10-01.json).
+Raw measurements: [one worker](../plan/evidence/cpp-vjblog-native-interface-workers1-releasefast-node-paired-2026-10-01.json) (unavailable)
+and [four workers](../plan/evidence/cpp-vjblog-native-interface-workers4-releasefast-node-paired-2026-10-01.json) (unavailable).
 
 ## Decision
 

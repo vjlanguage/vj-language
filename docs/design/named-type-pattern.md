@@ -1,128 +1,31 @@
 # Named Type Pattern Contract
 
-<!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
+<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->
+> **Applicability:** Historical design and implementation record. The batch
+> entries below are dated evidence, not a current coverage matrix or acceptance
+> gate. Use current source and fixtures for behavior.
 
-Status: canonical design adopted; implementation remains open for broader
-lifecycle coverage. Batch 540 verified recursive nested-aggregate closure
-ownership snapshots for JSON sidecar entries. Batch 539 verified JSON wrapper
-serializable dynamic-sidecar clone/merge tree conversion. Batch 538 verified JSON wrapper dynamic-sidecar closure
-value retain/release. Batch 537 verified named dynamic-object closure field read
-ownership for registered raw environments. Batch 536 verified bounded indexed typed-object closure
-field read ownership for registered raw environments. Batch 535 verified typed dynamic-object closure field
-retain/release. Batch 524 verified non-escaping callable-parameter
-reclamation. Batch 523 verified dead-local closure automatic
-reclamation. Batch 522 verified discarded returned closure automatic
-reclamation. Batch 521 verified returned closure automatic reclamation
-after an immediate native call. Batch 520 verified local alloca-backed automatic
-reclamation after immediate native closure calls. Batch 519 verified direct
-immediate-call reclamation. Batch 518 verified discarded native non-escaping
-closures. Batch 515 verified comptime materialization of a
-captured closure inside a cross-module generic `any` field. Batch 516 also
-verified typed-struct JSON conversion through that boundary.
+This historical record preserves selected implementation evidence for named
+type patterns. The source links below describe current ownership and bounded
+fixture coverage.
 
-## Surface
+## Current behavior and owners
 
-Named type patterns use the existing pattern payload shape:
+The parser represents unqualified `Name(...)` as a type-pattern node and
+qualified `Owner::Variant(...)` as an enum-variant node. `TypeName { fields }`
+remains a struct pattern. Semantic analysis resolves the unqualified name and
+reports `Unknown type pattern` when it cannot resolve it; runtime lowering
+uses `IR_TYPE_IS` for a resolved type pattern.
 
-```vj
-match value {
-    int(number) => number + 1,
-    string(text) => text.length,
-    _ => 0
-}
-```
-
-The grammar form is `pattern_qualified_name ( pattern [ , pattern ]* )`.
-It does not introduce an `is` token and does not reactivate `typeof` or
-`instanceof`.
-
-Enum variants remain distinct and use a qualified name:
-
-```vj
-match signal {
-    Signal::Value(number) => number,
-    Signal::Empty => 0
-}
-```
-
-`TypeName { fields }` remains the existing typed struct-pattern form.
-
-## Resolution
-
-Semantic analysis resolves an unqualified name as a type pattern when it names
-a builtin, alias, struct, or union member type. A qualified `Owner::Variant`
-remains an enum variant pattern. An unresolved or ambiguous name is a
-diagnostic, never a runtime fallback.
-
-## Narrowing and payload binding
-
-For a subject of type `A | B`, `A(binding)` selects the `A` member and narrows
-the binding to `A` in the arm. The false path excludes the selected member
-only where the surrounding control-flow contract can prove that exclusion.
-Multiple payload patterns must match the resolved type's declared payload
-shape. Named type patterns are not enum exhaustiveness evidence.
-
-## Required implementation evidence
-
-The design is not implementation completion. The implementation task must add
-one AST owner and complete all of these paths:
-
-- RD and LL(*) parser parity and malformed-name diagnostics.
-- AST clone, compare, visitor, formatter, visualizer, and inventory ownership.
-- Semantic name resolution, payload typing, branch narrowing, and diagnostics.
-- IR lowering with VM/native parity and cross-module type identity.
-- Positive, negative, generic, nullable, union, formatter, and cross-module
-  product tests.
-
-No compatibility spelling, hidden builtin, or `typeof`/`instanceof` fallback
-is part of this contract.
-
-## Implementation split
-
-The first executable slice must establish a real runtime type-identity owner.
-`IR_VARIANT_IS` is only an enum-tag operation and cannot be reused for named
-type patterns. The implementation must add a typed identity operation (the
-current planned owner is `IR_TYPE_IS`) with matching bytecode and native
-lowering, then define the identity representation for primitive, alias,
-struct, union, nullable, and cross-module values before enabling the pattern.
-
-## Runtime identity slice
-
-The runtime identity owner now exists for the current scalar/container IDs:
-VM values expose `vj_value_runtime_type_id`, native lowering exposes
-`vj_rt_value_is_type`, and `IR_TYPE_IS` lowers through `BC_TYPE_IS` in the
-VM and through the native runtime helper. The first product slice now uses the
-existing `PATTERN_VARIANT` lifecycle with an explicit type-pattern flag for
-`int(binding)` and `string(binding)`, including parser, semantic binding,
-`IR_TYPE_IS` lowering, VM/native execution, and unknown-type rejection.
-Primitive aliases now reuse the underlying runtime identity. Union subjects now
-support member narrowing through primitive named patterns. Nullable subjects now
-support a non-null primitive named-pattern arm plus an explicit `null` arm in
-the VM/native product paths. A cross-module primitive alias now resolves to
-the same underlying runtime identity in both product paths. Cross-module union
-subjects now support primitive member matching through the same identity owner.
-Cross-module struct subjects now recover their typed object identity in native
-as well as VM execution. Cross-module generic struct subjects now preserve the
-applied field types for bindings and use the concrete applied IR identity. A
-generic nullable payload can now be bound through a cross-module named type
-pattern and matched through both its `null` and primitive arms with VM/native
-parity. Generic union payloads inside an applied cross-module struct now also
-support nested primitive named-pattern narrowing with VM/native parity. The
-same path now covers a nullable union payload with `null`, primitive, and
-string branches across the module boundary. A generic `any` payload also
-preserves runtime identity for `int`, `string`, and `null` values across
-that boundary. A mutable local copy of an imported generic any-bearing struct
-can also be changed, returned through an imported echo function, and still
-matched by the nested named-pattern identity owner.
-Return-context IR lowering now preserves the applied
-`ImportedMaybeBox<int>` identity when a nullable literal field cannot infer the
-generic argument, so direct cross-module nullable construction also matches
-the named-pattern identity contract. Generic `any` scalar and `null` payloads
-also preserve their dynamic runtime identity through JSON stringify/parse
-round-trips. Broader struct JSON conversion, clone/merge ownership,
-closure/comptime, and lifecycle combinations remain open.
+The implementation path is [`llstar_parser.cpp`](../../src/parser/llstar_parser.cpp),
+[`ast_patterns.cpp`](../../src/parser/ast_patterns.cpp),
+[`type_checker.cpp`](../../src/semantic/type_checker.cpp),
+[`ir_builder.cpp`](../../src/ir/ir_builder.cpp), and the bytecode/native
+emitters. Focused product fixtures cover primitive, alias, union, nullable, and
+cross-module patterns in [`tests/misc`](../../tests/misc) and
+[`native_pipeline_test.cpp`](../../tests/doctest/codegen/native_pipeline_test.cpp).
+They establish those cases only; they are not a general exhaustiveness or
+lifecycle guarantee.
 
 ## Batch 510 evidence: generic any JSON scalar/null round-trip
 

@@ -1,8 +1,7 @@
 # VJ Language Foreign Function Interface (FFI)
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 The FFI module provides a bounded C-function binding API. It can load a
 dynamic library, bind a symbol, marshal supported scalar values, and call the
@@ -388,5 +387,5 @@ void setup_math_ffi(VjVM* vm) {
 ## See Also
 
 - [include/vj/ffi.hpp](../../include/vj/ffi.hpp) - Full API reference
-- [tests/runtime/test_ffi.cpp](../../tests/runtime/test_ffi.cpp) - Usage examples
+- [tests/runtime/test_ffi.cpp](../../tests/runtime/test_ffi.cpp) (unavailable) - Usage examples
 - [src/runtime/ffi.cpp](../../src/runtime/ffi.cpp) - Implementation

@@ -2,7 +2,7 @@
 
 As of 2026-10-19T06:00:26.519882+00:00. **GRAY; goal active; performance and final equivalent evidence remain unknown/open.**
 
-[Observation](../plan/metrics/vj-progress-observation-2026-10-19-correctness-contract.json) · [Verification](../plan/evidence/contract-disposition-20261019T055232Z/verification.json) · [Byte seal](../plan/evidence/contract-disposition-20261019T055232Z/seal.json) · [Obligation inventory](../plan/evidence/contract-disposition-20261019T055232Z/inventory.json) · [Independent reviews](../plan/evidence/contract-disposition-20261019T055232Z/boundary-reviews.json).
+[Observation](../plan/metrics/vj-progress-observation-2026-10-19-correctness-contract.json) · [Verification](../plan/evidence/contract-disposition-20261019T055232Z/verification.json) (unavailable) · [Byte seal](../plan/evidence/contract-disposition-20261019T055232Z/seal.json) (unavailable) · [Obligation inventory](../plan/evidence/contract-disposition-20261019T055232Z/inventory.json) (unavailable) · [Independent reviews](../plan/evidence/contract-disposition-20261019T055232Z/boundary-reviews.json) (unavailable).
 
 ## Final-condition movement
 

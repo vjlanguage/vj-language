@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: implementation and acceptance in progress; no performance gain claimed.
 
@@ -53,7 +52,7 @@ shadowing (42). A fresh Debug build with assertions enabled passes all 34 CTests
 including reordered identities and opaque closure round-trip tests. These are
 correctness results; current performance and other-strategy acceptance remain
 pending. Raw product evidence is in
-[the correctness record](../plan/evidence/cpp-trace-function-identity-correctness-2026-10-01.json).
+[the correctness record](../plan/evidence/cpp-trace-function-identity-correctness-2026-10-01.json) (unavailable).
 
 The CMake test build uses the installed Xcode compiler and SDK with LLVM 18
 libraries. LLVM dependency imports formerly exposed the SDK C-header root as an
@@ -68,7 +67,7 @@ patching third-party headers. This does not change the guarded product build.
 All five guarded ReleaseFast product builds completed. Four ordinary product
 fixtures per strategy passed (20/20), including imported function returns and
 captured closure transport. See
-[all-strategy correctness](../plan/evidence/cpp-trace-function-identity-five-correctness-2026-10-01.json).
+[all-strategy correctness](../plan/evidence/cpp-trace-function-identity-five-correctness-2026-10-01.json) (unavailable).
 
 The revised trace product completed ten alternating VJ/Node pairs on the fixed
 19-path populated public-read workload, concurrency 16, 10,000 validated
@@ -87,7 +86,7 @@ ordinary cold source path and response status/body/header contract.
 This is a correctness repair with no claimed performance gain. Startup passes
 this workload's initial gate; trace throughput, CPU cost, and p95 still fail.
 The raw record includes all observations, spread, and 95% bootstrap intervals:
-[trace ordinary benchmark](../plan/evidence/cpp-trace-function-identity-public-read-c16-10000-2026-10-01.json).
+[trace ordinary benchmark](../plan/evidence/cpp-trace-function-identity-public-read-c16-10000-2026-10-01.json) (unavailable).
 The earlier five-strategy scores are prior binary measurements, not fresh
 performance conclusions for the rebuilt four other strategies. Full application
 coverage, graceful shutdown, and warm artifact startup remain unaccepted.

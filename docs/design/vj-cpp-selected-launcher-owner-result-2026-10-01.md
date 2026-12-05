@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 ## Root cause and boundary
 
@@ -20,12 +19,12 @@ All five ReleaseFast builds passed. C++ review approved both changes and confirm
 
 ## Evidence
 
-- [Before: ordinary default workload](../plan/evidence/cpp-ordinary-default-typed-public-read-c16-10000-2026-10-01.json)
-- [Before: launcher operation attribution](../plan/evidence/cpp-default-launcher-before-attribution-2026-10-01.json)
-- [Launcher/build ownership delta](../plan/evidence/cpp-launcher-execution-owner-change-2026-10-01.patch)
-- [CLI output publication delta](../plan/evidence/cpp-source-progress-publication-change-2026-10-01.patch)
-- [Routing and scalar correctness](../plan/evidence/cpp-launcher-selected-owner-correctness-2026-10-01.json)
-- [Five-strategy build identities](../plan/evidence/cpp-selected-launcher-owner-five-build-identities-2026-10-01.json)
+- [Before: ordinary default workload](../plan/evidence/cpp-ordinary-default-typed-public-read-c16-10000-2026-10-01.json) (unavailable)
+- [Before: launcher operation attribution](../plan/evidence/cpp-default-launcher-before-attribution-2026-10-01.json) (unavailable)
+- [Launcher/build ownership delta](../plan/evidence/cpp-launcher-execution-owner-change-2026-10-01.patch) (unavailable)
+- [CLI output publication delta](../plan/evidence/cpp-source-progress-publication-change-2026-10-01.patch) (unavailable)
+- [Routing and scalar correctness](../plan/evidence/cpp-launcher-selected-owner-correctness-2026-10-01.json) (unavailable)
+- [Five-strategy build identities](../plan/evidence/cpp-selected-launcher-owner-five-build-identities-2026-10-01.json) (unavailable)
 
 The build identities include binary hashes, source-input hashes, flags, dirty Git revision, and environment. C++ still has no owned source-free checked-program artifact format. This repair removes incompatible admission; it does not implement warm-artifact execution. Full application differential parity, including authentication, mutations, media, HTML, and complete lifecycle behavior, remains unverified.
 
@@ -48,11 +47,11 @@ Typed-slot passes all six sampled harness gates. Other strategies remain individ
 Build `zig build -Dcpp-solution=<flag> -Doptimize=ReleaseFast` using one of the five flags recorded in the identity evidence. Set `VJ_ARTIFACT_ROOT` to the matching measured artifact root or verified retained snapshot. Run `node scripts/benchmarks/run_vjblog_api_baseline.mjs` with `BENCHMARK_VJBLOG_LANE=default`, `BENCHMARK_COMPARE_NODE=1`, `BENCHMARK_ROUNDS=10`, `BENCHMARK_CONCURRENCIES=16`, `BENCHMARK_REQUESTS=10000`, `BENCHMARK_STARTUP_TRACE=0`, and the comma-separated 19 paths listed in the raw evidence as `BENCHMARK_WORKLOAD_PATHS`. Choose a new `BENCHMARK_OUTPUT`.
 
 ### Raw evidence
-- [native](../plan/evidence/cpp-selected-launcher-owner-five-native-public-read-c16-10000-2026-10-01.json)
-- [typed](../plan/evidence/cpp-selected-launcher-owner-five-typed-public-read-c16-10000-2026-10-01.json)
-- [tiered](../plan/evidence/cpp-selected-launcher-owner-five-tiered-public-read-c16-10000-2026-10-01.json)
-- [trace](../plan/evidence/cpp-selected-launcher-owner-five-trace-public-read-c16-10000-2026-10-01.json)
-- [aot](../plan/evidence/cpp-selected-launcher-owner-five-aot-public-read-c16-10000-2026-10-01.json)
+- [native](../plan/evidence/cpp-selected-launcher-owner-five-native-public-read-c16-10000-2026-10-01.json) (unavailable)
+- [typed](../plan/evidence/cpp-selected-launcher-owner-five-typed-public-read-c16-10000-2026-10-01.json) (unavailable)
+- [tiered](../plan/evidence/cpp-selected-launcher-owner-five-tiered-public-read-c16-10000-2026-10-01.json) (unavailable)
+- [trace](../plan/evidence/cpp-selected-launcher-owner-five-trace-public-read-c16-10000-2026-10-01.json) (unavailable)
+- [aot](../plan/evidence/cpp-selected-launcher-owner-five-aot-public-read-c16-10000-2026-10-01.json) (unavailable)
 
 ### Absolute values and variability
 
@@ -117,4 +116,4 @@ Units: readiness and p95 in milliseconds, CPU in milliseconds per validated resp
 
 Ten alternating baseline/candidate pairs used identical ordinary-default command paths, 19 request cases, concurrency 16, 190 validated responses per runtime per observation, and paired Node controls. All pairs qualified. Baseline readiness median was 137.798 ms; candidate median was 112.548 ms. The paired candidate/baseline median was 0.810, with bootstrap 95% interval 0.801–0.820. This confirms an approximately 19.0% startup improvement from the launcher ownership repair. The 190-response observations are startup evidence; sustained runtime conclusions use the separate 10,000-response sweeps above.
 
-- [Ordinary-command controlled comparison](../plan/evidence/cpp-launcher-owner-ordinary-typed-ab-2026-10-01.json)
+- [Ordinary-command controlled comparison](../plan/evidence/cpp-launcher-owner-ordinary-typed-ab-2026-10-01.json) (unavailable)

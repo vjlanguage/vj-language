@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 ## Scope and status
 
@@ -59,9 +58,9 @@ The source checker follows the must-dataflow principle described in [Rust compil
 
 Retained binaries and scripts: `zig-out/performance/cpp-direct-source-five-2026-10-02/`. Build flags, binary identities, raw results, fixture outputs and logs are preserved under `cpp-direct-source-five-2026-10-02-`.
 
-- [Builds](../plan/evidence/cpp-direct-source-five-2026-10-02-builds.json)
-- [Ordinary-command fixtures](../plan/evidence/cpp-direct-source-five-2026-10-02-initialization-fixtures.json)
-- [All metrics and identity verification](../plan/evidence/cpp-direct-source-five-2026-10-02-result.json)
-- [Typed-slot raw samples](../plan/evidence/cpp-direct-source-five-2026-10-02-cpp-typed-slot-interpreter.json)
-- [Build reproduction](../plan/evidence/cpp-direct-source-five-2026-10-02-build_five.py)
-- [Benchmark reproduction](../plan/evidence/cpp-direct-source-five-2026-10-02-compare_five.py)
+- [Builds](../plan/evidence/cpp-direct-source-five-2026-10-02-builds.json) (unavailable)
+- [Ordinary-command fixtures](../plan/evidence/cpp-direct-source-five-2026-10-02-initialization-fixtures.json) (unavailable)
+- [All metrics and identity verification](../plan/evidence/cpp-direct-source-five-2026-10-02-result.json) (unavailable)
+- [Typed-slot raw samples](../plan/evidence/cpp-direct-source-five-2026-10-02-cpp-typed-slot-interpreter.json) (unavailable)
+- [Build reproduction](../plan/evidence/cpp-direct-source-five-2026-10-02-build_five.py) (unavailable)
+- [Benchmark reproduction](../plan/evidence/cpp-direct-source-five-2026-10-02-compare_five.py) (unavailable)

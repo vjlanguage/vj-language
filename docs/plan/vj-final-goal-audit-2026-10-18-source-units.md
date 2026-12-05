@@ -4,7 +4,7 @@ Observation: 2026-10-18 Asia/Singapore. RED. Full original acceptance0/8. Known
 major blockers2. Goal active. Current source has scoped boundary verification,
 not complete replacement or equivalent-performance acceptance.
 
-[Acceptance evidence](evidence/source-unit-construction-20261017T230304Z/acceptance-scoped.json)
+[Acceptance evidence](evidence/source-unit-construction-20261017T230304Z/acceptance-scoped.json) (unavailable)
 records current producer/input identities, exact commands and scope limits.
 Fast/Safe each pass six core groups. Ordinary Fast CLI verifies17 exact source
 bindings across source/repeat/program/AOT. No Node comparison ran.

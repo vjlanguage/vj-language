@@ -96,4 +96,4 @@ Use the archived build, qualification, comparison, summary and final-verificatio
 
 These two workloads and response oracles do not prove complete language or application differential parity, all failure and lifecycle behavior, valid native-artifact hot startup, peak memory, long-duration stability or platform parity. Previously recorded scores belong to their own source generations. A proposal, successful build or scoped gate does not complete the language goal.
 
-[Archived raw reports, command records, source identities, logs, diagnostics and final audit](../plan/evidence/cpp-aot-fast-object-2026-10-03/README.md).
+[Archived raw reports, command records, source identities, logs, diagnostics and final audit](../plan/evidence/cpp-aot-fast-object-2026-10-03/README.md) (unavailable).

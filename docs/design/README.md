@@ -3,23 +3,26 @@
 ## Purpose
 Architecture, parser, IR, type system, and migration-related design decisions for VJ Language.
 
-## Current product policy
+## Current architecture
 
-- [Agent-first direction and change review](vj-agent-first-direction-2026-10-02.md)
-- [Current source state](vj-current-state-2026-10-02.md)
-- [Documentation reconciliation plan](../plan/vj-documentation-cleanup-2026-10-02.md)
+- [Current architecture map](vj-current-architecture-2026-11-09.md)
+
+## Product policy reference
+
+[Agent-first direction and change review](vj-agent-first-direction-2026-10-02.md)
+records product-level placement and priority decisions. Consult it when a change
+needs that judgment.
 
 ## Dated design records
 
 The records below are not a current implementation coverage matrix. Check each
 record's status, implementation scope, and evidence. Rust replacement decisions
-and later C++ records have different owners; consult the source-state reference
-for the reconciled scopes. No host language is selected by this index. Retired
-queues remain historical.
+and later C++ records have different owners; consult the current architecture map
+for active product routing, then verify implementation claims in source and tests.
+No host language is selected by this index. Retired queues remain historical.
 
 
 ### Replacement decisions recorded in September 2026
-- `vj-runtime-architecture-2026-09-28.md` - Replacement typed-CFG and runtime boundary; records selected semantics and workload-gated runtime decisions
 - `vj-source-parser-architecture-2026-09-27.md` - Replacement source parser architecture; dated parser design and implementation scope
 - `vj-source-frontend-module-graph-decision-2026-09-27.md` - Compilation-session module graph and eager static-check boundary
 - `vj-source-lexer-contract-2026-09-27.md` - Replacement source token and span contract
@@ -48,12 +51,15 @@ queues remain historical.
 - `vj-validated-cfg-artifact-decision-2026-09-28.md` - Versioned, input-validated CFG artifact for ordinary source and warm-artifact runs
 
 ### Historical architecture references
+- `vj-runtime-architecture-2026-09-28.md` - Rust runtime architecture and migration snapshot
 - `architecture-overview.md` - High-level compiler and runtime architecture overview
-- `architecture.md` - Architecture reference
+- `architecture.md` - Historical compiler/runtime architecture
 - `PARSER.md` - Parser design notes
-- `grammar.md` - Grammar design
-- `ir-specification.md` - IR specification
-- `types.md` - Type system design
+- `ir-specification.md` - Historical IR draft; current declarations are in `include/vj/ir.hpp`
+- `types.md` - Historical type-system notes
+
+### Checked language references
+- [`grammar.md`](grammar.md) - EBNF reference checked against the active grammar and language contract
 
 ### Historical C++ migration design
 - `architecture-decisions.md` - C++20 migration ADRs

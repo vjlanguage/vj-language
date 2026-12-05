@@ -133,12 +133,12 @@ helps agents verify invariants while increasing the compiler's proof obligations
 
 Evidence:
 
-- [Publication diagnosis](../plan/evidence/component-publication-probe-diagnostic-1791590709871869000/publication-attribution.json)
-  and [independent replay](../plan/evidence/component-publication-probe-diagnostic-1791590709871869000/diagnostic-independent-replay.json).
-- [Probe source/restoration](../plan/evidence/component-publication-probe-source-1791590605903067000/probe.json)
-  and [review](../plan/evidence/component-publication-probe-source-1791590605903067000/review-disposition.json).
-- [Ordinary CLI checks](../plan/evidence/component-publication-probe-cli-1791590617883011000/validation.json)
-  and [profile test](../plan/evidence/component-publication-probe-unit-1791590619025146000/validation.json).
+- [Publication diagnosis](../plan/evidence/component-publication-probe-diagnostic-1791590709871869000/publication-attribution.json) (unavailable)
+  and [independent replay](../plan/evidence/component-publication-probe-diagnostic-1791590709871869000/diagnostic-independent-replay.json) (unavailable).
+- [Probe source/restoration](../plan/evidence/component-publication-probe-source-1791590605903067000/probe.json) (unavailable)
+  and [review](../plan/evidence/component-publication-probe-source-1791590605903067000/review-disposition.json) (unavailable).
+- [Ordinary CLI checks](../plan/evidence/component-publication-probe-cli-1791590617883011000/validation.json) (unavailable)
+  and [profile test](../plan/evidence/component-publication-probe-unit-1791590619025146000/validation.json) (unavailable).
 
 ## Initial candidate contract
 
@@ -204,5 +204,5 @@ dynamic indices/tags/callable identity, reference authority, GC safe points, qua
 accounting, suspension, failure atomicity and cleanup. Do not stack local copies
 or remove checks without the owning proof/lifetime contract.
 
-See the [paired intervention](../plan/evidence/canonical-value-flow-performance-stage-1791591884789164000/derived-comparison.json)
+See the [paired intervention](../plan/evidence/canonical-value-flow-performance-stage-1791591884789164000/derived-comparison.json) (unavailable)
 and [current scoreboard](../plan/vj-mainstream-performance-scoreboard-2026-09-26.md).

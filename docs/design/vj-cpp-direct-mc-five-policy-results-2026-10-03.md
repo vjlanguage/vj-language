@@ -107,7 +107,7 @@ Current medians and intervals satisfy the initial fixed-workload thresholds, inc
 
 The preceding LLVM-None cohort had AOT startup ratios around 4.65–4.98x Node. The present comparison establishes current Node-relative behavior, not randomized predecessor/current causality. Instrumented stage timings are diagnostic evidence only and cannot replace these scored results.
 
-[Archived source/product identities, commands, raw results and verification](../plan/evidence/cpp-direct-mc-final-2026-10-03/README.md).
+[Archived source/product identities, commands, raw results and verification](../plan/evidence/cpp-direct-mc-final-2026-10-03/README.md) (unavailable).
 
 ## Post-acquisition diagnostic checkpoint
 

@@ -8,7 +8,7 @@ Continue the existing performance and architecture work from Codex chat
 `01a0d1c0-d19c-7c60-b0c1-79218f01b7cf`, rather than restarting its design.
 The latest 22 turns were retrieved with `read_thread`. Their messages, turn IDs,
 and annotation markers are retained in
-[prior-thread-context.json](evidence/vj-v2-migration-baseline-20261014T073004Z/prior-thread-context.json).
+[prior-thread-context.json](evidence/vj-v2-migration-baseline-20261014T073004Z/prior-thread-context.json) (unavailable).
 Separate annotation bodies were not exposed by that interface. An annotation
 index is local to its message; repeated `index="1"` markers must not be merged
 into one annotation or treated as recovered annotation text.
@@ -53,7 +53,7 @@ an execution artifact already exists.
 ## Fresh migrated-worktree validation
 
 Evidence directory:
-[`vj-v2-migration-baseline-20261014T073004Z`](evidence/vj-v2-migration-baseline-20261014T073004Z/).
+[`vj-v2-migration-baseline-20261014T073004Z`](evidence/vj-v2-migration-baseline-20261014T073004Z/) (unavailable).
 It includes commands, result codes, input hashes, binary identity, build logs,
 and the failed attempts. Build auto-pruning was disabled for this acquisition.
 
@@ -119,12 +119,12 @@ Both ReleaseFast and ReleaseSafe component-product gates now pass. Enabling
 the main test checks first exposed the fixture's missing literal insertion;
 that intermediate failure is retained rather than hidden. A scoped C++ review
 found no issues; clang-tidy and cppcheck were unavailable. See
-[repair evidence](evidence/component-release-assertions-20261014T073743Z/).
+[repair evidence](evidence/component-release-assertions-20261014T073743Z/) (unavailable).
 This supersedes the open ReleaseFast test status in the earlier table.
 
 ## Fresh startup attribution
 
-The [new acquisition](evidence/vj-v2-startup-attribution-20261014T074036Z/)
+The [new acquisition](evidence/vj-v2-startup-attribution-20261014T074036Z/) (unavailable)
 records the current runtime hash, entry hashes, commands, explicit environment,
 response status/body/headers, and clean SIGTERM exit. Both lanes use the installed
 stdlib semantic/execution packages. Source-cold disables adjacent artifacts and
@@ -194,10 +194,10 @@ establish response or shutdown acceptance.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | VJ Blog 1.0.0 application source; exact hashes in cohort records | Diagnostic listener median 53.382 ms; throughput/p95/CPU/memory and all Node ratios unknown | Five VJ-only rounds; bounded confidence; raw traces and validated responses retained | Repeated linear fact/structure lookup and duplicate final publication | Replace membership sets with position indexes; retain one record owner and two-phase publication | Implemented and reviewed | Average O(1) refresh lookup; end-to-end benefit not established | Owner/conversion, middleware, both component configurations and full Blog GA pass | Complete replacement eligibility, sustained workloads and independent quantitative gates; remaining semantic validation cost |
 
-Evidence: [profile and checks](evidence/source-validation-profiler-20261014T074249Z/),
-[historical baseline cohort](evidence/source-expression-before-index-20261014T074548Z/),
-[index-only experiment](evidence/source-expression-after-index-20261014T074745Z/),
-[current cohort](evidence/source-expression-after-publisher-20261014T075019Z/).
+Evidence: [profile and checks](evidence/source-validation-profiler-20261014T074249Z/) (unavailable),
+[historical baseline cohort](evidence/source-expression-before-index-20261014T074548Z/) (unavailable),
+[index-only experiment](evidence/source-expression-after-index-20261014T074745Z/) (unavailable),
+[current cohort](evidence/source-expression-after-publisher-20261014T075019Z/) (unavailable).
 No new Node.js comparison was run. The original objective remains active.
 
 ## Body-owned semantic publication checkpoint
@@ -223,7 +223,7 @@ but zero named clear-function samples: source inspection establishes compaction,
 not a directly sampled clear-function cost. The recording kills its target at
 the time limit and cannot prove graceful shutdown.
 
-The [five-round cohort](evidence/source-expression-after-body-ownership-20261014T080810Z/)
+The [five-round cohort](evidence/source-expression-after-body-ownership-20261014T080810Z/) (unavailable)
 validated health and clean shutdown in every round. Dependency admission was
 29.553 ms median (21.962–40.026; sample standard deviation 7.326 ms); lowering
 was 17.297 ms (9.763–22.006; SD 5.164 ms); internal listener trace was 73.044 ms
@@ -241,7 +241,7 @@ admits the existing opcode while preserving malformed operands/results,
 out-of-range input and unknown-opcode rejection. The design records this boundary
 and the positive/negative checks. Repair validation is recorded separately below.
 
-Evidence: [body ownership, profile and gates](evidence/body-owned-facts-20261014T075533Z/).
+Evidence: [body ownership, profile and gates](evidence/body-owned-facts-20261014T075533Z/) (unavailable).
 Earlier failed probes remain retained. The initial combined probe used `var`,
 then a corrected probe reached the global conversion failure; neither is counted
 as a passing source contract. No new Node.js acquisition has been performed.
@@ -275,14 +275,14 @@ application adjacent artifacts and run caches are disabled in the source lane.
 | VJ Blog 1.0.0; application and binary hashes in current cohort | Diagnostic listener median 47.140 ms; ready/first-response acceptance, throughput, p95, CPU, memory and all Node ratios unknown | Five validated VJ-only source rounds; limited confidence in end-to-end change; source diff and exact commands retained | Module-wide fact compaction/scan and lowering gathers were present; remaining dependency admission 18.250 ms | Own facts per body; share completed fact storage in execution summaries; keep existing typed seal/artifact | Implemented and reviewed | Body-local reset/finalization removes cross-body work; quantitative causal gain unconfirmed | Scoped gates and extra source probes pass | Complete replacement gate, artifact/startup cohorts, sustained ordinary-tier workloads and all independent Node thresholds |
 | Shared scalar/product CFG contract; opcode 33 | Performance metrics and Node ratios unknown | Red/green regression, malformed operand/result/range/unknown checks and ordinary global source execution | Initial opcode list omitted IntToFloat despite existing scalar validation | Admit existing operation and retain strict validation | Implemented and reviewed | Correct valid global conversion; no performance claim | Both component configurations and full Blog GA pass | Full language/tier/effect acceptance beyond this boundary |
 
-Evidence: [current cohort](evidence/source-expression-after-conversion-admission-20261014T081444Z/)
-and [repair gates](evidence/body-owned-facts-20261014T075533Z/).
+Evidence: [current cohort](evidence/source-expression-after-conversion-admission-20261014T081444Z/) (unavailable)
+and [repair gates](evidence/body-owned-facts-20261014T075533Z/) (unavailable).
 Next, profile this exact generation's remaining dependency admission and typed
 publication cost before selecting another architecture change. Artifact startup
 and operation setup still require separate current-generation attribution. The
 goal remains active; this checkpoint does not authorize a Node comparison.
 
-The [current-generation profiler](evidence/body-owned-facts-profile-20261014T081615Z/)
+The [current-generation profiler](evidence/body-owned-facts-profile-20261014T081615Z/) (unavailable)
 retains the raw recording, exported samples, resolved stacks, commands and
 binary hash. It contains 60 running samples at 1 ms, including six publication
 samples and thirteen validation-pass samples. Inclusive stacks overlap and must
@@ -311,11 +311,11 @@ provisional fact storage and rejection of incomplete products. All listed
 component, compiler-owner, middleware, combined inference/global-conversion and
 complete Blog GA gates pass. C++ review found no scoped issues; static analyzers
 were unavailable. Evidence is under
-[expression-registration-20261014T082201Z](evidence/expression-registration-20261014T082201Z/).
+[expression-registration-20261014T082201Z](evidence/expression-registration-20261014T082201Z/) (unavailable).
 
 Current CLI SHA-256:
 `6d8935ac36ad0f06ed61c01dee8867202b1c7d187d23b031f108ea6468484f91`.
-The [new acquisition](evidence/expression-registration-startup-20261014T082917Z/)
+The [new acquisition](evidence/expression-registration-startup-20261014T082917Z/) (unavailable)
 contains five source-cold and five explicit checked-artifact runs after builds
 finished, using separate copies of one database fixture. Each response validates
 status, JSON Content-Type, body status, schema/connection state, runtime root,
@@ -388,7 +388,7 @@ proof. Requeue-only also failed at pending frame advancement. Those failures and
 the review that identified the gap remain retained.
 
 [Design](../design/vj-canonical-runtime-literals-2026-10-14.md) and
-[correctness evidence](evidence/canonical-literals-20261014T084117Z/) document
+[correctness evidence](evidence/canonical-literals-20261014T084117Z/) (unavailable) document
 the invariants and boundaries. Final ReleaseFast/ReleaseSafe product gates,
 ReleaseSafe scheduler/GC, compiler-owned modules, product-owner checks, middleware
 and complete Blog GA pass. Review found no remaining scoped issues after fixes;
@@ -404,7 +404,7 @@ and GC recovery, not native helper execution. Native literal acceptance remains
 open; separate rooted-frame and borrowed-call capability proofs before widening
 admission or caching those results. No completion percentage is assigned.
 
-[Current startup acquisition](evidence/canonical-literals-startup-20261014T091509Z/)
+[Current startup acquisition](evidence/canonical-literals-startup-20261014T091509Z/) (unavailable)
 contains five application source-cold and five explicit GA checked-artifact
 runs, separate database fixtures, response/header/body/root validation, and
 SIGTERM exit zero. Source artifact/cache lookup is disabled; installed standard
@@ -467,7 +467,7 @@ version to one rejects it and confirms checked-owner fallback. Earlier fixtures
 that used an unavailable async task or completed host inline are retained but
 are not budget-failure proof.
 
-[Scoped evidence](evidence/rooted-native-admission-20261014T092120Z/) contains
+[Scoped evidence](evidence/rooted-native-admission-20261014T092120Z/) (unavailable) contains
 passing final Fast/Safe product, Safe scheduler/GC, compiler/product-owner,
 middleware and complete Blog GA checks. Native diagnostics prove actual native
 execution: the literal fixture has 34 native runs and one opcode-15 capacity
@@ -476,7 +476,7 @@ each global increment validated. The one-step declined host reaches its pending
 Effect. C++ review has no remaining findings; static analyzers are unavailable.
 These are scoped gates, not complete replacement correctness.
 
-[New startup acquisition](evidence/rooted-native-startup-20261014T095233Z/) has
+[New startup acquisition](evidence/rooted-native-startup-20261014T095233Z/) (unavailable) has
 five separately validated application source-cold and five explicit checked
 artifact runs. The application source/manifest remain the recorded Blog 1.0.0
 inputs; exact binary, artifact, runtime source, command and environment identities
@@ -513,7 +513,7 @@ has a reusable loader plus an exec launcher for any host executable. C++ hosts
 can call the common header before threads. Existing getenv APIs remain unchanged.
 The local template is packaged; real files remain ignored.
 
-[Environment evidence](evidence/shared-env-20261014T093401Z/) validates one
+[Environment evidence](evidence/shared-env-20261014T093401Z/) (unavailable) validates one
 non-secret fixture across C++/Python/Node and VJ source/artifact runs, empty and
 nonempty process overrides, malformed/missing/empty explicit files, atomic
 parsing, BOM/CRLF, no-env, child status and POSIX signals. C++/Python review is
@@ -526,7 +526,7 @@ performance comparisons.
 
 ## Ordinary Blog native execution and next call boundary
 
-[The ordinary source diagnostic](evidence/rooted-native-blog-profile-20261014T095432Z/)
+[The ordinary source diagnostic](evidence/rooted-native-blog-profile-20261014T095432Z/) (unavailable)
 uses one explicit non-secret environment file and the standard product path.
 After readiness it validates thirty-two health and thirty-two public-post
 requests: status, complete JSON against SQLite-selected public rows, request IDs,
@@ -568,7 +568,7 @@ records package identity, publication, lifetime, exception, fallback and schedul
 invariants before implementation. It applies the stable-identity/lazy-entry
 separation described in the official .NET MethodDesc reference.
 
-[Resolution and gate evidence](evidence/native-call-resolution-20261014T102029Z/)
+[Resolution and gate evidence](evidence/native-call-resolution-20261014T102029Z/) (unavailable)
 retains a resolution-only diagnostic: all six converted-counter calls still
 fail Managed entry reason ten. Inspection proves that direct entry incorrectly
 passes its target as the optional indirect target, selecting an IndirectCall-only
@@ -579,7 +579,7 @@ prove six activations, zero direct fallbacks and twelve scalar handoffs without
 repeating the global update. Product tests, owner/compiler gates, middleware,
 complete Blog GA and read-only C++ review pass. Static analyzers are unavailable.
 
-[The current ordinary Blog diagnostic](evidence/native-call-resolution-blog-20261014T102456Z/)
+[The current ordinary Blog diagnostic](evidence/native-call-resolution-blog-20261014T102456Z/) (unavailable)
 uses binary a5ddeae87c7d703f42aadc426b18fc171dea12c677cb8a671736133ca6d2d344,
 the same entry/manifest and copied logical SQLite fixture as the prior cohort.
 It validates 65 complete responses/headers, unchanged logical database and exit
@@ -590,7 +590,7 @@ exact share to either fix. NativeSynchronous dispatch is still zero and managed
 frames may independently execute native code. No borrowed completion is claimed.
 Overlapping diagnostic CPU times do not prove reduced CPU per response.
 
-[Fresh startup acquisition](evidence/native-call-resolution-startup-20261014T102510Z/)
+[Fresh startup acquisition](evidence/native-call-resolution-startup-20261014T102510Z/) (unavailable)
 retains five rounds for each lane; old startup values are historical.
 
 | Current internal phase | Median ms | Range ms | Sample SD ms | Evidence limit |
@@ -626,7 +626,7 @@ The obsolete native capability field, image-only native classification, direct
 site/target restorers and image-catalog flag were retired. EXI2 rejects EXI1;
 producer identities and fresh artifacts retain the invalidation boundary.
 
-[Implementation/gate evidence](evidence/native-call-plans-20261014T102919Z/)
+[Implementation/gate evidence](evidence/native-call-plans-20261014T102919Z/) (unavailable)
 retains all failures and corrections. An artifact round-trip exposed a genuine
 one-formal/multiple-destination mismatch: the old target restorer checked slot
 count as argument count. The shared target constructor now verifies exact shapes,
@@ -645,7 +645,7 @@ continuations without replay. Scheduler/GC, owner/compiler, middleware and full
 Blog GA pass. C++ review is clear; an alleged scalar-vector OOM gap was withdrawn
 after verifying reserve. clang-tidy/cppcheck remain unavailable.
 
-[The current ordinary Blog diagnostic](evidence/native-call-plans-blog-20261014T104812Z/)
+[The current ordinary Blog diagnostic](evidence/native-call-plans-blog-20261014T104812Z/) (unavailable)
 uses binary 19cf0fc004a91f0b44bc09374a895a43f42a99cd1d1d23e2ba61518af070d0d3,
 the recorded entry/manifest, stable copied SQLite logical fixture and one explicit
 non-secret env file. It validates 65 responses/headers/bodies, unchanged database
@@ -657,7 +657,7 @@ summed. Per-target completion maps are incomplete for external logical targets
 that exceed the component-indexed counter array; aggregate completion counts are
 valid. No performance score uses these instrumented overlapping CPU phases.
 
-[Fresh independent startup evidence](evidence/native-call-plans-startup-20261014T104920Z/)
+[Fresh independent startup evidence](evidence/native-call-plans-startup-20261014T104920Z/) (unavailable)
 retains five rounds per lane. Older startup/cohort numbers are historical; no
 causal startup improvement is claimed from sequential acquisitions.
 
@@ -691,7 +691,7 @@ admits a borrowed body. Boundary hosts enter an owned checked child before a
 borrowed prefix executes. Rooted per-instruction host behavior and its cursor
 remain separate; no capability cache or independent runtime was added.
 
-[Implementation and gate evidence](evidence/borrowed-host-contract-20261014T105702Z/)
+[Implementation and gate evidence](evidence/borrowed-host-contract-20261014T105702Z/) (unavailable)
 retains Fast/Safe product, scheduler/GC, owner/compiler, middleware and complete
 Blog GA passes. The deterministic Clock boundary produces exactly nine effects
 and result 77 per call, nine owned activations, no direct fallbacks or borrowed
@@ -707,7 +707,7 @@ slots label completions, activations and cursor-matched handoffs. Unknown target
 are left unattributed rather than guessed. Diagnostic mutation stays on the
 serialized runtime thread and grants no execution authority.
 
-[The current ordinary Blog diagnostic](evidence/borrowed-host-blog-20261014T111148Z/)
+[The current ordinary Blog diagnostic](evidence/borrowed-host-blog-20261014T111148Z/) (unavailable)
 uses binary 007dca528b35e5be6de15c9fadbdb30c8c8de460566df14a7ed93149fbf96b47,
 recorded source/manifest/configuration and the stable logical SQLite fixture.
 Sixty-five complete responses validate status, bodies, headers, unchanged
@@ -718,7 +718,7 @@ and managed-activation totals; older partial target maps are historical. Root
 native runs are 9,889 and total handoffs 3,592. Instrumented counts/phases do not
 establish CPU per response or throughput acceptance.
 
-[Fresh startup evidence](evidence/borrowed-host-startup-20261014T111216Z/)
+[Fresh startup evidence](evidence/borrowed-host-startup-20261014T111216Z/) (unavailable)
 retains five source-cold and five explicit artifact rounds with current identities.
 
 | Current internal phase | Median ms | Range ms | Sample SD ms | Limit |

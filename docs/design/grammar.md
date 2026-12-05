@@ -1,21 +1,21 @@
 # vjlanguage Grammar Specification
 
-<!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
+<!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-12-05 -->
+> **Applicability:** Partial EBNF reference. Rule-name coverage and symbol consistency are checked; production equivalence remains source-owned.
 
 ## Extended Backus-Naur Form (EBNF) Grammar
 
 **Version**: 1.2  
-**Last Updated**: February 4, 2026  
-**Status**: Checked EBNF reference; not executable grammar source
+**Original version date**: February 4, 2026
+**Status**: Partial EBNF reference; not executable grammar source. Reconciled with the grammar contract on 2026-12-05
 
 **Authority**: The executable grammar source of truth is the rule ID contract in
 `include/vj/vj_grammar.hpp`, the grammar graph constructors in
 `src/parser/vj_grammar_*.cpp`, and the default LL(*) parser in
-`src/parser/llstar_parser.cpp`. This document is reference material checked by
-`scripts/checks/language/check_vj_language_grammar_contract.py`; it must not be treated as a
-second executable grammar implementation.
+`src/parser/llstar_parser.cpp`. The contract checker verifies rule inventory,
+constructor/registration presence, EBNF symbol consistency, and selected parser
+contracts. It does not compare every EBNF production body with the executable
+grammar graph. Treat this as a reference, not a second executable grammar.
 
 **Honesty (VLDD-010):** A closed grammar-contract audit does **not** imply the
 language is design-defect free. Track design / ABI / DX closure in
@@ -31,7 +31,6 @@ for token and rule coverage.
 | Implemented | `macro`, `comptime`, `operator`, `readonly` | Accepted by the active grammar/parser path, represented in AST metadata, checked semantically, and covered by formatter and VM/native tests. Preprocessor directives are expanded before the language parser and are not VJ AST declarations. |
 | Contextual declaration names | `get`, `set`, `new`, `delete` | These spellings may be function or member names after `func` and after `.`, but they are not accessor declarations and do not enable the reserved expression forms. |
 | Reserved/rejected | `use`, accessor `get`/`set`, declaration `static`, expression `new`/`delete` | No active semantic/runtime owner exists for these forms. The parser rejects them before code generation. |
-| Planned | None of the above | A future change must add lexer, parser, semantic, runtime, and documentation ownership together. |
 
 Metaprogramming has three separate owners. Preprocessor directives transform the
 token/source stream before language parsing. A language `macro` declaration has a
@@ -41,9 +40,6 @@ that is evaluated by the compile-time evaluator and materialized before IR
 execution. These forms are parsed only by the maintained LL(*) parser.
 Unsupported compile-time inputs are rejected during semantic analysis,
 before code generation.
-- Integer arithmetic, including division and remainder, has matching VM/native semantics.
-- Mixed `int`/`float` arithmetic promotes the integer operand to `float`.
-
 The user-facing syntax guide in `docs/reference/language-reference.md` is also
 reference documentation and examples, not an executable grammar definition.
 

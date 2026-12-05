@@ -1,8 +1,7 @@
 # VJ Express - Historical Router Known Issues
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 **Truth-Source Status**: Archive/reference only. Treat `docs/express/vj-express-framework.md` and `stdlib/express/README.md` as the current Express contract owners, and treat `docs/stages/stage9c-express-commercial-readiness.md` as the owner for current open Express blockers.
 

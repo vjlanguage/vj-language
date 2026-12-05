@@ -1,8 +1,7 @@
 # Compilation Pipeline Updates
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 ## Overview
 The VJ compiler uses a multi-pass pipeline architecture converting source code through lexical analysis, parsing, semantic analysis, IR generation, and bytecode emission. Stage 8 updates include module system integration, exception handling, interface checking, type aliases, and enhanced type checking.

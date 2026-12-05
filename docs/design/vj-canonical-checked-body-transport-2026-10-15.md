@@ -1,10 +1,10 @@
 # Canonical checked body transport
 
-Status: recorded before implementation, 2026-10-15.
+Status: historical format transition, 2026-10-15.
 
 Root cause: FNC1 duplicates complete instruction/block/parameter/capture bodies
-already present in checked tables, both linked and package-local. The current
-Blog normal package has 1,707,632 linked certificate bytes and 1,707,640 local
+already present in checked tables, both linked and package-local. The measured
+Blog normal package had 1,707,632 linked certificate bytes and 1,707,640 local
 certificate bytes. AOT adds its own optimized linked copy. Independently encoded
 local owner tables remain needed to relink in other closures; deleting them or
 aliasing local type words to linked words would violate package semantics.
@@ -17,19 +17,19 @@ https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.7.3
 https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.7.4
 VJ uses its own typed CFG/transfer model, not JVM bytecode or a new backend.
 
-Chosen design: ordinary artifact v14, one checked table per local/linked domain,
-existing type-transfer facts, layouts/execution/native images and linked metadata.
-Retire FNC1 codec, duplicated serialized functions and historical artifact
-versions/owner formats. Keep the 72-byte section directory; function-section
-slot is reserved zero and nonzero is rejected. VPO4 owner records preserve
-identity+generation digest, table and transfer bytes; former certificate length
-is reserved zero. No old decoder or source-only encoder compatibility adapter.
+The v14 decision retired the duplicated function payload and kept separate
+package-local and linked tables. The retained artifact uses a complete-unit
+catalogue and reserves both the old function and frame slots. The decoder links
+the catalogue and checks the derived tables and transfer facts before restore.
+[Wire codec](../../engine/cpp/include/vj/checked_program_artifact.hpp) ·
+[Unit catalogue codec](../../engine/cpp/include/vj/checked_storage_unit_catalog_codec.hpp)
 
-Admission: rebuild Function from canonical CFG through existing structural,
-capture and program-body admission. Reuse the same construction in source and
-image modes. Persisted type-transfer facts avoid re-running graph type inference;
-existing host, aggregate/layout and type-completeness checks still apply. Existing
-live linked proof publication is distinct from retired serialized body transport.
+Artifact encoding materializes the execution image before taking the final
+tables and re-admitting the completed functions. The serialized transfer facts
+are checked against the catalogue-derived owner at decode. The artifact fixture
+covers reserved slots, old versions, changed tables, and missing canonical roots.
+[Encoding and admission](../../engine/cpp/include/vj/checked_program_artifact.hpp) ·
+[Complete-unit fixtures](../../tests/doctest/engine/component_product_session_test.cpp)
 
 Invariants: no function instruction authority outside checked table bytes;
 source/artifact/AOT produce semantically equivalent functions; every body and

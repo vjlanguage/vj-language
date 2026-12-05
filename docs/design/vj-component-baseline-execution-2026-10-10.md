@@ -108,7 +108,7 @@ server CPU. These are overlapping diagnostic models, not precise CPU shares.
 The sparse controls show approximately 6.75–7.66% CPU perturbation. Rare GC and
 other low-count phase samples cannot establish a reliable ranking.
 
-The [authenticated attribution comparison](../plan/evidence/component-sampled-phase-sparse-diagnostic-1791585351153191000/attribution-comparison.json)
+The [authenticated attribution comparison](../plan/evidence/component-sampled-phase-sparse-diagnostic-1791585351153191000/attribution-comparison.json) (unavailable)
 therefore supports comparing a general baseline execution owner. It does not
 prove that bytecode dispatch alone explains all remaining CPU. Advance also
 performs operand/range lookup, initialization checks, local moves and CFG control

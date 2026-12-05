@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: one sampled ordinary application run, not a CPU cost partition or a causal performance conclusion. Rust was not modified.
 
@@ -39,13 +38,13 @@ Source inspection confirms the preparation-policy distinction on `/health`, `/ap
 | VJ execution | Typed-step and task scheduling appear in request graph | Their differential CPU share |
 | Preparation policy | Three primary Node routes reuse initialized statements | Actual per-route counts under the mixed load |
 
-[Matched workload record](../plan/evidence/cpp-current-request-profile-pair-2026-10-02.json). Node raw result, log and native sample use `cpp-current-node-request-profile-2026-10-02` as their prefix. No product source or Rust source was modified in this diagnostic step. Overall goal remains incomplete.
+[Matched workload record](../plan/evidence/cpp-current-request-profile-pair-2026-10-02.json) (unavailable). Node raw result, log and native sample use `cpp-current-node-request-profile-2026-10-02` as their prefix. No product source or Rust source was modified in this diagnostic step. Overall goal remains incomplete.
 
 ## Dispatch representation candidate identified
 
 The retained typed-slot binary's sampled `execute_program_step + 872` instruction maps to preferred address `0x1005e7094` after subtracting the sample load-address slide. Disassembly identifies this address as the opcode dispatch table load, followed by an indirect branch. Nearby code indexes the instruction array with a 144-byte stride. This establishes where a sampled hot offset lies, not a cache-miss rate or the fraction of CPU saved by a replacement. The ReleaseFast binary has no source line mapping available to llvm-symbolizer.
 
-[Retained disassembly](../plan/evidence/cpp-current-typed-dispatch-2026-10-02.txt) includes the exact command. Current source reads `CfgBlock::instructions` directly from the owned `Function`, so the runtime loop consumes the rich CFG representation. Activation construction already uses one contiguous allocation and a program-owned pool; do not claim a new frame pool without accounting for that existing implementation.
+[Retained disassembly](../plan/evidence/cpp-current-typed-dispatch-2026-10-02.txt) (unavailable) includes the exact command. Current source reads `CfgBlock::instructions` directly from the owned `Function`, so the runtime loop consumes the rich CFG representation. Activation construction already uses one contiguous allocation and a program-owned pool; do not claim a new frame pool without accounting for that existing implementation.
 
 [Lua 5.4 opcode source](https://www.lua.org/source/5.4/lopcodes.h.html) uses 32-bit instruction words with distinct operand formats. [V8 Ignition's official design introduction](https://v8.dev/blog/ignition-interpreter) describes a register-based bytecode interpreter. Transfer the separation between checked compiler metadata and an execution-specific representation; do not assume Lua's operand limits or V8's dynamic semantics fit VJ.
 

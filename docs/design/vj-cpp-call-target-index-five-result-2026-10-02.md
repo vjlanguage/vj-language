@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: current-revision equivalent public-read benchmark; full goal incomplete.
 
@@ -26,7 +25,7 @@ Rust code and Cargo were untouched.
 
 Absolute observations, min/max, bootstrap 95% intervals, environment, source
 hashes, build commands, binary hashes, and qualified pair records are preserved
-in the [result manifest](../plan/evidence/cpp-call-target-index-five-result-2026-10-02.json)
+in the [result manifest](../plan/evidence/cpp-call-target-index-five-result-2026-10-02.json) (unavailable)
 and its per-strategy evidence files. Each metric is evaluated independently;
 throughput must be at least 0.5 and cost/latency metrics at most 2.
 

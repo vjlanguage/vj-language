@@ -1,7 +1,7 @@
 # Final-goal audit: ordinary body package retention
 
 Status RED; goal active. [Current board](metrics/CURRENT.md).
-[Authenticated acquisition](evidence/ordinary-body-pack-20261018T091111Z/acceptance-scoped.json).
+[Authenticated acquisition](evidence/ordinary-body-pack-20261018T091111Z/acceptance-scoped.json) (unavailable).
 
 Accepted original conditions: 0/8. Required portable generic consumers: 0/6.
 Known blocker families B1 lifecycle/reset and B2 package/template remain open.

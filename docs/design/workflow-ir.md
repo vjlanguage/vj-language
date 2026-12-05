@@ -1,15 +1,15 @@
 # Workflow IR Contract
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 ## Status
 
 This document records the initial graph-only Workflow IR prototype. It was
 removed before public workflow release because it could not represent a
-structured execution contract. The canonical replacement is documented in
-`docs/design/workflow-structured-ir.md`.
+structured execution contract. The current ABI owner map is documented in
+[`docs/design/workflow-structured-ir.md`](workflow-structured-ir.md); the actual interface lives in
+[`include/vj/workflow.hpp`](../../include/vj/workflow.hpp).
 
 ## Ownership
 

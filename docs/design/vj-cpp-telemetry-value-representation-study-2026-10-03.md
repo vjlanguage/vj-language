@@ -63,9 +63,9 @@ Old raw captures remain sealed and retain their perturbation. Older VJBlog resul
 
 ## Evidence
 
-- [Mapped request sample and independent ownership](../plan/evidence/cpp-telemetry-mapped-profile-2026-10-03/README.md).
-- [Complete lifecycle census](../plan/evidence/cpp-telemetry-value-census-2026-10-03/README.md).
-- [Independent allocation model](../plan/evidence/cpp-observer-admission-owner-2026-10-03/allocation-model.json).
-- [First corrected measurement cohort](../plan/evidence/cpp-telemetry-observer-admission-2026-10-03/README.md).
-- [Shared owner integration](../plan/evidence/cpp-telemetry-shared-observer-2026-10-03/README.md).
+- [Mapped request sample and independent ownership](../plan/evidence/cpp-telemetry-mapped-profile-2026-10-03/README.md) (unavailable).
+- [Complete lifecycle census](../plan/evidence/cpp-telemetry-value-census-2026-10-03/README.md) (unavailable).
+- [Independent allocation model](../plan/evidence/cpp-observer-admission-owner-2026-10-03/allocation-model.json) (unavailable).
+- [First corrected measurement cohort](../plan/evidence/cpp-telemetry-observer-admission-2026-10-03/README.md) (unavailable).
+- [Shared owner integration](../plan/evidence/cpp-telemetry-shared-observer-2026-10-03/README.md) (unavailable).
 - [Semantic owner and initial diagnostic](vj-cpp-expression-context-telemetry-results-2026-10-03.md).

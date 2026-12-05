@@ -1,8 +1,7 @@
 # VJ Language C++ Migration - Modern C++ Features Guide
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 ## 1️⃣ Memory Management: From Manual to Automatic
 
@@ -207,7 +206,7 @@ public:
     void run(IRModule& module) {
         // Sort passes by name (deterministic output).
         std::sort(passes.begin(), passes.end(),
-            [](const auto& a, const auto& b) {
+            [](const auto& a, const auto& b) (unavailable) {
                 return a->get_name() < b->get_name();
             });
         
@@ -223,7 +222,7 @@ public:
         // Transform: pass object -> name.
         std::transform(passes.begin(), passes.end(),
             std::back_inserter(names),
-            [](const auto& pass) { return pass->get_name(); });
+            [](const auto& pass) (unavailable) { return pass->get_name(); });
         
         return names;
     }
@@ -244,7 +243,7 @@ void cleanup_module(IRModule& module) {
     // Remove unused functions.
     module.functions.erase(
         std::remove_if(module.functions.begin(), module.functions.end(),
-            [&used_functions](const auto& func) {
+            [&used_functions](const auto& func) (unavailable) {
                 return used_functions.find(func.get()) == used_functions.end()
                     && func->name != "main";  // keep main
             }),
@@ -573,7 +572,7 @@ std::vector<IRValue*> values = ...;
 std::vector<IRType*> types;
 transform_copy(values.begin(), values.end(),
     std::back_inserter(types),
-    [](IRValue* v) { return v->type; });
+    [](IRValue* v) (unavailable) { return v->type; });
 
 }
 ```
@@ -667,7 +666,7 @@ if (auto symbol = table.lookup("foo")) {
 
 // Chained processing
 auto type = table.lookup("x")
-    .and_then([](Symbol* s) { return s->type(); })
+    .and_then([](Symbol* s) (unavailable) { return s->type(); })
     .or_else([]() { return default_type(); });
 
 }
@@ -702,7 +701,7 @@ public:
     
     // Generic access (Visitor pattern).
     void visit(ValueVisitor& v) const {
-        std::visit([&v](const auto& val) {
+        std::visit([&v](const auto& val) (unavailable) {
             v.visit(val);
         }, data);
     }
@@ -738,7 +737,7 @@ for (auto& [name, func] : functions) {
 typedef int (*Compare)(const void* a, const void* b);
 
 // C++ approach: lambda
-auto compare = [](const IRValue* a, const IRValue* b) {
+auto compare = [](const IRValue* a, const IRValue* b) (unavailable) {
     return a->priority < b->priority;
 };
 

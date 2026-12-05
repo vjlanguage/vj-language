@@ -1,8 +1,7 @@
 # C++ Single-Track Target Truth Table
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 > **Historical document (2026-06-17):** Target convergence is **complete**. All release-critical targets (`vj`, `vjc`, `vjbuild`, `vjfmt`, `vjdoc`, `vjpm`, `test_repl`, `zig build test`) share the same C++ module graph via `addCompilerCore*` helpers. Counts: project-owned `.c` = 0 outside vendor. See [cpp-single-track-implementation-plan.md](cpp-single-track-implementation-plan.md). The audit below records pre-convergence state.
 

@@ -60,4 +60,4 @@ Source inspection also finds an existing session resolution cache keyed by impor
 
 The preceding controlled catalog still assigns about 14.677 ms to direct native emission, with object generation/loading as separate measured children. This investigation does not overturn that owner or prove a request CPU hotspot. Before another redesign, separately attribute parse work and semantic body/signature work, and investigate continuation publication/recovery against actual callback, root and failure consumers. Choose by measured removable work; do not cut modules, omit bodies or specialize routes.
 
-[Previous five-policy performance and limits](vj-cpp-frame-base-binding-five-policy-results-2026-10-03.md). [Raw acquisition and independent replay](../plan/evidence/cpp-source-admission-attribution-2026-10-03/README.md).
+[Previous five-policy performance and limits](vj-cpp-frame-base-binding-five-policy-results-2026-10-03.md). [Raw acquisition and independent replay](../plan/evidence/cpp-source-admission-attribution-2026-10-03/README.md) (unavailable).

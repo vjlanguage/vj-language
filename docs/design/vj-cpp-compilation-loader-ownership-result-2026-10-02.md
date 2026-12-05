@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: loader ownership replacement implemented and scoped checks verified.
 No stable startup improvement is established. The overall language goal remains
@@ -140,16 +139,16 @@ workloads, source-free warm artifacts, and longer paired Node acceptance remain 
 
 ## Evidence and reproduction
 
-- [Build flags, identities, source hashes, helper source, and test summaries](../plan/evidence/cpp-compilation-loader-ownership-stage-2026-10-02.json).
-- [Controlled before/after observations](../plan/evidence/cpp-compilation-loader-ownership-controlled-2026-10-02.json).
-- [Five-strategy ordinary-command correctness](../plan/evidence/cpp-compilation-loader-ownership-fixtures-2026-10-02.json).
-- [Complete initialization attribution](../plan/evidence/cpp-compilation-loader-ownership-profile-2026-10-02.json).
-- [Unpassed W15 diagnostic](../plan/evidence/cpp-compilation-loader-ownership-w15-final-2026-10-02.txt).
-- [native Node evidence](../plan/evidence/cpp-compilation-loader-ownership-five-native-2026-10-02.json).
-- [typed-slot-interpreter Node evidence](../plan/evidence/cpp-compilation-loader-ownership-five-typed-slot-interpreter-2026-10-02.json).
-- [tiered Node evidence](../plan/evidence/cpp-compilation-loader-ownership-five-tiered-2026-10-02.json).
-- [trace Node evidence](../plan/evidence/cpp-compilation-loader-ownership-five-trace-2026-10-02.json).
-- [whole-program-aot Node evidence](../plan/evidence/cpp-compilation-loader-ownership-five-whole-program-aot-2026-10-02.json).
+- [Build flags, identities, source hashes, helper source, and test summaries](../plan/evidence/cpp-compilation-loader-ownership-stage-2026-10-02.json) (unavailable).
+- [Controlled before/after observations](../plan/evidence/cpp-compilation-loader-ownership-controlled-2026-10-02.json) (unavailable).
+- [Five-strategy ordinary-command correctness](../plan/evidence/cpp-compilation-loader-ownership-fixtures-2026-10-02.json) (unavailable).
+- [Complete initialization attribution](../plan/evidence/cpp-compilation-loader-ownership-profile-2026-10-02.json) (unavailable).
+- [Unpassed W15 diagnostic](../plan/evidence/cpp-compilation-loader-ownership-w15-final-2026-10-02.txt) (unavailable).
+- [native Node evidence](../plan/evidence/cpp-compilation-loader-ownership-five-native-2026-10-02.json) (unavailable).
+- [typed-slot-interpreter Node evidence](../plan/evidence/cpp-compilation-loader-ownership-five-typed-slot-interpreter-2026-10-02.json) (unavailable).
+- [tiered Node evidence](../plan/evidence/cpp-compilation-loader-ownership-five-tiered-2026-10-02.json) (unavailable).
+- [trace Node evidence](../plan/evidence/cpp-compilation-loader-ownership-five-trace-2026-10-02.json) (unavailable).
+- [whole-program-aot Node evidence](../plan/evidence/cpp-compilation-loader-ownership-five-whole-program-aot-2026-10-02.json) (unavailable).
 
 Retained local reproduction helpers are in
 `zig-out/performance/cpp-compilation-loader-ownership-2026-10-02/`.

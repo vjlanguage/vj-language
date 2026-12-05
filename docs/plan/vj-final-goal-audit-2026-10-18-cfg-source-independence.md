@@ -1,7 +1,7 @@
 # Final-goal audit: checked CFG execution metadata authority
 
 2026-10-18. **RED**. [Board](metrics/CURRENT.md).
-[Scoped acceptance](evidence/checked-cfg-source-independence-20261018T074119Z/acceptance-scoped.json).
+[Scoped acceptance](evidence/checked-cfg-source-independence-20261018T074119Z/acceptance-scoped.json) (unavailable).
 [Design](../design/vj-checked-cfg-source-independence-2026-10-18.md).
 
 One compiler owner defect repaired: assignment storage classification, statement

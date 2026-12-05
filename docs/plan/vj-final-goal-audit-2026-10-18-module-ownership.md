@@ -1,7 +1,7 @@
 # VJ final-goal audit: module ownership and independent namespaces
 
 Observation: 2026-10-18 Asia/Singapore. RED; original acceptance0/8; major blockers2.
-Goal active. [Sealed evidence](evidence/module-ownership-20261018T002624Z/acceptance-scoped.json) and
+Goal active. [Sealed evidence](evidence/module-ownership-20261018T002624Z/acceptance-scoped.json) (unavailable) and
 [fixed indicators](metrics/CURRENT.md) authenticate this checkpoint.
 
 | Original requirement | Current evidence / disposition |

@@ -88,8 +88,8 @@ Research narrows possible mechanisms; none of these unimplemented candidates cou
 
 ## Evidence and reproduction
 
-- [Read CPU archive](../plan/evidence/cpp-native-read-cpu-diagnostic-2026-10-03/commands.json): scripts, recorder options, PID/tool results, qualified workload records, normalized and preliminary summaries, compressed XML exports and SHA-256 manifest.
-- [Startup replay archive](../plan/evidence/cpp-startup-loader-diagnostic-2026-10-03/summary.json): every round/attempt/phase, exact environment, qualification and SHA-256 manifest.
+- [Read CPU archive](../plan/evidence/cpp-native-read-cpu-diagnostic-2026-10-03/commands.json) (unavailable): scripts, recorder options, PID/tool results, qualified workload records, normalized and preliminary summaries, compressed XML exports and SHA-256 manifest.
+- [Startup replay archive](../plan/evidence/cpp-startup-loader-diagnostic-2026-10-03/summary.json) (unavailable): every round/attempt/phase, exact environment, qualification and SHA-256 manifest.
 - Product/input manifests identify the preceding native-compiler stage; external dependency identities retain its after-acquisition limitation. No new product binary or benchmark input was substituted.
 
 The goal remains active. Ordinary hot artifacts, peak memory, broad parity, platform acceptance, AOT regression recovery and actual slow-launch causality remain incomplete. No commit or push is claimed.

@@ -2,7 +2,7 @@
 
 As of 2026-10-19T04:56:33.936337+00:00. **RED; goal active; complete replacement correctness is open.**
 
-[Observation](../plan/metrics/vj-progress-observation-2026-10-19-contract-audit.json) · [Decision card](../plan/metrics/DECISION-CARD.md) · [Raw audit](../plan/evidence/contract-audit-20261019T044245Z/audit.json) · [Byte seal](../plan/evidence/contract-audit-20261019T044245Z/seal.json).
+[Observation](../plan/metrics/vj-progress-observation-2026-10-19-contract-audit.json) · [Decision card](../plan/metrics/DECISION-CARD.md) · [Raw audit](../plan/evidence/contract-audit-20261019T044245Z/audit.json) (unavailable) · [Byte seal](../plan/evidence/contract-audit-20261019T044245Z/seal.json) (unavailable).
 
 ## Development movement
 

@@ -1,10 +1,11 @@
 # C++ Startup Replacement Boundary
 
-<!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
-> **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
+<!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-12-05 -->
+> **Applicability:** Dated architecture investigation. Its proposed direct-CFG replacement and October measurements are historical; current implementation boundaries are summarized below.
 
-Status: proposed implementation boundary, supported by current source inspection and diagnostic evidence. The direct producer is not implemented. No startup improvement is claimed.
+Status: the proposed direct-CFG producer was not completed in this investigation. No startup improvement was demonstrated.
+
+Current owner map: `ASTCallExpr::checked_target` and `checked_signature` are published by semantic checking and consumed by IR lowering (`src/semantic/type_checker.cpp`, `src/ir/ir_builder.cpp`). Candidate probing and selection live in `src/semantic/type_checker.cpp`; semantic fixtures are in `tests/doctest/semantic/lambda_semantic_test.cpp`. Generic IR remains the ordinary C++ product handoff. This is an intermediate semantic-ownership migration, not a direct-CFG path or performance result.
 
 ## Observed ownership problem
 
@@ -14,33 +15,11 @@ The nanosecond diagnostic on the fixed 19-path read workload measured 441 body t
 
 Evidence: `../plan/evidence/cpp-ir-nanosecond-attribution-2026-10-02-summary.json` and the adjacent raw TSV, response result, and log. Previous per-record microsecond zeros were below-resolution observations, not proof of zero cumulative cost.
 
-## Mature implementation mechanisms
+## October investigation record
 
-[V8 lazy parsing](https://v8.dev/blog/preparser) separates discovering functions from generating executable bodies. Its JavaScript validation contract differs from VJ, so deferring VJ static checking is not an acceptable transfer. The transferable mechanism is separating validation from executable materialization.
+The original fixed-workload diagnostic reported overlapping translation, reference-construction, and argument-translation costs. Its response run was correctness evidence, not a performance comparison; instrumentation affected timings. These values describe that recorded revision and do not qualify current startup cost.
 
-[Go compiler structure](https://go.dev/src/cmd/compile/README) separates syntax/type checking from subsequent compiler representations. [Go Unified IR](https://go.dev/src/cmd/compile/internal/noder/README) serializes checked information for downstream consumers. The transferable mechanism is an authoritative checked program whose decisions survive lowering. Go also has multiple representations; deleting a representation alone does not guarantee a benefit.
-
-## Replacement contract
-
-One compilation session owns the module graph, syntax, canonical types, checked definitions, and diagnostics. Complete checking of all transitive static imports, including uncalled bodies, finishes before any application effect.
-
-The checker publishes call facts indexed by stable expression identity: selected definition and module identity, direct or indirect dispatch, instantiated parameter/result types, argument conversions, receiver binding, and effects. Closure capture and suspension facts have explicit owners. Backend lowering must not reconstruct semantic decisions from spelling or filesystem paths.
-
-The executable producer consumes these facts and emits the existing backend-neutral checked CFG directly. All five C++ backends consume the same contract. Generic IR is removed from the ordinary C++ execution path once coverage and equivalence gates pass; it is not retained as a permanent fallback.
-
-Executable bodies may be materialized on first use only after checking has succeeded. The descriptor retains the checked program owner. Publication is single-owner and follows declared, materializing, ready, or failed states. Recursive calls refer to stable function identities; they do not recursively materialize callees. Allocation or internal lowering failure is reported explicitly. First-use cost remains part of first-response and sustained measurements.
-
-## Implementation order and acceptance
-
-1. Inventory every semantic fact currently reconstructed by generic IR and CFG lowering, including overloads, generics, interfaces, host bindings, closures, async frames, globals, and exceptions. Assign one owner to each fact.
-2. Publish checked call facts in C++ with session-owned lifetimes and validate against current behavior. Do not change Rust.
-3. Build a direct CFG producer and use ordinary language fixtures to verify calls, captures, effects, aggregate layouts, and suspension behavior. Unsupported forms must fail explicitly during development.
-4. Run the complete fixed application through ordinary `vj run`, including error and lifecycle contracts. Remove the replaced production owner after these gates pass.
-5. Compare uninstrumented binaries with repeated alternating Node controls. Record cold source startup, first valid response across paths, sustained throughput, p95, CPU per valid response, and memory. Measure warm artifact startup separately.
-
-Potential benefit: eliminate generic-IR construction and conversion work, then move executable materialization outside startup where appropriate. This is an unmeasured hypothesis, not an estimated speedup. Semantic checking may remain a substantial independent cost and requires its own architecture-level attribution.
-
-## Initial signature publication
+## Recorded implementation progression
 
 The C++ checker now publishes `ASTCallExpr::checked_signature` and the implicit receiver parameter count after ordinary non-generic argument validation succeeds without new errors. These are borrowed semantic-arena references. Rechecking clears prior facts before validation. Generic and early-return call forms remain unpublished. This does not identify an overload declaration, capture dispatch, conversions, or host identity, and no backend consumes it yet. Consumers must not interpret absence as permission to recover semantics from a name.
 

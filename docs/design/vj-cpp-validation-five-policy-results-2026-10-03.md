@@ -41,7 +41,7 @@ Default legacy products, full application/language parity, complete application 
 | CPU per valid response, ms | 0.065333 (0.064333–0.066583) | 0.061750 (0.061417–0.062083) | 1.058664 [1.055182, 1.062415] |
 | End RSS, bytes | 84779008.000000 (84131840.000000–85852160.000000) | 114589696.000000 (114180096.000000–115097600.000000) | 0.741367 [0.737011, 0.745413] |
 
-[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-native-baseline.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-native-baseline.longer-extended-public-read.json) (unavailable).
 
 ### `cpp-typed-slot-interpreter`
 
@@ -54,7 +54,7 @@ Default legacy products, full application/language parity, complete application 
 | CPU per valid response, ms | 0.068667 (0.067667–0.069167) | 0.061792 (0.061417–0.062167) | 1.112529 [1.102426, 1.116373] |
 | End RSS, bytes | 45170688.000000 (45023232.000000–45580288.000000) | 114532352.000000 (110264320.000000–115048448.000000) | 0.394882 [0.394219, 0.395995] |
 
-[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-typed-slot-interpreter.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-typed-slot-interpreter.longer-extended-public-read.json) (unavailable).
 
 ### `cpp-tiered-jit`
 
@@ -67,7 +67,7 @@ Default legacy products, full application/language parity, complete application 
 | CPU per valid response, ms | 0.067167 (0.066833–0.067917) | 0.061583 (0.061417–0.061917) | 1.090724 [1.089191, 1.093369] |
 | End RSS, bytes | 96100352.000000 (95109120.000000–97550336.000000) | 114769920.000000 (114147328.000000–125960192.000000) | 0.838277 [0.832049, 0.847503] |
 
-[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-tiered-jit.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-tiered-jit.longer-extended-public-read.json) (unavailable).
 
 ### `cpp-trace-jit`
 
@@ -80,7 +80,7 @@ Default legacy products, full application/language parity, complete application 
 | CPU per valid response, ms | 0.070250 (0.069917–0.070500) | 0.061583 (0.061333–0.061833) | 1.140351 [1.138399, 1.143056] |
 | End RSS, bytes | 45801472.000000 (45498368.000000–46022656.000000) | 114786304.000000 (114573312.000000–126205952.000000) | 0.396984 [0.363365, 0.399486] |
 
-[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-trace-jit.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-trace-jit.longer-extended-public-read.json) (unavailable).
 
 ### `cpp-whole-program-aot`
 
@@ -93,7 +93,7 @@ Default legacy products, full application/language parity, complete application 
 | CPU per valid response, ms | 0.063917 (0.063667–0.064500) | 0.061667 (0.061333–0.062083) | 1.037186 [1.034419, 1.039888] |
 | End RSS, bytes | 86212608.000000 (85966848.000000–87048192.000000) | 114900992.000000 (114311168.000000–126287872.000000) | 0.751360 [0.715589, 0.755222] |
 
-[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-whole-program-aot.longer-extended-public-read.json).
+[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-whole-program-aot.longer-extended-public-read.json) (unavailable).
 
 ## Authenticated category edits
 
@@ -108,7 +108,7 @@ Default legacy products, full application/language parity, complete application 
 | CPU per valid response, ms | 0.323500 (0.319000–0.328000) | 0.290000 (0.285000–0.293000) | 1.119385 [1.106164, 1.127616] |
 | End RSS, bytes | 87482368.000000 (86540288.000000–88342528.000000) | 99524608.000000 (99008512.000000–99762176.000000) | 0.879630 [0.874814, 0.884572] |
 
-[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-native-baseline.json).
+[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-native-baseline.json) (unavailable).
 
 ### `cpp-typed-slot-interpreter`
 
@@ -121,7 +121,7 @@ Default legacy products, full application/language parity, complete application 
 | CPU per valid response, ms | 0.332500 (0.330000–0.344000) | 0.288500 (0.285000–0.291000) | 1.153048 [1.143123, 1.173097] |
 | End RSS, bytes | 45039616.000000 (44875776.000000–45285376.000000) | 99565568.000000 (99074048.000000–100024320.000000) | 0.452653 [0.451706, 0.454456] |
 
-[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-typed-slot-interpreter.json).
+[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-typed-slot-interpreter.json) (unavailable).
 
 ### `cpp-tiered-jit`
 
@@ -134,7 +134,7 @@ Default legacy products, full application/language parity, complete application 
 | CPU per valid response, ms | 0.350000 (0.342000–0.354000) | 0.287000 (0.283000–0.290000) | 1.219890 [1.207612, 1.229965] |
 | End RSS, bytes | 109060096.000000 (106512384.000000–109871104.000000) | 99336192.000000 (98975744.000000–99876864.000000) | 1.098961 [1.093195, 1.101804] |
 
-[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-tiered-jit.json).
+[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-tiered-jit.json) (unavailable).
 
 ### `cpp-trace-jit`
 
@@ -147,7 +147,7 @@ Default legacy products, full application/language parity, complete application 
 | CPU per valid response, ms | 0.339000 (0.337000–0.347000) | 0.287000 (0.280000–0.293000) | 1.182923 [1.165517, 1.200000] |
 | End RSS, bytes | 45465600.000000 (45367296.000000–45711360.000000) | 99647488.000000 (99221504.000000–100024320.000000) | 0.456650 [0.454680, 0.458567] |
 
-[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-trace-jit.json).
+[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-trace-jit.json) (unavailable).
 
 ### `cpp-whole-program-aot`
 
@@ -160,7 +160,7 @@ Default legacy products, full application/language parity, complete application 
 | CPU per valid response, ms | 0.315500 (0.310000–0.320000) | 0.288500 (0.284000–0.292000) | 1.093270 [1.079310, 1.108003] |
 | End RSS, bytes | 88481792.000000 (87867392.000000–89899008.000000) | 99475456.000000 (98942976.000000–99647488.000000) | 0.890879 [0.884577, 0.898618] |
 
-[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-whole-program-aot.json).
+[Raw report](../plan/evidence/cpp-validation-cost-owner-2026-10-03/cpp-whole-program-aot.json) (unavailable).
 
 ## Acceptance and design decision
 
@@ -181,7 +181,7 @@ owner feeding effect analysis; its benefit and migration are unverified. [Candid
 
 ## Reproduction and evidence
 
-[Complete archive](../plan/evidence/cpp-validation-cost-owner-2026-10-03/README.md)
+[Complete archive](../plan/evidence/cpp-validation-cost-owner-2026-10-03/README.md) (unavailable)
 contains exact build/acquisition commands, raw reports, logs, complete diagnostic
 streams, review disposition and source/product/resource identities. Verify
 SHA256SUMS. Binaries/resources remain in the frozen local stage, not committed

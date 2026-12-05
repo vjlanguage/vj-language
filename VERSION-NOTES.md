@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: component-snapshot; reviewed 2026-10-02 -->
 > **Applicability:** Component snapshot. The retained body describes this component at its recorded scope; commands, examples, versions, and feature lists have not been requalified for the current language direction. It is not a current release or language-support promise.
-> Use the [accepted product direction](docs/design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](docs/design/vj-current-state-2026-10-02.md) for current entry points.
 
 - Release tag: `v1.0.0-rc.1`
 - Release identity stem: `vj-v1.0.0-rc.1-<target>`

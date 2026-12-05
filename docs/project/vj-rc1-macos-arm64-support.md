@@ -1,7 +1,7 @@
 # VJ v1.0.0-rc.1 macOS ARM64 support
 
 This declaration applies to the local macOS ARM64 release candidate built for the
-macOS 11.0 deployment target. The [conformance replay](../plan/evidence/ga-modules/release-gates/L02/macos-arm64-rc1-clean-conformance-20261119/conformance-index.json)
+macOS 11.0 deployment target. The [conformance replay](../plan/evidence/ga-modules/release-gates/L02/macos-arm64-rc1-clean-conformance-20261119/conformance-index.json) (unavailable)
 identifies the exact archive, executable and fixtures.
 
 ## Language and package behavior

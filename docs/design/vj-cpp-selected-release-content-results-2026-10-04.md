@@ -45,7 +45,7 @@ server, standard-library identities or relocation.
 
 ## Verification
 
-[Evidence and receipts](../plan/evidence/cpp-production-content-identity-2026-10-04/README.md)
+[Evidence and receipts](../plan/evidence/cpp-production-content-identity-2026-10-04/README.md) (unavailable)
 retain:
 
 - Four component test methods, including 40 strategy/target/layout combinations,

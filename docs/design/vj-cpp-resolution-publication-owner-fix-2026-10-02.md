@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: correctness repair; no performance improvement claimed.
 
@@ -26,7 +25,7 @@ table growth. The patched Debug frontend/IR/module suite passed, and ten
 additional complete Debug module-suite executions passed. This is repeated
 regression evidence, not TSAN proof of all loader state.
 
-[Repeated module evidence](../plan/evidence/cpp-resolution-owner-stress-2026-10-02.json).
+[Repeated module evidence](../plan/evidence/cpp-resolution-owner-stress-2026-10-02.json) (unavailable).
 
 The prior five-strategy immutable binaries passed 55 ordinary command binding/
 lambda checks and 10 builtin ownership checks. Those binaries precede this
@@ -64,4 +63,4 @@ No performance regression in the core timing/CPU metrics was detected within
 these intervals, but this does not prove absence of all regressions. Node ratios
 and other strategies were not remeasured for this revision.
 
-[Raw revision comparison](../plan/evidence/cpp-resolution-owner-current-comparison-2026-10-02.json).
+[Raw revision comparison](../plan/evidence/cpp-resolution-owner-current-comparison-2026-10-02.json) (unavailable).

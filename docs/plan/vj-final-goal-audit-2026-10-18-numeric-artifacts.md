@@ -1,7 +1,7 @@
 # Final-goal audit: numeric artifacts and inlining
 
 2026-10-18 Asia/Singapore. RED; goal active.
-[Current board](metrics/CURRENT.md) and [sealed acceptance](evidence/native-instruction-tags-20261018T045527Z/acceptance-scoped.json).
+[Current board](metrics/CURRENT.md) and [sealed acceptance](evidence/native-instruction-tags-20261018T045527Z/acceptance-scoped.json) (unavailable).
 
 | Original requirement | Result | Remaining proof |
 |---|---|---|

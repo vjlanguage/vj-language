@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: source host contracts are published and tested under B. Native
 cryptographic execution, key capabilities, bcrypt worker dispatch, and full
@@ -65,7 +64,7 @@ cross-use despite identical token field shape. A public import fixture returns
 42; it does not call cryptographic operations. Wrong parameters and private host
 calls in unused functions fail before IR execution. The VJBlog static graph now
 passes intrinsic.crypto resolution and stops at missing intrinsic.clock.
-[Commands and outputs](../plan/evidence/cpp-crypto-source-contract-2026-09-30.json)
+[Commands and outputs](../plan/evidence/cpp-crypto-source-contract-2026-09-30.json) (unavailable)
 record this exact scope. All five complete-application performance results remain
 Unknown. No Rust or Cargo files were edited or built.
 

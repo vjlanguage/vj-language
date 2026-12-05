@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-02. Status: semantic production implemented and focused tests pass.
 CFG consumption, ordinary-source nullable acceptance and performance are unverified.
@@ -85,6 +84,6 @@ CPU, throughput and memory effects are currently unknown. Previous benchmark
 products remain historical scoped evidence and are not current-source results.
 
 [Preceding source failure and conversion design](vj-cpp-source-conversion-contract-2026-10-02.md).
-[Focused validation](../plan/evidence/cpp-checked-conversion-owner-2026-10-02/semantic-validation.json)
+[Focused validation](../plan/evidence/cpp-checked-conversion-owner-2026-10-02/semantic-validation.json) (unavailable)
 retains commands, output and source hashes; snapshots and the checksum manifest
 are in the same archive.

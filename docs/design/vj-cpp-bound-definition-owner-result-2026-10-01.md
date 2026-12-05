@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 ## Scope and implementation
 
@@ -31,8 +30,8 @@ remains a larger migration with its own correctness gates.
 - `zig build test-symbol-table test-definition-owner -Dcpp-solution=cpp-typed-slot-interpreter -Doptimize=ReleaseFast` passed: 24 symbol tests and the focused graph-owner fixture.
 - The owner fixture covers a graph identity whose file is absent, rejection of a relative import specifier, source implementation precedence, read-only graph reuse, and missing identity.
 - C++ review found a mismatching re-export owner hazard and an omitted struct-method owner; both were corrected. No additional demonstrated ownership or concurrency defect remained. clang-tidy and cppcheck were unavailable.
-- Five scalar scenarios (transitive import, alias shadowing, callback return, re-export, and diamond graph) passed both baseline and candidate, with actual result payloads checked. See [scalar evidence](../plan/evidence/cpp-bound-definition-owner-scalar-correctness-2026-10-01.json).
-- Six older assertion-based fixtures were rejected by both versions with the same preexisting missing/unbound-function-target backend error. Their [failure record](../plan/evidence/cpp-bound-definition-owner-import-correctness-2026-10-01.json) is a coverage limitation, not a passing test.
+- Five scalar scenarios (transitive import, alias shadowing, callback return, re-export, and diamond graph) passed both baseline and candidate, with actual result payloads checked. See [scalar evidence](../plan/evidence/cpp-bound-definition-owner-scalar-correctness-2026-10-01.json) (unavailable).
+- Six older assertion-based fixtures were rejected by both versions with the same preexisting missing/unbound-function-target backend error. Their [failure record](../plan/evidence/cpp-bound-definition-owner-import-correctness-2026-10-01.json) (unavailable) is a coverage limitation, not a passing test.
 - The paired ordinary source VJBlog runs validated every measured response status, body, and relevant header.
 
 This is focused correctness evidence, not a claim of complete language or
@@ -42,7 +41,7 @@ cross-platform acceptance.
 
 Both builds use ReleaseFast and `-Dcpp-solution=cpp-typed-slot-interpreter`, with
 the same default eager IR policy. They differ by the
-[recorded implementation patch](../plan/evidence/cpp-bound-definition-owner-change-2026-10-01.patch).
+[recorded implementation patch](../plan/evidence/cpp-bound-definition-owner-change-2026-10-01.patch) (unavailable).
 The comparison driver interleaved baseline and candidate for ten pairs, with
 independent equivalent Node controls and concurrency 1, 4, and 16. Each
 observation validates 300 responses. Adjacent artifacts and the execution cache
@@ -60,7 +59,7 @@ throughput candidate/baseline confidence intervals include 1 at all three
 concurrencies; no sustained-throughput improvement is established.
 
 Raw results, absolute values, ranges, binary identities, workload, and controls
-are in the [A/B evidence](../plan/evidence/cpp-bound-definition-owner-typed-ab-2026-10-01.json).
+are in the [A/B evidence](../plan/evidence/cpp-bound-definition-owner-typed-ab-2026-10-01.json) (unavailable).
 The driver uses historical `eager` and `reachable` labels: here they mean baseline
 and bound-owner candidate, respectively. Both builds use eager IR; no
 reachability optimization is measured. Evidence includes an explicit label map.
@@ -118,13 +117,13 @@ a runtime redesign.
 Each raw result contains Node absolute values, ranges, bootstrap intervals,
 workload, provisioning, build flag, and response-validation evidence:
 
-- [cpp-native-baseline](../plan/evidence/cpp-bound-owner-five-native-c16-10000-2026-10-01.json)
-- [cpp-typed-slot-interpreter](../plan/evidence/cpp-bound-owner-five-typed-c16-10000-2026-10-01.json)
-- [cpp-tiered-jit](../plan/evidence/cpp-bound-owner-five-tiered-c16-10000-2026-10-01.json)
-- [cpp-trace-jit](../plan/evidence/cpp-bound-owner-five-trace-c16-10000-2026-10-01.json)
-- [cpp-whole-program-aot](../plan/evidence/cpp-bound-owner-five-aot-c16-10000-2026-10-01.json)
+- [cpp-native-baseline](../plan/evidence/cpp-bound-owner-five-native-c16-10000-2026-10-01.json) (unavailable)
+- [cpp-typed-slot-interpreter](../plan/evidence/cpp-bound-owner-five-typed-c16-10000-2026-10-01.json) (unavailable)
+- [cpp-tiered-jit](../plan/evidence/cpp-bound-owner-five-tiered-c16-10000-2026-10-01.json) (unavailable)
+- [cpp-trace-jit](../plan/evidence/cpp-bound-owner-five-trace-c16-10000-2026-10-01.json) (unavailable)
+- [cpp-whole-program-aot](../plan/evidence/cpp-bound-owner-five-aot-c16-10000-2026-10-01.json) (unavailable)
 
-[Build and source identities](../plan/evidence/cpp-bound-owner-five-build-identities-2026-10-01.json)
+[Build and source identities](../plan/evidence/cpp-bound-owner-five-build-identities-2026-10-01.json) (unavailable)
 record binary digests, flags, environment, Git revision, and source-input digests
 for the dirty worktree. The controlled A/B above proves an improvement only for
 typed-slot; this five-way current-state comparison does not independently prove
@@ -152,6 +151,6 @@ performance gains or an uninstrumented phase comparison.
 The next startup investigation must divide the remaining source-graph semantic
 work and generic-IR construction by owning operation, then migrate the largest
 confirmed duplicate semantic decisions into the canonical checked program.
-The [current phase trace](../plan/evidence/cpp-bound-owner-current-startup-phase-2026-10-01.json)
+The [current phase trace](../plan/evidence/cpp-bound-owner-current-startup-phase-2026-10-01.json) (unavailable)
 is separate from the ten-pair benchmarks. Complete static checking remains
 mandatory. No Rust code was changed and no Rust fallback was enabled.

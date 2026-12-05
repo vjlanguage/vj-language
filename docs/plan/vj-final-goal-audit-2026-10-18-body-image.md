@@ -1,7 +1,7 @@
 # Final-goal audit: checked body image component
 
 2026-10-18. **RED**. [Board](metrics/CURRENT.md).
-[Acceptance](evidence/checked-body-image-20261018T081628Z/acceptance-scoped.json).
+[Acceptance](evidence/checked-body-image-20261018T081628Z/acceptance-scoped.json) (unavailable).
 [Design](../design/vj-checked-body-image-2026-10-18.md).
 
 A pointer-free checked body image, bounded codec and source capture component

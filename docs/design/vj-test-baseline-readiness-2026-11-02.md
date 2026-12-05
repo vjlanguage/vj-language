@@ -13,5 +13,8 @@ retirement and negative checks retain their direct calls and exact assertions.
 The helper does not change production tier scheduling or checked fallback.
 
 The ARM64 failure and its source snapshot are retained under
-`docs/plan/evidence/aarch64-linux-body-check-20261102-local/`. Passing the
-revised suite is required before treating the test correction as verified.
+`docs/plan/evidence/aarch64-linux-body-check-20261102-local/`. The fixture
+owner is `await_test_baseline` in
+`tests/doctest/engine/component_product_session_test.cpp`; it retries pending
+publication for ten seconds and reports a timeout. This dated record does not
+claim a current suite pass.

@@ -132,13 +132,13 @@ pointers after checking-session destruction.
 The pre-v4 product acquisition passes 63/72 classified commands, with nine
 legal receiver/generic failures retained. Duplicate struct methods are explicitly
 negative under the existing collection rule, with forbidden effects checked.
-See [current admission evidence](../plan/evidence/cpp-call-contract-classification-20261007T191237Z/README.md).
+See [current admission evidence](../plan/evidence/cpp-call-contract-classification-20261007T191237Z/README.md) (unavailable).
 The earlier 60/73 acquisition is retained unchanged. No execution defect is
 closed by this fixture classification.
 
 ## Implemented normalized boundary checkpoint
 
-[Generation v4](../plan/evidence/cpp-normalized-parameters-v4-20261007T193728Z/README.md)
+[Generation v4](../plan/evidence/cpp-normalized-parameters-v4-20261007T193728Z/README.md) (unavailable)
 publishes `ASTCheckedFormal` plans for named functions and lambdas and checked
 receiver-first operands for calls. CFG lowering consumes these plans and maps
 receiver aliases to one slot. Lambda lowering transfers its published plan to

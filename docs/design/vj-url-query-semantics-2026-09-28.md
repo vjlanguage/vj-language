@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-09-28
 Status: Query parsing and dynamic path-segment decoding are implemented and covered through ordinary `vj run`; URL construction remains unimplemented
@@ -52,10 +51,9 @@ The transport owns the raw request-target parse and passes a UTF-8 query string
 to VJ. `intrinsic.url` converts it into an owned `[[string]]` value. The
 `std.url` wrapper checks each pair's two-element shape and constructs typed
 records. Query parsing performs no filesystem, environment, or network access.
-The HTTP runtime currently limits request-body size but has no separately
-selected request-target/query-size limit. A production route migration must
-close that transport boundary with an explicit request-target limit and a
-defined rejection response; the parser does not silently truncate input.
+The transport enforces its HTTP parser request-target limit; this document
+does not define a separate VJ query-parser limit. Query construction or
+encoding is not part of the current `std.url` API.
 
 Path-segment decoding is a separate router concern. `std.url.decodePathSegment`
 decodes percent-encoded bytes as UTF-8, preserves literal `+`, and rejects

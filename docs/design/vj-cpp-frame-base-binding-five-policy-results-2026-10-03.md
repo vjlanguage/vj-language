@@ -171,7 +171,7 @@ The initial controlled guard checked category conservation but did not pin every
 
 Next decisions must use the remaining measured costs and root/position/recovery contracts. Cursor publication and resume dispatch remain large generated categories; their static counts are not proof of request CPU dominance. Preserve the existing score generation until any further source change completes the same gates.
 
-[Raw records, exact commands and qualified archived products](../plan/evidence/cpp-frame-base-binding-2026-10-03/README.md).
+[Raw records, exact commands and qualified archived products](../plan/evidence/cpp-frame-base-binding-2026-10-03/README.md) (unavailable).
 
 ## Retained product bundle
 

@@ -79,7 +79,7 @@ ordinary-source applications and uninstrumented predecessor/Node comparisons.
 
 ## Evidence
 
-[Acquisition scripts, raw capture, qualifications and module tables](../plan/evidence/cpp-semantic-owner-diagnostic-2026-10-03/qualified-summary.json)
+[Acquisition scripts, raw capture, qualifications and module tables](../plan/evidence/cpp-semantic-owner-diagnostic-2026-10-03/qualified-summary.json) (unavailable)
 retain the three attempts and their different completeness boundaries. The
 preceding comparative baseline remains
 [the native-compiler result](vj-cpp-native-codegen-results-2026-10-03.md).

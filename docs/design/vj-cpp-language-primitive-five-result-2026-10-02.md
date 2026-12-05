@@ -74,7 +74,7 @@ Startup and request execution remain separate tracks. Startup requires exclusive
 
 ## Evidence and reproduction
 
-[Archived raw records, source snapshots, scripts and SHA-256 manifest](../plan/evidence/cpp-language-primitives-2026-10-02/SHA256SUMS.json) contain accepted and failed component attempts, source qualification, sanitizer output, five application comparisons, controlled pairs, diagnostic censuses and source/binary/resource identities. Retained runnable product bundles remain locally under `zig-out/performance/cpp-language-primitives-2026-10-02`; executable binaries are not copied into the documentation evidence archive.
+[Archived raw records, source snapshots, scripts and SHA-256 manifest](../plan/evidence/cpp-language-primitives-2026-10-02/SHA256SUMS.json) (unavailable) contain accepted and failed component attempts, source qualification, sanitizer output, five application comparisons, controlled pairs, diagnostic censuses and source/binary/resource identities. Retained runnable product bundles remain locally under `zig-out/performance/cpp-language-primitives-2026-10-02`; executable binaries are not copied into the documentation evidence archive.
 
 From the repository root, with the recorded inputs and tools, run these scripts serially:
 

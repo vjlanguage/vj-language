@@ -1,8 +1,12 @@
 # VJ Debugger and Profiler Runtime Boundary Plan
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
+
+> **Current-tree check (2026-12-04):** the proposed `diagnostics_abi.hpp`,
+> `vj_diagnostics_core_get_api`, and `test-diagnostics-abi` target are absent.
+> Completion statements below record the July 2026 plan history and do not
+> assert that the ABI remains implemented.
 
 **Status:** Completed. DBP-001 through DBP-008 completed.
 **Owner:** Portable VJ Language Platform.  
@@ -70,7 +74,7 @@ from unshipped or test-only facilities.
 
 ### DBP-002: Define the internal diagnostics ABI and lifecycle contract
 
-**Status:** [x] Completed 2026-07-20. Contract:
+**Status:** [x] Completed 2026-07-20. Archived proposal:
 [`diagnostics-runtime-abi.md`](../design/diagnostics-runtime-abi.md).
 Focused verification: `zig build test-diagnostics-abi`; `zig build`; exported
 core symbol `vj_diagnostics_core_get_api` verified by `nm`.

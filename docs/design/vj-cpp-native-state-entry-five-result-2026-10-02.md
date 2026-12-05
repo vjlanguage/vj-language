@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-02. Status: entry component accepted; no performance improvement established.
 
@@ -73,11 +72,11 @@ Warm artifacts, authenticated writes/media, peak memory, extended steady-state l
 
 Retained products and helpers: zig-out/performance/cpp-native-state-entry-2026-10-02/. Run accept_serial.py and finish_components.py serially against the recorded frozen sources. Rejected local products are retained separately and must not be selected for measurement. All source/build/runtime configurations are in the archived records.
 
-- [All metrics](../plan/evidence/cpp-native-state-entry-2026-10-02/summary.json)
-- [AOT retained-product control](../plan/evidence/cpp-native-state-entry-2026-10-02/controlled-summary.json)
-- [Build identities](../plan/evidence/cpp-native-state-entry-2026-10-02/builds.json)
-- [Final source and binary verification](../plan/evidence/cpp-native-state-entry-2026-10-02/final-identities.json)
-- [Source review](../plan/evidence/cpp-native-state-entry-2026-10-02/review.json)
-- [Acceptance commands](../plan/evidence/cpp-native-state-entry-2026-10-02/acceptance-commands.json)
-- [ASan/UBSan entry checks](../plan/evidence/cpp-native-state-entry-2026-10-02/asan-entry.json)
-- [Evidence hashes](../plan/evidence/cpp-native-state-entry-2026-10-02/SHA256SUMS)
+- [All metrics](../plan/evidence/cpp-native-state-entry-2026-10-02/summary.json) (unavailable)
+- [AOT retained-product control](../plan/evidence/cpp-native-state-entry-2026-10-02/controlled-summary.json) (unavailable)
+- [Build identities](../plan/evidence/cpp-native-state-entry-2026-10-02/builds.json) (unavailable)
+- [Final source and binary verification](../plan/evidence/cpp-native-state-entry-2026-10-02/final-identities.json) (unavailable)
+- [Source review](../plan/evidence/cpp-native-state-entry-2026-10-02/review.json) (unavailable)
+- [Acceptance commands](../plan/evidence/cpp-native-state-entry-2026-10-02/acceptance-commands.json) (unavailable)
+- [ASan/UBSan entry checks](../plan/evidence/cpp-native-state-entry-2026-10-02/asan-entry.json) (unavailable)
+- [Evidence hashes](../plan/evidence/cpp-native-state-entry-2026-10-02/SHA256SUMS) (unavailable)

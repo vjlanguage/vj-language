@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: detached native filesystem operations, program-owned host-loop lifetime,
 bounded source submissions and checked Boolean Task completion are implemented
@@ -101,7 +100,7 @@ canonicalization/removal, detached metadata after deletion, and four concurrent
 native callers without any VM access. The initial canonical-path assertion
 incorrectly treated macOS's temporary-directory alias as canonical; the corrected
 test canonicalizes its root. Initial and corrected results are retained in
-[native evidence](../plan/evidence/cpp-native-filesystem-boundary-2026-09-30.json).
+[native evidence](../plan/evidence/cpp-native-filesystem-boundary-2026-09-30.json) (unavailable).
 
 B's fresh product/frontend build passes. Its existing complete filesystem source
 fixture returns 42 with its required directory/environment setup. Missing metadata
@@ -112,7 +111,7 @@ follows the lowerer's retained host signatures after complete declaration checks
 The same source probe now reaches the actual NUL-path rejection. Markdown ordinary
 source still returns 42. Read-only C++ review found no actionable issues in the
 native extraction or retained-service setup.
-[Source evidence](../plan/evidence/cpp-filesystem-native-extraction-source-2026-09-30.json)
+[Source evidence](../plan/evidence/cpp-filesystem-native-extraction-source-2026-09-30.json) (unavailable)
 retains failed setup and pre-correction results. Native concurrency is component
 correctness evidence, not source asynchronous execution or a performance benchmark.
 The full application still stops at its blocking existence call. Source async
@@ -158,8 +157,8 @@ fresh product/frontend build pass. Ordinary awaited HTTP source returns real
 201/201/429 binary responses; detached service source returns 200 with exact NUL
 bytes. Harness termination ends these source probes; graceful application shutdown
 and complete application performance are not qualified.
-[Native evidence](../plan/evidence/cpp-host-loop-2026-09-30.json) and
-[source evidence](../plan/evidence/cpp-host-loop-source-2026-09-30.json).
+[Native evidence](../plan/evidence/cpp-host-loop-2026-09-30.json) (unavailable) and
+[source evidence](../plan/evidence/cpp-host-loop-source-2026-09-30.json) (unavailable).
 
 Read-only C++ review identified callback-batch loss on an exception; the corrected
 owner preserves later callbacks and the new regression verifies error propagation
@@ -200,7 +199,7 @@ accepted work during shutdown and repeated stop. Thirty-two real concurrent
 writes wake and drain a listener-free program loop on its owner thread. Existing
 SQLite tests retain lease/transaction/open and allocation-failure coverage.
 Read-only review found no actionable issues, and B's fresh product/frontend build
-passes. [Commands and source hashes](../plan/evidence/cpp-native-worker-completion-2026-09-30.json)
+passes. [Commands and source hashes](../plan/evidence/cpp-native-worker-completion-2026-09-30.json) (unavailable)
 record component scope. Source asynchronous filesystem contracts, Task settlement,
 application migration, cancellation and application performance remain incomplete.
 
@@ -224,8 +223,8 @@ failing filesystem await closes the connection and the process exits 1 without
 harness termination. Read-only review found no remaining actionable issue in the
 completion cleanup correction.
 
-[Component evidence](../plan/evidence/cpp-filesystem-task-service-2026-09-30.json)
-and [ordinary source evidence](../plan/evidence/cpp-filesystem-task-source-2026-09-30.json)
+[Component evidence](../plan/evidence/cpp-filesystem-task-service-2026-09-30.json) (unavailable)
+and [ordinary source evidence](../plan/evidence/cpp-filesystem-task-source-2026-09-30.json) (unavailable)
 record the qualification scope. The migrated VJBlog graph passes static checking
 and reaches C++ lowering, which rejects non-scalar global storage. This is the
 next confirmed execution blocker, not a measured startup bottleneck.

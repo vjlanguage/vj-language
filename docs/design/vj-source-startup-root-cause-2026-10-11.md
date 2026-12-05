@@ -7,7 +7,7 @@ component runtime, one process, one concurrency, one validated health response,
 and startup tracing enabled. The run passed the response contract and exited
 with code 0.
 
-Evidence: [`summary-source-cold-current.json`](../plan/evidence/vj-artifact-startup-20261011/summary-source-cold-current.json).
+Evidence: [`summary-source-cold-current.json`](../plan/evidence/vj-artifact-startup-20261011/summary-source-cold-current.json) (unavailable).
 
 | Phase | Duration |
 | --- | ---: |
@@ -33,8 +33,8 @@ health-response contract and exited cleanly:
 
 | Evidence | Type-transfer admission | Initial admission | Listener ready | Startup end |
 | --- | ---: | ---: | ---: | ---: |
-| [`summary-execution-image-transfer-v2.json`](../plan/evidence/vj-artifact-startup-20261011/summary-execution-image-transfer-v2.json) | 1.097 ms | 42.919 ms | 145.716 ms | 190.854 ms |
-| [`summary-execution-image-transfer-v3.json`](../plan/evidence/vj-artifact-startup-20261011/summary-execution-image-transfer-v3.json) | 1.035 ms | 42.566 ms | 143.800 ms | 184.903 ms |
+| [`summary-execution-image-transfer-v2.json`](../plan/evidence/vj-artifact-startup-20261011/summary-execution-image-transfer-v2.json) (unavailable) | 1.097 ms | 42.919 ms | 145.716 ms | 190.854 ms |
+| [`summary-execution-image-transfer-v3.json`](../plan/evidence/vj-artifact-startup-20261011/summary-execution-image-transfer-v3.json) (unavailable) | 1.035 ms | 42.566 ms | 143.800 ms | 184.903 ms |
 
 The earlier diagnostic artifact run measured 17.318 ms for type transfer. This
 is evidence that one repeated derived fact can be removed safely, not evidence
@@ -58,8 +58,8 @@ response and exited with code 0:
 
 | Evidence | Function admission | Initial admission | Listener ready | Startup end |
 | --- | ---: | ---: | ---: | ---: |
-| [`summary-function-certificate-v3.json`](../plan/evidence/vj-artifact-startup-20261011/summary-function-certificate-v3.json) | 7.131 ms | 17.703 ms | 147.885 ms | 191.785 ms |
-| [`summary-function-certificate-v5.json`](../plan/evidence/vj-artifact-startup-20261011/summary-function-certificate-v5.json) | 0.759 ms | 1.475 ms | 17.978 ms | 41.412 ms |
+| [`summary-function-certificate-v3.json`](../plan/evidence/vj-artifact-startup-20261011/summary-function-certificate-v3.json) (unavailable) | 7.131 ms | 17.703 ms | 147.885 ms | 191.785 ms |
+| [`summary-function-certificate-v5.json`](../plan/evidence/vj-artifact-startup-20261011/summary-function-certificate-v5.json) (unavailable) | 0.759 ms | 1.475 ms | 17.978 ms | 41.412 ms |
 
 The earlier artifact diagnostic measured 24.838 ms for function admission and
 42.566 ms for initial admission. This is a single-round diagnostic result, not
@@ -168,7 +168,7 @@ package-level declaration index with authenticated dependency identities and a
 single source-session owner; it must preserve complete body checking before
 effects and cannot become an unchecked source cache.
 
-Evidence: [`summary-source-semantic-pass-v1.json`](../plan/evidence/vj-artifact-startup-20261011/summary-source-semantic-pass-v1.json).
+Evidence: [`summary-source-semantic-pass-v1.json`](../plan/evidence/vj-artifact-startup-20261011/summary-source-semantic-pass-v1.json) (unavailable).
 
 ## Direct import attribution
 
@@ -195,7 +195,7 @@ enabling deferred bodies in the existing per-module loader is insufficient,
 because it would either violate the complete-static-check contract or retain
 the same duplicated ownership model during hydration.
 
-Evidence: [`summary-source-import-binding-v1.json`](../plan/evidence/vj-artifact-startup-20261011/summary-source-import-binding-v1.json).
+Evidence: [`summary-source-import-binding-v1.json`](../plan/evidence/vj-artifact-startup-20261011/summary-source-import-binding-v1.json) (unavailable).
 
 ## Current declaration-level checkpoint
 
@@ -223,7 +223,7 @@ entry-import synchronous recursive compiler driver while retaining complete
 static checking before user-visible effects. The diagnostic output is retained
 as evidence, not as a source-cache shortcut.
 
-Evidence: [`source-declaration-detail-20261011.json`](../plan/evidence/vjblog-startup-lazy-20261011/source-declaration-detail-20261011.json).
+Evidence: [`source-declaration-detail-20261011.json`](../plan/evidence/vjblog-startup-lazy-20261011/source-declaration-detail-20261011.json) (unavailable).
 
 ## Import-loader ownership profile
 
@@ -243,4 +243,4 @@ replacement must publish the whole package declaration graph first, then
 perform body and type checking against that graph; changing the resolver cache
 or adding another runtime selector would leave the dominant cost in place.
 
-Evidence: [`source-module-load-profile-full-20261011.json`](../plan/evidence/vjblog-startup-lazy-20261011/source-module-load-profile-full-20261011.json).
+Evidence: [`source-module-load-profile-full-20261011.json`](../plan/evidence/vjblog-startup-lazy-20261011/source-module-load-profile-full-20261011.json) (unavailable).

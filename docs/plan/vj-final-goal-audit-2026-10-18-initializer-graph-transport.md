@@ -3,7 +3,7 @@
 Date: 2026-10-18 Asia/Singapore. Status: RED, full replacement incomplete.
 
 [Current indicators](metrics/CURRENT.md) and
-[authenticated acquisition](evidence/initializer-graph-transport-20261018T005905Z/acceptance-scoped.json)
+[authenticated acquisition](evidence/initializer-graph-transport-20261018T005905Z/acceptance-scoped.json) (unavailable)
 are the current boundary. The [design](../design/vj-module-initialization-graph-2026-10-18.md)
 records the graph/transport invariants before implementation.
 

@@ -1,5 +1,9 @@
 # Five C++ strategies: lexical owner generation performance
 
+<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->
+> **Applicability:** Independently replayed October 2026 workload generation.
+> Its strategy recommendation is historical and does not define current product routing.
+
 ## Qualified scope
 
 This is a completed comparison of the five actual C++ ReleaseFast products on
@@ -63,10 +67,12 @@ p95, while Node has 64 ms-scale p99 delays. This is a measured attribution gap; 
 does not establish whether filesystem waits, scheduling, compilation or another
 mechanism caused the delays. Separate diagnostics and controlled reruns are required.
 
-Native is the current candidate for the next product integration gate: it has no
-individual failure in either workload, low memory use, and competitive startup and
-runtime. This is a scoped choice, not a claim that it wins every language workload.
-The C++ results are effective, so they provide no basis to start the Rust fallback.
+The October report selected Native as its candidate for the next product
+integration gate because it had no individual failure in these two workloads.
+That scoped decision did not establish a universal strategy winner or current
+product routing. The [current architecture map](vj-current-architecture-2026-11-09.md)
+owns product selection. The retained Tiered and AOT tail failures remain
+unresolved; this report makes no claim about their current cause.
 
 ## Absolute values, variation and confidence intervals
 

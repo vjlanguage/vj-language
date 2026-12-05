@@ -1,8 +1,8 @@
 # Final-goal audit: checked callable entry
 
 2026-10-18. **RED**. [Decision board](metrics/CURRENT.md).
-[Scoped evidence](evidence/checked-callable-entry-20261018T065107Z/acceptance-scoped.json).
-[Implementation contract](../design/vj-checked-callable-entry-2026-10-18.md).
+[Scoped evidence](evidence/checked-callable-entry-20261018T065107Z/acceptance-scoped.json) (unavailable).
+[Implementation contract](../design/vj-checked-callable-body-boundary.md).
 
 Two scoped owning defects are repaired: callable entry metadata now belongs to
 checked typed bodies, and bare async programs no longer require HTTP nominal

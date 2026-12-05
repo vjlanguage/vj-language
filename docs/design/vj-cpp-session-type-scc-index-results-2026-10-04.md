@@ -48,7 +48,7 @@ establish bounded cost for every recursive graph or a cold-start speedup.
 
 ## Verification
 
-[Reviewed acquisition](../plan/evidence/cpp-session-type-scc-index-reviewed-2026-10-04/commands.json)
+[Reviewed acquisition](../plan/evidence/cpp-session-type-scc-index-reviewed-2026-10-04/commands.json) (unavailable)
 contains eight successful ordinary/ASan/UBSan compile/run commands. Sixteen explicit
 compiler-reported non-system dependencies match pre-acquisition hashes; project
 bytes are retained and external SDK metadata is hash-identified. Process receipts

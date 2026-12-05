@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-09-28
 Status: Dynamic and nominal JSON boundaries implemented in the Rust replacement engine
@@ -124,7 +123,6 @@ standard output, exit status, whole-program static rejection, and signed
 invalidation, portable type rebinding, exact runtime layout validation, and
 production nominal parse/stringify conversion and enum matching over parsed
 object fields are implemented. The VJBlog login process test exercises that
-path through HTTP JSON credentials. The current Rust engine
-suite passes 176 library tests, 1 binary test, and 50 CLI process tests. These
-checks do not establish full VJBlog equivalence, application startup cost, or
-runtime performance.
+path through HTTP JSON credentials. The focused CLI tests establish these
+boundaries but do not establish full VJBlog equivalence, application startup
+cost, or runtime performance.

@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-02. Status: measured correctness gap; replacement contract proposed.
 No conversion implementation or performance benefit is claimed by this record.
@@ -107,7 +106,7 @@ startup, CPU or memory cost of conversion metadata; benefit is currently unknown
 
 ## Evidence
 
-[Source qualification](../plan/evidence/cpp-source-test-owner-2026-10-02/source-acceptance.json)
+[Source qualification](../plan/evidence/cpp-source-test-owner-2026-10-02/source-acceptance.json) (unavailable)
 records all fifteen ordinary runs, frozen fixture/binary hashes and full output.
-[Sanitizer commands](../plan/evidence/cpp-source-test-owner-2026-10-02/sanitizer-validation.json)
+[Sanitizer commands](../plan/evidence/cpp-source-test-owner-2026-10-02/sanitizer-validation.json) (unavailable)
 record the restored unit build and execution. Prior evidence archives are immutable.

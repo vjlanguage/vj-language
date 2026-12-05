@@ -1,8 +1,8 @@
 # Final-goal audit: checked call instantiation
 
 2026-10-18. **RED**. [Decision board](metrics/CURRENT.md).
-[Scoped evidence](evidence/checked-call-instantiation-20261018T055122Z/acceptance-scoped.json).
-[Implementation contract](../design/vj-checked-call-instantiation-2026-10-18.md).
+[Scoped evidence](evidence/checked-call-instantiation-20261018T055122Z/acceptance-scoped.json) (unavailable).
+[Implementation contract](../design/vj-checked-callable-body-boundary.md).
 
 One source call-authority defect is repaired. Checked structures retain own and
 receiver arguments. Collection no longer reads AST call payloads or builds its two

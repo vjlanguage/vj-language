@@ -10895,7 +10895,7 @@ These diagnostic views are not V3-05 acceptance evidence. R170 adds no
 module, score, or denominator change; V3-05 remains 0/1 and the sole ledger remains
 **28/29 (96.55%)**. See the [R150 task-creation result](evidence/runtime-backend-validation/vjblog-rust-task-creation-phase-trace-arm64-20261128-r150/result.md),
 [R150 raw task-edge trace](evidence/runtime-backend-validation/vjblog-rust-task-creation-phase-trace-arm64-20261128-r150/acquisition/measurement-01/rust-cranelift-async-call-edge-trace/work/blog-public-read-4gd50z/source-c16-r1/diagnostics.json),
-[R71 C++ fusion result](evidence/runtime-backend-validation/vjblog-cpp-async-fusion-counters-arm64-20261126-r71/result.md),
+[R71 C++ fusion result](evidence/runtime-backend-validation/vjblog-cpp-async-fusion-counters-arm64-20261126-r71/result.md) (unavailable),
 and [R167 task-step trace](evidence/runtime-backend-validation/vjblog-rust-cpp-current-task-step-trace-arm64-20261128-r167/result.md).
 
 ### V3-05 static-literal helper causal screen (R171)

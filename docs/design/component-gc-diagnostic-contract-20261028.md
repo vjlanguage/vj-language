@@ -1,51 +1,27 @@
-# Component GC diagnostic repair contract
+# Component GC Diagnostic Contract
 
-Status: implementation pending; fixed-zero allocation defect reproduced.
+<!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-12-05 -->
+Status: proposed contract; nonzero ComponentProductSession metrics remain
+unimplemented. This record covers the selected C++ product path.
 
-The public diagnostic functions must observe the unified component owners.
-They must not read the legacy VM or treat tracing-disabled counters as zero.
-Backend leak investigations and agent diagnosis require actual observations.
-This belongs in the runtime host binding and owner statistics, with no new
-execution selector or collector.
+## Current behavior
 
-Reference: Go's [runtime metric definitions](https://go.dev/src/runtime/metrics/description.go)
-distinguish cumulative allocations/frees, current objects, and last-GC live
-memory. Adopt that separation, rather than treating every field as one heap
-size. This reference is design input, not verified VJ implementation evidence.
+[`component_host_executor.hpp`](../../engine/cpp/include/vj/component_host_executor.hpp)
+returns zero for valid GC metric IDs 1–21 and emits an all-zero report. Unknown
+IDs return -1. [`testGcComponentProductContract.vj`](../../tests/misc/testGcComponentProductContract.vj)
+checks invalid IDs, nonnegative values, and report shape; it does not detect
+valid metrics that remain zero. The Rust engine has a separate zero-valued
+implementation and is not evidence of C++ product diagnostics.
 
-## Invariants and boundaries
+## Required contract
 
-- Heap entries, task entries, shared environment cells, and closure records
-  must have explicit metric domains; exclude code caches and native external
-  memory unless independently measured. Do not silently label one domain as
-  whole-runtime memory.
-- Increment allocation counters only after successful publication. Increment
-  freed counters only at committed retirement. Slot reuse counts as a new
-  allocation. Failed allocation/publication must not change committed totals.
-- Read statistics only on their execution owner thread outside collector
-  mutation. The snapshot owns values, never pointers or references into slots.
-- Counters are per runtime generation, independent of diagnostic trace enablement.
-  Retained frames continue observing their own generation during replacement.
-- Collection counts and durations describe completed joint collections; rejected
-  root graphs and failed pre-sweep allocation do not claim a completed cycle.
-- No additional GC roots, host effects, cancellation changes, or fallback paths
-  are introduced. Snapshot allocation failure follows the existing host error
-  boundary. Integer overflow must be explicit, never wrap to false small values.
-- Shared storage makes byte totals non-additive. Define unique-storage accounting
-  before exposing byte totals; unsupported measurements must remain unavailable.
+Read snapshots from the component runtime owners: heap, Task store, environments,
+and completed joint collections. Distinguish current counts from cumulative
+allocation/free counts. Failed publication or collection must not advance
+committed totals. Metric reads must not mutate roots or collection state. Do not
+report aggregate byte totals until shared-storage accounting is defined.
 
-## Required acceptance
-
-Verify live and cumulative counts before allocation, after allocation, with
-rooted survivors, after unrooted collection, and after slot reuse. Include task
-and environment domains, invalid roots, failed allocation, and tracing disabled.
-Test source/program/AOT API results and serialized report consistency. Compare
-ordinary workload overhead before accepting always-on accounting.
-
-Reproducer: `docs/plan/evidence/aarch64-macos-gc-fixed-zero-20261028T2` retains a
-Bytes value across `gc.objectsAllocated()` and consumes it afterwards; the
-current producer exits 1 with `GC_ALLOCATION_COUNTER_ZERO`. This source-only
-diagnostic uses the uninstalled repaired `std.gc`, not release acceptance.
-
-Task-close alias behavior is a separate pending architecture decision. It must
-not be guessed while implementing GC statistics.
+Acceptance must observe metric changes across allocation, rooted survival,
+unrooted collection, Task/environment records, slot reuse, and failed collection;
+source and artifact execution must return the same schema and owner snapshot.
+This proposal does not claim implementation or performance acceptance.

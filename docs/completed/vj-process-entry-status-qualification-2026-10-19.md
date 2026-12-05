@@ -33,4 +33,4 @@ The signature inventory located historical non-int/void entry fixtures. They wer
 
 The observed failure/exit gap is closed for the fixed population. No additional final goal condition is claimed complete. Full replacement correctness admission, full application background/lifecycle equivalence and all performance acceptance remain unproven; no new Node comparison ran. Earlier host-producer results remain historical for their original identities. Next audit the complete correctness prerequisite before admitting further cross-runtime acquisitions.
 
-See [verification](../plan/evidence/entry-status-20261019T073557Z/verification.json) and [sealed evidence](../plan/evidence/entry-status-20261019T073557Z/seal.json).
+See [verification](../plan/evidence/entry-status-20261019T073557Z/verification.json) (unavailable) and [sealed evidence](../plan/evidence/entry-status-20261019T073557Z/seal.json) (unavailable).

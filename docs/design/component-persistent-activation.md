@@ -1,5 +1,10 @@
 # Persistent Request Activation
 
+Status: Historical design checkpoint, first recorded 2026-10-14. The handoff
+counts below describe that measured sequence, not the current baseline. Current
+owners are [ComponentJobFrames](../../engine/cpp/include/vj/component_job_frames.hpp)
+and [ComponentJobScheduler](../../engine/cpp/include/vj/component_job_scheduler.hpp).
+
 ## Problem
 
 The checked artifact boundary is now effective for ordinary `vj run`: the package path loads a frozen program image instead of rebuilding the source graph. It improves startup, but it does not solve sustained execution. The current component profile records 66,570 native runs and 66,570 native handoffs for 1,000 sequential requests. The same request graph repeatedly crosses native code, checked frames, and the scheduler. This is the dominant architectural cost currently supported by evidence.

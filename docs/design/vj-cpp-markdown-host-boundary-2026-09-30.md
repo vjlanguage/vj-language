@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: shared native component and B ordinary-source qualification passed; full application qualification is incomplete. The existing VJ profile uses bundled
 cmark-gfm with table, strikethrough, autolink, tagfilter, and tasklist extensions.
@@ -37,8 +36,8 @@ and invalid ABI rejection. B ordinary source execution returns 42 for real
 rendered HTML; an invalid argument in an uncalled body is rejected before IR.
 The executable and native archive now consume one build-owned cmark header
 configuration; generated dependency headers are not duplicated by adapters.
-[Component evidence](../plan/evidence/cpp-markdown-host-2026-09-30.json) and
-[source evidence](../plan/evidence/cpp-markdown-source-2026-09-30.json).
+[Component evidence](../plan/evidence/cpp-markdown-host-2026-09-30.json) (unavailable) and
+[source evidence](../plan/evidence/cpp-markdown-source-2026-09-30.json) (unavailable).
 
 The complete application exposed a separate frontend defect: match block bodies
 were never type checked. Checking them in their pattern scope fixes missing
@@ -48,5 +47,5 @@ is not a claim of complete all-path return analysis. Fresh B frontend regression
 and ordinary-source checks pass after the change. The application now stops on
 synchronous file removal from an async handler; production async filesystem
 integration must be designed and qualified rather than suppressing that rule.
-[Latest source evidence](../plan/evidence/cpp-match-block-semantics-2026-09-30.json).
+[Latest source evidence](../plan/evidence/cpp-match-block-semantics-2026-09-30.json) (unavailable).
 All five complete-application performance metrics remain Unknown.

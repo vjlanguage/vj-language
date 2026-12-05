@@ -39,16 +39,10 @@ borrowed parameter destinations are never instruction results; publication
 still rejects any attempted write through a borrowed slot. Calls that fail the
 proof retain the ordinary owner-copy path.
 
-An inline small-buffer representation for the dense pointer table was tested
-and rejected. The diagnostic profile had shown a per-call vector allocation,
-but a five-round-per-lane VJ-only ABBA run did not confirm an end-to-end gain:
-mean p95 changed from 2.965 ms to 2.867 ms, with a bootstrap 95% interval for
-the candidate-minus-baseline difference of [-0.375, 0.111] ms. p50 was
-unchanged within measurement uncertainty and p99 did not improve. The inline
-representation was removed; the ordinary vector implementation and all
-borrowed-slot semantics remain. This follows LLVM's guidance to select inline
-capacity from observed size distributions and benchmark it, rather than
-assuming fewer allocations improve the workload.
+The current frame owner stores borrowed aliases as an activation-lifetime view
+prepared by `ComponentBorrowedValueWorkspace`; no inline small-buffer variant
+is retained. The earlier performance paragraph did not identify a retained
+acquisition path, so its p95 numbers are removed rather than carried alone.
 
 ## Invariants
 
@@ -90,10 +84,10 @@ it must not mutate the source slot or publish a partial result.
 
 ## Migration and acceptance
 
-Verify reference preservation through forced collection, nested calls, returned
-references, mutation attempts, cancellation, and checked fallback. Run the ARM64
-component-product correctness suite and the existing source/program
-service contract before collecting a matched VJ-only performance cohort. Credit
-only changes in ordinary throughput, p95, CPU/validated response, and memory;
-diagnostic profile totals are not performance acceptance. No Node comparison
-is valid without the current full replacement correctness gate.
+`native_borrowed_reference_parameter_survives_call` covers repeated alias reuse,
+forced collection, caller-root retention, and returned heap identity.
+`borrowed_parameter_candidate_rejects_local_mutation` covers mutation-based
+admission rejection. Cancellation and deoptimization/fallback after alias
+installation remain unqualified by these focused cases. Diagnostic profile
+totals are not performance acceptance; comparisons require retained producer
+evidence and the current correctness gate.

@@ -6,7 +6,7 @@ acceptance. The original dated content follows.
 
 # VJ delivery decision card
 
-**RED: known upload-cancellation defect; new Node comparison admission suspended.** See [current evidence](CURRENT.md).
+**RED: known upload-cancellation defect; new Node comparison admission suspended.** See [current evidence](CURRENT.md) (unavailable).
 
 | Indicator | Current |
 |---|---|

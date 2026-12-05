@@ -90,7 +90,7 @@ parse/semantic failures, views, repeat retirement, borrowed CLI registration and
 retained checked-source references. Source review found the missing parser
 destructor; it was repaired and re-reviewed. No performance claim is made.
 
-Evidence: [final-source acquisition](../plan/evidence/cpp-import-source-lifetime-v3-2026-10-05/README.md).
+Evidence: [final-source acquisition](../plan/evidence/cpp-import-source-lifetime-v3-2026-10-05/README.md) (unavailable).
 Hydration-worker retirement order is source-reviewed here; this new fixture does
 not separately exercise parallel hydration. Allocation-failure injection and
 whole-process leak profiling are not part of this qualification.

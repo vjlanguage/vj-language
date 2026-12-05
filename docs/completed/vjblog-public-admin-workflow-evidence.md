@@ -1,8 +1,7 @@
 # VJBlog Public and Admin Workflow Evidence
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 - Candidate binary: `/Users/linkworld01/lab/vj/$VJ_ARTIFACT_ROOT/bin/vj`
 - Candidate version: `vjlanguage v0.2.0-beta.3

@@ -5,7 +5,7 @@ sustained streaming qualification remain pending. No performance gain is claimed
 
 ## Accepted evidence
 
-The [sealed acquisition](../plan/evidence/cpp-current-window-vfs-admission-final-2026-10-04/README.md)
+The [sealed acquisition](../plan/evidence/cpp-current-window-vfs-admission-final-2026-10-04/README.md) (unavailable)
 retains eight normally retired processes: four plain/observed version checks,
 two ordinary-source C++ storage executions, and two independent pinned Node
 readers. The final seal covers 47 files and 286,324 bytes. Independent replay

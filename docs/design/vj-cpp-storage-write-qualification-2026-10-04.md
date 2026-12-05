@@ -55,7 +55,7 @@ historical results and failures attached to their original generations.
 
 ## Retained evidence
 
-[Sealed write qualification](../plan/evidence/cpp-node-storage-write-qualification-2026-10-04/)
+[Sealed write qualification](../plan/evidence/cpp-node-storage-write-qualification-2026-10-04/) (unavailable)
 contains component output, commands, raw reports, input manifests, review disposition,
 strict replay and per-cohort state/filesystem checks. It contains 75 files and
 14,402,713 bytes. Actual harness-owned database paths are recorded in reports;

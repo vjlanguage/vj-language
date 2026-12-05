@@ -3,7 +3,7 @@
 Status: rejected. The component product suite and scoped GC-stress service
 checks passed, but four matched Linux ARM64 VM ABBA blocks did not establish a
 throughput, p95, or CPU improvement. The production header was restored
-byte-for-byte. See the [results](../plan/evidence/aarch64-linux-borrow-lazy-scan-20261102-local/abba-summary-4blocks.json).
+byte-for-byte. See the [results](../plan/evidence/aarch64-linux-borrow-lazy-scan-20261102-local/abba-summary-4blocks.json) (unavailable).
 
 ## Evidence and decision
 

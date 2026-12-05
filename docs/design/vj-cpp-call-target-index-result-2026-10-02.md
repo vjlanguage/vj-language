@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: controlled typed-slot public-read comparison; full goal incomplete.
 
@@ -32,6 +31,6 @@ application parity remain incomplete. The current product build was restored
 to indexed source after producing the linear control; immutable snapshots
 remain under `zig-out/performance/cpp-call-target-index-2026-10-02`.
 
-[Raw comparison](../plan/evidence/cpp-call-target-index-controlled-comparison-2026-10-02.json),
-[binary hashes](../plan/evidence/cpp-call-target-index-binary-identity-2026-10-02.json),
-and [reproduction](../plan/evidence/cpp-call-target-index-controlled-reproduction-2026-10-02.py).
+[Raw comparison](../plan/evidence/cpp-call-target-index-controlled-comparison-2026-10-02.json) (unavailable),
+[binary hashes](../plan/evidence/cpp-call-target-index-binary-identity-2026-10-02.json) (unavailable),
+and [reproduction](../plan/evidence/cpp-call-target-index-controlled-reproduction-2026-10-02.py) (unavailable).

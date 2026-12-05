@@ -4,7 +4,7 @@ Status: scoped current qualification passed and byte sealed on 2026-10-19.
 The full unified-runtime objective remains active and incomplete. No final
 condition or major blocker family closed; no Node.js comparison ran.
 
-[Observation](../plan/metrics/vj-progress-observation-2026-10-19-retained-dependency.json) · [Decision board](../plan/metrics/CURRENT.md) · [Acquisition](../plan/evidence/packed-dependency-resume-20261019T021317Z/README.md) · [Seal](../plan/evidence/packed-dependency-resume-20261019T021317Z/seal-scoped.json).
+[Observation](../plan/metrics/vj-progress-observation-2026-10-19-retained-dependency.json) · [Decision board](../plan/metrics/CURRENT.md) · [Acquisition](../plan/evidence/packed-dependency-resume-20261019T021317Z/README.md) (unavailable) · [Seal](../plan/evidence/packed-dependency-resume-20261019T021317Z/seal-scoped.json) (unavailable).
 
 ## Problem and resulting behavior
 

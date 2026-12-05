@@ -1,8 +1,7 @@
 # VJ Runtime and Express Competitiveness Matrix
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 > Historical archive through Stage12.202. This file preserves detailed
 > measurements but is not the current matrix authority. Use
@@ -769,7 +768,7 @@ P3-01 evidence gates remain open.
 ### Stage12.29 P3-01 database integer-value Option boundary — 2026-08-31
 
 The integer-value contract is recorded in
-[`vj-runtime-option-result-database-integer-value-contract-2026-08-31.md`](../../design/vj-runtime-option-result-database-integer-value-contract-2026-08-31.md).
+[`vj-runtime-option-result-database-integer-value-contract-2026-08-31.md`](../../design/vj-runtime-option-result-database-integer-value-contract-2026-08-31.md) (unavailable).
 `std.db.getIntResult` now exposes `Option<int>`: present values, including
 `Some(0)`, remain distinct from SQL NULL and invalid result/column cases,
 which return `None`. The checked VM/native paths inspect the driver's null
@@ -4826,7 +4825,7 @@ VM/native VJ fixture evidence is not applicable to this cell.
 ### Stage12.59 P3-01 version parse Result boundary — 2026-08-31
 
 The version-parse contract is recorded in
-[`vj-runtime-option-result-version-parse-contract-2026-08-31.md`](../../design/vj-runtime-option-result-version-parse-contract-2026-08-31.md).
+[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md).
 `version_parse` now returns `VJVersionParseResult`, distinguishing invalid
 arguments from invalid format and constructing the parsed value transactionally
 without a nullable output pointer or partial writes. Version-constraint,
@@ -4843,7 +4842,7 @@ VM/native VJ fixture evidence is not applicable to this cell.
 ### Stage12.60 P3-01 version constraint parse Result boundary — 2026-08-31
 
 The version-constraint contract is recorded in
-[`vj-runtime-option-result-version-constraint-contract-2026-08-31.md`](../../design/vj-runtime-option-result-version-constraint-contract-2026-08-31.md).
+[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md).
 `version_constraint_parse` now returns `VJVersionConstraintParseResult`,
 distinguishing invalid arguments, invalid constraint syntax, and arena
 allocation failure. Recursive AND-chain parsing propagates child failures
@@ -4861,7 +4860,7 @@ exposure, VM/native VJ fixture evidence is not applicable to this cell.
 ### Stage12.61 P3-01 version to string Result boundary — 2026-08-31
 
 The version-formatting contract is recorded in
-[`vj-runtime-option-result-version-to-string-contract-2026-08-31.md`](../../design/vj-runtime-option-result-version-to-string-contract-2026-08-31.md).
+[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md).
 `version_to_string` now returns `VJVersionToStringResult`, distinguishing
 invalid arguments, fixed-buffer format overflow, and arena allocation failure.
 It checks the required `snprintf` length before copying, and constraint
@@ -4879,7 +4878,7 @@ VM/native VJ fixture evidence is not applicable to this cell.
 ### Stage12.62 P3-01 version constraint to string Result boundary — 2026-08-31
 
 The constraint-formatting contract is recorded in
-[`vj-runtime-option-result-version-constraint-to-string-contract-2026-08-31.md`](../../design/vj-runtime-option-result-version-constraint-to-string-contract-2026-08-31.md).
+[`vj-package-version-result-api-2026-12-05.md`](../../design/vj-package-version-result-api-2026-12-05.md).
 `version_constraint_to_string` now returns
 `VJVersionConstraintToStringResult`, distinguishing invalid arguments, unknown
 or oversized formatting, and arena allocation failure. Recursive formatting

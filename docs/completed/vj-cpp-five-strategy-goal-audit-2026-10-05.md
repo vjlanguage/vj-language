@@ -23,9 +23,9 @@ The audit verified all 80,219 current source/vendor hashes against the measured 
 The five schemes share checked semantic/CFG admission and runtime ownership; they select different instruction execution and compilation policies. AOT and JIT eligibility fallbacks use the checked C++ executor, never the retired VM. The AOT scheme name does not promise that every language shape is emitted as native code.
 
 - [Published final comparison](../design/vj-cpp-retired-owner-five-policy-results-2026-10-05.md)
-- [Evidence and reproduction](../plan/evidence/cpp-retired-owner-five-policy-20261005T091343Z/README.md)
-- [Machine-readable requirement audit](../plan/evidence/cpp-retired-owner-five-policy-20261005T091343Z/goal-completion-audit.json)
-- [Current-state identity check](../plan/evidence/cpp-retired-owner-five-policy-20261005T091343Z/completion-current-state-check.json)
+- [Evidence and reproduction](../plan/evidence/cpp-retired-owner-five-policy-20261005T091343Z/README.md) (unavailable)
+- [Machine-readable requirement audit](../plan/evidence/cpp-retired-owner-five-policy-20261005T091343Z/goal-completion-audit.json) (unavailable)
+- [Current-state identity check](../plan/evidence/cpp-retired-owner-five-policy-20261005T091343Z/completion-current-state-check.json) (unavailable)
 
 ## Limits and subsequent work
 

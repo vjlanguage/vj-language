@@ -1,0 +1,7 @@
+# Portable checked template body admission
+
+The ordinary semantic package now has bounded indexed body-image/catalogue codecs and package-owned body retention. These owners implement wire capture and admission: [`checked_body_image.hpp`](../../include/vj/checked_body_image.hpp), [`checked_body_catalogue.hpp`](../../include/vj/checked_body_catalogue.hpp), [`checked_body_catalogue_codec.hpp`](../../include/vj/checked_body_catalogue_codec.hpp), [`module_semantic_pack.cpp`](../../src/module/module_semantic_pack.cpp), and [`checked_body_materialization.hpp`](../../engine/cpp/include/vj/checked_body_materialization.hpp). Component fixtures cover bounded/source-free images and catalogue limits in [`component_product_session_test.cpp`](../../tests/doctest/engine/component_product_session_test.cpp:16600).
+
+Portable generic specialization remains open. The current acceptance ledger reports six direct/facade/phantom checked consumers failing before effects because external callable parameter/body authority is incomplete; consumer program/AOT replay is not reached. See [`DEVELOPMENT.md`](../plan/metrics/DEVELOPMENT.md:534) for current scoped status. Body-image or catalogue fixture success does not prove ordinary decoded template execution.
+
+The former body-complete-package, catalogue, and decoded-materialization proposals describe this same unresolved integration. No source reopening, synthetic execution AST, or package-only runtime is part of the selected boundary.

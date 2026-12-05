@@ -1,6 +1,9 @@
-# Five C++ strategies: product-session ordinary source and artifacts
+# Historical five-strategy C++ product-session measurements
 
-## Qualified scope
+<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->
+> **Applicability:** Reported measurements from the 2026-10-05 source generation. The named acquisition directory is absent from this checkout; figures are retained as a historical report, not current qualification.
+
+## Reported scope
 
 Twenty cohorts, 200 alternating VJ/Node pairs and 26 million validated responses
 completed on macOS ARM64. Each selected C++ ReleaseFast product ran ten pairs for
@@ -16,7 +19,7 @@ caches. Explicit artifacts still execute application initializers; they do not
 qualify automatic artifact selection for `vj run app.vj`. Every artifact is bound
 by source path, bytes and producer to the accepted corresponding product archive.
 
-This generation contains the extracted stable product-session runtime owner.
+The measured generation contained the extracted stable product-session runtime owner.
 All five products passed 60 ordinary source cases, 25 artifact execution cases
 and 2,100 valid API responses before measurement. There is no matched causal
 experiment isolating the session extraction cost; old generation scores remain
@@ -74,10 +77,9 @@ There are 8 failed metric-pair entries. Strategies with no individual
 threshold failures and passing median confidence gates in both workloads and paths:
 cpp-native-baseline
 
-This is a fixed-workload qualification, not a universal strategy ranking. The
-build default remains legacy; full product cutover is incomplete. Rust fallback
-is not activated. Tail causes require separate diagnostics rather than inference
-from timing alone.
+These are fixed-workload results, not a universal strategy ranking. The product
+cutover and fallback statements recorded below describe the measured generation
+and do not establish current routing.
 
 ## Absolute values and variation
 
@@ -386,35 +388,10 @@ excluded. All ten measured metrics are published for every cohort.
 | Peak RSS through load (bytes) | 31768576.000000 [31473664.000000, 31916032.000000] | 99729408.000000 [97599488.000000, 100040704.000000] | 0.318 [0.316, 0.322] | Pass | None |
 | Peak RSS before shutdown (bytes) | 31858688.000000 [31490048.000000, 31981568.000000] | 99745792.000000 [97615872.000000, 100089856.000000] | 0.319 [0.316, 0.323] | Pass | None |
 
-## Evidence and limits
+## Evidence limits
 
-Evidence: `docs/plan/evidence/cpp-session-node-comparison-2026-10-05/`.
-The replay authenticates actual invocations, identities, response/storage/exit
-contracts, raw CPU and peak-memory snapshots, seeded summaries and final retained
-write databases. Runtime input files are authenticated around every cohort.
-The original producer rejected artifact pairs with its source-only lane rule.
-That rejection and its empty Unknown summaries remain intact in the raw reports.
-The versioned replay authenticates this exact failure, admits only exact verified
-artifact invocations and reconstructs all artifact summaries from the retained
-ten complete pairs. Source summaries are independently replayed against the
-original producer summaries. No measured row or request was changed or excluded.
-
-P95/end RSS and per-round persistence are authenticated producer measurements;
-raw latency samples are not retained for independent percentile reconstruction.
-The final database for each write cohort is independently read after acquisition.
-
-The separately pinned fixture migrator is outside measured startup; its build
-version is unknown. Full application differential parity, other profiles/platforms,
-automatic source-path artifact selection, REPL/debug/default cutover remain unqualified.
-Artifact startup results qualify only the explicit ordinary checked-artifact command.
-
-Replay command:
-
-```sh
-zig-out/tools/node-fixed-comparator-v24.21.0/bin/node docs/plan/evidence/cpp-session-node-comparison-2026-10-05/qualify-artifact-contract-v2.mjs
-```
-
-Fresh acquisition must use a new sibling evidence directory and retained run roots.
-Copy the reviewed acquire.py and qualify-artifact-contract-v2.mjs there; retain the pinned products, receipts and
-helpers. The driver refuses to overwrite existing reports. Record fresh source and
-binary identities after any rebuild or workload/contract change.
+The report names docs/plan/evidence/cpp-session-node-comparison-2026-10-05/ as
+its acquisition directory, but that directory is absent from this checkout. Raw
+latency samples were not retained even in the report's stated acquisition
+contract, so percentile results cannot be reconstructed from the tables alone.
+Use current source and current workload evidence for present product status.

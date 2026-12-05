@@ -2,15 +2,10 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-09-28
-Status: Replacement-engine artifact path implemented; product-launcher integration and performance qualification incomplete
+Status: Rust replacement CLI validates and reuses whole-program CFG artifacts; product-launcher integration and performance qualification remain incomplete
 Scope: Reusing a fully checked VJ program across ordinary process launches
-
-## Problem
-
-The Rust source driver currently loads and parses the package graph, checks all reachable declarations and function bodies, lowers typed HIR, and creates typed CFG on every process launch. The Rust `vj` executable is not yet the repository launcher, and the replacement has no qualified application benchmark. This document selects a correctness contract for its future warm-artifact path; it does not claim a startup improvement.
 
 ## Decision
 
@@ -61,30 +56,20 @@ Cold-source measurement uses the ordinary command with no reusable valid artifac
 
 The artifact must be compared against source compilation on the fixed, behaviorally equivalent application before any performance status changes. There is no accepted speedup estimate until that comparison supplies paired startup, first-result, resource, and steady-state measurements.
 
-## Mature implementation evidence
+## Current verification boundary
 
-Node/V8 code cache is tied to source and runtime compatibility; Node exposes whether cached data was rejected and exposes a version tag derived from V8, flags, and CPU features. VJ adopts explicit compatibility validation and fallback, but its typed CFG is a VJ compiler artifact rather than V8 machine code. See the official [Node `vm.Script` code-cache documentation](https://nodejs.org/api/vm.html#class-vmscript) and [V8 cached-data version tag](https://nodejs.org/api/v8.html#v8cacheddataversiontag).
+The Rust artifact codec, package identity, driver and CLI fixtures own these
+checks: fresh type-arena restoration; stale source and truncated artifact
+rejection; invalid envelope digest and length rejection; source/artifact
+execution equivalence; and concurrent first-run publication. `cfg_artifact.rs`,
+`driver.rs`, and `engine/tests/cli.rs` are the executable owners. The 256 MiB
+artifact cap and exact input identity are implementation contracts.
 
-Go build artifacts use action identities derived from inputs and content identities for outputs, allowing an exact action result to be reused. VJ adopts content-addressed identity and atomic publication at the whole-program boundary, while initially validating the complete source inventory on every run. See the official [Go build ID implementation](https://go.dev/src/cmd/go/internal/work/buildid.go) and [action cache lookup](https://go.dev/src/cmd/go/internal/work/action.go).
+The selected repository launcher remains Zig/C++; the Rust replacement artifact
+path is not product qualification. No comparative performance result is claimed.
 
-Rust incremental compilation persists query results and a dependency graph, using fingerprints to determine which computations remain valid. VJ does not adopt query-level reuse before profiling: the first artifact is one complete checked program, which is easier to validate and cannot mix partially updated semantic results. See the official [rustc incremental compilation guide](https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation-in-detail.html).
+## Scope
 
-## Acceptance gates
-
-1. Serialize and deserialize every selected CFG form without changing its semantics; remapped type identities belong to a fresh arena.
-2. Reject each stale or malformed input case before user module initialization or host effects.
-3. Race concurrent cache misses and prove no reader can load a partial artifact; interrupted writes remain disposable.
-4. Run source and artifact paths through the same interpreter and compare output, exit status, errors, host effects, module initialization order, and closure/task behavior for the checked language corpus.
-5. Integrate the artifact owner into ordinary `vj run`; do not preserve a permanent alternate or test-only execution path.
-6. On fixed VJBlog and additional representative applications, collect at least ten interleaved VJ/Node pairs per cold and warm path. Report artifact production cost and all required performance metrics independently.
-
-## Implementation sequence
-
-1. Implemented deterministic source, package, host ABI, prelude, and compiler-input identity.
-2. Implemented CFG artifact encoding and fresh type-arena restoration.
-3. Implemented integrity, input, host ABI, and structural validation; broader adversarial CFG validation remains incomplete.
-4. Implemented atomic cache publication and source fallback in the Rust driver.
-5. Verified replacement-engine CLI cold-to-warm path selection, host output, stale-source invalidation, truncated-artifact fallback, and concurrent first runs. Wider malformed-artifact cases remain unverified.
-6. The Rust replacement engine CLI now uses the artifact path. The repository's top-level `vj` launcher has not been switched, and VJBlog has not yet been integrated through the complete replacement host/runtime contract.
-
-Until the acceptance gates and equivalent benchmarks pass, the artifact path is incomplete and every replacement performance metric remains `Unknown`.
+Whole-program artifact serialization, validation, source fallback, and ordinary
+Rust CLI use are implemented. The root product launcher and product benchmark
+remain separate.

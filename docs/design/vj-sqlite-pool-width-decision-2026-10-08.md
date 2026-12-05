@@ -1,13 +1,13 @@
 # SQLite pool width: confirmed serialization and replacement design
 
-Status: Implemented in the default native C++ product; selected component and application correctness gates pass. Ten-round uninstrumented source-read acquisition and independent replay pass. Throughput improves 24.9%, but CPU per response increases 47.1%; other C++ strategy and fresh installation qualification remain pending. See [completed comparison](../plan/evidence/cpp-bounded-pool-20261007T165321Z/read-benchmark/README.md).
+Status: Implemented in the default native C++ product; selected component and application correctness gates pass. Ten-round uninstrumented source-read acquisition and independent replay pass. Throughput improves 24.9%, but CPU per response increases 47.1%; other C++ strategy and fresh installation qualification remain pending. See [completed comparison](../plan/evidence/cpp-bounded-pool-20261007T165321Z/read-benchmark/README.md) (unavailable).
 
 ## Evidence and owning boundary
 
 The D14K paired diagnostic executes all 31 admitted read cases 200 times on each
 product, with 16 keep-alive client connections and validation of every response.
 All three lanes pass, retain unchanged inputs and database bytes, and exit their
-process groups normally. Evidence: [paired profiles](../plan/evidence/cpp-d14k-paired-profile-20261007T164221Z/README.md).
+process groups normally. Evidence: [paired profiles](../plan/evidence/cpp-d14k-paired-profile-20261007T164221Z/README.md) (unavailable).
 
 | Diagnostic owner | Validated responses | Sampled running CPU, seconds | Sampled CPU per response, milliseconds | Client diagnostic phase, seconds |
 |---|---:|---:|---:|---:|

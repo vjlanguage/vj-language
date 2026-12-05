@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Date: 2026-10-02. Status: component implemented and validated; full goal incomplete.
 
@@ -93,9 +92,9 @@ Run the archived accept_serial.py serially from this repository using the record
 
 Full writes/media, valid warm artifacts, peak memory, long steady-state load, platform coverage, complete native async/captures and the failed tiered CPU interval remain open. No completion percentage or full-goal success is assigned.
 
-- [Metrics and intervals](../plan/evidence/cpp-native-global-codegen-2026-10-02/summary.json)
-- [Retained AOT control](../plan/evidence/cpp-native-global-codegen-2026-10-02/controlled-summary.json)
-- [Runtime CPU table](../plan/evidence/cpp-native-global-codegen-2026-10-02/runtime-profile/cpu-summary.json)
-- [Source review and limitations](../plan/evidence/cpp-native-global-codegen-2026-10-02/source-review.json)
-- [Final identities](../plan/evidence/cpp-native-global-codegen-2026-10-02/final-identities.json)
-- [Acceptance commands](../plan/evidence/cpp-native-global-codegen-2026-10-02/acceptance-commands.json)
+- [Metrics and intervals](../plan/evidence/cpp-native-global-codegen-2026-10-02/summary.json) (unavailable)
+- [Retained AOT control](../plan/evidence/cpp-native-global-codegen-2026-10-02/controlled-summary.json) (unavailable)
+- [Runtime CPU table](../plan/evidence/cpp-native-global-codegen-2026-10-02/runtime-profile/cpu-summary.json) (unavailable)
+- [Source review and limitations](../plan/evidence/cpp-native-global-codegen-2026-10-02/source-review.json) (unavailable)
+- [Final identities](../plan/evidence/cpp-native-global-codegen-2026-10-02/final-identities.json) (unavailable)
+- [Acceptance commands](../plan/evidence/cpp-native-global-codegen-2026-10-02/acceptance-commands.json) (unavailable)

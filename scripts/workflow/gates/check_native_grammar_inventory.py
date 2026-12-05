@@ -154,7 +154,17 @@ CONTROLS = {
 
 
 def enum_members(text: str) -> set[str]:
-    match = re.search(r"typedef enum \{(?P<body>.*?)\}\s*ASTWorkflowControlKind\s*;", text, re.S)
+    match = re.search(
+        r"enum\s+class\s+ASTWorkflowControlKind\s*:\s*[^{}]+\{(?P<body>.*?)\}",
+        text,
+        re.S,
+    )
+    if not match:
+        match = re.search(
+            r"typedef\s+enum\s*\{(?P<body>.*?)\}\s*ASTWorkflowControlKind\s*;",
+            text,
+            re.S,
+        )
     if not match:
         raise RuntimeError("ASTWorkflowControlKind was not found")
     return set(re.findall(r"\b(AST_WORKFLOW_CONTROL_[A-Z0-9_]+)\b", match.group("body")))

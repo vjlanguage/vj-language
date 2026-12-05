@@ -116,4 +116,4 @@ receipts, reviewed independent replay and `replayed-semantic-owners.json`.
 The replay checks exact argv and driver hashes, source/product/dependency identity,
 canonical module/pass coverage, successful validation owners, phase nesting and
 per-owner child-scope conservation. Existing scored performance remains in the
-[five-policy results](vj-cpp-direct-code-owner-five-policy-results-2026-10-04.md).
+[dated five-policy report; evidence unavailable](vj-cpp-direct-code-owner-five-policy-results-2026-10-04.md).

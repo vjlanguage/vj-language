@@ -24,4 +24,4 @@ The CLI currently tests retained product-result presence without consuming its i
 
 The full replacement prerequisite remains false. No new paired Node acquisition was performed. Previous 250 bounded HTTP/Blog pairs remain historical for their original inputs after the application identity changed. All six performance values and ratios remain unknown; no final goal condition closed.
 
-See [design](../design/vj-blog-publish-worker-owner-2026-10-19.md), [verification](../plan/evidence/publish-worker-20261019T071047Z/verification.json) and [seal](../plan/evidence/publish-worker-20261019T071047Z/seal.json).
+See [design](../design/vj-blog-publish-worker-owner-2026-10-19.md), [verification](../plan/evidence/publish-worker-20261019T071047Z/verification.json) (unavailable) and [seal](../plan/evidence/publish-worker-20261019T071047Z/seal.json) (unavailable).

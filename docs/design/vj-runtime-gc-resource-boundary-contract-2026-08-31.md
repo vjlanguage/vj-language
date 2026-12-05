@@ -1,11 +1,10 @@
 # VJ GC, allocation-region, pinning, and external-resource boundary contract
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
-**Status:** Accepted for the current VM and native runtime surfaces —
-2026-08-31
+**Recorded status:** Accepted for the VM and native runtime surfaces at
+2026-08-31. Current component behavior is owned by present source and gates.
 
 This document closes the GC/resource-boundary definition task in
 `VJ-RUNTIME-SUPERSET-P0-03`. It freezes ownership semantics; it does not

@@ -1,32 +1,6 @@
-# Network HTTP POST Result contract
+# Network HTTP POST result
 
-<!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
+<!-- VJ-DOC-SCOPE: historical; reviewed 2026-12-05 -->
+Owner: `std.net.httpPostResult` in `stdlib/std/net.vj`; backend in `src/vm/net_backend_libuv_http_client.cpp`.
 
-## Scope
-
-`std.net.httpPostResult(url, body, contentType)` is the canonical network
-client boundary for an HTTP POST whose response body is consumed as text. It
-returns `Result<string, object>` and does not use an empty string as a failure
-sentinel.
-
-## Semantics
-
-- A completed HTTP exchange returns `Result::Ok(responseBody)`, including an
-  empty response body and HTTP error statuses.
-- Invalid arguments, invalid URLs, unsupported backends, transport failures,
-  and response-body allocation failures return `Result::Err(error)`.
-- The error object has stable `domain`, `code`, `operation`, `url`, `message`,
-  and `nativeCode` fields. `domain` is `net` and `operation` is `httpPost`.
-- The checked VM and native paths call the network backend directly and raise
-  the structured error; the public Result wrapper catches that error and
-  constructs the canonical `Result::Err` variant.
-
-## Evidence gate
-
-The positive fixture must observe the exact response body from a real local
-HTTP POST server. The negative fixture must observe a structured transport
-error rather than an empty-string `Ok` value. The same fixtures are run through
-the VM and a separately built native executable with source-backed module
-resolution.
+Maintained gate: `scripts/checks/runtime/check_vj_libuv_http_client_result.py`. VM/native operation runner: `scripts/checks/runtime/check_vj_net_http_post_result_vm_native.sh`; fixtures are under `tests/misc`. See the gate for exact cases and invocation.

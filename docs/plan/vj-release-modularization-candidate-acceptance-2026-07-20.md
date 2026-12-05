@@ -1,8 +1,7 @@
 # VJ Release Modularization Candidate Acceptance
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 Date: 2026-07-20  
 Task: `MOD-007`  
@@ -33,7 +32,7 @@ The resulting checked archive digests were:
 
 The before values are the comparable `MOD-001` whole-package baseline; the
 after values are the newly packaged candidate reports under
-[`evidence/vj-release-mod007-2026-07-20`](evidence/vj-release-mod007-2026-07-20).
+[`evidence/vj-release-mod007-2026-07-20`](evidence/vj-release-mod007-2026-07-20) (unavailable).
 
 | Target | Archive before -> after | Unpacked before -> after | Exact duplicate bytes before -> after |
 | --- | ---: | ---: | ---: |

@@ -1,8 +1,7 @@
 # Tasks 6.2.9 & 6.2.10 Completion Summary
 
 <!-- VJ-DOC-SCOPE: historical; reviewed 2026-10-02 -->
-> **Applicability:** Historical reference. The retained body describes an earlier implementation, proposal, or retired queue; its present-tense priorities and capability claims are not current guidance. Do not execute its queues or treat its examples as current acceptance.
-> Use the [accepted product direction](../../../../../design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](../../../../../design/vj-current-state-2026-10-02.md) for current entry points.
+> **Applicability:** Historical reference.
 
 **Date**: 2026-02-02  
 **Tasks**: 6.2.9 (Identify bottlenecks) & 6.2.10 (Profile hot-path decision points)  

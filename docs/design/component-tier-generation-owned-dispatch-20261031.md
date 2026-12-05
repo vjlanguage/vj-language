@@ -39,21 +39,23 @@ reference-count updates or takes an ownership lock.
 - Checked program identity, cancellation, GC roots, host effects, shutdown, and
   native deoptimization remain owned by their existing runtime boundaries.
 
-## Concurrency and failure modes
+## Dispatch and retention
 
-Compilation and native execution may overlap. Publication is serialized with
-retirement, while catalog and trace construction remain outside the hot path.
-An allocation failure before retention discards the candidate. A worker that
-observes retirement does not publish. A reader that observes null or a retired
-generation falls back to checked execution. Owner destruction waits for worker
-completion before reclaiming code memory.
+Retirement clears dispatch pointers while retaining the catalogue for existing
+owners. A published catalogue establishes availability. Source and program
+entry normally still require feedback before native promotion, with an explicit
+cold-entry allowance at selected call sites. Admitted AOT entries can enter
+without crossing the feedback threshold.
+[Tier owner](../../engine/cpp/include/vj/component_execution_tiers.hpp)
+
+The retirement fixtures check that an old lease pins its generation, new
+leases acquire the replacement, and a pending old job completes after trace
+dispatch is disabled.
+[Retirement fixtures](../../tests/doctest/engine/component_product_session_test.cpp)
 
 ## Migration and acceptance
 
-Replace atomic shared-owner reads in tier capability checks, frame-entry
-dispatch, and trace selection with acquire-loads of generation-owned raw
-pointers. Preserve shared ownership only in generation-owned retention
-containers and construction APIs. Verify publication ordering, retirement,
+Verify publication ordering, retirement,
 concurrent publication, allocation-failure fallback, existing component tier
 correctness, and the source/program/AOT service correctness lanes on ARM64.
 Run x86 only for correctness if that isolated target is available. Do not run

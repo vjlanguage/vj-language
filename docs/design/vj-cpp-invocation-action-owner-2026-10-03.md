@@ -22,7 +22,7 @@ This ordering preserves parent state when preparation or insertion fails. It doe
 
 The public shared scheduler fixture adds nested-call chains at depths 64, 65 and 129. Every parent consumes its child result and adds one; depth 65 crosses the initial 64-activation reservation, and 129 exercises deeper growth in the current implementation. The fixture qualifies successful relocation and return propagation. It does not inject allocation failure or establish closure-failure recovery, GC safety or generated native invocation coverage by itself.
 
-C++ review approved the extraction, insertion-before-publication ordering and fixture. Exactly two C++ source/test files differ from the preceding action-protocol generation; all other 7,387 source identities, Rust/Cargo and workloads are unchanged. [Retained source hashes and verification evidence](../plan/evidence/cpp-invocation-action-owner-2026-10-03/README.md).
+C++ review approved the extraction, insertion-before-publication ordering and fixture. Exactly two C++ source/test files differ from the preceding action-protocol generation; all other 7,387 source identities, Rust/Cargo and workloads are unchanged. [Retained source hashes and verification evidence](../plan/evidence/cpp-invocation-action-owner-2026-10-03/README.md) (unavailable).
 
 | Policy flag | Debug component checks | Build/test exit |
 |---|---:|---:|

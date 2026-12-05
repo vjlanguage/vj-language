@@ -78,5 +78,8 @@ owner drain) are retained separately and do not count as the defect reproduction
 
 Final scoped verification includes the exact recovered Integer value42. Stable
 Fast/Safe each stop at 52 callbacks in this fixture; ordinary services validate
-240 responses. Read-only C++ review finds no scoped blockers. Active writes and
-shutdown after physical entry remain unproven; full goal signal remains RED.
+240 responses. Read-only C++ review finds no scoped blockers. The initial
+acquisition left active writes and shutdown after physical entry unproven; the
+separate [shutdown qualification](vj-active-shutdown-qualification-2026-10-17.md)
+now covers transactional query and write shutdown after physical entry. Full
+service lifecycle and workload acceptance remain open.

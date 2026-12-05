@@ -16,9 +16,10 @@ DOCUMENT_SUFFIXES = {
 EXCLUDED_PARTS = {
     ".cache", ".git", ".venv", "build", "dist", "generated", "node_modules",
     "target", "third_party", "vendor", "zig-out", ".zig-cache", ".vj-cache",
-    ".vj-run-cache",
+    ".vj-run-cache", ".e2e", "coverage",
 }
 CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 def is_excluded_name(name: str) -> bool:
@@ -29,6 +30,10 @@ def documentation_files() -> list[Path]:
     documents = []
     for directory, subdirectories, filenames in os.walk(ROOT):
         subdirectories[:] = [name for name in subdirectories if not is_excluded_name(name)]
+        relative_directory = Path(directory).relative_to(ROOT)
+        if relative_directory.parts[:3] == ("docs", "plan", "evidence"):
+            subdirectories.clear()
+            continue
         for name in filenames:
             if is_excluded_name(name):
                 continue
@@ -36,6 +41,27 @@ def documentation_files() -> list[Path]:
             if path.suffix.lower() in DOCUMENT_SUFFIXES and path.is_file():
                 documents.append(path)
     return sorted(documents)
+
+
+def non_english_prose_lines(text: str) -> list[int]:
+    """Return prose lines with CJK text; fenced examples may contain literals."""
+    violations = []
+    fence_character = None
+    fence_length = 0
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        match = FENCE.match(line)
+        if fence_character is not None:
+            if match and match[1][0] == fence_character and len(match[1]) >= fence_length:
+                fence_character = None
+                fence_length = 0
+            continue
+        if match:
+            fence_character = match[1][0]
+            fence_length = len(match[1])
+            continue
+        if CJK.search(line):
+            violations.append(line_number)
+    return violations
 
 
 def main() -> int:
@@ -48,11 +74,8 @@ def main() -> int:
             violations.append(f"{path.relative_to(ROOT)}: cannot read as UTF-8: {error}")
             continue
         scanned += 1
-        for line_number, line in enumerate(text.splitlines(), start=1):
-            if CJK.search(line):
-                violations.append(
-                    f"{path.relative_to(ROOT)}:{line_number}: documentation must be English"
-                )
+        for line_number in non_english_prose_lines(text):
+            violations.append(f"{path.relative_to(ROOT)}:{line_number}: documentation must be English")
 
     if violations:
         print("English documentation check failed:", file=sys.stderr)

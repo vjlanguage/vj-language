@@ -2,7 +2,6 @@
 
 <!-- VJ-DOC-SCOPE: scoped-record; reviewed 2026-10-02 -->
 > **Applicability:** Scoped design/evidence record. The body retains its own dated status and implementation/workload scope. Accepted semantic rules remain subject to explicit decision authority; proposals, test counts, and measurements do not establish current whole-product acceptance or authorize queue execution.
-> Use the [accepted product direction](vj-agent-first-direction-2026-10-02.md) and [current source-state reference](vj-current-state-2026-10-02.md) for current entry points.
 
 Status: ordinary source correctness verified for A-E. Full application performance
 is not measured.
@@ -31,8 +30,8 @@ including comparisons of computed Boolean expressions. Fresh builds selected by
 each A-E build flag return 42. The short fixture does not establish tier promotion,
 trace compilation under sustained load or complete application correctness.
 
-[Five-selector evidence](../plan/evidence/cpp-boolean-equality-five-backends-2026-09-30.json)
-and [B/application evidence](../plan/evidence/cpp-boolean-equality-source-2026-09-30.json).
+[Five-selector evidence](../plan/evidence/cpp-boolean-equality-five-backends-2026-09-30.json) (unavailable)
+and [B/application evidence](../plan/evidence/cpp-boolean-equality-source-2026-09-30.json) (unavailable).
 Read-only review found no actionable issues in the operation contract. Old exact
 error-message assertions were updated only where function-level diagnostics now
 include the owning function.

@@ -98,4 +98,4 @@ The component medians suggest only a small combined admission/lookup difference 
 
 The initial analysis replay failed because extracted strict-probe code lacked its `re` and `near` globals. Its driver, failure receipt and stderr are retained. A separate corrected replay validates the unchanged finished acquisitions; there was no observer bypass, recapture or discarded application round.
 
-[Design and bounded budget](vj-cpp-catalog-publication-batch-decision-2026-10-03.md). [Raw results, commands and restoration proof](../plan/evidence/cpp-catalog-batch-lookup-2026-10-03/README.md).
+[Design and bounded budget](vj-cpp-catalog-publication-batch-decision-2026-10-03.md). [Raw results, commands and restoration proof](../plan/evidence/cpp-catalog-batch-lookup-2026-10-03/README.md) (unavailable).

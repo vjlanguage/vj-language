@@ -17,7 +17,7 @@ these operations:
 | CFG dominance and borrow events | 8.828 ms total |
 | Body admission | 6.862 ms |
 
-Evidence for the pre-certificate baseline: [`summary-execution-image-transfer-v3.json`](../plan/evidence/vj-artifact-startup-20261011/summary-execution-image-transfer-v3.json).
+Evidence for the pre-certificate baseline: [`summary-execution-image-transfer-v3.json`](../plan/evidence/vj-artifact-startup-20261011/summary-execution-image-transfer-v3.json) (unavailable).
 
 ## Decision
 

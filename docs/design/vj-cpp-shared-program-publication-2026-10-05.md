@@ -84,7 +84,7 @@ The default product cutover and the overall goal remain unaccepted.
 
 ## Accepted generation
 
-Evidence: [`cpp-shared-program-publication-retry-2-2026-10-05`](../plan/evidence/cpp-shared-program-publication-retry-2-2026-10-05/README.md).
+Evidence: [`cpp-shared-program-publication-retry-2-2026-10-05`](../plan/evidence/cpp-shared-program-publication-retry-2-2026-10-05/README.md) (unavailable).
 The final frontend suite passes, including direct callable/product-entry assertions.
 A fresh Native product passes 12 source cases and 210 valid application responses
 (190 reads, 20 persisted edits). Final storage rows are independently queried.
